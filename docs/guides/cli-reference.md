@@ -1400,3 +1400,15 @@ outcome metadata. If the metadata cannot fit, no commands run and the request ca
 a skipped fact instead. Each new conversation request prepares the tail once; a
 provider retry reuses it. The tail is the last request item, not saved history. `thread request --attempt ATTEMPT` shows the saved
 tail for an admitted attempt and never runs the commands.
+
+; /^>>>>>>> /d
+### List submission snapshots
+
+`shellboy draft list --thread ID` lists restorable inputs for that Thread and
+unbound inputs. Omit `--thread` to list unbound inputs only. Use
+`--kind submitted --thread ID` for the saved operation, message and source
+revision links, even if the owner collected the submitted body. This does not
+restore, send, or retry input. Lists default to 50 items (`--limit` accepts
+1 through 200); pass `next_cursor` as `--cursor` with the same Thread and kind
+on the same owner. The list is live, not a frozen snapshot.
+>>>>>>> 088fdd719c (Check draft page boundaries and reject conflicting submit evidence (#311))
