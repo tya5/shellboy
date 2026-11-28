@@ -20,6 +20,72 @@ Embedding 不在時にも使える。semantic/hybrid は `rag search` で明示�
 本文は既定16KiB、最大64KiBのUTF-8境界付きページ。
 cursor は版・条件・offset に束縛し、別条件や更新後の再利用を拒否する。
 
+## Adopted Docs sources
+
+### Registry and browsing tree
+
+Docs has two inputs: the bundled English guides and named folder registrations
+in `config.toml`. Each `[[docs.sources]]` entry has a `name` and an absolute
+`path`; `shellboy` is reserved for the bundled guides. The registry records roots,
+not copies of documents. Removing a registration neither deletes the files nor
+changes a RAG index. An unavailable root is reported as an unavailable branch,
+not silently removed. Bundled-only reads bypass configuration and work without
+an owner, repository, RAG store, or provider.
+
+The public list is the menu: sources are roots, folders are categories, and
+Markdown files are guides. `list --parent` returns direct children and
+`search --parent` includes descendants; explicit source filters intersect these
+selectors. Bundled IDs are catalogue IDs; registered IDs are namespaced by
+source and relative path, never an instruction to open an arbitrary absolute
+path. The first heading supplies the title (filename if absent) and the first
+paragraph supplies the summary. Core reads no frontmatter for metadata or
+behavior. There are no special filenames, and browsing does not execute anything
+from a source. A Docs tree walk skips descendant symlinks; that traversal rule
+is not the same as a direct named `artifact.read`, which may follow a link whose
+canonical target remains inside the registered artifact root.
+
+### Registration through the owner
+
+The adopted owner protocol (#479) advertises `docs.source.registry` and exposes
+`docs.source.list`, `docs.source.add`, and `docs.source.remove`. These operations
+use only the running owner's selected configuration, including an explicit
+startup `--config`. No request can override that path, and an owner with no
+selected file refuses rather than falling back. The standalone Docs CLI remains
+available for ownerless use.
+
+List returns `items` and the selected file's `content_hash` without a mutation
+receipt. Add requires a `name`, absolute `path`, and `expected_hash`; remove
+requires a `name` and `expected_hash`. Clients read the hash from the same owner
+before editing. Mutations use ordinary owner receipts, the existing Docs
+registry validation, and the same serialized config writer as `config.set`.
+The writer fences replacement against the expected hash. A stale hash returns
+`operation_conflict` with `reason: expected_hash_changed`, the current hash, and
+`request_may_have_been_applied: false`; read again and review before submitting
+with a new operation ID.
+
+### Search continuation and resource limits
+
+Offline Docs search is case-insensitive literal matching. It scans bundled guides
+first, then registered roots in configuration order and entries in path order.
+Results are not globally ranked across pages. Continue using `next_cursor` with
+the same query, parent, and selected sources; page size may change. A page may be
+empty and still have a continuation, and the cursor is omitted at the end.
+
+Work is bounded independently of the number of hits: folder listing examines
+up to 200 candidates per page and search uses up to 100 work units, including
+skipped entries and text chunks. Over-limit or unavailable branches are reported
+without abandoning the other sources. Continuations bind the catalogue version
+and request conditions and check the relevant folder and file revisions; they
+are not a snapshot of every source. If a cursor expires, start again. Search
+preserves its position within lowercase expansions of a Unicode scalar (#477).
+An entry whose path cannot fit in the bounded cursor is reported and skipped so
+later siblings remain reachable (#473). Read excerpts in full via `docs get`;
+its byte pages preserve UTF-8 boundaries.
+
+These are Docs work and response bounds, not a persistent index or client cache.
+For native client resource and cache policy, see the
+[UI design](ui.md) (Native cache ownership and observation, #476).
+
 ## 独立 RAG
 
 `shellboy rag [--db PATH] init`、`source add PATH --name NAME`、`source list`、
@@ -53,8 +119,9 @@ PDF/Office はOSS backendを使うadapterを同梱する。backend実行ファ�
 
 ## 共通検索と原文
 
-scope は `docs`、`history`、`history:THREAD`、`source:ID`（登録名も解決可）。省略時は
-docs と全登録資料、履歴は明示opt-in。keyword が既定。
+RAG scopes are `history`, `history:THREAD`, and `source:ID` (registered names
+also resolve). The default covers all registered sources; history is opt-in.
+There is no `docs` scope. Keyword search is the default.
 semantic/hybrid は既存embedding接続設定を共用する。未設定・接続失敗・
 異なるendpoint/model/次元の混在は明示エラー。無断keyword fallbackはしない。
 異なるspaceのdistanceは直接比較せずRRF(k=60)で融合し、同一参照を重複統合する。
@@ -92,10 +159,24 @@ ownerのoperation receiptへ登録せず、`--operation-id`は無視する。
 
 ## 同梱ガイドの明示semantic索引（G14）
 
-`docs index --source shellboy --dry-run` previews counts and potential cost without writing to the store or calling a provider. `docs index --source shellboy` explicitly exports bundled Markdown into the managed root and indexes it as an ordinary semantic RAG source. Use `rag search --scope source:shellboy` after indexing. There is no built-in docs scope; the standalone store upgrade retires its registration and references but retains embeddings for identical chunks. Default RAG search covers registered materials, with history opt-in.
+`docs index --source shellboy` explicitly exports bundled Markdown and indexes
+it as an ordinary semantic RAG source. Use `rag search --scope source:shellboy`
+after indexing. The standalone store upgrade retires the old built-in scope's
+registration and references but retains embeddings for identical chunks.
 
-Search never exports or embeds documents. Query embeddings can incur cost. The offline `docs` catalogue needs neither an owner nor RAG; bundled-only requests also bypass configuration. See the [docs guide](../guides/docs.md) and [RAG guide](../guides/rag.md).
+The handoff is one-way: Docs hands an exported or registered root to generic
+RAG, which applies its own format and exclude rules. RAG does not discover Docs
+registrations, alter the Docs menu, or export guides during search.
 
+The managed bundled export lives at `DATA_DIR/docs-export/shellboy/`. It uses
+stable filenames derived from guide IDs, serializes export, replaces changed
+managed files atomically, and retires obsolete managed files. Unexpected
+entries are refused, not deleted or passed to RAG.
+
+`docs index --source shellboy --dry-run` previews Docs counts and indicates
+potential cost; it does not predict RAG changes, create the export, write the
+store, or call a provider. Semantic indexing and query embeddings can incur
+cost. See the [Docs guide](../guides/docs.md) and [RAG guide](../guides/rag.md).
 
 ## Thread-scoped keyword history (Issue #34)
 
