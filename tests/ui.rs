@@ -1123,9 +1123,11 @@ fn a_new_stream_tail_keeps_reasoning_folded_in_the_anchored_old_window() {
 
 #[test]
 fn reasoning_metadata_capacity_counts_towards_nonvisible_body_cache() {
-    for (capacity, evicted) in [(1, false), (4096, true)] {
+    // Leave headroom for the native view and popup owners in the small case,
+    // but make spare range slots alone exceed the limit in the large case.
+    for (capacity, evicted) in [(1, false), (32 * 1024, true)] {
         let mut config = Config::default();
-        config.cache.body_bytes = 32 * 1024;
+        config.cache.body_bytes = 128 * 1024;
         let mut ui = UiState::new(&config, cwd());
         ui.select_thread("old".into());
         let generation = ui.view().generation;
