@@ -841,7 +841,7 @@ fn change_entry(name: &str, before: Option<Option<&Leaf>>, after: Option<&Leaf>)
     }
     entry
 }
-fn conflict(current: &str) -> ApiError {
+pub(crate) fn conflict(current: &str) -> ApiError {
     ApiError::precondition_changed("hash", Some(json!(current)),
         "The configuration file changed since it was read; nothing was written")
         .hint("Read shellboy config get again, review the current values, and repeat the change with its content_hash and a new operation ID")
