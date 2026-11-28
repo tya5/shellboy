@@ -144,15 +144,17 @@ async fn a_relaunched_native_client_restores_the_owner_saved_draft() {
     let instance = status["instance_id"].as_str().unwrap();
     let seed_epoch = epoch.to_owned();
     let seed_instance = instance.to_owned();
-    owner.db.call(move |db| {
-        let tx = db.transaction()?;
-        for n in 0..31 {
-            tx.execute(r#"INSERT INTO operation_receipt(operation_id,instance_id,origin_json,request_hash,state,created_at,reserved_bytes,result_ref_json) VALUES (?1,?2,'"'||hex(zeroblob(4194304))||'"','hash','completed',?3,0,'0')"#,
-                rusqlite::params![format!("{seed_epoch}:pty-pressure-{n}"), seed_instance, chrono::Utc::now().to_rfc3339()])?;
-        }
-        tx.commit()?;
-        Ok(())
-    }).await.unwrap();
+    let fixture = owner
+        .db
+        .call(move |db| {
+            Ok(shellboy::control::EpochPressureFixture::seed(
+                db,
+                &seed_epoch,
+                &seed_instance,
+            )?)
+        })
+        .await
+        .unwrap();
     let pressure = shellboy::ipc::call(
         &data,
         Command::ThreadCreate(ThreadCreateArgs {
@@ -178,13 +180,7 @@ async fn a_relaunched_native_client_restores_the_owner_saved_draft() {
     );
     owner
         .db
-        .call(|db| {
-            db.execute(
-                "DELETE FROM operation_receipt WHERE operation_id LIKE '%:pty-pressure-%'",
-                [],
-            )?;
-            Ok(())
-        })
+        .call(move |db| Ok(fixture.clear(db)?))
         .await
         .unwrap();
     let status = shellboy::ipc::call(&data, Command::Status(StatusArgs::default()), None, None)

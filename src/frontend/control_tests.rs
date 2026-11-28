@@ -746,6 +746,24 @@ async fn reserved_shutdown_choices_keep_the_existing_grace_wait_and_force_bounda
 async fn thread_stop_remains_available_at_full_receipt_budget_and_saves_outcomes() {
     use crate::protocol::{Command, ErrorCode, WaitArgs, WaitCondition};
     let (root, owner, control, server) = fixture().await;
+    server.shutdown().await.unwrap();
+    let (rpc, mut requests) = tokio::sync::mpsc::channel::<crate::ipc::Invocation>(16);
+    let server = crate::ipc::LocalServer::bind(&owner, rpc).await.unwrap();
+    let (dispatch, receive) = tokio::sync::mpsc::channel(16);
+    tokio::spawn(control.clone().serve(receive));
+    let (ids, mut wait_ids_rx) = tokio::sync::mpsc::channel(2);
+    tokio::spawn(async move {
+        while let Some(invocation) = requests.recv().await {
+            if matches!(invocation.request.command, Command::Wait(_)) {
+                ids.send(invocation.request.operation_id.clone())
+                    .await
+                    .unwrap();
+            }
+            if dispatch.send(invocation).await.is_err() {
+                break;
+            }
+        }
+    });
     let (sender, receiver) = actions::channel(4);
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
     let slots = std::sync::Arc::new(tokio::sync::Semaphore::new(2));
@@ -770,22 +788,35 @@ async fn thread_stop_remains_available_at_full_receipt_budget_and_saves_outcomes
             })))
             .unwrap();
     }
-    let wait_ids = crate::test_watchdog::watchdog("ordinary wait admission fills", async {
-        loop {
-            let changed = control.receipt_ready_for_test().notified();
-            tokio::pin!(changed);
-            changed.as_mut().enable();
-            drain(&incoming);
-            let pending = control.store.database.call(|db| {
-                let mut statement = db.prepare("SELECT operation_id FROM operation_receipt WHERE lane='wait' AND state='pending'")?;
-                let ids = statement.query_map([], |row| row.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
-                Ok(ids)
-            }).await.unwrap();
-            if pending.len() == 2 && slots.available_permits() == 0 {
-                break pending;
+    let wait_ids = crate::test_watchdog::watchdog("both exact Waits admitted", async {
+        let mut ids = Vec::new();
+        for _ in 0..2 {
+            let operation_id = wait_ids_rx.recv().await.unwrap();
+            loop {
+                let changed = control.receipt_ready_for_test().notified();
+                tokio::pin!(changed);
+                changed.as_mut().enable();
+                drain(&incoming);
+                match super::request(
+                    &control,
+                    Command::OperationGet(crate::protocol::OperationTarget {
+                        operation_id: operation_id.clone(),
+                    }),
+                )
+                .await
+                {
+                    Ok(receipt) => {
+                        assert_eq!(receipt["state"], "pending");
+                        break;
+                    }
+                    Err(error) => assert_eq!(error.code, ErrorCode::OperationNotFound),
+                }
+                changed.await;
             }
-            changed.await;
+            ids.push(operation_id);
         }
+        assert_eq!(slots.available_permits(), 0);
+        ids
     })
     .await
     .unwrap();

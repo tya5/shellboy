@@ -1201,3 +1201,132 @@ impl Control {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod cancel_tests {
+    use super::*;
+    use crate::protocol::{ConfigChange, ConfigSetArgs, OperationTarget, WaitArgs, WaitCondition};
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn public_cancel_replies_to_the_original_wait_but_refuses_active_mutation() {
+        let root = tempfile::tempdir().unwrap();
+        let config = root.path().join("config.toml");
+        std::fs::write(&config, "").unwrap();
+        let data = root.path().join("data");
+        let owner =
+            crate::app::DataOwner::start(Some(config), Some(data.clone()), root.path().into())
+                .await
+                .unwrap();
+        owner.db.call(|db| {
+            db.execute("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('observer-target','/','','fixture','model','2026-01-01T00:00:00Z')", [])?;
+            db.execute("INSERT INTO run(id,thread_id,state,created_at) VALUES('observation-target','observer-target','live','2026-01-01T00:00:00Z')", [])?;
+            Ok(())
+        }).await.unwrap();
+        let control = Control::new(&owner, root.path().into());
+        let (rpc, receive) = tokio::sync::mpsc::channel(8);
+        let server = crate::ipc::LocalServer::bind(&owner, rpc).await.unwrap();
+        let dispatch = tokio::spawn(control.clone().serve(receive));
+        control.start().await.unwrap();
+        let pending = |id: String| async {
+            let id = id;
+            crate::test_watchdog::watchdog("exact operation is admitted", async {
+                loop {
+                    let changed = control.receipt_ready_for_test().notified();
+                    tokio::pin!(changed);
+                    changed.as_mut().enable();
+                    let observed = crate::ipc::call(
+                        &data,
+                        Command::OperationGet(OperationTarget {
+                            operation_id: id.clone(),
+                        }),
+                        None,
+                        None,
+                    )
+                    .await
+                    .unwrap();
+                    if let Some(receipt) = observed.result {
+                        assert_eq!(receipt["state"], "pending");
+                        return;
+                    }
+                    assert_eq!(observed.error.unwrap().code, ErrorCode::OperationNotFound);
+                    changed.await;
+                }
+            })
+            .await
+            .unwrap();
+        };
+        let request = |command, id| {
+            let data = data.clone();
+            tokio::spawn(async move {
+                crate::ipc::call(&data, command, Some(id), None)
+                    .await
+                    .unwrap()
+            })
+        };
+        let cancel = |operation_id| {
+            crate::ipc::call(
+                &data,
+                Command::OperationCancel(OperationTarget { operation_id }),
+                None,
+                None,
+            )
+        };
+        let wait_id = control.store.operation_epoch.mint();
+        let original = request(
+            Command::Wait(WaitArgs {
+                after: None,
+                conditions: vec![WaitCondition::RunEnded {
+                    run_id: "observation-target".into(),
+                }],
+                timeout_ms: 60_000,
+            }),
+            wait_id.clone(),
+        );
+        pending(wait_id.clone()).await;
+        let acknowledged = cancel(wait_id.clone()).await.unwrap();
+        assert!(acknowledged.ok, "{:?}", acknowledged.error);
+        assert_eq!(
+            acknowledged.result.unwrap(),
+            json!({"operation_id":wait_id,"cancel_requested":true})
+        );
+        let response =
+            crate::test_watchdog::watchdog("original Wait receives cancellation", original)
+                .await
+                .unwrap()
+                .unwrap();
+        assert_eq!(response.operation_id, wait_id);
+        assert!(response.ok, "{:?}", response.error);
+        assert_eq!(response.result.unwrap()["status"], "cancelled");
+
+        let gate = control.config_write.lock().await;
+        let mutation_id = control.store.operation_epoch.mint();
+        let mutation = request(
+            Command::ConfigSet(ConfigSetArgs {
+                expected_hash: None,
+                changes: vec![ConfigChange {
+                    field: "ui.language".into(),
+                    value: Some(json!("ja")),
+                }],
+            }),
+            mutation_id.clone(),
+        );
+        pending(mutation_id.clone()).await;
+        let error = cancel(mutation_id.clone()).await.unwrap().error.unwrap();
+        assert_eq!(error.code, ErrorCode::InvalidState);
+        assert_eq!(
+            error.details.unwrap(),
+            json!({"reason":"not_cancellable","target_operation_id":mutation_id})
+        );
+        drop(gate);
+        let response = crate::test_watchdog::watchdog("unaffected mutation completes", mutation)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(response.operation_id, mutation_id);
+        assert!(response.ok, "{:?}", response.error);
+        server.shutdown().await.unwrap();
+        dispatch.await.unwrap();
+        control.shutdown().await.unwrap();
+        owner.shutdown().await.unwrap();
+    }
+}

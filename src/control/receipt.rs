@@ -448,6 +448,35 @@ pub(crate) fn summary(db: &Connection, instance: &str) -> Result<Value> {
 pub(super) fn under_pressure(db: &Connection, instance: &str) -> Result<bool> {
     Ok(usage(db, instance)?.saturating_add(MAX_OUTCOME_BYTES) > TOTAL_BYTES)
 }
+/// Integration fixture for a disposable owner's current-epoch identities.
+#[doc(hidden)]
+pub struct EpochPressureFixture(String);
+
+impl EpochPressureFixture {
+    pub fn seed(db: &mut Connection, epoch: &str, instance: &str) -> rusqlite::Result<Self> {
+        let prefix = format!("{epoch}:epoch-fixture-{}-", uuid::Uuid::new_v4());
+        let tx = db.transaction()?;
+        let origin_bytes = MAX_OUTCOME_BYTES;
+        let now = chrono::Utc::now().to_rfc3339();
+        for n in 0..(TOTAL_BYTES - MAX_OUTCOME_BYTES) / origin_bytes {
+            tx.execute(
+                r#"INSERT INTO operation_receipt(operation_id,instance_id,origin_json,request_hash,state,created_at,reserved_bytes,result_ref_json) VALUES (?1,?2,'"'||hex(zeroblob(?3))||'"','hash','completed',?4,0,'0')"#,
+                params![format!("{prefix}{n}"), instance, (origin_bytes / 2) as i64, now],
+            )?;
+        }
+        tx.commit()?;
+        Ok(Self(prefix))
+    }
+
+    pub fn clear(self, db: &Connection) -> rusqlite::Result<()> {
+        db.execute(
+            "DELETE FROM operation_receipt WHERE substr(operation_id,1,length(?1))=?1",
+            [self.0],
+        )?;
+        Ok(())
+    }
+}
+
 /// Runtime mutations have scalar acknowledgments; collection has at most 128
 /// IDs and 128 bounded failure details. Reject an envelope that cannot carry
 /// that certified 512KiB result before starting external effects.
