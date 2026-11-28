@@ -621,6 +621,7 @@ pub(super) async fn index(
                 }
                 if !dry_run {
                     let saved_error = json!({"code":error.code,"message":error.message.chars().take(2048).collect::<String>(),"hint":error.hint()}).to_string();
+                    s.db.execute("INSERT OR IGNORE INTO documents(id,source_id,key,status,error)VALUES(?1,?2,?3,'failed',?4)",params![hash(format!("{source}\0{key}").as_bytes()),source,key,saved_error])?;
                     s.db.execute("UPDATE documents SET status=CASE WHEN active_revision IS NULL THEN 'failed' ELSE 'stale' END,error=?3 WHERE source_id=?1 AND key=?2",params![source,key,saved_error])?;
                 }
             } else {

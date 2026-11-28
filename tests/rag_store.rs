@@ -1595,7 +1595,7 @@ async fn legacy_chunks_migrate_without_duplicate_text_and_embed_utf8_ranges() {
     assert_eq!(index(root, None, IndexMode::Keyword).await["ok"], true);
     {
         let db = rusqlite::Connection::open(root.join("knowledge.db")).unwrap();
-        db.execute_batch("DROP TABLE source_chunk_hashes; ALTER TABLE chunks ADD COLUMN text TEXT; UPDATE chunks SET text=(SELECT CAST(substr(CAST(b.text AS BLOB),chunks.start+1,chunks.end-chunks.start) AS TEXT) FROM blocks b WHERE b.revision_id=chunks.revision_id AND b.ordinal=0); PRAGMA user_version=3;").unwrap();
+        db.execute_batch("DROP TABLE source_chunk_hashes; ALTER TABLE chunks ADD COLUMN text TEXT; UPDATE chunks SET text=(SELECT CAST(substr(CAST(b.text AS BLOB),chunks.start+1,chunks.end-chunks.start) AS TEXT) FROM blocks b WHERE b.revision_id=chunks.revision_id AND b.ordinal=0); ALTER TABLE revisions DROP COLUMN reference; ALTER TABLE revisions DROP COLUMN reader; PRAGMA user_version=3;").unwrap();
     }
     {
         let db = rusqlite::Connection::open(root.join("knowledge.db")).unwrap();
@@ -1658,7 +1658,7 @@ async fn retiring_builtin_docs_preserves_embeddings_for_identical_registered_mat
            UPDATE documents SET source_id='@docs' WHERE source_id=(SELECT id FROM sources WHERE name='legacy');
            UPDATE source_chunk_hashes SET source_id='@docs' WHERE source_id=(SELECT id FROM sources WHERE name='legacy');
            UPDATE sources SET id='@docs',name='@docs',kind='builtin',root='' WHERE name='legacy';
-           PRAGMA user_version=5;").unwrap();
+           ALTER TABLE revisions DROP COLUMN reference; ALTER TABLE revisions DROP COLUMN reader; PRAGMA user_version=5;").unwrap();
     }
     let migrated = call(root, RagCommand::Init).await;
     assert_eq!(migrated["ok"], true, "{migrated}");

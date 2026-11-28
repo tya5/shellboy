@@ -73,7 +73,7 @@ fn registered_docs_reader(config: &std::path::Path) {
     .unwrap();
     let elsewhere = root.path().join("elsewhere");
     std::fs::create_dir(&elsewhere).unwrap();
-    let run = |args: &[&str]| {
+    let run = |config: &std::path::Path, args: &[&str]| {
         let output = std::process::Command::new(env!("CARGO_BIN_EXE_shellboy"))
             .current_dir(root.path())
             .env_clear()
@@ -84,22 +84,33 @@ fn registered_docs_reader(config: &std::path::Path) {
             .unwrap();
         assert!(
             output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stdout)
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
         );
         serde_json::from_slice::<Value>(&output.stdout).unwrap()
     };
-    run(&[
-        "docs", "source", "add", "--name", "local", "--path", "guides",
-    ]);
-    let hits = run(&[
-        "docs",
-        "search",
-        "--source",
-        "local",
-        "--query",
-        "registered-reader-witness",
-    ]);
+    let writable = std::path::Path::new("selected.toml");
+    run(
+        writable,
+        &[
+            "docs", "source", "add", "--name", "local", "--path", "guides",
+        ],
+    );
+    if config != writable {
+        std::fs::rename(root.path().join(writable), root.path().join(config)).unwrap();
+    }
+    let hits = run(
+        config,
+        &[
+            "docs",
+            "search",
+            "--source",
+            "local",
+            "--query",
+            "registered-reader-witness",
+        ],
+    );
     let hit = &hits["result"]["items"][0];
     assert_eq!(hit["id"], "local/guide.md");
     if config.to_str().is_some() {
@@ -107,14 +118,17 @@ fn registered_docs_reader(config: &std::path::Path) {
     } else {
         assert_eq!(hit["owner_read"]["unavailable"], "config_path_not_unicode");
         assert!(hit["owner_read"].get("args").is_none());
-        let got = run(&[
-            "docs",
-            "get",
-            "--id",
-            "local/guide.md",
-            "--section",
-            "reading",
-        ]);
+        let got = run(
+            config,
+            &[
+                "docs",
+                "get",
+                "--id",
+                "local/guide.md",
+                "--section",
+                "reading",
+            ],
+        );
         assert_eq!(got["result"]["fingerprint"], hit["indexed_fingerprint"]);
         assert!(
             got["result"]["text"]
