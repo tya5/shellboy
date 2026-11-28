@@ -1285,10 +1285,9 @@ mod cancel_tests {
         pending(wait_id.clone()).await;
         let acknowledged = cancel(wait_id.clone()).await.unwrap();
         assert!(acknowledged.ok, "{:?}", acknowledged.error);
-        assert_eq!(
-            acknowledged.result.unwrap(),
-            json!({"operation_id":wait_id,"cancel_requested":true})
-        );
+        let acknowledged = acknowledged.result.unwrap();
+        assert_eq!(acknowledged["operation_id"], wait_id);
+        assert_eq!(acknowledged["cancel_requested"], true);
         let response =
             crate::test_watchdog::watchdog("original Wait receives cancellation", original)
                 .await

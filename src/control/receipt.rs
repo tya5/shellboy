@@ -448,6 +448,16 @@ pub(crate) fn summary(db: &Connection, instance: &str) -> Result<Value> {
 pub(super) fn under_pressure(db: &Connection, instance: &str) -> Result<bool> {
     Ok(usage(db, instance)?.saturating_add(MAX_OUTCOME_BYTES) > TOTAL_BYTES)
 }
+#[cfg(test)]
+pub(crate) fn fill_ordinary_budget_for_test(
+    db: &Connection,
+    epoch: &OperationEpoch,
+    instance: &str,
+) -> rusqlite::Result<()> {
+    db.execute("INSERT INTO operation_receipt(operation_id,instance_id,origin_json,request_hash,state,created_at,reserved_bytes) VALUES(?1,?2,'null','pressure-fixture','pending',?3,?4)", params![epoch.mint(), instance, chrono::Utc::now().to_rfc3339(), TOTAL_BYTES as i64])?;
+    Ok(())
+}
+
 /// Integration fixture for a disposable owner's current-epoch identities.
 #[doc(hidden)]
 pub struct EpochPressureFixture(String);

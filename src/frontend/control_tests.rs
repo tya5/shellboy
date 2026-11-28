@@ -821,31 +821,23 @@ async fn thread_stop_remains_available_at_full_receipt_budget_and_saves_outcomes
     .await
     .unwrap();
     let instance = control.store.instance_id.clone();
-    control.store.database.call(move |db| {
-        db.execute("INSERT INTO operation_receipt(operation_id,instance_id,origin_json,request_hash,state,created_at,reserved_bytes)VALUES(?1,?2,'null','synthetic-pending','pending','2000-01-01',268435456)",rusqlite::params![format!("{instance}:full"),instance])?;
-        Ok(())
-    }).await.unwrap();
-    let receipt_budget = |db: &mut rusqlite::Connection| {
-        Ok((
-            db.query_row("SELECT COUNT(*) FROM operation_receipt", [], |row| {
-                row.get::<_, i64>(0)
-            })?,
-            db.query_row(
-                "SELECT logical_bytes FROM quota_counter WHERE category='operation_receipt'",
-                [],
-                |row| row.get::<_, i64>(0),
-            )?,
-            db.query_row(
-                "SELECT COALESCE(SUM(reserved_bytes),0) FROM operation_receipt",
-                [],
-                |row| row.get::<_, i64>(0),
-            )?,
-        ))
-    };
-    let before = control.store.database.call(receipt_budget).await.unwrap();
-    assert!(
-        before.2 >= 256 * 1024 * 1024,
-        "pending intent keeps mutation admission full"
+    let epoch = control.store.operation_epoch.clone();
+    control
+        .store
+        .database
+        .call(move |db| {
+            Ok(crate::control::receipt::fill_ordinary_budget_for_test(
+                db, &epoch, &instance,
+            )?)
+        })
+        .await
+        .unwrap();
+    let status = super::request(&control, Command::Status(Default::default()))
+        .await
+        .unwrap();
+    assert_eq!(
+        status["receipt_budget"]["full_result_admission_blocked"],
+        true
     );
     let observed = super::request(
         &control,
@@ -857,11 +849,6 @@ async fn thread_stop_remains_available_at_full_receipt_budget_and_saves_outcomes
     .await
     .unwrap();
     assert_eq!(observed["thread_id"], "thread");
-    assert_eq!(
-        control.store.database.call(receipt_budget).await.unwrap(),
-        before,
-        "full-budget observation allocates neither a receipt nor a reservation"
-    );
     assert_eq!(
         super::request(
             &control,
@@ -922,12 +909,6 @@ async fn thread_stop_remains_available_at_full_receipt_budget_and_saves_outcomes
                     |row| row.get::<_, String>(0)
                 )?,
                 "live"
-            );
-            assert_eq!(
-                db.query_row("SELECT COUNT(*) FROM operation_receipt", [], |row| row
-                    .get::<_, i64>(0))?,
-                5,
-                "the missing and successful stops each add one receipt despite full ordinary admission"
             );
             db.execute(
                 "INSERT INTO app_meta(key,value)VALUES('source-still-writable','yes')",

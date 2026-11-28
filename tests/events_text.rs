@@ -579,25 +579,18 @@ async fn a_filter_excludes_other_threads_and_the_cursor_moves_past_them() {
             let provider_a = fixture.next_request().await;
             send(&control, &b, "go").await;
             let provider_b = fixture.next_request().await;
-            // Both response headers precede the baseline, so the hidden delta
-            // is the only later receive before the filtered poll.
-            let mut at = loop {
-                let base = poll(&control, None, &[], 0).await;
-                if [&a, &b].into_iter().all(|thread| {
-                    entry(&base, thread).is_some_and(|item| item["receive_age_ms"].is_number())
-                }) {
-                    break cursor(&base);
-                }
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            };
+            // A visible delta from each provider establishes both streams before the baseline.
+            let initial = cursor(&poll(&control, None, &[], 0).await);
+            let mut ready_a = initial.clone();
+            let mut ready_b = initial;
+            provider_a.delta("ready ");
+            provider_b.delta("ready ");
+            read_text(&control, &mut ready_a, &a, 0, "ready ").await;
+            read_text(&control, &mut ready_b, &b, 0, "ready ").await;
+            let mut at = cursor(&poll(&control, None, &[], 0).await);
             provider_b.delta("not for you");
-            let hidden_cursor = loop {
-                let unfiltered = poll(&control, None, &[], 0).await;
-                if entry(&unfiltered, &b).is_some_and(|item| joined(item) == "not for you") {
-                    break cursor(&unfiltered);
-                }
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            };
+            let mut hidden_cursor = at.clone();
+            read_text(&control, &mut hidden_cursor, &b, 6, "not for you").await;
             assert_ne!(hidden_cursor, at);
             let filtered = poll(&control, Some(&at), &[&a], 0).await;
             assert_eq!(filtered["status"], "timeout");
@@ -613,9 +606,9 @@ async fn a_filter_excludes_other_threads_and_the_cursor_moves_past_them() {
             );
             at = cursor(&filtered);
             provider_a.delta("for you");
-            read_text(&control, &mut at, &a, 0, "for you").await;
-            provider_a.complete("for you");
-            provider_b.complete("not for you");
+            read_text(&control, &mut at, &a, 6, "for you").await;
+            provider_a.complete("ready for you");
+            provider_b.complete("ready not for you");
             settled(&control, &a).await;
             settled(&control, &b).await;
             fixture.close().await;

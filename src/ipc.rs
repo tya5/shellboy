@@ -397,7 +397,9 @@ pub(crate) async fn call_selected(
     if endpoint.instance_id != instance {
         return Err(endpoint_mismatch());
     }
-    connect_with_capability(endpoint, command, operation_id, None, None, announce).await
+    connect_with_capability(endpoint, command, operation_id, None, None, announce)
+        .await
+        .map(|(_, response)| response)
 }
 
 /// The CLI retries only a definite wait admission refusal, on the same owner.
