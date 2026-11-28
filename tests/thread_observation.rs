@@ -34,7 +34,7 @@ fn settled(ids: Vec<String>) -> Command {
             ],
         }],
         timeout_ms: crate::test_watchdog::WATCHDOG.as_millis() as u64,
-        after: None,
+        settlement_cursor: None,
     })
 }
 #[tokio::test]

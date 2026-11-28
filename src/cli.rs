@@ -380,12 +380,12 @@ pub enum EventsCommand {
 }
 #[derive(Debug, Clone, Args)]
 #[command(
-    after_help = "Without --after the call returns a baseline cursor at once. Reuse result.cursor with --after. status=resync_required means re-read everything you show (owner restarted or the cursor fell out of the bounded window). Changes are hints that coalesce; read saved facts with thread get, history list, shell list, turn get. Up to 64 --thread filters. Clients must use an owner advertising the same protocol version. --text also returns unsaved answer text in live_text; reasoning content is excluded. --reasoning-activity returns active attempts without model text (status=text when an activity observation is new): a lossy preview for UI clients, never saved. reasoning_activity.elapsed_ms is local attempt elapsed time; received_bytes is observed UTF-8 reasoning bytes, not tokens, and is omitted while unknown. It never contains reasoning content. On gap=true, a new attempt_id or an attempt no longer listed, discard what you showed. Saved output is what stays."
+    after_help = "Without --change-cursor the call returns a baseline cursor at once. Reuse result.change_cursor with --change-cursor. status=resync_required means re-read everything you show (owner restarted or the cursor fell out of the bounded window). Changes are hints that coalesce; read saved facts with thread get, history list, shell list, turn get. Up to 64 --thread filters. Clients must use an owner advertising the same protocol version. --text also returns unsaved answer text in live_text; reasoning content is excluded. --reasoning-activity returns active attempts without model text (status=text when an activity observation is new): a lossy preview for UI clients, never saved. reasoning_activity.elapsed_ms is local attempt elapsed time; received_bytes is observed UTF-8 reasoning bytes, not tokens, and is omitted while unknown. It never contains reasoning content. On gap=true, a new attempt_id or an attempt no longer listed, discard what you showed. Saved output is what stays."
 )]
 pub struct EventsWaitOptions {
     /// Cursor from a previous events wait; omit for a baseline.
     #[arg(long)]
-    pub after: Option<String>,
+    pub change_cursor: Option<String>,
     /// Only report this Thread; repeat for up to 64 Threads.
     #[arg(long = "thread")]
     pub thread_ids: Vec<String>,
@@ -1525,7 +1525,7 @@ pub struct ExecutionOptions {
 }
 #[derive(Debug, Clone, Args)]
 #[command(
-    after_help = "Wait for a saved target:\n  shellboy wait --conditions-json '[{\"type\":\"shell_ended\",\"execution_id\":\"WORK_EXECUTION_ID\"}]' --timeout-ms 30000\n  shellboy wait --conditions-json '[{\"type\":\"turn_completed\",\"turn_id\":\"CHILD_TURN_ID\"}]' --timeout-ms 30000\n  shellboy wait --conditions-json '[{\"type\":\"reply_received\",\"message_id\":\"MESSAGE_ID\"}]' --timeout-ms 30000\n\nThread conditions: {\"type\":\"thread_settled\",\"thread_ids\":[\"A\",\"B\"],\"states\":[\"completed\",\"recovery_wait\",\"failed\",\"stopped\"]}. Reply condition: {\"type\":\"reply_received\",\"message_id\":\"MESSAGE_ID\"}. Use result.cursor with --after and unchanged conditions only for thread_settled. For shell_output, after satisfaction run shell read --execution ID --cursor CURSOR, then use the new read cursor inside the next shell_output condition (not --after).\n\nConditions use any semantics. timeout leaves the target running; satisfied means inspect target state, not guaranteed success. recovery_wait means inspect Run/Turn and choose recovery explicitly. Guide: shellboy docs get --id shellboy/delegation"
+    after_help = "Wait for a saved target:\n  shellboy wait --conditions-json '[{\"type\":\"shell_ended\",\"execution_id\":\"WORK_EXECUTION_ID\"}]' --timeout-ms 30000\n  shellboy wait --conditions-json '[{\"type\":\"turn_completed\",\"turn_id\":\"CHILD_TURN_ID\"}]' --timeout-ms 30000\n  shellboy wait --conditions-json '[{\"type\":\"reply_received\",\"message_id\":\"MESSAGE_ID\"}]' --timeout-ms 30000\n\nThread conditions: {\"type\":\"thread_settled\",\"thread_ids\":[\"A\",\"B\"],\"states\":[\"completed\",\"recovery_wait\",\"failed\",\"stopped\"]}. Reply condition: {\"type\":\"reply_received\",\"message_id\":\"MESSAGE_ID\"}. Use result.settlement_cursor with --settlement-cursor and unchanged conditions only for thread_settled. For shell_output, after satisfaction run shell read --execution ID --cursor CURSOR, then use the new read cursor inside the next shell_output condition (not --settlement-cursor).\n\nConditions use any semantics. timeout leaves the target running; satisfied means inspect target state, not guaranteed success. recovery_wait means inspect Run/Turn and choose recovery explicitly. Guide: shellboy docs get --id shellboy/delegation"
 )]
 pub struct WaitOptions {
     /// JSON array of typed thread_settled/turn_completed/run_ended/shell_ended/shell_output/reply_received conditions.
@@ -1533,7 +1533,7 @@ pub struct WaitOptions {
     pub conditions_json: String,
     /// Continue saved Thread transitions from a previous wait cursor.
     #[arg(long)]
-    pub after: Option<String>,
+    pub settlement_cursor: Option<String>,
     #[arg(long, default_value_t = wire::DEFAULT_WAIT_TIMEOUT_MS)]
     pub timeout_ms: u64,
 }
@@ -2438,12 +2438,12 @@ impl Cli {
                     invalid("conditions-json must be an array of typed wait conditions")
                 })?,
                 timeout_ms: a.timeout_ms,
-                after: a.after,
+                settlement_cursor: a.settlement_cursor,
             }),
             CliCommand::Events {
                 command: EventsCommand::Wait(a),
             } => C::EventsWait(wire::EventsWaitArgs {
-                after: a.after,
+                change_cursor: a.change_cursor,
                 thread_ids: a.thread_ids,
                 timeout_ms: a.timeout_ms,
                 include_text: a.text,

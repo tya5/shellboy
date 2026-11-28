@@ -285,13 +285,13 @@ would also stop correct long commands.
   `execution_id`. This also works for a Thread-owned service execution with no
   Run. For output, wait with `shell_output` and the saved `shell read` cursor,
   then read again and put the new read cursor in the next condition. On `shellboy wait`,
-  `--after` is only for `thread_settled` (the separate `events wait` has its own cursor). Do not use a loop you
+  `--settlement-cursor` is only for `thread_settled` (the separate `events wait` has its own cursor). Do not use a loop you
   write such as `until grep ...; do sleep 1; done`. The wait is saved, has a
   timeout, and a timeout leaves the shell running. The timeout includes time
   waiting for admission: the CLI retries capacity refusals itself and reports
   `admission_wait_ms` and `admission_refusals` in the result. If the deadline
   expires before admission, the snapshot is empty and `cursor` stays at the
-  supplied `--after` position.
+  supplied `--settlement-cursor` position.
 - Do not wait for other work (another process, a build, a child) by polling
   `pgrep`, `ps`, or similar. Wait on the Shellboy target: the shell's
   `execution_id`. For child requests, end your Turn and await normal reply delivery.
@@ -374,7 +374,7 @@ replaces repeated `thread list` / `run get` calls:
 
 ```sh
 shellboy events wait --thread CHILD_A --thread CHILD_B  # baseline
-shellboy events wait --after 'CURSOR' --thread CHILD_A --thread CHILD_B --timeout-ms 30000
+shellboy events wait --change-cursor 'CURSOR' --thread CHILD_A --thread CHILD_B --timeout-ms 30000
 ```
 
 Models: pass `--thread` with other Threads' IDs and never your own. Your own adoption of input,
@@ -384,7 +384,7 @@ for tools and clients outside a model Turn.
 
 `status:"changed"` lists the Threads that changed (`changes[].thread_id`); then read
 their saved state (`thread get`, `turn get`, `history list`); `thread get.activity` shows the
-latest Run, Turn and attempt state, recovery reason and owned shell count in one read. Keep `result.cursor`, even
+latest Run, Turn and attempt state, recovery reason and owned shell count in one read. Keep `result.change_cursor`, even
 after `timeout`. While `more:true`, call again immediately with the returned
 cursor and the same filters, then reread the indicated saved facts. On
 `resync_required`, drop tentative previews, reread everything you track, and
@@ -401,15 +401,17 @@ request lifecycle: models use `message ask --thread` and finish their Turn to re
 
 ```sh
 shellboy wait --conditions-json '[{"type":"thread_settled","thread_ids":["CHILD_A","CHILD_B"],"states":["completed","recovery_wait","failed","stopped"]}]'
-shellboy wait --conditions-json '[{"type":"thread_settled","thread_ids":["CHILD_A","CHILD_B"],"states":["completed","recovery_wait","failed","stopped"]}]' --after 'CURSOR'
+shellboy wait --conditions-json '[{"type":"thread_settled","thread_ids":["CHILD_A","CHILD_B"],"states":["completed","recovery_wait","failed","stopped"]}]' --settlement-cursor 'CURSOR'
 ```
 
 A `thread_settled` condition that includes your own Thread returns `self_wait`; that Thread cannot settle while you wait.
 Direct waits on your invoking Run, Turn or shell fail with `self_wait`; indirect
 dependency cycles are not detected and can time out.
 
-Keep `result.cursor` even on timeout and pass it with unchanged conditions.
-Read `result.snapshot.changes`; `snapshot.more` means continue with that cursor.
+Keep `result.settlement_cursor` even on timeout and pass it with unchanged conditions.
+Do not substitute a `change_cursor` from `events wait` or a byte cursor from `shell read`.
+An admission timeout has no owner observation: it only echoes a supplied settlement cursor
+unchanged. Read `result.snapshot.changes`; `snapshot.more` means continue with that cursor.
 This also catches a finish/restart or recovery/resume between calls and survives
 owner restart. A wait matches any condition, so inspect `matched`. Compare the
 settlement's Run and (when present) Turn IDs with the IDs returned by your action

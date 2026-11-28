@@ -231,7 +231,7 @@ mod tests {
             let key = format!("wait.pending.{operation}");
             let mut client = tokio::spawn(async move {
                 crate::ipc::call(&data, Command::Wait(WaitArgs {
-                    after: None,
+                    settlement_cursor: None,
                     conditions: vec![WaitCondition::RunEnded { run_id: "run".into() }],
                     timeout_ms: 120000,
                 }), Some(operation), None).await

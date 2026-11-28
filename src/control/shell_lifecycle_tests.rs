@@ -727,7 +727,7 @@ async fn failed_self_stop_owner_does_not_preempt_another_saved_reply_grace() {
                 execution_id: execution.clone(),
             }],
             timeout_ms: 30_000,
-            after: None,
+            settlement_cursor: None,
         }),
     )
     .await;

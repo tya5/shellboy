@@ -269,7 +269,7 @@ shellboy shell read --execution EXECUTION_ID --cursor CURSOR --limit-bytes 65536
 
 The cursor belongs to this execution. After a match, read with the saved cursor
 and put only the new `shell read` cursor in the next `shell_output` condition,
-not `--after`. A match can mean more bytes **or** that the execution ended.
+not `--settlement-cursor`. A match can mean more bytes **or** that the execution ended.
 An empty page is not EOF: inspect `output_complete` for the read and check the
 saved execution state separately with `shell get`. A terminal execution can
 have incomplete output, and a retained window can omit an older prefix.

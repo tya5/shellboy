@@ -516,7 +516,7 @@ impl ThreadSetArgs {
 
 impl WaitArgs {
     fn validate(&self) -> Result<(), ApiError> {
-        crate::thread_observation::validate(&self.conditions, self.after.as_deref())?;
+        crate::thread_observation::validate(&self.conditions, self.settlement_cursor.as_deref())?;
         if self.conditions.is_empty() {
             return Err(invalid("wait requires at least one condition"));
         }
@@ -668,7 +668,7 @@ impl ConnectionTestArgs {
 }
 impl EventsWaitArgs {
     fn validate(&self) -> Result<(), ApiError> {
-        if let Some(after) = &self.after {
+        if let Some(after) = &self.change_cursor {
             EventCursor::decode(after)?;
         }
         if self.thread_ids.len() > MAX_EVENT_THREAD_FILTER {

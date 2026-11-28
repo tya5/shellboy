@@ -1674,7 +1674,12 @@ impl Form {
                     ),
                     f("target", "対象ID", c.turn.clone(), Text),
                     f("cursor", "出力観測の開始cursor", String::new(), Text),
-                    f("after", "前回waitのcursor", String::new(), Text),
+                    f(
+                        "settlement_cursor",
+                        "前回waitのsettlement_cursor",
+                        String::new(),
+                        Text,
+                    ),
                     f(
                         "settled_states",
                         "会話の観測状態（空白区切り）",
@@ -1705,7 +1710,7 @@ impl Form {
                         Command::Wait(WaitArgs {
                             conditions,
                             timeout_ms: form.number("timeout")?,
-                            after: form.optional("after")?,
+                            settlement_cursor: form.optional("settlement_cursor")?,
                         })
                     })
                 },

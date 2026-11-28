@@ -156,7 +156,7 @@ async fn cli_wait_retries_only_definite_admission_refusals_until_deadline() {
             run_id: "run".into(),
         }],
         timeout_ms: 2350,
-        after: Some("fixture-cursor".into()),
+        settlement_cursor: Some("fixture-cursor".into()),
     };
     let mut attempts = Vec::new();
     let response = super::super::retry_cli_wait(args.clone(), None, |args, operation| {
@@ -174,7 +174,7 @@ async fn cli_wait_retries_only_definite_admission_refusals_until_deadline() {
     assert_eq!(response.operation_id, "fixture.0:wait");
     let result = response.result.unwrap();
     assert_eq!(result["status"], "timeout");
-    assert_eq!(result["cursor"], "fixture-cursor");
+    assert_eq!(result["settlement_cursor"], "fixture-cursor");
     assert_eq!(result["snapshot"], json!({"conditions": []}));
     assert_eq!(result["admission_wait_ms"], 2350);
     assert_eq!(result["admission_refusals"], 6);
@@ -206,7 +206,7 @@ async fn parked_waits_leave_ordinary_and_stop_admission_available() {
     let mut accepted = Vec::new();
     let wait = || {
         Command::Wait(WaitArgs {
-            after: None,
+            settlement_cursor: None,
             conditions: vec![WaitCondition::RunEnded {
                 run_id: "run".into(),
             }],
@@ -218,7 +218,7 @@ async fn parked_waits_leave_ordinary_and_stop_admission_available() {
             wait()
         } else {
             Command::EventsWait(EventsWaitArgs {
-                after: None,
+                change_cursor: None,
                 thread_ids: Vec::new(),
                 timeout_ms: 60000,
                 include_text: false,
@@ -299,7 +299,7 @@ async fn refused_wait_frame_survives_native_pipe_close() {
     let client = ClientOptions::new().open(&address).unwrap();
     server.connect().await.unwrap();
     let command = Command::EventsWait(EventsWaitArgs {
-        after: None,
+        change_cursor: None,
         thread_ids: Vec::new(),
         timeout_ms: 60000,
         include_text: false,

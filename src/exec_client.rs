@@ -296,7 +296,7 @@ impl Session {
         self.request(
             "wait",
             Command::Wait(WaitArgs {
-                after: None,
+                settlement_cursor: None,
                 conditions: vec![condition],
                 timeout_ms: remaining,
             }),

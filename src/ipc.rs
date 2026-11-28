@@ -450,7 +450,7 @@ where
                 status: crate::protocol::WaitStatus::Timeout,
                 matched: Vec::new(),
                 snapshot: serde_json::json!({"conditions": []}),
-                cursor: args.after,
+                settlement_cursor: args.settlement_cursor,
                 reason: Some(crate::protocol::wait_timeout_reason(
                     budget.as_millis() as u64
                 )),
@@ -1249,7 +1249,7 @@ mod frame_delivery_tests {
                 action: crate::protocol::DraftImageAction::Begin { encoded_bytes: 10 },
             }),
             Command::Wait(crate::protocol::WaitArgs {
-                after: None,
+                settlement_cursor: None,
                 conditions: vec![crate::protocol::WaitCondition::RunEnded { run_id: "r".into() }],
                 timeout_ms: 0,
             }),

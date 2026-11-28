@@ -1558,7 +1558,7 @@ async fn a_stored_key_change_wakes_a_config_wait_and_a_refused_one_does_not() {
         let (_owner, control) = start(root.path()).await;
         let wait = |after: Option<String>| {
             Command::EventsWait(shellboy::protocol::EventsWaitArgs {
-                after,
+                change_cursor: after,
                 thread_ids: vec![],
                 timeout_ms: 0,
                 include_text: false,
@@ -1572,13 +1572,13 @@ async fn a_stored_key_change_wakes_a_config_wait_and_a_refused_one_does_not() {
         assert_eq!(error.code, ErrorCode::InvalidArgument);
         let refused = call(
             &control,
-            wait(baseline["cursor"].as_str().map(str::to_owned)),
+            wait(baseline["change_cursor"].as_str().map(str::to_owned)),
         )
         .await
         .unwrap();
         assert_eq!(refused["config_changed"], false);
 
-        let mut cursor = refused["cursor"].as_str().map(str::to_owned);
+        let mut cursor = refused["change_cursor"].as_str().map(str::to_owned);
         let steps = [
             (set("proxy", KEY), true),
             (set("proxy", KEY), false),
@@ -1590,7 +1590,7 @@ async fn a_stored_key_change_wakes_a_config_wait_and_a_refused_one_does_not() {
             call(&control, command).await.unwrap();
             let seen = call(&control, wait(cursor.take())).await.unwrap();
             assert_eq!(seen["config_changed"], marks);
-            cursor = seen["cursor"].as_str().map(str::to_owned);
+            cursor = seen["change_cursor"].as_str().map(str::to_owned);
         }
 
         // A hand-edited entry with a blank key reports no stored key, so setting

@@ -1947,7 +1947,7 @@ impl std::fmt::Debug for ConnectionTestArgs {
             .finish()
     }
 }
-args!(EventsWaitArgs { #[serde(default, skip_serializing_if="Option::is_none")] after: Option<String>, #[serde(default, skip_serializing_if="Vec::is_empty")] thread_ids: Vec<String>, #[serde(default = "timeout_ms")] timeout_ms: u64, #[serde(default, skip_serializing_if="std::ops::Not::not")] include_text: bool, #[serde(default, skip_serializing_if="std::ops::Not::not")] include_reasoning_activity: bool, #[serde(default, skip_serializing_if="std::ops::Not::not")] include_output: bool });
+args!(EventsWaitArgs { #[serde(default, skip_serializing_if="Option::is_none")] change_cursor: Option<String>, #[serde(default, skip_serializing_if="Vec::is_empty")] thread_ids: Vec<String>, #[serde(default = "timeout_ms")] timeout_ms: u64, #[serde(default, skip_serializing_if="std::ops::Not::not")] include_text: bool, #[serde(default, skip_serializing_if="std::ops::Not::not")] include_reasoning_activity: bool, #[serde(default, skip_serializing_if="std::ops::Not::not")] include_output: bool });
 record!(EventChange {
     thread_id: String,
     seq: u64
@@ -2015,7 +2015,7 @@ record!(EventAttemptEnd {
     #[serde(default, skip_serializing_if = "Option::is_none")] output_limit: Option<AttemptOutputLimit>,
     seq: u64
 });
-record!(EventsWaitResult { status: EventsWaitStatus, cursor: String, changes: Vec<EventChange>, more: bool, config_changed: bool, index_changed: bool, retention_changed: bool, #[serde(default, skip_serializing_if="Vec::is_empty")] recovery_transitions: Vec<EventRecoveryTransition>, #[serde(default, skip_serializing_if="Option::is_none")] live_text: Option<Vec<EventLiveText>>, #[serde(default, skip_serializing_if="Option::is_none")] attempt_ends: Option<Vec<EventAttemptEnd>>, #[serde(default, skip_serializing_if="Option::is_none")] output: Option<Vec<EventOutput>>, #[serde(default)] reasoning_activity: Vec<EventReasoningActivity> });
+record!(EventsWaitResult { status: EventsWaitStatus, change_cursor: String, changes: Vec<EventChange>, more: bool, config_changed: bool, index_changed: bool, retention_changed: bool, #[serde(default, skip_serializing_if="Vec::is_empty")] recovery_transitions: Vec<EventRecoveryTransition>, #[serde(default, skip_serializing_if="Option::is_none")] live_text: Option<Vec<EventLiveText>>, #[serde(default, skip_serializing_if="Option::is_none")] attempt_ends: Option<Vec<EventAttemptEnd>>, #[serde(default, skip_serializing_if="Option::is_none")] output: Option<Vec<EventOutput>>, #[serde(default)] reasoning_activity: Vec<EventReasoningActivity> });
 pub const MAX_EVENT_THREAD_FILTER: usize = 64;
 pub const MAX_EVENT_CHANGES: usize = 64;
 /// Opaque cursor: the owner instance that issued it and a position of that instance's change clock.
@@ -2030,7 +2030,7 @@ impl EventCursor {
         URL_SAFE_NO_PAD.encode(serde_json::to_vec(self).expect("event cursor serializes"))
     }
     pub fn decode(token: &str) -> Result<Self, ApiError> {
-        let bad = || invalid("events cursor is malformed; restart without --after");
+        let bad = || invalid("change_cursor is malformed; restart without --change-cursor");
         if token.len() > 1024 {
             return Err(bad());
         }
@@ -2042,7 +2042,7 @@ impl EventCursor {
         Ok(value)
     }
 }
-args!(WaitArgs { conditions: Vec<WaitCondition>, #[serde(default = "timeout_ms")] timeout_ms: u64, #[serde(default, skip_serializing_if="Option::is_none")] after: Option<String> });
+args!(WaitArgs { conditions: Vec<WaitCondition>, #[serde(default = "timeout_ms")] timeout_ms: u64, #[serde(default, skip_serializing_if="Option::is_none")] settlement_cursor: Option<String> });
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
@@ -2574,7 +2574,7 @@ record!(HistoryListFilters {
 pub type HistoryListPage = RecordPage<HistorySnippet, HistoryListFilters>;
 pub type RelationListPage = RecordPage<RelationItem, RelationListFilters>;
 
-record!(WaitResult { status: WaitStatus, matched: Vec<WaitCondition>, snapshot: Value, #[serde(default, skip_serializing_if = "Option::is_none")] cursor: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] reason: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] hint: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] admission_wait_ms: Option<u64>, #[serde(default, skip_serializing_if = "Option::is_none")] admission_refusals: Option<u64> });
+record!(WaitResult { status: WaitStatus, matched: Vec<WaitCondition>, snapshot: Value, #[serde(default, skip_serializing_if = "Option::is_none")] settlement_cursor: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] reason: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] hint: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] admission_wait_ms: Option<u64>, #[serde(default, skip_serializing_if = "Option::is_none")] admission_refusals: Option<u64> });
 pub(crate) fn wait_timeout_reason(timeout_ms: u64) -> String {
     format!("wait reached its {timeout_ms} ms deadline; targets continue")
 }

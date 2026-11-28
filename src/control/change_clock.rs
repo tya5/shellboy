@@ -1496,7 +1496,7 @@ mod tests {
         };
         let reply = serde_json::to_vec(&crate::protocol::EventsWaitResult {
             status: crate::protocol::EventsWaitStatus::Changed,
-            cursor: "c".repeat(1024),
+            change_cursor: "c".repeat(1024),
             changes: changes
                 .into_iter()
                 .map(|(thread_id, seq)| crate::protocol::EventChange { thread_id, seq })
@@ -1526,7 +1526,7 @@ mod tests {
             let (_root, owner, control, server) = crate::frontend::control_tests::fixture().await;
             let command = |after| {
                 Command::EventsWait(EventsWaitArgs {
-                    after,
+                    change_cursor: after,
                     thread_ids: vec![],
                     timeout_ms: 600_000,
                     include_text,
@@ -1540,7 +1540,7 @@ mod tests {
                     command(None),
                 ))
                 .await;
-            let at = baseline.result.unwrap()["cursor"]
+            let at = baseline.result.unwrap()["change_cursor"]
                 .as_str()
                 .unwrap()
                 .to_owned();
@@ -1592,7 +1592,7 @@ mod tests {
         let (_root, owner, control, server) = crate::frontend::control_tests::fixture().await;
         let command = |after: Option<String>| {
             Command::EventsWait(EventsWaitArgs {
-                after,
+                change_cursor: after,
                 thread_ids: vec![],
                 timeout_ms: 0,
                 include_text: true,
@@ -1646,7 +1646,7 @@ mod tests {
             Request::new(
                 uuid::Uuid::new_v4().to_string(),
                 Command::EventsWait(EventsWaitArgs {
-                    after,
+                    change_cursor: after,
                     thread_ids: vec!["t".into()],
                     timeout_ms: 0,
                     include_text: true,
@@ -1656,7 +1656,7 @@ mod tests {
             )
         };
         let baseline = control.request(request(None)).await.result.unwrap();
-        let cursor = baseline["cursor"].as_str().unwrap().to_owned();
+        let cursor = baseline["change_cursor"].as_str().unwrap().to_owned();
         guard.received(std::time::Instant::now());
         let idle = control
             .request(request(Some(cursor.clone())))
@@ -1664,7 +1664,7 @@ mod tests {
             .result
             .unwrap();
         assert_eq!(idle["status"], "timeout");
-        assert_eq!(idle["cursor"], cursor);
+        assert_eq!(idle["change_cursor"], cursor);
         assert_eq!(idle["live_text"][0]["attempt_id"], "fixture-attempt");
         assert!(idle["live_text"][0]["receive_age_ms"].is_number());
         assert_eq!(idle["live_text"][0]["deltas"], serde_json::json!([]));
@@ -1687,7 +1687,7 @@ mod tests {
             Request::new(
                 uuid::Uuid::new_v4().to_string(),
                 Command::EventsWait(EventsWaitArgs {
-                    after,
+                    change_cursor: after,
                     thread_ids: vec!["thread".into()],
                     timeout_ms: 3_600_000,
                     include_text: false,
@@ -1697,7 +1697,7 @@ mod tests {
             )
         };
         let baseline = control.request(wait(None)).await.result.unwrap();
-        let cursor = baseline["cursor"].as_str().unwrap().to_owned();
+        let cursor = baseline["change_cursor"].as_str().unwrap().to_owned();
         let after = EventCursor::decode(&cursor).unwrap();
         let waiting = {
             let control = control.clone();
@@ -1712,7 +1712,7 @@ mod tests {
         let result = response.result.unwrap();
         assert_eq!(result["status"], "changed");
         assert_eq!(result["changes"][0]["thread_id"], "thread");
-        let next = EventCursor::decode(result["cursor"].as_str().unwrap()).unwrap();
+        let next = EventCursor::decode(result["change_cursor"].as_str().unwrap()).unwrap();
         assert!(next.seq > after.seq);
         server.shutdown().await.unwrap();
         control.shutdown().await.unwrap();
@@ -1727,7 +1727,7 @@ mod tests {
             Request::new(
                 uuid::Uuid::new_v4().to_string(),
                 Command::EventsWait(EventsWaitArgs {
-                    after,
+                    change_cursor: after,
                     thread_ids: vec!["t".into()],
                     timeout_ms: 3_600_000,
                     include_text: false,
@@ -1739,7 +1739,7 @@ mod tests {
         let baseline_response = control.request(wait(None)).await;
         assert!(baseline_response.ok, "{:?}", baseline_response.error);
         let baseline = baseline_response.result.unwrap();
-        let cursor = baseline["cursor"].as_str().unwrap().to_owned();
+        let cursor = baseline["change_cursor"].as_str().unwrap().to_owned();
         let guard = control.change_clock.live_text_guard("t", "attempt");
         let started_response = control.request(wait(Some(cursor.clone()))).await;
         assert!(started_response.ok, "{:?}", started_response.error);
@@ -1750,7 +1750,7 @@ mod tests {
             started["reasoning_activity"][0]["received_bytes"],
             Value::Null
         );
-        let cursor = started["cursor"].as_str().unwrap().to_owned();
+        let cursor = started["change_cursor"].as_str().unwrap().to_owned();
 
         control.stream_delta("t", "attempt", "秘密", true, 0);
         let progress_response = control.request(wait(Some(cursor))).await;
@@ -1763,7 +1763,7 @@ mod tests {
         );
         assert_eq!(progress.get("live_text"), None);
         assert_eq!(progress["reasoning_activity"][0].get("text"), None);
-        let cursor = progress["cursor"].as_str().unwrap().to_owned();
+        let cursor = progress["change_cursor"].as_str().unwrap().to_owned();
         drop(guard);
         let ended_response = control.request(wait(Some(cursor))).await;
         assert!(ended_response.ok, "{:?}", ended_response.error);
@@ -1788,7 +1788,7 @@ mod tests {
             Request::new(
                 uuid::Uuid::new_v4().to_string(),
                 Command::EventsWait(EventsWaitArgs {
-                    after,
+                    change_cursor: after,
                     thread_ids: vec![thread.to_owned()],
                     timeout_ms: 3_600_000,
                     include_text,
@@ -1798,7 +1798,7 @@ mod tests {
             )
         };
         let result = control.request(wait(None, "t", true)).await.result.unwrap();
-        let mut at = result["cursor"].as_str().unwrap().to_owned();
+        let mut at = result["change_cursor"].as_str().unwrap().to_owned();
         // A plain poll elsewhere must stay asleep throughout and still get its hint at the end.
         let plain_at = at.clone();
         let plain = {
@@ -1824,7 +1824,7 @@ mod tests {
                 let response = control.request(wait(Some(at.clone()), "t", true)).await;
                 assert!(response.ok, "{:?}", response.error);
                 let value = response.result.unwrap();
-                at = value["cursor"].as_str().unwrap().to_owned();
+                at = value["change_cursor"].as_str().unwrap().to_owned();
                 assert_eq!(value["status"], "text");
                 let attempt = &value["live_text"][0];
                 assert_eq!(attempt["gap"], false);
@@ -1866,7 +1866,7 @@ mod tests {
                             .request(Request::new(
                                 uuid::Uuid::new_v4().to_string(),
                                 Command::EventsWait(EventsWaitArgs {
-                                    after: None,
+                                    change_cursor: None,
                                     thread_ids: vec![],
                                     timeout_ms: 0,
                                     include_text: true,

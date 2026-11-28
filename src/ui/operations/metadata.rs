@@ -64,7 +64,7 @@ impl Form {
             "limit" => FieldId::Limit,
             "since" => FieldId::Since,
             "until" => FieldId::Until,
-            "after" => FieldId::After,
+            "settlement_cursor" => FieldId::SettlementCursor,
             "memory" => FieldId::Memory,
             "command_contains" => FieldId::CommandContains,
             "exit_code" => FieldId::ExitCode,
@@ -1276,7 +1276,7 @@ fn field_label_for(id: FieldId, language: crate::config::UiLanguage) -> &'static
         ),
         FieldId::Until => local!(language, "終了日時（未満）", "End time (exclusive)"),
         FieldId::SinceNode => local!(language, "開始履歴ノードID", "Starting history node ID"),
-        FieldId::After => local!(language, "前回の待機cursor", "Previous wait cursor"),
+        FieldId::SettlementCursor => local!(language, "前回の待機cursor", "Previous wait cursor"),
         FieldId::Memory => local!(language, "メモリ状態", "Memory status"),
         FieldId::CommandContains => local!(language, "コマンドを含む", "Command contains"),
         FieldId::ExitCode => local!(language, "終了コード", "Exit code"),
@@ -1515,7 +1515,7 @@ fn field_help_for(id: FieldId, language: crate::config::UiLanguage) -> &'static 
             "RFC3339の終了境界です。開始日時以上・終了日時未満で保存済みの値を選びます。",
             "RFC3339 end boundary. Saved values are selected from the start inclusive to the end exclusive."
         ),
-        FieldId::After => local!(
+        FieldId::SettlementCursor => local!(
             language,
             "前回waitのcursorを指定し、同じ条件で保存された後続の状態変更を観測します。",
             "Use the previous wait cursor to observe later saved changes under the same conditions."

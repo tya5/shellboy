@@ -281,7 +281,7 @@ async fn observe_inner(
     if args.conditions.is_empty() {
         return Err(invalid("wait requires at least one condition"));
     }
-    crate::thread_observation::validate(&args.conditions, args.after.as_deref())?;
+    crate::thread_observation::validate(&args.conditions, args.settlement_cursor.as_deref())?;
     if let Some(origin) = &caller {
         let own = args.conditions.iter().any(|condition| match condition {
             WaitCondition::ThreadSettled { thread_ids, .. } => {
@@ -335,7 +335,7 @@ async fn observe_inner(
         ]);
     }
     let subscription = Arc::new(control.waits.keyed.subscribe(keys));
-    let mut thread_after = args.after.clone();
+    let mut thread_after = args.settlement_cursor.clone();
     let duration = Duration::from_millis(args.timeout_ms);
     let started = tokio::time::Instant::now();
     let mut guard = None;
@@ -346,7 +346,7 @@ async fn observe_inner(
         keyed.as_mut().enable();
         let registration = subscription.clone();
         let mut query = args.clone();
-        query.after = thread_after.clone();
+        query.settlement_cursor = thread_after.clone();
         let origin = caller.clone();
         let durable_id = operation_id.clone();
         #[cfg(test)]
@@ -518,15 +518,6 @@ fn outcome(
     let Some(status) = status else {
         return Ok(None);
     };
-    let cursor = observation.cursor.clone().or_else(|| {
-        observation.matched.iter().find_map(|condition| {
-            if let WaitCondition::ShellOutput { cursor, .. } = condition {
-                Some(cursor.clone())
-            } else {
-                None
-            }
-        })
-    });
     let reason = match status {
         WaitStatus::Timeout => Some(crate::protocol::wait_timeout_reason(args.timeout_ms)),
         WaitStatus::Cancelled => Some("observation cancelled; targets continue".into()),
@@ -539,7 +530,7 @@ fn outcome(
         status,
         matched: observation.matched.clone(),
         snapshot: observation.snapshot.clone(),
-        cursor,
+        settlement_cursor: observation.cursor.clone(),
         reason,
         hint: None,
         admission_wait_ms: None,
@@ -563,8 +554,12 @@ fn inspect(
         interrupted: false,
         cursor: None,
     };
-    let thread_report =
-        crate::thread_observation::observe(db, &args.conditions, args.after.as_deref(), initial)?;
+    let thread_report = crate::thread_observation::observe(
+        db,
+        &args.conditions,
+        args.settlement_cursor.as_deref(),
+        initial,
+    )?;
     let mut snapshots = Vec::new();
     for condition in &args.conditions {
         match condition {
@@ -796,7 +791,7 @@ mod tests {
     }
     fn args(condition: WaitCondition, timeout_ms: u64) -> WaitArgs {
         WaitArgs {
-            after: None,
+            settlement_cursor: None,
             conditions: vec![condition],
             timeout_ms,
         }
@@ -1304,7 +1299,7 @@ mod tests {
             control.clone(),
             "any".into(),
             WaitArgs {
-                after: None,
+                settlement_cursor: None,
                 conditions: vec![
                     WaitCondition::TurnCompleted {
                         turn_id: "tb".into(),
@@ -1815,7 +1810,7 @@ mod tests {
             Request::new(
                 uuid::Uuid::new_v4().to_string(),
                 Command::EventsWait(EventsWaitArgs {
-                    after,
+                    change_cursor: after,
                     thread_ids: vec!["streaming".into()],
                     timeout_ms: 600_000,
                     include_text: true,
@@ -1825,7 +1820,7 @@ mod tests {
             )
         };
         let first = control.request(poll(None)).await.result.unwrap();
-        let mut at = first["cursor"].as_str().unwrap().to_owned();
+        let mut at = first["change_cursor"].as_str().unwrap().to_owned();
         let before = control
             .waits
             .observations
@@ -1838,7 +1833,7 @@ mod tests {
                 .result
                 .unwrap();
             assert_eq!(value["status"], "text");
-            at = value["cursor"].as_str().unwrap().to_owned();
+            at = value["change_cursor"].as_str().unwrap().to_owned();
         }
         assert_eq!(
             control
@@ -1961,7 +1956,7 @@ mod tests {
             .await
             .unwrap();
         let query = WaitArgs {
-            after: None,
+            settlement_cursor: None,
             conditions: vec![
                 WaitCondition::ShellEnded {
                     execution_id: "sa".into(),
@@ -2053,7 +2048,7 @@ mod reply_received_tests {
                 message_id: "m".into(),
             }],
             timeout_ms: 0,
-            after: None,
+            settlement_cursor: None,
         };
         let pending = inspect(&db, &args, None, true).unwrap();
         assert!(pending.matched.is_empty());

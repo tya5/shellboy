@@ -83,7 +83,7 @@ async fn marker_case(rollback: bool) {
                 .request(Request::new(
                     uuid::Uuid::new_v4().to_string(),
                     Command::EventsWait(EventsWaitArgs {
-                        after,
+                        change_cursor: after,
                         thread_ids: vec![],
                         timeout_ms,
                         include_text: false,
@@ -116,7 +116,7 @@ async fn marker_case(rollback: bool) {
     } else {
         let page = crate::test_watchdog::watchdog(
             "committed output entry",
-            events(Some(baseline.cursor), 60_000),
+            events(Some(baseline.change_cursor), 60_000),
         )
         .await
         .unwrap();

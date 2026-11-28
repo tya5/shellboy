@@ -377,11 +377,14 @@ fn readback_periods_memory_and_resumable_settlement_use_current_typed_args() {
     set(&mut wait, "condition", "thread_settled");
     set(&mut wait, "target", "thread-a thread-b");
     set(&mut wait, "settled_states", "completed recovery_wait");
-    set(&mut wait, "after", "previous-wait-cursor");
+    set(&mut wait, "settlement_cursor", "previous-wait-cursor");
     let Command::Wait(args) = wait.command(&c.cwd).unwrap() else {
         panic!()
     };
-    assert_eq!(args.after.as_deref(), Some("previous-wait-cursor"));
+    assert_eq!(
+        args.settlement_cursor.as_deref(),
+        Some("previous-wait-cursor")
+    );
     assert!(
         matches!(&args.conditions[0], WaitCondition::ThreadSettled {thread_ids, states}
         if thread_ids == &["thread-a", "thread-b"] && states == &["completed", "recovery_wait"])

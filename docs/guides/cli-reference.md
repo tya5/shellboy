@@ -488,15 +488,15 @@ timeout authorizes replay or interruption.
 
 ## Change hints: `events wait` (#243)
 
-`shellboy events wait [--after CURSOR] [--thread THREAD ...] [--timeout-ms N] [--text]
+`shellboy events wait [--change-cursor CURSOR] [--thread THREAD ...] [--timeout-ms N] [--text]
 [--reasoning-activity] [--output]` is a receipt-free long-poll. It answers "which Threads changed after this cursor?" without
 reading saved data, so a client can stop polling `run get` / `turn get` / `shell list`
 on a timer and read them only after a hint.
 
 | Result field | Meaning |
 |---|---|
-| `status` | `baseline` (no `--after`; returns the current cursor at once), `changed`, `timeout` (nothing before the timeout; default 30000 ms, 0 allowed), or `resync_required` |
-| `cursor` | Opaque; pass it as `--after` next time. Keep it even on `timeout`. Never parse it |
+| `status` | `baseline` (no `--change-cursor`; returns the current cursor at once), `changed`, `timeout` (nothing before the timeout; default 30000 ms, 0 allowed), or `resync_required` |
+| `change_cursor` | Opaque; pass it as `--change-cursor` next time. Keep it even on `timeout`. Never parse it |
 | `changes` | Up to 64 `{thread_id, seq}`, ordered by `seq` ascending. One entry per Thread: repeated changes merge into the latest |
 | `more` | `true` means further matching changes exist already; call again at once with `cursor` |
 | `config_changed` | A global config file write, a `credentials set` that newly stores a key or a `credentials clear` that removed one is newer than this caller's cursor; reread with `config get`. This mark has no Thread ID and does not depend on the Thread filter |
@@ -516,7 +516,7 @@ Rules:
   a preview or attempt-end signal is not saved answer text or proof of completion.
 - A change is a hint, not data. Read saved facts afterwards (`thread get`, `turn get`,
   `run get`, `history list`, `shell list`, `message get`). Intermediate states can be
-  skipped; use durable reads (`history list`, `wait` with `thread_settled --after`)
+  skipped; use durable reads (`history list`, `wait` with `thread_settled --settlement-cursor`)
   when every transition matters.
 - `resync_required` means the owner restarted or the cursor is older than the bounded
   window (the latest 4096 changed Threads are kept). Re-read everything you display,
@@ -525,7 +525,7 @@ Rules:
 - A cursor moves past changes to Threads your `--thread` filter excluded. When you add a Thread
   to the filter later, read it once yourself; the old cursor will not report its earlier changes.
 - `--thread` accepts up to 64 IDs (omit for all Threads). A cursor ahead of the owner or
-  malformed is `invalid_argument`; start again without `--after`.
+  malformed is `invalid_argument`; start again without `--change-cursor`.
 - At owner shutdown a pending poll ends with an error (`read_only: true`, `request_may_have_been_applied: false`); the next poll on the restarted owner returns `resync_required`.
 - No receipt is kept; after a lost reply simply ask again with the same cursor.
   The owner keeps no per-client buffer. The call holds one [wait permit](../design/protocol.md#ipc-admission) while it
@@ -550,7 +550,7 @@ Example: `{"status":"text","cursor":"eyJ2IjoxLC4uLn0","changes":[],"more":false,
 | `deltas[].offset` | Unicode scalar values (not bytes, not UTF-16 units) already streamed by this attempt, reasoning and refusal text included. Not a position in saved output |
 | `deltas[].reasoning` | `true` for model reasoning text |
 
-Start with a baseline (`--text` without `--after`): it returns the text already retained, so you join an answer under way.
+Start with a baseline (`--text` without `--change-cursor`): it returns the text already retained, so you join an answer under way.
 A Thread you were showing that is missing from `live_text` holds no text because its attempt ended. Discard the preview
 and read saved facts. While 16 attempts hold text, further attempts show no text; one enters later with `gap:true` when
 room frees up. A looping client can get `Local IPC work capacity is busy` at once when all
@@ -1098,7 +1098,7 @@ separate #41 work.
 
 ### Thread wait continuation and latest messages (#74)
 
-`wait --conditions-json JSON [--after CURSOR] [--timeout-ms N]` accepts
+`wait --conditions-json JSON [--settlement-cursor CURSOR] [--timeout-ms N]` accepts
 `{"type":"thread_settled","thread_ids":["A","B"],"states":["completed","recovery_wait","failed","stopped"]}`.
 The nonempty states filter is explicit; omit unwanted states. At most64 Thread
 IDs total (each at most128 bytes) and four distinct states are accepted; repeated
@@ -1109,9 +1109,16 @@ Turn identities; `at=null` means not recorded, never a guessed observation time.
 live shells (`starting`/`running`/`stopping`) of the watched Threads' live Runs with
 `thread_id`, `run_id`, `execution_id` and `elapsed_ms`: a finished Turn does not settle
 a Thread whose Run still owns one. It is saved-state information, not a stop or a timeout.
-`cursor` is the Thread continuation cursor when these conditions are present,
-otherwise the existing shell-output cursor. `snapshot.more` announces another
-saved matching change. For `thread_settled`, keep the cursor on timeout too and pass it as `--after` with unchanged conditions. It is independent of owner instance. Cursor anchors invalidated by data removal require a fresh observation; external SQL editing/VACUUM is not a supported continuation path. Without `--after`, the Thread wait reports current settled states, not arbitrary history. To start at recent saved output, use `shell read --tail` without a cursor. For `shell_output`, use `shell read` at the saved read cursor and put the resulting cursor in the next condition, not `--after`. A model wait returns `self_wait` if a `thread_settled` condition includes its invoking Thread, or if a condition targets its invoking Run, Turn or shell; dependency cycles are not detected and can time out.
+`settlement_cursor` is issued only by the Thread settlement observer. A shell-only wait has no top-level cursor; use the byte cursor from `shell read` in `conditions[].cursor`. `snapshot.more` announces another
+saved matching change. For `thread_settled`, keep the cursor on timeout too and pass it as `--settlement-cursor` with unchanged conditions. It is independent of owner instance. Cursor anchors invalidated by data removal require a fresh observation; external SQL editing/VACUUM is not a supported continuation path. Without `--settlement-cursor`, the Thread wait reports current settled states, not arbitrary history. To start at recent saved output, use `shell read --tail` without a cursor. For `shell_output`, use `shell read` at the saved read cursor and put the resulting cursor in the next condition, not `--settlement-cursor`. A model wait returns `self_wait` if a `thread_settled` condition includes its invoking Thread, or if a condition targets its invoking Run, Turn or shell; dependency cycles are not detected and can time out.
+
+| Position | Issuer and next consumer | When it cannot be used |
+| --- | --- | --- |
+| `change_cursor` | `events wait` → `events wait --change-cursor` | On `resync_required`, reread displayed facts and continue from the returned cursor. |
+| `settlement_cursor` | `wait` with `thread_settled` → `wait --settlement-cursor` with unchanged conditions | On `cursor_expired`, start a fresh settlement observation. |
+| Shell byte `cursor` | `shell read` → `shell read --cursor` or `shell_output` condition for the same execution | Reread the retained range only when recoverable; otherwise report raw output unavailable. |
+
+Cursor families are not interchangeable. If CLI admission exhausts the budget, the timeout has no owner observation (`matched` and `snapshot.conditions` are empty) and only echoes the unchanged input `settlement_cursor`, if supplied. A later admitted wait can also show nonzero refusal counters, so use the observation evidence, not the counters alone.
 
 `thread list/get` keep `excerpt` and add `last_end_message` and `last_input` objects
 (or null when absent). The end message includes `node_id`, `turn_id`, `at`, `excerpt`

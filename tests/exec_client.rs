@@ -154,7 +154,7 @@ impl Fixture {
                     .unwrap()
                     .push(debug.split('(').next().unwrap_or_default().to_owned());
                 if let Command::EventsWait(args) = &invocation.request.command
-                    && args.after.is_some()
+                    && args.change_cursor.is_some()
                     && args.timeout_ms > 0
                 {
                     let held = gate.lock().unwrap().take();
@@ -195,12 +195,12 @@ impl Fixture {
                     }
                 }
                 if let Command::EventsWait(a) = &invocation.request.command
-                    && let Some(cursor) = a.after.clone()
+                    && let Some(cursor) = a.change_cursor.clone()
                     && swallow.load(std::sync::atomic::Ordering::SeqCst)
                 {
                     let result = EventsWaitResult {
                         status: EventsWaitStatus::Timeout,
-                        cursor,
+                        change_cursor: cursor,
                         changes: vec![],
                         more: false,
                         config_changed: false,
@@ -221,12 +221,12 @@ impl Fixture {
                     });
                     continue;
                 }
-                if matches!(&invocation.request.command, Command::EventsWait(a) if a.after.is_some())
+                if matches!(&invocation.request.command, Command::EventsWait(a) if a.change_cursor.is_some())
                     && resync.swap(false, std::sync::atomic::Ordering::SeqCst)
                 {
                     let result = EventsWaitResult {
                         status: EventsWaitStatus::ResyncRequired,
-                        cursor: EventCursor {
+                        change_cursor: EventCursor {
                             v: 1,
                             instance_id: "synthetic-other-instance".into(),
                             seq: 0,
@@ -1310,7 +1310,7 @@ async fn exec_waiting_on_an_ask_back(
                 uuid::Uuid::new_v4()
             ),
             Command::Wait(WaitArgs {
-                after: None,
+                settlement_cursor: None,
                 conditions: vec![WaitCondition::RunEnded {
                     run_id: run.clone(),
                 }],
@@ -2457,7 +2457,7 @@ async fn chat_follow_reads_the_turn_after_the_wait_returns() {
             .unwrap()
             .unwrap();
     assert_eq!(args.thread_ids.len(), 1);
-    assert!(args.after.is_some());
+    assert!(args.change_cursor.is_some());
     assert!(args.timeout_ms > 0);
     tokio::time::pause();
     let at = tokio::time::Instant::now();

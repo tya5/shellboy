@@ -29,7 +29,7 @@ async fn raw(
                 uuid::Uuid::new_v4()
             ),
             Command::EventsWait(EventsWaitArgs {
-                after: after.map(str::to_owned),
+                change_cursor: after.map(str::to_owned),
                 thread_ids: threads.iter().map(|id| (*id).to_owned()).collect(),
                 timeout_ms,
                 include_text: false,
@@ -55,7 +55,7 @@ async fn ev(
     raw(control, after, threads, timeout_ms).await.unwrap()
 }
 fn cursor(value: &Value) -> String {
-    value["cursor"].as_str().unwrap().to_owned()
+    value["change_cursor"].as_str().unwrap().to_owned()
 }
 fn ids(value: &Value) -> Vec<String> {
     value["changes"]
@@ -243,7 +243,7 @@ async fn baseline_order_merge_resume_filter_and_timeout() {
     // Resume: nothing new after the returned cursor; timeout 0 returns at once.
     let resumed = ev(&control, Some(&cursor(&result)), &[], 0).await;
     assert_eq!(resumed["status"], "timeout");
-    assert_eq!(resumed["cursor"], result["cursor"]);
+    assert_eq!(resumed["change_cursor"], result["change_cursor"]);
     // Filter.
     let only_b = ev(&control, Some(&base), &[&b], 0).await;
     assert_eq!(ids(&only_b), std::slice::from_ref(&b));

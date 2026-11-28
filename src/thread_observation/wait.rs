@@ -56,7 +56,7 @@ pub(crate) fn validate(conditions: &[WaitCondition], after: Option<&str>) -> Res
     }
     if after.is_some_and(|s| count == 0 || s.is_empty() || s.len() > CURSOR_BYTES) {
         return Err(invalid(
-            "after requires a thread_settled condition and a bounded nonempty cursor",
+            "settlement_cursor requires a thread_settled condition and a bounded nonempty cursor",
         ));
     }
     Ok(())

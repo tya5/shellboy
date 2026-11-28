@@ -822,7 +822,7 @@ impl Control {
             encode_result(
                 EventsWaitResult {
                     status: page.status,
-                    cursor,
+                    change_cursor: cursor,
                     changes: page
                         .changes
                         .into_iter()
@@ -855,7 +855,7 @@ impl Control {
             recovery_transitions: vec![],
             output: vec![],
         };
-        let Some(token) = args.after.as_deref() else {
+        let Some(token) = args.change_cursor.as_deref() else {
             let (head, text, activity) = self.change_clock.snapshot(
                 &args.thread_ids,
                 include_text,
@@ -1279,7 +1279,7 @@ mod cancel_tests {
         let wait_id = control.store.operation_epoch.mint();
         let original = request(
             Command::Wait(WaitArgs {
-                after: None,
+                settlement_cursor: None,
                 conditions: vec![WaitCondition::RunEnded {
                     run_id: "observation-target".into(),
                 }],

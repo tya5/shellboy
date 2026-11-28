@@ -1082,7 +1082,7 @@ async fn restart_required_config_write_publishes_events_wait_mark() {
         let baseline = request(
             &control,
             Command::EventsWait(EventsWaitArgs {
-                after: None,
+                change_cursor: None,
                 thread_ids: vec![],
                 timeout_ms: 0,
                 include_text: false,
@@ -1111,7 +1111,7 @@ async fn restart_required_config_write_publishes_events_wait_mark() {
         let observed = request(
             &control,
             Command::EventsWait(EventsWaitArgs {
-                after: baseline["cursor"].as_str().map(str::to_owned),
+                change_cursor: baseline["change_cursor"].as_str().map(str::to_owned),
                 thread_ids: vec!["unrelated-thread".into()],
                 timeout_ms: 0,
                 include_text: false,
@@ -1122,7 +1122,7 @@ async fn restart_required_config_write_publishes_events_wait_mark() {
         .await;
         assert_eq!(observed["config_changed"], true);
         assert_eq!(observed["changes"], json!([]));
-        let after_mark = observed["cursor"].as_str().unwrap().to_owned();
+        let after_mark = observed["change_cursor"].as_str().unwrap().to_owned();
 
         let no_op = set(
             &control,
@@ -1138,7 +1138,7 @@ async fn restart_required_config_write_publishes_events_wait_mark() {
         let after_no_op = request(
             &control,
             Command::EventsWait(EventsWaitArgs {
-                after: Some(after_mark),
+                change_cursor: Some(after_mark),
                 thread_ids: vec![],
                 timeout_ms: 0,
                 include_text: false,
@@ -1162,7 +1162,7 @@ async fn restart_required_config_write_publishes_events_wait_mark() {
         let after_refusal = request(
             &control,
             Command::EventsWait(EventsWaitArgs {
-                after: after_no_op["cursor"].as_str().map(str::to_owned),
+                change_cursor: after_no_op["change_cursor"].as_str().map(str::to_owned),
                 thread_ids: vec![],
                 timeout_ms: 0,
                 include_text: false,

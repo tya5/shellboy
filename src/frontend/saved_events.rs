@@ -32,7 +32,7 @@ pub(super) async fn wait_scoped(
         data_dir,
         instance,
         Command::EventsWait(EventsWaitArgs {
-            after,
+            change_cursor: after,
             thread_ids: thread.into_iter().collect(),
             timeout_ms,
             include_text,
