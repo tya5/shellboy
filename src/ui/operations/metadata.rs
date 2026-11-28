@@ -305,33 +305,56 @@ impl Form {
         }
     }
 
-    pub(super) fn help_paint_id(&self) -> [u8; 32] {
+    pub(super) fn describe_help(&self) -> HelpPresentation {
         let selected = self.fields.get(self.selected);
-        let field = self.selected_metadata().and_then(|metadata| {
-            selected.map(|input| {
-                let choices = match input.kind {
-                    Kind::Choice(choices) => Some(choices),
-                    _ => None,
-                };
-                let initial = (!matches!(input.kind, Kind::Multiline)).then(|| {
-                    let value = input.initial_value.as_str();
-                    &value[..value.char_indices().nth(80).map_or(value.len(), |(i, _)| i)]
-                });
-                (choices, initial, self.origin(metadata.default_origin))
-            })
-        });
-        popup::paint_id((
-            "form help",
-            self.operation,
-            selected.map(|field| field.name),
-            field,
-            self.language,
-            text_for(self.effect().text(), self.language),
-            matches!(self.build, FormBuilder::Client(_)),
-        ))
+        HelpPresentation {
+            operation: self.operation,
+            language: self.language,
+            effect: text_for(self.effect().text(), self.language),
+            client: matches!(self.build, FormBuilder::Client(_)),
+            rag_db: selected.is_some_and(|field| field.name == "db"),
+            field: self
+                .selected_metadata()
+                .zip(selected)
+                .map(|(metadata, input)| HelpField {
+                    id: metadata.field.id,
+                    choices: match input.kind {
+                        Kind::Choice(choices) => Some(choices),
+                        _ => None,
+                    },
+                    origin: self.origin(metadata.default_origin),
+                    initial: (!matches!(input.kind, Kind::Multiline))
+                        .then(|| input.initial_value.chars().take(80).collect()),
+                }),
+        }
     }
 
+    #[cfg(test)]
     pub(super) fn help_lines(&self) -> Vec<Line<'static>> {
+        self.describe_help().lines()
+    }
+}
+
+#[derive(Hash)]
+pub(super) struct HelpPresentation {
+    operation: OpKind,
+    language: UiLanguage,
+    effect: &'static str,
+    client: bool,
+    rag_db: bool,
+    field: Option<HelpField>,
+}
+
+#[derive(Hash)]
+struct HelpField {
+    id: FieldId,
+    choices: Option<&'static [&'static str]>,
+    origin: &'static str,
+    initial: Option<String>,
+}
+
+impl HelpPresentation {
+    pub(super) fn lines(&self) -> Vec<Line<'static>> {
         use crate::config::UiLanguage;
         use crate::operations::{Confirmation, IdKind, RequestIdPolicy, Route};
         let language = self.language;
@@ -340,15 +363,11 @@ impl Form {
         let spec = id.spec();
         let mut lines = vec![
             Line::from(text_for(id.meaning_text(), language)),
-            Line::from(text_for(self.effect().text(), language)),
+            Line::from(self.effect),
             Line::from(self.operation.cli()),
             Line::from(""),
         ];
-        if self
-            .fields
-            .get(self.selected)
-            .is_some_and(|field| field.name == "db")
-        {
+        if self.rag_db {
             let argument = crate::operations::RAG_DB_ARGUMENT;
             lines.push(Line::from(match language {
                 UiLanguage::Ja => format!("{}{sep}{}", argument.label, argument.meaning),
@@ -358,31 +377,29 @@ impl Form {
                 "空欄は起動時data-dir/rag.db。相対パスはTUI起動場所が基準です。会話履歴DBとは別です。",
                 "Empty uses launch data-dir/rag.db. Relative paths use the TUI launch directory. This is separate from the conversation history database.")));
         }
-        if let Some(field) = self.selected_metadata() {
+        if let Some(input) = &self.field {
+            let field = spec
+                .field(input.id)
+                .expect("selected Help field belongs to the operation");
             let label = text_for(field.field.label_text(id), language);
             lines.push(Line::from(match language {
                 UiLanguage::Ja => format!("選択項目: {label}"),
                 UiLanguage::En => format!("Selected field: {label}"),
             }));
             lines.push(Line::from(text_for(field.field.help_text(id), language)));
-            if let Some(input) = self.fields.get(self.selected)
-                && let Kind::Choice(choices) = input.kind
-            {
+            if let Some(choices) = input.choices {
                 let choices = choices.join(" / ");
                 lines.push(Line::from(match language {
                     UiLanguage::Ja => format!("このフォームの選択値: {choices}"),
                     UiLanguage::En => format!("Form choices: {choices}"),
                 }));
             }
-            let origin = self.origin(field.default_origin);
+            let origin = input.origin;
             lines.push(Line::from(match language {
                 UiLanguage::Ja => format!("初期値の出所: {origin}"),
                 UiLanguage::En => format!("Initial value source: {origin}"),
             }));
-            if let Some(input) = self.fields.get(self.selected)
-                && !matches!(input.kind, Kind::Multiline)
-            {
-                let initial = input.initial_value.chars().take(80).collect::<String>();
+            if let Some(initial) = &input.initial {
                 lines.push(Line::from(match (language, initial.is_empty()) {
                     (UiLanguage::Ja, false) => format!("このフォームを開いたときの値: {initial}"),
                     (UiLanguage::En, false) => format!("Value when this form opened: {initial}"),
@@ -485,7 +502,7 @@ impl Form {
             lines.push(Line::from(text_for(field.field.discovery.text(), language)));
         }
         lines.push(Line::from(""));
-        if matches!(self.build, FormBuilder::Client(_)) {
+        if self.client {
             lines.extend([
                 Line::from(local!(language, "このフォームの入力合計は1MiBまでです。ファイル入力の上限は各操作の既存規則に従います。", "Total form input is limited to 1 MiB. Each operation's existing file-input limit also applies.")),
                 Line::from(local!(language, "相対パスはTUI起動場所が基準です。現在のThread cwdで暗黙に解決しません。", "Relative paths use the TUI launch directory, not the current Thread cwd.")),
