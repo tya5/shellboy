@@ -341,6 +341,8 @@ fn mutation_owner_survives_saved_draft_install_receipt_body_eviction_and_other_r
         saved_id,
         "normal send acknowledgement keeps the owner ID"
     );
+    let saved_text = "unsent draft to restore";
+    ui.insert(saved_text, false);
     let text = "old body".repeat(1024);
     ui.apply(UiUpdate::History {
         pending: Default::default(),
@@ -421,6 +423,7 @@ fn mutation_owner_survives_saved_draft_install_receipt_body_eviction_and_other_r
         draft: Some(draft),
     });
     assert_eq!(ui.view().draft.draft_id, saved_id);
+    assert_eq!(ui.view().draft.text, saved_text);
 }
 
 #[test]
