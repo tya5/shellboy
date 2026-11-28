@@ -1,9 +1,19 @@
 # Shellboy Core v0.18.0
 
+## Terminal UI
+
+- **Close the terminal without stopping work (#311):** Running `shellboy` in an interactive terminal attaches to the running owner for the selected data directory, or starts a detached owner if none is running. Quitting the UI or losing the terminal leaves the owner and its work running. Relaunch against the same directory and open the conversation to restore its saved draft and scroll position. If the owner itself stops or changes, the UI does not silently reconnect or resend work.
+- **Inspect and act on the work you actually saw (#311):** The terminal reads saved History, pending messages, attachments, and work status from the owner. Inspecting another Thread does not change the selected conversation. Stop and Restart check that the displayed Run and Turn still match before acting. A stale view is refused rather than acting on newer work.
+- **More room for the conversation:** Empty work and held-input sections no longer take up conversation rows. Markdown rendering retries for omitted content stay within the loaded history window (#432).
+
 ## Interface changes
 
+- **Browse your guides without a running owner (#466, #473, #477):** `docs list`, `docs search`, and `docs get` work offline with the bundled guides and registered Markdown folders. Use `docs source add --name NAME --path PATH` to register a folder. Removing a source does not delete its files or change its search index. Keyword search can continue across pages, including past oversized names and through characters whose lowercase form uses more than one character. Follow `next_cursor` even on an empty page; if the source changed and the cursor expired, restart the search.
+- **Manage guide folders through the owner (#479):** IPC clients can list, add, or remove registrations in the config selected by the running owner, including a file chosen with `--config`. The owner refuses to overwrite changes made since the list was read. The standalone CLI still works without an owner.
+- **Add fresh facts to model requests (experimental, #468):** `context add --thread THREAD --name NAME --command STRING --timeout-ms N` registers a shell command for that Thread. Use `context list`, `get`, `set`, and `remove` to manage definitions. Commands run before each new conversation request, including tool continuations. They run concurrently with a required timeout per command; bounded output appears in registration order at the end of the request. Provider retries reuse the output. `thread request --attempt ATTEMPT` shows what was sent without rerunning commands. Use trusted, short, read-only commands: the provider and saved request inspection can see their output. Forks and children do not inherit them.
+- **Cancel a wait without stopping work (#311):** `operation cancel --operation ID` signals an in-flight `wait` on the same owner. The acknowledgement is not the outcome; read the original result. If cancellation wins it reports `cancelled`; losing the wait connection reports `interrupted`. Neither stops the Run. `attachment reload --thread THREAD` rereads selected files without sending to a model or changing the selection. Use `draft list` and `draft get` by operation ID to inspect saved submissions when an acknowledgement is missing.
 - **Read saved artifacts (#445, #458):** `artifact read` returns one regular file from an exact artifact version as base64. A `file:` artifact reads the saved file itself; a `shellboy-app:` folder takes a relative `--path` within that folder. Remote and network-share paths are not supported. On Windows, the reader normalizes eligible local verbatim drive paths before opening the file. The stored artifact URI stays unchanged.
-- **Find artifacts by current URI scheme (#461):** `artifact list --scheme SCHEME` searches live, non-archived Threads; add `--thread` to scope the filter to one Thread. Continue with the same filters whenever `next_cursor` is present, even after an empty page.
+- **Find artifacts by current URI scheme (#461):** `artifact list --scheme SCHEME` searches live, non-archived Threads; add `--thread` to scope the filter to one Thread. Continue with the same filters whenever `next_cursor` is present, even after an empty page. Results include the owning Thread’s title (#471).
 - **Register relative artifact paths (#460):** `artifact add` and `artifact update` drop `.` components when joining relative file paths or relative `shellboy-app:` folder paths to the working directory. The join preserves `..` and trailing separators, does not resolve symlinks, and leaves absolute paths and other explicit URIs unchanged.
 - **Named service endpoints (#462):** Give a service an optional name unique within its Thread with `service add --name NAME`. Rename with `service set --service ID --name NAME`, or clear with `--name ''`. Authenticated local callers can use `service endpoint --service ID` or `service endpoint --thread THREAD --name NAME` to read the current running execution's port and secret token. Lookup does not start the service; ordinary list and get results do not expose credentials. Do not log or save the endpoint response.
 - **Watch message delivery and shell placement (#423, #437):** `message get` can report why a message is held, including the exact execution ID when it is blocked by a foreground shell. Use `wait` with `message_delivered` to observe application. Running shell reads report `foreground`; moving a shell to the background changes that flag without stopping the shell or attributing the action to a particular person.
@@ -13,43 +23,50 @@
 - **Inspect work and recover safely (#311, #421, #431, #444, #452):** Start reading near the end of saved shell output with `shell read --tail`, then continue using its cursor. `operation get` has a typed receipt result; check it before resending uncertain input. A Run still stopping can report a saved stop-settlement failure in `run get` and in work `status`; an accepted stop is not proof of settlement. A shell list item without saved command text omits `command_characters`, and `run_id` can be null.
 - **Schedule commands and notices (#449):** Supply the scheduled program as one explicit command. Recurring schedules can opt into `--notify skipped`: the owning Thread receives a notice when an occurrence is skipped because the previous execution is still active. Notices are off by default.
 
-## Terminal UI
-
-- **More room for the conversation:** Empty work and held-input sections no longer take up conversation rows. Markdown rendering retries for omitted content stay within the loaded history window (#432).
-
 ## Guides and reliability
 
+- **Less CPU spent re-reading long histories (#465):** The owner does less History work when delivering queued input, preparing the next request, replaying saved input, and checking which context can be reclaimed. Existing History and retention rules are unchanged.
 - **Fixed attachment slots (#469):** The first adopted send fixes the attachment's slot. An unavailable file becomes a permanent omission on adoption. A change observed on a later adopted send also replaces the bytes in that slot with a permanent omission. Failed attempts do not fix or retire a slot. Attach the file again to send its current contents under a new attachment ID.
 - **Shell starts account for available descriptors (#450 item 3):** On Unix, admission checks live descriptor use, the cost of starting the shell, and headroom for owner IPC. A refused start reports `descriptor_budget` without launching the command or retrying it automatically. This applies to Run shells, services, and scheduled work.
 - **Instruction snapshots (#450 item 1):** Consecutive Turns reuse an unchanged instruction snapshot. History collection can reclaim snapshots no Turn references.
 - **Recover receipt capacity without a restart (#450 item 2):** When receipt space remains exhausted after reclamation and eligible current-epoch receipts exist, the owner can rotate its operation epoch. The triggering request is refused without being applied; older completed receipts become eligible for ordinary retention. Saved receipts keep replaying their saved outcomes while retained, and unknown old-epoch IDs cannot execute.
 - **Collect old scheduled and service executions (#450 item 4, #451):** Raw output can age out without an explicit collect, even below the size cap. Maintenance removes orphaned raw-deletion markers and eligible superseded schedule and service executions after raw collection, without deleting the latest execution from the definition.
 - **Retire stale pins and interrupted saves (#450 item 7):** Maintenance reconciles runtime pins when their work ends, including on failure or cancellation. At startup, the owner removes recognized temporary images left by interrupted saves, without touching unrelated temporary files.
-- **More reliable regression tests (#442, #447, #454):** Tests check saved outcomes and public reads instead of private bookkeeping, and use controlled observations for deadline and shutdown cases. These are test changes, not new runtime behavior.
 - **Guides and examples (#438, #439, #456):** The README includes a terminal demo. The guides explain when to delegate with an Ask, how to reuse project procedures and existing skills or MCP servers, and how to recover an uncertain result over IPC.
 
 ## Upgrade notes
 
-- **Backup and compatibility:** Back up the entire data directory before starting the new owner. Upgrade all components that connect to the owner at the same time. Database migrations 66 through 72 cover Run stop diagnostics, open reply duties, schedule notices, instruction-snapshot retention, artifact scheme indexing, optional service names, and saved attachment omissions.
-- **Protocol: 36 -> 51.** Versions 37-40 cover delivery observation, the exact Background result, the operation receipt result, and the shell output tail. Versions 41-44 remove immediate delivery and add Run stop diagnostics, shell foreground placement, and the open ask-back state. Versions 45-47 update shell list fields, schedule notices, and artifact content reads. Version 48 adds artifact scheme filtering; 49 adds named local service endpoints; 50 adds the operation epoch; 51 adds the owning Thread's title to scheme-filtered artifact lists (#471).
-
-- **Operation IDs (protocol 50):** When minting operation IDs over RPC, read `operation_epoch` from `Welcome` or `status`, rather than using `instance_id`. A refusal with `storage_limit`, reason `operation_epoch_rolled`, and `request_may_have_been_applied: false` means the request did not execute. A new attempt needs a fresh ID in the new epoch; reusing the refused ID returns `operation_expired`. This does not authorize retrying an uncertain outcome.
+- **Backup and compatibility:** Back up the entire data directory before starting the new owner. Upgrade all components that connect to the owner at the same time. To stop the owner, use `shellboy shutdown --data-dir DIR`; closing the TUI is no longer a shutdown. The owner applies database upgrades automatically. Published migrations 66–78 include saved stop diagnostics, reply duties, schedule notices, instruction retention, artifacts, service names, attachment omissions, History performance, and context definitions.
+- **IPC protocol changes since v0.17.0 (protocol 36):** Versions 37-40 cover delivery observation, the exact Background result, the operation receipt result, and the shell output tail. Versions 41-44 remove immediate delivery and add Run stop diagnostics, shell foreground placement, and the open ask-back state. Versions 45-47 update shell list fields, schedule notices, and artifact content reads. Version 48 adds artifact scheme filtering; 49 adds named local service endpoints; 50 adds the operation epoch; 51 adds the owning Thread's title to scheme-filtered artifact lists (#471); 52 adds experimental context commands. The #311 cutover adds owner-backed History, draft, attachment, activity and event reads, stale-selection checks and exact Wait cancellation; #479 adds owner configuration operations for Docs sources. Regenerate typed clients from `shellboy protocol schema` in the new release and use that release’s handshake version. Check the connected owner’s `Welcome` for capabilities. Honor cursors and typed refusals, and do not retry work against a replacement owner.
+- **Operation IDs (protocol 50):** When minting operation IDs over RPC, use the selected owner’s `operation_epoch` from `Welcome`, not its `instance_id`. Let the request connection mint the ID where possible. Rust IPC clients can use `ipc::call_with_welcome` (#478) to get the validated `Welcome` and reply from the same connection, including refusal replies. It does not add a wire operation. A refusal with `storage_limit`, reason `operation_epoch_rolled`, and `request_may_have_been_applied: false` means the request did not execute. A new attempt needs a fresh ID in the new epoch; reusing the refused ID returns `operation_expired`. For an uncertain result keep the original ID and inspect its receipt; absence does not prove the request was not applied.
+- **Docs clients and scripts:** Replace `rag search --scope docs` with explicit `docs index --source shellboy` followed by `rag search --scope source:shellboy`. Add `--dry-run` to preview without writing or making embedding calls. Indexing may incur embedding charges; offline `docs search` does not. Matching cached embeddings can be reused. For owner-routed edits, check `docs.source.registry`, list on that owner and pass its `content_hash` as `expected_hash`. Add uses an absolute path. On `operation_conflict` / `config_changed` with `written: false`, read the registry again before deciding whether to retry.
 
 | Surface | Before | After |
 | --- | --- | --- |
 | New Send and Ask delivery | `--deliver now` / `deliver: "now"` accepted | Not accepted; use default safe-boundary delivery or `complete` |
 | Open reply duties | `pending` | `pending` or `awaiting_own_ask` |
 | Shell list without saved command text | `command_characters: null` | `command_characters` omitted; do not interpret omission as zero |
+| `history read --node ID` | Body read | Exact node facts; pass a body option such as `--limit-bytes 65536` to read the body of one node |
 | `schedule.set` | Description required | Supply description, `notify`, or both |
 
 ---
 
 ## 日本語
 
+### ターミナルUI
+
+- **ターミナルを閉じても作業は続く (#311):** 対話端末で `shellboy` を起動すると、選択したデータディレクトリのオーナーに接続します。稼働中のオーナーがなければ、端末から独立したオーナーを起動します。UIを終了したり端末との接続が切れたりしても、オーナーと作業は止まりません。同じデータディレクトリで再起動し、会話を開くと、保存済みの下書きとスクロール位置が戻ります。オーナー自体が停止・交代した場合に、自動で再接続や再送はしません。
+- **表示した作業を確認して操作 (#311):** 履歴、保留メッセージ、添付、作業の状態はオーナーから読み取ります。別のThreadを調べても選択中の会話は変わりません。停止・再開は表示中のRunとTurnがまだ一致するかを確認し、表示が古ければ新しい作業に操作を適用せずに拒否します。
+- **会話の表示領域 (#432):** 作業や保留入力の欄が空なら行を取りません。省略されたMarkdownを再描画するときも、読み込んだ履歴の範囲を超えません。
+
 ### インターフェースの変更
 
+- **オーナーを起動せずにガイドを参照 (#466, #473, #477):** `docs list`、`docs search`、`docs get` は同梱ガイドと登録したMarkdownフォルダーをオフラインで読み取ります。`docs source add --name NAME --path PATH` で登録できます。登録を解除しても元のファイルや検索索引は変更しません。キーワード検索は長すぎる名前を越え、Unicodeの大小文字変換で文字が増える箇所でも、前のページに続いて検索できます。空のページでも `next_cursor` があれば続け、内容の変更で期限切れになった場合は最初から検索してください。
+- **オーナー経由でガイドの登録を編集 (#479):** IPCクライアントは、起動時に `--config` で選んだ場合も含め、稼働中のオーナーの設定にある登録を一覧・追加・削除できます。一覧取得後に設定が変わっていれば、上書きせずに拒否します。オーナーなしで使えるCLIも引き続き利用できます。
+- **モデルへの要求に最新の情報を追加 (実験的、#468):** `context add --thread THREAD --name NAME --command STRING --timeout-ms N` でThreadにシェルコマンドを登録し、`context list`、`get`、`set`、`remove` で管理します。ツール実行後の続きも含め、新しい会話要求ごとに並行して実行し、コマンドごとに必須のタイムアウトを適用します。上限内の出力は登録順で要求の末尾に加わり、プロバイダーへの再試行では再利用されます。`thread request --attempt ATTEMPT` は再実行せずに送信内容を表示します。出力はプロバイダーと保存済み要求の参照者に見えるため、信頼できる短い読み取り専用コマンドを使ってください。子Threadや分岐には引き継がれません。
+- **作業を止めずに待機を取り消す (#311):** `operation cancel --operation ID` は同じオーナーで進行中の `wait` に取消を要求します。受理は結果の確定ではありません。元の応答を確認してください。取消が先なら `cancelled`、待機接続が切れた場合は `interrupted` となり、どちらもRunは停止しません。`attachment reload --thread THREAD` は送信や選択の変更なしに添付を読み直します。送信の応答を受け取れなかった場合は、`draft list` や操作IDを指定した `draft get` で保存済みの送信を確認できます。
 - **保存済み成果物の読み取り (#445, #458):** `artifact read` は指定した版の通常ファイルを1つ、Base64で返します。`file:` は保存したファイル自体を、`shellboy-app:` はフォルダー内の相対 `--path` を読み取ります。リモートパスとネットワーク共有は対象外です。Windowsのローカルドライブの対象となる拡張パスは、読み取り時に正規化します。保存済みURIは変更しません。
-- **成果物をURIスキームで検索 (#461):** `artifact list --scheme SCHEME` は削除・アーカイブされていないThreadを横断して検索します。`--thread` を加えると対象を1つに絞れます。結果が空でも `next_cursor` があれば同じ条件で続けてください。
+- **成果物をURIスキームで検索 (#461):** `artifact list --scheme SCHEME` は削除・アーカイブされていないThreadを横断して検索します。`--thread` を加えると対象を1つに絞れます。結果が空でも `next_cursor` があれば同じ条件で続けてください。結果には所有Threadのタイトルも含まれます (#471)。
 - **成果物の相対パス (#460):** `artifact add` と `artifact update` は、相対ファイルパスや相対 `shellboy-app:` フォルダーパスを作業ディレクトリに結合するとき、`.` を取り除きます。`..` と末尾の区切りは残し、シンボリックリンクは解決しません。絶対パスやそれ以外の明示的なURIは変更しません。
 - **名前付きサービスの接続先 (#462):** `service add --name NAME` でThread内に固有の名前を付けられます。`service set --service ID --name NAME` で変更し、`--name ''` で解除できます。認証済みのローカル呼び出しでは、`service endpoint --service ID` または `service endpoint --thread THREAD --name NAME` で実行中のポートと秘密トークンを取得できます。参照だけでは起動せず、通常の一覧や詳細には認証情報を含めません。応答をログに出したり保存したりしないでください。
 - **メッセージの配達とシェルの配置 (#423, #437):** `message get` は保留の理由を返します。フォアグラウンドのシェルが原因なら、該当する実行IDも返します。適用は `wait` の `message_delivered` で確認できます。実行中のシェルの `foreground` はバックグラウンドへ移すと変わりますが、シェルは停止せず、操作者も記録しません。
@@ -59,23 +76,21 @@
 - **作業の確認と復旧 (#311, #421, #431, #444, #452):** `shell read --tail` で保存済みシェル出力の末尾付近から読み、カーソルで続けられます。入力結果が不明なら、再送前に `operation get` の型付き結果を確認してください。停止処理の失敗は `run get` や作業の `status` で確認できます。停止要求の受理は停止完了を意味しません。保存済みコマンドがないシェルでは `command_characters` が省略され、`run_id` が `null` の場合もあります。
 - **スケジュールのコマンドと通知 (#449):** 実行するプログラムは1つの明示的なコマンドとして指定します。定期実行に `--notify skipped` を指定すると、前回の実行が続いているためにスキップしたとき、所有Threadに通知します。既定は通知なしです。
 
-### ターミナルUI
-
-- **会話の表示領域 (#432):** 作業や保留入力の欄が空なら行を取りません。省略されたMarkdownを再描画するときも、読み込んだ履歴の範囲を超えません。
-
 ### ガイドと信頼性
 
+- **長い履歴の再読み取りに使うCPUを削減 (#465):** 保留入力の配達、次の要求の準備、保存済み入力の再構成、不要なコンテキストの確認に必要な履歴処理を減らしました。履歴の内容や保持ルールは変更しません。
 - **添付の送信位置を固定 (#469):** 応答が初めて採用された送信で添付の位置が決まります。ファイルを利用できなかった要求や、以後にファイルの変更を観測した要求の応答が採用されると、その位置では以後、実データの代わりに省略情報を送ります。失敗した試行は位置の確定や省略に影響しません。現在の内容を送るには、新しい添付IDで添付し直してください。
 - **シェル開始時のファイル記述子確認 (#450 item 3):** Unixでは使用中の記述子、起動に必要な数、IPC用の余裕を確認します。不足時は `descriptor_budget` を返し、起動や自動再試行はしません。Runのシェル、サービス、スケジュールに適用します。
 - **指示スナップショット (#450 item 1):** 指示が変わらない連続したTurnはスナップショットを再利用します。どのTurnからも参照されなくなったものは履歴の回収対象になります。
 - **再起動せずに操作レシートの容量を回復 (#450 item 2):** 回収しても容量が不足し、現エポックに回収可能な完了済みレシートがある場合、オーナーは操作エポックを更新できます。きっかけとなった要求は適用せずに拒否し、以前のエポックの完了済みレシートは通常の保持ルールに従います。保存中の結果は引き続き再照会でき、以前の未登録IDは実行できません。
 - **古いスケジュール・サービス実行の回収 (#450 item 4, #451):** サイズ上限未満でも、生の出力は明示的な回収操作なしで期限切れになります。保守処理は孤立した削除マーカーや、出力回収済みで条件を満たす古い実行を削除します。定義が示す最新実行は残します。
 - **ピンと中断された保存の後始末 (#450 item 7):** 作業の完了・失敗・キャンセル後に不要な実行時ピンを整理します。起動時には中断された保存が残した所定の一時画像を削除し、無関係な一時ファイルには触れません。
-- **回帰テストとガイド (#442, #447, #454, #438, #439, #456):** テストは保存された結果や公開の読み取りで確認し、期限や終了時の観測条件を制御します。READMEにターミナルの実演を追加し、ガイドでは質問による委任、既存の手順やスキル・MCPサーバーの活用、結果が不明な場合の復旧を説明します。
+- **ガイドと実演 (#438, #439, #456):** READMEにターミナルの実演を追加し、ガイドでは質問による委任、既存の手順やスキル・MCPサーバーの活用、結果が不明な場合の復旧を説明します。
 
 ### アップグレード
 
-- **バックアップと互換性:** 起動前にデータディレクトリ全体をバックアップし、接続するすべてのコンポーネントを同時に更新してください。DBマイグレーション66〜72は、Run停止診断、開いた返信義務、スケジュール通知、指示スナップショットの保持、成果物のURIスキーム索引、サービス名、添付の省略情報の保存に対応します。
-- **プロトコル: 36 → 51。** 37〜40は配達の観測、バックグラウンド移動の結果、操作レシート、シェル出力の末尾読み取りに対応します。41〜44では即時配達を廃止し、停止診断、シェルの配置、聞き返し中の返信義務を追加します。45〜47はシェル一覧、スケジュール通知、成果物の読み取りを更新し、48は成果物のスキーム検索、49は名前付きサービスの接続先、50は操作エポックを追加します。51では、スキームで絞り込んだ成果物一覧に所有Threadのタイトルを追加します (#471)。
-- **操作ID (プロトコル50):** RPCでIDを生成する場合、`instance_id` ではなく `Welcome` または `status` の `operation_epoch` を使います。`storage_limit` の理由が `operation_epoch_rolled` で `request_may_have_been_applied: false` のとき、その要求は未実行です。試し直す場合は新しいエポックの新しいIDを使います。拒否されたIDを再使用すると `operation_expired` になります。結果が不明な操作も同様に試し直せるという意味ではありません。
-- **その他の変更:** 返信義務には `pending` に加えて `awaiting_own_ask` があります。`command_characters` の省略を0と解釈しないでください。`schedule.set` には説明と `notify` のいずれか、または両方を指定できます。
+- **バックアップと互換性:** 起動前にデータディレクトリ全体をバックアップし、接続するすべてのコンポーネントを同時に更新してください。オーナーを止めるには `shellboy shutdown --data-dir DIR` を使ってください。UIを閉じても停止しません。オーナーはDBを自動更新します。公開済みのマイグレーション66〜78は、停止診断、返信義務、スケジュール通知、指示の保持、成果物、サービス名、添付の省略情報、履歴処理の効率化、コンテキスト定義に対応します。
+- **v0.17.0 (プロトコル36) 以降のIPCの変更:** 37〜40は配達の観測、バックグラウンド移動の結果、操作レシート、シェル出力の末尾読み取りに対応します。41〜44では即時配達を廃止し、停止診断、シェルの配置、聞き返し中の返信義務を追加します。45〜47はシェル一覧、スケジュール通知、成果物の読み取りを更新し、48は成果物のスキーム検索、49は名前付きサービスの接続先、50は操作エポックを追加します。51では、スキームで絞り込んだ成果物一覧に所有Threadのタイトルを追加し (#471)、52は実験的なコンテキストコマンドを追加します。#311は履歴・下書き・添付・作業状態・イベントのオーナー経由の読み取り、表示対象の照合、Waitの取消を追加します。#479はDocs登録のオーナー経由の編集を追加します。新しいリリースの `shellboy protocol schema` からクライアントの型を再生成し、そのリリースの接続時のバージョンを使ってください。接続先の `Welcome` で機能を確認し、カーソルと型付きの拒否を扱い、別のオーナーに自動で再送しないでください。
+- **操作ID (プロトコル50):** RPCでIDを生成する場合、`instance_id` ではなく接続先の `Welcome` の `operation_epoch` を使います。可能であれば要求を送る接続にIDの生成を任せてください。RustのIPCクライアントは `ipc::call_with_welcome` (#478) で同じ接続の検証済み `Welcome` と応答を取得でき、拒否の応答も受け取れます。新しい通信操作は追加しません。`storage_limit` の理由が `operation_epoch_rolled` で `request_may_have_been_applied: false` のとき、その要求は未実行です。試し直す場合は新しいエポックの新しいIDを使います。拒否されたIDを再使用すると `operation_expired` になります。結果が不明なら元のIDを保持し、レシートを確認してください。レシートが見つからなくても未実行とは限りません。
+- **Docsを使うクライアントとスクリプト:** `rag search --scope docs` の代わりに、明示的に `docs index --source shellboy` を実行してから `rag search --scope source:shellboy` で検索します。`--dry-run` では保存や埋め込みAPIの呼び出しなしに確認できます。索引作成には埋め込み料金がかかる場合がありますが、オフラインの `docs search` にはかかりません。同じ内容の保存済み埋め込みは再利用できます。オーナー経由の編集では `docs.source.registry` を確認し、同じオーナーの一覧で取得した `content_hash` を `expected_hash` に渡します。追加には絶対パスを使います。`operation_conflict` / `config_changed` かつ `written: false` の場合は、一覧を読み直してから操作をやり直すか判断してください。
+- **その他の変更:** 返信義務には `pending` に加えて `awaiting_own_ask` があります。`command_characters` の省略を0と解釈しないでください。`history read --node ID` はノードの状態を返します。本文を読むには、IDを1つ指定し、`--limit-bytes 65536` などの本文用オプションを加えてください。`schedule.set` には説明と `notify` のいずれか、または両方を指定できます。
