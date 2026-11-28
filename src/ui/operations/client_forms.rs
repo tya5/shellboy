@@ -598,6 +598,15 @@ enum ConfirmationDetail {
 }
 
 impl ConfirmationPresentation {
+    pub(super) fn retained_bytes(&self) -> usize {
+        match &self.detail {
+            ConfirmationDetail::Exec { thread, .. } => thread.as_ref(),
+            ConfirmationDetail::Rag { database, .. } => database.as_ref(),
+            ConfirmationDetail::Config | ConfirmationDetail::Docs => None,
+        }
+        .map_or(0, String::capacity)
+    }
+
     pub(super) fn new(operation: &ClientOperation) -> Self {
         let detail = match operation {
             ClientOperation::Config(_) => ConfirmationDetail::Config,

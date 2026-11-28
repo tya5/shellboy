@@ -541,6 +541,18 @@ impl Operations {
             None => Context::Popup,
         }
     }
+    pub(super) fn reader_body_bytes(&self) -> usize {
+        self.form.as_ref().map_or(0, |form| {
+            if let Some(confirmation) = &form.client_confirmation {
+                confirmation.presentation.retained_bytes()
+            } else {
+                form.help
+                    .as_ref()
+                    .map_or(0, |(_, presentation)| presentation.retained_bytes())
+            }
+        })
+    }
+
     pub(super) fn owns_form_help(&self) -> bool {
         self.form
             .as_ref()
@@ -4139,6 +4151,58 @@ mod language_rendering_tests {
                     .client_confirmation
                     .is_none()
             );
+        }
+    }
+
+    #[test]
+    fn form_popups_pin_native_body_bytes_until_dismissed() {
+        use super::{KeyCode, KeyEvent, KeyModifiers, Outcome, StatusArgs};
+        use crate::ui::UiAction;
+        let mut ui = UiState::new(&crate::config::Config::default(), "/".into());
+        ui.open_operations(Some(OpKind::Exec));
+        let fixture = "fixture".repeat(8);
+        let form = ui.operations.as_mut().unwrap().form.as_mut().unwrap();
+        form.fields[form.selected].initial_value = fixture.clone();
+        for (name, value) in [
+            ("thread", fixture.as_str()),
+            ("schema", "schema.json"),
+            ("text", "fixture request"),
+        ] {
+            form.fields
+                .iter_mut()
+                .find(|field| field.name == name)
+                .unwrap()
+                .value = value.into();
+        }
+        let pinned = |ui: &mut UiState| {
+            let UiAction::NativeMemoryObservation { caches, .. } = ui
+                .with_native_memory_observation(UiAction::Command(Command::Status(StatusArgs {
+                    memory: true,
+                    ..Default::default()
+                })))
+            else {
+                panic!("missing native memory observation");
+            };
+            caches["body_bytes"]["pinned"].as_u64().unwrap()
+        };
+        let baseline = pinned(&mut ui);
+        let press = |ui: &mut UiState, code| {
+            assert!(matches!(
+                ui.operations
+                    .as_mut()
+                    .unwrap()
+                    .key(KeyEvent::new(code, KeyModifiers::NONE)),
+                Outcome::None
+            ));
+        };
+        for open in [KeyCode::F(1), KeyCode::Enter] {
+            press(&mut ui, open);
+            assert!(
+                pinned(&mut ui) >= baseline + fixture.len() as u64,
+                "open {open:?}"
+            );
+            press(&mut ui, KeyCode::Esc);
+            assert_eq!(pinned(&mut ui), baseline, "close {open:?}");
         }
     }
 

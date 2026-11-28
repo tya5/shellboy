@@ -6120,6 +6120,11 @@ cursor: None,
             .saturating_add(self.management.reader_body_bytes())
             .saturating_add(self.help_page.reader_body_bytes())
             .saturating_add(
+                self.operations
+                    .as_ref()
+                    .map_or(0, operations::Operations::reader_body_bytes),
+            )
+            .saturating_add(
                 self.confirmation
                     .as_ref()
                     .map_or(0, Confirmation::reader_body_bytes),
