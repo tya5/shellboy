@@ -919,12 +919,14 @@ async fn frozen_submission_survives_precommit_failure_and_accepts_atomically_wit
             .code,
         ErrorCode::OperationConflict
     );
+    // Fail final receipt persistence, so the whole acceptance rolls back
+    // rather than committing a failed outcome that must replay on retry.
     store.database.call(|db| {
         db.execute("INSERT INTO draft VALUES('editable','t',8,?1,'editing','later')",[serde_json::to_string(&crate::draft::DraftSnapshot {
             draft_id: "editable".into(), revision: 8, text: "newer unsent edit".into(),
             ..Default::default()
         }).unwrap()])?;
-        db.execute_batch("CREATE TRIGGER fail_frozen_send BEFORE INSERT ON receipt WHEN new.client_operation_id='fixture.0:frozen' BEGIN SELECT RAISE(ABORT,'synthetic precommit failure'); END;")?; Ok(())
+        db.execute_batch("CREATE TRIGGER fail_frozen_send BEFORE UPDATE OF state ON operation_receipt WHEN new.operation_id='fixture.0:frozen' AND new.state='completed' BEGIN SELECT RAISE(ABORT,'synthetic precommit failure'); END;")?; Ok(())
     }).await.unwrap();
     let args = ThreadCreateArgs {
         agents: None,
