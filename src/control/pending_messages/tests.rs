@@ -920,7 +920,10 @@ async fn frozen_submission_survives_precommit_failure_and_accepts_atomically_wit
         ErrorCode::OperationConflict
     );
     store.database.call(|db| {
-        db.execute("INSERT INTO draft VALUES('editable','t',8,?1,'editing','later')",[json!({"draft_id":"editable","revision":8,"text":"newer unsent edit","attachments":[]}).to_string()])?;
+        db.execute("INSERT INTO draft VALUES('editable','t',8,?1,'editing','later')",[serde_json::to_string(&crate::draft::DraftSnapshot {
+            draft_id: "editable".into(), revision: 8, text: "newer unsent edit".into(),
+            ..Default::default()
+        }).unwrap()])?;
         db.execute_batch("CREATE TRIGGER fail_frozen_send BEFORE INSERT ON receipt WHEN new.client_operation_id='fixture.0:frozen' BEGIN SELECT RAISE(ABORT,'synthetic precommit failure'); END;")?; Ok(())
     }).await.unwrap();
     let args = ThreadCreateArgs {
@@ -950,24 +953,32 @@ async fn frozen_submission_survives_precommit_failure_and_accepts_atomically_wit
             .await
             .is_err()
     );
+    let rejected = store
+        .execute(
+            Request::new(
+                "fixture:read-failed-submission",
+                Command::DraftGet(DraftGetArgs {
+                    thread_id: None,
+                    operation_id: Some("fixture.0:frozen".into()),
+                }),
+            ),
+            None,
+        )
+        .await;
+    let Err(error) = rejected else {
+        panic!("failed acceptance exposed a submitted draft")
+    };
+    assert_eq!(error.code, ErrorCode::TargetUnavailable);
     store
         .database
         .call(|db| {
-            assert_eq!(
-                db.query_row(
-                    "SELECT count(*) FROM draft WHERE state='submitting'",
-                    [],
-                    |r| r.get::<_, i64>(0)
-                )?,
-                1
-            );
-            assert_eq!(
-                db.query_row("SELECT count(*) FROM receipt", [], |r| r.get::<_, i64>(0))?,
-                0
-            );
             db.execute_batch("DROP TRIGGER fail_frozen_send;")?;
             Ok(())
         })
+        .await
+        .unwrap();
+    store
+        .prepare_draft_submission("fixture.0:frozen", Some("t"), &frozen, None)
         .await
         .unwrap();
     // A different operation has a different frozen identity; the failed operation remains immutable.
@@ -1005,54 +1016,58 @@ async fn frozen_submission_survives_precommit_failure_and_accepts_atomically_wit
         .await
         .unwrap();
     assert_eq!(replay.result, accepted.result);
-    let frozen_id = frozen.draft_id.clone();
-    let expected = accepted.result["message_id"].clone();
-    store
-        .database
-        .call(move |db| {
-            let (body, state): (String, String) = db.query_row(
-                "SELECT body_json,state FROM draft WHERE id=?1",
-                [frozen_id],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )?;
-            let body: Value = serde_json::from_str(&body).unwrap();
-            assert_eq!(state, "submitted");
-            assert_eq!(body["_submission"]["message_id"], expected);
-            assert_eq!(body["text"], "frozen send");
-            assert_eq!(
-                db.query_row(
-                    "SELECT state,revision FROM draft WHERE id='editable'",
-                    [],
-                    |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
-                )?,
-                ("editing".into(), 8)
-            );
-            assert_eq!(
-                db.query_row("SELECT count(*) FROM receipt", [], |r| r.get::<_, i64>(0))?,
-                1
-            );
-            Ok(())
-        })
-        .await
-        .unwrap();
+    let expected = DraftRecord::Submitted {
+        draft_id: frozen.draft_id,
+        thread_id: "t".into(),
+        operation_id: "fixture.0:accepted".into(),
+        source_draft_id: "editable".into(),
+        source_revision: 7,
+        message_id: accepted.result["message_id"].as_str().unwrap().into(),
+    };
+    async fn read_draft(store: &Store, args: DraftGetArgs) -> DraftState {
+        let result = store
+            .execute(
+                Request::new("fixture:draft-readback", Command::DraftGet(args)),
+                None,
+            )
+            .await
+            .unwrap()
+            .result;
+        serde_json::from_value(result).unwrap()
+    }
+    let submitted = DraftGetArgs {
+        thread_id: None,
+        operation_id: Some("fixture.0:accepted".into()),
+    };
+    assert_eq!(
+        read_draft(&store, submitted.clone()).await.record,
+        Some(expected.clone())
+    );
+    let editable = read_draft(
+        &store,
+        DraftGetArgs {
+            thread_id: Some("t".into()),
+            operation_id: None,
+        },
+    )
+    .await
+    .draft
+    .unwrap();
+    assert_eq!(editable.draft_id, "editable");
+    assert_eq!(editable.revision, 8);
+    assert_eq!(editable.text, "newer unsent edit");
+    let config = store.config.clone();
     store.database.shutdown().await.unwrap();
     let reopened = DbWorker::open(root.path().join("pending.db"))
         .await
         .unwrap();
-    reopened
-        .call(|db| {
-            assert_eq!(
-                db.query_row(
-                    "SELECT count(*) FROM draft WHERE state='submitted'",
-                    [],
-                    |r| r.get::<_, i64>(0)
-                )?,
-                1
-            );
-            Ok(())
-        })
-        .await
-        .unwrap();
+    let store = Store::new(
+        reopened.clone(),
+        config,
+        root.path().into(),
+        "fixture".into(),
+    );
+    assert_eq!(read_draft(&store, submitted).await.record, Some(expected));
     reopened.shutdown().await.unwrap();
 }
 
