@@ -50,6 +50,19 @@ fn docs_search_ref_opens_the_matching_section() {
 
 #[test]
 fn registered_docs_hit_opens_with_the_selected_config() {
+    registered_docs_reader(std::path::Path::new("selected.toml"));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn native_config_path_preserves_the_docs_hit_when_argv_cannot_represent_it() {
+    use std::os::unix::ffi::OsStrExt;
+    registered_docs_reader(std::path::Path::new(std::ffi::OsStr::from_bytes(
+        b"native-\xff.toml",
+    )));
+}
+
+fn registered_docs_reader(config: &std::path::Path) {
     let root = tempfile::tempdir().unwrap();
     let guides = root.path().join("guides");
     std::fs::create_dir(&guides).unwrap();
@@ -64,7 +77,8 @@ fn registered_docs_hit_opens_with_the_selected_config() {
         let output = std::process::Command::new(env!("CARGO_BIN_EXE_shellboy"))
             .current_dir(root.path())
             .env_clear()
-            .args(["--config", "selected.toml"])
+            .arg("--config")
+            .arg(config)
             .args(args)
             .output()
             .unwrap();
@@ -88,7 +102,27 @@ fn registered_docs_hit_opens_with_the_selected_config() {
     ]);
     let hit = &hits["result"]["items"][0];
     assert_eq!(hit["id"], "local/guide.md");
-    assert_advertised_docs_read(&elsewhere, hit, "registered-reader-witness");
+    if config.to_str().is_some() {
+        assert_advertised_docs_read(&elsewhere, hit, "registered-reader-witness");
+    } else {
+        assert_eq!(hit["owner_read"]["unavailable"], "config_path_not_unicode");
+        assert!(hit["owner_read"].get("args").is_none());
+        let got = run(&[
+            "docs",
+            "get",
+            "--id",
+            "local/guide.md",
+            "--section",
+            "reading",
+        ]);
+        assert_eq!(got["result"]["fingerprint"], hit["indexed_fingerprint"]);
+        assert!(
+            got["result"]["text"]
+                .as_str()
+                .unwrap()
+                .contains("registered-reader-witness")
+        );
+    }
 }
 
 fn assert_advertised_docs_read(cwd: &std::path::Path, hit: &Value, expected: &str) {

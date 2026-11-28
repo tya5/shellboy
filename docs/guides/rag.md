@@ -80,7 +80,7 @@ shellboy rag get --ref REFERENCE --limit-bytes 16384
 shellboy rag get --ref REFERENCE --limit-bytes 16384 --cursor CURSOR
 ```
 
-For the current original, follow the hit's `owner_read` locator and compare the content fingerprint with `indexed_fingerprint`. For files, this is the path recorded at ingest; open it with a filesystem tool. RAG does not reopen originals for search or retrieval. History and Docs advertise their owner reader commands.
+For the current original, follow the hit's `owner_read` locator and compare the content fingerprint with `indexed_fingerprint`. For files, this is the path recorded at ingest; open it with a filesystem tool. RAG does not reopen originals for search or retrieval. History and Docs advertise their owner reader commands. A Docs hit whose native config path cannot be represented in command arguments keeps its reference and fingerprint and reports `owner_read.unavailable: "config_path_not_unicode"` instead of an invocation.
 
 The saved body is in `result.text`, with `next_cursor` for continuation. Keep using the same reference. A reclaimed saved revision returns `revision_unavailable`, never the current revision's text as a substitute. Document retrieval uses `provenance.retrieval_unit=block` (an extracted block such as a page or sheet); a guide's unit is the entire document, and history's unit is the referenced body kind. get offsets are UTF-8 bytes within that retrieval unit. Location `source` is the original location reported by the backend; `chunk_start_bytes/end_bytes` describe saved extracted text, not byte offsets in the original file.
 
