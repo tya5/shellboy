@@ -323,6 +323,7 @@ fn row_cap_continuation_and_empty_filtered_pages_are_honest() {
 fn maximum_groups_and_validation_bounds() {
     let db = fixture();
     let mut a = args("hour");
+    a.limit = Some(168);
     a.until = Some("2026-11-10T00:00:00Z".into());
     let start = DateTime::parse_from_rfc3339(a.since.as_deref().unwrap()).unwrap();
     for h in 0..169 {
