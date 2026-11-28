@@ -237,10 +237,10 @@ async fn old_wait_cursor_arguments_are_refused_over_ipc() {
     use serde_json::{Value, json};
     let fixture = Fixture::new();
     for (command, args) in [
-        ("events.wait", json!({"after":"old", "timeout_ms":0})),
+        ("events.wait", json!({"after":null, "timeout_ms":0})),
         (
             "wait",
-            json!({"after":"old", "timeout_ms":0, "conditions":[{"type":"thread_settled", "thread_ids":["thread"], "states":["completed"]}]}),
+            json!({"after":null, "timeout_ms":0, "conditions":[{"type":"thread_settled", "thread_ids":["thread"], "states":["completed"]}]}),
         ),
     ] {
         let mut client = fixture.pending_connection().await;
@@ -254,7 +254,11 @@ async fn old_wait_cursor_arguments_are_refused_over_ipc() {
         .unwrap()
         .unwrap();
         assert!(!response.ok);
-        assert_eq!(response.error.unwrap().code, ErrorCode::InvalidArgument);
+        let error = response.error.unwrap();
+        assert_eq!(error.code, ErrorCode::InvalidArgument);
+        let details = error.details.unwrap();
+        assert_eq!(details["stage"], "decode");
+        assert_eq!(details["reason"], "unknown_field");
     }
 }
 
