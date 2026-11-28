@@ -93,7 +93,7 @@ pub(in crate::control) enum ShellOwner {
     },
     Schedule {
         thread: String,
-        endpoint: Option<Arc<super::super::service_endpoint::Publication>>,
+        endpoint: Option<super::super::service_endpoint::Publication>,
     },
 }
 
@@ -189,10 +189,6 @@ pub(in crate::control) async fn install_shell(
     } else {
         (None, None)
     };
-    let publication = match &current {
-        ShellOwner::Schedule { endpoint, .. } => endpoint.as_ref().map(Arc::downgrade),
-        _ => None,
-    };
     tokio::spawn(async move {
         let result = collect_shell(&collector, &mut current, &execution_copy, spawned).await;
         collector.live.remove_shell(&execution_copy).await;
@@ -230,10 +226,7 @@ pub(in crate::control) async fn install_shell(
         .filter(|(_, _, background)| !background)
         .map(|(slot, _, _)| &slot.foreground);
     let release = foreground.map(|slot| slot.register(execution));
-    if let Err(error) = control
-        .reapply_shell_intent(execution, &handle, publication)
-        .await
-    {
+    if let Err(error) = control.reapply_shell_intent(execution, &handle).await {
         if let Some(slot) = foreground {
             slot.clear();
         }
@@ -372,22 +365,14 @@ pub(in crate::control) async fn collect_shell(
         _ => None,
     };
     let settlement_detail = match (publication, &save_failure) {
-        (Some(live), _) => {
-            // Drop the startup admission handle before revoking: a fast exit
-            // can reach this point before the running transition runs.
-            let publication = (*live).clone();
-            drop(live);
-            let registry = control.publications.clone();
+        (Some(publication), _) => {
+            // Close running admission before unlink, even if reap wins the race
+            // with the post-spawn running transition. Preserve any stop reason.
             let id = execution.to_owned();
-            if let Err(error) = control
-                .store
-                .database
-                .call(move |_| {
-                    registry.revoke(&id);
-                    Ok(())
-                })
-                .await
-            {
+            if let Err(error) = control.store.database.call(move |db| {
+                db.execute("UPDATE shell_execution SET state='stopping' WHERE id=?1 AND state IN ('starting','running')", [id])?;
+                Ok(())
+            }).await {
                 save_failure.get_or_insert_with(|| error.into_api_error());
             }
             publication.retire(control).await
