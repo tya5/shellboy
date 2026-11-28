@@ -104,9 +104,7 @@ fn read(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::history::window_facts::message_sources::{
-        COMMON_SOURCES, RECEIPTS_AT_STAMP, STAMP_CANDIDATES,
-    };
+    use crate::history::window_facts::message_sources::{RECEIPTS_AT_STAMP, STAMP_CANDIDATES};
     use crate::presentation::InputSource;
     use crate::protocol::ErrorCode;
     fn fixture() -> Connection {
