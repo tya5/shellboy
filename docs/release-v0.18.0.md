@@ -53,10 +53,6 @@
 | `history read --node ID` | Body read | Exact node facts; repeat `--node` to inspect multiple IDs, or specify one ID and a body option such as `--limit-bytes 65536` |
 | `schedule.set` | Description required | Supply description, `notify`, or both |
 
-## Pending Before Release
-
-Draft placeholders, not shipped claims: #450 items 6 and 8; #476; #459; #448; #467. Replace each with verified release text after it lands.
-
 ---
 
 ## 日本語
@@ -106,7 +102,3 @@ Draft placeholders, not shipped claims: #450 items 6 and 8; #476; #459; #448; #4
 - **操作ID (プロトコル50):** RPCでIDを生成する場合、`instance_id` ではなく接続先の `Welcome` の `operation_epoch` を使います。可能であれば要求を送る接続にIDの生成を任せてください。RustのIPCクライアントは `ipc::call_with_welcome` (#478) で同じ接続の検証済み `Welcome` と応答を取得でき、拒否の応答も受け取れます。新しい通信操作は追加しません。`storage_limit` の理由が `operation_epoch_rolled` で `request_may_have_been_applied: false` のとき、その要求は未実行です。試し直す場合は新しいエポックの新しいIDを使います。拒否されたIDを再使用すると `operation_expired` になります。結果が不明なら元のIDを保持し、レシートを確認してください。レシートが見つからなくても未実行とは限りません。
 - **Docsを使うクライアントとスクリプト:** `rag search --scope docs` の代わりに、明示的に `docs index --source shellboy` を実行してから `rag search --scope source:shellboy` で検索します。`--dry-run` では保存や埋め込みAPIの呼び出しなしに確認できます。索引作成には埋め込み料金がかかる場合がありますが、オフラインの `docs search` にはかかりません。同じ内容の保存済み埋め込みは再利用できます。オーナー経由の編集では `docs.source.registry` を確認し、同じオーナーの一覧で取得した `content_hash` を `expected_hash` に渡します。追加には絶対パスを使います。`operation_conflict` で `reason: expected_hash_changed`、`request_may_have_been_applied: false` の場合は、一覧を読み直してから操作をやり直すか判断してください。
 - **その他の変更:** 返信義務には `pending` に加えて `awaiting_own_ask` があります。`command_characters` の省略を0と解釈しないでください。`history read --node ID` はノードの状態を返します。`--node` を繰り返すと複数のノードを確認できます。本文を読むには、IDを1つ指定し、`--limit-bytes 65536` などの本文用オプションを加えてください。`schedule.set` には説明と `notify` のいずれか、または両方を指定できます。
-
-### リリース前の確認待ち
-
-以下は未反映の下書き項目です。公開済みの変更ではありません: #450 項目6・8、#476、#459、#448、#467。各変更がmainに入った後、確認済みの説明に置き換えます。
