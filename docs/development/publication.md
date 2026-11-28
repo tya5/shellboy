@@ -353,7 +353,7 @@ candidate. Public-asset installer checks and Linux/Windows upgrade checks were
 not performed; workflow `installer_checks=true` applies to v0.3.0.
 
 The macOS arm64 PTY upgrade results and their scope are recorded in
-[acceptance](../validation/acceptance.md#v050-publication-validation).
+[acceptance](../validation/acceptance-history.md#v050-publication-validation).
 
 ## Historical v0.5.0 preparation (before publication)
 
@@ -436,7 +436,7 @@ execute with command fallback and verbatim replay.
 At preparation time, no final release-artifact build, installer or public v0.5.0
 download check had run. Private macOS binary source0c9535fe passed both
 public14 -> 17 and synthetic16 -> 17 PTY upgrades; exact hashes, preservation counts and failure history are
-in [acceptance](../validation/acceptance.md#private-macos-synthetic-upgrade-qualification).
+in [acceptance](../validation/acceptance-history.md#private-macos-synthetic-upgrade-qualification).
 Rerun against the exact final candidate after preparation/main integration; the
 private pre-#117 build does not qualify final release bytes. Build, release, tag
 and install still require separate explicit permission. The unmodified workflow

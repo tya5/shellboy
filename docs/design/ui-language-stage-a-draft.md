@@ -1,7 +1,7 @@
 # UI language foundation (#139 / #35 stage A)
 
 Status: implementation proposal, subject to review and the validation recorded
-in [validation](../validation/acceptance.md#ui-language-and-terminal-width-foundation-139-2026-11-01). The effective contract is in
+in [validation](../validation/acceptance-history.md#ui-language-and-terminal-width-foundation-139-2026-11-01). The effective contract is in
 [effective spec](effective-spec.md#display-language-and-terminal-width-foundation-139--35-stage-a).
 
 ## Language boundary
