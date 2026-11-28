@@ -380,7 +380,7 @@ impl UiState {
             _ => {}
         }
         if matches {
-            self.confirmation_paint_revision = self.confirmation_paint_revision.wrapping_add(1);
+            self.refresh_confirmation_paint_id();
             self.confirmation_cache.clear();
         }
         self.dirty = true;

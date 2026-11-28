@@ -732,7 +732,7 @@ mod tests {
         let mut ui = fixture(UiLanguage::En);
         select_request(&mut ui);
         let (id, args) = rewind_action(&mut ui, 'r');
-        ui.confirmation = Some(Confirmation::ForceQuit);
+        ui.set_confirmation(Confirmation::ForceQuit);
         ui.apply(UiUpdate::RewindResult {
             request_id: id,
             args,

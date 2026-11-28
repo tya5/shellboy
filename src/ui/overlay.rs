@@ -779,7 +779,7 @@ mod tests {
         ] {
             let mut ui = state();
             ui.config.ui.language = language;
-            ui.confirmation = Some(Confirmation::Watch(watch::WatchActionTarget {
+            ui.set_confirmation(Confirmation::Watch(watch::WatchActionTarget {
                 browser_generation: u64::MAX,
                 thread_id: "thread-fixture".into(),
                 run_id: "run-fixture".into(),
@@ -1029,7 +1029,7 @@ mod tests {
         assert_eq!(ui.top_overlay(), Some(Overlay::Models));
         ui.selection_mode = true;
         assert_eq!(ui.top_overlay(), Some(Overlay::Selection));
-        ui.confirmation = Some(Confirmation::ForceQuit);
+        ui.set_confirmation(Confirmation::ForceQuit);
         assert_eq!(ui.top_overlay(), Some(Overlay::Confirmation));
         ui.lifecycle.begin();
         assert_eq!(ui.top_overlay(), Some(Overlay::Shutdown));
@@ -1081,16 +1081,14 @@ mod tests {
                 ui.open_branches(Some("thread".into()));
             }
             Overlay::Selection => ui.selection_mode = true,
-            Overlay::Confirmation => {
-                ui.confirmation = Some(Confirmation::Operation {
-                    command: Command::ThreadDelete(crate::protocol::ThreadDeleteArgs {
-                        preview_marker: None,
-                        thread_id: "thread".into(),
-                        descendants: false,
-                    }),
-                    detail: "fixture".into(),
-                })
-            }
+            Overlay::Confirmation => ui.set_confirmation(Confirmation::Operation {
+                command: Command::ThreadDelete(crate::protocol::ThreadDeleteArgs {
+                    preview_marker: None,
+                    thread_id: "thread".into(),
+                    descendants: false,
+                }),
+                detail: "fixture".into(),
+            }),
             Overlay::Shutdown => ui.lifecycle.begin(),
         }
     }

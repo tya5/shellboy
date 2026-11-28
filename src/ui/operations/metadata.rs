@@ -305,6 +305,32 @@ impl Form {
         }
     }
 
+    pub(super) fn help_paint_id(&self) -> [u8; 32] {
+        let selected = self.fields.get(self.selected);
+        let field = self.selected_metadata().and_then(|metadata| {
+            selected.map(|input| {
+                let choices = match input.kind {
+                    Kind::Choice(choices) => Some(choices),
+                    _ => None,
+                };
+                let initial = (!matches!(input.kind, Kind::Multiline)).then(|| {
+                    let value = input.initial_value.as_str();
+                    &value[..value.char_indices().nth(80).map_or(value.len(), |(i, _)| i)]
+                });
+                (choices, initial, self.origin(metadata.default_origin))
+            })
+        });
+        popup::paint_id((
+            "form help",
+            self.operation,
+            selected.map(|field| field.name),
+            field,
+            self.language,
+            text_for(self.effect().text(), self.language),
+            matches!(self.build, FormBuilder::Client(_)),
+        ))
+    }
+
     pub(super) fn help_lines(&self) -> Vec<Line<'static>> {
         use crate::config::UiLanguage;
         use crate::operations::{Confirmation, IdKind, RequestIdPolicy, Route};
