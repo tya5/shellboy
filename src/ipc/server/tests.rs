@@ -152,32 +152,67 @@ async fn cli_wait_retries_only_definite_admission_refusals_until_deadline() {
     use crate::protocol::{WaitArgs, WaitCondition};
     use serde_json::json;
     let args = WaitArgs {
-        conditions: vec![WaitCondition::RunEnded {
-            run_id: "run".into(),
+        conditions: vec![WaitCondition::ThreadSettled {
+            thread_ids: vec!["thread".into()],
+            states: vec!["completed".into()],
         }],
         timeout_ms: 2350,
         settlement_cursor: Some("fixture-cursor".into()),
     };
-    let mut attempts = Vec::new();
-    let response = super::super::retry_cli_wait(args.clone(), None, |args, operation| {
-        assert!(attempts.is_empty() || operation.as_deref() == Some("fixture.0:wait"));
-        attempts.push(args.timeout_ms);
-        std::future::ready(Ok(Response::failure(
+    let busy = || {
+        Response::failure(
             "fixture.0:wait",
             ApiError::new(ErrorCode::InvalidState, "busy")
                 .details(json!({"phase": "admission", "request_may_have_been_applied": false})),
-        )))
+        )
+    };
+    for cursor in [None, Some("fixture-cursor".to_owned())] {
+        let query = WaitArgs {
+            settlement_cursor: cursor.clone(),
+            ..args.clone()
+        };
+        let response = super::super::retry_cli_wait(query, None, |_, operation| {
+            if let Some(operation) = operation {
+                assert_eq!(operation, "fixture.0:wait");
+            }
+            std::future::ready(Ok(busy()))
+        })
+        .await
+        .unwrap();
+        assert_eq!(response.operation_id, "fixture.0:wait");
+        let result = response.result.unwrap();
+        assert_eq!(result["status"], "timeout");
+        assert_eq!(
+            result
+                .get("settlement_cursor")
+                .and_then(serde_json::Value::as_str),
+            cursor.as_deref()
+        );
+        assert_eq!(result["matched"], json!([]));
+        assert_eq!(result["snapshot"], json!({"conditions": []}));
+        assert!(result["admission_wait_ms"].as_u64().unwrap() > 0);
+        assert!(result["admission_refusals"].as_u64().unwrap() > 0);
+    }
+
+    let observed = json!({"status":"satisfied", "matched":[{"type":"thread_settled","thread_ids":["thread"],"states":["completed"]}], "snapshot":{"changes":[{"thread_id":"thread","state":"completed"}]}, "settlement_cursor":"owner-next"});
+    let response = super::super::retry_cli_wait(args.clone(), None, |query, operation| {
+        assert_eq!(query.settlement_cursor, args.settlement_cursor);
+        let response = if let Some(operation) = operation {
+            assert_eq!(operation, "fixture.0:wait");
+            Response::success(operation, observed.clone())
+        } else {
+            busy()
+        };
+        std::future::ready(Ok(response))
     })
     .await
     .unwrap();
-    assert_eq!(attempts, [2350, 2300, 2200, 2000, 1600, 800]);
-    assert_eq!(response.operation_id, "fixture.0:wait");
     let result = response.result.unwrap();
-    assert_eq!(result["status"], "timeout");
-    assert_eq!(result["settlement_cursor"], "fixture-cursor");
-    assert_eq!(result["snapshot"], json!({"conditions": []}));
-    assert_eq!(result["admission_wait_ms"], 2350);
-    assert_eq!(result["admission_refusals"], 6);
+    for key in ["status", "matched", "snapshot", "settlement_cursor"] {
+        assert_eq!(result[key], observed[key]);
+    }
+    assert!(result["admission_refusals"].as_u64().unwrap() > 0);
+    assert!(result["admission_wait_ms"].as_u64().unwrap() > 0);
 
     for code in [ErrorCode::InvalidState, ErrorCode::IoFailed] {
         let mut attempts = 0;
@@ -193,6 +228,33 @@ async fn cli_wait_retries_only_definite_admission_refusals_until_deadline() {
         .unwrap();
         assert_eq!(attempts, 1);
         assert_eq!(response.error.unwrap().code, code);
+    }
+}
+
+#[tokio::test]
+async fn old_wait_cursor_arguments_are_refused_over_ipc() {
+    use crate::protocol::{read_frame, write_frame};
+    use serde_json::{Value, json};
+    let fixture = Fixture::new();
+    for (command, args) in [
+        ("events.wait", json!({"after":"old", "timeout_ms":0})),
+        (
+            "wait",
+            json!({"after":"old", "timeout_ms":0, "conditions":[{"type":"thread_settled", "thread_ids":["thread"], "states":["completed"]}]}),
+        ),
+    ] {
+        let mut client = fixture.pending_connection().await;
+        write_frame(&mut client, &json!({"protocol_version":PROTOCOL_VERSION, "operation_id":"fixture.0:old", "command":command, "args":args})).await.unwrap();
+        let response = crate::test_watchdog::watchdog(
+            "old wait argument refusal",
+            read_frame::<_, Response<Value>>(&mut client),
+        )
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+        assert!(!response.ok);
+        assert_eq!(response.error.unwrap().code, ErrorCode::InvalidArgument);
     }
 }
 

@@ -1916,6 +1916,13 @@ async fn schedule_add_command_round_trips_and_runs_nested_shellboy_send() {
         let saved = cli(&data, &["shell", "get", "--execution", &execution]).await;
         let read = cli(&data, &["shell", "read", "--execution", &execution]).await;
         assert_eq!(saved["exit_code"], 0, "{saved}: {read}");
+        let shell_output = serde_json::json!([{"type":"shell_output", "execution_id":execution, "cursor":read["cursor"]}]);
+        let observed = cli(&data, &["wait", "--conditions-json", &shell_output.to_string(), "--timeout-ms", "0"]).await;
+        assert_eq!(observed["status"], "satisfied", "{observed}");
+        assert_eq!(observed["matched"], shell_output);
+        assert!(observed.get("cursor").is_none());
+        assert!(observed.get("settlement_cursor").is_none());
+
         let sent: Value = serde_json::from_str(read["text"].as_str().unwrap()).unwrap();
         assert_eq!(sent["ok"], true, "{sent}");
         assert_eq!(sent["result"]["thread_id"], thread, "{sent}");

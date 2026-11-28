@@ -498,7 +498,7 @@ on a timer and read them only after a hint.
 | `status` | `baseline` (no `--change-cursor`; returns the current cursor at once), `changed`, `timeout` (nothing before the timeout; default 30000 ms, 0 allowed), or `resync_required` |
 | `change_cursor` | Opaque; pass it as `--change-cursor` next time. Keep it even on `timeout`. Never parse it |
 | `changes` | Up to 64 `{thread_id, seq}`, ordered by `seq` ascending. One entry per Thread: repeated changes merge into the latest |
-| `more` | `true` means further matching changes exist already; call again at once with `cursor` |
+| `more` | `true` means further matching changes exist already; call again at once with `change_cursor` |
 | `config_changed` | A global config file write, a `credentials set` that newly stores a key or a `credentials clear` that removed one is newer than this caller's cursor; reread with `config get`. This mark has no Thread ID and does not depend on the Thread filter |
 | `index_changed` | Saved index state or the index pause changed after this cursor; reread with `index status`. Same kind of global mark as `config_changed` |
 | `retention_changed` | GC made saved data unavailable (history source, raw shell output or a managed file) after this cursor; reread what you display. Same kind of global mark |
@@ -506,7 +506,7 @@ on a timer and read them only after a hint.
 | `live_text` | Only with `--text`; non-reasoning answer deltas only, never reasoning content |
 | `reasoning_activity` | Only with `--reasoning-activity`; bounded attempt metadata, never reasoning content |
 
-Example: `{"status":"changed","cursor":"eyJ2IjoxLC4uLn0","changes":[],"more":false,"config_changed":true}`. Config marks are coalesced to the latest write but not consumed, so each client cursor can observe them independently. A config.set that writes the file or changes a loaded live value marks changes, even if no bytes were written in the latter case. Refused operations and true no-ops do not; a `credentials set` that replaces or repeats a stored key does not mark, because `config get` reports only whether a key is stored. Reread both loaded and file values with `config get`; the hint has no diff or values.
+Example: `{"status":"changed","change_cursor":"eyJ2IjoxLC4uLn0","changes":[],"more":false,"config_changed":true}`. Config marks are coalesced to the latest write but not consumed, so each client cursor can observe them independently. A config.set that writes the file or changes a loaded live value marks changes, even if no bytes were written in the latter case. Refused operations and true no-ops do not; a `credentials set` that replaces or repeats a stored key does not mark, because `config get` reports only whether a key is stored. Reread both loaded and file values with `config get`; the hint has no diff or values.
 
 Rules:
 
@@ -520,7 +520,7 @@ Rules:
   when every transition matters.
 - `resync_required` means the owner restarted or the cursor is older than the bounded
   window (the latest 4096 changed Threads are kept). Re-read everything you display,
-  drop tentative previews, then continue with the returned `cursor` as the fresh
+  drop tentative previews, then continue with the returned `change_cursor` as the fresh
   baseline. Do not claim to have recovered every intermediate change.
 - A cursor moves past changes to Threads your `--thread` filter excluded. When you add a Thread
   to the filter later, read it once yourself; the old cursor will not report its earlier changes.
