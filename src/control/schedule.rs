@@ -97,7 +97,7 @@ fn advance_due(
         });
     }
     let superseded = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM app_meta WHERE key='raw_tombstone.'||(SELECT id FROM shell_execution WHERE schedule_id=?1 ORDER BY rowid DESC LIMIT 1) AND CASE WHEN json_valid(value) THEN json_extract(value,'$.state') END='deleted')",
+        "SELECT EXISTS(SELECT 1 FROM (SELECT raw_tombstone FROM shell_execution WHERE schedule_id=?1 ORDER BY rowid DESC LIMIT 1) WHERE CASE WHEN json_valid(raw_tombstone) THEN json_extract(raw_tombstone,'$.state') END='deleted')",
         [&schedule],
         |r| r.get(0),
     )?;
@@ -921,7 +921,6 @@ pub(super) async fn delete(
     let command = request.command;
     let prepare = command.clone();
     // Removing a definition or Thread drops executions whose raw markers stay.
-    let removes = shell_definition_command(&command).is_none_or(|(_, _, removing)| removing);
     let prepared = async {
         let publications = control.publications.clone();
         let (targets, executions) = control
@@ -975,11 +974,6 @@ pub(super) async fn delete(
         .store
         .finalize_deletion(request.operation_id, move |tx| {
             let (targets, executions) = prepared?;
-            if removes {
-                crate::gc::request_marker_sweep_tx(tx)
-                    .map_err(StorageError::from)
-                    .map_err(super::storage_error)?;
-            }
             match command {
                 Command::ThreadDelete(args) => {
                     let mut current = super::db::delete_targets(tx, &args)?;
@@ -1031,9 +1025,6 @@ pub(super) async fn delete(
         ]);
     }
     signals.mark(crate::maintenance::Work::Schedule);
-    if removes {
-        signals.mark(crate::maintenance::Work::RawMarkers);
-    }
     let value = effects.result.clone();
     control.apply_effects(Some(effects)).await;
     Ok(value)
@@ -1616,11 +1607,12 @@ mod tests {
         owner.shutdown().await.unwrap();
     }
 
-    /// #450: a definition removal and a real reservation that supersedes a
-    /// collected run emit raw-marker work, and the maintenance pass for exactly
-    /// the work they emitted (no explicit collect) settles what they left.
+    /// A removed definition takes its executions with it; a superseding
+    /// reservation leaves bounded maintenance work for the old collected run.
     #[tokio::test]
-    async fn removal_and_supersession_emit_raw_marker_work_that_maintenance_settles() {
+    async fn removing_and_superseding_collected_schedule_runs() {
+        use crate::protocol::ErrorCode;
+
         let root = tempfile::tempdir().unwrap();
         let owner =
             crate::app::DataOwner::start(None, Some(root.path().join("data")), root.path().into())
@@ -1637,7 +1629,7 @@ mod tests {
                 db.execute("INSERT INTO schedule(id,thread_id,cron,next_at,enabled,cwd,command) VALUES(?1,'t','0 0 * * 0',?2,1,?3,'true')",params![schedule,next_at,cwd])?;
                 let execution = format!("{schedule}-run");
                 db.execute("INSERT INTO shell_execution(id,schedule_id,operation_id,state,cwd,shell_json,input_encoding,output_encoding,stdin_state,started_at,ended_at) VALUES(?1,?2,?1,'exited',?3,'{}','utf-8','utf-8','closed','2020-01-01T00:00:00Z','2020-01-01T00:00:00Z')",params![execution,schedule,cwd])?;
-                db.execute("INSERT INTO app_meta(key,value) VALUES('raw_tombstone.'||?1,?2)",params![execution,collected])?;
+                db.execute("UPDATE shell_execution SET raw_tombstone=?2 WHERE id=?1",params![execution,collected])?;
             }
             Ok(())
         }).await.unwrap();
@@ -1655,10 +1647,6 @@ mod tests {
             set.insert(crate::maintenance::Work::RawMarkers);
             control.gc.collect_kinds(set, Utc::now())
         };
-        // The owner's first marker pass (its startup sweep) settles nothing
-        // here: both runs are still their definition's latest.
-        signals.mark(crate::maintenance::Work::RawMarkers);
-        maintain().await.unwrap();
         let removed = control
             .request(Request::new(
                 format!(
@@ -1672,19 +1660,37 @@ mod tests {
             ))
             .await;
         assert!(removed.ok, "{:?}", removed.error);
-        maintain().await.unwrap();
+        let output = crate::control::output::ShellOutputReader::new(owner.db.clone(), "fixture");
+        assert_eq!(
+            output.get("removed-run").await.unwrap_err().code,
+            ErrorCode::TargetUnavailable
+        );
         // The weekly run is still its definition's latest; the real reservation
         // supersedes it after its output was already collected.
         dispatch(&control).await.unwrap();
         maintain().await.unwrap();
-        owner.db.call(|db| {
-            let markers: Vec<String> = db.prepare("SELECT key FROM app_meta WHERE key>='raw_tombstone.' AND key<'raw_tombstone/'")?.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
-            assert!(markers.is_empty(), "orphan and superseded markers are settled: {markers:?}");
-            let weekly: Vec<String> = db.prepare("SELECT id FROM shell_execution WHERE schedule_id='weekly'")?.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
-            assert!(!weekly.iter().any(|id| id == "weekly-run"), "superseded collected run is deleted");
-            assert!(!weekly.is_empty(), "the new latest run stays");
-            Ok(())
-        }).await.unwrap();
+        assert_eq!(
+            output.get("weekly-run").await.unwrap_err().code,
+            ErrorCode::TargetUnavailable
+        );
+        let schedules = control
+            .request(Request::new(
+                "fixture:list",
+                Command::ScheduleList(crate::protocol::ThreadTarget {
+                    thread_id: Some("t".into()),
+                }),
+            ))
+            .await;
+        assert!(schedules.ok, "{:?}", schedules.error);
+        let result = schedules.result.unwrap();
+        let items = result["items"].as_array().unwrap();
+        assert!(!items.iter().any(|item| item["schedule_id"] == "removed"));
+        let latest = &items
+            .iter()
+            .find(|item| item["schedule_id"] == "weekly")
+            .unwrap()["latest"]["execution_id"];
+        assert_ne!(latest, "weekly-run");
+        output.get(latest.as_str().unwrap()).await.unwrap();
         control.shutdown().await.unwrap();
         owner.shutdown().await.unwrap();
     }

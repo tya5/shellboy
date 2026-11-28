@@ -554,7 +554,7 @@ async fn raw_deletion_marker_blocks_remaining_chunks_and_excerpt_reports_expiry(
     append(&db, "stdout", b"remaining").await;
     finish(&db).await;
     let cursor = reader.read(args(None, "UTF-8", 1)).await.unwrap().cursor;
-    db.call(|db|{let tx=db.transaction()?;tx.execute("UPDATE shell_execution SET retention_generation=1 WHERE id='x'",[])?;tx.execute("INSERT INTO app_meta(key,value)VALUES('raw_tombstone.x',?1)",[serde_json::json!({"reason":"raw_retention_capacity","state":"deleting","generation":1}).to_string()])?;tx.commit()?;Ok(())}).await.unwrap();
+    db.call(|db|{let tx=db.transaction()?;tx.execute("UPDATE shell_execution SET retention_generation=1 WHERE id='x'",[])?;tx.execute("UPDATE shell_execution SET raw_tombstone=?1 WHERE id='x'",[serde_json::json!({"reason":"raw_retention_capacity","state":"deleting","generation":1}).to_string()])?;tx.commit()?;Ok(())}).await.unwrap();
     for cursor in [None, Some(cursor.clone())] {
         let error = reader.read(args(cursor, "UTF-8", 64)).await.unwrap_err();
         assert_eq!(error.code, ErrorCode::OutputExpired);

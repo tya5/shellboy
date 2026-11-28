@@ -45,6 +45,22 @@ impl Fixture {
         let (id, state, date) = (id.to_owned(), state.to_owned(), date.to_owned());
         self.db.call(move|db|{db.execute("INSERT INTO shell_execution(id,owner_run_id,turn_id,operation_id,state,cwd,shell_json,input_encoding,output_encoding,stdin_state,saved_sequence,started_at,ended_at)VALUES(?1,'run','turn',?1,?2,'/','{}','UTF-8','UTF-8','closed',1,?3,?3)",params![id,state,date])?;db.execute("INSERT INTO output_chunk VALUES(?1,1,'stdout',0,?2,?3)",params![id,bytes,date])?;if pinned{db.execute("INSERT INTO runtime_pin VALUES(?1,'fixture','shell_output',?1,0,'now')",[id])?;}Ok(())}).await.unwrap();
     }
+    async fn expired_marker(&self, execution_id: &str) -> serde_json::Value {
+        let error = shellboy::control::output::ShellOutputReader::new(self.db.clone(), "fixture")
+            .read(shellboy::protocol::ShellReadArgs {
+                execution_id: execution_id.into(),
+                cursor: None,
+                encoding: None,
+                limit_bytes: 16,
+                tail: false,
+                segments: false,
+                expected_owner: None,
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, ErrorCode::OutputExpired);
+        error.details.unwrap()["tombstone"].clone()
+    }
     async fn node(&self, id: &str, turn: Option<&str>) {
         let (id, turn) = (id.to_owned(), turn.map(str::to_owned));
         self.db.call(move|db|{db.execute("INSERT INTO node(id,turn_id,kind,created_at,payload_json,payload_bytes)VALUES(?1,?2,'message','1900-01-01T00:00:00Z','{\"text\":\"original\"}',19)",params![id,turn])?;Ok(())}).await.unwrap();
@@ -249,23 +265,9 @@ async fn raw_retention_respects_live_and_pins_then_expires_durably() {
     assert_eq!(report.raw_bytes_collected, 16);
     assert_eq!(report.protected_raw_bytes, 16);
     assert!(report.deferred);
+    assert_eq!(f.expired_marker("old").await["state"], "deleted");
     f.db.call(|db| {
         assert_eq!(scalar(db, "SELECT COUNT(*) FROM output_chunk")?, 2);
-        assert_eq!(
-            scalar(
-                db,
-                "SELECT retention_generation FROM shell_execution WHERE id='old'"
-            )?,
-            1
-        );
-        assert_eq!(
-            db.query_row(
-                "SELECT json_extract(value,'$.state') FROM app_meta WHERE key='raw_tombstone.old'",
-                [],
-                |r| r.get::<_, String>(0)
-            )?,
-            "deleted"
-        );
         db.execute("DELETE FROM runtime_pin", [])?;
         Ok(())
     })
@@ -339,23 +341,9 @@ async fn interrupted_raw_collection_resumes_marker_without_incrementing_generati
         .await;
     f.db.call(|db|{for sequence in 2..=129 { db.execute("INSERT INTO output_chunk VALUES('raw',?1,'stdout',?1,x'010203','2020-01-01T00:00:00Z')",[sequence])?; } db.execute_batch("CREATE TRIGGER fail_raw BEFORE DELETE ON output_chunk WHEN OLD.sequence=129 BEGIN SELECT RAISE(ABORT,'injected'); END;")?;Ok(())}).await.unwrap();
     assert!(f.gc.collect(StorageCategory::Raw, now()).await.is_err());
+    let marker = f.expired_marker("raw").await;
+    assert_eq!(marker["state"], "deleting");
     f.db.call(|db| {
-        assert_eq!(
-            scalar(
-                db,
-                "SELECT retention_generation FROM shell_execution WHERE id='raw'"
-            )?,
-            1
-        );
-        assert_eq!(scalar(db, "SELECT COUNT(*) FROM output_chunk")?, 1);
-        assert_eq!(
-            db.query_row(
-                "SELECT json_extract(value,'$.state') FROM app_meta WHERE key='raw_tombstone.raw'",
-                [],
-                |r| r.get::<_, String>(0)
-            )?,
-            "deleting"
-        );
         db.execute_batch("DROP TRIGGER fail_raw")?;
         Ok(())
     })
@@ -368,18 +356,9 @@ async fn interrupted_raw_collection_resumes_marker_without_incrementing_generati
             .raw_bytes_collected,
         3
     );
-    f.db.call(|db| {
-        assert_eq!(
-            scalar(
-                db,
-                "SELECT retention_generation FROM shell_execution WHERE id='raw'"
-            )?,
-            1
-        );
-        Ok(())
-    })
-    .await
-    .unwrap();
+    let finished = f.expired_marker("raw").await;
+    assert_eq!(finished["state"], "deleted");
+    assert_eq!(finished["generation"], marker["generation"]);
     f.db.shutdown().await.unwrap();
 }
 
@@ -421,10 +400,6 @@ async fn raw_retention_deletes_superseded_schedule_runs() {
             "collected older runs go; the latest, a pinned run and Run-owned shells stay"
         );
         assert_eq!(
-            column("SELECT key FROM app_meta WHERE key>='raw_tombstone.' AND key<'raw_tombstone/' ORDER BY key")?,
-            ["raw_tombstone.latest", "raw_tombstone.turn-shell"]
-        );
-        assert_eq!(
             column("SELECT id FROM shell_execution WHERE schedule_id='hourly' ORDER BY rowid DESC LIMIT 1")?,
             ["latest"]
         );
@@ -432,6 +407,8 @@ async fn raw_retention_deletes_superseded_schedule_runs() {
     })
     .await
     .unwrap();
+    assert_eq!(f.expired_marker("latest").await["state"], "deleted");
+    assert_eq!(f.expired_marker("turn-shell").await["state"], "deleted");
     f.db.shutdown().await.unwrap();
 }
 

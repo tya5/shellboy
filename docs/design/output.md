@@ -44,7 +44,7 @@ wait_position(connection,execution_id,cursor)は同期の短いDB helper。対�
 
 index統合後、同日macOSのrepo本体で `cargo test --test output --test cli --test protocol` を実行し26件成功（output8/CLI8/protocol10）を確認した。raw output harnessのClippyも `-D warnings` で成功。全体のControl/compaction統合中のwarningは別作業で解消する。
 
-raw GCの `app_meta.raw_tombstone.<execution_id>` がdeleting/deletedのどちらでも、残存chunkを読める原文と扱わない。read/stream/waitは保持期限切れを明示し、excerptは理由付き期限切れ表示を返す。2026-10-24にrepo本体の `cargo test --test frontend --test ui --test output --test cli` が37件成功（output9、frontend4、UI16、CLI8）。追加のraw試験は削除marker後もchunkが残る中間状態を検証した。
+raw GCの `shell_execution.raw_tombstone` がdeleting/deletedのどちらでも、残存chunkを読める原文と扱わない。read/stream/waitは保持期限切れを明示し、excerptは理由付き期限切れ表示を返す。2026-10-24にrepo本体の `cargo test --test frontend --test ui --test output --test cli` が37件成功（output9、frontend4、UI16、CLI8）。追加のraw試験は削除marker後もchunkが残る中間状態を検証した。
 
 ## ReadPinの登録責務（R1-4）
 

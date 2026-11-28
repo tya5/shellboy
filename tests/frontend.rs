@@ -2360,7 +2360,7 @@ async fn structured_history_pages_details_url_copy_and_wait_cancel_keep_original
         copied,
         shellboy::attachments::clipboard::osc52(&url, MAX_BODY_BYTES as usize).unwrap()
     );
-    observer.store.database.call(|db|{db.execute("INSERT INTO app_meta(key,value)VALUES('raw_tombstone.recorded-shell','{\"reason\":\"fixture_expired\"}')",[])?;db.execute("DELETE FROM output_chunk WHERE execution_id='recorded-shell'",[])?;db.execute("UPDATE shell_execution SET retention_generation=1 WHERE id='recorded-shell'",[])?;Ok(())}).await.unwrap();
+    observer.store.database.call(|db|{db.execute("UPDATE shell_execution SET raw_tombstone='{\"reason\":\"fixture_expired\"}' WHERE id='recorded-shell'",[])?;db.execute("DELETE FROM output_chunk WHERE execution_id='recorded-shell'",[])?;db.execute("UPDATE shell_execution SET retention_generation=1 WHERE id='recorded-shell'",[])?;Ok(())}).await.unwrap();
     send.send(UiAction::LoadNodeWindow {
         thread_id: "source".into(),
         generation: 3,

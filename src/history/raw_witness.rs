@@ -36,7 +36,7 @@ impl RawWitness {
         .optional()
     }
     pub(crate) fn is_current(&self, db: &Connection) -> rusqlite::Result<bool> {
-        db.query_row("SELECT EXISTS(SELECT 1 FROM shell_execution WHERE id=?1 AND retention_generation=?2 AND saved_sequence=?3 AND output_encoding=?4 AND state IN('exited','failed','stopped')) AND NOT EXISTS(SELECT 1 FROM app_meta WHERE key=?5)", params![self.execution,self.generation,self.saved_sequence,self.encoding,format!("raw_tombstone.{}",self.execution)], |row|row.get(0))
+        db.query_row("SELECT EXISTS(SELECT 1 FROM shell_execution WHERE id=?1 AND retention_generation=?2 AND saved_sequence=?3 AND output_encoding=?4 AND state IN('exited','failed','stopped') AND raw_tombstone IS NULL)", params![self.execution,self.generation,self.saved_sequence,self.encoding], |row|row.get(0))
     }
 }
 
@@ -48,11 +48,10 @@ mod tests {
         let db = Connection::open_in_memory().unwrap();
         db.execute_batch("CREATE TABLE tool_result(node_id TEXT,group_id TEXT,call_id TEXT);
             CREATE TABLE tool_call(group_id TEXT,call_id TEXT,operation_id TEXT);
-            CREATE TABLE shell_execution(id TEXT,operation_id TEXT,retention_generation INTEGER,saved_sequence INTEGER,output_encoding TEXT,state TEXT);
-            CREATE TABLE app_meta(key TEXT,value TEXT);
+            CREATE TABLE shell_execution(id TEXT,operation_id TEXT,retention_generation INTEGER,saved_sequence INTEGER,output_encoding TEXT,state TEXT,raw_tombstone TEXT);
             INSERT INTO tool_result VALUES('node','group','call');
             INSERT INTO tool_call VALUES('group','call','operation');
-            INSERT INTO shell_execution VALUES('execution','operation',2,8,'UTF-8','running');").unwrap();
+            INSERT INTO shell_execution VALUES('execution','operation',2,8,'UTF-8','running',NULL);").unwrap();
         assert!(RawWitness::for_node(&db, "node", true).unwrap().is_none());
         let (witness, state) = RawWitness::for_node(&db, "node", false).unwrap().unwrap();
         assert_eq!(state, "running");
@@ -85,7 +84,7 @@ mod tests {
             assert!(!changed.is_current(&db).unwrap());
         }
         db.execute(
-            "INSERT INTO app_meta VALUES('raw_tombstone.execution','reason')",
+            "UPDATE shell_execution SET raw_tombstone='reason' WHERE id='execution'",
             [],
         )
         .unwrap();

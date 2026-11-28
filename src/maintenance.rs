@@ -39,9 +39,7 @@ pub enum Work {
     ReplyOutcomes = 1 << 10,
     Schedule = 1 << 11,
     UsageLimitRetry = 1 << 12,
-    /// Raw markers that collection did not settle (#450): a schedule/service
-    /// definition or Thread was removed, or a reservation superseded an
-    /// already collected execution. One full bounded marker sweep.
+    /// Bounded cleanup of superseded, collected schedule/service executions.
     RawMarkers = 1 << 13,
     /// Runtime pins whose lease ended, and `creating` images of finished saves (#450).
     Pins = 1 << 14,

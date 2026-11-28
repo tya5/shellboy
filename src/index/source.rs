@@ -125,16 +125,9 @@ impl IndexService {
                 };
                 let raw = RawWitness::for_node(db, &node, false)?;
                 let raw = match raw {
-                    Some(raw)
-                        if meta(db, &format!("raw_tombstone.{}", raw.0.execution))?.is_none() =>
-                    {
-                        Some(raw)
-                    }
+                    Some((witness, _)) if witness.is_current(db)? => Some(witness),
                     _ => None,
                 };
-                let raw = raw
-                    .filter(|(_, state)| matches!(state.as_str(), "exited" | "failed" | "stopped"))
-                    .map(|(witness, _)| witness);
                 let mut statement = db.prepare(attachment_ref_sql)?;
                 let paths = statement
                     .query_map([&node], |row| row.get::<_, String>(0))?

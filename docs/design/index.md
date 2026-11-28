@@ -29,7 +29,7 @@ vec0 insert、embedding_chunk、job done、snippet、job-input削除は同じtra
 
 `delete_source_vectors_tx` は原文nodeのtombstoneと同transactionで、inactive/candidateを含む全spaceのvec、chunk、job、input、preview、bootstrap、auto許可を削除する。
 rawの期限回収/encoding変更は別のraw限定入口で `tool_raw` のvec/chunk/job/input/preview/bootstrapだけを同transactionで無効化し、保存済み会話本文・attachment_paths・source単位のauto許可を残す。
-`raw_tombstone.<execution>`（deleting/deleted両方）以後もcanonical sourceは読めるが、新たなtool_rawを準備・復活させない。旧jobのwitnessにrawが一緒に保存されていても、body_kindがcanonicalならnode版/hashだけで照合する。元会話の自動期限削除を索引機構へ追加しない。
+`shell_execution.raw_tombstone`（deleting/deleted両方）以後もcanonical sourceは読めるが、新たなtool_rawを準備・復活させない。旧jobのwitnessにrawが一緒に保存されていても、body_kindがcanonicalならnode版/hashだけで照合する。元会話の自動期限削除を索引機構へ追加しない。
 
 APIの明示長さcodeだけsegmentを有限に二分する。unknown provider errorやHTTP status/文面推測では再分割しない。一時障害は設定retry（baseline2回、1秒/4秒、±20% jitter）の範囲。通常Responses生成のretryとは独立。認証/設定/次元不一致は即pause、一時障害がretry尽きで3 job連続失敗なら共通queueをpauseする。正常結果は連続失敗をreset。個別失敗の理由・数はDBへ残し、他sourceを進められる。`retry` は既に許可済みの失敗入力だけを再開し、勝手な過去分追加をしない。
 
