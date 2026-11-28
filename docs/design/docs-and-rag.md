@@ -26,7 +26,7 @@ source/store/search/history/extract等は通常のRust moduleで分割する。
 
 `main.rs` はclap parse直後に Docs/Rag を判別し、owner IPC解決より前に処理する。
 ownerコマンドの公開型や35操作は変更しない。`into_command`はローカルコマンドを
-`None`として返す。global operation-idとの併用はローカル入口で拒否する。
+`None`として返す。ローカルコマンドはglobal operation-idを無視する。
 driverのsystem promptには `shellboy docs list` と `shellboy docs search --query ...` の
 短い案内を追加する。パス依存や全文埋込は追加しない。
 

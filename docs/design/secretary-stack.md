@@ -150,7 +150,7 @@ means exit 6: alert and leave items unprocessed.
 | `done <item-id> <output-ref>` | After output is stored | Skip |
 | `quarantined <item-id> <reason>` | Exit 3 or a failed script check | Skip; show a human |
 
-`exec` rejects `--operation-id`, so create the Thread first and record it. That makes a
+`exec` uses its own per-step IDs and ignores the global `--operation-id`, so create the Thread first and record it. That makes a
 crash between steps inspectable rather than a duplicate. Use `--operation-id` on single
 commands such as `message send`; resend with the same ID, never a new one.
 
