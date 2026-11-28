@@ -4551,6 +4551,12 @@
             }
           ]
         },
+        "fingerprint": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "kind": {
           "type": "string"
         },
