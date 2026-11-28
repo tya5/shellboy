@@ -109,6 +109,7 @@ pub(super) struct Details {
     pub request_id: u64,
     original: Option<HistoryBody>,
     original_observed_at: Option<String>,
+    original_paint: [u8; 32],
     original_lines: Vec<Line<'static>>,
     revision: u64,
 }
@@ -728,6 +729,7 @@ impl Details {
             request_id: 0,
             original: None,
             original_observed_at: None,
+            original_paint: [0; 32],
             original_lines: Vec::new(),
             revision,
         }
@@ -1075,6 +1077,7 @@ impl Details {
             self.original = Some(body);
             self.original_observed_at =
                 Some(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
+            self.original_paint = popup::paint_id(("original detail", &display));
             self.original_lines = display;
             self.scroll.set(0);
         }
@@ -1726,22 +1729,28 @@ impl Details {
                 })
                 .collect(),
             Mode::Original => {
-                let loading = [Line::from(local!(
-                    language,
-                    "原文を取得中.",
-                    "Loading original."
-                ))];
-                let lines = if self.original.is_some() {
-                    self.original_lines.as_slice()
+                let source = if self.original.is_some() {
+                    self.original_paint
                 } else {
-                    &loading
+                    popup::paint_id(("loading detail", language))
                 };
                 self.scroll.set(self.reader_cache.borrow_mut().render_lines(
                     layouts,
                     frame,
                     body,
                     self.scroll.get(),
-                    lines,
+                    (source, view.thread_id.as_deref()),
+                    || {
+                        if self.original.is_some() {
+                            self.original_lines.clone()
+                        } else {
+                            vec![Line::from(local!(
+                                language,
+                                "原文を取得中.",
+                                "Loading original."
+                            ))]
+                        }
+                    },
                 ));
                 return vec![];
             }
@@ -3799,6 +3808,7 @@ mod tests {
             .map(|line| Line::from(line.to_owned()))
             .collect::<Vec<_>>();
         let details = ui.details.as_mut().unwrap();
+        details.original_paint = popup::paint_id(("original detail", &prepared));
         details.original_lines = prepared;
         details.original=Some(serde_json::from_value(serde_json::json!({"node_id":"source-node","kind":"assistant_response","text":original,"context":{"state":"present","node_id":"source-node","created_at":"2026-10-30T00:00:00Z"},"provenance":{"kind":"assistant_response","created_at":"2026-10-30T00:00:00Z","source_revision":0},"source_node_ids":[],"previous_node_ids":[],"next_node_ids":[]})).unwrap());
         terminal

@@ -94,12 +94,49 @@ fn closed_queued_report_and_error_cannot_reopen_or_replace_a_newer_frame_or_othe
     );
 }
 #[test]
+fn management_detail_pins_body_bytes_until_closed() {
+    let mut ui = UiState::new(&Config::default(), fixture_cwd());
+    let owner = request(&mut ui);
+    ui.apply(report(owner.clone(), "current"));
+    let pinned = |ui: &mut UiState| {
+        let UiAction::NativeMemoryObservation { caches, .. } = ui.with_native_memory_observation(
+            UiAction::Command(Command::Status(crate::protocol::StatusArgs {
+                memory: true,
+                ..Default::default()
+            })),
+        ) else {
+            panic!("missing native memory observation")
+        };
+        caches["body_bytes"]["pinned"].as_u64().unwrap()
+    };
+    let baseline = pinned(&mut ui);
+    let state = ui.management.structured_mut().unwrap();
+    state.pending_pointer = Some("/run_id".into());
+    let text = "native memory detail fixture".repeat(64);
+    let bytes = text.len() as u64;
+    ui.apply(UiUpdate::ScopedManagement {
+        context: owner,
+        update: Box::new(UiUpdate::ManagementDetail {
+            detail_request_id: 0,
+            request_id: 1,
+            pointer: "/run_id".into(),
+            text,
+            next_cursor: None,
+        }),
+    });
+    assert!(pinned(&mut ui) >= baseline + bytes);
+    ui.event(key(KeyCode::Esc));
+    assert_eq!(pinned(&mut ui), baseline);
+}
+
+#[test]
 fn leaving_a_detail_page_drops_its_late_page_without_invalidating_the_whole_frame() {
     let mut ui = UiState::new(&Config::default(), fixture_cwd());
     let owner = request(&mut ui);
     ui.apply(report(owner.clone(), "current"));
     let state = ui.management.structured_mut().unwrap();
     state.detail = Some(management::ManagementPage {
+        paint_id: [0; 32],
         source_request_id: 1,
         stale: None,
         pointer: "/run_id".into(),
@@ -899,6 +936,7 @@ fn refreshed_result_keeps_selection_and_marks_the_open_detail_stale() {
     });
     ui.management.structured_mut().unwrap().selected = 2;
     ui.management.structured_mut().unwrap().detail = Some(crate::ui::management::ManagementPage {
+        paint_id: [0; 32],
         source_request_id: 3,
         stale: None,
         pointer: "/c".into(),
