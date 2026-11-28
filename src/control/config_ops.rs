@@ -56,7 +56,13 @@ impl Control {
         let change_clock = self.change_clock.clone();
         let applied = self
             .config_write_job(move || {
-                let applied = crate::config_edit::apply_live(&path, args.expected_hash.as_deref(), &args.changes, &config, &clients)?;
+                let applied = crate::config_edit::apply_live(
+                    &path,
+                    args.expected_hash.as_deref(),
+                    &args.changes,
+                    &config,
+                    &clients,
+                )?;
                 // Publish under the write guard even if the caller has stopped waiting.
                 if applied.written || applied.applied_to_running_owner {
                     change_clock.record_config_changed();
