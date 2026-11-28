@@ -524,8 +524,8 @@ change its execution.
 
 Owner record lists return `items`, `limit` (effective row ceiling), `filters`
 (the effective selection), and `next_cursor` when the walk can continue.
-The default is 50, range 1–200, except artifact lists and version history use
-32 by default and at most 32. Native exact `thread_ids` lookups keep their
+The default is 50, range 1–200, including artifact lists and version history.
+Native exact `thread_ids` lookups keep their
 200-ID ceiling and have no cursor. Thread tags and cwds return `filters: {}`.
 Unreflected literal selectors use `filters.<field>_omitted: true`; this does not
 mean the selector was ignored. `status` work reports `limit` at top level and

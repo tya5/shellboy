@@ -555,7 +555,14 @@ async fn headless_ready_accepts_cli_after_stdin_eof_and_rejects_duplicate_owner(
         std::fs::write(&config, "").unwrap();
         let data = root.path().join("child");
         let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_shellboy"))
-            .args(["--operation-id", "ignored", "serve", "--data-dir", "child", "--config"])
+            .args([
+                "--operation-id",
+                "ignored",
+                "serve",
+                "--data-dir",
+                "child",
+                "--config",
+            ])
             .arg(&config)
             .current_dir(root.path())
             .env("SHELLBOY_DATA_DIR", root.path().join("parent"))
@@ -1487,6 +1494,21 @@ async fn artifact_cli_round_trip_through_owner_changes_and_restart() {
         list["items"][0]["latest"]["uri"],
         absolute.to_str().unwrap()
     );
+    assert_eq!(list["limit"], 50);
+    let expanded = cli(
+        &owner,
+        &["artifact", "list", "--thread", thread, "--limit", "200"],
+    )
+    .await;
+    assert_eq!(expanded["limit"], 200);
+    let history = cli(&owner, &["artifact", "get", "--artifact", id]).await;
+    assert_eq!(history["versions"]["limit"], 50);
+    let expanded = cli(
+        &owner,
+        &["artifact", "get", "--artifact", id, "--limit", "200"],
+    )
+    .await;
+    assert_eq!(expanded["versions"]["limit"], 200);
     let v1 = cli(
         &owner,
         &["artifact", "get", "--artifact", id, "--version", "1"],

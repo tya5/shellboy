@@ -635,7 +635,7 @@ pub enum ArtifactCommand {
         scheme: Option<String>,
         #[arg(long)]
         cursor: Option<String>,
-        #[arg(long, default_value_t=wire::ARTIFACT_PAGE_LIMIT)]
+        #[arg(long, default_value_t=wire::DEFAULT_LIST_LIMIT)]
         limit: u32,
     },
     /// Get artifact metadata.

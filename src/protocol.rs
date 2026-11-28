@@ -914,16 +914,12 @@ macro_rules! record {
         pub struct $name { $($(#[$meta])* pub $field: $ty),* }
     };
 }
-pub const ARTIFACT_PAGE_LIMIT: u32 = 32;
-fn artifact_page_limit() -> u32 {
-    ARTIFACT_PAGE_LIMIT
-}
 args!(ArtifactAddArgs { thread_id: String, uri: String, title: String, #[serde(default)] mime: Option<String> });
 args!(ArtifactUpdateArgs { artifact_id: String, uri: String, #[serde(default)] title: Option<String>, #[serde(default)] mime: Option<String> });
 args!(ArtifactRemoveArgs {
     artifact_id: String
 });
-args!(ArtifactListArgs { #[serde(default)] thread_id: Option<String>, #[serde(default)] scheme: Option<String>, #[serde(default)] cursor: Option<String>, #[serde(default="artifact_page_limit")] limit: u32 });
+args!(ArtifactListArgs { #[serde(default)] thread_id: Option<String>, #[serde(default)] scheme: Option<String>, #[serde(default)] cursor: Option<String>, #[serde(default="list_limit")] limit: u32 });
 args!(ArtifactGetArgs { artifact_id: String, #[serde(default)] version: Option<i64>, #[serde(default)] cursor: Option<String>, #[serde(default)] limit: Option<u32> });
 args!(ArtifactReadArgs { thread_id: String, artifact_id: String, version: i64, #[serde(default, skip_serializing_if = "Option::is_none")] path: Option<String> });
 // One regular file of an exact artifact version, base64-encoded in the reply.
