@@ -8,15 +8,13 @@ Before 1.0.0, release-specific backward-compatibility paths are not part of the 
 
 ## 分離と呼出し
 
-`src/docs.rs` は `include_str!` のcatalogue、親子関係、Markdown見出し/リンク、
-content hash、keyword検索、版付きcursorを担当する。設定や保存先を読まない。
-公開入口は `DocsCommand` (clap Subcommand) と
-`pub fn execute(command: DocsCommand) -> Result<serde_json::Value, String>`。
-RAGとの連携に `pub fn documents() -> Vec<Document>` を提供し、Documentは
-`id, parent_id, title, summary, text` の公開Stringフィールドを持つ。
-ガイドは全件公開し、categoriesは一覧用。意味検索はRAG側に委ねる。
-
-docsのlist/get/searchは続きがある場合だけ非空のnext_cursorを返し、末尾および空結果ではkeyを省略する（P11、CLI契約§6）。cursorの版・条件束縛とUTF-8境界は維持する。共通のローカルpage投影に集め、owner/設定/DB/APIへの依存や公開型を増やさない。
+The [adopted Docs sources design](docs-and-rag-spec.md#adopted-docs-sources)
+owns the current registry, browse tree, pagination, and owner protocol contracts.
+`src/docs.rs` owns the bundled catalogue, `src/docs/sources.rs` the registered
+folder view, and `src/docs/index.rs` the explicit handoff to generic RAG.
+Standalone Docs browse and search do not run through owner IPC. Standalone
+commands ignore `--operation-id`; the adopted typed Docs owner operations are
+for registry access only.
 
 `src/rag/mod.rs` は standalone `RagOptions` (clap Args、内部subcommand)、
 `pub async fn execute(options: RagOptions, config: Option<PathBuf>,
@@ -25,8 +23,6 @@ envelopeのokで終了コードを決める。エラーの本文へ秘密やHTTP
 source/store/search/history/extract等は通常のRust moduleで分割する。
 
 `main.rs` はclap parse直後に Docs/Rag を判別し、owner IPC解決より前に処理する。
-ownerコマンドの公開型や35操作は変更しない。`into_command`はローカルコマンドを
-`None`として返す。ローカルコマンドはglobal operation-idを無視する。
 driverのsystem promptには `shellboy docs list` と `shellboy docs search --query ...` の
 短い案内を追加する。パス依存や全文埋込は追加しない。
 
@@ -54,8 +50,10 @@ UUID付きref/cursorはURL-safe base64のversioned JSON。secretではなく条�
 
 既存HttpModelClient::embeddingsとindex::split_textを再利用する。
 embedding profileをconfigから解決するのはsemantic処理時のみ。
-docs文書はcatalogue hashをrevisionとするRAG側cacheへ保持し、history本文は会話DBの
-read-only adapterで読む。会話DBへDDLや索引jobを書かない。
+Bundled guides enter RAG only through the [explicit managed export](docs-and-rag-spec.md#同梱ガイドの明示semantic索引g14),
+as an ordinary registered source. History is read through the conversation
+database read-only adapter; this does not write DDL or index jobs to that
+database.
 履歴readはSQLITE_OPEN_READ_ONLY/query_only、schema完全一致、短いsnapshot。
 HTTP待機前にsnapshotを解放し、応答後space/source hashを再確認する。
 rawはretention witnessを含めて検証する。immutable=1は使わない。
