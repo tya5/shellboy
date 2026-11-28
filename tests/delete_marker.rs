@@ -161,7 +161,10 @@ async fn deletion_returns_exact_targets_and_removes_access_to_saved_composition(
     )
     .unwrap();
     assert!(deleted.accepted);
-    assert_eq!(deleted.deleted_thread_ids, [thread.clone()]);
+    assert_eq!(
+        deleted.deleted_thread_ids.as_slice(),
+        std::slice::from_ref(&thread)
+    );
     assert_eq!(
         store.execute(get(), None).await.unwrap_err().code,
         ErrorCode::TargetUnavailable
