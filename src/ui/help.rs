@@ -35,7 +35,6 @@ enum Content {
     Fixed(Vec<Line<'static>>),
     Guide(Vec<Row>),
 }
-#[derive(Hash)]
 enum Row {
     Section(String),
     Entry(String, String),
