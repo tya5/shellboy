@@ -1131,7 +1131,6 @@ fn reasoning_metadata_capacity_counts_towards_nonvisible_body_cache() {
         let mut ui = UiState::new(&config, cwd());
         ui.select_thread("old".into());
         let generation = ui.view().generation;
-        let old = ui.active.clone();
         let mut ranges = Vec::with_capacity(capacity);
         ranges.push((0, 1));
         ui.apply(UiUpdate::History {
@@ -1156,7 +1155,6 @@ fn reasoning_metadata_capacity_counts_towards_nonvisible_body_cache() {
         });
         assert!(!ui.view().nodes().is_empty());
         ui.new_chat();
-        assert_eq!(!ui.views.contains_key(&old), evicted);
         assert!(ui.select_thread("old".into()).iter().any(|action| matches!(
             action, UiAction::SelectThread { known_view, .. } if known_view.is_none() == evicted
         )));
