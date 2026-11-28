@@ -351,7 +351,7 @@ Ordinary lists, detail fields, and forms use Up/Down for selection and PgUp/PgDn
 | --- | --- |
 | Help | Up/Down/PgUp/PgDn scroll; Esc/Enter/F1 close |
 | Conversation list | Text/Backspace filter; Up/Down select; Left/Right collapse/expand/navigate parents and children; Home/End first/last; Enter switches; PgDn adds next page; Ctrl+R refreshes; F1 information; Delete/Ctrl+D deletion confirmation; Ctrl+A archives the selected conversation and its descendants (unarchives in the archived list); Ctrl+G switches between the list and the archived list; Esc returns |
-| Management/search results | Tab / Shift+Tab select fields; Up/Down/PgUp/PgDn scroll; Enter field details; C copies value; A action form; W cancels explicit-wait observation; Esc returns |
+| Management/search results | Tab / Shift+Tab select fields; Up/Down/PgUp/PgDn scroll; Enter field details; C copies value; A action form; W cancels explicit-wait observation; Esc returns and ends an active F8 Wait observation without stopping its target |
 | Conversation details (F6) | Up/Down select item, Enter opens fields; Up/Down select fields; V concise/internal view; O source; F7/L links; C copies value; A source-fetch form; Esc closes |
 | Source | PgUp/PgDn scroll current page; O refreshes selected source; N next page; P first page; C copies current page source |
 | Link list | Up/Down select; C copies full URL; recognition/display alone never connects |
@@ -537,7 +537,7 @@ Inside details, N gets the next page, P the first, and Up/Down/PgUp/PgDn scroll 
 
 Only the most recent result's details are retained. A new result replaces old details; late requests for old results are discarded. If body-cache limits prevent retention, the UI reports it and explains refetching. Read source pages using the node/execution or narrow the query. This is not a route to credentials or opaque reasoning that was never returned.
 
-Esc closes management display without cancelling an accepted operation. `/stop` stops the Run; `/cancel-wait` only stops observing a wait.
+Esc closes the management display. For an active F8 Wait, it also ends the observation without stopping the target. Other accepted operations continue. `/stop` stops the Run; `/cancel-wait` only ends the observation.
 
 ### Entering action forms
 
@@ -555,7 +555,7 @@ Use Left/Right/Space for booleans/choices. Empty-field semantics and required ar
 
 In F8 `待機 | 条件を観測`, choose a condition kind and target ID. F9 adds it and clears the target field; F10 removes the last added condition. Submission includes any condition still in the target field and waits for any condition. Inspect result status and snapshot, including timeout and `recovery_wait`.
 
-**Lowercase w** in management or `/cancel-wait` in conversation input cancels only observation of an explicit wait started by the TUI. Its Run/shell continues. Esc merely closes display. **Ctrl+C interrupts the current Thread**; do not use it merely to stop waiting.
+**Lowercase w** in management or `/cancel-wait` in conversation input cancels only observation of an explicit wait started by the TUI. Esc closes the display and ends the active F8 Wait observation. In either case, the target Run or shell continues. **Ctrl+C interrupts the current Thread**; do not use it merely to stop waiting.
 
 ### Terminal selection and body copy
 

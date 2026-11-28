@@ -2452,6 +2452,20 @@ async fn structured_history_pages_details_url_copy_and_wait_cancel_keep_original
             .unwrap()
             .unwrap();
     let operation_id = invocation.request.operation_id.clone();
+    let not_admitted = shellboy::ipc::call(
+        &data,
+        Command::OperationGet(OperationTarget {
+            operation_id: operation_id.clone(),
+        }),
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        not_admitted.error.unwrap().code,
+        shellboy::protocol::ErrorCode::OperationNotFound
+    );
     send.send(UiAction::ManagementClosed).await.unwrap();
     crate::test_watchdog::watchdog(
         "F8 close disconnects the held Wait",
@@ -2475,14 +2489,9 @@ async fn structured_history_pages_details_url_copy_and_wait_cancel_keep_original
     .await
     .unwrap();
     assert!(receipt.ok, "{:?}", receipt.error);
-    assert_eq!(
-        receipt
-            .result
-            .unwrap()
-            .pointer("/outcome/result/status")
-            .unwrap(),
-        "interrupted"
-    );
+    let receipt = receipt.result.unwrap();
+    assert_eq!(receipt["state"], "completed");
+    assert_eq!(receipt["outcome"]["result"]["status"], "interrupted");
     // A subsequent operation invalidates the previous History detail identity.
     send.send(UiAction::Manage(Command::RunGet(RunTarget {
         run_id: "observed-run".into(),
