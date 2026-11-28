@@ -69,12 +69,12 @@ Ordinary JSON commands write one JSON line to stdout; help/version use ordinary 
 | Exit | Ordinary JSON CLI | `exec` | `chat` |
 |---|---|---|---|
 | `0` | Request succeeded, including a successful `wait` that reports timeout or `recovery_wait`; inspect `result` | Success, including a saved empty end message | Every submitted message ended normally |
-| `1` | Syntax, RPC, or connection failure | Not an `exec` outcome | Ordinary CLI preflight failure, such as owner-side ID resolution |
+| `1` | Syntax, RPC, or connection failure | Not an `exec` outcome | Syntax or ordinary CLI preflight failure, such as owner-side ID resolution |
 | `2` | Not an ordinary JSON command outcome | Invalid input or unsupported input Schema | Invalid arguments |
 | `3` | Not used | JSON or Schema validation failed after the allowed repairs | Not used |
 | `4` | Not used | Recovery wait, held/stopped/failed work, or unavailable result | At least one message held, stopped, failed, or entered recovery wait |
 | `5` | Not used | Wait timed out or was interrupted; the client does not stop the target | At least one wait timed out; takes precedence over `4` |
-| `6` | Not used | Missing/incompatible owner, transport, protocol, or output failure, including output bounds | Missing owner, transport, or output failure |
+| `6` | Not used | Missing/incompatible owner, transport, protocol, or output failure, including output bounds | Any owner API error (including owner absence), transport failure, or output failure |
 
 If a reply is lost, `details.read_only=true` identifies a nonmutating operation. Get/list/search/preview/status create no receipt and recompute current values even with the same operation ID. After disconnect, reissue the same command/filters, but semantic query embedding may charge again. `wait` is not read-only because it may save the caller's waiting state.
 
@@ -539,8 +539,8 @@ Pass the returned token unchanged to the same query and follow it even when a pa
 |---|---|
 | Watermarked work lists such as `status` | Same owner instance, version, scope and filters. Updates or deletion alone do not expire it; changed ordering can repeat or omit rows. New rows past the watermark require a fresh list. |
 | Live record lists such as artifact pages | Follow `next_cursor` with the same scope and filters. The walk is not a snapshot; restart to include changes that now sort before the cursor. Some lists bind to additional state, such as Thread family membership in `thread branches`. |
-| History list and body reads | A changed selected path or bound revision/target can return `cursor_expired`. Keep the same projection (`--end-message-only` is not interchangeable with ordinary read) and encoding; an encoding mismatch returns `cursor_encoding_mismatch`. |
-| Shell output reads | The token binds to an execution, retention generation, position and encoding. Reclaimed raw bytes can return `output_expired`; read again without the cursor to discover the retained window. |
+| History list and body reads | A changed selected path or bound revision/target can return `cursor_expired`. Keep the same projection (`--end-message-only` is not interchangeable with ordinary read). |
+| Shell output reads | The token binds to an execution, retention generation, position and encoding. Changing encoding while reusing a cursor returns `cursor_encoding_mismatch`; use the original encoding or read without the cursor. Reclaimed raw bytes can return `output_expired`; read again without the cursor to discover the retained window. |
 | `wait` with `thread_settled` | Use `--after` with unchanged conditions, including after timeout. The token is independent of owner instance; if data removal invalidates its anchor, start a fresh observation. |
 
 ## Record page fields
