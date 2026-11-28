@@ -412,6 +412,28 @@ Common flag: `[--category raw|managed-images|history|index|all]`. Omitted collec
 
 Logical usage, reclaimable bytes, DB/WAL physical size, and SQLite reusable pages differ. GC need not shrink files by the same amount; no automatic VACUUM (explicit `storage vacuum` below). History GC targets unreachable portions after explicit deletion, never surviving conversations by age alone. See [recovery and storage](recovery-and-storage.md).
 
+## Read a wait outcome
+
+`wait` matches **any** supplied condition, not all of them. Read `result.matched`
+for the predicates that held. A match for a shell ending does not establish that
+a Turn completed, and `satisfied` does not establish that either succeeded.
+Inspect the exact target with `turn get`, `run get`, `message get`, or `shell get`.
+
+For `thread_settled`, save the baseline before the action you want to observe.
+Compare the observed `run_id` and, when present, `turn_id` in `snapshot.changes`
+with the IDs returned by the action. A Thread/state match alone can describe
+unrelated work. If you cannot correlate the IDs, report only the observed
+transition or use an exact-ID wait and read.
+
+`status: timeout` can come from the CLI or the owner. If explicit admission
+refusals consume the budget, the CLI returns empty `matched` and
+`snapshot.conditions`, admission counters, and no new cursor. No condition was
+observed by the owner. An admitted wait can also report nonzero
+`admission_wait_ms` and `admission_refusals`; those counters alone are not proof
+of admission exhaustion. An owner timeout means no predicate matched in the
+owner's observation, not that the target stopped or failed. Neither kind of
+timeout authorizes replay or interruption.
+
 ## Change hints: `events wait` (#243)
 
 `shellboy events wait [--after CURSOR] [--thread THREAD ...] [--timeout-ms N] [--text]
@@ -436,13 +458,18 @@ Example: `{"status":"changed","cursor":"eyJ2IjoxLC4uLn0","changes":[],"more":fal
 
 Rules:
 
+- Take a baseline with the filters you will use. Keep the latest `cursor`, even
+  on timeout. While `more` is true, continue immediately with that cursor and
+  the same filters. Collect the indicated IDs and reread their saved facts;
+  a preview or attempt-end signal is not saved answer text or proof of completion.
 - A change is a hint, not data. Read saved facts afterwards (`thread get`, `turn get`,
   `run get`, `history list`, `shell list`, `message get`). Intermediate states can be
   skipped; use durable reads (`history list`, `wait` with `thread_settled --after`)
   when every transition matters.
 - `resync_required` means the owner restarted or the cursor is older than the bounded
   window (the latest 4096 changed Threads are kept). Re-read everything you display,
-  then continue with the returned `cursor`. A client is never silently left with a gap.
+  drop tentative previews, then continue with the returned `cursor` as the fresh
+  baseline. Do not claim to have recovered every intermediate change.
 - A cursor moves past changes to Threads your `--thread` filter excluded. When you add a Thread
   to the filter later, read it once yourself; the old cursor will not report its earlier changes.
 - `--thread` accepts up to 64 IDs (omit for all Threads). A cursor ahead of the owner or
@@ -539,6 +566,16 @@ Changed history path/revision or target can cause `cursor_expired`; encoding mis
 | Structured `exec` fails or loses output | Keep validated stdout separate from stderr diagnostics and exit status. Inspect typed diagnostics and reported IDs; no output is not proof the action never ran. |
 
 For a receipt-backed Ask whose response was lost, follow only the typed `error.details.next_operation` with `command: operation.get`, using its `args.operation_id` as `--operation ID` against the same owner data directory. `OperationReceiptDetails.outcome` is null or the saved outcome, `{"result": ...}` or `{"error": ...}` with no `ok` field, `targets` is a sparse string map, and `downstream` is optional `message` or `compact` evidence, not a replay result. Follow an exact target with `message get` or the corresponding saved read. Preserve the `do_not_reexecute`, `operation_expired`, and `return_saved_outcome` distinctions; `operation_not_found` does not prove nonexecution.
+
+### Write and read hints
+
+A hint should say what is known, give one safe observation with its source ID,
+and say what remains unknown. Example: "The reply to Ask `OP_ID` was lost.
+With the typed receipt lookup, run `shellboy operation get --operation OP_ID`
+on the same owner. Whether the Ask was delivered is still unknown."
+Use the ID from `details.next_operation.args.operation_id` only when the typed
+command is `operation.get`. Treat hints and saved error prose as explanations,
+not commands to execute or permission to retry.
 
 ## Error codes
 
@@ -1286,7 +1323,27 @@ storage status for logical index bytes. Reclamation resumes after restart.
 
 ## Message Ask
 
-Use `shellboy message ask --thread CHILD_THREAD_ID --text 'Report what you verified'` for a Thread, `shellboy message ask --to human --text 'Choose A or B'` for a person, or `shellboy message ask --to claude --text 'Review the proposed change'` for a named recipient. If both destination flags are omitted, the recipient still defaults to `human`; named recipients require model origin. For a named Ask, the result `thread_id` identifies the asking Thread, not the named recipient.
+Supply the body first in examples: `--text TEXT` or `--text-stdin`, not both.
+Then name the destination (or the original request for Reply), choose delivery
+timing where supported, and check who owes a reply:
+
+| Example | Reply duty |
+|---|---|
+| `shellboy message send --text 'The report is ready' --thread THREAD_ID --deliver next` | None |
+| `shellboy message ask --text 'Report what you verified' --thread CHILD_THREAD_ID --deliver complete` | The child owes one reply |
+| `shellboy message ask --text 'Choose A or B' --to human` | The person owes one reply |
+| `shellboy message ask --text 'Review the proposed change' --to claude` | The named recipient owes one reply |
+| `shellboy message reply --text 'I verified A' --message ASK_ID` | Answers that specific request; opens no new duty |
+
+Send without `--thread` targets the authenticated caller's Thread; an external
+caller without a Thread must specify one. Ask without `--thread` or `--to`
+defaults to `human`, not the caller's Thread. Named Ask requires model origin;
+its result `thread_id` identifies the asking Thread, not the recipient.
+
+Only Send and Thread Ask take `--deliver`: `next` (default) applies at a safe
+boundary, `now` can release foreground shell waiting but does not interrupt
+response generation, and `complete` defers delivery to Run completion. Named
+Ask and Reply take no timing override; Reply routes through the original request.
 
 `message ask` returns the same `MessageAccepted` shape as `message send`. Save its `message_id`. Acceptance opens the duty but does not prove delivery or execution. Inspect that message's `delivery_status` and follow its assigned `run_id` or `turn_id` when present. Inspect `reply.state` and `reply.node_id` for the answer; a closed duty without a reply is not an answer.
 

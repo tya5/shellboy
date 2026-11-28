@@ -56,7 +56,7 @@ Choose the next observation from the stored state and result:
 | wait timeout | The target continues. Inspect the same execution and keep observing; do not restart the command |
 | exited / failed / stopped | Read exit_code, end_reason, output_complete, and trailing output. Terminal does not necessarily mean successful |
 | cursor_expired / cursor_encoding_mismatch | Check the target and encoding, then resume reading without a cursor. Previously read bytes may return again |
-| output_expired | For an evicted cursor, read without it to recover the retained window. Repeated reads cannot restore reclaimed bytes |
+| output_expired | After Thread-owned rotation, read without a cursor for the retained window. If raw output is unavailable even without a cursor, report it unavailable and inspect `shell get`; repeated reads cannot restore it |
 
 An explicit `shell background --execution ID` or TUI Background action releases
 only the named foreground wait. The tool result records `status: "running"`,
@@ -267,7 +267,19 @@ shellboy wait --conditions-json '[{"type":"shell_output","execution_id":"EXECUTI
 shellboy shell read --execution EXECUTION_ID --cursor CURSOR --limit-bytes 65536
 ```
 
-After output becomes available, read with the saved cursor and put the updated cursor in the next `shell_output` condition, not `--after`. Wait also returns when the target becomes terminal. For an empty trailing page, check `output_complete` and shell state too. Raw reclamation due to retention age/capacity produces `output_expired`; old-generation cursors and similar conditions produce explicit errors. Do not reinterpret them as successful empty output. See [Recovery and storage](recovery-and-storage.md).
+The cursor belongs to this execution. After a match, read with the saved cursor
+and put only the new `shell read` cursor in the next `shell_output` condition,
+not `--after`. A match can mean more bytes **or** that the execution ended.
+An empty page is not EOF: inspect `output_complete` for the read and check the
+saved execution state separately with `shell get`. A terminal execution can
+have incomplete output, and a retained window can omit an older prefix.
+
+If rotation of Thread-owned output evicted the cursor, use a cursorless read
+and report the lost prefix. If raw output was reclaimed, or a Run-owned
+prefix is unavailable, even a cursorless read can return `output_expired`.
+Report raw output unavailable and inspect the saved state with
+`shellboy shell get --execution EXECUTION_ID`. Do not report empty output or
+rerun the command merely because the read failed.
 
 ## Stopping and storage completion
 
