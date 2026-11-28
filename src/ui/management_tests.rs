@@ -283,7 +283,7 @@ fn frame_content_and_status_navigation_do_not_depend_on_display_title() {
 }
 
 #[test]
-fn mutation_owner_survives_saved_draft_install_receipt_and_other_reports() {
+fn mutation_owner_survives_saved_draft_install_receipt_body_eviction_and_other_reports() {
     let mut config = Config::default();
     config.cache.body_bytes = 0;
     let mut ui = UiState::new(&config, fixture_cwd());
@@ -339,8 +339,41 @@ fn mutation_owner_survives_saved_draft_install_receipt_and_other_reports() {
         saved_id,
         "normal send acknowledgement keeps the owner ID"
     );
-    ui.insert("unsaved input on a", false);
-    ui.select_thread("b".into());
+    let text = "old body".repeat(1024);
+    ui.apply(UiUpdate::History {
+        pending: Default::default(),
+        read_revision: 0,
+        thread_id: "a".into(),
+        generation: ui.view().generation,
+        nodes: vec![UiNode {
+            node_id: "old-node".into(),
+            role: "assistant".into(),
+            text: text.clone(),
+            base_char_offset: 0,
+            total_chars: text.chars().count(),
+            reasoning_ranges: vec![],
+            presentation: NodePresentation::default(),
+        }],
+        before_cursor: None,
+        append: false,
+        first_ordinal: 0,
+        selection_revision: 0,
+        total_nodes: 1,
+    });
+    assert_eq!(ui.view().nodes().len(), 1);
+    let actions = ui.select_thread("b".into());
+    let (draft, anchor, follow) = actions
+        .into_iter()
+        .find_map(|action| match action {
+            UiAction::SaveDraft {
+                thread_id,
+                draft,
+                anchor,
+                follow,
+            } if thread_id == "a" => Some((draft, anchor, follow)),
+            _ => None,
+        })
+        .expect("save the old Thread's draft and view on departure");
     let current = request(&mut ui);
     ui.apply(report(current, "newest report on b"));
     let status_b = ui.view().status.clone();
@@ -356,11 +389,36 @@ fn mutation_owner_survives_saved_draft_install_receipt_and_other_reports() {
     }
     assert_eq!(ui.management.as_ref().unwrap().title, "newest report on b");
     assert_eq!(ui.view().status, status_b);
-    ui.select_thread("a".into());
+    // Until the matching save completes, the old view is still pinned and
+    // can receive its own notice without altering the selected Thread.
+    assert_eq!(
+        ui.views
+            .values()
+            .find(|view| view.thread_id.as_deref() == Some("a"))
+            .unwrap()
+            .status,
+        notice
+    );
+    ui.apply(UiUpdate::DraftViewSaved {
+        thread_id: "a".into(),
+        draft_id: draft.draft_id.clone(),
+        revision: draft.revision,
+        cursor: draft.cursor,
+        anchor,
+        follow,
+        anchor_refusal: None,
+    });
+    ui.trim_bodies();
+    let actions = ui.select_thread("a".into());
+    assert!(actions.iter().any(|action| matches!(action, UiAction::SelectThread { thread_id, known_view: None, .. } if thread_id == "a")), "eviction requires a fresh owner load");
     assert!(ui.management.is_none(), "the old report never reopens");
-    assert_eq!(ui.view().status, notice);
+    let details = serde_json::from_value(serde_json::json!({"agents_path":"/AGENTS.md","thread_id":"a","title":"saved","summarizing":false,"cwd":fixture_cwd(),"connection":"fixture","model":"fixture","shells_count":0})).unwrap();
+    ui.apply(UiUpdate::Thread {
+        generation: ui.view().generation,
+        details,
+        draft: Some(draft),
+    });
     assert_eq!(ui.view().draft.draft_id, saved_id);
-    assert_eq!(ui.view().draft.text, "unsaved input on a");
 }
 
 #[test]
