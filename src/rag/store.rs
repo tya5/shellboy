@@ -15,6 +15,7 @@ use std::{
 };
 use sync::{FileIndexPolicy, SyncCounts, collect_missing, index_derived};
 
+const SCHEMA_VERSION: i64 = 7;
 const SCHEMA: &str = "
 CREATE TABLE meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);
 CREATE TABLE sources(id TEXT PRIMARY KEY,name TEXT UNIQUE NOT NULL,root TEXT NOT NULL,kind TEXT NOT NULL,last_scan TEXT,error TEXT,exclude_json TEXT NOT NULL DEFAULT '[]');
@@ -24,7 +25,7 @@ CREATE TABLE blocks(revision_id TEXT NOT NULL REFERENCES revisions(id),ordinal I
 CREATE TABLE chunks(id TEXT PRIMARY KEY,revision_id TEXT NOT NULL REFERENCES revisions(id),ordinal INTEGER NOT NULL,start INTEGER NOT NULL,end INTEGER NOT NULL,hash TEXT NOT NULL,location TEXT NOT NULL,UNIQUE(revision_id,ordinal));
 CREATE TABLE spaces(id TEXT PRIMARY KEY,dimension INTEGER NOT NULL,profile TEXT NOT NULL,model TEXT NOT NULL,endpoint_hash TEXT NOT NULL,table_name TEXT NOT NULL);
 CREATE TABLE embeddings(space_id TEXT NOT NULL REFERENCES spaces(id),hash TEXT NOT NULL,vec_rowid INTEGER NOT NULL,PRIMARY KEY(space_id,hash));
-PRAGMA user_version=7;";
+";
 const SOURCE_HASH_SCHEMA: &str = "CREATE TABLE source_chunk_hashes(
     source_id TEXT NOT NULL REFERENCES sources(id),hash TEXT NOT NULL,PRIMARY KEY(source_id,hash));
 CREATE INDEX source_chunk_hashes_by_hash ON source_chunk_hashes(hash,source_id);";
@@ -99,7 +100,7 @@ pub(super) fn open(path: &Path, write: bool) -> Result<Store> {
         db.execute_batch("PRAGMA query_only=ON;")?;
     }
     let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    if !matches!(version, 1..=7) {
+    if !matches!(version, 1..=SCHEMA_VERSION) {
         return Err(err(
             "schema_unsupported",
             "Knowledge database schema is not supported; no migration was attempted",
@@ -128,13 +129,13 @@ pub(super) fn open(path: &Path, write: bool) -> Result<Store> {
     Ok(Store {
         db,
         uuid,
-        migrated_from_schema: (write && version < 7).then_some(version),
+        migrated_from_schema: (write && version < SCHEMA_VERSION).then_some(version),
         _lock: lock,
     })
 }
 fn validate_schema(db: &Connection) -> Result<()> {
     let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    if version != 7 {
+    if version != SCHEMA_VERSION {
         return Err(err(
             "schema_unsupported",
             "Knowledge database schema requires migration before reading",
@@ -203,7 +204,7 @@ pub(super) fn initialize(path: &Path) -> Result<Value> {
         drop(_lock);
         let s = open(path, true)?;
         return Ok(
-            json!({"database_uuid":s.uuid,"already_initialized":true,"schema_version":6,"migrated_from_schema":s.migrated_from_schema,"next":"Knowledge database is ready. Optional: register materials with rag source add PATH --name NAME, then rag index --dry-run"}),
+            json!({"database_uuid":s.uuid,"already_initialized":true,"schema_version":SCHEMA_VERSION,"migrated_from_schema":s.migrated_from_schema,"next":"Knowledge database is ready. Optional: register materials with rag source add PATH --name NAME, then rag index --dry-run"}),
         );
     }
     crate::storage::register_vec()
@@ -212,6 +213,7 @@ pub(super) fn initialize(path: &Path) -> Result<Value> {
     db.execute_batch("PRAGMA journal_mode=WAL;PRAGMA synchronous=FULL;PRAGMA foreign_keys=ON;")?;
     let tx = db.transaction()?;
     tx.execute_batch(SCHEMA)?;
+    tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     tx.execute_batch(SOURCE_HASH_SCHEMA)?;
     tx.execute_batch(HOT_QUERY_INDEXES)?;
     let uuid = format!("rag-{}", uuid::Uuid::new_v4());
@@ -223,7 +225,7 @@ pub(super) fn initialize(path: &Path) -> Result<Value> {
     )?;
     tx.commit()?;
     Ok(
-        json!({"database_uuid":uuid,"already_initialized":false,"schema_version":6,"migrated_from_schema":null,"next":"Register materials with rag source add PATH --name NAME, then rag index --dry-run"}),
+        json!({"database_uuid":uuid,"already_initialized":false,"schema_version":SCHEMA_VERSION,"migrated_from_schema":null,"next":"Register materials with rag source add PATH --name NAME, then rag index --dry-run"}),
     )
 }
 pub(super) fn resolve_source(db: &Connection, id: &str) -> Result<String> {
@@ -406,6 +408,10 @@ fn prepare_chunks(extracted: &extract::Extracted) -> Vec<Chunk<'_>> {
     chunks
 }
 
+fn document_id(source: &str, key: &str) -> String {
+    hash(format!("{source}\0{key}").as_bytes())
+}
+
 fn prepare(
     tx: &rusqlite::Transaction<'_>,
     input: RevisionInput<'_>,
@@ -422,7 +428,7 @@ fn prepare(
         title,
         provenance,
     } = input;
-    let document = hash(format!("{source}\0{key}").as_bytes());
+    let document = document_id(source, key);
     let body_hash = hash(extracted.text.as_bytes());
     let revision = hash(
         format!(
@@ -621,8 +627,13 @@ pub(super) async fn index(
                 }
                 if !dry_run {
                     let saved_error = json!({"code":error.code,"message":error.message.chars().take(2048).collect::<String>(),"hint":error.hint()}).to_string();
-                    s.db.execute("INSERT OR IGNORE INTO documents(id,source_id,key,status,error)VALUES(?1,?2,?3,'failed',?4)",params![hash(format!("{source}\0{key}").as_bytes()),source,key,saved_error])?;
-                    s.db.execute("UPDATE documents SET status=CASE WHEN active_revision IS NULL THEN 'failed' ELSE 'stale' END,error=?3 WHERE source_id=?1 AND key=?2",params![source,key,saved_error])?;
+                    s.db.execute(
+                        "INSERT INTO documents(id,source_id,key,status,error) VALUES(?1,?2,?3,'failed',?4)
+                         ON CONFLICT(source_id,key) DO UPDATE SET
+                           status=CASE WHEN documents.active_revision IS NULL THEN 'failed' ELSE 'stale' END,
+                           error=excluded.error",
+                        params![document_id(&source, &key), source, key, saved_error],
+                    )?;
                 }
             } else {
                 breaker.success();

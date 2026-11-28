@@ -1,8 +1,10 @@
 //! Startup-only upgrades; read-only operations never interpret an older schema.
-use super::{BlockRanges, Connection, HOT_QUERY_INDEXES, Result, SOURCE_HASH_SCHEMA, err};
+use super::{
+    BlockRanges, Connection, HOT_QUERY_INDEXES, Result, SCHEMA_VERSION, SOURCE_HASH_SCHEMA, err,
+};
 
 pub(super) fn run(db: &Connection, version: i64) -> Result<()> {
-    if version == 7 {
+    if version == SCHEMA_VERSION {
         return Ok(());
     }
     let tx = db.unchecked_transaction()?;
@@ -83,7 +85,7 @@ pub(super) fn run(db: &Connection, version: i64) -> Result<()> {
             )?;
         }
     }
-    tx.pragma_update(None, "user_version", 7)?;
+    tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     tx.commit()?;
     Ok(())
 }

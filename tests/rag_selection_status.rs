@@ -17,6 +17,7 @@ async fn call(root: &Path, command: RagCommand) -> Value {
 async fn init(root: &Path) {
     let result = call(root, RagCommand::Init).await;
     assert_eq!(result["ok"], true, "{result}");
+    assert_eq!(result["result"]["schema_version"], 7);
     assert_eq!(result["result"]["migrated_from_schema"], Value::Null);
 }
 async fn add(root: &Path, path: &str, exclude: &[&str], clear: bool) -> Value {
@@ -544,6 +545,7 @@ async fn version_one_readers_reject_without_writes_then_writer_migrates_existing
     let migrated = call(root, RagCommand::Init).await;
     assert_eq!(migrated["ok"], true, "{migrated}");
     assert_eq!(migrated["result"]["already_initialized"], true);
+    assert_eq!(migrated["result"]["schema_version"], 7);
     assert_eq!(migrated["result"]["migrated_from_schema"], 1);
     let reopened = call(root, RagCommand::Init).await;
     assert_eq!(reopened["result"]["migrated_from_schema"], Value::Null);
