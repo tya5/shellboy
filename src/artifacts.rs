@@ -2,10 +2,9 @@
 //! `artifact.read` applies the URI scheme contract in [`content`].
 mod content;
 use crate::protocol::{
-    ARTIFACT_PAGE_LIMIT, ApiError, ArtifactAddArgs, ArtifactGetArgs, ArtifactGetResult,
-    ArtifactHistory, ArtifactListArgs, ArtifactListFilter, ArtifactScopeFilter, ArtifactSelected,
-    ArtifactSummary, ArtifactUpdateArgs, ArtifactVersion, ArtifactVersionStamp, ErrorCode,
-    PageCursor, RecordPage,
+    ApiError, ArtifactAddArgs, ArtifactGetArgs, ArtifactGetResult, ArtifactHistory,
+    ArtifactListArgs, ArtifactListFilter, ArtifactScopeFilter, ArtifactSelected, ArtifactSummary,
+    ArtifactUpdateArgs, ArtifactVersion, ArtifactVersionStamp, ErrorCode, PageCursor, RecordPage,
 };
 pub(crate) use content::{APP_SCHEME, read, uri_scheme};
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
@@ -173,8 +172,8 @@ pub(crate) fn remove(tx: &Transaction<'_>, id: &str) -> Result<String> {
     tx.query_row("DELETE FROM artifact WHERE id=?1 AND thread_id IN (SELECT id FROM thread WHERE id=artifact.thread_id AND deleted_at IS NULL) RETURNING thread_id",[id],|r|r.get(0)).optional().map_err(sql)?.ok_or_else(missing)
 }
 fn page_limit(limit: u32) -> Result<usize> {
-    if !(1..=ARTIFACT_PAGE_LIMIT).contains(&limit) {
-        return Err(invalid("artifact page limit must be 1-32"));
+    if !(1..=crate::protocol::MAX_LIST_LIMIT).contains(&limit) {
+        return Err(invalid("artifact page limit must be 1-200"));
     }
     Ok(limit as usize)
 }
@@ -375,7 +374,7 @@ pub(crate) fn get(tx: &Transaction<'_>, a: &ArtifactGetArgs) -> Result<ArtifactG
             Some(n),
         )?)));
     }
-    let limit = page_limit(a.limit.unwrap_or(ARTIFACT_PAGE_LIMIT))?;
+    let limit = page_limit(a.limit.unwrap_or(crate::protocol::DEFAULT_LIST_LIMIT))?;
     let artifact = find(tx, &a.artifact_id, None)?;
     let before = seek(a.cursor.as_deref(), VERSIONS, &a.artifact_id)?
         .map(|key| {

@@ -256,7 +256,7 @@
           ]
         },
         "limit": {
-          "default": 32,
+          "default": 50,
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
