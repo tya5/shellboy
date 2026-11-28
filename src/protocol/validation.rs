@@ -549,27 +549,27 @@ impl WaitArgs {
 const MAX_CONFIG_CHANGES: usize = 64;
 const MAX_CONFIG_FIELD_BYTES: usize = 512;
 const MAX_CONFIG_VALUE_BYTES: usize = 128 * 1024;
-fn validate_config_hash(hash: &str) -> Result<(), ApiError> {
-    if hash.len() == 64
+fn is_config_content_hash(hash: &str) -> bool {
+    hash.len() == 64
         && hash
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    {
-        Ok(())
-    } else {
-        Err(invalid(
+}
+fn validate_docs_config_hash(hash: &str) -> Result<(), ApiError> {
+    if !is_config_content_hash(hash) {
+        return Err(invalid(
             "expected_hash must be a configuration content_hash",
-        ))
+        ));
     }
+    Ok(())
 }
 impl ConfigSetArgs {
     fn validate(&self) -> Result<(), ApiError> {
-        if self.expected_hash.as_ref().is_some_and(|hash| {
-            hash.len() != 64
-                || !hash
-                    .bytes()
-                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-        }) {
+        if self
+            .expected_hash
+            .as_deref()
+            .is_some_and(|hash| !is_config_content_hash(hash))
+        {
             return Err(invalid(
                 "expected_hash must be file.content_hash from config.get",
             ));
@@ -1350,13 +1350,13 @@ impl Command {
             Self::StorageStatus(_) | Self::StorageCollect(_) | Self::ConfigGet(_) => Ok(()),
             Self::DocsSourceList(_) => Ok(()),
             Self::DocsSourceAdd(a) => {
-                validate_config_hash(&a.expected_hash)?;
+                validate_docs_config_hash(&a.expected_hash)?;
                 if !std::path::Path::new(&a.path).is_absolute() {
                     return Err(invalid("Docs source path must be absolute"));
                 }
                 Ok(())
             }
-            Self::DocsSourceRemove(a) => validate_config_hash(&a.expected_hash),
+            Self::DocsSourceRemove(a) => validate_docs_config_hash(&a.expected_hash),
             Self::ConfigSet(a) => a.validate(),
             Self::CredentialsSet(a) => a.validate(),
             Self::CredentialsClear(a) => {
