@@ -1796,6 +1796,7 @@ async fn ordinary_history_gc_collects_bound_copies_in_batches() {
                     "fixture:gc-message-get",
                     Command::MessageGet(MessageTarget {
                         message_id: op.clone(),
+                        source_thread_id: None,
                     }),
                 ),
                 None,
