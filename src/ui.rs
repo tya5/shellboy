@@ -8639,6 +8639,133 @@ mod layout_cache_tests {
         assert_eq!(ui.layout_cache.popup_builds, builds);
     }
 
+    fn assert_uncached_equivalent(ui: &mut UiState, width: u16, height: u16) {
+        let frame = Instant::now();
+        let layout = ui.history_layout(width, height);
+        ui.trim_layouts(frame);
+        let (lines, targets, sources) = presentation::history(ui.view(), width);
+        assert_eq!(layout.styled, lines);
+        assert_eq!(
+            layout.lines,
+            Paragraph::new(presentation::borrowed(&lines))
+                .wrap(Wrap { trim: false })
+                .line_count(width)
+        );
+        assert_eq!(layout.targets, targets);
+        assert_eq!(
+            layout
+                .sources
+                .iter()
+                .map(|s| (s.node, s.covered_end, s.offset))
+                .collect::<Vec<_>>(),
+            sources
+                .iter()
+                .map(|s| (s.node, s.covered_end, s.offset))
+                .collect::<Vec<_>>()
+        );
+        assert!(
+            ui.layout_cache.bytes <= ui.config.cache.layout_bytes as usize,
+            "layout bytes {}, limit {}",
+            ui.layout_cache.bytes,
+            ui.config.cache.layout_bytes
+        );
+    }
+    #[test]
+    fn render_units_reuse_grouped_history_and_keep_links_sources_and_budget_identical() {
+        use crate::presentation::{
+            BlockKind, EventClass, PresentationBlock, PresentationKind, ToolPresentation,
+        };
+        fn source(id: String, text: String, width: u16) -> UiNode {
+            let mut node = UiNode {
+                node_id: id,
+                role: "assistant".into(),
+                total_chars: text.chars().count(),
+                presentation: crate::presentation::project_stream_window(&text, 0, &[], width),
+                text,
+                ..Default::default()
+            };
+            node.presentation.provisional_stream = false;
+            crate::frontend::stream_metrics::seal(&mut node);
+            node
+        }
+        let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+        ui.select_thread("layout-fixture".into());
+        let generation = ui.view().generation;
+        let mut nodes = vec![source(
+            "a".into(),
+            "[first](https://example.com/a) 日本語\n```rust\nlet a=1;\n```".into(),
+            60,
+        )];
+        for n in 0..2 {
+            let mut event = source(format!("event{n}"), String::new(), 60);
+            event.presentation.kind = PresentationKind::Event;
+            event.presentation.event_class = EventClass::Change;
+            event.presentation.title = format!("changed {n}");
+            crate::frontend::stream_metrics::seal(&mut event);
+            nodes.push(event);
+        }
+        for (kind, id) in [
+            (BlockKind::ToolCall, "call"),
+            (BlockKind::ToolResult, "result"),
+        ] {
+            let mut node = source(id.into(), String::new(), 60);
+            node.presentation.blocks = vec![PresentationBlock {
+                kind,
+                tool: Some(ToolPresentation {
+                    call_id: "same-call".into(),
+                    command: "printf output".into(),
+                    status: "exited".into(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }];
+            crate::frontend::stream_metrics::seal(&mut node);
+            nodes.push(node);
+        }
+        ui.apply(UiUpdate::History {
+            pending: Default::default(),
+            read_revision: 0,
+            thread_id: "layout-fixture".into(),
+            generation,
+            nodes,
+            before_cursor: None,
+            append: false,
+            first_ordinal: 0,
+            selection_revision: 0,
+            total_nodes: 5,
+        });
+        assert_uncached_equivalent(&mut ui, 60, 10);
+        let before = ui.layout_cache.unit_hits;
+        for n in 0..4 {
+            let node = source(
+                "attempt".into(),
+                format!("stream {n}: [last](https://example.com/{n}) **日本語**"),
+                60,
+            );
+            ui.apply(UiUpdate::Stream {
+                thread_id: "layout-fixture".into(),
+                generation,
+                node_id: node.node_id,
+                role: node.role,
+                text: node.text,
+                base_char_offset: 0,
+                total_chars: node.total_chars,
+                reasoning_ranges: vec![],
+                presentation: node.presentation,
+                ack: None,
+            });
+            assert_uncached_equivalent(&mut ui, 60, 10);
+        }
+        assert!(
+            ui.layout_cache.unit_hits > before,
+            "unchanged render units must survive stream revisions"
+        );
+        assert_uncached_equivalent(&mut ui, 30, 10);
+        // Zero budget retains no unit cache and produces the same renderer output.
+        ui.config.cache.layout_bytes = 0;
+        assert_uncached_equivalent(&mut ui, 60, 10);
+    }
+
     #[test]
     fn popup_layout_pressure_evicts_older_popup_before_history() {
         let mut config = Config::default();
