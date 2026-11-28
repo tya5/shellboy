@@ -522,7 +522,7 @@ async fn cancel_stops_its_thread_while_all_ordinary_command_slots_are_waiting() 
     for _ in 0..2 {
         sender
             .try_send(UiAction::Manage(Command::Wait(WaitArgs {
-                after: None,
+                settlement_cursor: None,
                 conditions: vec![WaitCondition::RunEnded {
                     run_id: "independent-run".into(),
                 }],
@@ -641,7 +641,7 @@ async fn saturated_queue_quit_persists_prior_send_and_latest_snapshot_without_st
     for _ in 0..6 {
         sender
             .try_send(UiAction::Manage(Command::Wait(WaitArgs {
-                after: None,
+                settlement_cursor: None,
                 conditions: vec![WaitCondition::RunEnded {
                     run_id: "independent-run".into(),
                 }],
@@ -780,7 +780,7 @@ async fn thread_stop_remains_available_at_full_receipt_budget_and_saves_outcomes
     for _ in 0..2 {
         sender
             .try_send(UiAction::Manage(Command::Wait(WaitArgs {
-                after: None,
+                settlement_cursor: None,
                 conditions: vec![WaitCondition::RunEnded {
                     run_id: "independent-run".into(),
                 }],

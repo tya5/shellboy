@@ -2717,7 +2717,7 @@ async fn explicit_agents_changes_wait_for_new_turn_and_retry_keeps_snapshot() {
     let ended = request(
         &control,
         Command::Wait(WaitArgs {
-            after: None,
+            settlement_cursor: None,
             conditions: vec![WaitCondition::RunEnded { run_id: run }],
             timeout_ms: 5_000,
         }),
@@ -7605,7 +7605,7 @@ async fn proactive_attempt_runs_one_summary_operation_and_keeps_its_usage() {
             let ended = request(
                 &control,
                 Command::Wait(WaitArgs {
-                    after: None,
+                    settlement_cursor: None,
                     conditions: vec![WaitCondition::RunEnded { run_id }],
                     timeout_ms: 5_000,
                 }),

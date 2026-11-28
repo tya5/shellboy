@@ -3444,7 +3444,7 @@ async fn run_client(
                                 dirty_threads.insert(thread_id);
                             }
                         }
-                        saved_events = Some(Box::pin(saved_events::wait(event_directory, event_instance, Some(page.cursor), page.more)));
+                        saved_events = Some(Box::pin(saved_events::wait(event_directory, event_instance, Some(page.change_cursor), page.more)));
                     }
                     Err(error) => {
                         saved_events = None;
@@ -3507,7 +3507,7 @@ async fn run_client(
                                 streams.observe_answer(thread, &live.attempt_id, &delta.text, false, &source);
                             }
                         }
-                        preview_events = Some(Box::pin(saved_events::wait_scoped(event_directory, event_instance, Some(page.cursor), page.more, Some(thread.clone()))));
+                        preview_events = Some(Box::pin(saved_events::wait_scoped(event_directory, event_instance, Some(page.change_cursor), page.more, Some(thread.clone()))));
                     }
                     Err(error) => {
                         preview_events = None;

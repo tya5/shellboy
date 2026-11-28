@@ -542,7 +542,7 @@ mod tests {
                     .request(crate::protocol::Request::new(
                         uuid::Uuid::new_v4().to_string(),
                         crate::protocol::Command::EventsWait(crate::protocol::EventsWaitArgs {
-                            after,
+                            change_cursor: after,
                             thread_ids,
                             timeout_ms: crate::protocol::DEFAULT_WAIT_TIMEOUT_MS,
                             include_text: false,
@@ -553,7 +553,7 @@ mod tests {
                     .await;
                 serde_json::from_value::<crate::protocol::EventsWaitResult>(reply.result.unwrap())
                     .unwrap()
-                    .cursor
+                    .change_cursor
             }
         };
         let mut cursor = events(None, vec!["thread".into()]).await;

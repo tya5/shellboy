@@ -13,7 +13,7 @@ fn args(thread: &str, after: Option<String>) -> WaitArgs {
             ],
         }],
         timeout_ms: 0,
-        after,
+        settlement_cursor: after,
     }
 }
 async fn open(root: &std::path::Path) -> DataOwner {
@@ -31,7 +31,7 @@ async fn recovery_resume_and_new_run_between_waits_survive_an_owner_restart() {
             db.execute("INSERT INTO thread(id,title,cwd,agents_path,profile_id,model_id,updated_at)VALUES('t','t','/','/a','p','m','now')",[])?;Ok(())
         }).await.unwrap();
         let first=observe(control.clone(),"first".into(),args("t",None),None,CancellationToken::new()).await.unwrap();
-        assert_eq!(first["status"],"timeout");let cursor=first["cursor"].as_str().unwrap().to_owned();
+        assert_eq!(first["status"],"timeout");let cursor=first["settlement_cursor"].as_str().unwrap().to_owned();
         owner.db.call(|db|{
             let tx=db.transaction()?;
             tx.execute("INSERT INTO run(id,thread_id,state,created_at,ended_at)VALUES('old','t','completed','2000','2001')",[])?;
@@ -44,7 +44,7 @@ async fn recovery_resume_and_new_run_between_waits_survive_an_owner_restart() {
         let result=observe(control.clone(),"next".into(),args("t",Some(cursor)),None,CancellationToken::new()).await.unwrap();
         assert_eq!(result["status"],"satisfied");assert_eq!(result["snapshot"]["changes"].as_array().unwrap().len(),2);
         assert!(result["snapshot"]["changes"].as_array().unwrap().iter().any(|c|c["state"]=="recovery_wait"));
-        let cursor=result["cursor"].as_str().unwrap().to_owned();
+        let cursor=result["settlement_cursor"].as_str().unwrap().to_owned();
         control.shutdown().await.unwrap();owner.shutdown().await.unwrap();
         let owner=open(root.path()).await;let control=Control::new(&owner,root.path().into());
         let result=observe(control.clone(),"after-restart".into(),args("t",Some(cursor)),None,CancellationToken::new()).await.unwrap();
@@ -108,7 +108,7 @@ async fn cancelling_a_thread_observation_keeps_its_target_live_and_removes_pendi
         owner.db.call(|db|{db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)VALUES('t','/','/a','p','m','now');INSERT INTO run(id,thread_id,state,created_at)VALUES('live','t','live','now');")?;Ok(())}).await.unwrap();
         let stop=CancellationToken::new();stop.cancel();let mut query=args("t",None);query.timeout_ms=crate::test_watchdog::WATCHDOG.as_millis() as u64;
         let result=observe(control.clone(),"cancelled-thread-wait".into(),query,None,stop).await.unwrap();
-        assert_eq!(result["status"],"interrupted");assert!(result["cursor"].is_string());
+        assert_eq!(result["status"],"interrupted");assert!(result["settlement_cursor"].is_string());
         owner.db.call(|db|{assert_eq!(db.query_row("SELECT state FROM run WHERE id='live'",[],|r|r.get::<_,String>(0))?,"live");assert_eq!(db.query_row("SELECT count(*) FROM app_meta WHERE key='wait.pending.cancelled-thread-wait'",[],|r|r.get::<_,i64>(0))?,0);Ok(())}).await.unwrap();
         control.shutdown().await.unwrap();owner.shutdown().await.unwrap();
     }).await.unwrap();
@@ -127,7 +127,7 @@ async fn reply_waiters_share_one_terminal_fact_and_leave_no_pending_records() {
         let query = WaitArgs {
             conditions: vec![WaitCondition::ReplyReceived { message_id: "reply-request".into() }],
             timeout_ms: crate::test_watchdog::WATCHDOG.as_millis() as u64,
-            after: None,
+            settlement_cursor: None,
         };
         let first = tokio::spawn(observe(control.clone(), "reply-wait-one".into(), query.clone(), None, CancellationToken::new()));
         let second = tokio::spawn(observe(control.clone(), "reply-wait-two".into(), query, None, CancellationToken::new()));
@@ -178,13 +178,13 @@ async fn runtime_thread_delete_wakes_parked_thread_and_reply_waits() {
         let reply_wait = tokio::spawn(observe(control.clone(), "reply-wait".into(), WaitArgs {
             conditions: vec![WaitCondition::ReplyReceived { message_id: "message".into() }],
             timeout_ms,
-            after: None,
+            settlement_cursor: None,
         }, None, CancellationToken::new()));
         control.waits.parked.notified().await;
         let delivery_wait = tokio::spawn(observe(control.clone(), "delivery-wait".into(), WaitArgs {
             conditions: vec![WaitCondition::MessageDelivered { message_id: "message".into() }],
             timeout_ms,
-            after: None,
+            settlement_cursor: None,
         }, None, CancellationToken::new()));
         control.waits.parked.notified().await;
         let response = control.request(Request {

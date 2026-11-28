@@ -121,7 +121,7 @@ transition, **before retrying**, capture a baseline with the existing wait API:
 shellboy wait --conditions-json '[{"type":"thread_settled","thread_ids":["THREAD_ID"],"states":["completed","recovery_wait","failed","stopped"]}]' --timeout-ms 0
 # Save result.cursor, then issue the explicit retry and keep its Run/Turn IDs.
 shellboy run retry --run RUN_ID
-shellboy wait --conditions-json '[{"type":"thread_settled","thread_ids":["THREAD_ID"],"states":["completed","recovery_wait","failed","stopped"]}]' --after BASELINE_CURSOR --timeout-ms 30000
+shellboy wait --conditions-json '[{"type":"thread_settled","thread_ids":["THREAD_ID"],"states":["completed","recovery_wait","failed","stopped"]}]' --settlement-cursor BASELINE_CURSOR --timeout-ms 30000
 ```
 
 Keep the conditions unchanged when reusing the cursor. Inspect returned changes,

@@ -260,7 +260,7 @@ pub(crate) enum FieldId {
     Since,
     SinceNode,
     Until,
-    After,
+    SettlementCursor,
     Memory,
     CommandContains,
     ExitCode,
@@ -625,7 +625,7 @@ pub(crate) const FIELD_SPECS: &[FieldSpec] = &[
         discovery: Discovery::None,
     },
     FieldSpec {
-        id: FieldId::After,
+        id: FieldId::SettlementCursor,
         default_origin: DefaultOrigin::None,
         label: "前回の待機cursor",
         help: "前回waitのcursorを指定し、同じ条件で保存された後続の状態変更を観測します。",
@@ -2207,7 +2207,7 @@ pub(crate) const SPECS: &[OperationSpec] = &[
         fields: &[
             FieldId::SettlementStates,
             FieldId::Cursor,
-            FieldId::After,
+            FieldId::SettlementCursor,
             FieldId::Conditions,
             FieldId::Timeout,
         ],

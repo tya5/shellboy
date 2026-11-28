@@ -169,7 +169,7 @@ mod tests {
 
     fn index_changed() -> EventsWaitResult {
         serde_json::from_value(serde_json::json!({
-            "status": "changed", "cursor": "c", "changes": [], "more": false,
+            "status": "changed", "change_cursor": "c", "changes": [], "more": false,
             "config_changed": false, "index_changed": true, "retention_changed": false,
         }))
         .unwrap()

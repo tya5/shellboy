@@ -384,9 +384,9 @@ async fn bundled_agent_guide_explains_thread_wait_continuation_without_an_owner(
         let text = reply["result"]["text"].as_str().unwrap();
         for required in [
             "thread_settled",
-            "--after",
+            "--settlement-cursor",
             "result.snapshot.changes",
-            "result.cursor",
+            "result.settlement_cursor",
             "last_end_message",
             "last_input",
             "interrupted wait",

@@ -150,10 +150,10 @@ Read `result.snapshot.changes` for the Thread/Run/state/stored time and keep
 `result.cursor`, including after a timeout. Continue with the **same conditions**:
 
 ```sh
-shellboy wait --conditions-json '[{"type":"thread_settled","thread_ids":["CHILD_A","CHILD_B"],"states":["completed","recovery_wait","failed","stopped"]}]' --after 'CURSOR'
+shellboy wait --conditions-json '[{"type":"thread_settled","thread_ids":["CHILD_A","CHILD_B"],"states":["completed","recovery_wait","failed","stopped"]}]' --settlement-cursor 'CURSOR'
 ```
 
-`--after` catches saved transitions between calls, including a completed Run
+`--settlement-cursor` catches saved transitions between calls, including a completed Run
 followed by new work or recovery followed by resume. It survives owner restart.
 `snapshot.more=true` means continue immediately with that cursor for the rest;
 each reply contains at most64 changes and each request names at most64 Threads.

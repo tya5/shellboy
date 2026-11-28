@@ -1451,13 +1451,13 @@ async fn artifact_cli_round_trip_through_owner_changes_and_restart() {
     async fn hint(owner: &DataOwner, thread: &str, after: Option<&str>) -> String {
         let mut args = vec!["events", "wait", "--thread", thread, "--timeout-ms", "0"];
         if let Some(after) = after {
-            args.extend(["--after", after]);
+            args.extend(["--change-cursor", after]);
         }
         let result = cli(owner, &args).await;
         if after.is_some() {
             assert_eq!(result["changes"][0]["thread_id"], thread);
         }
-        result["cursor"].as_str().unwrap().into()
+        result["change_cursor"].as_str().unwrap().into()
     }
     let root = tempfile::tempdir().unwrap();
     std::fs::write(root.path().join("config.toml"), "default_connection='fixture'\ndefault_model='fixture'\n[connections.fixture]\nbase_url='http://127.0.0.1:1/v1'\n").unwrap();
@@ -1899,16 +1899,16 @@ async fn schedule_add_command_round_trips_and_runs_nested_shellboy_send() {
         let item = items.iter().find(|item| item["schedule_id"] == listed["schedule_id"]).unwrap();
         assert_eq!(item["command"], command);
         let baseline = cli(&data, &["events", "wait", "--thread", thread]).await;
-        let mut cursor = baseline["cursor"].as_str().unwrap().to_owned();
+        let mut cursor = baseline["change_cursor"].as_str().unwrap().to_owned();
         cli(&data, &["schedule", "add", "--thread", thread, "--in", "1s", "--command", command]).await;
         let execution = loop {
             let list = cli(&data, &["shell", "list", "--thread", thread]).await;
             if let Some(item) = list["items"].as_array().unwrap().first() {
                 break item["execution_id"].as_str().unwrap().to_owned();
             }
-            let changed = cli(&data, &["events", "wait", "--thread", thread, "--after", &cursor, "--timeout-ms", "10000"]).await;
+            let changed = cli(&data, &["events", "wait", "--thread", thread, "--change-cursor", &cursor, "--timeout-ms", "10000"]).await;
             assert_eq!(changed["status"], "changed", "{changed}");
-            cursor = changed["cursor"].as_str().unwrap().to_owned();
+            cursor = changed["change_cursor"].as_str().unwrap().to_owned();
         };
         let condition = serde_json::json!([{"type":"shell_ended", "execution_id":execution}]).to_string();
         let settled = cli(&data, &["wait", "--conditions-json", &condition, "--timeout-ms", "10000"]).await;
@@ -2197,4 +2197,81 @@ async fn named_service_endpoints_follow_the_exact_execution() {
     let _ = serving.await;
     control.shutdown().await.unwrap();
     owner.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn wait_cursor_families_are_distinct_over_public_cli() {
+    let root = tempfile::tempdir().unwrap();
+    let config = root.path().join("config.toml");
+    std::fs::write(&config, "default_connection='fixture'\ndefault_model='fixture'\n[connections.fixture]\nbase_url='http://127.0.0.1:1/v1'\n").unwrap();
+    let data = root.path().join("data");
+    let owner = DataOwner::start(Some(config), Some(data.clone()), root.path().into())
+        .await
+        .unwrap();
+    let control = Control::new(&owner, root.path().into());
+    let (send, receive) = tokio::sync::mpsc::channel(8);
+    let server = LocalServer::bind(&owner, send).await.unwrap();
+    let serving = tokio::spawn(control.clone().serve(receive));
+    async fn cli(data: &std::path::Path, args: &[&str]) -> (bool, Value) {
+        let out = tokio::process::Command::new(env!("CARGO_BIN_EXE_shellboy"))
+            .arg("--data-dir")
+            .arg(data)
+            .env_remove("SHELLBOY_SOCKET")
+            .env_remove("SHELLBOY_INSTANCE_ID")
+            .args(args)
+            .output()
+            .await
+            .unwrap();
+        (
+            out.status.success(),
+            serde_json::from_slice(&out.stdout).unwrap_or(Value::Null),
+        )
+    }
+    let (ok, created) = cli(&data, &["thread", "create"]).await;
+    assert!(ok, "{created}");
+    let conditions = serde_json::json!([{"type":"thread_settled","thread_ids":[created["result"]["thread_id"]],"states":["completed"]}]).to_string();
+    let event_args = ["events", "wait", "--timeout-ms", "0"];
+    let wait_args = [
+        "wait",
+        "--conditions-json",
+        &conditions,
+        "--timeout-ms",
+        "0",
+    ];
+    let (ok, baseline) = cli(&data, &event_args).await;
+    assert!(ok, "{baseline}");
+    assert_eq!(baseline["result"]["status"], "baseline");
+    let change = baseline["result"]["change_cursor"].as_str().unwrap();
+    let (ok, settled) = cli(&data, &wait_args).await;
+    assert!(ok, "{settled}");
+    let settlement = settled["result"]["settlement_cursor"].as_str().unwrap();
+    assert!(baseline["result"].get("cursor").is_none());
+    assert!(settled["result"].get("cursor").is_none());
+    for (base, flag, good, wrong, error) in [
+        (
+            event_args.as_slice(),
+            "--change-cursor",
+            change,
+            settlement,
+            "invalid_argument",
+        ),
+        (
+            wait_args.as_slice(),
+            "--settlement-cursor",
+            settlement,
+            change,
+            "cursor_expired",
+        ),
+    ] {
+        let (ok, continued) = cli(&data, &[base, &[flag, good]].concat()).await;
+        assert!(ok, "{continued}");
+        let (ok, refused) = cli(&data, &[base, &[flag, wrong]].concat()).await;
+        assert!(!ok, "{refused}");
+        assert_eq!(refused["error"]["code"], error, "{refused}");
+        assert!(!cli(&data, &[base, &["--after", good]].concat()).await.0);
+    }
+    server.shutdown().await.unwrap();
+    control.shutdown().await.unwrap();
+    owner.shutdown().await.unwrap();
+    serving.await.unwrap();
 }

@@ -4197,7 +4197,7 @@
     "EventsWaitArgs": {
       "additionalProperties": false,
       "properties": {
-        "after": {
+        "change_cursor": {
           "type": [
             "string",
             "null"
@@ -4239,6 +4239,9 @@
             "null"
           ]
         },
+        "change_cursor": {
+          "type": "string"
+        },
         "changes": {
           "items": {
             "$ref": "#/definitions/EventChange"
@@ -4247,9 +4250,6 @@
         },
         "config_changed": {
           "type": "boolean"
-        },
-        "cursor": {
-          "type": "string"
         },
         "index_changed": {
           "type": "boolean"
@@ -4297,7 +4297,7 @@
       },
       "required": [
         "status",
-        "cursor",
+        "change_cursor",
         "changes",
         "more",
         "config_changed",
@@ -17874,17 +17874,17 @@
     "WaitArgs": {
       "additionalProperties": false,
       "properties": {
-        "after": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
         "conditions": {
           "items": {
             "$ref": "#/definitions/WaitCondition"
           },
           "type": "array"
+        },
+        "settlement_cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "timeout_ms": {
           "default": 30000,
@@ -18054,12 +18054,6 @@
             "null"
           ]
         },
-        "cursor": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
         "hint": {
           "type": [
             "string",
@@ -18073,6 +18067,12 @@
           "type": "array"
         },
         "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "settlement_cursor": {
           "type": [
             "string",
             "null"
@@ -19239,6 +19239,9 @@
             "null"
           ]
         },
+        "change_cursor": {
+          "type": "string"
+        },
         "changes": {
           "items": {
             "$ref": "#/definitions/EventChange"
@@ -19247,9 +19250,6 @@
         },
         "config_changed": {
           "type": "boolean"
-        },
-        "cursor": {
-          "type": "string"
         },
         "index_changed": {
           "type": "boolean"
@@ -19297,7 +19297,7 @@
       },
       "required": [
         "status",
-        "cursor",
+        "change_cursor",
         "changes",
         "more",
         "config_changed",
@@ -21559,12 +21559,6 @@
             "null"
           ]
         },
-        "cursor": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
         "hint": {
           "type": [
             "string",
@@ -21578,6 +21572,12 @@
           "type": "array"
         },
         "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "settlement_cursor": {
           "type": [
             "string",
             "null"

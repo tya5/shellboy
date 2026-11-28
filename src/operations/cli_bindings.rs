@@ -553,7 +553,7 @@ const MEANINGS: &[Meaning] = &[
         OperationId::Wait,
         &["wait"],
         &[
-            ("after", FieldId::After),
+            ("settlement_cursor", FieldId::SettlementCursor),
             ("conditions_json", FieldId::Conditions),
             ("timeout_ms", FieldId::Timeout),
         ],

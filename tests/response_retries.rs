@@ -942,7 +942,7 @@ async fn stalled_permanent_error_body_is_not_retried() {
                     request(
                         &fixture.control,
                         Command::EventsWait(EventsWaitArgs {
-                            after: None,
+                            change_cursor: None,
                             thread_ids: vec![fixture.accepted.thread_id.clone()],
                             timeout_ms: 0,
                             include_text: true,
@@ -2993,7 +2993,7 @@ async fn output_limit_stop_matches_wire_in_live_ends_and_saved_usage() {
         assert_eq!(incoming.body[key], wire_limit);
         let events = |after| {
             Command::EventsWait(EventsWaitArgs {
-                after,
+                change_cursor: after,
                 thread_ids: vec![fixture.accepted.thread_id.clone()],
                 timeout_ms: 0,
                 include_text: true,
@@ -3001,7 +3001,7 @@ async fn output_limit_stop_matches_wire_in_live_ends_and_saved_usage() {
                 include_output: false,
             })
         };
-        let cursor = request(&fixture.control, events(None)).await["cursor"]
+        let cursor = request(&fixture.control, events(None)).await["change_cursor"]
             .as_str()
             .unwrap()
             .to_owned();
@@ -3052,7 +3052,7 @@ async fn output_limit_stop_matches_wire_in_live_ends_and_saved_usage() {
                     break result;
                 }
                 assert_ne!(result["status"], "resync_required");
-                cursor = result["cursor"].as_str().unwrap().to_owned();
+                cursor = result["change_cursor"].as_str().unwrap().to_owned();
             }
         })
         .await

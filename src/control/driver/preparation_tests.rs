@@ -154,7 +154,7 @@ async fn outstanding_now_receipt_applies_at_the_normal_driver_boundary() {
             WaitArgs {
                 conditions: vec![condition.clone()],
                 timeout_ms: 0,
-                after: None,
+                settlement_cursor: None,
             },
             None,
             CancellationToken::new(),
@@ -744,7 +744,7 @@ async fn completed_attempt_cannot_adopt_its_tool_group_a_second_time() {
         crate::protocol::WaitArgs {
             conditions: vec![cancelled.clone()],
             timeout_ms: 30_000,
-            after: None,
+            settlement_cursor: None,
         },
         None,
         CancellationToken::new(),
@@ -825,7 +825,7 @@ async fn completed_attempt_cannot_adopt_its_tool_group_a_second_time() {
         crate::protocol::WaitArgs {
             conditions: vec![condition.clone()],
             timeout_ms: 0,
-            after: None,
+            settlement_cursor: None,
         },
         None,
         CancellationToken::new(),
@@ -840,7 +840,7 @@ async fn completed_attempt_cannot_adopt_its_tool_group_a_second_time() {
         crate::protocol::WaitArgs {
             conditions: vec![condition.clone()],
             timeout_ms: 30_000,
-            after: None,
+            settlement_cursor: None,
         },
         None,
         CancellationToken::new(),
@@ -881,7 +881,7 @@ async fn completed_attempt_cannot_adopt_its_tool_group_a_second_time() {
                 message_id: later_id.clone(),
             }],
             timeout_ms: 30_000,
-            after: None,
+            settlement_cursor: None,
         },
         None,
         disconnect.clone(),
@@ -946,7 +946,7 @@ async fn completed_attempt_cannot_adopt_its_tool_group_a_second_time() {
         crate::protocol::WaitArgs {
             conditions: vec![cancelled.clone()],
             timeout_ms: 0,
-            after: None,
+            settlement_cursor: None,
         },
         None,
         CancellationToken::new(),
@@ -961,7 +961,7 @@ async fn completed_attempt_cannot_adopt_its_tool_group_a_second_time() {
         crate::protocol::WaitArgs {
             conditions: vec![cancelled, condition.clone()],
             timeout_ms: 0,
-            after: None,
+            settlement_cursor: None,
         },
         None,
         CancellationToken::new(),
@@ -976,7 +976,7 @@ async fn completed_attempt_cannot_adopt_its_tool_group_a_second_time() {
         crate::protocol::WaitArgs {
             conditions: vec![condition.clone()],
             timeout_ms: 0,
-            after: None,
+            settlement_cursor: None,
         },
         None,
         CancellationToken::new(),

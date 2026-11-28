@@ -139,7 +139,7 @@ async fn wait_for_live_text(control: &Arc<Control>, thread: &str, expected: &str
             command(
                 control,
                 Command::EventsWait(EventsWaitArgs {
-                    after,
+                    change_cursor: after,
                     thread_ids: vec![thread.into()],
                     timeout_ms: 1_000,
                     include_text: true,
@@ -159,7 +159,7 @@ async fn wait_for_live_text(control: &Arc<Control>, thread: &str, expected: &str
         {
             return;
         }
-        after = Some(page.cursor);
+        after = Some(page.change_cursor);
     }
 }
 

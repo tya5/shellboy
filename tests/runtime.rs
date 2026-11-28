@@ -1550,7 +1550,7 @@ async fn shell_output_wait_wakes_after_commit_while_shell_and_model_remain_block
     let request = Request::new(
         operation.clone(),
         Command::Wait(WaitArgs {
-            after: None,
+            settlement_cursor: None,
             conditions: vec![WaitCondition::ShellOutput {
                 execution_id: execution.clone(),
                 cursor: empty.cursor,
@@ -1672,7 +1672,7 @@ async fn stdin_operation_retransmission_writes_once_and_wait_any_observes_comple
     let waited = command(
         &control,
         Command::Wait(WaitArgs {
-            after: None,
+            settlement_cursor: None,
             conditions: vec![WaitCondition::ShellEnded {
                 execution_id: execution.clone(),
             }],
@@ -1724,7 +1724,7 @@ async fn stdin_operation_retransmission_writes_once_and_wait_any_observes_comple
     let completed = command(
         &control,
         Command::Wait(WaitArgs {
-            after: None,
+            settlement_cursor: None,
             conditions: vec![
                 WaitCondition::TurnCompleted {
                     turn_id: accepted.turn_id.unwrap(),
@@ -2271,7 +2271,7 @@ async fn real_shell_cli_backgrounds_only_the_execution_named_by_the_message_hold
                 message_id: pending.clone(),
             }],
             timeout_ms: 30_000,
-            after: None,
+            settlement_cursor: None,
         }),
     )
     .await;
@@ -2747,7 +2747,7 @@ async fn graceful_shutdown_captures_real_shell_wait_once_and_replays_context_aft
                 .request(Request::new(
                     operation,
                     Command::Wait(WaitArgs {
-                        after: None,
+                        settlement_cursor: None,
                         conditions: vec![WaitCondition::ShellEnded {
                             execution_id: execution,
                         }],
@@ -3579,7 +3579,7 @@ async fn thread_service_file_trigger_sends_through_ipc_and_drains() {
     let waited = command(
         &control,
         Command::Wait(WaitArgs {
-            after: None,
+            settlement_cursor: None,
             conditions: vec![WaitCondition::ShellOutput {
                 execution_id: execution.clone(),
                 cursor: old_cursor.clone(),
@@ -3605,7 +3605,7 @@ async fn thread_service_file_trigger_sends_through_ipc_and_drains() {
     let waited = command(
         &control,
         Command::Wait(WaitArgs {
-            after: None,
+            settlement_cursor: None,
             conditions: vec![WaitCondition::ShellEnded {
                 execution_id: execution.clone(),
             }],

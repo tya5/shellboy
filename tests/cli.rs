@@ -1316,11 +1316,11 @@ async fn status_memory_is_typed_read_only_and_excludes_activity_filters() {
 
 #[tokio::test]
 async fn thread_wait_after_cursor_maps_to_the_shared_contract_and_bounds_targets() {
-    let command=convert(&["wait","--conditions-json",r#"[{"type":"thread_settled","thread_ids":["child-a","child-b"],"states":["completed","recovery_wait","failed","stopped"]}]"#,"--after","cursor","--timeout-ms","0"]).await;
+    let command=convert(&["wait","--conditions-json",r#"[{"type":"thread_settled","thread_ids":["child-a","child-b"],"states":["completed","recovery_wait","failed","stopped"]}]"#,"--settlement-cursor","cursor","--timeout-ms","0"]).await;
     let Command::Wait(args) = command else {
         panic!("expected wait")
     };
-    assert_eq!(args.after.as_deref(), Some("cursor"));
+    assert_eq!(args.settlement_cursor.as_deref(), Some("cursor"));
     assert_eq!(args.timeout_ms, 0);
     assert!(
         matches!(&args.conditions[0],shellboy::protocol::WaitCondition::ThreadSettled{thread_ids,..} if thread_ids.len()==2)
@@ -1339,7 +1339,7 @@ async fn thread_wait_after_cursor_maps_to_the_shared_contract_and_bounds_targets
         "wait",
         "--conditions-json",
         r#"[{"type":"run_ended","run_id":"r"}]"#,
-        "--after",
+        "--settlement-cursor",
         "cursor",
     ])
     .unwrap();
@@ -1467,7 +1467,7 @@ async fn shared_id_resolver_rewrites_every_supported_cli_target_kind() {
             },
         ],
         timeout_ms: 100,
-        after: None,
+        settlement_cursor: None,
     });
     let resolved = shellboy::cli::resolve_id_arguments(command, move |kind, prefix| {
         let observed = capture.clone();

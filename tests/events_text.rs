@@ -167,7 +167,7 @@ impl Fixture {
 
 fn wait_command(after: Option<&str>, threads: &[&str], timeout_ms: u64, text: bool) -> Command {
     Command::EventsWait(EventsWaitArgs {
-        after: after.map(str::to_owned),
+        change_cursor: after.map(str::to_owned),
         thread_ids: threads.iter().map(|id| (*id).to_owned()).collect(),
         timeout_ms,
         include_text: text,
@@ -199,7 +199,7 @@ async fn poll(
     response.result.unwrap()
 }
 fn cursor(value: &Value) -> String {
-    value["cursor"].as_str().unwrap().to_owned()
+    value["change_cursor"].as_str().unwrap().to_owned()
 }
 fn entry<'a>(value: &'a Value, thread: &str) -> Option<&'a Value> {
     value["live_text"]
@@ -315,7 +315,7 @@ async fn deltas_arrive_in_order_with_offsets_then_the_attempt_ends_and_saved_out
                 wait_request(
                     &control,
                     Command::EventsWait(EventsWaitArgs {
-                        after,
+                        change_cursor: after,
                         thread_ids: vec![t.clone()],
                         timeout_ms: 30_000,
                         include_text: false,
