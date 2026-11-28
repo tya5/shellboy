@@ -155,29 +155,3 @@ fn confirmation_line_measurement_includes_the_reserved_scrollbar_column() {
     assert_eq!(popup::reader_width(body), 107);
     assert_eq!(body.height, 3);
 }
-
-#[test]
-fn confirmation_reopen_reuses_same_body_and_repaints_changed_body() {
-    let mut ui = state();
-    let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
-    let open = |ui: &mut UiState, body: &str| {
-        ui.set_confirmation(Confirmation::Operation {
-            command: Command::Status(StatusArgs::default()),
-            detail: body.into(),
-        });
-    };
-    for (text, reuse) in [
-        ("original confirmation body", false),
-        ("original confirmation body", true),
-        ("changed confirmation body", false),
-    ] {
-        open(&mut ui, text);
-        let before = ui.layout_cache.popup_builds;
-        terminal.draw(|frame| draw(frame, &mut ui)).unwrap();
-        let rendered = rendered_text(&terminal);
-        assert!(rendered.contains(text), "{rendered}");
-        assert_eq!(ui.layout_cache.popup_builds == before, reuse);
-        key(&mut ui, KeyCode::Esc);
-        assert!(ui.confirmation.is_none());
-    }
-}

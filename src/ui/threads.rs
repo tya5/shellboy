@@ -6327,6 +6327,7 @@ mod watch_integration_tests {
     }
     #[test]
     fn tab_keeps_selection_filter_and_seen_identity_snapshot_but_changes_real_page_mode() {
+        use crate::activity::ActivityPhase::{Completed, Tools};
         let mut browser = browser();
         paint(&browser, 120, 28);
         browser.selected = browser
@@ -6336,21 +6337,39 @@ mod watch_integration_tests {
             .unwrap();
         browser.mark_opened("done");
         browser.filter = "task".into();
-        let id = browser.items[browser.selected].thread_id.clone();
-        let result = browser.key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
-        assert!(
-            matches!(result,ThreadOutcome::Load(action) if matches!(*action,UiAction::LoadThreads {mode:BrowserMode::List,..}))
-        );
-        assert_eq!(browser.items[browser.selected].thread_id, id);
-        assert_eq!(browser.filter, "task");
-        let result = browser.key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
-        assert!(
-            matches!(result,ThreadOutcome::Load(action) if matches!(*action,UiAction::LoadThreads {mode:BrowserMode::Watch,..}))
-        );
-        assert_eq!(
-            browser.items[browser.selected].thread_id, id,
-            "read row stays within this open Watch session"
-        );
+        let tab = KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE);
+        for (mode, sequence) in [(BrowserMode::List, 20), (BrowserMode::Watch, 21)] {
+            let ThreadOutcome::Load(action) = browser.key(tab) else {
+                panic!("mode switch must request a page");
+            };
+            let UiAction::LoadThreads {
+                mode: requested,
+                generation,
+                filter,
+                cursor,
+                ..
+            } = *action
+            else {
+                panic!("expected Thread page request");
+            };
+            assert_eq!(requested, mode);
+            assert_eq!(filter, "task");
+            assert!(cursor.is_none());
+            if mode == BrowserMode::Watch {
+                assert!(paint(&browser, 120, 28).contains("task done"));
+            }
+            assert!(browser.apply(
+                generation,
+                sequence,
+                None,
+                vec![row("active", Tools), row("done", Completed)],
+                vec![],
+                None,
+                vec![],
+                None,
+            ));
+            assert_eq!(browser.items()[browser.selected()].thread_id, "done");
+        }
         assert!(
             browser
                 .watch

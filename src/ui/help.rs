@@ -12,7 +12,6 @@ pub(super) struct Page {
     pub title: &'static str,
     pub context: &'static str,
     content: Content,
-    pub(super) paint_id: [u8; 32],
 }
 impl Page {
     pub(super) fn reader_body_bytes(&self) -> usize {
@@ -66,7 +65,6 @@ impl Page {
         Self {
             title,
             context,
-            paint_id: super::popup::paint_id(("help text", &text)),
             content: Content::Fixed(
                 text.lines()
                     .map(|line| Line::from(line.to_owned()))
@@ -1161,7 +1159,6 @@ impl Page {
                 "Esc returns to the conversation · / shows commands",
                 "Esc returns to the conversation | / shows commands"
             ),
-            paint_id: super::popup::paint_id(("help guide", &page.rows)),
             content: Content::Guide(page.rows),
         }
     }
@@ -1378,7 +1375,6 @@ mod tests {
     #[test]
     fn guide_columns_align_and_narrow_layout_keeps_notes_distinct() {
         let page = Page {
-            paint_id: [0; 32],
             title: "fixture",
             context: "fixture",
             content: Content::Guide(vec![

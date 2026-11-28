@@ -35,9 +35,6 @@ pub(super) struct DeletionDialog {
     phase: Phase,
 }
 impl DeletionDialog {
-    pub(super) fn thread_id(&self) -> &str {
-        &self.args.thread_id
-    }
     pub(super) fn reader_body_bytes(&self) -> usize {
         self.title.capacity()
             + self.args.thread_id.capacity()
@@ -245,7 +242,7 @@ impl UiState {
             .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
             && matches!(key.code, KeyCode::Esc | KeyCode::Char('n' | 'N'))
         {
-            self.confirmation = None;
+            self.close_confirmation();
             self.confirmation_scroll = 0;
             self.dirty = true;
             return vec![];
@@ -313,7 +310,7 @@ impl UiState {
                 // dialog was opened. It must never reopen a closed overlay.
                 self.remove_deleted_threads(&ids);
                 if matches {
-                    self.confirmation = None;
+                    self.close_confirmation();
                     self.confirmation_scroll = 0;
                 }
                 let message = super::i18n::Message::DeletedConversations { count: ids.len() }
@@ -380,7 +377,6 @@ impl UiState {
             _ => {}
         }
         if matches {
-            self.refresh_confirmation_paint_id();
             self.confirmation_cache.clear();
         }
         self.dirty = true;
@@ -439,8 +435,7 @@ impl UiState {
         self.thread_browser.remove_deleted(&list_ids);
         if matches!(&self.confirmation,Some(Confirmation::ThreadDeletion(dialog)) if deleted.contains(&dialog.args.thread_id))
         {
-            self.confirmation = None;
-            self.confirmation_cache.clear();
+            self.close_confirmation();
         }
     }
 }

@@ -1474,38 +1474,27 @@ impl RenderUnitKey {
 enum LayoutKey {
     History(HistoryLayoutKey),
     Unit(RenderUnitKey),
-    Popup(popup::RasterKey),
-}
-enum LayoutValue {
-    History(Arc<HistoryLayout>),
-    Popup(ratatui::buffer::Buffer, Arc<()>),
 }
 struct LayoutEntry {
-    value: LayoutValue,
+    value: Arc<HistoryLayout>,
     bytes: usize,
     touched: Instant,
 }
 impl LayoutEntry {
     fn pinned(&self, frame: Option<Instant>) -> bool {
-        match &self.value {
-            LayoutValue::History(_) => frame.is_some_and(|frame| self.touched >= frame),
-            LayoutValue::Popup(_, pin) => Arc::strong_count(pin) > 1,
-        }
+        frame.is_some_and(|frame| self.touched >= frame)
     }
 }
 #[derive(Default)]
 struct HistoryLayoutCache {
     entries: BTreeMap<LayoutKey, LayoutEntry>,
     bytes: usize,
-    budget: usize,
     #[cfg(test)]
     builds: usize,
     #[cfg(test)]
     unit_hits: usize,
     #[cfg(test)]
     unit_builds: usize,
-    #[cfg(test)]
-    popup_builds: usize,
 }
 impl HistoryLayoutKey {
     fn new(view_key: &str, view: &ThreadView, width: u16, _height: u16) -> Self {
@@ -1572,12 +1561,12 @@ impl HistoryLayoutCache {
         let boundary = Instant::now();
         while self.bytes > budget && self.evict_oldest(boundary) {}
     }
-    fn lookup(&mut self, key: &LayoutKey) -> Option<&LayoutValue> {
+    fn lookup(&mut self, key: &LayoutKey) -> Option<&Arc<HistoryLayout>> {
         let entry = self.entries.get_mut(key)?;
         entry.touched = Instant::now();
         Some(&entry.value)
     }
-    fn admit(&mut self, key: LayoutKey, value: LayoutValue, bytes: usize, budget: usize) {
+    fn admit(&mut self, key: LayoutKey, value: Arc<HistoryLayout>, bytes: usize, budget: usize) {
         if bytes > budget || budget == 0 {
             return;
         }
@@ -1615,7 +1604,6 @@ impl HistoryLayoutCache {
             let thread = match key {
                 LayoutKey::History(key) => &key.thread,
                 LayoutKey::Unit(key) => &key.thread,
-                LayoutKey::Popup(key) => &key.thread,
             };
             let remove = thread.as_ref().is_some_and(|id| threads.contains(id))
                 || matches!(key, LayoutKey::History(key) if views.contains(&key.view));
@@ -1636,10 +1624,7 @@ impl HistoryLayoutCache {
         });
     }
     fn history(&mut self, key: &LayoutKey) -> Option<Arc<HistoryLayout>> {
-        match self.lookup(key)? {
-            LayoutValue::History(history) => Some(Arc::clone(history)),
-            LayoutValue::Popup(..) => unreachable!(),
-        }
+        self.lookup(key).cloned()
     }
     fn get(&mut self, key: &HistoryLayoutKey) -> Option<Arc<HistoryLayout>> {
         self.history(&LayoutKey::History(key.clone()))
@@ -1666,7 +1651,7 @@ impl HistoryLayoutCache {
             + std::mem::size_of::<LayoutKey>()
             + std::mem::size_of::<LayoutEntry>()
             + 128;
-        self.admit(key, LayoutValue::History(value), bytes, budget);
+        self.admit(key, value, bytes, budget);
     }
 }
 
@@ -1788,7 +1773,6 @@ pub struct UiState {
     aux_popup_paint: std::cell::Cell<Option<popup::PaintBounds>>,
     help_cache: popup::Reader,
     confirmation_cache: popup::Reader,
-    confirmation_paint_id: [u8; 32],
     palette: theme::Palette,
     diagnostics: Option<crate::diagnostics::Diagnostics>,
     bell: bell::Bell,
@@ -1835,7 +1819,7 @@ pub struct UiState {
     program_status_pending: Option<crate::program_status::Snapshot>,
     program_status_seen: Option<(String, String)>,
     layout_cache: HistoryLayoutCache,
-    popup_layout_frame: Option<Instant>,
+    layout_frame: Option<Instant>,
     visible_links: Vec<crate::terminal_links::LinkRegion>,
     // Last actually painted source IDs; bounded by the 128-node projection.
     painted_body_nodes: Option<(String, u64, Vec<String>)>,
@@ -1956,7 +1940,6 @@ impl UiState {
             aux_popup_paint: Default::default(),
             help_cache: popup::Reader::default(),
             confirmation_cache: popup::Reader::default(),
-            confirmation_paint_id: [0; 32],
             palette,
             diagnostics: None,
             bell: bell::Bell::default(),
@@ -1997,7 +1980,7 @@ impl UiState {
             program_status_pending: None,
             program_status_seen: None,
             layout_cache: HistoryLayoutCache::default(),
-            popup_layout_frame: None,
+            layout_frame: None,
             visible_links: vec![],
             painted_body_nodes: None,
             render_width: 0,
@@ -5750,7 +5733,7 @@ cursor: None,
             self.confirmation,
             Some(Confirmation::Index { .. } | Confirmation::Operation { .. })
         ) {
-            self.confirmation = None;
+            self.close_confirmation();
         }
     }
     fn open_operations(&mut self, selected: Option<operations::OpKind>) {
@@ -5964,19 +5947,12 @@ cursor: None,
             }
         }
     }
-    fn refresh_confirmation_paint_id(&mut self) {
-        if let Some(confirmation) = &self.confirmation {
-            // Hash just the presented body when it changes, never the command or its guards.
-            self.confirmation_paint_id = popup::paint_id((
-                "confirmation",
-                std::mem::discriminant(confirmation),
-                confirmation.text(self.config.ui.language),
-            ));
-        }
+    fn close_confirmation(&mut self) {
+        self.confirmation = None;
+        self.confirmation_cache.clear();
     }
     fn set_confirmation(&mut self, confirmation: Confirmation) {
         self.confirmation = Some(confirmation);
-        self.refresh_confirmation_paint_id();
         self.confirmation_scroll = 0;
         self.confirmation_cache.clear();
         self.popup_paint = None;
@@ -6003,10 +5979,9 @@ cursor: None,
             KeyCode::Esc | KeyCode::Char('n') | KeyCode::Char('N')
         ) {
             self.confirmation_scroll = 0;
-            self.confirmation_cache.clear();
             self.popup_paint = None;
             self.aux_popup_paint.set(None);
-            self.confirmation = None;
+            self.close_confirmation();
             return vec![];
         }
         if !matches!(key.code, KeyCode::Char('y') | KeyCode::Char('Y')) {
@@ -6078,11 +6053,10 @@ cursor: None,
         );
 
         self.help_scroll = self.help_cache.render_lines(
-            &mut self.layout_cache,
+            self.config.cache.layout_bytes as usize,
             frame,
             body,
             self.help_scroll,
-            (self.help_page.paint_id, None),
             || self.help_page.lines(popup::reader_width(body)).into_owned(),
         );
     }
@@ -6103,15 +6077,27 @@ cursor: None,
         }
         let working = self.retained_working_node_ids();
         let (retained, pinned) = self.body_cache_bytes(&working, |_, _, _| {});
-        let (layout_retained, layout_pinned) =
-            self.layout_cache.accounting(self.popup_layout_frame);
+        let (layout_retained, layout_pinned) = self.layout_cache.accounting(self.layout_frame);
         UiAction::NativeMemoryObservation {
             action: Box::new(action),
             caches: serde_json::json!({
                 "body_bytes": { "retained": retained, "pinned": pinned, "limit": self.config.cache.body_bytes },
-                "layout_bytes": { "retained": layout_retained, "pinned": layout_pinned, "limit": self.config.cache.layout_bytes },
+                "layout_bytes": { "retained": layout_retained, "pinned": layout_pinned.saturating_add(self.popup_layout_bytes()), "limit": self.config.cache.layout_bytes },
             }),
         }
+    }
+    fn popup_layout_bytes(&self) -> usize {
+        self.help_cache.layout_bytes()
+            + self.confirmation_cache.layout_bytes()
+            + self.management.reader_layout_bytes()
+            + self
+                .details
+                .as_ref()
+                .map_or(0, details::Details::reader_layout_bytes)
+            + self
+                .operations
+                .as_ref()
+                .map_or(0, operations::Operations::reader_layout_bytes)
     }
     fn popup_body_bytes(&self) -> usize {
         self.details
@@ -6119,11 +6105,6 @@ cursor: None,
             .map_or(0, details::Details::reader_body_bytes)
             .saturating_add(self.management.reader_body_bytes())
             .saturating_add(self.help_page.reader_body_bytes())
-            .saturating_add(
-                self.operations
-                    .as_ref()
-                    .map_or(0, operations::Operations::reader_body_bytes),
-            )
             .saturating_add(
                 self.confirmation
                     .as_ref()
@@ -6180,8 +6161,9 @@ cursor: None,
         (retained, pinned)
     }
     fn trim_layouts(&mut self, frame_start: Instant) {
-        self.popup_layout_frame = Some(frame_start);
-        let budget = self.config.cache.layout_bytes as usize;
+        self.layout_frame = Some(frame_start);
+        let budget =
+            (self.config.cache.layout_bytes as usize).saturating_sub(self.popup_layout_bytes());
         while self.layout_cache.bytes > budget && self.layout_cache.evict_oldest(frame_start) {}
     }
     fn draw_overlays(
@@ -6189,6 +6171,7 @@ cursor: None,
         frame: &mut Frame<'_>,
         area: Rect,
     ) -> Vec<crate::terminal_links::LinkRegion> {
+        let budget = self.config.cache.layout_bytes as usize;
         let mut link_regions = Vec::new();
         if self.help_visible && !self.help_above_popups {
             self.draw_help(frame, area);
@@ -6197,24 +6180,19 @@ cursor: None,
             .views
             .get(&self.active)
             .map_or("", |view| view.status.as_str());
-        self.management.draw(
-            frame,
-            area,
-            status,
-            self.config.ui.language,
-            &mut self.layout_cache,
-        );
+        self.management
+            .draw(frame, area, status, self.config.ui.language, budget);
         if let Some(details) = &self.details {
             link_regions = details.draw(
                 frame,
                 area,
                 &self.views[&self.active],
                 self.config.ui.language,
-                &mut self.layout_cache,
+                budget,
             );
         }
         if let Some(operations) = &self.operations {
-            operations.draw(frame, area, &mut self.layout_cache);
+            operations.draw(frame, area, budget);
             link_regions.clear();
         }
         if let Some(models) = &mut self.models {
@@ -6260,20 +6238,12 @@ cursor: None,
             let title = confirmation.title(language);
             let width = popup::reader_width(popup::body_area(area, &context, &footer, None)).max(1);
 
-            let source = self.confirmation_paint_id;
-            let thread = match confirmation {
-                Confirmation::Watch(target) => Some(target.thread_id.as_str()),
-                Confirmation::ThreadDeletion(dialog) => Some(dialog.thread_id()),
-                Confirmation::Rewind { args, .. } => args.thread_id.as_deref(),
-                _ => None,
-            };
             let overhead = 5 + footer.lines().count().clamp(1, 2);
             self.confirmation_scroll = self.confirmation_cache.render(
-                &mut self.layout_cache,
+                budget,
                 frame,
                 width,
                 self.confirmation_scroll,
-                (source, thread),
                 || popup::prepared_owned(confirmation.lines(language)),
                 |frame, rows| {
                     let height = rows.saturating_add(overhead).clamp(8, u16::MAX as usize) as u16;
@@ -7197,7 +7167,6 @@ pub fn draw(frame: &mut Frame<'_>, state: &mut UiState) {
             .thread_browser
             .draw(frame, popup_area, active, notice_visible);
     }
-    state.layout_cache.budget = state.config.cache.layout_bytes as usize;
     let overlay_links = state.draw_overlays(frame, popup_area);
     state.trim_layouts(layout_frame);
     state.visible_links = overlay_links;
@@ -8590,8 +8559,9 @@ mod layout_cache_tests {
         assert_eq!(ui.view().navigation.anchor, anchor);
         assert!(Arc::ptr_eq(&anchored, &ui.history_layout(20, 8)));
     }
+
     #[test]
-    fn deleting_thread_retires_its_layouts_but_preserves_unrelated_popup() {
+    fn deleting_thread_releases_its_layouts_and_open_reader() {
         let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
         ui.select_thread("deleted".into());
         history(&mut ui, "deleted", "unique deleted history");
@@ -8614,8 +8584,8 @@ mod layout_cache_tests {
         });
         open(&mut ui);
         terminal.draw(|frame| draw(frame, &mut ui)).unwrap();
-        let builds = ui.layout_cache.popup_builds;
-        let (retained, pinned) = ui.layout_cache.accounting(None);
+        let retained = ui.layout_cache.accounting(None).0;
+        let pinned = ui.popup_layout_bytes();
         ui.apply_thread_deletion(
             1,
             ThreadDeleteArgs {
@@ -8627,9 +8597,8 @@ mod layout_cache_tests {
             Ok(ThreadDeletionReply::Deleted(vec!["deleted".into()])),
         );
         assert!(pinned > 0);
-        let (after_retained, after_pinned) = ui.layout_cache.accounting(None);
-        assert_eq!(after_pinned, 0);
-        assert!(after_retained < retained);
+        assert_eq!(ui.popup_layout_bytes(), 0);
+        assert!(ui.layout_cache.accounting(None).0 < retained);
         open(&mut ui);
         terminal.draw(|frame| draw(frame, &mut ui)).unwrap();
         let rendered: String = terminal
@@ -8641,7 +8610,6 @@ mod layout_cache_tests {
             .collect();
         assert!(rendered.contains("unrelated popup contents"));
         assert!(!rendered.contains("unique deleted history"));
-        assert_eq!(ui.layout_cache.popup_builds, builds);
     }
 
     fn assert_uncached_equivalent(ui: &mut UiState, width: u16, height: u16) {
@@ -8769,69 +8737,6 @@ mod layout_cache_tests {
         // Zero budget retains no unit cache and produces the same renderer output.
         ui.config.cache.layout_bytes = 0;
         assert_uncached_equivalent(&mut ui, 60, 10);
-    }
-
-    #[test]
-    fn popup_layout_pressure_evicts_older_popup_before_history() {
-        let mut config = Config::default();
-        config.cache.layout_bytes = 96 * 1024;
-        let mut ui = UiState::new(&config, std::env::temp_dir());
-        let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(80, 26)).unwrap();
-        let mut paint = |ui: &mut UiState, text: &str| {
-            terminal.draw(|frame| draw(frame, ui)).unwrap();
-            let rendered: String = terminal
-                .backend()
-                .buffer()
-                .content
-                .iter()
-                .map(|cell| cell.symbol())
-                .collect();
-            assert!(rendered.contains(text), "missing {text:?}");
-        };
-        let open = |ui: &mut UiState, text: &str| {
-            ui.management.open_text(ManagementView {
-                title: "Management fixture".into(),
-                text: format!("{text}\n").repeat(12),
-                scroll: 0,
-            });
-        };
-        ui.select_thread("a".into());
-        history(&mut ui, "a", "history a");
-        open(&mut ui, "retained management text");
-        paint(&mut ui, "retained management text");
-        let popup_builds = ui.layout_cache.popup_builds;
-        ui.management.close();
-        open(&mut ui, "second management source");
-        paint(&mut ui, "second management source");
-        assert_eq!(ui.layout_cache.popup_builds, popup_builds + 1);
-        ui.management.close();
-        paint(&mut ui, "history a");
-        open(&mut ui, "retained management text");
-        paint(&mut ui, "retained management text");
-        assert_eq!(ui.layout_cache.popup_builds, popup_builds + 1);
-        ui.management.close();
-        // Make the other source newer; the ensuing History pressure can evict this one first.
-        open(&mut ui, "second management source");
-        paint(&mut ui, "second management source");
-        assert_eq!(ui.layout_cache.popup_builds, popup_builds + 1);
-        ui.management.close();
-        paint(&mut ui, "history a");
-        let history_builds = ui.layout_cache.builds;
-        ui.select_thread("b".into());
-        history(
-            &mut ui,
-            "b",
-            &"history b pressure and visible text ".repeat(190),
-        );
-        paint(&mut ui, "history b pressure");
-        assert!(ui.layout_cache.builds > history_builds);
-        let history_builds = ui.layout_cache.builds;
-        ui.select_thread("a".into());
-        paint(&mut ui, "history a");
-        assert_eq!(ui.layout_cache.builds, history_builds);
-        open(&mut ui, "retained management text");
-        paint(&mut ui, "retained management text");
-        assert_eq!(ui.layout_cache.popup_builds, popup_builds + 2);
     }
 
     #[test]
