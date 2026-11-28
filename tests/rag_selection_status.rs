@@ -523,7 +523,7 @@ async fn version_one_readers_reject_without_writes_then_writer_migrates_existing
     assert_eq!(index(root, false, IndexMode::Keyword).await["ok"], true);
     {
         let db = rusqlite::Connection::open(root.join("rag.db")).unwrap();
-        db.execute_batch("DROP TABLE source_chunk_hashes; DROP INDEX embeddings_vec_rowid; DROP INDEX chunks_hash; ALTER TABLE sources DROP COLUMN exclude_json; PRAGMA user_version=1; PRAGMA wal_checkpoint(TRUNCATE);").unwrap();
+        db.execute_batch("DROP TABLE source_chunk_hashes; DROP INDEX embeddings_vec_rowid; DROP INDEX chunks_hash; ALTER TABLE sources DROP COLUMN exclude_json; ALTER TABLE revisions DROP COLUMN reference; ALTER TABLE revisions DROP COLUMN reader; PRAGMA user_version=1; PRAGMA wal_checkpoint(TRUNCATE);").unwrap();
     }
     let before = std::fs::read(root.join("rag.db")).unwrap();
     for result in [
@@ -695,7 +695,7 @@ async fn version_two_migration_adds_same_hot_indexes_as_fresh_store_without_touc
         .query_row("SELECT count(*) FROM sources", [], |r| r.get(0))
         .unwrap();
     assert_eq!(expected.len(), 2);
-    db.execute_batch("DROP TABLE source_chunk_hashes; DROP INDEX embeddings_vec_rowid; DROP INDEX chunks_hash; PRAGMA user_version=2; PRAGMA wal_checkpoint(TRUNCATE);").unwrap();
+    db.execute_batch("DROP TABLE source_chunk_hashes; DROP INDEX embeddings_vec_rowid; DROP INDEX chunks_hash; ALTER TABLE revisions DROP COLUMN reference; ALTER TABLE revisions DROP COLUMN reader; PRAGMA user_version=2; PRAGMA wal_checkpoint(TRUNCATE);").unwrap();
     drop(db);
     let before = std::fs::read(&path).unwrap();
     let rejected = call(root, RagCommand::Status).await;

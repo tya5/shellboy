@@ -129,7 +129,14 @@ fn make_hit(
     if let Some(config) = &context.config {
         args.extend(["--config".into(), config.to_string_lossy().into_owned()]);
     }
-    args.extend(["history".into(), "read".into(), "--node".into(), id.into()]);
+    args.extend([
+        "history".into(),
+        "read".into(),
+        "--node".into(),
+        id.into(),
+        "--limit-bytes".into(),
+        crate::protocol::MAX_BODY_BYTES.to_string(),
+    ]);
     let original = search::Original {
         reference: format!("history:{id}"),
         fingerprint: crate::history::original_fingerprint(id, revision),
