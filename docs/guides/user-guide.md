@@ -466,23 +466,25 @@ of those skills are relevant. Keep the full collection available on demand.
   branches with `shellboy docs list --parent skills` or search by keyword with
   `shellboy docs search --source skills --query 'release checks'`. `SKILL.md`
   is ordinary Markdown; the first heading is its title. An optional external
-  converter can tidy titles if needed. Registration does not run skill scripts.
+  converter can tidy titles if needed. Browsing and keyword search work offline
+  and do not run skill scripts.
   For semantic search, preview with `shellboy docs index --source skills --dry-run`,
   then run `shellboy docs index --source skills` and search with
   `shellboy rag search --scope source:skills --mode semantic --query 'how to verify a release'`.
   Indexing and semantic queries may incur embedding charges. See [Docs](docs.md).
 - **Keep a few skills in view:** Put a short `name — when to use it — path` line
-  for each in `AGENTS.md`. Where the experimental `context` commands are
-  available, a Thread can instead opt in to a command that prints a short
-  list for each new conversation request. Use a trusted command and an explicit
-  timeout; its output is visible to the provider.
+  for each in `AGENTS.md`. Alternatively, use the experimental
+  [`context add` command](cli-reference.md#context-commands-experimental) to
+  register a trusted, read-only command on the Thread with an explicit timeout.
+  Have it print a short list for each new conversation request, including tool
+  continuations. The provider and saved request inspection can see the output;
+  do not print secrets.
 - **MCP servers:** Configure an external MCP bridge for the server's supported
   transport (for example, stdio or HTTP). Make the bridge CLI available in the
   Thread's shell and tell the model how to list and call tools through it. If a
   process must stay running to keep the connection open, run it as a
   [Thread service](agent-guide.md#services-for-long-running-commands). Keep
   credentials in the bridge, out of commands and output visible to the model.
-  A `shellboy-services` recipe is planned; the external bridge works without it.
   Shellboy does not supply a built-in MCP adapter.
 - **Team knowledge:** Keep the original documents in the team repository. Today
   you can pair them with a project knowledge DB and select it explicitly with
