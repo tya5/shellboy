@@ -1374,7 +1374,8 @@ fn protocol_v6_handshake_and_typed_results_cover_existing_wire_modes() {
         serde_json::json!([
             "events.reasoning_activity",
             "id.resolve",
-            "operation.cancel"
+            "operation.cancel",
+            "docs.source.registry"
         ])
     );
     let results = schema["operation_results"].as_object().unwrap();
