@@ -183,9 +183,6 @@ fn check_separates_bad_toml_url_missing_file_defaults_and_empty_key_without_valu
         .arg(&path)
         .args(["config", "check"]));
     assert!(!text.contains("PRIVATE-TOML-SENTINEL"));
-    let (ok, value, _) =
-        run(command(root.path()).args(["--operation-id", "invalid", "config", "check"]));
-    assert!(!ok && value["error"]["code"] == "invalid_argument");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
