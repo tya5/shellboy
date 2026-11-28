@@ -283,7 +283,7 @@ fn frame_content_and_status_navigation_do_not_depend_on_display_title() {
 }
 
 #[test]
-fn mutation_owner_survives_saved_draft_install_receipt_body_eviction_and_other_reports() {
+fn mutation_owner_survives_saved_draft_install_receipt_and_other_reports() {
     let mut config = Config::default();
     config.cache.body_bytes = 0;
     let mut ui = UiState::new(&config, fixture_cwd());
@@ -339,44 +339,11 @@ fn mutation_owner_survives_saved_draft_install_receipt_body_eviction_and_other_r
         saved_id,
         "normal send acknowledgement keeps the owner ID"
     );
-    let text = "old body".repeat(1024);
-    ui.apply(UiUpdate::History {
-        pending: Default::default(),
-        read_revision: 0,
-        thread_id: "a".into(),
-        generation: ui.view().generation,
-        nodes: vec![UiNode {
-            node_id: "old-node".into(),
-            role: "assistant".into(),
-            text: text.clone(),
-            base_char_offset: 0,
-            total_chars: text.chars().count(),
-            reasoning_ranges: vec![],
-            presentation: NodePresentation::default(),
-        }],
-        before_cursor: None,
-        append: false,
-        first_ordinal: 0,
-        selection_revision: 0,
-        total_nodes: 1,
-    });
-    assert_eq!(ui.view().nodes().len(), 1);
+    ui.insert("unsaved input on a", false);
     ui.select_thread("b".into());
     let current = request(&mut ui);
     ui.apply(report(current, "newest report on b"));
     let status_b = ui.view().status.clone();
-    let views = ui.views.len();
-    ui.trim_bodies();
-    assert_eq!(ui.views.len(), views);
-    assert!(
-        ui.views
-            .values()
-            .find(|view| view.thread_id.as_deref() == Some("a"))
-            .unwrap()
-            .nodes()
-            .is_empty(),
-        "only the old body is evicted"
-    );
     let notice = "停止要求を受け付けました | Runの停止 | 照会ID fixture:receipt";
     for update in [
         report(owner, "stale mutation report"),
@@ -393,6 +360,7 @@ fn mutation_owner_survives_saved_draft_install_receipt_body_eviction_and_other_r
     assert!(ui.management.is_none(), "the old report never reopens");
     assert_eq!(ui.view().status, notice);
     assert_eq!(ui.view().draft.draft_id, saved_id);
+    assert_eq!(ui.view().draft.text, "unsaved input on a");
 }
 
 #[test]

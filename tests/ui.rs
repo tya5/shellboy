@@ -1123,43 +1123,42 @@ fn a_new_stream_tail_keeps_reasoning_folded_in_the_anchored_old_window() {
 
 #[test]
 fn reasoning_metadata_capacity_counts_towards_nonvisible_body_cache() {
-    let mut config = Config::default();
-    config.cache.body_bytes = (std::mem::size_of::<UiNode>() + 256) as u64;
-    let mut ui = UiState::new(&config, cwd());
-    ui.select_thread("old".into());
-    let generation = ui.view().generation;
-    let old = ui.active.clone();
-    let mut ranges = Vec::with_capacity(4096);
-    ranges.push((0, 1));
-    ui.apply(UiUpdate::History {
-        pending: Default::default(),
-        read_revision: 0,
-        thread_id: "old".into(),
-        generation,
-        nodes: vec![UiNode {
-            presentation: Default::default(),
-            node_id: "n".into(),
-            role: "assistant".into(),
-            text: "x".into(),
-            base_char_offset: 0,
-            total_chars: 1,
-            reasoning_ranges: ranges,
-        }],
-        before_cursor: None,
-        append: false,
-        first_ordinal: 0,
-        selection_revision: 0,
-        total_nodes: 0,
-    });
-    assert!(!ui.view().nodes().is_empty());
-    ui.new_chat();
-    ui.apply(UiUpdate::Status {
-        thread_id: None,
-        text: "cache tick".into(),
-    });
-    assert_eq!(ui.views[&old].nodes().len(), 1);
-    assert!(ui.views[&old].nodes()[0].text.is_empty());
-    assert!(ui.views[&old].nodes()[0].reasoning_ranges.is_empty());
+    for (capacity, evicted) in [(1, false), (4096, true)] {
+        let mut config = Config::default();
+        config.cache.body_bytes = 32 * 1024;
+        let mut ui = UiState::new(&config, cwd());
+        ui.select_thread("old".into());
+        let generation = ui.view().generation;
+        let old = ui.active.clone();
+        let mut ranges = Vec::with_capacity(capacity);
+        ranges.push((0, 1));
+        ui.apply(UiUpdate::History {
+            pending: Default::default(),
+            read_revision: 0,
+            thread_id: "old".into(),
+            generation,
+            nodes: vec![UiNode {
+                presentation: Default::default(),
+                node_id: "n".into(),
+                role: "assistant".into(),
+                text: "x".into(),
+                base_char_offset: 0,
+                total_chars: 1,
+                reasoning_ranges: ranges,
+            }],
+            before_cursor: None,
+            append: false,
+            first_ordinal: 0,
+            selection_revision: 0,
+            total_nodes: 0,
+        });
+        assert!(!ui.view().nodes().is_empty());
+        ui.new_chat();
+        assert_eq!(!ui.views.contains_key(&old), evicted);
+        assert!(ui.select_thread("old".into()).iter().any(|action| matches!(
+            action, UiAction::SelectThread { known_view, .. } if known_view.is_none() == evicted
+        )));
+    }
 }
 
 #[test]
@@ -1388,7 +1387,7 @@ fn evicted_history_metadata_recovers_previous_and_next_ordinals() {
 fn evicted_body_keeps_node_identity_and_reloads_at_original_character_offset() {
     let mut config = Config::default();
     // Retain the small navigation metadata after evicting the large bodies.
-    config.cache.body_bytes = 2048;
+    config.cache.body_bytes = 512 * 1024;
     let mut ui = UiState::new(&config, cwd());
     ui.select_thread("thread".into());
     let generation = ui.view().generation;
@@ -1402,9 +1401,9 @@ fn evicted_body_keeps_node_identity_and_reloads_at_original_character_offset() {
                 presentation: Default::default(),
                 node_id: format!("node-{i}"),
                 role: "assistant".into(),
-                text: "界".repeat(10000),
+                text: "界".repeat(40000),
                 base_char_offset: 0,
-                total_chars: 10000,
+                total_chars: 40000,
                 reasoning_ranges: vec![],
             })
             .collect(),
@@ -1416,7 +1415,7 @@ fn evicted_body_keeps_node_identity_and_reloads_at_original_character_offset() {
     });
     assert_eq!(ui.view().nodes().len(), 5);
     assert!(ui.view().nodes()[0].text.is_empty());
-    assert_eq!(ui.view().nodes()[0].total_chars, 10000);
+    assert_eq!(ui.view().nodes()[0].total_chars, 40000);
     ui.view_mut().navigation.select_reading();
     ui.view_mut().navigation.anchor = ViewAnchor {
         node_id: Some("node-0".into()),
@@ -1447,9 +1446,9 @@ fn evicted_body_keeps_node_identity_and_reloads_at_original_character_offset() {
             presentation: Default::default(),
             node_id: "node-0".into(),
             role: "assistant".into(),
-            text: "界".repeat(10000),
+            text: "界".repeat(40000),
             base_char_offset: 0,
-            total_chars: 10000,
+            total_chars: 40000,
             reasoning_ranges: vec![],
         },
     });
@@ -1457,7 +1456,7 @@ fn evicted_body_keeps_node_identity_and_reloads_at_original_character_offset() {
         ui.view().navigation.anchor.char_offset > offset,
         "apply the queued page as wrapped rows after its body arrives"
     );
-    assert_eq!(ui.view().nodes()[0].text, "界".repeat(10000));
+    assert_eq!(ui.view().nodes()[0].text, "界".repeat(40000));
 }
 
 #[test]
@@ -1497,13 +1496,15 @@ fn zero_body_budget_releases_page_allocations_and_preserves_three_working_nodes(
     assert_eq!(ui.view().first_ordinal, 7);
     assert!(ui.view().nodes().iter().all(|n| !n.text.is_empty()));
     ui.new_chat();
-    ui.apply(UiUpdate::Status {
-        thread_id: None,
-        text: "trim inactive".into(),
-    });
-    assert_eq!(ui.views[&key].nodes().capacity(), 0);
-    assert_eq!(ui.views[&key].first_ordinal, 7);
-    assert_eq!(ui.views[&key].selection_revision, 5);
+    assert!(!ui.views.contains_key(&key));
+    let actions = ui.select_thread("zero".into());
+    assert!(actions.iter().any(|action| matches!(
+        action,
+        UiAction::SelectThread {
+            known_view: None,
+            ..
+        }
+    )));
 }
 
 #[test]

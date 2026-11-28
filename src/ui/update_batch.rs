@@ -188,15 +188,19 @@ mod tests {
     }
     #[test]
     fn inactive_payloads_are_trimmed_before_the_batch_returns_an_input_opportunity() {
-        let mut config = Config::default();
-        config.cache.body_bytes = 0;
-        let mut ui = UiState::new(&config, std::env::temp_dir());
+        let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
         ui.select_thread("thread".into());
         let mut notifications = Vec::new();
         for i in 0..32 {
             notifications.push(history(&ui, i));
         }
         ui.select_thread("active".into());
+        assert!(
+            ui.views
+                .values()
+                .any(|view| view.thread_id.as_deref() == Some("thread"))
+        );
+        ui.config.cache.body_bytes = 0;
         let (send, recv) = std::sync::mpsc::sync_channel(32);
         for update in notifications {
             send.send(update).unwrap();
@@ -204,12 +208,11 @@ mod tests {
         let before = ui.retention_passes;
         assert_eq!(ui.drain_update_turn(&recv, Duration::MAX), 32);
         assert_eq!(ui.retention_passes, before + 1);
-        let inactive = ui
-            .views
-            .values()
-            .find(|view| view.thread_id.as_deref() == Some("thread"))
-            .unwrap();
-        assert_eq!(inactive.retained_body_bytes(&[]), 0);
+        assert!(
+            !ui.views
+                .values()
+                .any(|view| view.thread_id.as_deref() == Some("thread"))
+        );
         ui.insert("input after bounded retention", false);
         assert_eq!(ui.view().draft.text, "input after bounded retention");
     }
