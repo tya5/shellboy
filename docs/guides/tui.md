@@ -10,6 +10,17 @@ A new conversation without history shows send/newline keys and working directory
 
 Simplified display does not delete saved source. Details and typed action forms provide full IDs, before/after values, remaining source, provenance, and complete URLs. Use `/cwd` or `/model` to inspect current settings as well.
 
+## Owner connection and saved state
+
+Use the [two-terminal walkthrough](user-guide.md#run-the-owner-separately-optional)
+to attach to an already running owner. A disconnected TUI stays open and shows
+why the owner is unavailable. Try `/reconnect` for the same instance; if it has
+exited or been replaced, quit and relaunch instead. The TUI neither restarts
+an owner on disconnect nor replays operations whose replies were lost.
+On reopening the same profile, the client restores the saved draft (including
+attachments) and view (selected Thread, position, and follow state). Unsaved
+changes are not guaranteed to survive losing the terminal.
+
 ## Read times, refresh and frozen display
 
 Bounded output previews and original pages show their read time in UTC. That
@@ -461,7 +472,9 @@ In `/threads` List mode, select a saved conversation and press Delete or Ctrl+D 
 
 Ctrl+A in List mode archives the selected conversation together with its descendants: they leave the list but nothing is deleted, history, search and usage are unchanged, and a Run in progress keeps running. A notice reports how many conversations were archived. Ctrl+G opens the archived list (titled `Archived conversations`), where Ctrl+A unarchives the selection and its descendants; Ctrl+G returns. A new Run on an archived conversation returns it to the list. To move a conversation under another one (or detach it), use F8 `会話 | 設定` and fill `親会話` with the new parent's conversation ID (`none` makes it independent); the list tree rebuilds with the whole subtree under the new parent. The status line shows the usual `Settings changed` notice (connection and model), which does not name the parent; read the parent in the list tree or F1. A running conversation can be moved; its running work keeps its owner. Watch is not filtered by archive state: an archived conversation with live work still appears there. Unsent drafts cannot be archived. Selections over 256 conversations are refused. The `shellboy thread archive` commands do the same from a shell with explicit IDs.
 
-Deleting child conversations is off by default. Toggling D/Space requeries impact. Only Y with the latest impact permitting deletion executes; N/Esc cancel. Activity in other conversations never disables Y or discards the open review: the counts and `Reviewed at` time are as of the preview, and the owner checks the target set and live Runs again when Y writes. A truly stale target (changed set, or a Run that started) is refused with the reason on screen; a changed set re-previews and needs a new Y, and a live Run leaves Y disabled until you stop it and review again. Reasons explain live/stopping Run blockers and similar restrictions. State is checked again during execution even after confirmation, and failures remain in the list.
+Deleting child conversations is off by default. Toggling D/Space requeries impact. Only Y with the latest impact permitting deletion executes; N/Esc cancel. Activity in other conversations never disables Y or discards the open review: the counts and `Reviewed at` time are as of the preview, and the owner checks the target set and live Runs again when Y writes. A truly stale target (changed set, or a Run that started) is refused with the reason on screen; a changed set re-previews and needs a new Y, and a live Run leaves Y disabled until you stop it and review again. Reasons explain live/stopping Run blockers and similar restrictions. State is checked again during execution even after confirmation, and failures remain in the list. The owner deletes the Thread and its saved
+drafts and views together. If cleanup cannot be saved, the operation reports
+`save_failed` and the deletion rolls back.
 
 Deleting a background conversation selects an adjacent list row while leaving the open conversation intact. Deleting the open one discards its TUI draft state and moves to a new draft. This does not collectively delete shared source history or external attachment files; history reclamation follows existing GC. Unsaved draft rows are not handled by Thread deletion.
 
@@ -555,7 +568,9 @@ Use Left/Right/Space for booleans/choices. Empty-field semantics and required ar
 
 In F8 `待機 | 条件を観測`, choose a condition kind and target ID. F9 adds it and clears the target field; F10 removes the last added condition. Submission includes any condition still in the target field and waits for any condition. Inspect result status and snapshot, including timeout and `recovery_wait`.
 
-**Lowercase w** in management or `/cancel-wait` in conversation input cancels only observation of an explicit wait started by the TUI. Esc closes the display and ends the active F8 Wait observation. In either case, the target Run or shell continues. **Ctrl+C interrupts the current Thread**; do not use it merely to stop waiting.
+**Lowercase w** in management or `/cancel-wait` in conversation input cancels only observation of an explicit wait started by the TUI. Esc closes the display and disconnects the original F8 Wait connection;
+it does not send `operation.cancel`. Ending either observation leaves the
+target Run or shell alone. **Ctrl+C interrupts the current Thread**; do not use it merely to stop waiting.
 
 ### Terminal selection and body copy
 

@@ -6,18 +6,19 @@ When responses stop, inspect saved acceptance, Turn, and Run state before repeat
 
 ## Terminal closure and operating-system exit
 
-Delivered SIGTERM/SIGHUP request the same draft-preserving shutdown as Ctrl+Q.
-Losing the terminal stops further drawing/input and leaves shutdown running.
-Repeated HUP/session-loss notifications do not force exit. A second explicit
-SIGTERM can force exit. Unix cleanup uses the configured native stop/drain and
-shutdown grace (9.25 seconds with defaults; five seconds before configuration
-is ready). Windows console close retains a four-second OS callback cap. Known
-owned Unix process groups receive a best-effort KILL before forced process exit;
-that does not prove saving or reaping completed. If blocked terminal output
-prevents restoration, Unix raw mode can be restored with `stty sane`.
-OS deadlines, SIGKILL and power loss can still interrupt saving: inspect the
-previous shutdown record after restart. A signal is a request to stop, not proof
-that every effect was saved.
+Ctrl+Q and `/quit` close the TUI client, not the owner. Normal quit drains
+pending client saves. If a terminal-close notification is delivered, the client
+can attempt the same cleanup; a forced exit, OS deadline, or power loss can
+interrupt it. Closing just the client terminal does not stop owner Runs or
+schedules. Relaunch with the same profile to recover the last saved draft and
+view. An owner started explicitly with `serve` remains part of its caller's
+shell; losing that shell is not the same as losing the TUI.
+
+If the owner becomes unavailable, the TUI shows the connection error. Use
+`/reconnect` only to check the original instance, or quit and relaunch if it
+has exited. A replacement owner does not resume the old live work. Check
+saved receipts and target state before deciding whether any work needs to be
+repeated; an interrupted connection is not proof that a write did not happen.
 
 On Unix, newly launched model shells have an owner-lifetime guardian: owner death
 closes a private lifeline and requests KILL for that execution's process group.
@@ -306,11 +307,12 @@ Explicit context-capacity overflow triggers automatic compaction and up to two r
 | `shellboy run stop --run RUN_ID` | Accept stopping the specified Run and its owned shells |
 | `shellboy shell stop --execution EXECUTION_ID` | Request stopping that shell |
 | Ctrl+C during external CLI wait | Disconnect observation; target Run/shell continues |
-| TUI Ctrl+Q | Stop work, save, close DB, and shut down normally |
+| TUI Ctrl+Q or `/quit` | Drain client saves and close this client; owner work continues |
+| `shellboy shutdown --data-dir DIR` | Request shutdown of that owner and its owned work; acknowledgment is not proof that cleanup finished |
 
 Successful stop acceptance does not prove all PIDs were reaped. Wait for Run termination and inspect state when needed. Any caller may stop any Run; stopping a Run also stops only its own foreground and background shells. Check the Run ID first, because stopping another conversation's Run interrupts it. The operation receipt records the calling Origin.
 
-After normal-shutdown grace expires, the TUI offers continued waiting or force quit. W/Enter waits for the same shutdown. F then Y explicitly forces exit; N/Esc cancels force confirmation. Force quit can leave unsaved data/unreaped descendants and differs from normal shutdown.
+After normal-shutdown grace expires, the TUI offers continued waiting or force quit. W/Enter waits for the same shutdown. F then Y explicitly forces exit; N/Esc cancels force confirmation. Force quit can leave unsaved client edits; it does not request owner shutdown.
 
 If `shellboy run get --run RUN_ID` (or the Run's item in `shellboy status`) reports `stop_settlement_failure`, stop was not confirmed. For `storage`, inspect free space and permissions on the data directory. For `invariant`, record the Run ID and inspect owner diagnostics before trying again. Once the cause is addressed, if the same Run is still `stopping`, explicitly request its stop again and check `run get` for settlement. Do not replay the Run's input or infer its external effects from the stop receipt. A successful settlement clears the field.
 
@@ -424,7 +426,7 @@ choose the next action rather than guessing from provider or operating-system pr
 | Symptom / code | Check and response |
 |---|---|
 | `shellboy` not found | Build/install location and PATH ([installation](configuration.md)) |
-| `app_not_running` | Start the owner with the same data directory in an interactive terminal; CLI never autostarts it |
+| `app_not_running` | Check the data directory first. Start the intended owner with `serve`, or relaunch the TUI; an ordinary CLI request never autostarts the owner |
 | Duplicate-start lock error | Use the owner already managing that data directory; explicitly choose another directory for a separate environment |
 | `config_invalid` / missing credentials | Reported key, connection profile, API root, environment variable name; restart to read edited TOML |
 | API balance/authentication/model error | Read saved provider reason and choose an available connection; no automatic other-provider fallback |
@@ -474,7 +476,7 @@ Text streamed on screen remains readable on recovery wait when saved source exis
 
 ### Shutdown grace and Unix execution identity
 
-After Quit, Runs may briefly continue until persistence and owned-work stop finish. Wait for normal shutdown; forcing exit while saving can leave uncertain external effects. Unix stop checks owned-process records, but PGID inspection and signal delivery cannot atomically exclude OS ID reuse between them.
+On an explicit owner shutdown, wait for the owner process to exit before doing maintenance. Forcing the owner to exit while it is saving or stopping work can leave external effects uncertain. Unix stop checks owned-process records, but PGID inspection and signal delivery cannot atomically exclude OS ID reuse between them.
 
 Processes detached outside the owned group with `setsid` or similar can survive stop. Complete cleanup is also not guaranteed for `nohup` use that detaches beyond ownership tracking. Shellboy does not track or maintain self-daemonized work across restarts.
 

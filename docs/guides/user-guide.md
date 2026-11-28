@@ -153,7 +153,27 @@ are refused with `details.reason=network_data_directory`. Select a local path
 with `shellboy --data-dir PATH`. The final data-directory component must not be
 a symbolic link. For model-shell behavior, see [Windows shell notes](shell.md#windows-shell-notes).
 
-The terminal connects to the owner for the selected data directory. If none is running, it starts `serve` as a detached process and waits for a compatible handshake. Esc, Ctrl+C, or Ctrl+Q cancels the terminal's wait; it does not stop the owner or roll back its work.
+### Run the owner separately (optional)
+
+The owner saves conversations and runs models, commands, and schedules. The
+TUI is a client. To start them separately, use two terminals and the same
+Shellboy build and data directory. Use the same custom config if the TUI
+may have to start the owner itself. Attaching does not change a running
+owner's config:
+
+```sh
+# Terminal 1: leave this owner running. Wait for the JSON "event":"ready" row.
+shellboy --data-dir /path/to/shellboy-data --config /path/to/config.toml serve
+# Terminal 2, from your project directory: attach the TUI.
+shellboy --data-dir /path/to/shellboy-data --config /path/to/config.toml
+```
+
+You can also start the TUI on its own: it tries to attach first. Only if it
+confirms that no owner is running does it start its own detached `serve` using
+the same executable. A refusal, including a version mismatch, does not start
+another owner. Esc, Ctrl+C, or Ctrl+Q during startup ends the client's wait;
+it does not stop the owner or roll back work. Explicit `serve` runs in its own
+terminal; closing that terminal is not the same as closing an attached TUI.
 
 The startup migration markers count schema upgrade steps, not the fraction of startup time or work completed. A long step can remain on the same marker; no remaining time is estimated. When there is not enough room for the markers, only the step count is shown.
 
@@ -577,13 +597,24 @@ and the `--json` line format.
 
 Ctrl+C stops the current Run and its owned work. Esc closes an open overlay; otherwise, it interrupts only the current Turn. Ctrl+B moves its current foreground shell into the background: the target shell continues, while any unexecuted later calls in the same group are canceled. This differs from changing screens. After backgrounding, the screen reports the target shell and treatment of later calls, and the model receives the corresponding result. If no later calls exist, no nonexistent cancellation is shown. An interruption progresses from stopping to interrupted according to saved state, distinctly from backgrounding or completion.
 
-Waiting to observe completion differs from interrupting the target. To cancel only an observation started in F8's wait form, press lowercase w on the result screen or use `/cancel-wait`. This does not stop the target Run or shell. In forms, Enter executes, Ctrl+J inserts a newline in multiline text, and Ctrl+U replaces a suggested value.
+In an active F8 Wait result, Esc closes the result and ends only the
+observation. Lowercase w or `/cancel-wait` also ends observation without
+stopping the target. See [TUI wait controls](tui.md#cancelling-observation-versus-interrupting-its-target).
 
-Exit the terminal client with Ctrl+Q or `/quit`. Normal quit waits for pending client saves; Runs and schedules continue in the owner. Open Shellboy again with the same data directory to return to the same owner and restore saved state. If the owner becomes unavailable, the terminal stays open and reports the reason. `/reconnect` checks the same owner instance without replaying unconfirmed writes. Use `shellboy shutdown --data-dir DIR` when you intend to shut down the owner itself.
+Ctrl+Q or `/quit` closes only the terminal client and drains pending client
+saves on a normal exit. Losing just the TUI terminal also leaves the owner,
+Runs, and schedules running; a forced exit can lose edits not yet saved.
+Relaunch with the same configuration and data directory to restore the saved
+Thread, draft text and attachments, and reading position or follow mode.
+If the owner connection drops, the TUI stays open and reports the reason.
+`/reconnect` checks the original owner instance; it does not replay writes or
+attach to a replacement process. If the owner has exited, quit and relaunch.
+Use `shellboy shutdown --data-dir DIR` only to stop the owner itself.
+See [recovery](recovery-and-storage.md#terminal-closure-and-operating-system-exit).
 
 Next, explore [Attachments](attachments.md), [History and search](history-and-search.md), and the [CLI reference](cli-reference.md).
 
-Before deleting, use F8's “会話 | 削除影響” (deletion impact) to inspect live Runs, descendants, sharing, provenance, and attachment references. Preview does not delete anything; reclaimable-capacity estimates are unsupported. If you lose an acceptance or compaction result, query its operation using F8's “操作 | 受付結果” (operation receipt), then check downstream state. See [Recovery and storage](recovery-and-storage.md).
+Before deleting, use F8's “会話 | 削除影響” (deletion impact) to inspect live Runs, descendants, sharing, provenance, and attachment references. Preview does not delete anything or estimate reclaimed capacity. Actual deletion clears saved drafts and views together with the Thread; if saving fails, none of those changes is applied. If you lose an acceptance or compaction result, query its operation using F8's “操作 | 受付結果” (operation receipt), then check downstream state. See [Recovery and storage](recovery-and-storage.md).
 
 ### Recovery without token guesses
 

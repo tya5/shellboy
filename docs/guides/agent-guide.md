@@ -23,7 +23,9 @@ See the [User Guide](user-guide.md#bring-your-skills-mcp-servers-and-team-knowle
 ([日本語](user-guide.ja.md#スキルmcp-サーバーチームの知識を持ち込む)) for setup.
 Find registered skills with `docs search` and read only the one you need. Call
 the configured MCP bridge through the shell without exposing its credentials,
-and select the team knowledge store with `rag --db`.
+and select the team knowledge store with `rag --db`. `docs source` CLI commands
+work offline; IPC clients editing a running owner's selected config must use
+its [hash-checked Docs registry](docs.md#edit-the-running-owners-registry-over-ipc).
 
 ## Read this guide in the running environment
 
@@ -51,6 +53,7 @@ The JSON's `result.text` contains the text; use `next_cursor` to continue. The f
 | Command meaning and examples | `shellboy --help` / `shellboy docs search --query 'background'` | `docs get` using the returned guide ID |
 | Current work state | `shellboy status --thread THREAD_ID` | get the target returned by each item; this is saved state, not an inference of OS process liveness |
 | Confirm message application or identify a held message | `shellboy message get --message MESSAGE_ID` and exact `message_delivered` wait | Background only the execution named by a `foreground_shell` hold; see [the worked intervention](#observe-application-and-identify-an-exact-blocker) |
+| End only an active Wait | Disconnect your own Wait, or use `shellboy operation cancel --operation ID` for an exact active Wait on the same owner | Signal acceptance is not the Wait result; the Run or shell continues |
 | Reconcile a lost write response | `shellboy operation get --operation ID` when the error names `operation.get` | [Check the original receipt and its target](#distinguish-acceptance-from-completion); do not resend blindly |
 | Read the recent end of a large shell log | `shellboy shell read --execution WORK_EXECUTION_ID --tail` | [Continue from the returned cursor](#start-at-the-end-of-a-long-shell-log), without `--tail` |
 | Assignment of a sent request | `shellboy message get --message MESSAGE_ID` | inspect `reply.state`, then read `reply.node_id` when replied |
@@ -69,6 +72,12 @@ Zero search hits or reading only one page is not proof of absence; check the com
 
 IDs have distinct roles even within the same task. `operation_id` identifies an operation receipt, `message_id` a request, `thread_id` a conversation, `run_id` execution ownership, `turn_id` a Turn interval, `end_message_node_id` the Turn's end message (its last saved assistant message), `reply.node_id` the requested reply, and `execution_id` one shell process. The shell ID that ran `message send` is not the recipient shell's ID. Store a launched command's returned ID as `WORK_EXECUTION_ID`, and recipient IDs separately as `CHILD_THREAD_ID` / `CHILD_MESSAGE_ID` / `CHILD_TURN_ID`. Do not assume local variables are automatically shared between shell tool calls.
 
+The terminal is not the owner. A person closing the TUI does not stop your
+Run or schedules. If owner access fails, verify the intended data directory
+and report the failure; do not start a replacement owner or replay a write to
+make a disconnect disappear. After recovery, use the receipt and exact target
+IDs to determine what the original operation did.
+
 ## Walk a record list
 
 Read `result.limit` and `result.filters` to check the effective selection.
@@ -79,7 +88,9 @@ or null. On `cursor_expired`, start without a token. A page is not a snapshot.
 `*_count_exact: false` means a lower bound; an absent count pair is unknown.
 For `status`, the fingerprint compares only the saved page facts, not live
 output or health. For history snippets, `excerpt_omitted` is not an empty body;
-`excerpt_truncated` means clipping was observed. Use the exact node to read it.
+`excerpt_truncated` means clipping was observed. A positioned History outline
+also reports `truncated` and `omitted` as typed facts; do not infer them from
+ellipses. Use `history read --node NODE --limit-bytes 65536` for original text.
 
 ## Check your context
 
@@ -1210,7 +1221,7 @@ Each branch row includes `selection_revision`, the same selected-path revision a
 
 To release disk used by originals you no longer need, prune them explicitly. Read anything you still need first (`shellboy history read --node NODE --limit-bytes 65536`), then run `shellboy thread prune --before NODE --dry-run` (omitting `--thread` targets your own Thread), review `replacements.summaries`, `replacements.spills`, `shared_replacements_kept` and `source_nodes_on_other_live_paths`, and only then run `shellboy thread prune --before NODE`. The prune releases the originals of summaries and spills adopted before NODE; the existing GC reclaims them (to check immediately, run `shellboy storage collect --category history` and read its counts). It cannot be undone: a summary restore and a spill's `original_node_id` lookup cannot recover originals no live consumer retains. `history read` refuses those originals immediately, even before GC; originals still held by live consumers remain readable. GC frees pages inside the database but does not shrink the file (no automatic VACUUM). The full flow is `thread prune` -> GC (`storage collect --category history`) -> `storage vacuum`; the last step is explicit, needs the owner stopped (so it is refused from inside Shellboy) and is the user's to run (`shellboy storage vacuum --dry-run` shows what it would return). Do this only when the task or user asks for it; nothing prunes automatically.
 
-Within an authorized deletion task, use `shellboy thread delete-preview --thread THREAD_ID` (add `--descendants` to include descendants) to inspect blocking Runs, targeted descendants, and direct sharing, source, and attachment references. This is neither deletion authorization nor a guarantee of GC capacity; `reclaimable_bytes` is null. Actual delete rechecks current state. See [Recovery and storage](recovery-and-storage.md) and [CLI reference](cli-reference.md).
+Within an authorized deletion task, use `shellboy thread delete-preview --thread THREAD_ID` (add `--descendants` to include descendants) to inspect blocking Runs, targeted descendants, and direct sharing, source, and attachment references. This is neither deletion authorization nor a guarantee of GC capacity; `reclaimable_bytes` is null. Actual delete rechecks current state and commits saved draft/view cleanup with the Thread deletion. `save_failed` means it rolled back; do not report that the Thread was removed. See [Recovery and storage](recovery-and-storage.md) and [CLI reference](cli-reference.md).
 
 ## Backfilling old embeddings and checking cost
 
@@ -1479,3 +1490,13 @@ owner's shell permissions, and the provider and saved request inspection can see
 their stdout. Do not print secrets. There is no default timeout. Forks and children
 start without commands, and provider retries reuse the prepared output.
 `SHELLBOY_REQUEST_INDEX` is the zero-based provider request ordinal within the Turn; retries do not advance it.
+
+For example, with approval to edit the target Thread:
+
+```sh
+shellboy context add --thread THREAD_ID --name project-dir --command 'pwd' --timeout-ms 1000
+shellboy context get --thread THREAD_ID --name project-dir
+```
+
+Inspect the saved output for an attempt with `shellboy thread request --attempt ATTEMPT_ID`; inspection does not run the command again. Remove the
+registration with `shellboy context remove --thread THREAD_ID --name project-dir`.
