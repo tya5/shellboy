@@ -1,5 +1,32 @@
 # Validation record
 
+## Core v0.18.0 release preparation
+
+Evidence is tied to the source SHA and environment below. This is not a
+release-candidate, installed-binary, or device sign-off.
+
+### Verified
+
+| Source | Environment | Command or method | Observed result |
+| --- | --- | --- | --- |
+| #311 landing `41f9f9d88fde7e71139ebfcd40f76c58318517bf` | GitHub-hosted Ubuntu, Windows, and macOS (two shards) | [`Rust checks` 46172328511](https://github.com/tya5/shellboy/actions/runs/46172328511): test-timing runner on Ubuntu/Windows; `cargo test --locked` with each shard's targets and `--no-run`, then the timing runner on macOS | All four platform check jobs passed. This is the cutover landing result, not a device or final release result. |
+| Published `cb6ab137fc38667aa00c8ba94d41b89873dbbe96` (#311, Context follow-up, #479) | Same hosted platform matrix | [`Rust checks` 46178997348](https://github.com/tya5/shellboy/actions/runs/46178997348): same compile/test workflow, including the integration harness | All four platform check jobs passed. The timing logs show `config_edit::docs_registry_ipc_uses_selected_config_and_fences_stale_edits` passed on all three OSes using fixture config files. |
+| Published `cb6ab13`, #311 terminal lifecycle witness | Hosted Ubuntu and macOS shard 2; temporary data, spawned owner and shell, scripted PTY and loopback fixture | `termination_signals` test executable, `tui_quit_and_terminal_loss_leave_existing_serve_instance_running`, in run 46178997348 | Passed on both Unix runners: quitting and dropping the test terminal left the same owner and shell running. This test is Unix-only; the Windows check does not execute it. A scripted PTY is not a user's terminal, and loopback is not a live provider. |
+
+At this checkpoint the stacked #476 tip `abf210a18cce747e0f9077a1c08da8092c0ee6bd`
+was queued in [run 46183877816](https://github.com/tya5/shellboy/actions/runs/46183877816).
+It gates that exact stack including #450 `5eda4bc`, not the published baseline
+above. No result from it is counted here.
+
+### Not run or not verified
+
+| Check | Environment and method still needed | Status |
+| --- | --- | --- |
+| [#311 real-host swap](https://github.com/tya5/shellboy/issues/311) | On an approved host, record the exact candidate and installation method, then verify owner identity and live work across TUI quit/terminal loss and verify saved draft/view restoration on relaunch. Check owner loss separately. | No swap or installed-owner result recorded at this checkpoint. |
+| Real terminals on macOS, Linux, and Windows | Run the candidate interactively in a real terminal on each OS. Record OS, terminal/version, candidate SHA, actions and outcomes, including attach, quit, terminal close, and relaunch. | Not verified on any of the three OSes; CI, synthetic PTYs, and mocks do not count. |
+| [Studio #10 device checklist](https://github.com/tya5/shellboy-studio/issues/10) | Record the actual phone/device, OS, browser, target SHA, and results for connection, IME and keyboard, scrolling, selection and unauthenticated display. | Separate, open device gate. No physical device pass established by this record, a synthetic 390px viewport, or headless checks. |
+| Final release candidate | Recheck the exact assembled release SHA and, separately, any approved installed or packaged binary. | Not verified here. No tag, publication, deployment or user-data migration was performed. |
+
 ## Core #421 Unit 2: operation evidence
 
 Witnesses cover synthetic pending/current/old/expired/missing receipts, lost read and mutation responses, non-receipted writes, parse/prewrite and admission refusals, and structured exec channels. No IPC client or real provider behavior is covered.

@@ -1,5 +1,55 @@
 # Development status
 
+## Core v0.18.0 release preparation
+
+Published checkpoint: `cb6ab137fc38667aa00c8ba94d41b89873dbbe96`, IPC 54,
+owner database migration 78. This is the preparation baseline, not a tag or
+release. See the [effective specification](../design/effective-spec.md) and the
+[validation record](../validation/acceptance.md#core-v0180-release-preparation).
+
+### What landed since v0.17.0
+
+- **The TUI is a protocol client.** #311 landed at `41f9f9d` (IPC 53). It
+  attaches to the owner for the selected data directory or starts a detached
+  owner. Quitting the TUI or losing the terminal does not stop the owner or
+  its live work. Relaunch restores the saved draft and view. Owner loss is
+  shown as a disconnect, not an automatic reconnect or resend. The TUI has
+  no embedded owner or private SQL. The selected History observation is
+  coherent; header and sidebar reads have independent freshness checks.
+- **Operation and work evidence.** The owner reports typed operation receipts,
+  delivery and Stop outcomes, and reply duties that stay open during an
+  ask-back. New sends use safe-boundary or completion delivery, not immediate
+  delivery. Wait cancellation ends observation, not the target Run. Schedule
+  skip notices are opt-in; named service endpoint lookup does not start work.
+- **Docs, artifacts, and Context.** Bundled and registered Markdown can be
+  browsed offline. #479 adds list, add, and remove against the running owner's
+  selected config with a stale-edit check (IPC 54). Artifact reads and scheme
+  filters landed. Experimental per-Thread Context commands landed, followed
+  by explicit opaque result declarations at the protocol boundary (`3f27d666`),
+  with no change to command behavior. #474 documents skills, external MCP
+  bridges, and explicitly selected team knowledge stores.
+- **Retention and resource bounds.** Landed changes include operation-epoch
+  rollover, shell descriptor admission, instruction snapshot reuse, raw-output
+  age retention, stale pin cleanup, adopted attachment omission, and reduced
+  replay work for long histories. The numbered migrations and IPC notes record
+  the persisted and wire changes.
+
+### Restart point
+
+Resume from published `origin/main`. The [#463 release tracking list](https://github.com/tya5/shellboy/issues/463)
+tracks #450 items 6/8, #476, #459, and #448. Keep #476 stacked on #450;
+record the exact hosted result before landing and add each release-note entry
+only after its change lands. #467 is not required for this release; #481 is
+post-release work, and item 4 was withdrawn. Qualify the actual release
+candidate separately. The real-host swap remains open on #311; native terminal
+and device acceptance are not implied by hosted CI. This docs update makes no
+installed-binary change and does not tag or publish a release.
+
+## Historical work records
+
+The entries below preserve their original branch and verification status.
+They are not the current release checklist.
+
 ## Core #451 raw age retention starts without a collect
 
 Branch `task/core451-raw-retention-start`, stacked on
@@ -78,7 +128,7 @@ The public result registry describes the existing `operation.get` envelope as `O
 The [release notes](../release-v0.16.0.md) describe the published main source
 used for the preparation branch. This branch does not tag or publish a release.
 
-## Current main contract checkpoint
+## Earlier main contract checkpoint
 
 Owner schema 65, standalone RAG schema 5, IPC 26. See the
 [effective specification](../design/effective-spec.md) and numbered migrations.
