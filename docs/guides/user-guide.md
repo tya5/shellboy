@@ -157,7 +157,8 @@ a symbolic link. For model-shell behavior, see [Windows shell notes](shell.md#wi
 
 The owner saves conversations and runs models, commands, and schedules. The
 TUI is a client. To start them separately, use two terminals and the same
-Shellboy build and data directory. Use the same custom config if the TUI
+data directory. Use the same Shellboy build for both when possible; attachment
+requires an exact protocol version match. Use the same custom config if the TUI
 may have to start the owner itself. Attaching does not change a running
 owner's config:
 

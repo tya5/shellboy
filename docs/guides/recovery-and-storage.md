@@ -242,7 +242,7 @@ Get-result `context.recovery_reason` is structured. Restart interruption with `r
 
 After restart, opening a conversation that had background work shows `前回の終了時の記録` (previous shutdown record), with counts of work, response processing, commands, children, and interrupted wait observations. In F6 select that record and Enter for IDs/reasons or O for saved source. Entries labeled `前回の保存記録 | コマンド` (previous saved commands), `子の作業` (child work), and `前回の待機観測は中断済み` (previous wait observation interrupted) lead to individual targets. Use get commands or F8 for their current saved Run/Turn/shell state.
 
-The shutdown record is a snapshot before stopping begins. Distinguish `予定した状態` (intended state) from actual cleanup outcome; uncertain external side effects remain uncertain. Normal Ctrl+Q shutdown alone does not prove every external outcome. Restart does not automatically rerun previous work: inspect saved targets, answers, and unapplied requests before choosing an action.
+The shutdown record is a snapshot before stopping begins. Distinguish `予定した状態` (intended state) from actual cleanup outcome; uncertain external side effects remain uncertain. Ctrl+Q closes only the terminal client; it does not shut down the owner or create an owner shutdown record. An owner shutdown record describes intended cleanup, not confirmed external outcomes. Restart does not automatically rerun previous work: inspect saved targets, answers, and unapplied requests before choosing an action.
 
 ## Resuming recovery wait
 
