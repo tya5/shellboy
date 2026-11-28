@@ -2,6 +2,42 @@ use serde_json::{Value, json};
 use shellboy::protocol::*;
 
 #[test]
+fn config_and_docs_mutations_share_the_content_hash_format() {
+    let config = |expected_hash| {
+        Command::ConfigSet(ConfigSetArgs {
+            expected_hash,
+            changes: vec![ConfigChange {
+                field: "ui.bell".into(),
+                value: Some(json!(false)),
+            }],
+        })
+    };
+    assert!(config(None).validate().is_ok());
+    let cwd = std::env::current_dir().unwrap();
+    for (hash, valid) in [
+        ("0123abcd".repeat(8), true),
+        ("a".repeat(63), false),
+        ("A".repeat(64), false),
+        ("g".repeat(64), false),
+    ] {
+        for command in [
+            config(Some(hash.clone())),
+            Command::DocsSourceAdd(DocsSourceAddArgs {
+                name: "guide".into(),
+                path: cwd.to_string_lossy().into_owned(),
+                expected_hash: hash.clone(),
+            }),
+            Command::DocsSourceRemove(DocsSourceRemoveArgs {
+                name: "guide".into(),
+                expected_hash: hash,
+            }),
+        ] {
+            assert_eq!(command.validate().is_ok(), valid, "{command:?}");
+        }
+    }
+}
+
+#[test]
 fn context_edit_requires_unambiguous_ranges_and_bounded_ids() {
     for (action, from, to, valid) in [
         (ContextEditAction::Spill, Some("a"), Some("b"), true),
