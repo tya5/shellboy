@@ -197,7 +197,7 @@ mod tests {
                     omitted: false,
                     fields: vec![],
                 }),
-                "confirmation" => ui.confirmation = Some(Confirmation::ForceQuit),
+                "confirmation" => ui.set_confirmation(Confirmation::ForceQuit),
                 "selection" => ui.selection_mode = true,
                 "shutdown" => ui.lifecycle.begin(),
                 _ => {}

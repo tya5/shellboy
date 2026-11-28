@@ -60,12 +60,12 @@ fn reader_page_is_owned_by_current_popup_not_the_last_drawn_popup() {
         6,
         "management has a two-line footer above the two status rows"
     );
-    ui.confirmation = Some(Confirmation::ForceQuit);
+    ui.set_confirmation(Confirmation::ForceQuit);
     key(&mut ui, KeyCode::PageDown);
     let after_other_popup = ui.confirmation_scroll;
     let mut fresh = state();
     fresh.event(Event::Resize(80, 20));
-    fresh.confirmation = Some(Confirmation::ForceQuit);
+    fresh.set_confirmation(Confirmation::ForceQuit);
     key(&mut fresh, KeyCode::PageDown);
     assert_eq!(after_other_popup, fresh.confirmation_scroll);
     assert_ne!(after_other_popup, 6);
@@ -82,7 +82,7 @@ fn confirmation_measures_the_actual_wide_popup_and_keeps_footer_fixed_when_small
         config.ui.language = crate::config::UiLanguage::Ja;
         let mut ui = UiState::new(&config, PathBuf::new());
         let source = format!("{}a", "日".repeat(53));
-        ui.confirmation = Some(Confirmation::Operation {
+        ui.set_confirmation(Confirmation::Operation {
             command: Command::Status(StatusArgs::default()),
             detail: source.clone(),
         });
@@ -154,4 +154,29 @@ fn confirmation_line_measurement_includes_the_reserved_scrollbar_column() {
     assert_eq!(body.width, 108);
     assert_eq!(popup::reader_width(body), 107);
     assert_eq!(body.height, 3);
+}
+
+#[test]
+fn confirmation_reopen_reuses_same_body_and_repaints_changed_body() {
+    let mut ui = state();
+    let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    let open = |ui: &mut UiState, body: &str| {
+        ui.set_confirmation(Confirmation::Operation {
+            command: Command::Status(StatusArgs::default()),
+            detail: body.into(),
+        });
+    };
+    for (text, builds) in [
+        ("original confirmation body", 1),
+        ("original confirmation body", 1),
+        ("changed confirmation body", 2),
+    ] {
+        open(&mut ui, text);
+        terminal.draw(|frame| draw(frame, &mut ui)).unwrap();
+        let rendered = rendered_text(&terminal);
+        assert!(rendered.contains(text), "{rendered}");
+        assert_eq!(ui.layout_cache.popup_builds, builds);
+        key(&mut ui, KeyCode::Esc);
+        assert!(ui.confirmation.is_none());
+    }
 }

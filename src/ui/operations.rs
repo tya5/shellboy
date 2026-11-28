@@ -323,8 +323,7 @@ enum FormBuilder {
 }
 
 struct Form {
-    paint_id: uuid::Uuid,
-    confirmation_paint_revision: u64,
+    confirmation_paint_id: [u8; 32],
     language: UiLanguage,
     operation: OpKind,
     fields: Vec<Field>,
@@ -706,12 +705,7 @@ impl Operations {
                     body,
                     form.help_scroll.get(),
                     (
-                        popup::paint_id((
-                            "form confirmation",
-                            form.paint_id,
-                            form.confirmation_paint_revision,
-                            form.language,
-                        )),
+                        popup::paint_id((form.confirmation_paint_id, form.language)),
                         client_forms::confirmation_thread(operation),
                     ),
                     || client_forms::confirmation_lines_for(operation, form.language),
@@ -743,10 +737,7 @@ impl Operations {
                     frame,
                     body,
                     form.help_scroll.get(),
-                    (
-                        popup::paint_id(("form help", form.paint_id, form.selected, form.language)),
-                        None,
-                    ),
+                    (form.help_paint_id(), None),
                     || form.help_lines(),
                 ));
                 return;
@@ -2217,8 +2208,7 @@ impl Form {
             help_scroll: std::cell::Cell::new(0),
             help_page: std::cell::Cell::new(1),
             client_confirmation: None,
-            paint_id: uuid::Uuid::new_v4(),
-            confirmation_paint_revision: 0,
+            confirmation_paint_id: [0; 32],
             reader: std::cell::RefCell::new(popup::Reader::default()),
         }
     }
@@ -2449,8 +2439,7 @@ impl Form {
             }
             KeyCode::Enter => match self.invocation(cwd) {
                 Ok(Outcome::Client(operation)) if operation.effect() != Effect::Inspect => {
-                    self.confirmation_paint_revision =
-                        self.confirmation_paint_revision.wrapping_add(1);
+                    self.confirmation_paint_id = client_forms::confirmation_paint_id(&operation);
                     self.client_confirmation = Some(operation);
                     self.help_scroll.set(0);
                     self.error = None;
@@ -4043,6 +4032,101 @@ mod language_rendering_tests {
     }
 
     #[test]
+    fn form_help_and_confirmation_reopen_reuse_unchanged_paint() {
+        use super::{KeyCode, KeyEvent, KeyModifiers, Outcome};
+        use std::path::PathBuf;
+        let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        use ratatui::{Terminal, backend::TestBackend};
+        let mut config = crate::config::Config::default();
+        config.ui.language = UiLanguage::En;
+        let mut ui = UiState::new(&config, PathBuf::from("/"));
+        let mut terminal = Terminal::new(TestBackend::new(120, 45)).unwrap();
+        let render =
+            |ui: &mut UiState, terminal: &mut Terminal<TestBackend>, expected: &str, builds| {
+                terminal
+                    .draw(|frame| super::super::draw(frame, ui))
+                    .unwrap();
+                let text: String = terminal
+                    .backend()
+                    .buffer()
+                    .content
+                    .iter()
+                    .map(|cell| cell.symbol())
+                    .collect();
+                assert!(text.contains(expected), "missing {expected}: {text}");
+                assert_eq!(ui.layout_cache.popup_builds, builds);
+            };
+        for (changed, builds) in [(false, 1), (false, 1), (true, 2)] {
+            ui.open_operations(Some(OpKind::Exec));
+            let operations = ui.operations.as_mut().unwrap();
+            if changed {
+                operations.key(key(KeyCode::Tab));
+            }
+            operations.key(key(KeyCode::F(1)));
+            let help = ui
+                .operations
+                .as_ref()
+                .unwrap()
+                .form
+                .as_ref()
+                .unwrap()
+                .help_lines();
+            let selected = help
+                .iter()
+                .map(ToString::to_string)
+                .find(|line| line.starts_with("Selected field:"))
+                .unwrap();
+            render(&mut ui, &mut terminal, &selected, builds);
+            let operations = ui.operations.as_mut().unwrap();
+            operations.key(key(KeyCode::Esc));
+            operations.key(key(KeyCode::Esc));
+            assert!(operations.form.is_none());
+        }
+        ui.open_operations(Some(OpKind::Exec));
+        for (timeout, builds) in [("300000", 3), ("300000", 3), ("432100", 4)] {
+            let operations = ui.operations.as_mut().unwrap();
+            let form = operations.form.as_mut().unwrap();
+            for (name, value) in [
+                ("schema", "schema.json"),
+                ("text", "not painted"),
+                ("timeout", timeout),
+            ] {
+                form.fields
+                    .iter_mut()
+                    .find(|field| field.name == name)
+                    .unwrap()
+                    .value = value.into();
+            }
+            assert!(matches!(operations.key(key(KeyCode::Enter)), Outcome::None));
+            assert!(
+                operations
+                    .form
+                    .as_ref()
+                    .unwrap()
+                    .client_confirmation
+                    .is_some()
+            );
+            render(
+                &mut ui,
+                &mut terminal,
+                &format!("total deadline: {timeout} ms"),
+                builds,
+            );
+            ui.operations.as_mut().unwrap().key(key(KeyCode::Esc));
+            assert!(
+                ui.operations
+                    .as_ref()
+                    .unwrap()
+                    .form
+                    .as_ref()
+                    .unwrap()
+                    .client_confirmation
+                    .is_none()
+            );
+        }
+    }
+
+    #[test]
     fn client_confirmation_shows_cost_and_preserves_input_in_both_languages() {
         fn configure(ui: &mut UiState) {
             ui.open_operations(Some(OpKind::Exec));
@@ -4062,6 +4146,7 @@ mod language_rendering_tests {
             assert!(
                 matches!(&operation, super::ClientOperation::Exec(options) if options.text.as_deref() == Some("PRIVATE-REQUEST"))
             );
+            form.confirmation_paint_id = super::client_forms::confirmation_paint_id(&operation);
             form.client_confirmation = Some(operation);
         }
         fn expected(language: UiLanguage) -> &'static [&'static str] {

@@ -510,8 +510,7 @@ pub(super) fn new(operation: OpKind, c: &Context) -> Form {
         help_scroll: std::cell::Cell::new(0),
         help_page: std::cell::Cell::new(1),
         client_confirmation: None,
-        paint_id: uuid::Uuid::new_v4(),
-        confirmation_paint_revision: 0,
+        confirmation_paint_id: [0; 32],
         reader: std::cell::RefCell::new(popup::Reader::default()),
     }
 }
@@ -577,6 +576,37 @@ pub(super) fn confirmation_thread(operation: &ClientOperation) -> Option<&str> {
         _ => None,
     }
 }
+pub(super) fn confirmation_paint_id(operation: &ClientOperation) -> [u8; 32] {
+    let facts = match operation {
+        ClientOperation::Exec(options) => popup::paint_id((
+            options.thread_id.as_deref(),
+            options.max_repairs,
+            options.timeout_ms,
+        )),
+        ClientOperation::Rag { options, .. } => popup::paint_id((
+            options
+                .db
+                .as_ref()
+                .map(|path| safe(&path.to_string_lossy())),
+            matches!(
+                options.command,
+                crate::rag::RagCommand::Index {
+                    mode: crate::rag::IndexMode::Semantic,
+                    ..
+                }
+            ),
+        )),
+        ClientOperation::Config(_) | ClientOperation::Docs(_) => [0; 32],
+    };
+    let catalogue = operation.catalogue();
+    popup::paint_id((
+        "form confirmation",
+        catalogue,
+        std::mem::discriminant(&operation.effect()),
+        facts,
+    ))
+}
+
 pub(super) fn confirmation_lines_for(
     operation: &ClientOperation,
     language: UiLanguage,

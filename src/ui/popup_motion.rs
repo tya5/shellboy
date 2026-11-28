@@ -210,7 +210,7 @@ mod tests {
         wheel(&mut ui, MouseEventKind::ScrollDown, x, y);
         assert!(!ui.dirty, "empty list is not scrollable");
         ui.thread_browser.close();
-        ui.confirmation = Some(Confirmation::Index {
+        ui.set_confirmation(Confirmation::Index {
             command: Command::IndexStatus(Default::default()),
             attempt: 1,
             detail: "long detail\n".repeat(100),

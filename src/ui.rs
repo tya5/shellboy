@@ -1788,7 +1788,7 @@ pub struct UiState {
     aux_popup_paint: std::cell::Cell<Option<popup::PaintBounds>>,
     help_cache: popup::Reader,
     confirmation_cache: popup::Reader,
-    confirmation_paint_revision: u64,
+    confirmation_paint_id: [u8; 32],
     palette: theme::Palette,
     diagnostics: Option<crate::diagnostics::Diagnostics>,
     bell: bell::Bell,
@@ -1956,7 +1956,7 @@ impl UiState {
             aux_popup_paint: Default::default(),
             help_cache: popup::Reader::default(),
             confirmation_cache: popup::Reader::default(),
-            confirmation_paint_revision: 0,
+            confirmation_paint_id: [0; 32],
             palette,
             diagnostics: None,
             bell: bell::Bell::default(),
@@ -5964,9 +5964,19 @@ cursor: None,
             }
         }
     }
+    fn refresh_confirmation_paint_id(&mut self) {
+        if let Some(confirmation) = &self.confirmation {
+            // Hash just the presented body when it changes, never the command or its guards.
+            self.confirmation_paint_id = popup::paint_id((
+                "confirmation",
+                std::mem::discriminant(confirmation),
+                confirmation.text(self.config.ui.language),
+            ));
+        }
+    }
     fn set_confirmation(&mut self, confirmation: Confirmation) {
         self.confirmation = Some(confirmation);
-        self.confirmation_paint_revision = self.confirmation_paint_revision.wrapping_add(1);
+        self.refresh_confirmation_paint_id();
         self.confirmation_scroll = 0;
         self.confirmation_cache.clear();
         self.popup_paint = None;
@@ -6245,8 +6255,7 @@ cursor: None,
             let title = confirmation.title(language);
             let width = popup::reader_width(popup::body_area(area, &context, &footer, None)).max(1);
 
-            let source =
-                popup::paint_id(("confirmation", self.confirmation_paint_revision, language));
+            let source = self.confirmation_paint_id;
             let thread = match confirmation {
                 Confirmation::Watch(target) => Some(target.thread_id.as_str()),
                 Confirmation::ThreadDeletion(dialog) => Some(dialog.thread_id()),
@@ -7669,7 +7678,7 @@ mod layout_cache_tests {
     #[test]
     fn confirmation_helpers_are_used_by_the_real_bilingual_screen() {
         fn configure(ui: &mut UiState) {
-            ui.confirmation = Some(Confirmation::Operation {
+            ui.set_confirmation(Confirmation::Operation {
                 command: Command::ThreadGet(crate::protocol::ThreadGetArgs {
                     thread_id: Some("fixture".into()),
                     display: false,
@@ -7692,7 +7701,7 @@ mod layout_cache_tests {
         let mut config = Config::default();
         config.ui.language = crate::config::UiLanguage::Ja;
         let mut ui = UiState::new(&config, std::env::temp_dir());
-        ui.confirmation = Some(Confirmation::Operation {
+        ui.set_confirmation(Confirmation::Operation {
             command: Command::ThreadGet(crate::protocol::ThreadGetArgs {
                 thread_id: Some("fixture".into()),
                 display: false,

@@ -254,7 +254,7 @@ mod rendering_tests {
     #[test]
     fn force_quit_is_complete_in_both_languages_and_widths() {
         fn configure(ui: &mut UiState) {
-            ui.confirmation = Some(Confirmation::ForceQuit);
+            ui.set_confirmation(Confirmation::ForceQuit);
         }
         fn expected(language: UiLanguage) -> &'static [&'static str] {
             match language {
