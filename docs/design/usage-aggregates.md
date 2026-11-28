@@ -125,6 +125,10 @@ mean, max, nearest-rank p50/p95, known/unknown counts and the max attempt identi
 with its Thread/Run/Turn references. Cache ratio is sum(cached)/sum(input) over
 terminal attempts with both fields known; zero denominator is null, inconsistent
 provider measurements are not clamped. Paired/unknown counts expose coverage.
+To combine cache usage, sum `cache.paired_input_tokens` and
+`cache.paired_cached_tokens` separately as exact unsigned decimal integers, then
+divide cached by input only when the input sum is nonzero. These sums include
+only terminal attempts with both counts known; the per-group ratio is unchanged.
 No money, unrecorded summary/embedding usage or inferred tokens are added.
 
 

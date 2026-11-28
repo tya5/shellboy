@@ -368,6 +368,8 @@ pub fn schema_json() -> String {
     add_root!("UsageInputBytes", UsageInputBytes);
     add_root!("UsageAttemptResult", UsageAttemptResult);
     add_root!("UsageBreakdownCoverage", UsageBreakdownCoverage);
+    add_root!("UsageBreakdownCache", UsageBreakdownCache);
+    add_root!("UsageBreakdownItem", UsageBreakdownItem);
     add_root!("UsageBreakdownResult", UsageBreakdownResult);
     add_root!("UsageGetResult", UsageGetResult);
     add_root!("ConfigLoadedView", ConfigLoadedView);
@@ -3608,13 +3610,27 @@ record!(UsageBreakdownCoverage {
     embeddings: String,
     #[serde(default, flatten)] additional_properties: std::collections::BTreeMap<String, Value>
 });
+record!(UsageBreakdownCache {
+    ratio: Option<f64>,
+    paired_count: u64,
+    unknown_pair_count: u64,
+    /// Exact unsigned decimal sum of input tokens over requests with both counts known.
+    paired_input_tokens: String,
+    /// Exact unsigned decimal sum of cached tokens over requests with both counts known.
+    paired_cached_tokens: String
+});
+record!(UsageBreakdownItem {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cache: Option<UsageBreakdownCache>,
+    #[serde(default, flatten)] additional_properties: std::collections::BTreeMap<String, Value>
+});
 record!(UsageBreakdownResult {
     thread_id: Option<String>,
     group_by: String,
     timezone: String,
     requested_period: TimeWindowResult,
     /// Groups cover the current candidate window. The same key can recur in later windows; sum additive fields by key.
-    items: Vec<Value>,
+    items: Vec<UsageBreakdownItem>,
     more: bool,
     next_cursor: Option<String>,
     scanned_candidates: u64,

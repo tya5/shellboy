@@ -1281,6 +1281,10 @@ an independent 10,000-candidate scan window and cursor for summary metadata; fol
 the same `next_cursor` until `more` is false. A missing/invalid timestamp is
 reported in `unknown_time_compaction_records`, and malformed summary metadata is
 reported in `malformed_compaction_records`; neither contributes a guessed zero.
+To combine cache usage, sum `cache.paired_input_tokens` and
+`cache.paired_cached_tokens` separately as exact unsigned decimal integers, then
+divide cached by input only when the input sum is nonzero. These sums include
+only terminal attempts with both counts known; the per-group ratio is unchanged.
 Monetary cost is not inferred.
 
 ## Compaction forecast (`compact --dry-run`)
