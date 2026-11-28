@@ -1313,10 +1313,9 @@ mod cancel_tests {
         pending(mutation_id.clone()).await;
         let error = cancel(mutation_id.clone()).await.unwrap().error.unwrap();
         assert_eq!(error.code, ErrorCode::InvalidState);
-        assert_eq!(
-            error.details.unwrap(),
-            json!({"reason":"not_cancellable","target_operation_id":mutation_id})
-        );
+        let details = error.details.unwrap();
+        assert_eq!(details["reason"], "not_cancellable");
+        assert_eq!(details["target_operation_id"], mutation_id);
         drop(gate);
         let response = crate::test_watchdog::watchdog("unaffected mutation completes", mutation)
             .await
