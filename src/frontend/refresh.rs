@@ -526,6 +526,55 @@ mod tests {
             observed.progress.unwrap().unwrap().snapshot.phase,
             crate::activity::ActivityPhase::Completed
         );
+        let assert_view = |observation: Observed, expected: Option<bool>| {
+            let (_, _, history, _) = observation.view.unwrap();
+            let UiUpdate::History { nodes, pending, .. } = *history else {
+                panic!("selected history");
+            };
+            let admitted = nodes.iter().any(|node| node.node_id == "queued");
+            let held = pending.items.iter().any(|item| item.message_id == "queued");
+            assert_ne!(
+                held, admitted,
+                "selected input appears in exactly one of pending and saved History"
+            );
+            assert_eq!(pending.total, if admitted { 0 } else { 1 });
+            if let Some(expected) = expected {
+                assert_eq!(admitted, expected);
+            }
+        };
+        let data = &owner.loaded.data_dir;
+        let (staged, staged_rx) = tokio::sync::oneshot::channel();
+        let (publish, publish_rx) = std::sync::mpsc::channel();
+        let writer = {
+            let db = owner.db.clone();
+            tokio::spawn(async move {
+                db.call(move |db| {
+                    let tx = db.transaction()?;
+                    tx.execute("DELETE FROM receipt WHERE id='queued'", [])?;
+                    tx.execute("DELETE FROM node WHERE id='queued'", [])?;
+                    shellboy_fixture_input(&tx, "queued", true)?;
+                    staged.send(()).unwrap();
+                    if publish_rx.recv().is_ok() {
+                        tx.commit()?;
+                    }
+                    Ok(())
+                })
+                .await
+                .unwrap();
+            })
+        };
+        crate::test_watchdog::watchdog("coupled owner change and selected refresh", async {
+            staged_rx.await.unwrap();
+            assert_view(refresh(&control, data, vec![], None).await, Some(false));
+            let (racing, ()) = tokio::join!(refresh(&control, data, vec![], None), async {
+                publish.send(()).unwrap();
+                writer.await.unwrap();
+            });
+            assert_view(racing, None);
+            assert_view(refresh(&control, data, vec![], None).await, Some(true));
+        })
+        .await
+        .unwrap();
         server.shutdown().await.unwrap();
         owner.shutdown().await.unwrap();
     }
