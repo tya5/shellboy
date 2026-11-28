@@ -11,6 +11,7 @@ an absolute `path`, and `expected_hash`; remove takes `name` and
 `expected_hash`. The registry applies its existing validation, including the
 persisted path byte limit. Use the hash from list on the same selected owner. The
 existing config writer checks it again before replacement. A stale hash
-returns `operation_conflict` with `reason: config_changed` and `written: false`.
+returns `operation_conflict` with `reason: expected_hash_changed`, the current
+file hash, and `request_may_have_been_applied: false`.
 Add and remove use ordinary owner mutation receipts. The standalone Docs CLI
 remains available for ownerless use.

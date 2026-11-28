@@ -1770,7 +1770,10 @@ async fn docs_registry_ipc_uses_selected_config_and_fences_stale_edits() {
         };
         let stale = call(remove(hash(&initial)), None).await.error.unwrap();
         assert_eq!(stale.code, ErrorCode::OperationConflict);
-        assert_eq!(stale.details.unwrap()["written"], false);
+        let details = stale.details.unwrap();
+        assert_eq!(details["reason"], "expected_hash_changed");
+        assert_eq!(details["request_may_have_been_applied"], false);
+        assert_eq!(details["current"], hash(&listed));
         assert_eq!(list().await.result.unwrap(), listed);
         let removed = call(remove(hash(&listed)), None).await.result.unwrap();
         crate::operation_result_schema::assert_result("docs.source.remove", &removed);
