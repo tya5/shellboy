@@ -284,6 +284,7 @@ async fn observe_inner(
     crate::thread_observation::validate(&args.conditions, args.after.as_deref())?;
     if let Some(origin) = &caller {
         let own = args.conditions.iter().any(|condition| match condition {
+            WaitCondition::ThreadSettled { thread_ids, .. } => thread_ids.contains(&origin.thread_id),
             WaitCondition::RunEnded { run_id } => run_id == &origin.run_id,
             WaitCondition::TurnCompleted { turn_id } => turn_id == &origin.turn_id,
             WaitCondition::ShellEnded { execution_id }
@@ -295,7 +296,7 @@ async fn observe_inner(
         if own {
             return Err(ApiError::new(
                 ErrorCode::SelfWait,
-                "Cannot wait for the invoking Run, Turn or shell",
+                "Cannot wait for the invoking Thread, Run, Turn or shell",
             ));
         }
     }
@@ -798,6 +799,40 @@ mod tests {
             timeout_ms,
         }
     }
+    #[tokio::test]
+    async fn ipc_model_thread_wait_rejects_a_condition_containing_its_own_thread() {
+        crate::test_watchdog::watchdog("model Thread self-wait over IPC", async {
+            let (_directory, owner, control) = fixture().await;
+            let (send, receive) = tokio::sync::mpsc::channel(8);
+            let server = crate::ipc::LocalServer::bind(&owner, send).await.unwrap();
+            let serving = tokio::spawn(control.clone().serve(receive));
+            let mut caller = origin("parent", "rp", "tp", "sp");
+            caller.instance_id = owner.instance_id.clone();
+            control
+                .origins
+                .lock()
+                .await
+                .insert(caller.token.clone(), caller.clone());
+            let command = Command::Wait(args(
+                WaitCondition::ThreadSettled {
+                    thread_ids: vec!["a".into(), "parent".into()],
+                    states: vec!["completed".into()],
+                },
+                0,
+            ));
+            let result = crate::ipc::call(&owner.loaded.data_dir, command, None, Some(caller))
+                .await
+                .unwrap();
+            server.shutdown().await.unwrap();
+            serving.await.unwrap();
+            control.shutdown().await.unwrap();
+            owner.shutdown().await.unwrap();
+            assert_eq!(result.error.unwrap().code, ErrorCode::SelfWait);
+        })
+        .await
+        .unwrap();
+    }
+
     #[tokio::test]
     async fn ipc_shell_completion_reobserves_only_its_wait() {
         crate::test_watchdog::watchdog("keyed IPC shell waits", async {
