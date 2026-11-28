@@ -977,25 +977,9 @@ async fn frozen_submission_survives_precommit_failure_and_accepts_atomically_wit
         })
         .await
         .unwrap();
-    store
-        .prepare_draft_submission("fixture.0:frozen", Some("t"), &frozen, None)
-        .await
-        .unwrap();
-    // A different operation has a different frozen identity; the failed operation remains immutable.
-    let frozen = submission("fixture.0:accepted", "editable", 7, "frozen send");
-    store
-        .prepare_draft_submission("fixture.0:accepted", Some("t"), &frozen, None)
-        .await
-        .unwrap();
-    let options = DraftSendOptions {
-        deliver: Deliver::Next,
-        submission: Some(frozen.clone()),
-        expected_selection_revision: Some(0),
-        ..Default::default()
-    };
     let accepted = store
         .send_draft_content(
-            "fixture.0:accepted".into(),
+            "fixture.0:frozen".into(),
             args.clone(),
             Some("t".into()),
             crate::attachments::DraftContent::appended("frozen send".into(), 0),
@@ -1006,7 +990,7 @@ async fn frozen_submission_survives_precommit_failure_and_accepts_atomically_wit
         .unwrap();
     let replay = store
         .send_draft_content(
-            "fixture.0:accepted".into(),
+            "fixture.0:frozen".into(),
             args,
             Some("t".into()),
             crate::attachments::DraftContent::appended("frozen send".into(), 0),
@@ -1019,7 +1003,7 @@ async fn frozen_submission_survives_precommit_failure_and_accepts_atomically_wit
     let expected = DraftRecord::Submitted {
         draft_id: frozen.draft_id,
         thread_id: "t".into(),
-        operation_id: "fixture.0:accepted".into(),
+        operation_id: "fixture.0:frozen".into(),
         source_draft_id: "editable".into(),
         source_revision: 7,
         message_id: accepted.result["message_id"].as_str().unwrap().into(),
@@ -1037,7 +1021,7 @@ async fn frozen_submission_survives_precommit_failure_and_accepts_atomically_wit
     }
     let submitted = DraftGetArgs {
         thread_id: None,
-        operation_id: Some("fixture.0:accepted".into()),
+        operation_id: Some("fixture.0:frozen".into()),
     };
     assert_eq!(
         read_draft(&store, submitted.clone()).await.record,
