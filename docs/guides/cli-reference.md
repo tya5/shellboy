@@ -1342,8 +1342,10 @@ its result `thread_id` identifies the asking Thread, not the recipient.
 
 Only Send and Thread Ask take `--deliver`: `next` (default) applies at a safe
 boundary, `now` can release foreground shell waiting but does not interrupt
-response generation, and `complete` defers delivery to Run completion. Named
-Ask and Reply take no timing override; Reply routes through the original request.
+response generation. `complete` holds delivery until an active, non-recovering
+Run ends. With no live Run there is no Run-completion hold; in `recovery_wait`,
+normal recovery admission rules apply instead. Named Ask and Reply take no
+timing override; Reply routes through the original request.
 
 `message ask` returns the same `MessageAccepted` shape as `message send`. Save its `message_id`. Acceptance opens the duty but does not prove delivery or execution. Inspect that message's `delivery_status` and follow its assigned `run_id` or `turn_id` when present. Inspect `reply.state` and `reply.node_id` for the answer; a closed duty without a reply is not an answer.
 
