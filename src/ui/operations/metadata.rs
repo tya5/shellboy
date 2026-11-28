@@ -354,6 +354,13 @@ struct HelpField {
 }
 
 impl HelpPresentation {
+    pub(super) fn retained_bytes(&self) -> usize {
+        self.field
+            .as_ref()
+            .and_then(|field| field.initial.as_ref())
+            .map_or(0, String::capacity)
+    }
+
     pub(super) fn lines(&self) -> Vec<Line<'static>> {
         use crate::config::UiLanguage;
         use crate::operations::{Confirmation, IdKind, RequestIdPolicy, Route};
