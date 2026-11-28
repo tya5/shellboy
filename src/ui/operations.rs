@@ -323,6 +323,8 @@ enum FormBuilder {
 }
 
 struct Form {
+    paint_id: uuid::Uuid,
+    confirmation_paint_revision: u64,
     language: UiLanguage,
     operation: OpKind,
     fields: Vec<Field>,
@@ -703,7 +705,16 @@ impl Operations {
                     frame,
                     body,
                     form.help_scroll.get(),
-                    &client_forms::confirmation_lines_for(operation, form.language),
+                    (
+                        popup::paint_id((
+                            "form confirmation",
+                            form.paint_id,
+                            form.confirmation_paint_revision,
+                            form.language,
+                        )),
+                        client_forms::confirmation_thread(operation),
+                    ),
+                    || client_forms::confirmation_lines_for(operation, form.language),
                 ));
                 return;
             }
@@ -732,7 +743,11 @@ impl Operations {
                     frame,
                     body,
                     form.help_scroll.get(),
-                    &form.help_lines(),
+                    (
+                        popup::paint_id(("form help", form.paint_id, form.selected, form.language)),
+                        None,
+                    ),
+                    || form.help_lines(),
                 ));
                 return;
             }
@@ -2202,6 +2217,8 @@ impl Form {
             help_scroll: std::cell::Cell::new(0),
             help_page: std::cell::Cell::new(1),
             client_confirmation: None,
+            paint_id: uuid::Uuid::new_v4(),
+            confirmation_paint_revision: 0,
             reader: std::cell::RefCell::new(popup::Reader::default()),
         }
     }
@@ -2432,6 +2449,8 @@ impl Form {
             }
             KeyCode::Enter => match self.invocation(cwd) {
                 Ok(Outcome::Client(operation)) if operation.effect() != Effect::Inspect => {
+                    self.confirmation_paint_revision =
+                        self.confirmation_paint_revision.wrapping_add(1);
                     self.client_confirmation = Some(operation);
                     self.help_scroll.set(0);
                     self.error = None;

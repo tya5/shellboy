@@ -510,6 +510,8 @@ pub(super) fn new(operation: OpKind, c: &Context) -> Form {
         help_scroll: std::cell::Cell::new(0),
         help_page: std::cell::Cell::new(1),
         client_confirmation: None,
+        paint_id: uuid::Uuid::new_v4(),
+        confirmation_paint_revision: 0,
         reader: std::cell::RefCell::new(popup::Reader::default()),
     }
 }
@@ -568,6 +570,12 @@ fn rag(
 
 fn safe(value: &str) -> String {
     crate::presentation::sanitize_plain(&value.chars().take(256).collect::<String>(), 0).0
+}
+pub(super) fn confirmation_thread(operation: &ClientOperation) -> Option<&str> {
+    match operation {
+        ClientOperation::Exec(options) => options.thread_id.as_deref(),
+        _ => None,
+    }
 }
 pub(super) fn confirmation_lines_for(
     operation: &ClientOperation,

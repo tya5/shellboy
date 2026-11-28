@@ -35,6 +35,9 @@ pub(super) struct DeletionDialog {
     phase: Phase,
 }
 impl DeletionDialog {
+    pub(super) fn thread_id(&self) -> &str {
+        &self.args.thread_id
+    }
     pub(super) fn reader_body_bytes(&self) -> usize {
         self.title.capacity()
             + self.args.thread_id.capacity()
@@ -377,6 +380,7 @@ impl UiState {
             _ => {}
         }
         if matches {
+            self.confirmation_paint_revision = self.confirmation_paint_revision.wrapping_add(1);
             self.confirmation_cache.clear();
         }
         self.dirty = true;
@@ -428,7 +432,7 @@ impl UiState {
             .retain(|(thread, _, _, _, _, _)| !deleted.contains(thread));
         self.omitted_render_retries
             .retain(|attempt| !deleted.contains(&attempt.thread));
-        self.layout_cache = HistoryLayoutCache::default();
+        self.layout_cache.remove_deleted(&deleted, &keys);
         self.visible_links.clear();
         let mut list_ids = ids.to_vec();
         list_ids.extend(keys.iter().map(|key| format!("draft:{key}")));
@@ -436,6 +440,7 @@ impl UiState {
         if matches!(&self.confirmation,Some(Confirmation::ThreadDeletion(dialog)) if deleted.contains(&dialog.args.thread_id))
         {
             self.confirmation = None;
+            self.confirmation_cache.clear();
         }
     }
 }

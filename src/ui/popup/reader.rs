@@ -13,7 +13,13 @@ use std::{
 };
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(in crate::ui) struct RasterKey([u8; 32], u16);
+pub(in crate::ui) struct RasterKey {
+    pub thread: Option<String>,
+    source: [u8; 32],
+    width: u16,
+    terminal_width: Option<u8>,
+    style: [u8; 32],
+}
 
 #[derive(Default, Debug)]
 pub(in crate::ui) struct Reader {
@@ -27,7 +33,7 @@ pub(in crate::ui) struct ReaderBounds {
     pub maximum: u16,
 }
 
-fn key(width: u16, plain: bool, source: impl Hash) -> LayoutKey {
+pub(in crate::ui) fn paint_id(source: impl Hash) -> [u8; 32] {
     #[derive(Default)]
     struct Fingerprint(Sha256);
     impl Hasher for Fingerprint {
@@ -39,30 +45,10 @@ fn key(width: u16, plain: bool, source: impl Hash) -> LayoutKey {
         }
     }
     let mut digest = Fingerprint::default();
-    (
-        plain,
-        source,
-        normal_style(),
-        crate::ui::text_width::terminal_width_observation(),
-    )
-        .hash(&mut digest);
-    LayoutKey::Popup(RasterKey(digest.0.finalize().into(), width))
+    source.hash(&mut digest);
+    digest.0.finalize().into()
 }
-pub(in crate::ui) fn reader_rows(
-    cache: &HistoryLayoutCache,
-    width: u16,
-    lines: &[Line<'static>],
-) -> usize {
-    if let Some(LayoutEntry {
-        value: LayoutValue::Popup(raster, _),
-        ..
-    }) = cache.entries.get(&key(width, false, lines))
-    {
-        usize::from(raster.area.height)
-    } else {
-        prepared(lines).line_count(width.max(1))
-    }
-}
+
 impl Reader {
     pub fn clear(&mut self) {
         *self = Self::default();
@@ -76,15 +62,17 @@ impl Reader {
         frame: &mut Frame<'_>,
         area: Rect,
         requested: u16,
-        lines: &[Line<'static>],
+        source: ([u8; 32], Option<&str>),
+        lines: impl FnOnce() -> Vec<Line<'static>>,
     ) -> u16 {
         self.render(
             cache,
             frame,
-            area,
+            reader_width(area),
             requested,
-            key(reader_width(area), false, lines),
-            || prepared(lines),
+            source,
+            || prepared_owned(lines()),
+            |_, _| area,
         )
     }
     pub fn render_text(
@@ -93,43 +81,45 @@ impl Reader {
         frame: &mut Frame<'_>,
         area: Rect,
         requested: u16,
+        source: ([u8; 32], Option<&str>),
         text: &str,
     ) -> u16 {
-        self.render(
-            cache,
-            frame,
-            area,
-            requested,
-            key(reader_width(area), true, text),
-            || {
-                let text = crate::presentation::sanitize_plain(text, 0).0;
-                prepared_owned(
-                    text.lines()
-                        .map(|line| Line::from(line.to_owned()))
-                        .collect(),
-                )
-            },
-        )
+        self.render_lines(cache, frame, area, requested, source, || {
+            crate::presentation::sanitize_plain(text, 0)
+                .0
+                .lines()
+                .map(|line| Line::from(line.to_owned()))
+                .collect()
+        })
     }
-    fn render<'a>(
+    #[allow(clippy::too_many_arguments)]
+    pub fn render(
         &mut self,
         cache: &mut HistoryLayoutCache,
         frame: &mut Frame<'_>,
-        area: Rect,
+        width: u16,
         requested: u16,
-        key: LayoutKey,
-        prepare: impl FnOnce() -> Paragraph<'a>,
+        source: ([u8; 32], Option<&str>),
+        prepare: impl FnOnce() -> Paragraph<'static>,
+        area: impl FnOnce(&mut Frame<'_>, usize) -> Rect,
     ) -> u16 {
         self.clear();
-        if area.width == 0 || area.height == 0 {
-            return 0;
-        }
-        let width = reader_width(area);
+        let (source, thread) = source;
+        let thread_bytes = thread.map_or(0, str::len);
+        let key = LayoutKey::Popup(RasterKey {
+            thread: thread.map(str::to_owned),
+            source,
+            width,
+            terminal_width: crate::ui::text_width::terminal_width_observation(),
+            style: paint_id(normal_style()),
+        });
         if cache.budget != 0
             && let Some(LayoutValue::Popup(raster, pin)) = cache.lookup(&key)
         {
+            let total = usize::from(raster.area.height);
+            let area = area(frame, total);
             self.pin = Some(pin.clone());
-            let scroll = self.position(usize::from(raster.area.height), area, requested);
+            let scroll = self.position(total, area, requested);
             copy_viewport(frame, area, raster, scroll);
             self.scrollbar(frame, area, scroll);
             return scroll;
@@ -140,11 +130,15 @@ impl Reader {
         }
         let paragraph = prepare().style(normal_style());
         let total = paragraph.line_count(width.max(1));
+        let area = area(frame, total);
+        if area.width == 0 || area.height == 0 {
+            return 0;
+        }
         let scroll = self.position(total, area, requested);
         let bytes = usize::from(width)
             .saturating_mul(total)
             .saturating_mul(size_of::<Cell>())
-            .saturating_add(size_of::<LayoutEntry>() + size_of::<LayoutKey>() + 128);
+            .saturating_add(size_of::<LayoutEntry>() + size_of::<LayoutKey>() + thread_bytes + 128);
         if width != 0 && total != 0 && total <= usize::from(u16::MAX) && bytes <= cache.budget {
             let extent = Rect::new(0, 0, width, total as u16);
             let mut raster = Buffer::empty(extent);
@@ -205,10 +199,7 @@ fn copy_viewport(frame: &mut Frame<'_>, area: Rect, raster: &Buffer, start: u16)
         }
     }
 }
-fn prepared<'a>(lines: &'a [Line<'static>]) -> Paragraph<'a> {
-    prepared_owned(super::super::presentation::borrowed(lines))
-}
-fn prepared_owned(mut lines: Vec<Line<'_>>) -> Paragraph<'_> {
+pub(in crate::ui) fn prepared_owned(mut lines: Vec<Line<'_>>) -> Paragraph<'_> {
     for line in &mut lines {
         crate::presentation::expand_tabs(line);
     }
@@ -229,7 +220,16 @@ mod tests {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         let mut actual = 0;
         terminal
-            .draw(|frame| actual = reader.render_lines(cache, frame, frame.area(), scroll, lines))
+            .draw(|frame| {
+                actual = reader.render_lines(
+                    cache,
+                    frame,
+                    frame.area(),
+                    scroll,
+                    (paint_id(("test", lines)), None),
+                    || lines.to_vec(),
+                )
+            })
             .unwrap();
         (terminal.backend().buffer().clone(), actual)
     }
