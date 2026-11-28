@@ -331,6 +331,7 @@ shellboy storage collect --category managed-images
 | Conversation, answers, reasoning, summaries | No automatic expiry deletion |
 | Shell pipe source | Terminal shells: seven days / total 1GiB; live work and pins protected |
 | Managed clipboard images | Seven days / total 256MiB; active use, send pins, saved drafts, and similar protection take precedence |
+| Terminal operation receipts | Eligible after 24 hours from creation or under receipt-budget pressure. Pending and unapplied references remain protected. After outcome collection, the ID/hash metadata still prevents reexecution. |
 | External files/images | Path references; Shellboy GC never deletes external originals |
 | Deleted-Thread history bodies | Reachability GC reclaims bodies no longer needed by live forks, summary sources, and similar references |
 
@@ -428,7 +429,8 @@ choose the next action rather than guessing from provider or operating-system pr
 | `config_invalid` / missing credentials | Reported key, connection profile, API root, environment variable name; restart to read edited TOML |
 | API balance/authentication/model error | Read saved provider reason and choose an available connection; no automatic other-provider fallback |
 | `thread_not_found` / `target_unavailable` | Target ID, data directory, deletion/collection state |
-| `invalid_state` / `self_wait` | Inspect state; do not retry a terminal Run or wait on the invoking Run, Turn, or shell. Other dependency cycles are not detected |
+| `invalid_state` | Inspect the current state; a terminal Run cannot be retried. |
+| `self_wait` | A model cannot wait on its invoking Run, Turn, or shell, or include its authenticated caller Thread in `thread_settled`, even alongside other Threads. Indirect dependency cycles are not detected. |
 | `operation_conflict` / `operation_expired` | Do not change content under one ID; query old work and never blindly resend uncertain effects |
 | `cursor_expired` / `cursor_encoding_mismatch` | Restart list/body retrieval without cursor; do not reuse for another target/encoding |
 | `output_expired` | For a cursor evicted by rotation, read without the cursor to recover the retained window. For missing bytes, inspect saved quotes/answers; never invent source |

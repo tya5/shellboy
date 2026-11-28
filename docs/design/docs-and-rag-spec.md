@@ -74,7 +74,7 @@ transactionを保持しない。SQLiteのWAL/SHM調整はあり得るが論理�
 一部失敗は部分結果とscope別エラー、終了コード非0で返す。空結果と障害を区別する。
 stdout は既存CLIと同じ単一JSON。standalone用envelopeは `protocol_version`,
 `ok`, `result`, `error` を持ち、部分失敗ではresultとerrorを併記する。
-ownerのoperation receiptへ登録せず、`--operation-id`併用は拒否する。
+ownerのoperation receiptへ登録せず、`--operation-id`は無視する。
 
 ## 完了条件
 

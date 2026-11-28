@@ -45,6 +45,17 @@ Global flags may also follow subcommands. `--data-dir` selects owner storage, no
 
 The CLI automatically uses `SHELLBOY_*` context injected into the model shell. Do not display, copy, or manually generate origin tokens. Choosing another data directory does not inherit this context. Even when `--thread` is optional, external terminals have no current Thread: specify it. Omission resolves to the authenticated caller's Thread, never silently to the TUI's selected Thread.
 
+### When an owner must be running
+
+| Command | Requirement for the selected data directory |
+|---|---|
+| Owner RPCs such as `status`, `thread list`, `thread export`, `message send`, `wait`, and `shutdown`; also `exec` and `chat` | An owner must already be running. These commands do not start one. |
+| `config get/set`, `credentials set/clear`, `connection test` | A running owner must be present. These operate through that owner and reject `--config` rather than selecting another file. |
+| `docs list/get/search`, `docs index`, `startup`, `rag`, `protocol schema`, `config init/check`, `thread request` | Standalone; no running owner needed. `thread request` inspects the saved database directly. |
+| `docs source list/get/add/update/remove` | Standalone CLI; reads or edits the selected configuration file. The separate `docs.source.*` protocol operations require an owner and use its configuration file. |
+| `storage check`, `storage vacuum` | Standalone maintenance; the owner must be stopped so the command can acquire the data-directory lock. Vacuum also refuses invocation from inside Shellboy. |
+| `serve`, `shellboy` with no subcommand | `serve` starts an owner and requires an explicit `--data-dir`; it cannot claim one already locked. The native TUI attaches to an existing owner or starts detached `serve` only on confirmed absence. |
+
 ### ID arguments and unique prefixes (#325)
 
 Target arguments for Threads, messages, Runs, and shell executions accept the exact full ID or an exact prefix of 8–35 characters. A full 36-character ID is passed through unchanged. The owner reads at most nine ordered rows from the existing lookup-key range before filtering tombstones. A range with fewer than nine rows is complete: zero visible matches returns `not_found`, one returns the full ID, and two or more are rejected as ambiguous with at most eight candidates. If nine rows were read, the result is rejected as `prefix_too_short` with visible candidates (up to eight), even if only one or none is visible; add more characters rather than treating a truncated scan as unique. Seven-character (or shorter) nonempty prefixes and values longer than a full ID are rejected before lookup. Matching is case-sensitive and never fuzzy. An empty string is not an ID: the resolver passes it through unchanged so each command retains its existing empty-value meaning (for example, `thread set --parent-thread ''` detaches); commands that reject empty IDs continue to reject them. Non-empty values shorter than eight characters are rejected. When `message reply` prefix resolution returns `not_found`, the error also includes up to 16 pending duty IDs from the caller Thread; other commands keep plain `not_found`. `thread request` inspection is an offline database read and does not use the owner resolver, so its IDs must remain full IDs. The CLI resolves each prefix through owner capability `id.resolve`; the target request still contains the resolved full ID. An owner without that advertised capability rejects short prefixes with a typed `invalid_argument` naming `id.resolve`, while full IDs continue to work.
@@ -53,7 +64,17 @@ Replace example `THREAD` / `NODE` / `RUN` / `TURN` / `EXECUTION` / `MESSAGE` / `
 
 ## JSON, exit codes, and replay
 
-Normal CLI success/failure writes one JSON line to stdout; help/version use ordinary text. Success exits 0; syntax/RPC/connection failure exits 1. A `wait` successfully observing timeout or recovery_wait also exits 0 because RPC succeeded; determine target success from `result`.
+Ordinary JSON commands write one JSON line to stdout; help/version use ordinary text. Ordinary RPC commands report whether the request succeeded; `exec` and `chat` also encode the outcome of the work they observe.
+
+| Exit | Ordinary JSON CLI | `exec` | `chat` |
+|---|---|---|---|
+| `0` | Request succeeded, including a successful `wait` that reports timeout or `recovery_wait`; inspect `result` | Success, including a saved empty end message | Every submitted message ended normally |
+| `1` | Syntax, RPC, or connection failure | Not an `exec` outcome | Ordinary CLI preflight failure, such as owner-side ID resolution |
+| `2` | Not an ordinary JSON command outcome | Invalid input or unsupported input Schema | Invalid arguments |
+| `3` | Not used | JSON or Schema validation failed after the allowed repairs | Not used |
+| `4` | Not used | Recovery wait, held/stopped/failed work, or unavailable result | At least one message held, stopped, failed, or entered recovery wait |
+| `5` | Not used | Wait timed out or was interrupted; the client does not stop the target | At least one wait timed out; takes precedence over `4` |
+| `6` | Not used | Missing/incompatible owner, transport, protocol, or output failure, including output bounds | Missing owner, transport, or output failure |
 
 If a reply is lost, `details.read_only=true` identifies a nonmutating operation. Get/list/search/preview/status create no receipt and recompute current values even with the same operation ID. After disconnect, reissue the same command/filters, but semantic query embedding may charge again. `wait` is not read-only because it may save the caller's waiting state.
 
@@ -234,6 +255,23 @@ Elapsed time is monotonic work inside the DB aggregation, excluding queueing and
 Connection precedence: explicit `--connection` > explicit Thread > authenticated caller Thread > owner default. An explicit Thread is checked for existence even alongside a connection. External calls without arguments use the owner default. The same operation ID fetches a fresh list without query receipts. Embedding models and others may appear; listing does not guarantee generation capability. Unsupported list API or authentication failures return explicit errors.
 
 ### Thread (7 operations)
+
+New related Threads inherit settings, not organizational metadata: tags and archive status are not copied.
+
+| Operation | Settings | Conversation and artifacts |
+|---|---|---|
+| `thread create` | A root uses defaults and explicit options. With `--parent-thread`, inherit cwd, AGENTS, connection, model and effort unless overridden, plus saved max-tokens and spill overrides. | No copied history or artifacts. The parent link is ancestry, not Run ownership. |
+| `thread fork` | Inherit the source settings, including max-tokens and spill; explicit cwd or AGENTS options can override those references. | Share only the selected path through the fork node, not alternate branches. Artifact metadata and versions copy under new artifact IDs; underlying files are not copied. |
+| `thread rewind` | The original Thread keeps its ID and settings. The new rewind child inherits settings through the same fork path. | The original path is truncated. The child keeps the old path, including attachment selections no longer on the original path, and gets copied artifact records. |
+| `thread set --parent-thread` | Reparenting does not copy settings. | Only ancestry changes; nothing is copied. |
+
+Archive means finished work can stay out of the default Thread list. New work makes that assumption false, so a new Run makes the Thread visible again.
+
+| Event | Archive behavior |
+|---|---|
+| Explicit archive | Hides the Thread from default lists without changing `updated_at`, stopping work, or deleting data. |
+| A new Run actually starts | Clears `archived_at` and records `thread_unarchived` with reason `run_started`, so new work is not hidden. |
+| A message is held or delivered into a Run that is already live | Does not unarchive the Thread. The trigger is a new Run, not message arrival. |
 
 | Operation and all specific flags | Main result and conditions |
 |---|---|
@@ -492,6 +530,18 @@ History list and window items may include `executions[].description`, a
 sanitized shell-call label of at most 80 Unicode scalar values for display.
 Missing or empty labels are omitted; the label is not the command and does not
 change its execution.
+
+## Cursor lifetimes
+
+Pass the returned token unchanged to the same query and follow it even when a page is empty. Cursors have operation-specific validity rather than a common time-to-live.
+
+| Cursor | What ends or invalidates it |
+|---|---|
+| Watermarked work lists such as `status` | Same owner instance, version, scope and filters. Updates or deletion alone do not expire it; changed ordering can repeat or omit rows. New rows past the watermark require a fresh list. |
+| Live record lists such as artifact pages | Follow `next_cursor` with the same scope and filters. The walk is not a snapshot; restart to include changes that now sort before the cursor. Some lists bind to additional state, such as Thread family membership in `thread branches`. |
+| History list and body reads | A changed selected path or bound revision/target can return `cursor_expired`. Keep the same projection (`--end-message-only` is not interchangeable with ordinary read) and encoding; an encoding mismatch returns `cursor_encoding_mismatch`. |
+| Shell output reads | The token binds to an execution, retention generation, position and encoding. Reclaimed raw bytes can return `output_expired`; read again without the cursor to discover the retained window. |
+| `wait` with `thread_settled` | Use `--after` with unchanged conditions, including after timeout. The token is independent of owner instance; if data removal invalidates its anchor, start a fresh observation. |
 
 ## Record page fields
 
