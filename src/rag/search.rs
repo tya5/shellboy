@@ -191,23 +191,20 @@ pub(super) async fn embed_revision(
     embed_pending(s, profile, &pending).await
 }
 
-pub(super) async fn embed_material(
+pub(super) async fn embed_chunks(
     s: &mut store::Store,
     profile: &Profile,
-    extracted: &super::extract::Extracted,
+    chunks: &[store::Chunk<'_>],
 ) -> Result<()> {
     let mut seen = HashSet::new();
     let mut pending = Vec::new();
     let mut exists =
         s.db.prepare("SELECT EXISTS(SELECT 1 FROM embeddings WHERE space_id=?1 AND hash=?2)")?;
-    for block in &extracted.blocks {
-        for segment in crate::index::split_text(&block.text, super::SPLIT, 0) {
-            let digest = hash(segment.text.as_bytes());
-            if seen.insert(digest.clone())
-                && !exists.query_row(params![profile.id, digest], |r| r.get::<_, bool>(0))?
-            {
-                pending.push((digest, segment.text.to_owned()));
-            }
+    for chunk in chunks {
+        if seen.insert(&chunk.digest)
+            && !exists.query_row(params![profile.id, chunk.digest], |r| r.get::<_, bool>(0))?
+        {
+            pending.push((chunk.digest.clone(), chunk.text.clone()));
         }
     }
     drop(exists);

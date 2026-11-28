@@ -183,10 +183,11 @@ pub fn configured_response(command: DocsRead, explicit: Option<&Path>, cwd: &Pat
         }
     };
     envelope(if bundled_only {
-        browse(command, &[]).map_err(browse_error)
+        browse(command, &[], None).map_err(browse_error)
     } else {
-        load_sources(explicit, cwd)
-            .and_then(|(_, _, settings)| browse(command, &settings.sources).map_err(browse_error))
+        load_sources(explicit, cwd).and_then(|(path, _, settings)| {
+            browse(command, &settings.sources, Some(&path)).map_err(browse_error)
+        })
     })
 }
 
@@ -477,7 +478,13 @@ fn readable_sections(head: &str, truncated: bool) -> Vec<Section> {
     headings
 }
 
-fn attach_reader(hit: &mut Value, guide: &str, headings: &[Section], fingerprint: &str) {
+fn attach_reader(
+    hit: &mut Value,
+    guide: &str,
+    headings: &[Section],
+    fingerprint: &str,
+    config: Option<&str>,
+) {
     let span = &hit["spans"][0];
     let section = span["start"]
         .as_u64()
@@ -488,7 +495,11 @@ fn attach_reader(hit: &mut Value, guide: &str, headings: &[Section], fingerprint
                 .rev()
                 .find(|section| section.start as u64 <= start && end <= section.end as u64)
         });
-    let mut args = vec!["docs", "get", "--id", guide];
+    let mut args = Vec::new();
+    if let Some(config) = config {
+        args.extend(["--config", config]);
+    }
+    args.extend(["docs", "get", "--id", guide]);
     let reference = if let Some(section) = section {
         args.extend(["--section", &section.id]);
         format!("docs:{guide}#{}", section.id)
@@ -518,7 +529,11 @@ fn branch(id: &str, available: bool, version: &str) -> Value {
     json!({"id":id,"parent_id":parent,"kind":"category","title":title,"summary":"","version":version,"availability":if available {json!({"state":"available"})} else {json!({"state":"unavailable","reason":"folder_unavailable"})}})
 }
 
-fn browse(command: DocsRead, rows: &[Registration]) -> Result<Value, String> {
+fn browse(
+    command: DocsRead,
+    rows: &[Registration],
+    config: Option<&Path>,
+) -> Result<Value, String> {
     let version = hash(serde_json::to_vec(&json!([BUNDLED.version, rows])).expect("version"));
     let version = version.as_str();
     if let DocsRead::Get { id, sources, .. } = &command {
@@ -657,7 +672,15 @@ fn browse(command: DocsRead, rows: &[Registration]) -> Result<Value, String> {
             sources,
             limit: count,
             cursor,
-        } => search(query, parent, sources, count, cursor, rows, version),
+        } => search(
+            query,
+            parent,
+            sources,
+            count,
+            cursor,
+            (rows, config),
+            version,
+        ),
         DocsRead::Get {
             id,
             sources,
@@ -844,9 +867,10 @@ fn search(
     sources: Vec<String>,
     count: usize,
     cursor: Option<String>,
-    rows: &[Registration],
+    registry: (&[Registration], Option<&Path>),
     version: &str,
 ) -> Result<Value, String> {
+    let (rows, config) = registry;
     limit(count, DOCS_SEARCH_MAX)?;
     if query.trim().is_empty() || query.len() > 4096 {
         return Err("invalid_argument: Query must contain 1 to 4096 bytes".into());
@@ -928,7 +952,7 @@ fn search(
             .0?;
             let fingerprint = BUNDLED.hashes[index].get_or_init(|| hash(&d.text));
             let headings = BUNDLED.sections[index].get_or_init(|| sections(&d.text));
-            attach_reader(&mut found, &d.id, headings, fingerprint);
+            attach_reader(&mut found, &d.id, headings, fingerprint, None);
             found["content_hash"] = json!(fingerprint);
             Some(found)
         })
@@ -1022,7 +1046,13 @@ fn search(
                 } else {
                     Vec::new()
                 };
-                attach_reader(&mut h, &id, &headings, &rev);
+                let config = config
+                    .map(|path| {
+                        path.to_str()
+                            .ok_or("target_unavailable: Docs config path is not valid Unicode")
+                    })
+                    .transpose()?;
+                attach_reader(&mut h, &id, &headings, &rev, config);
                 hits.push(h);
             }
             if more {
@@ -1147,7 +1177,7 @@ mod tests {
                 vec!["local".into()],
                 1,
                 cursor,
-                &rows,
+                (&rows, None),
                 "fixture",
             )
             .unwrap()
@@ -1186,6 +1216,7 @@ mod tests {
                     cursor,
                 },
                 &rows,
+                None,
             )
             .unwrap()
         };
@@ -1257,6 +1288,7 @@ mod tests {
                     cursor,
                 },
                 &rows,
+                None,
             )
             .unwrap()
         };
@@ -1304,6 +1336,7 @@ mod tests {
                     cursor: None,
                 },
                 &rows,
+                None,
             )
             .unwrap()
         };
@@ -1321,6 +1354,7 @@ mod tests {
                 cursor: None,
             },
             &rows,
+            None,
         )
         .unwrap();
         assert_eq!(search["unavailable"][0]["reason"], "too_wide");

@@ -364,11 +364,54 @@ pub(super) struct RevisionInput<'a> {
     pub title: &'a str,
     pub provenance: &'a Value,
 }
-pub(super) fn prepare(
+pub(super) struct Chunk<'a> {
+    pub text: String,
+    pub digest: String,
+    block: usize,
+    part: usize,
+    start: usize,
+    location: &'a Value,
+}
+
+fn prepare_chunks(extracted: &extract::Extracted) -> Vec<Chunk<'_>> {
+    let mut chunks = Vec::new();
+    let mut offset = 0;
+    for (ordinal, block) in extracted.blocks.iter().enumerate() {
+        let mut local_scalar = 0;
+        let mut local_byte = 0;
+        for (part, segment) in crate::index::split_text(&block.text, SPLIT, 0)
+            .into_iter()
+            .enumerate()
+        {
+            let remaining = &block.text[local_byte..];
+            let gap = segment.start - local_scalar;
+            local_byte += remaining
+                .char_indices()
+                .nth(gap)
+                .map_or(remaining.len(), |(i, _)| i);
+            let start = offset + local_byte;
+            local_byte += segment.text.len();
+            local_scalar = segment.end;
+            chunks.push(Chunk {
+                digest: hash(segment.text.as_bytes()),
+                text: segment.text,
+                block: ordinal,
+                part,
+                start,
+                location: &block.location,
+            });
+        }
+        offset += block.text.len() + 1;
+    }
+    chunks
+}
+
+fn prepare(
     tx: &rusqlite::Transaction<'_>,
     input: RevisionInput<'_>,
     reference: &str,
     reader: &str,
+    chunks: &[Chunk<'_>],
 ) -> Result<(String, String, bool)> {
     let RevisionInput {
         source,
@@ -379,9 +422,6 @@ pub(super) fn prepare(
         title,
         provenance,
     } = input;
-    if extracted.text.len() > MAX_INPUT {
-        return Err(err("input_limit", "Extracted text exceeds 16 MiB"));
-    }
     let document = hash(format!("{source}\0{key}").as_bytes());
     let body_hash = hash(extracted.text.as_bytes());
     let revision = hash(
@@ -419,8 +459,6 @@ pub(super) fn prepare(
             reader
         ],
     )?;
-    let mut offset = 0usize;
-    let mut chunk_ordinal = 0i64;
     for (ordinal, block) in extracted.blocks.iter().enumerate() {
         tx.execute(
             "INSERT INTO blocks VALUES(?1,?2,?3,?4)",
@@ -431,43 +469,25 @@ pub(super) fn prepare(
                 block.location.to_string()
             ],
         )?;
-        let mut local_scalar = 0usize;
-        let mut local_byte = 0usize;
-        for (i, segment) in crate::index::split_text(&block.text, SPLIT, 0)
-            .iter()
-            .enumerate()
-        {
-            let id = hash(format!("{revision}:{ordinal}:{i}").as_bytes());
-            let gap = segment.start.saturating_sub(local_scalar);
-            let remaining = &block.text[local_byte..];
-            local_byte += remaining
-                .char_indices()
-                .nth(gap)
-                .map_or(remaining.len(), |(i, _)| i);
-            let start = offset + local_byte;
-            let end = start + segment.text.len();
-            local_byte += segment.text.len();
-            local_scalar = segment.end;
-            let segment_hash = hash(segment.text.as_bytes());
-            tx.execute(
-                "INSERT OR IGNORE INTO source_chunk_hashes VALUES(?1,?2)",
-                params![source, segment_hash],
-            )?;
-            tx.execute(
-                "INSERT INTO chunks VALUES(?1,?2,?3,?4,?5,?6,?7)",
-                params![
-                    id,
-                    revision,
-                    chunk_ordinal,
-                    start as i64,
-                    end as i64,
-                    segment_hash,
-                    block.location.to_string()
-                ],
-            )?;
-            chunk_ordinal += 1;
-        }
-        offset += block.text.len() + 1;
+    }
+    for (ordinal, chunk) in chunks.iter().enumerate() {
+        let id = hash(format!("{revision}:{}:{}", chunk.block, chunk.part).as_bytes());
+        tx.execute(
+            "INSERT OR IGNORE INTO source_chunk_hashes VALUES(?1,?2)",
+            params![source, chunk.digest],
+        )?;
+        tx.execute(
+            "INSERT INTO chunks VALUES(?1,?2,?3,?4,?5,?6,?7)",
+            params![
+                id,
+                revision,
+                ordinal as i64,
+                chunk.start as i64,
+                (chunk.start + chunk.text.len()) as i64,
+                chunk.digest,
+                chunk.location.to_string()
+            ],
+        )?;
     }
     Ok((document, revision, true))
 }

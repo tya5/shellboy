@@ -45,22 +45,74 @@ fn docs_search_ref_opens_the_matching_section() {
             .unwrap()
             .starts_with("docs:shellboy/user-guide#")
     );
+    assert_advertised_docs_read(root.path(), hit, "schedule add");
+}
+
+#[test]
+fn registered_docs_hit_opens_with_the_selected_config() {
+    let root = tempfile::tempdir().unwrap();
+    let guides = root.path().join("guides");
+    std::fs::create_dir(&guides).unwrap();
+    std::fs::write(
+        guides.join("guide.md"),
+        "# Guide\n\n## Reading\n\nregistered-reader-witness\n",
+    )
+    .unwrap();
+    let elsewhere = root.path().join("elsewhere");
+    std::fs::create_dir(&elsewhere).unwrap();
+    let run = |args: &[&str]| {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_shellboy"))
+            .current_dir(root.path())
+            .env_clear()
+            .args(["--config", "selected.toml"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    };
+    run(&[
+        "docs", "source", "add", "--name", "local", "--path", "guides",
+    ]);
+    let hits = run(&[
+        "docs",
+        "search",
+        "--source",
+        "local",
+        "--query",
+        "registered-reader-witness",
+    ]);
+    let hit = &hits["result"]["items"][0];
+    assert_eq!(hit["id"], "local/guide.md");
+    assert_advertised_docs_read(&elsewhere, hit, "registered-reader-witness");
+}
+
+fn assert_advertised_docs_read(cwd: &std::path::Path, hit: &Value, expected: &str) {
     assert_eq!(hit["owner_read"]["program"], "shellboy");
-    let args: Vec<_> = hit["owner_read"]["args"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|arg| arg.as_str().unwrap())
-        .collect();
-    let (ok, body) = call(root.path(), &args);
-    assert!(ok, "{body}");
-    assert_eq!(body["result"]["fingerprint"], hit["indexed_fingerprint"]);
+    let args = hit["owner_read"]["args"].as_array().unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_shellboy"))
+        .current_dir(cwd)
+        .env_clear()
+        .args(args.iter().map(|arg| arg.as_str().unwrap()))
+        .output()
+        .unwrap();
     assert!(
-        body["result"]["text"]
-            .as_str()
-            .unwrap()
-            .contains("schedule add")
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
     );
+    assert!(
+        output.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let body: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(body["result"]["fingerprint"], hit["indexed_fingerprint"]);
+    assert!(body["result"]["text"].as_str().unwrap().contains(expected));
 }
 
 #[test]
