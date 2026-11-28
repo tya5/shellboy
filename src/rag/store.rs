@@ -786,6 +786,7 @@ pub(super) async fn ingest(
         document,
         revision,
         created,
+        ..
     } = records::admit_batch(
         &mut s,
         [records::Record {
