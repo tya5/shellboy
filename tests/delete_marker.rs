@@ -125,6 +125,51 @@ async fn facts(store: &Store) -> (i64, i64, i64, String) {
 }
 
 #[tokio::test]
+async fn deletion_returns_exact_targets_and_removes_access_to_saved_composition() {
+    use shellboy::draft::{DraftSnapshot, ViewAnchor};
+
+    let (_dir, store, thread) = fixture().await;
+    let save = Command::DraftSave(DraftSaveArgs {
+        thread_id: thread.clone(),
+        expected_source_message: None,
+        expected_thread_revision: None,
+        draft: Box::new(DraftSnapshot {
+            text: "saved fixture draft".into(),
+            ..Default::default()
+        }),
+        anchor: ViewAnchor::default(),
+        follow_tail: false,
+    });
+    store.execute(request(save), None).await.unwrap();
+    let get = || {
+        request(Command::DraftGet(DraftGetArgs {
+            thread_id: Some(thread.clone()),
+            operation_id: None,
+        }))
+    };
+    let saved: DraftState =
+        serde_json::from_value(store.execute(get(), None).await.unwrap().result).unwrap();
+    assert_eq!(saved.draft.unwrap().text, "saved fixture draft");
+    assert!(!saved.view.unwrap().follow_tail);
+
+    let deleted: ThreadDeleteResult = serde_json::from_value(
+        store
+            .execute(request(Command::ThreadDelete(args(&thread, false))), None)
+            .await
+            .unwrap()
+            .result,
+    )
+    .unwrap();
+    assert!(deleted.accepted);
+    assert_eq!(deleted.deleted_thread_ids, [thread.clone()]);
+    assert_eq!(
+        store.execute(get(), None).await.unwrap_err().code,
+        ErrorCode::TargetUnavailable
+    );
+    store.database.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn added_descendant_rejects_without_deleting_and_omitted_marker_preserves_old_behavior() {
     let (_dir, store, root) = fixture().await;
     children(&store, &root, &["child".into()]).await;
