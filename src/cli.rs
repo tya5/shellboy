@@ -416,7 +416,7 @@ pub struct UsageOptions {
     /// Bucket timezone: local (owner default), UTC, or a fixed +HH:MM/-HH:MM.
     #[arg(long, requires = "group_by")]
     pub timezone: Option<String>,
-    /// Groups per response (1..=168; default 168).
+    /// Cap groups per response (1..=168). Omit for a frame-sized response; shell-exit defaults to 168.
     #[arg(long, requires = "group_by")]
     pub limit: Option<u32>,
     #[arg(long, requires = "group_by")]

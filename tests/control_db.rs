@@ -2641,6 +2641,75 @@ async fn usage_get_default_returns_each_candidate_window_and_honors_explicit_lim
 }
 
 #[tokio::test]
+async fn usage_get_default_resumes_an_oversized_window_over_ipc() {
+    use shellboy::{control::Control, ipc};
+
+    crate::test_watchdog::watchdog("usage frame continuation over IPC", async {
+        let root = tempfile::tempdir().unwrap();
+        let owner = crate::runtime_features::owner(root.path(), "http://127.0.0.1:1/v1").await;
+        // The distinct model keys alone exceed one frame, while each group fits.
+        owner.db.call(|db| {
+            db.execute_batch(r#"
+                INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)
+                VALUES('usage','/','','fixture','fixture','2026-10-30');
+                INSERT INTO run(id,thread_id,state,created_at)
+                VALUES('usage','usage','completed','2026-10-30T00:00:00+00:00');
+                INSERT INTO turn(id,thread_id,run_id,state,created_at)
+                VALUES('usage','usage','usage','completed','2026-10-30T00:00:00+00:00');
+                WITH RECURSIVE seq(n) AS (VALUES(0) UNION ALL SELECT n+1 FROM seq WHERE n<2399)
+                INSERT INTO model_attempt(id,kind,thread_id,turn_id,generation,selection_revision,
+                    profile_id,model_id,reasoning_epoch,state,input_manifest_json,usage_json,started_at)
+                SELECT printf('attempt-%04d',n),'conversation','usage','usage',0,0,
+                    'fixture',printf('model-%04d-%04096d',n,0),0,'completed','{}',
+                    json_object('input_tokens',n+1),'2026-10-30T00:00:00+00:00' FROM seq;
+            "#)?;
+            Ok(())
+        }).await.unwrap();
+        let control = Control::new(&owner, root.path().into());
+        control.start().await.unwrap();
+        let (tx, rx) = tokio::sync::mpsc::channel(8);
+        let server = ipc::LocalServer::bind(&owner, tx).await.unwrap();
+        let serving = tokio::spawn(control.serve(rx));
+        let data = root.path().join("data");
+        let mut args = UsageGetArgs {
+            group_by: Some("model".into()),
+            timezone: Some("UTC".into()),
+            since: Some("2026-10-30T00:00:00Z".into()),
+            until: Some("2026-10-31T00:00:00Z".into()),
+            ..Default::default()
+        };
+        let mut seen = std::collections::BTreeSet::new();
+        let padding = "0".repeat(4096);
+        loop {
+            let reply = ipc::call(&data, Command::UsageGet(args.clone()), None, None)
+                .await.unwrap();
+            assert!(reply.ok, "{:?}", reply.error);
+            let result = reply.result.unwrap();
+            let items = result["items"].as_array().unwrap();
+            assert!(!items.is_empty());
+            for item in items {
+                let key = item["key"].as_str().unwrap();
+                let (index, suffix) = key.strip_prefix("model-").unwrap().split_once('-').unwrap();
+                let index = index.parse::<u64>().unwrap();
+                assert_eq!(suffix, padding);
+                assert!(seen.insert(index), "duplicate usage group {index}");
+                assert_eq!(item["total"]["input_tokens"]["known_sum"], index + 1);
+            }
+            if result["more"] == false {
+                assert!(result["next_cursor"].is_null());
+                assert!(args.cursor.is_some(), "oversized window did not continue");
+                break;
+            }
+            args.cursor = Some(result["next_cursor"].as_str().unwrap().into());
+        }
+        assert!(seen.into_iter().eq(0..2400), "missing or unexpected usage groups");
+        server.shutdown().await.unwrap();
+        serving.await.unwrap();
+        owner.shutdown().await.unwrap();
+    }).await.unwrap();
+}
+
+#[tokio::test]
 async fn usage_get_paired_cache_sums_reproduce_the_whole_period_ratio() {
     let (_dir, store) = store().await;
     let a = create(&store, None).await.thread_id;

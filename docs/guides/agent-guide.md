@@ -1460,8 +1460,10 @@ list/get to inspect saved sources, not an attempt ID as a node ID. Hour/day grou
 accept `--timezone UTC` or `--timezone +09:00`; default is the owner's local time.
 
 Follow `more`/`next_cursor` with the same flags, including on an empty filtered
-page. Each page is capped at 10,000 candidates and 168 groups, over a maximum
-31-day interval (last24h by default). `scan_truncated` discloses partial-window
+page. Attempt groups use at most 10,000 candidates per window and return as many
+groups as fit in a frame unless you pass `--limit` (1..168). `shell-exit` keeps
+its 168-group default. The interval is at most 31 days (last 24 hours by default).
+`scan_truncated` discloses partial-window
 statistics; do not combine percentiles across pages or mistake them for complete
 period usage. Unknown is not zero, and these measurements are not a bill or a
 reason to automatically compact unfinished work.
