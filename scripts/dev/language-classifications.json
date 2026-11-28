@@ -5629,16 +5629,6 @@
     "reason": "This field UI source remains Japanese for Ja. English projections are explicit: attempt_label/attempt_value and input_bytes_text use UiLanguage match tables; state_label_for covers known states; display_value translates unknown/deep-structure explanations; display_label renders array-count labels. Consumers: src/ui/details.rs and src/ui/management.rs. Tests cover field labels, all known states, explanatory values, pointers and unchanged raw values. Re-reviewed after localized raw-refresh warning mapping; values and pointers remain unchanged.",
     "source_tokens_sha256": "905a08f7bd08586a1f4f68ccb5df7b512eadfd1d1ad5c37a8e2d677c67db456b"
   },
-  "src/presentation/fields.rs:b6843538a6083ac6:1": {
-    "category": "a",
-    "reason": "This field UI source remains Japanese for Ja. English projections are explicit: attempt_label/attempt_value and input_bytes_text use UiLanguage match tables; state_label_for covers known states; display_value translates unknown/deep-structure explanations; display_label renders array-count labels. Consumers: src/ui/details.rs and src/ui/management.rs. Tests cover field labels, all known states, explanatory values, pointers and unchanged raw values. Re-reviewed after localized raw-refresh warning mapping; values and pointers remain unchanged.",
-    "source_tokens_sha256": "98c4dd8ae3b63688b3a48b02d7378baae0b5e762f29c5c9dfab8ca8c1b32886f"
-  },
-  "src/presentation/fields.rs:0bd8094b4f7e3147:1": {
-    "category": "a",
-    "reason": "This field UI source remains Japanese for Ja. English projections are explicit: attempt_label/attempt_value and input_bytes_text use UiLanguage match tables; state_label_for covers known states; display_value translates unknown/deep-structure explanations; display_label renders array-count labels. Consumers: src/ui/details.rs and src/ui/management.rs. Tests cover field labels, all known states, explanatory values, pointers and unchanged raw values. Re-reviewed after localized raw-refresh warning mapping; values and pointers remain unchanged.",
-    "source_tokens_sha256": "4e1a73dd540e8e03881f7cf6b0b1d4a99c28cae42f1cae4b74e34ce17aab4eb5"
-  },
   "src/presentation/fields.rs:a5cbbb053e40d541:1": {
     "category": "a",
     "reason": "This field UI source remains Japanese for Ja. English projections are explicit: attempt_label/attempt_value and input_bytes_text use UiLanguage match tables; state_label_for covers known states; display_value translates unknown/deep-structure explanations; display_label renders array-count labels. Consumers: src/ui/details.rs and src/ui/management.rs. Tests cover field labels, all known states, explanatory values, pointers and unchanged raw values.",
@@ -5858,11 +5848,6 @@
     "category": "a",
     "reason": "This field UI source remains Japanese for Ja. English projections are explicit: attempt_label/attempt_value and input_bytes_text use UiLanguage match tables; state_label_for covers known states; display_value translates unknown/deep-structure explanations; display_label renders array-count labels. Consumers: src/ui/details.rs and src/ui/management.rs. Tests cover field labels, all known states, explanatory values, pointers and unchanged raw values.",
     "source_tokens_sha256": "905a08f7bd08586a1f4f68ccb5df7b512eadfd1d1ad5c37a8e2d677c67db456b"
-  },
-  "src/presentation/fields.rs:b6843538a6083ac6:2": {
-    "category": "a",
-    "reason": "This field UI source remains Japanese for Ja. English projections are explicit: attempt_label/attempt_value and input_bytes_text use UiLanguage match tables; state_label_for covers known states; display_value translates unknown/deep-structure explanations; display_label renders array-count labels. Consumers: src/ui/details.rs and src/ui/management.rs. Tests cover field labels, all known states, explanatory values, pointers and unchanged raw values.",
-    "source_tokens_sha256": "98c4dd8ae3b63688b3a48b02d7378baae0b5e762f29c5c9dfab8ca8c1b32886f"
   },
   "src/presentation/fields.rs:88c1b9b97465f10f:1": {
     "category": "a",
