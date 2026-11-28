@@ -390,7 +390,7 @@ terminal stdin. Explicit confirmations retain their existing cost/target guards.
 The wait form also supports thread_settled: enter Thread IDs separated by spaces
 and the observed states in its state field. After changing a condition, specify
 an ID of the matching type; the initial target is the Turn captured when opened.
-The shell-output cursor and the previous wait's after cursor are different fields.
+The shell-output cursor and the previous wait’s `settlement_cursor` are different fields.
 
 Wheel input affects only the top popup under its painted bounds. Outside, at an
 edge or during F2 terminal selection it is a no-op. Read-only pages reuse wrapped
