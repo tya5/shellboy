@@ -142,7 +142,8 @@ pub(crate) fn update(
 ) -> Result<ArtifactSelected> {
     let mut item = find(tx, &a.artifact_id, None)?;
     let title = a.title.as_deref().unwrap_or(&item.latest.title);
-    check_fields(&a.uri, title, a.mime.as_deref())?;
+    let mime = a.mime.as_deref().or(item.latest.mime.as_deref());
+    check_fields(&a.uri, title, mime)?;
     let number = item
         .latest
         .version
@@ -152,7 +153,7 @@ pub(crate) fn update(
         version: number,
         uri: a.uri.clone(),
         title: title.into(),
-        mime: a.mime.clone(),
+        mime: mime.map(str::to_owned),
         created_at: now.into(),
     };
     append(tx, &a.artifact_id, &item.latest)?;

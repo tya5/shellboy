@@ -1533,7 +1533,7 @@ async fn artifact_cli_round_trip_through_owner_changes_and_restart() {
     .await;
     assert_eq!(latest["latest"]["uri"], next);
     assert_eq!(latest["latest"]["title"], "Draft");
-    assert!(latest["latest"]["mime"].is_null());
+    assert_eq!(latest["latest"]["mime"], "text/plain");
     let cursor = latest["versions"]["next_cursor"].as_str().unwrap();
     let older = cli(
         &owner,
