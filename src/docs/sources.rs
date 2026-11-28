@@ -1191,7 +1191,21 @@ mod tests {
                     .unwrap()
                     .starts_with(&format!("docs:local/{file}"))
             );
-            assert_eq!(hit["indexed_fingerprint"], hash(content));
+            let original = browse(
+                DocsRead::Get {
+                    id: format!("local/{file}"),
+                    sources: vec![],
+                    section: None,
+                    limit_bytes: 1024,
+                    cursor: None,
+                },
+                &rows,
+                Some(config),
+            )
+            .unwrap();
+            assert_eq!(original["text"], content);
+            assert!(hit["indexed_fingerprint"].is_string());
+            assert_eq!(hit["indexed_fingerprint"], original["fingerprint"]);
             assert_eq!(hit["owner_read"]["unavailable"], "config_path_not_unicode");
             assert!(hit["owner_read"].get("args").is_none());
         }
