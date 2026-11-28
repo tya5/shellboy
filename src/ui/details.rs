@@ -3056,7 +3056,7 @@ mod tests {
             let mut terminal = Terminal::new(TestBackend::new(120, 32)).unwrap();
             terminal
                 .draw(|frame| {
-                    details.draw(frame, frame.area(), ui.view(), language);
+                    details.draw(frame, frame.area(), ui.view(), language, 0);
                 })
                 .unwrap();
             clear_terminal_width();
