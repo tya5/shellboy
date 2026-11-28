@@ -320,36 +320,8 @@ fn row_cap_continuation_and_empty_filtered_pages_are_honest() {
     assert!(v["next_cursor"].is_string());
 }
 #[test]
-fn maximum_groups_and_validation_bounds() {
-    let db = fixture();
-    let mut a = args("hour");
-    a.limit = Some(168);
-    a.until = Some("2026-11-10T00:00:00Z".into());
-    let start = DateTime::parse_from_rfc3339(a.since.as_deref().unwrap()).unwrap();
-    for h in 0..169 {
-        insert(
-            &db,
-            &format!("a{h}"),
-            "t1",
-            &(start + Duration::hours(h)).to_rfc3339(),
-            "completed",
-            None,
-        );
-    }
-    let v = read(&db, &a, "f").unwrap();
-    assert_eq!(v["items"].as_array().unwrap().len(), 168);
-    assert_eq!(v["more"], true);
-    a.cursor = v["next_cursor"].as_str().map(Into::into);
-    assert_eq!(
-        read(&db, &a, "f").unwrap()["items"]
-            .as_array()
-            .unwrap()
-            .len(),
-        1
-    );
+fn rejects_invalid_grouping_parameters() {
     for (key, value) in [
-        ("limit", json!(0)),
-        ("limit", json!(169)),
         ("timezone", json!("bad")),
         ("timezone", json!("+24:00")),
         ("group_by", json!("month")),

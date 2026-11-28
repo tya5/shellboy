@@ -2678,6 +2678,13 @@ async fn usage_get_default_resumes_an_oversized_window_over_ipc() {
             until: Some("2026-10-31T00:00:00Z".into()),
             ..Default::default()
         };
+        for limit in [0, 169] {
+            let invalid = UsageGetArgs { limit: Some(limit), ..args.clone() };
+            let refusal = ipc::call(&data, Command::UsageGet(invalid), None, None)
+                .await.unwrap();
+            assert!(!refusal.ok);
+            assert_eq!(refusal.error.unwrap().code, ErrorCode::InvalidArgument);
+        }
         let mut seen = std::collections::BTreeSet::new();
         let padding = "0".repeat(4096);
         loop {
