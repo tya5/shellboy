@@ -255,7 +255,7 @@ mod tests {
             br#"{"port":32101,"token":"fixture"}"#,
         )
         .unwrap();
-        let error = read(
+        let Err(error) = read(
             &control,
             ServiceEndpointArgs {
                 service_id: Some("service".into()),
@@ -264,7 +264,9 @@ mod tests {
             },
         )
         .await
-        .unwrap_err();
+        else {
+            panic!("stopping endpoint remained readable");
+        };
         assert_eq!(error.details.unwrap()["reason"], "service_not_running");
         assert_eq!(publication.retire(&control).await, None);
         assert!(
