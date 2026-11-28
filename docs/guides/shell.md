@@ -458,7 +458,7 @@ been qualified together on Linux, so no executable Linux recipe is provided.
 [Ubuntu 22.04 capability run 41068155623](https://github.com/tya5/shellboy/actions/runs/41068155623)
 passes with bubblewrap 0.6.1: work/temp writes work, other writes fail on the
 read-only bind, and an isolated network namespace blocks direct TCP. This is
-not a full sandbox acceptance check; see the [validation notes](../validation/acceptance.md#guide-follow-up-67).
+not a full sandbox acceptance check; see the [validation notes](../validation/acceptance-history.md#guide-follow-up-67).
 
 ### Windows: no lightweight equivalent wrapper supplied
 
