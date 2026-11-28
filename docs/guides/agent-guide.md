@@ -393,7 +393,7 @@ shellboy wait --conditions-json '[{"type":"thread_settled","thread_ids":["CHILD_
 shellboy wait --conditions-json '[{"type":"thread_settled","thread_ids":["CHILD_A","CHILD_B"],"states":["completed","recovery_wait","failed","stopped"]}]' --after 'CURSOR'
 ```
 
-Never include your own Thread in `thread_settled`; it cannot settle while you wait.
+A `thread_settled` condition that includes your own Thread returns `self_wait`; that Thread cannot settle while you wait.
 Direct waits on your invoking Run, Turn or shell fail with `self_wait`; indirect
 dependency cycles are not detected and can time out.
 
