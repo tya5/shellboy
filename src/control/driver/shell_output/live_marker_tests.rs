@@ -202,11 +202,10 @@ async fn service_endpoint_retires_even_when_output_cannot_be_saved() {
             db.execute_batch("CREATE TRIGGER reject_service_output BEFORE INSERT ON output_chunk BEGIN SELECT RAISE(ABORT,'synthetic output rollback'); END;")?;
             Ok(())
         }).await.unwrap();
-        let publication = Arc::new(
+        let publication =
             crate::control::service_endpoint::Publication::create(&control, &execution)
                 .await
-                .unwrap(),
-        );
+                .unwrap();
         let file = std::path::PathBuf::from(publication.env_value());
         assert!(file.is_file());
         if obstructed {
@@ -223,10 +222,7 @@ async fn service_endpoint_retires_even_when_output_cannot_be_saved() {
             )
             .await
             .unwrap();
-        let (stop, _) = control
-            .shell_start_intent(&execution, true, Some(Arc::downgrade(&publication)))
-            .await
-            .unwrap();
+        let (stop, _) = control.shell_start_intent(&execution, true).await.unwrap();
         assert!(!stop);
         let mut shell_owner = ShellOwner::Schedule {
             thread,

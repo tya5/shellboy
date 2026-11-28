@@ -163,7 +163,6 @@ pub struct Control {
     data_dir: PathBuf,
     endpoint: Arc<std::sync::RwLock<Option<crate::app::Endpoint>>>,
     live: Arc<LiveRegistry>,
-    publications: Arc<service_endpoint::Publications>,
     ipc_refusals: Arc<crate::ipc::AdmissionRefusals>,
     origins: Mutex<HashMap<String, Origin>>,
     events: broadcast::Sender<EngineEvent>,
@@ -458,7 +457,6 @@ impl Control {
             data_dir: owner.loaded.data_dir.clone(),
             endpoint: owner.endpoint.clone(),
             live: Arc::new(LiveRegistry::default()),
-            publications: Arc::default(),
             ipc_refusals: owner.ipc_refusals.clone(),
             origins: Mutex::new(HashMap::new()),
             events,
@@ -1581,7 +1579,6 @@ impl Control {
                 // create Runs or sources after file preparation. Let them reach
                 // their saved outcome before taking the pre-cancellation view.
                 self.admission.wait_context_zero().await;
-                let publications = self.publications.clone();
                 self.store
                     .database
                     .call(move |db| {
@@ -1592,8 +1589,8 @@ impl Control {
                             "app_shutdown",
                             "shutdown",
                         )?;
-                        let ids = schedule::prepare_owner_shutdown(&tx)?;
-                        publications.commit_revoke(tx, ids.iter().map(String::as_str))?;
+                        schedule::prepare_owner_shutdown(&tx)?;
+                        tx.commit()?;
                         Ok(())
                     })
                     .await

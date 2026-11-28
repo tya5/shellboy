@@ -1049,7 +1049,6 @@ impl Control {
         caller: Option<Origin>,
     ) -> Result<Value, ApiError> {
         let execution = execution_id.clone();
-        let publications = self.publications.clone();
         let target = self.store.database.call(move |db| {
             let tx = db.transaction()?;
             let changed = if is_eof {
@@ -1060,11 +1059,7 @@ impl Control {
             let target = if changed != 0 {
                 Some(tx.query_row("SELECT COALESCE(r.thread_id,q.thread_id,s.detached_thread_id) FROM shell_execution s LEFT JOIN run r ON r.id=s.owner_run_id LEFT JOIN schedule q ON q.id=s.schedule_id WHERE s.id=?1",[&execution],|r|r.get::<_,String>(0))?)
             } else { None };
-            if !is_eof && target.is_some() {
-                publications.commit_revoke(tx, [execution.as_str()])?;
-            } else {
-                tx.commit()?;
-            }
+            tx.commit()?;
             Ok(target)
         }).await.map_err(storage_error)?;
         if let Some(thread) = target {
@@ -1143,10 +1138,8 @@ impl Control {
         &self,
         execution: &str,
         spawned: bool,
-        publication: Option<std::sync::Weak<super::service_endpoint::Publication>>,
     ) -> Result<(bool, bool), ApiError> {
         let execution = execution.to_owned();
-        let registry = self.publications.clone();
         let wait_wakes = self.waits.keyed.clone();
         let (stop,eof,thread) = self.store.database.call(move |db| {
             let tx = db.transaction()?;
@@ -1160,9 +1153,6 @@ impl Control {
                 terminal = true;
             }
             tx.commit()?;
-            if spawned && !stop && let Some(publication) = publication.and_then(|publication| publication.upgrade()) {
-                registry.register(execution.clone(), &publication);
-            }
             if terminal { wait_wakes.publish(super::wait::wakes::Key::shell_terminal(execution)); }
             Ok((stop,stdin=="closed",thread))
         }).await.map_err(storage_error)?;
@@ -1176,11 +1166,8 @@ impl Control {
         &self,
         execution: &str,
         handle: &ShellHandle,
-        publication: Option<std::sync::Weak<super::service_endpoint::Publication>>,
     ) -> Result<(), ApiError> {
-        let (stop, eof) = self
-            .shell_start_intent(execution, true, publication)
-            .await?;
+        let (stop, eof) = self.shell_start_intent(execution, true).await?;
         if stop || self.stop.is_cancelled() {
             if self.stop.is_cancelled() {
                 handle.stop();

@@ -231,7 +231,7 @@ pub(super) async fn dispatch(control: &Arc<Control>) -> Result<Option<DateTime<U
 }
 
 async fn spawn_reserved(control: &Arc<Control>, shell: DueShell) -> Result<(), ApiError> {
-    if control.shell_start_intent(&shell.id, false, None).await?.0 {
+    if control.shell_start_intent(&shell.id, false).await?.0 {
         control.changed(&shell.thread);
         return Ok(());
     }
@@ -271,7 +271,7 @@ async fn spawn_reserved(control: &Arc<Control>, shell: DueShell) -> Result<(), A
                 control,
                 shell_output::ShellOwner::Schedule {
                     thread: shell.thread,
-                    endpoint: endpoint.map(Arc::new),
+                    endpoint,
                 },
                 None,
                 &shell.id,
@@ -770,13 +770,13 @@ pub(super) fn change(
     Ok(result)
 }
 
-pub(super) fn prepare_owner_shutdown(tx: &Transaction<'_>) -> rusqlite::Result<Vec<String>> {
+pub(super) fn prepare_owner_shutdown(tx: &Transaction<'_>) -> rusqlite::Result<()> {
     let ids = tx.prepare("SELECT s.id FROM shell_execution s JOIN schedule q ON q.id=s.schedule_id WHERE q.kind='service' AND s.state IN ('starting','running')")?
         .query_map([], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
     for id in &ids {
         record_shell_stop(tx, id, ShellStopIntent::OwnerShutdown)?;
     }
-    Ok(ids)
+    Ok(())
 }
 
 pub(super) fn disable_services(
@@ -921,7 +921,6 @@ pub(super) async fn delete(
     let command = request.command;
     let prepare = command.clone();
     let prepared = async {
-        let publications = control.publications.clone();
         let (targets, executions) = control
             .store
             .database
@@ -957,7 +956,7 @@ pub(super) async fn delete(
                 for target in &targets {
                     executions.extend(disable_and_stop(&tx, target, by_thread, removing)?);
                 }
-                publications.commit_revoke(tx, executions.iter().map(String::as_str))?;
+                tx.commit()?;
                 Ok((targets, executions))
             })
             .await
@@ -1299,7 +1298,7 @@ mod tests {
             }
             let mut expected = None;
             if point == 3 {
-                control.shell_start_intent("x", false, None).await.unwrap();
+                control.shell_start_intent("x", false).await.unwrap();
                 let effects = control
                     .store
                     .finalize_deletion(request.operation_id.clone(), move |tx| {
@@ -1732,13 +1731,7 @@ mod tests {
             {
                 tokio::task::yield_now().await;
             }
-            assert!(
-                control
-                    .shell_start_intent("x", false, None)
-                    .await
-                    .unwrap()
-                    .0
-            );
+            assert!(control.shell_start_intent("x", false).await.unwrap().0);
             let result = deleting.await.unwrap();
             assert!(result.ok, "{:?}", result.error);
             assert_eq!(result.result, control.request(first).await.result);
