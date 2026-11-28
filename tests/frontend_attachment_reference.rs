@@ -188,3 +188,250 @@ async fn attachment_reference_reads_exact_foreign_selection_outside_list_then_or
         .await
         .unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn foreign_observation_shows_its_latest_answer_and_attachments_without_retargeting() {
+    use shellboy::protocol::{ThreadGetArgs, ThreadSetArgs};
+
+    let root = tempfile::tempdir().unwrap();
+    let config = root.path().join("config.toml");
+    std::fs::write(&config, "default_connection='fixture'\ndefault_model='synthetic'\n[connections.fixture]\nbase_url='http://127.0.0.1:9/v1'\n").unwrap();
+    let owner = DataOwner::start(
+        Some(config),
+        Some(root.path().join("data")),
+        root.path().into(),
+    )
+    .await
+    .unwrap();
+    owner.db.call(|db| {
+        let tx = db.transaction()?;
+        for (thread, answers) in [("viewer", &["viewer-answer"][..]), ("foreign", &["foreign-old", "foreign-latest"][..])] {
+            tx.execute("INSERT INTO thread(id,title,cwd,agents_path,profile_id,model_id,updated_at) VALUES(?1,?1,'/','','fixture','synthetic','2026-01-01T00:00:00Z')", [thread])?;
+            let run = format!("{thread}-run");
+            tx.execute("INSERT INTO run(id,thread_id,state,created_at,ended_at) VALUES(?1,?2,'completed','2026-01-01T00:00:00Z','2026-01-01T00:00:01Z')", [&run, thread])?;
+            for answer in answers {
+                let turn = format!("{answer}-turn");
+                tx.execute("INSERT INTO turn(id,thread_id,run_id,state,created_at,ended_at) VALUES(?1,?2,?3,'completed','2026-01-01T00:00:00Z','2026-01-01T00:00:01Z')", [&turn, thread, &run])?;
+                let body = serde_json::json!({"output":[{"type":"message","content":[{"type":"output_text","text":answer}]}]}).to_string();
+                tx.execute("INSERT INTO node(id,turn_id,kind,created_at,payload_json) VALUES(?1,?2,'assistant_response','2026-01-01T00:00:00Z',?3)", [*answer, &turn, &body])?;
+                tx.execute("UPDATE turn SET answer_node_id=?1 WHERE id=?2", [*answer, &turn])?;
+            }
+            let source = format!("{thread}-source");
+            let attachment = format!("{thread}-attachment");
+            tx.execute("INSERT INTO node(id,kind,created_at,payload_json) VALUES(?1,'user','2026-01-01T00:00:00Z','{\"role\":\"user\",\"content\":\"synthetic\"}')", [&source])?;
+            tx.execute("INSERT INTO attachment_ref(id,source_node_id,absolute_path,input_kind,ownership,created_at) VALUES(?1,?2,'/SYNTHETIC_ATTACHMENT_NOT_READ','file','external','2026-01-01T00:00:00Z')", [&attachment, &source])?;
+            tx.execute("INSERT INTO attachment_selection(thread_id,attachment_id,state,selected_at,selected_order) VALUES(?1,?2,'active','2026-01-01T00:00:00Z',0)", [thread, &attachment])?;
+        }
+        Ok(tx.commit()?)
+    }).await.unwrap();
+    let data_dir = owner.loaded.data_dir.clone();
+    let control = Control::new(&owner, root.path().into());
+    let (rpc, requests) = tokio::sync::mpsc::channel(16);
+    let server = LocalServer::bind(&owner, rpc).await.unwrap();
+    let dispatcher = tokio::spawn(control.clone().serve(requests));
+    let (actions, receiver) = tokio::sync::mpsc::channel(16);
+    let (updates, source) = std::sync::mpsc::sync_channel(128);
+    let (notify, mut incoming) = tokio::sync::mpsc::channel(128);
+    let forwarder = std::thread::spawn(move || {
+        while let Ok(update) = source.recv() {
+            if notify.blocking_send(update).is_err() {
+                break;
+            }
+        }
+    });
+    let bridge = tokio::spawn(frontend::run(
+        control,
+        receiver,
+        updates,
+        root.path().into(),
+        owner,
+        server,
+    ));
+    async fn selected(incoming: &mut tokio::sync::mpsc::Receiver<UiUpdate>, title: &str) {
+        watchdog("current conversation remains viewer", async {
+                while let Some(update) = incoming.recv().await {
+                    if let UiUpdate::CurrentView { generation, details, history, .. } = update {
+                        assert_eq!((details.thread_id.as_str(), generation), ("viewer", 17));
+                        assert!(matches!(*history, UiUpdate::History { thread_id, .. } if thread_id == "viewer"));
+                        if details.title == title { return; }
+                    }
+                }
+                panic!("frontend closed before reporting {title}");
+            }).await.unwrap();
+    }
+    actions
+        .send(UiAction::SelectThread {
+            thread_id: "viewer".into(),
+            generation: 17,
+            view_revision: 0,
+            known_view: None,
+        })
+        .await
+        .unwrap();
+    selected(&mut incoming, "viewer").await;
+    actions
+        .send(UiAction::Manage(Command::ThreadGet(ThreadGetArgs {
+            thread_id: Some("foreign".into()),
+            display: false,
+        })))
+        .await
+        .unwrap();
+    let (_, details) = report(&mut incoming, |fields| {
+        field(fields, "/thread_id") == Some("foreign")
+    })
+    .await;
+    assert_eq!(
+        field(&details, "/last_end_message/node_id"),
+        Some("foreign-latest")
+    );
+    assert_eq!(
+        field(&details, "/last_end_message/excerpt"),
+        Some("foreign-latest")
+    );
+    actions
+        .send(UiAction::Manage(Command::AttachmentList(
+            AttachmentListArgs {
+                thread_id: Some("foreign".into()),
+                attachment_ids: None,
+                limit: 8,
+                cursor: None,
+            },
+        )))
+        .await
+        .unwrap();
+    let (_, attachments) = report(&mut incoming, |fields| {
+        field(fields, "/items/0/thread_id") == Some("foreign")
+    })
+    .await;
+    assert_eq!(
+        field(&attachments, "/items/0/attachment_id"),
+        Some("foreign-attachment")
+    );
+    assert!(field(&attachments, "/items/1/attachment_id").is_none());
+    let changed = shellboy::ipc::call(
+        &data_dir,
+        Command::ThreadSet(Box::new(ThreadSetArgs {
+            thread_id: Some("viewer".into()),
+            title: Some("viewer changed after inspection".into()),
+            ..Default::default()
+        })),
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(changed.ok, "{:?}", changed.error);
+    selected(&mut incoming, "viewer changed after inspection").await;
+    actions.send(UiAction::Quit).await.unwrap();
+    watchdog("foreign observation frontend shutdown", bridge)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    dispatcher.await.unwrap();
+    drop(incoming);
+    tokio::task::spawn_blocking(move || forwarder.join().unwrap())
+        .await
+        .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn public_owner_reads_finish_while_writer_is_blocked_and_leave_no_receipt() {
+    use shellboy::protocol::{ErrorCode, HistoryWindowArgs, ThreadGetArgs};
+
+    let root = tempfile::tempdir().unwrap();
+    let owner = DataOwner::start(None, Some(root.path().join("data")), root.path().into())
+        .await
+        .unwrap();
+    owner.db.call(|db| {
+        db.execute("INSERT INTO thread(id,title,cwd,agents_path,profile_id,model_id,updated_at) VALUES('t','saved thread','/','','fixture','synthetic','2026-01-01T00:00:00Z')", [])?;
+        Ok(())
+    }).await.unwrap();
+    let control = Control::new(&owner, root.path().into());
+    let (rpc, requests) = tokio::sync::mpsc::channel(16);
+    let server = LocalServer::bind(&owner, rpc).await.unwrap();
+    let dispatcher = tokio::spawn(control.clone().serve(requests));
+    control.start().await.unwrap();
+    let (entered, ready) = tokio::sync::oneshot::channel();
+    let (release, blocked) = std::sync::mpsc::channel::<()>();
+    let writer = owner
+        .db
+        .try_call(move |_| {
+            let _ = entered.send(());
+            let _ = blocked.recv();
+            Ok(())
+        })
+        .unwrap();
+    watchdog("owner writer entered its gate", ready)
+        .await
+        .unwrap()
+        .unwrap();
+    let read = |command, operation_id| {
+        shellboy::ipc::call(&owner.loaded.data_dir, command, operation_id, None)
+    };
+    let header_id = format!(
+        "{}:{}",
+        owner.operation_epoch.current(),
+        uuid::Uuid::new_v4()
+    );
+    let history_id = format!(
+        "{}:{}",
+        owner.operation_epoch.current(),
+        uuid::Uuid::new_v4()
+    );
+    let observed = watchdog("public header and History with blocked writer", async {
+        let header = read(
+            Command::ThreadGet(ThreadGetArgs {
+                thread_id: Some("t".into()),
+                display: true,
+            }),
+            Some(header_id.clone()),
+        )
+        .await
+        .unwrap();
+        let history = read(
+            Command::HistoryWindow(HistoryWindowArgs {
+                thread_id: "t".into(),
+                include_observation: true,
+                before: 1,
+                after: 0,
+                items: false,
+                ordinal: None,
+                node_id: None,
+                expect_node_id: None,
+                observe_node_ids: Vec::new(),
+                excerpt_chars: 128,
+            }),
+            Some(history_id.clone()),
+        )
+        .await
+        .unwrap();
+        (header, history)
+    })
+    .await;
+    drop(release);
+    writer.receive().await.unwrap();
+    let (header, history) = observed.unwrap();
+    assert_eq!(header.operation_id, header_id);
+    assert_eq!(history.operation_id, history_id);
+    assert!(header.ok, "{:?}", header.error);
+    assert!(history.ok, "{:?}", history.error);
+    assert_eq!(header.result.unwrap()["title"], "saved thread");
+    let window = history.result.unwrap();
+    assert_eq!(window["thread_id"], "t");
+    assert_eq!(window["observation"]["pending"]["total"], 0);
+    for operation_id in [header_id, history_id] {
+        let missing = read(
+            Command::OperationGet(OperationTarget { operation_id }),
+            None,
+        )
+        .await
+        .unwrap();
+        assert!(!missing.ok);
+        assert_eq!(missing.error.unwrap().code, ErrorCode::OperationNotFound);
+    }
+    control.shutdown().await.unwrap();
+    server.shutdown().await.unwrap();
+    dispatcher.await.unwrap();
+    owner.shutdown().await.unwrap();
+}
