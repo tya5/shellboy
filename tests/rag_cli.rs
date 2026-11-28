@@ -81,7 +81,10 @@ fn file_locators_leave_original_reads_to_the_filesystem() {
     use sha2::{Digest, Sha256};
     assert_eq!(
         hit["indexed_fingerprint"],
-        format!("{:x}", Sha256::digest(&bytes))
+        Sha256::digest(&bytes)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
     );
     std::fs::remove_file(path).unwrap();
     let token = hit["reference"].as_str().unwrap();
