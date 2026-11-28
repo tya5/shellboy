@@ -30,7 +30,7 @@ fn screen_at(operations: &Operations, width: u16, height: u16) -> String {
     let mut terminal =
         ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
     terminal
-        .draw(|frame| operations.draw(frame, frame.area(), &mut Default::default()))
+        .draw(|frame| operations.draw(frame, frame.area(), 0))
         .unwrap();
     // Continuation cells of a wide glyph are not independent characters.
     let mut text = String::new();
@@ -279,7 +279,7 @@ fn headers_never_become_actions_and_help_preserves_edits_and_references() {
         operations.form.as_ref().unwrap().value("run").unwrap(),
         before
     );
-    assert!(operations.form.as_ref().unwrap().help.is_none());
+    assert!(!operations.form.as_ref().unwrap().help);
 }
 
 #[test]

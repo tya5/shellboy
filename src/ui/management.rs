@@ -20,7 +20,6 @@ pub(super) fn index_status(args: IndexArgs) -> Command {
     })
 }
 pub(super) struct ManagementPage {
-    pub(super) paint_id: [u8; 32],
     pub(super) source_request_id: u64,
     pub(super) stale: Option<String>,
     pub(super) pointer: String,
@@ -41,7 +40,6 @@ pub(super) struct StructuredManagementState {
 }
 
 struct ManagementFrame {
-    paint_id: [u8; 32],
     view: ManagementView,
     structured: Option<StructuredManagementState>,
 }
@@ -110,6 +108,9 @@ pub(super) enum Outcome {
     },
 }
 impl ManagementPopup {
+    pub(super) fn reader_layout_bytes(&self) -> usize {
+        self.reader_cache.borrow().layout_bytes()
+    }
     pub(super) fn reader_body_bytes(&self) -> usize {
         self.frame.as_ref().map_or(0, |frame| {
             frame.view.text.capacity()
@@ -214,7 +215,6 @@ impl ManagementPopup {
     pub(super) fn open_text(&mut self, view: ManagementView) {
         self.reset_reader_bounds();
         self.frame = Some(ManagementFrame {
-            paint_id: popup::paint_id(("management", &view.text)),
             view,
             structured: None,
         });
@@ -234,7 +234,6 @@ impl ManagementPopup {
             self.mode = ManagementMode::General;
         }
         self.frame = Some(ManagementFrame {
-            paint_id: [0; 32],
             view: ManagementView {
                 title,
                 text: String::new(),
@@ -305,7 +304,6 @@ impl ManagementPopup {
             self.paint.set(None);
             self.reader_cache.get_mut().clear();
             state.detail = Some(ManagementPage {
-                paint_id: popup::paint_id(("management detail", &text)),
                 source_request_id: request_id,
                 stale: None,
                 pointer,
@@ -978,16 +976,12 @@ impl ManagementPopup {
         area: Rect,
         status: &str,
         language: crate::config::UiLanguage,
-        layouts: &mut super::HistoryLayoutCache,
+        budget: usize,
     ) {
         self.set_language(language);
         let sep = crate::ui::text_width::glyphs::separator();
         if let Some(content) = &self.frame {
             let view = &content.view;
-            let thread = self
-                .owner
-                .as_ref()
-                .and_then(|owner| owner.owner_thread.as_deref());
             let hints = self.hints();
             let mut reader_scroll = None;
             if let Some(structured) = &content.structured {
@@ -1016,11 +1010,10 @@ impl ManagementPopup {
                         &self.paint,
                     );
                     reader_scroll = Some(self.reader_cache.borrow_mut().render_text(
-                        layouts,
+                        budget,
                         frame,
                         body,
                         view.scroll,
-                        (page.paint_id, thread),
                         &page.text,
                     ));
                 } else {
@@ -1158,11 +1151,10 @@ impl ManagementPopup {
                     popup::panel_recorded(frame, area, &view.title, &context, &hints, &self.paint);
                 let body = self.draw_preview(frame, body);
                 reader_scroll = Some(self.reader_cache.borrow_mut().render_text(
-                    layouts,
+                    budget,
                     frame,
                     body,
                     view.scroll,
-                    (content.paint_id, thread),
                     &view.text,
                 ));
             }
@@ -1347,9 +1339,7 @@ mod preview_notice_tests {
             );
             let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
             terminal
-                .draw(|frame| {
-                    popup.draw(frame, frame.area(), "", language, &mut Default::default())
-                })
+                .draw(|frame| popup.draw(frame, frame.area(), "", language, 0))
                 .unwrap();
             let text: String = terminal
                 .backend()

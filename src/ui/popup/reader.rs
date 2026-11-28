@@ -1,30 +1,14 @@
 //! A single popup's budgeted Ratatui raster. Raw sources stay with owners.
 use super::*;
-use crate::ui::{HistoryLayoutCache, LayoutEntry, LayoutKey, LayoutValue};
 use ratatui::{
     buffer::{Buffer, Cell},
     widgets::Widget,
 };
-use sha2::{Digest, Sha256};
-use std::{
-    hash::{Hash, Hasher},
-    mem::size_of,
-    sync::Arc,
-};
-
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(in crate::ui) struct RasterKey {
-    pub thread: Option<String>,
-    source: [u8; 32],
-    width: u16,
-    terminal_width: Option<u8>,
-    style: [u8; 32],
-}
-
+use std::mem::size_of;
 #[derive(Default, Debug)]
 pub(in crate::ui) struct Reader {
     bounds: ReaderBounds,
-    pin: Option<Arc<()>>,
+    raster: Option<(Buffer, usize)>,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(in crate::ui) struct ReaderBounds {
@@ -33,58 +17,44 @@ pub(in crate::ui) struct ReaderBounds {
     pub maximum: u16,
 }
 
-pub(in crate::ui) fn paint_id(source: impl Hash) -> [u8; 32] {
-    #[derive(Default)]
-    struct Fingerprint(Sha256);
-    impl Hasher for Fingerprint {
-        fn write(&mut self, bytes: &[u8]) {
-            self.0.update(bytes);
-        }
-        fn finish(&self) -> u64 {
-            unreachable!("raster keys use the full digest")
-        }
-    }
-    let mut digest = Fingerprint::default();
-    source.hash(&mut digest);
-    digest.0.finalize().into()
-}
-
 impl Reader {
     pub fn clear(&mut self) {
         *self = Self::default();
+    }
+    pub fn layout_bytes(&self) -> usize {
+        self.raster.as_ref().map_or(0, |(_, bytes)| *bytes)
     }
     pub fn bounds(&self) -> ReaderBounds {
         self.bounds
     }
     pub fn render_lines(
         &mut self,
-        cache: &mut HistoryLayoutCache,
+        budget: usize,
         frame: &mut Frame<'_>,
         area: Rect,
         requested: u16,
-        source: ([u8; 32], Option<&str>),
+
         lines: impl FnOnce() -> Vec<Line<'static>>,
     ) -> u16 {
         self.render(
-            cache,
+            budget,
             frame,
             reader_width(area),
             requested,
-            source,
             || prepared_owned(lines()),
             |_, _| area,
         )
     }
     pub fn render_text(
         &mut self,
-        cache: &mut HistoryLayoutCache,
+        budget: usize,
         frame: &mut Frame<'_>,
         area: Rect,
         requested: u16,
-        source: ([u8; 32], Option<&str>),
+
         text: &str,
     ) -> u16 {
-        self.render_lines(cache, frame, area, requested, source, || {
+        self.render_lines(budget, frame, area, requested, || {
             crate::presentation::sanitize_plain(text, 0)
                 .0
                 .lines()
@@ -95,68 +65,39 @@ impl Reader {
     #[allow(clippy::too_many_arguments)]
     pub fn render(
         &mut self,
-        cache: &mut HistoryLayoutCache,
+        budget: usize,
         frame: &mut Frame<'_>,
         width: u16,
         requested: u16,
-        source: ([u8; 32], Option<&str>),
+
         prepare: impl FnOnce() -> Paragraph<'static>,
         area: impl FnOnce(&mut Frame<'_>, usize) -> Rect,
     ) -> u16 {
-        self.clear();
-        let (source, thread) = source;
-        let thread_bytes = thread.map_or(0, str::len);
-        let key = LayoutKey::Popup(RasterKey {
-            thread: thread.map(str::to_owned),
-            source,
-            width,
-            terminal_width: crate::ui::text_width::terminal_width_observation(),
-            style: paint_id(normal_style()),
-        });
-        if cache.budget != 0
-            && let Some(LayoutValue::Popup(raster, pin)) = cache.lookup(&key)
-        {
-            let total = usize::from(raster.area.height);
-            let area = area(frame, total);
-            self.pin = Some(pin.clone());
-            let scroll = self.position(total, area, requested);
-            copy_viewport(frame, area, raster, scroll);
-            self.scrollbar(frame, area, scroll);
-            return scroll;
-        }
-        #[cfg(test)]
-        {
-            cache.popup_builds += 1;
-        }
         let paragraph = prepare().style(normal_style());
         let total = paragraph.line_count(width.max(1));
         let area = area(frame, total);
         if area.width == 0 || area.height == 0 {
+            self.clear();
             return 0;
         }
         let scroll = self.position(total, area, requested);
-        let bytes = usize::from(width)
-            .saturating_mul(total)
-            .saturating_mul(size_of::<Cell>())
-            .saturating_add(size_of::<LayoutEntry>() + size_of::<LayoutKey>() + thread_bytes + 128);
-        if width != 0 && total != 0 && total <= usize::from(u16::MAX) && bytes <= cache.budget {
-            let extent = Rect::new(0, 0, width, total as u16);
-            let mut raster = Buffer::empty(extent);
-            (&paragraph).render(extent, &mut raster);
-            let bytes = raster.content.iter().fold(bytes, |total, cell| {
-                total.saturating_add(cell.symbol().len().saturating_mul(2))
-            });
-            copy_viewport(frame, area, &raster, scroll);
-            if bytes <= cache.budget {
-                let pin = Arc::new(());
-                self.pin = Some(pin.clone());
-                cache.admit(key, LayoutValue::Popup(raster, pin), bytes, cache.budget);
-            }
-        } else {
-            let extent = Rect::new(0, 0, width, area.height);
-            let mut raster = Buffer::empty(extent);
-            paragraph.scroll((scroll, 0)).render(extent, &mut raster);
-            copy_viewport(frame, area, &raster, 0);
+        let extent = Rect::new(0, 0, width, area.height);
+        let mut raster = self.raster.take().map_or_else(
+            || Buffer::empty(extent),
+            |(mut raster, _)| {
+                raster.resize(extent);
+                raster.reset();
+                raster
+            },
+        );
+        paragraph.scroll((scroll, 0)).render(extent, &mut raster);
+        copy_viewport(frame, area, &raster);
+        let bytes = raster.content.iter().fold(
+            size_of::<Buffer>() + raster.content.capacity() * size_of::<Cell>(),
+            |bytes, cell| bytes.saturating_add(cell.symbol().len().saturating_mul(2)),
+        );
+        if bytes <= budget {
+            self.raster = Some((raster, bytes));
         }
         self.scrollbar(frame, area, scroll);
         scroll
@@ -178,12 +119,12 @@ impl Reader {
         }
     }
 }
-fn copy_viewport(frame: &mut Frame<'_>, area: Rect, raster: &Buffer, start: u16) {
+fn copy_viewport(frame: &mut Frame<'_>, area: Rect, raster: &Buffer) {
     let extent = area.intersection(*frame.buffer_mut().area());
     let mut blank = Cell::EMPTY;
     blank.set_style(normal_style());
     for y in extent.top()..extent.bottom() {
-        let row = start.saturating_add(y - area.top());
+        let row = y - area.top();
         for x in extent.left()
             ..area
                 .left()
@@ -210,7 +151,7 @@ mod tests {
     use super::*;
     use ratatui::{Terminal, backend::TestBackend};
     fn paint(
-        cache: &mut HistoryLayoutCache,
+        budget: usize,
         reader: &mut Reader,
         lines: &[Line<'static>],
         width: u16,
@@ -221,20 +162,13 @@ mod tests {
         let mut actual = 0;
         terminal
             .draw(|frame| {
-                actual = reader.render_lines(
-                    cache,
-                    frame,
-                    frame.area(),
-                    scroll,
-                    (paint_id(("test", lines)), None),
-                    || lines.to_vec(),
-                )
+                actual = reader.render_lines(budget, frame, frame.area(), scroll, || lines.to_vec())
             })
             .unwrap();
         (terminal.backend().buffer().clone(), actual)
     }
     #[test]
-    fn cached_styled_rows_match_existing_reader_unicode_tabs_and_end_clamping() {
+    fn viewport_rows_match_existing_reader_unicode_tabs_and_end_clamping() {
         let lines = vec![
             Line::from(vec![
                 Span::styled(
@@ -249,20 +183,11 @@ mod tests {
         ];
         for width in [8, 20, 80] {
             for requested in [0, 1, 3, u16::MAX] {
-                let mut cache = HistoryLayoutCache {
-                    budget: 8 * 1024 * 1024,
-                    ..Default::default()
-                };
                 let mut reader = Reader::default();
                 let mut zero_reader = Reader::default();
                 let (cached, position) =
-                    paint(&mut cache, &mut reader, &lines, width, 4, requested);
-                let (hit, hit_position) =
-                    paint(&mut cache, &mut reader, &lines, width, 4, requested);
-                assert_eq!((hit, hit_position), (cached.clone(), position));
-                let mut uncached = HistoryLayoutCache::default();
-                let (miss, miss_position) =
-                    paint(&mut uncached, &mut zero_reader, &lines, width, 4, requested);
+                    paint(8 * 1024 * 1024, &mut reader, &lines, width, 4, requested);
+                let (miss, miss_position) = paint(0, &mut zero_reader, &lines, width, 4, requested);
                 assert_eq!((miss, miss_position), (cached.clone(), position));
                 assert_eq!(zero_reader.bounds(), reader.bounds());
                 let mut terminal = Terminal::new(TestBackend::new(width, 4)).unwrap();
@@ -286,13 +211,9 @@ mod tests {
         let mut lines = vec![Line::from("x".repeat(120_000))];
         lines.push(Line::from("original tail"));
         for budget in [0, 1024] {
-            let mut cache = HistoryLayoutCache {
-                budget,
-                ..Default::default()
-            };
             let mut reader = Reader::default();
-            let (_, first) = paint(&mut cache, &mut reader, &lines, 80, 12, 0);
-            let (last, end) = paint(&mut cache, &mut reader, &lines, 80, 12, u16::MAX);
+            let (_, first) = paint(budget, &mut reader, &lines, 80, 12, 0);
+            let (last, end) = paint(budget, &mut reader, &lines, 80, 12, u16::MAX);
             assert_eq!(first, 0);
             assert!(end > first);
             let text: String = last.content.iter().map(|cell| cell.symbol()).collect();

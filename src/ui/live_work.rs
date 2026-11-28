@@ -1230,7 +1230,7 @@ mod tests {
             let popup = ui.operations.as_ref().expect("F6 opens operations");
             let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
             terminal
-                .draw(|frame| popup.draw(frame, frame.area(), &mut Default::default()))
+                .draw(|frame| popup.draw(frame, frame.area(), 0))
                 .unwrap();
             let screen: String = terminal
                 .backend()

@@ -136,7 +136,6 @@ fn leaving_a_detail_page_drops_its_late_page_without_invalidating_the_whole_fram
     ui.apply(report(owner.clone(), "current"));
     let state = ui.management.structured_mut().unwrap();
     state.detail = Some(management::ManagementPage {
-        paint_id: [0; 32],
         source_request_id: 1,
         stale: None,
         pointer: "/run_id".into(),
@@ -936,7 +935,6 @@ fn refreshed_result_keeps_selection_and_marks_the_open_detail_stale() {
     });
     ui.management.structured_mut().unwrap().selected = 2;
     ui.management.structured_mut().unwrap().detail = Some(crate::ui::management::ManagementPage {
-        paint_id: [0; 32],
         source_request_id: 3,
         stale: None,
         pointer: "/c".into(),

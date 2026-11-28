@@ -506,7 +506,7 @@ pub(super) fn new(operation: OpKind, c: &Context) -> Form {
         conditions: Vec::new(),
         error: None,
         follows_current: false,
-        help: None,
+        help: false,
         help_scroll: std::cell::Cell::new(0),
         help_page: std::cell::Cell::new(1),
         client_confirmation: None,
@@ -569,84 +569,22 @@ fn rag(
 fn safe(value: &str) -> String {
     crate::presentation::sanitize_plain(&value.chars().take(256).collect::<String>(), 0).0
 }
-pub(super) fn confirmation_thread(operation: &ClientOperation) -> Option<&str> {
+pub(super) fn confirmation_lines_for(
+    operation: &ClientOperation,
+    language: UiLanguage,
+) -> Vec<Line<'static>> {
+    let id = operation.catalogue();
+    let mut lines = vec![
+        Line::from(super::metadata::display_label(id, language)),
+        Line::from(super::metadata::text_for(id.meaning_text(), language)),
+        Line::from(super::metadata::text_for(
+            operation.effect().text(),
+            language,
+        )),
+        Line::from(""),
+    ];
     match operation {
-        ClientOperation::Exec(options) => options.thread_id.as_deref(),
-        _ => None,
-    }
-}
-#[derive(Hash)]
-pub(super) struct ConfirmationPresentation {
-    id: OperationId,
-    effect: Effect,
-    detail: ConfirmationDetail,
-}
-
-#[derive(Hash)]
-enum ConfirmationDetail {
-    Config,
-    Exec {
-        thread: Option<String>,
-        repairs: u32,
-        timeout: u64,
-    },
-    Rag {
-        database: Option<String>,
-        semantic: bool,
-    },
-    Docs,
-}
-
-impl ConfirmationPresentation {
-    pub(super) fn retained_bytes(&self) -> usize {
-        match &self.detail {
-            ConfirmationDetail::Exec { thread, .. } => thread.as_ref(),
-            ConfirmationDetail::Rag { database, .. } => database.as_ref(),
-            ConfirmationDetail::Config | ConfirmationDetail::Docs => None,
-        }
-        .map_or(0, String::capacity)
-    }
-
-    pub(super) fn new(operation: &ClientOperation) -> Self {
-        let detail = match operation {
-            ClientOperation::Config(_) => ConfirmationDetail::Config,
-            ClientOperation::Exec(options) => ConfirmationDetail::Exec {
-                thread: options.thread_id.as_deref().map(safe),
-                repairs: options.max_repairs,
-                timeout: options.timeout_ms,
-            },
-            ClientOperation::Rag { options, .. } => ConfirmationDetail::Rag {
-                database: options
-                    .db
-                    .as_ref()
-                    .map(|path| safe(&path.to_string_lossy())),
-                semantic: matches!(
-                    options.command,
-                    crate::rag::RagCommand::Index {
-                        mode: crate::rag::IndexMode::Semantic,
-                        ..
-                    }
-                ),
-            },
-            ClientOperation::Docs(_) => ConfirmationDetail::Docs,
-        };
-        Self {
-            id: operation.catalogue(),
-            effect: operation.effect(),
-            detail,
-        }
-    }
-
-    pub(super) fn lines(&self, language: UiLanguage) -> Vec<Line<'static>> {
-        let id = self.id;
-        let mut lines = vec![
-            Line::from(super::metadata::display_label(id, language)),
-            Line::from(super::metadata::text_for(id.meaning_text(), language)),
-            Line::from(super::metadata::text_for(self.effect.text(), language)),
-            Line::from(""),
-        ];
-        match &self.detail {
-        ConfirmationDetail::Config => lines.extend([
+        ClientOperation::Config(_) => lines.extend([
             Line::from(local!(language,
                 "起動時に選択した設定ファイルへ保存します。既存ファイルは上書きしません。",
                 "Write to the configuration file selected at launch. Existing files are not overwritten.")),
@@ -654,12 +592,14 @@ impl ConfirmationPresentation {
                 "現在の所有者の設定は変えません。編集した設定の反映は再起動時です。",
                 "The running owner's settings do not change. Edited configuration takes effect on restart.")),
         ]),
-        ConfirmationDetail::Exec { thread, repairs, timeout } => {
-            let thread = match (language, thread.as_deref()) {
-                (UiLanguage::Ja, Some(id)) => format!("既存Thread: {id}"),
-                (UiLanguage::En, Some(id)) => format!("Existing Thread: {id}"),
+        ClientOperation::Exec(options) => {
+            let thread = match (language, options.thread_id.as_deref()) {
+                (UiLanguage::Ja, Some(id)) => format!("既存Thread: {}", safe(id)),
+                (UiLanguage::En, Some(id)) => format!("Existing Thread: {}", safe(id)),
                 (_, None) => local!(language, "既存Thread: なし（新規作成）", "Existing Thread: none; create a new Thread").into(),
             };
+            let repairs = options.max_repairs;
+            let timeout = options.timeout_ms;
             let sep = crate::ui::text_width::glyphs::separator();
             let limits = match language {
                 UiLanguage::Ja => format!("追加修復: 最大{repairs}回{sep}全体期限{timeout}ms"),
@@ -676,14 +616,14 @@ impl ConfirmationPresentation {
                     "The deadline or closing this screen does not stop the target Run. Its receipt ID is shown separately in the result.")),
             ]);
         }
-        ConfirmationDetail::Rag { database, semantic } => {
-            let database = match (language, database) {
-                (UiLanguage::Ja, Some(path)) => format!("独立RAG DB: {path}"),
-                (UiLanguage::En, Some(path)) => format!("Independent RAG DB: {path}"),
+        ClientOperation::Rag { options, .. } => {
+            let database = match (language, &options.db) {
+                (UiLanguage::Ja, Some(path)) => format!("独立RAG DB: {}", safe(&path.to_string_lossy())),
+                (UiLanguage::En, Some(path)) => format!("Independent RAG DB: {}", safe(&path.to_string_lossy())),
                 (_, None) => local!(language, "独立RAG DB: 起動時data-dir/rag.db", "Independent RAG DB: launch data-dir/rag.db").into(),
             };
             lines.push(Line::from(database));
-            if *semantic {
+            if matches!(options.command, crate::rag::RagCommand::Index { mode: crate::rag::IndexMode::Semantic, .. }) {
                 lines.push(Line::from(local!(language,
                     "semantic索引は埋め込みAPIを使用し、費用が発生する場合があります。",
                     "Semantic indexing uses the embedding API and may incur costs.")));
@@ -692,9 +632,9 @@ impl ConfirmationPresentation {
                 "資料ファイル自体は削除しません。登録・索引の変更は独立RAG DBへ保存します。",
                 "Source documents are not deleted. Registration and index changes are saved in the independent RAG database.")));
         }
-        ConfirmationDetail::Docs => {}
+        ClientOperation::Docs(_) => {}
     }
-        lines.extend([
+    lines.extend([
         Line::from(""),
         Line::from(local!(language,
             "相対パスはTUI起動場所を基準とします。設定・data-dirは起動時の選択を使います。",
@@ -703,8 +643,7 @@ impl ConfirmationPresentation {
             "Yで要求します。N/Escで入力内容を保ったまま戻ります。受付済みの処理は画面を閉じても取り消しません。",
             "Y submits the request. N/Esc returns with inputs intact. Closing the screen does not cancel accepted work.")),
     ]);
-        lines
-    }
+    lines
 }
 
 #[cfg(test)]
@@ -759,7 +698,7 @@ mod tests {
         let mut terminal =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
         terminal
-            .draw(|frame| operations.draw(frame, frame.area(), &mut Default::default()))
+            .draw(|frame| operations.draw(frame, frame.area(), 0))
             .unwrap();
     }
     #[test]

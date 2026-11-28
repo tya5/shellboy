@@ -516,7 +516,7 @@ impl UiState {
         if key.code == KeyCode::Char('q') && key.modifiers.contains(KeyModifiers::CONTROL) {
             self.lifecycle.begin();
             self.selection_mode = false;
-            self.confirmation = None;
+            self.close_confirmation();
             let mut actions = self.persist_all();
             actions.push(UiAction::Quit);
             return Some(actions);
