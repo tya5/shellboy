@@ -17374,6 +17374,44 @@
       "title": "UsageAttemptTotals",
       "type": "object"
     },
+    "UsageBreakdownCache": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "paired_cached_tokens": {
+          "description": "Exact unsigned decimal sum of cached tokens over requests with both counts known.",
+          "type": "string"
+        },
+        "paired_count": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "paired_input_tokens": {
+          "description": "Exact unsigned decimal sum of input tokens over requests with both counts known.",
+          "type": "string"
+        },
+        "ratio": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "unknown_pair_count": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "paired_count",
+        "unknown_pair_count",
+        "paired_input_tokens",
+        "paired_cached_tokens"
+      ],
+      "title": "UsageBreakdownCache",
+      "type": "object"
+    },
     "UsageBreakdownCoverage": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": true,
@@ -17402,6 +17440,24 @@
         "embeddings"
       ],
       "title": "UsageBreakdownCoverage",
+      "type": "object"
+    },
+    "UsageBreakdownItem": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": true,
+      "properties": {
+        "cache": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/UsageBreakdownCache"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "title": "UsageBreakdownItem",
       "type": "object"
     },
     "UsageBreakdownResult": {
@@ -17440,7 +17496,9 @@
         },
         "items": {
           "description": "Groups cover the current candidate window. The same key can recur in later windows; sum additive fields by key.",
-          "items": true,
+          "items": {
+            "$ref": "#/definitions/UsageBreakdownItem"
+          },
           "type": "array"
         },
         "malformed_compaction_records": {

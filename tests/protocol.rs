@@ -1446,8 +1446,8 @@ fn protocol_v6_handshake_and_typed_results_cover_existing_wire_modes() {
         schema["definitions"]["StatusMemoryResult"]["properties"]["caches"]["type"] == "object"
     );
     assert_eq!(
-        schema["definitions"]["UsageBreakdownResult"]["properties"]["items"]["items"],
-        Value::Bool(true)
+        schema["definitions"]["UsageBreakdownResult"]["properties"]["items"]["items"]["$ref"],
+        "#/definitions/UsageBreakdownItem"
     );
     assert_eq!(
         schema["definitions"]["ShellListItem"]["properties"]["command_characters"]["type"],

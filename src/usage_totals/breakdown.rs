@@ -1,6 +1,6 @@
 //! Finite saved-attempt scan windows; no write-worker or persistent aggregates.
 use super::*;
-use crate::protocol::{MAX_FRAME_BYTES, PageCursor, Response, UsageGetArgs};
+use crate::protocol::{MAX_FRAME_BYTES, PageCursor, Response, UsageBreakdownCache, UsageGetArgs};
 use chrono::{Duration, FixedOffset, Local, Utc};
 use sha2::{Digest, Sha256};
 
@@ -323,13 +323,18 @@ impl Group {
                 "total_tokens":self.combined.total_tokens,"coverage":"summary usage is not attributed by model"})
         };
         json!({"key":key,"model_attempts":self.attempts,"compaction":compaction,
-            "connection_rates":{"by_connection":self.rates,"coverage":"current candidate window; unknown facts excluded from counts"},
-            "total":total,
-            "input_per_request":{"states":["completed","failed","incomplete"],"known_count":n,"unknown_count":self.unknown_inputs,
-            "mean":mean,"max":self.inputs.last(),"p50":percentile(50),"p95":percentile(95),
-            "percentile_method":"nearest_rank","max_attempt":self.max_input.map(|(_, r)|r)},
-            "cache":{"ratio":(self.paired_input>0).then(||self.paired_cache as f64/self.paired_input as f64),
-                "paired_count":self.paired,"unknown_pair_count":self.unpaired}})
+        "connection_rates":{"by_connection":self.rates,"coverage":"current candidate window; unknown facts excluded from counts"},
+        "total":total,
+        "input_per_request":{"states":["completed","failed","incomplete"],"known_count":n,"unknown_count":self.unknown_inputs,
+        "mean":mean,"max":self.inputs.last(),"p50":percentile(50),"p95":percentile(95),
+        "percentile_method":"nearest_rank","max_attempt":self.max_input.map(|(_, r)|r)},
+        "cache":UsageBreakdownCache {
+            ratio: (self.paired_input > 0).then(|| self.paired_cache as f64 / self.paired_input as f64),
+            paired_count: self.paired,
+            unknown_pair_count: self.unpaired,
+            paired_input_tokens: self.paired_input.to_string(),
+            paired_cached_tokens: self.paired_cache.to_string(),
+        }})
     }
 }
 fn bucket_time(time: DateTime<FixedOffset>, group: &str, zone: Option<FixedOffset>) -> String {

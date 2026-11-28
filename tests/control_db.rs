@@ -2641,6 +2641,65 @@ async fn usage_get_default_returns_each_candidate_window_and_honors_explicit_lim
 }
 
 #[tokio::test]
+async fn usage_get_paired_cache_sums_reproduce_the_whole_period_ratio() {
+    let (_dir, store) = store().await;
+    let a = create(&store, None).await.thread_id;
+    let b = create(&store, None).await.thread_id;
+    store.database.call(move |db| {
+        for (id, thread, usage) in [
+            ("paired-a", &a, r#"{"input_tokens":100,"input_tokens_details":{"cached_tokens":10}}"#),
+            ("paired-b", &b, r#"{"input_tokens":60,"input_tokens_details":{"cached_tokens":30}}"#),
+            ("input-only", &b, r#"{"input_tokens":900}"#),
+        ] {
+            db.execute("INSERT INTO run(id,thread_id,state,created_at) VALUES(?1,?2,'completed','2026-10-30T12:00:00+00:00')", rusqlite::params![id, thread])?;
+            db.execute("INSERT INTO turn(id,thread_id,run_id,state,created_at) VALUES(?1,?2,?1,'completed','2026-10-30T12:00:00+00:00')", rusqlite::params![id, thread])?;
+            db.execute("INSERT INTO model_attempt(id,kind,thread_id,turn_id,generation,selection_revision,profile_id,model_id,reasoning_epoch,state,input_manifest_json,usage_json,started_at) VALUES(?1,'conversation',?2,?1,0,0,'test','fixture',0,'completed','{}',?3,'2026-10-30T12:00:00+00:00')", rusqlite::params![id, thread, usage])?;
+        }
+        Ok(())
+    }).await.unwrap();
+    let mut args = UsageGetArgs {
+        group_by: Some("thread".into()),
+        timezone: Some("UTC".into()),
+        since: Some("2026-10-30T00:00:00Z".into()),
+        until: Some("2026-10-31T00:00:00Z".into()),
+        limit: Some(1),
+        ..Default::default()
+    };
+    let mut paired_input = 0_u128;
+    let mut paired_cached = 0_u128;
+    for more in [true, false] {
+        let page: UsageBreakdownResult = serde_json::from_value(
+            execute(&store, Command::UsageGet(args.clone()))
+                .await
+                .result,
+        )
+        .unwrap();
+        assert_eq!(page.more, more);
+        assert_eq!(page.items.len(), 1);
+        let cache = page.items[0].cache.as_ref().unwrap();
+        paired_input += cache.paired_input_tokens.parse::<u128>().unwrap();
+        paired_cached += cache.paired_cached_tokens.parse::<u128>().unwrap();
+        args.cursor = page.next_cursor.map(Into::into);
+    }
+    assert_eq!((paired_input, paired_cached), (160, 40));
+
+    args.group_by = Some("day".into());
+    args.limit = None;
+    let whole: UsageBreakdownResult =
+        serde_json::from_value(execute(&store, Command::UsageGet(args)).await.result).unwrap();
+    assert!(!whole.more);
+    assert_eq!(whole.items.len(), 1);
+    let cache = whole.items[0].cache.as_ref().unwrap();
+    assert_eq!(
+        cache.ratio,
+        Some(paired_cached as f64 / paired_input as f64)
+    );
+    assert_eq!(cache.ratio, Some(0.25));
+    assert_eq!(cache.unknown_pair_count, 1);
+    store.database.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn thread_get_omits_totals_and_usage_get_remains_exact_without_writes() {
     let (_root, store) = store().await;
     let parent = create(&store, None).await;
