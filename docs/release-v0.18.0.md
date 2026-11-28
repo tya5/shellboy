@@ -11,7 +11,7 @@
 
 ## Interface changes
 
-- **Use the same operation ID option on every command (#457):** Every command accepts `--operation-id`. Commands that do not create an operation receipt ignore the ID; accepting it does not make their results available through receipt lookup.
+- **Use the same operation ID option on every command (#457):** Every command accepts `--operation-id`. Standalone commands ignore it, and `exec` and `chat` use their own per-step IDs. A read can carry the supplied ID without saving a receipt.
 - **Keep artifact MIME types and control page size (#457):** `artifact update` keeps the previous MIME type unless you specify a new one. `artifact list` and `artifact history` default to 50 entries per page and accept `--limit` from 1 to 200.
 - **Get a typed refusal for a self-wait (#457):** A Thread waiting for settlement is refused with `self_wait` if the condition includes its own Thread, even when other Threads are also listed.
 - **Distinguish shortened History from saved text (#459):** `history.read` display outlines report a shortened field as `truncated: true` with the retained text in `value`. If a deeply nested structure was omitted, the field reports `omitted: "deep_structure"` with an empty `value`. Bounded tool text, event kinds, and reasons for reclamation or trimming carry `text` and `truncated`. Clients choose how to display these facts rather than looking for an ellipsis or placeholder in the text. Literal ellipses in saved History are unchanged.
@@ -75,7 +75,7 @@
 
 ### インターフェースの変更
 
-- **どのコマンドでも同じ操作IDオプションを使う (#457):** すべてのコマンドが `--operation-id` を受け付けます。操作レシートを作らないコマンドではIDは無視され、結果をレシートから照会できるようにはなりません。
+- **どのコマンドでも同じ操作IDオプションを使う (#457):** すべてのコマンドが `--operation-id` を受け付けます。オーナーを使わない単独コマンドでは無視され、`exec` と `chat` は処理ごとに独自のIDを使います。読み取り要求では指定したIDを使えますが、レシートは保存されません。
 - **成果物のMIMEタイプを引き継ぎ、ページ件数を指定する (#457):** `artifact update` で新しいMIMEタイプを指定しない場合は、以前の値を引き継ぎます。`artifact list` と `artifact history` は既定で1ページ50件を返し、`--limit` には1〜200を指定できます。
 - **自分自身への待機を型付きのエラーで拒否する (#457):** Threadの処理が落ち着くのを待つ条件に自分のThreadが含まれると、他のThreadも指定されていても、`self_wait` が返ります。
 - **履歴の表示上の省略と保存済みテキストを区別 (#459):** `history.read` の表示用概要では、短縮したフィールドに `truncated: true` を付け、`value` に先頭から残したテキストを返します。深い入れ子構造を省略した場合は `omitted: "deep_structure"` を付け、`value` は空になります。長さを制限したツールのテキスト、イベント種別、回収や切り詰めの理由には `text` と `truncated` が付きます。クライアントはテキスト中の三点リーダーや代替文言を判定せず、これらの情報を使って表示できます。保存済みの履歴に含まれる三点リーダーは変わりません。
