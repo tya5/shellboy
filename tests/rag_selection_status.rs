@@ -556,7 +556,6 @@ async fn version_one_readers_reject_without_writes_then_writer_migrates_existing
     .await;
     assert_eq!(listed["ok"], true, "{listed}");
     assert!(listed.to_string().contains(original.as_str().unwrap()));
-
 }
 #[tokio::test]
 async fn semantic_preview_reports_segments_without_configuration_or_external_api() {
