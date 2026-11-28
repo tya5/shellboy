@@ -181,11 +181,11 @@ fn binary_guides_are_offline_and_independent_of_configuration_and_cwd() {
 }
 
 #[test]
-fn local_commands_reject_owner_operation_ids_and_unknown_guides_as_json() {
+fn local_docs_accepts_operation_ids_without_an_owner() {
     let root = tempfile::tempdir().unwrap();
     let (success, value) = call(root.path(), &["--operation-id", "x:y", "docs", "list"]);
-    assert!(!success);
-    assert_eq!(value["error"]["code"], "invalid_argument");
+    assert!(success && value["ok"] == true);
+    assert!(value.get("operation_id").is_none());
     let (success, value) = call(root.path(), &["docs", "get", "--id", "missing"]);
     assert!(!success && value["ok"] == false);
     assert!(!root.path().join("uncreated").exists());

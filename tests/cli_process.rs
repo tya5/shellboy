@@ -523,13 +523,6 @@ async fn headless_startup_errors_stay_on_stderr_without_opening_an_inherited_own
             vec!["serve"],
             vec!["serve", "--data-dir="],
             vec!["serve", "--unknown-headless-option"],
-            vec![
-                "serve",
-                "--data-dir",
-                "child",
-                "--operation-id",
-                "not-an-rpc",
-            ],
         ] {
             let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_shellboy"))
                 .args(args)
@@ -562,7 +555,7 @@ async fn headless_ready_accepts_cli_after_stdin_eof_and_rejects_duplicate_owner(
         std::fs::write(&config, "").unwrap();
         let data = root.path().join("child");
         let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_shellboy"))
-            .args(["serve", "--data-dir", "child", "--config"])
+            .args(["--operation-id", "ignored", "serve", "--data-dir", "child", "--config"])
             .arg(&config)
             .current_dir(root.path())
             .env("SHELLBOY_DATA_DIR", root.path().join("parent"))
@@ -831,7 +824,7 @@ async fn storage_vacuum_cli_previews_runs_and_refuses_live_owner() {
 #[test]
 fn protocol_schema_is_standalone_and_matches_the_generated_contract() {
     let output = Command::new(env!("CARGO_BIN_EXE_shellboy"))
-        .args(["protocol", "schema"])
+        .args(["--operation-id", "not-applicable", "protocol", "schema"])
         .output()
         .unwrap();
     assert!(output.status.success());
@@ -842,14 +835,6 @@ fn protocol_schema_is_standalone_and_matches_the_generated_contract() {
     );
     assert!(schema["definitions"]["Request"].is_object());
     assert!(schema["definitions"]["Response"].is_object());
-
-    let rejected = Command::new(env!("CARGO_BIN_EXE_shellboy"))
-        .args(["--operation-id", "not-applicable", "protocol", "schema"])
-        .output()
-        .unwrap();
-    assert!(!rejected.status.success());
-    let error: Value = serde_json::from_slice(&rejected.stdout).unwrap();
-    assert_eq!(error["error"]["code"], "invalid_argument");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

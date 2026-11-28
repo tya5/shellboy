@@ -96,7 +96,7 @@ pub(super) async fn execute(
             // A UI action is not a model's authenticated shell origin. Exec keeps
             // its existing multi-RPC IDs and never accepts a single operation ID.
             Ok(exec_response(
-                crate::exec_client::execute(options, &data, &context.cwd, None, None).await,
+                crate::exec_client::execute(options, &data, &context.cwd, None).await,
             ))
         }
     }

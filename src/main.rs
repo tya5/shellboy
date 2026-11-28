@@ -126,12 +126,6 @@ fn main() -> ExitCode {
                 "serve requires an explicit --data-dir DIR",
             ));
         }
-        if cli.operation_id.is_some() {
-            return shellboy::serve::startup_error(ApiError::new(
-                ErrorCode::InvalidArgument,
-                "--operation-id does not apply to serve",
-            ));
-        }
     }
     if matches!(cli.command, Some(CliCommand::Shutdown))
         && cli
@@ -191,36 +185,6 @@ fn main() -> ExitCode {
         }
     };
     let mut cli = cli;
-    if cli.operation_id.is_some()
-        && matches!(
-            cli.command,
-            Some(
-                CliCommand::Docs { .. }
-                    | CliCommand::Protocol { .. }
-                    | CliCommand::Startup(_)
-                    | CliCommand::Storage {
-                        command: shellboy::cli::StorageCommand::Check
-                            | shellboy::cli::StorageCommand::Vacuum(_)
-                    }
-                    | CliCommand::Rag(_)
-                    | CliCommand::Config {
-                        command: shellboy::cli::ConfigCliCommand::Setup(_)
-                    }
-                    | CliCommand::Thread {
-                        command: shellboy::cli::ThreadCommand::Request(_)
-                            | shellboy::cli::ThreadCommand::Export(_)
-                    }
-            )
-        )
-    {
-        return print_error(
-            ApiError::new(
-                ErrorCode::InvalidArgument,
-                "--operation-id applies to owner RPCs; docs, protocol schema, startup, rag, config init, config check, thread request, and thread export do not accept an operation ID",
-            ),
-            cli.operation_id,
-        );
-    }
     match cli.command.take() {
         Some(CliCommand::Serve) => {
             let Some(data) = cli.data_dir else {
@@ -281,14 +245,9 @@ fn main() -> ExitCode {
                 &data,
                 &cwd,
                 origin(&data),
-                cli.operation_id,
             )))
         }
         Some(CliCommand::Chat(mut options)) => {
-            if cli.operation_id.is_some() {
-                eprintln!("shellboy chat performs multiple RPCs; --operation-id is not accepted");
-                return ExitCode::from(2);
-            }
             let data = match resolve_cli_data_dir(
                 cli.data_dir.as_deref(),
                 &PathEnvironment::current(),
