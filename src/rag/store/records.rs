@@ -73,11 +73,13 @@ async fn admit(
     if record.material.extracted.text.len() > MAX_INPUT {
         return Err(err("input_limit", "Extracted text exceeds 16 MiB"));
     }
+    let chunks = prepare_chunks(record.material.extracted);
     if let Some(profile) = profile {
-        search::embed_material(store, profile, record.material.extracted).await?;
+        search::embed_chunks(store, profile, &chunks).await?;
     }
     let tx = store.db.transaction()?;
-    let (document, revision, created) = prepare(&tx, record.material, record.reference, &reader)?;
+    let (document, revision, created) =
+        prepare(&tx, record.material, record.reference, &reader, &chunks)?;
     activate(&tx, &document, &revision)?;
     tx.commit()?;
     Ok(Admission {
