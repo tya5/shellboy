@@ -58,4 +58,4 @@ list/search return `items` and `next_cursor`; get returns Markdown `text`, `sect
 
 `links` distinguish `bundled` guide links, `external` web links, and `repository` links available only in the development repository. The latter two are not bundled text. A link to development material does not imply that its file exists in your working environment.
 
-These commands do not operate on an owner or persist operation receipts. They cannot be combined with `--operation-id`. Conversation commands still require an owner running against the same data-dir.
+These commands do not operate on an owner or persist operation receipts. They ignore `--operation-id`. Conversation commands still require an owner running against the same data-dir.

@@ -866,11 +866,7 @@ pub async fn execute(
     data: &Path,
     cwd: &Path,
     origin: Option<Origin>,
-    operation: Option<String>,
 ) -> Outcome {
-    if operation.is_some() {
-        return Outcome::input("exec performs multiple RPCs; --operation-id is not accepted");
-    }
     let (schema, mut prompt, mut create) = match prepare(&options).await {
         Ok(v) => v,
         Err(e) => return Outcome::input(&e),
