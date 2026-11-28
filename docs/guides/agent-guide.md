@@ -178,10 +178,18 @@ prepared Turn. If the desired live value is already on disk, submitting it with 
 file hash updates a stale owner without rewriting the file. There is no automatic removal. Never put credentials
 in these files or claim consent was checked by the config API. Raw AGENTS JSON remains literal text.
 
+## Choose Send, Ask, or Reply
+
+Send defaults to your own Thread, Ask defaults to `human`, and Reply uses an
+existing request. Changing the verb can change the destination and who owes
+an answer. Use an explicit target and the [message examples](cli-reference.md#message-ask).
+Check acceptance with `shellboy message get --message MESSAGE_ID`; acceptance
+is not delivery, execution, or an answer.
+
 ## Reply to a request
 
 When the preamble says `Reply expected`, finish the task and
-use `shellboy message reply --message MESSAGE_ID --text 'Result and evidence'`.
+use `shellboy message reply --text 'Result and evidence' --message MESSAGE_ID`.
 Reply once to that specific applied message; an ordinary progress message or a
 Turn end message is not its reply. A reply is your final answer and closes the
 request, so send interim status with `shellboy message send`, not `message reply`.
@@ -293,8 +301,11 @@ shellboy shell get --execution WORK_EXECUTION_ID
 shellboy shell read --execution WORK_EXECUTION_ID --encoding UTF-8 --limit-bytes 65536
 ```
 
-The wait process exiting successfully is not the work process succeeding. Check its
-wait outcome, then the target execution's exit code or signal and output completeness.
+The wait process exiting successfully is not the work process succeeding. Check
+its outcome, then the target execution's exit code or signal and output
+completeness separately. Keep each read cursor with its execution; follow the
+[shell output guide](shell.md#raw-output-encoding-and-cursors) if raw bytes
+are unavailable.
 
 ### Start at the end of a long shell log
 
@@ -351,7 +362,7 @@ When you supervise several Threads and want to know when to look again, one long
 replaces repeated `thread list` / `run get` calls:
 
 ```sh
-shellboy events wait                       # baseline: returns a cursor at once
+shellboy events wait --thread CHILD_A --thread CHILD_B  # baseline
 shellboy events wait --after 'CURSOR' --thread CHILD_A --thread CHILD_B --timeout-ms 30000
 ```
 
@@ -363,9 +374,11 @@ for tools and clients outside a model Turn.
 `status:"changed"` lists the Threads that changed (`changes[].thread_id`); then read
 their saved state (`thread get`, `turn get`, `history list`); `thread get.activity` shows the
 latest Run, Turn and attempt state, recovery reason and owned shell count in one read. Keep `result.cursor`, even
-after `timeout`. `more:true` means call again immediately. `resync_required` means
-re-read every Thread you track. Hints coalesce and are not data; for a conclusion that
-must not miss a transition, use `wait` with `thread_settled` (see below). Details:
+after `timeout`. While `more:true`, call again immediately with the returned
+cursor and the same filters, then reread the indicated saved facts. On
+`resync_required`, drop tentative previews, reread everything you track, and
+continue from the returned cursor. Hints coalesce; they are not a full timeline.
+Details:
 [CLI reference](cli-reference.md#change-hints-events-wait-243).
 
 `events wait --reasoning-activity` is for UI clients that want progress metadata without receiving model text. It reports active local request attempts in `reasoning_activity`, including before content arrives. `elapsed_ms` measures time since the local stream attempt started; `received_bytes` is absent until reasoning deltas arrive and then counts their UTF-8 bytes, not tokens. No reasoning content is exposed. `events wait --text` is a separate opt-in that returns unsaved answer deltas; reasoning content is excluded from `live_text` even when this flag is set. Do not use either option to follow another Thread: the text remains unsaved/lossy and retries replace it. Wait for the Thread to settle and read saved history. `events wait --output` lists which shell executions committed output after the cursor (IDs only), and `index_changed`/`retention_changed` say that index state or saved-data availability changed; these are UI hints too. To follow one shell's output, wait with `shell_output` and the `shell read` cursor.
@@ -387,7 +400,11 @@ dependency cycles are not detected and can time out.
 Keep `result.cursor` even on timeout and pass it with unchanged conditions.
 Read `result.snapshot.changes`; `snapshot.more` means continue with that cursor.
 This also catches a finish/restart or recovery/resume between calls and survives
-owner restart. `satisfied` does not imply success or authorize recovery/retry; `recovery_wait`
+owner restart. A wait matches any condition, so inspect `matched`. Compare the
+settlement's Run and (when present) Turn IDs with the IDs returned by your action
+before attributing the transition. With no match, distinguish [CLI admission
+exhaustion from an owner timeout](cli-reference.md#read-a-wait-outcome).
+`satisfied` does not imply success or authorize recovery/retry; `recovery_wait`
 is a reported settled state, not a terminal Run. Do not automatically replay
 an interrupted wait; inspect the current state and continue from the saved
 cursor with unchanged conditions if observation is still needed.
