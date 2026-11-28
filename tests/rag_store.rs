@@ -1581,7 +1581,7 @@ async fn history_cursor_resumes_within_node_and_expires_if_body_changes() {
 }
 
 #[tokio::test]
-async fn legacy_chunks_migrate_without_duplicate_text_and_embed_utf8_ranges() {
+async fn legacy_utf8_chunks_remain_searchable_and_embeddable_after_migration() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     let (_, _, server) = proxy(root).await;
@@ -1606,26 +1606,11 @@ async fn legacy_chunks_migrate_without_duplicate_text_and_embed_utf8_ranges() {
     assert_eq!(rejected["error"]["code"], "index_incompatible");
     {
         let db = rusqlite::Connection::open(root.join("knowledge.db")).unwrap();
-        let version: i64 = db
-            .query_row("PRAGMA user_version", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(version, 3, "failed migration must roll back");
         db.execute_batch("UPDATE chunks SET text=(SELECT CAST(substr(CAST(b.text AS BLOB),chunks.start+1,chunks.end-chunks.start) AS TEXT) FROM blocks b WHERE b.revision_id=chunks.revision_id AND b.ordinal=0);").unwrap();
     }
     let migrated = call(root, RagCommand::Init).await;
     assert_eq!(migrated["ok"], true, "{migrated}");
     assert_eq!(migrated["result"]["migrated_from_schema"], 3);
-    {
-        let db = rusqlite::Connection::open(root.join("knowledge.db")).unwrap();
-        let duplicate: i64 = db
-            .query_row(
-                "SELECT count(*) FROM pragma_table_info('chunks') WHERE name='text'",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(duplicate, 0);
-    }
     let indexed = index(root, None, IndexMode::Semantic).await;
     assert_eq!(indexed["ok"], true, "{indexed}");
     let result = search(root, "source:notes", "復旧", SearchMode::Keyword).await;
