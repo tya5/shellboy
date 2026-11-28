@@ -135,6 +135,26 @@ pub(super) async fn read(
     control: &Control,
     args: ServiceEndpointArgs,
 ) -> Result<ServiceEndpoint, ApiError> {
+    read_with(control, args, |read_path| async move {
+        let deadline = tokio::time::Instant::now()
+            + Duration::from_millis(control.store.config.io.file_prepare_timeout_ms);
+        control
+            .attachments
+            .workers
+            .execute(deadline, control.stop.child_token(), move || {
+                read_file(&read_path)
+            })
+            .await
+            .map_err(|_| unavailable("service_endpoint_unavailable"))
+    })
+    .await
+}
+
+async fn read_with<F: Future<Output = Result<ServiceEndpoint, ApiError>>>(
+    control: &Control,
+    args: ServiceEndpointArgs,
+    open: impl FnOnce(PathBuf) -> F,
+) -> Result<ServiceEndpoint, ApiError> {
     let selector = args.clone();
     let execution = control
         .store
@@ -147,16 +167,7 @@ pub(super) async fn read(
         .await
         .map_err(storage_error)?;
     let read_path = path(&control.data_dir, &control.store.instance_id, &execution);
-    let deadline = tokio::time::Instant::now()
-        + Duration::from_millis(control.store.config.io.file_prepare_timeout_ms);
-    let value = control
-        .attachments
-        .workers
-        .execute(deadline, control.stop.child_token(), move || {
-            read_file(&read_path)
-        })
-        .await
-        .map_err(|_| unavailable("service_endpoint_unavailable"));
+    let value = open(read_path).await;
     control
         .store
         .database
@@ -276,6 +287,48 @@ mod tests {
                 .unwrap()
                 .0
         );
+        control.shutdown().await.unwrap();
+        owner.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn admitted_endpoint_read_refuses_after_stop_commits() {
+        let (_root, owner, control, accepted) =
+            super::super::driver::preparation_tests::fixture("http://127.0.0.1:1/v1").await;
+        let execution = uuid::Uuid::new_v4().to_string();
+        let saved = execution.clone();
+        owner.db.call(move |db| {
+            db.execute("INSERT INTO schedule(id,thread_id,kind,enabled,cwd,command) VALUES('service',?1,'service',1,'.','echo fixture')", [&accepted.thread_id])?;
+            db.execute("INSERT INTO shell_execution(id,schedule_id,operation_id,state,cwd,shell_json,input_encoding,output_encoding,stdin_state,started_at) VALUES(?1,'service',?1,'running','.','{}','utf-8','utf-8','closed','2020-01-01T00:00:00Z')", [&saved])?;
+            Ok(())
+        }).await.unwrap();
+        let publication = Publication::create(&control, &execution).await.unwrap();
+        std::fs::write(
+            publication.env_value(),
+            br#"{"port":32101,"token":"fixture"}"#,
+        )
+        .unwrap();
+        let stopping = &control;
+        let result = read_with(
+            &control,
+            ServiceEndpointArgs {
+                service_id: Some("service".into()),
+                thread_id: None,
+                name: None,
+            },
+            |path| async move {
+                let endpoint = read_file(&path)?;
+                assert_eq!(endpoint.port, 32101);
+                stopping.signal_shell(execution, false, None).await?;
+                Ok(endpoint)
+            },
+        )
+        .await;
+        let Err(error) = result else {
+            panic!("an in-flight read returned a stopped endpoint");
+        };
+        assert_eq!(error.details.unwrap()["reason"], "service_not_running");
+        assert_eq!(publication.retire(&control).await, None);
         control.shutdown().await.unwrap();
         owner.shutdown().await.unwrap();
     }

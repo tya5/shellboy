@@ -795,7 +795,6 @@ pub(super) fn disable_services(
 pub(super) struct ServiceSettlement {
     id: String,
     thread: String,
-    prior_state: String,
     prior_reason: Option<String>,
 }
 
@@ -803,7 +802,7 @@ pub(super) fn service_settlement(
     tx: &Transaction<'_>,
     execution: &str,
 ) -> rusqlite::Result<Option<ServiceSettlement>> {
-    tx.query_row("SELECT q.id,q.thread_id,s.state,s.end_reason FROM shell_execution s JOIN schedule q ON q.id=s.schedule_id WHERE s.id=?1 AND q.kind='service'", [execution], |r| Ok(ServiceSettlement {id:r.get(0)?,thread:r.get(1)?,prior_state:r.get(2)?,prior_reason:r.get(3)?})).optional()
+    tx.query_row("SELECT q.id,q.thread_id,s.end_reason FROM shell_execution s JOIN schedule q ON q.id=s.schedule_id WHERE s.id=?1 AND q.kind='service' AND s.state IN ('starting','running','stopping')", [execution], |r| Ok(ServiceSettlement {id:r.get(0)?,thread:r.get(1)?,prior_reason:r.get(2)?})).optional()
 }
 
 impl ServiceSettlement {
@@ -818,7 +817,7 @@ impl ServiceSettlement {
             return Ok(None);
         }
         disable_services(tx, &self.id, false)?;
-        if !matches!(self.prior_state.as_str(), "starting" | "running") {
+        if self.prior_reason.is_some() {
             return Ok(None);
         }
         let (state, code, reason, signal): (String,Option<i32>,Option<String>,Option<i32>) = tx.query_row("SELECT state,exit_code,end_reason,json_extract(shell_json,'$.completion.exit_signal') FROM shell_execution WHERE id=?1",[execution],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)))?;
