@@ -69,7 +69,7 @@ impl FileIndexPolicy {
         }
         let provenance = json!({"path":path.to_string_lossy(),"source_hash":source_hash,"content_kind":"extracted"});
         let reference = records::file_ref(source, key);
-        records::admit_batch(
+        let admission = records::admit_batch(
             store,
             [records::Record {
                 reference: &reference,
@@ -91,11 +91,7 @@ impl FileIndexPolicy {
         .pop()
         .expect("single record outcome")?;
         counts.text_bytes += extracted.text.len();
-        counts.segments += extracted
-            .blocks
-            .iter()
-            .map(|block| crate::index::split_text(&block.text, SPLIT, 0).len())
-            .sum::<usize>();
+        counts.segments += admission.chunk_count;
         counts.changed += 1;
         counts.processed += 1;
         Ok(())

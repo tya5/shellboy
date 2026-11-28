@@ -12,6 +12,7 @@ pub(super) struct Admission {
     pub document: String,
     pub revision: String,
     pub created: bool,
+    pub chunk_count: usize,
 }
 
 pub(super) async fn admit_batch<'a>(
@@ -86,6 +87,7 @@ async fn admit(
         document,
         revision,
         created,
+        chunk_count: chunks.len(),
     })
 }
 
