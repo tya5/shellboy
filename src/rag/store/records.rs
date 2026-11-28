@@ -3,7 +3,8 @@ use super::*;
 
 pub(super) struct Record<'a> {
     pub reference: &'a str,
-    pub reader_args: &'a [&'a str],
+    pub reader: &'a Value,
+    pub metadata: &'a Value,
     pub material: RevisionInput<'a>,
 }
 
@@ -18,13 +19,28 @@ pub(super) async fn admit_batch<'a>(
     records: impl IntoIterator<Item = Record<'a>>,
     profile: Option<&search::Profile>,
 ) -> Result<Vec<Result<Admission>>> {
-    const MAX_RECORDS: usize = 32;
-    let records: Vec<_> = records.into_iter().take(MAX_RECORDS + 1).collect();
-    if records.len() > MAX_RECORDS {
-        return Err(err("input_limit", "Record batch exceeds 32 records"));
-    }
-    let mut outcomes = Vec::with_capacity(records.len());
+    let mut text_work = 0usize;
+    let mut envelope_work = 0usize;
+    let mut batch = Vec::new();
     for record in records {
+        text_work = text_work.saturating_add(record.material.extracted.text.len());
+        envelope_work = envelope_work
+            .saturating_add(record.reference.len())
+            .saturating_add(record.metadata.to_string().len())
+            .saturating_add(record.reader.to_string().len());
+        if batch.len() == crate::protocol::MAX_LIST_LIMIT as usize
+            || text_work > MAX_INPUT
+            || envelope_work > MAX_INPUT
+        {
+            return Err(err(
+                "input_limit",
+                "Record batch exceeds the page or work limit",
+            ));
+        }
+        batch.push(record);
+    }
+    let mut outcomes = Vec::with_capacity(batch.len());
+    for record in batch {
         outcomes.push(admit(store, record, profile).await);
     }
     Ok(outcomes)
@@ -41,11 +57,17 @@ async fn admit(
             "Record ref must contain 1..=8192 bytes",
         ));
     }
-    if record.material.provenance.to_string().len() > 64 * 1024 {
+    if !record.metadata.is_object() {
+        return Err(err(
+            "invalid_argument",
+            "Record metadata must be a JSON object",
+        ));
+    }
+    if record.metadata.to_string().len() > 64 * 1024 {
         return Err(err("input_limit", "Record metadata exceeds 64 KiB"));
     }
-    let reader_args = serde_json::json!(record.reader_args).to_string();
-    if reader_args.len() > 64 * 1024 {
+    let reader = record.reader.to_string();
+    if reader.len() > 64 * 1024 {
         return Err(err("input_limit", "Record reader exceeds 64 KiB"));
     }
     if record.material.extracted.text.len() > MAX_INPUT {
@@ -55,8 +77,7 @@ async fn admit(
         search::embed_material(store, profile, record.material.extracted).await?;
     }
     let tx = store.db.transaction()?;
-    let (document, revision, created) =
-        prepare(&tx, record.material, record.reference, &reader_args)?;
+    let (document, revision, created) = prepare(&tx, record.material, record.reference, &reader)?;
     activate(&tx, &document, &revision)?;
     tx.commit()?;
     Ok(Admission {
@@ -124,7 +145,8 @@ mod tests {
         let metadata = json!({"original_path": root.path().join("nonexistent")});
         let record = |key| Record {
             reference: key,
-            reader_args: &["fixture"],
+            reader: &Value::Null,
+            metadata: &metadata,
             material: RevisionInput {
                 source: "@derived",
                 key,
@@ -137,7 +159,7 @@ mod tests {
         };
         let invalid_metadata = json!({"too_large": "x".repeat(64 * 1024)});
         let mut invalid = record("opaque:rejected");
-        invalid.material.provenance = &invalid_metadata;
+        invalid.metadata = &invalid_metadata;
         let mut outcomes = admit_batch(
             &mut store,
             [record("opaque:first"), invalid, record("opaque:second")],

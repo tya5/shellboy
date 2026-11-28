@@ -1,14 +1,11 @@
 mod migrate;
 mod observation;
-mod original;
-pub(super) use original::read as read_file_original;
 
 mod records;
 mod scan;
 mod sync;
 use super::*;
 use fs2::FileExt;
-pub(super) use records::file_ref;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use sha2::{Digest, Sha256};
 use std::{
@@ -22,7 +19,7 @@ const SCHEMA: &str = "
 CREATE TABLE meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);
 CREATE TABLE sources(id TEXT PRIMARY KEY,name TEXT UNIQUE NOT NULL,root TEXT NOT NULL,kind TEXT NOT NULL,last_scan TEXT,error TEXT,exclude_json TEXT NOT NULL DEFAULT '[]');
 CREATE TABLE documents(id TEXT PRIMARY KEY,source_id TEXT NOT NULL REFERENCES sources(id),key TEXT NOT NULL,active_revision TEXT,status TEXT NOT NULL DEFAULT 'ready',error TEXT,UNIQUE(source_id,key));
-CREATE TABLE revisions(id TEXT PRIMARY KEY,document_id TEXT NOT NULL REFERENCES documents(id),source_hash TEXT NOT NULL,body_hash TEXT NOT NULL,extractor TEXT NOT NULL,kind TEXT NOT NULL,title TEXT NOT NULL,provenance TEXT NOT NULL,created_at TEXT NOT NULL,reference TEXT NOT NULL,reader_args TEXT NOT NULL);
+CREATE TABLE revisions(id TEXT PRIMARY KEY,document_id TEXT NOT NULL REFERENCES documents(id),source_hash TEXT NOT NULL,body_hash TEXT NOT NULL,extractor TEXT NOT NULL,kind TEXT NOT NULL,title TEXT NOT NULL,provenance TEXT NOT NULL,created_at TEXT NOT NULL,reference TEXT NOT NULL,reader TEXT NOT NULL);
 CREATE TABLE blocks(revision_id TEXT NOT NULL REFERENCES revisions(id),ordinal INTEGER NOT NULL,text TEXT NOT NULL,location TEXT NOT NULL,PRIMARY KEY(revision_id,ordinal));
 CREATE TABLE chunks(id TEXT PRIMARY KEY,revision_id TEXT NOT NULL REFERENCES revisions(id),ordinal INTEGER NOT NULL,start INTEGER NOT NULL,end INTEGER NOT NULL,hash TEXT NOT NULL,location TEXT NOT NULL,UNIQUE(revision_id,ordinal));
 CREATE TABLE spaces(id TEXT PRIMARY KEY,dimension INTEGER NOT NULL,profile TEXT NOT NULL,model TEXT NOT NULL,endpoint_hash TEXT NOT NULL,table_name TEXT NOT NULL);
@@ -371,7 +368,7 @@ pub(super) fn prepare(
     tx: &rusqlite::Transaction<'_>,
     input: RevisionInput<'_>,
     reference: &str,
-    reader_args: &str,
+    reader: &str,
 ) -> Result<(String, String, bool)> {
     let RevisionInput {
         source,
@@ -389,7 +386,7 @@ pub(super) fn prepare(
     let body_hash = hash(extracted.text.as_bytes());
     let revision = hash(
         format!(
-            "{document}\0{source_hash}\0{body_hash}\0{}\0{kind}\0{}\0{reference}\0{reader_args}",
+            "{document}\0{source_hash}\0{body_hash}\0{}\0{kind}\0{}",
             extracted.extractor, provenance
         )
         .as_bytes(),
@@ -419,7 +416,7 @@ pub(super) fn prepare(
             provenance.to_string(),
             chrono::Utc::now().to_rfc3339(),
             reference,
-            reader_args
+            reader
         ],
     )?;
     let mut offset = 0usize;
@@ -773,7 +770,8 @@ pub(super) async fn ingest(
         &mut s,
         [records::Record {
             reference: &reference,
-            reader_args: &["rag", "get", "--ref", &reference],
+            reader: &json!({"path": source_file.to_string_lossy()}),
+            metadata: &metadata,
             material: RevisionInput {
                 source: "@derived",
                 key: id,

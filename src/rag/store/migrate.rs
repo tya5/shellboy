@@ -58,10 +58,10 @@ pub(super) fn run(db: &Connection, version: i64) -> Result<()> {
     if version < 6 {
         tx.execute_batch(include_str!("next_retire_builtin_docs.sql"))?;
     }
-    tx.execute_batch("ALTER TABLE revisions ADD COLUMN reference TEXT NOT NULL DEFAULT ''; ALTER TABLE revisions ADD COLUMN reader_args TEXT NOT NULL DEFAULT '[]';")?;
+    tx.execute_batch("ALTER TABLE revisions ADD COLUMN reference TEXT NOT NULL DEFAULT ''; ALTER TABLE revisions ADD COLUMN reader TEXT NOT NULL DEFAULT 'null';")?;
     {
         let mut query = tx.prepare(
-            "SELECT r.id,d.source_id,d.key FROM revisions r JOIN documents d ON d.id=r.document_id",
+            "SELECT r.id,d.source_id,d.key,r.provenance FROM revisions r JOIN documents d ON d.id=r.document_id",
         )?;
         let mut rows = query.query([])?;
         while let Some(row) = rows.next()? {
@@ -69,10 +69,17 @@ pub(super) fn run(db: &Connection, version: i64) -> Result<()> {
             let source: String = row.get(1)?;
             let key: String = row.get(2)?;
             let reference = super::records::file_ref(&source, &key);
-            let args = serde_json::json!(["rag", "get", "--ref", reference]).to_string();
+            let provenance: serde_json::Value = serde_json::from_str(&row.get::<_, String>(3)?)
+                .map_err(|_| err("index_incompatible", "Invalid saved RAG provenance"))?;
+            let path = provenance.get(if source == "@derived" {
+                "original_path"
+            } else {
+                "path"
+            });
+            let reader = serde_json::json!({"path":path}).to_string();
             tx.execute(
-                "UPDATE revisions SET reference=?2,reader_args=?3 WHERE id=?1",
-                rusqlite::params![id, reference, args],
+                "UPDATE revisions SET reference=?2,reader=?3 WHERE id=?1",
+                rusqlite::params![id, reference, reader],
             )?;
         }
     }

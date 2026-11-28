@@ -68,7 +68,7 @@ fn retired_docs_scope_does_not_create_a_database() {
 }
 
 #[test]
-fn file_owner_read_observes_live_bytes_without_replacing_the_indexed_excerpt() {
+fn file_locators_leave_original_reads_to_the_filesystem() {
     let root = tempfile::tempdir().unwrap();
     let root = root.path();
     setup(root);
@@ -76,38 +76,23 @@ fn file_owner_read_observes_live_bytes_without_replacing_the_indexed_excerpt() {
     let hit = &found["result"]["items"][0];
     let locator = hit["ref"].as_str().unwrap();
     assert!(locator.starts_with("file:") && locator.ends_with("/notes.md"));
-    assert!(
-        hit["excerpt"]
-            .as_str()
-            .unwrap()
-            .contains("SHELLBOY_KNOWLEDGE_OLD")
-    );
-    let original = call(root, &["get", "--ref", locator, "--limit-bytes", "8"], true);
+    let path = Path::new(hit["owner_read"]["path"].as_str().unwrap());
+    let bytes = std::fs::read(path).unwrap();
+    use sha2::{Digest, Sha256};
     assert_eq!(
-        original["result"]["fingerprint"],
-        hit["indexed_fingerprint"]
+        hit["indexed_fingerprint"],
+        format!("{:x}", Sha256::digest(&bytes))
     );
-    assert_eq!(original["result"]["matches_indexed"], true);
-    let cursor = original["result"]["next_cursor"].as_str().unwrap();
-    let path = root.join("materials/notes.md");
-    std::fs::write(&path, "current owner bytes").unwrap();
-    let changed = call(root, &["get", "--ref", locator], true);
-    assert_eq!(changed["result"]["text"], "current owner bytes");
-    assert_eq!(changed["result"]["matches_indexed"], false);
-    assert_ne!(changed["result"]["fingerprint"], hit["indexed_fingerprint"]);
-    let stale = call(root, &["get", "--ref", locator, "--cursor", cursor], false);
-    assert_eq!(stale["error"]["code"], "cursor_expired");
     std::fs::remove_file(path).unwrap();
-    let gone = call(root, &["get", "--ref", locator], false);
-    assert_eq!(gone["error"]["code"], "original_unavailable");
-    assert_eq!(
-        search(root, "SHELLBOY_KNOWLEDGE_OLD")["result"]["items"][0]["excerpt"],
-        hit["excerpt"]
-    );
+    let token = hit["reference"].as_str().unwrap();
+    let saved = call(root, &["get", "--ref", token], true);
+    assert_eq!(saved["result"]["text"], String::from_utf8(bytes).unwrap());
+    let again = search(root, "SHELLBOY_KNOWLEDGE_OLD");
+    assert_eq!(again["result"]["items"][0]["excerpt"], hit["excerpt"]);
 }
 
 #[test]
-fn directly_registered_file_reads_by_advertised_ref() {
+fn directly_registered_file_advertises_its_path() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     std::fs::write(root.join("direct.md"), "direct fixture contents").unwrap();
@@ -120,9 +105,11 @@ fn directly_registered_file_reads_by_advertised_ref() {
     call(root, &["index", "--source", "notes"], true);
     let hits = search(root, "direct fixture");
     let hit = &hits["result"]["items"][0];
-    let read = call(root, &["get", "--ref", hit["ref"].as_str().unwrap()], true);
-    assert_eq!(read["result"]["text"], "direct fixture contents");
-    assert_eq!(read["result"]["fingerprint"], hit["indexed_fingerprint"]);
+    let path = hit["owner_read"]["path"].as_str().unwrap();
+    assert_eq!(
+        std::fs::read_to_string(path).unwrap(),
+        "direct fixture contents"
+    );
 }
 
 #[test]
@@ -258,9 +245,6 @@ fn external_explanations_are_idempotent_and_not_overwritten_by_file_sync() {
         "explanation.md",
     ];
     let first = call(root, &words, true);
-    let again = call(root, &words, true);
-    assert_eq!(first["result"]["revision"], again["result"]["revision"]);
-    call(root, &["index"], true);
     let found = call(
         root,
         &[
@@ -273,6 +257,19 @@ fn external_explanations_are_idempotent_and_not_overwritten_by_file_sync() {
         true,
     );
     let reference = found["result"]["items"][0]["reference"].as_str().unwrap();
+    {
+        // Build the previous schema shape without changing any saved identity or payload.
+        let db = rusqlite::Connection::open(root.join("knowledge.db")).unwrap();
+        db.execute_batch("ALTER TABLE revisions DROP COLUMN reader; ALTER TABLE revisions DROP COLUMN reference; PRAGMA user_version=6;").unwrap();
+    }
+    let again = call(root, &words, true);
+    assert_eq!(
+        first["result"]["document_id"],
+        again["result"]["document_id"]
+    );
+    assert_eq!(first["result"]["revision"], again["result"]["revision"]);
+    assert_eq!(again["result"]["created"], false);
+    call(root, &["index"], true);
     let mut cursor: Option<String> = None;
     let mut text = String::new();
     loop {
