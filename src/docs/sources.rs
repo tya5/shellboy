@@ -1154,7 +1154,6 @@ mod tests {
     use super::*;
 
     #[cfg(unix)]
-    #[cfg(unix)]
     #[test]
     fn a_non_unicode_reader_scope_does_not_hide_the_search_hit() {
         use std::os::unix::ffi::OsStrExt;
@@ -1211,6 +1210,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn deep_escaped_search_resumes_with_the_production_cursor_limit() {
         let root = tempfile::tempdir().unwrap();
