@@ -1515,6 +1515,65 @@ fn reasoning_ranges_follow_original_unicode_text_and_never_include_opaque_items(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn public_history_read_distinguishes_reasoning_from_visible_text() {
+    use serde_json::json;
+    use shellboy::protocol::{Command, HistoryBody, HistoryReadArgs};
+
+    let root = tempfile::tempdir().unwrap();
+    let data = root.path().join("data");
+    let owner = DataOwner::start(None, Some(data.clone()), root.path().into())
+        .await
+        .unwrap();
+    owner.db.call(|db| {
+        let tx = db.transaction()?;
+        tx.execute("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('mixed','/','','fixture','model','2026-01-01T00:00:00Z')", [])?;
+        shellboy::history::append_node(&tx, "mixed", "answer", None, "assistant_response", &json!({"output":[
+            {"type":"message","role":"assistant","content":[{"type":"output_text","text":"ordinary prose"}]},
+            {"type":"reasoning","summary":[{"type":"summary_text","text":"考え"}]},
+            {"type":"message","role":"assistant","content":[{"type":"output_text","text":"後半"}]}
+        ]}), "2026-01-01T00:00:00Z")?;
+        tx.commit()?;
+        Ok(())
+    }).await.unwrap();
+    let control = Control::new(&owner, root.path().into());
+    let (rpc, receiver) = tokio::sync::mpsc::channel(8);
+    let server = LocalServer::bind(&owner, rpc).await.unwrap();
+    let dispatcher = tokio::spawn(control.clone().serve(receiver));
+    control.start().await.unwrap();
+    let request: HistoryReadArgs = serde_json::from_value(json!({
+        "node_id":"answer", "display":{"position":{"kind":"absolute","offset":0},"selection":{"thread_id":"mixed"}}
+    })).unwrap();
+    let response = watchdog(
+        "read mixed History display",
+        shellboy::ipc::call(&data, Command::HistoryRead(request), None, None),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(response.ok, "{:?}", response.error);
+    let body: HistoryBody = serde_json::from_value(response.result.unwrap()).unwrap();
+    let display = body.display.unwrap();
+    let [reasoning] = display.reasoning.as_slice() else {
+        panic!("expected just the reasoning span");
+    };
+    let chars: Vec<_> = body.text.chars().collect();
+    let start = usize::try_from(reasoning.start - display.page.start).unwrap();
+    let end = usize::try_from(reasoning.end - display.page.start).unwrap();
+    assert_eq!(chars[start..end].iter().collect::<String>(), "考え");
+    assert!(
+        chars[..start]
+            .iter()
+            .collect::<String>()
+            .contains("ordinary prose")
+    );
+    assert!(chars[end..].iter().collect::<String>().contains("後半"));
+    server.shutdown().await.unwrap();
+    dispatcher.await.unwrap();
+    control.shutdown().await.unwrap();
+    owner.shutdown().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn queued_database_query_does_not_delay_quit_grace_notification() {
     let root = tempfile::tempdir().unwrap();
     let config = root.path().join("config.toml");
