@@ -2056,6 +2056,7 @@ mod tests {
         fn configure(ui: &mut UiState) {
             let body = HistoryBody {
                 display: None,
+                fingerprint: None,
                 node_id: "node-fixture".into(), kind: "assistant_response".into(),
                 text: "RAW-ORIGINAL-CONTENT".into(),
                 context: serde_json::from_value(serde_json::json!({"state":"present","node_id":"node-fixture","created_at":"2026-10-25T00:00:00Z"})).unwrap(),
@@ -2129,6 +2130,7 @@ mod tests {
         let original = "RAW ORIGINAL: abc 123\nsecond line".to_owned();
         let body = HistoryBody {
             display: None,
+            fingerprint: None,
             node_id: "source-node".into(),
             kind: "assistant_response".into(),
             text: original.clone(),
@@ -3364,6 +3366,7 @@ mod tests {
         );
         let body = HistoryBody {
             display: None,
+            fingerprint: None,
             node_id: "source-node".into(),
             kind: "assistant_response".into(),
             text: (0..100).map(|index| format!("row {index:03}\n")).collect(),
@@ -3588,6 +3591,7 @@ mod tests {
         let text = "\x1b[31m\t日本語の原文\n".repeat(2000);
         let body = HistoryBody {
             display: None,
+            fingerprint: None,
             node_id: "source-node".into(),
             kind: "assistant_response".into(),
             text: text.clone(),
