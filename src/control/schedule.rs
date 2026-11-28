@@ -920,7 +920,6 @@ pub(super) async fn delete(
     use crate::protocol::{Command, ErrorCode};
     let command = request.command;
     let prepare = command.clone();
-    // Removing a definition or Thread drops executions whose raw markers stay.
     let prepared = async {
         let publications = control.publications.clone();
         let (targets, executions) = control
@@ -1634,19 +1633,6 @@ mod tests {
             Ok(())
         }).await.unwrap();
         let signals = owner.db.signals().clone();
-        // A maintenance pass for exactly the kind a producer emitted; the
-        // owner's running loop may take the mark first, so it is read from
-        // the producer record and the pending work from the database.
-        let maintain = || {
-            assert!(
-                signals
-                    .take_seen()
-                    .contains(crate::maintenance::Work::RawMarkers)
-            );
-            let mut set = crate::maintenance::WorkSet::default();
-            set.insert(crate::maintenance::Work::RawMarkers);
-            control.gc.collect_kinds(set, Utc::now())
-        };
         let removed = control
             .request(Request::new(
                 format!(
@@ -1667,8 +1653,11 @@ mod tests {
         );
         // The weekly run is still its definition's latest; the real reservation
         // supersedes it after its output was already collected.
+        signals.take_seen(); // Discard startup and removal marks.
         dispatch(&control).await.unwrap();
-        maintain().await.unwrap();
+        let work = signals.take_seen();
+        assert!(work.contains(crate::maintenance::Work::RawMarkers));
+        control.gc.collect_kinds(work, Utc::now()).await.unwrap();
         assert_eq!(
             output.get("weekly-run").await.unwrap_err().code,
             ErrorCode::TargetUnavailable

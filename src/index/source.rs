@@ -123,11 +123,8 @@ impl IndexService {
                 else {
                     return Ok(None);
                 };
-                let raw = RawWitness::for_node(db, &node, false)?;
-                let raw = match raw {
-                    Some((witness, _)) if witness.is_current(db)? => Some(witness),
-                    _ => None,
-                };
+                let raw = RawWitness::for_node(db, &node, false)?
+                    .and_then(|(witness, eligible)| eligible.then_some(witness));
                 let mut statement = db.prepare(attachment_ref_sql)?;
                 let paths = statement
                     .query_map([&node], |row| row.get::<_, String>(0))?

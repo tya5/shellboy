@@ -16,11 +16,11 @@ impl RawWitness {
         db: &Connection,
         node: &str,
         terminal_only: bool,
-    ) -> rusqlite::Result<Option<(Self, String)>> {
+    ) -> rusqlite::Result<Option<(Self, bool)>> {
         let sql = if terminal_only {
-            "SELECT e.id,e.retention_generation,e.saved_sequence,e.output_encoding,e.state FROM tool_result r JOIN tool_call c ON c.group_id=r.group_id AND c.call_id=r.call_id JOIN shell_execution e ON e.id=c.operation_id OR e.operation_id=c.operation_id WHERE r.node_id=?1 AND e.state IN('exited','failed','stopped')"
+            "SELECT e.id,e.retention_generation,e.saved_sequence,e.output_encoding,(e.raw_tombstone IS NULL AND e.state IN('exited','failed','stopped')) FROM tool_result r JOIN tool_call c ON c.group_id=r.group_id AND c.call_id=r.call_id JOIN shell_execution e ON e.id=c.operation_id OR e.operation_id=c.operation_id WHERE r.node_id=?1 AND e.state IN('exited','failed','stopped')"
         } else {
-            "SELECT e.id,e.retention_generation,e.saved_sequence,e.output_encoding,e.state FROM tool_result r JOIN tool_call c ON c.group_id=r.group_id AND c.call_id=r.call_id JOIN shell_execution e ON e.id=c.operation_id OR e.operation_id=c.operation_id WHERE r.node_id=?1"
+            "SELECT e.id,e.retention_generation,e.saved_sequence,e.output_encoding,(e.raw_tombstone IS NULL AND e.state IN('exited','failed','stopped')) FROM tool_result r JOIN tool_call c ON c.group_id=r.group_id AND c.call_id=r.call_id JOIN shell_execution e ON e.id=c.operation_id OR e.operation_id=c.operation_id WHERE r.node_id=?1"
         };
         db.query_row(sql, [node], |row| {
             Ok((
@@ -53,8 +53,8 @@ mod tests {
             INSERT INTO tool_call VALUES('group','call','operation');
             INSERT INTO shell_execution VALUES('execution','operation',2,8,'UTF-8','running',NULL);").unwrap();
         assert!(RawWitness::for_node(&db, "node", true).unwrap().is_none());
-        let (witness, state) = RawWitness::for_node(&db, "node", false).unwrap().unwrap();
-        assert_eq!(state, "running");
+        let (witness, eligible) = RawWitness::for_node(&db, "node", false).unwrap().unwrap();
+        assert!(!eligible);
         assert!(!witness.is_current(&db).unwrap());
         db.execute("UPDATE shell_execution SET state='exited'", [])
             .unwrap();
@@ -90,7 +90,7 @@ mod tests {
         .unwrap();
         // Selection and current retention are separate: a stale reference can
         // still be decoded into its facts, but can never authorize raw reads.
-        assert!(RawWitness::for_node(&db, "node", true).unwrap().is_some());
+        assert!(!RawWitness::for_node(&db, "node", true).unwrap().unwrap().1);
         assert!(!witness.is_current(&db).unwrap());
         assert_eq!(
             serde_json::to_string(&witness).unwrap(),
