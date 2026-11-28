@@ -115,17 +115,16 @@ fn main() -> ExitCode {
             return print_error(cli_parse_error(&error), None);
         }
     };
-    if matches!(cli.command, Some(CliCommand::Serve)) {
-        if cli
+    if matches!(cli.command, Some(CliCommand::Serve))
+        && cli
             .data_dir
             .as_ref()
             .is_none_or(|p| p.as_os_str().is_empty())
-        {
-            return shellboy::serve::startup_error(ApiError::new(
-                ErrorCode::InvalidArgument,
-                "serve requires an explicit --data-dir DIR",
-            ));
-        }
+    {
+        return shellboy::serve::startup_error(ApiError::new(
+            ErrorCode::InvalidArgument,
+            "serve requires an explicit --data-dir DIR",
+        ));
     }
     if matches!(cli.command, Some(CliCommand::Shutdown))
         && cli
