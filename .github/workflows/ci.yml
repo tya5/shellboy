@@ -153,9 +153,28 @@ jobs:
           for t in $(node -p "require('./scripts/ci-reuse.cjs').docTestFiles.join(' ')"); do
             python3 -m unittest discover -s scripts/tests -p "$t"
           done
-  check:
+  quality:
     needs: reuse
     if: always() && !inputs.source_prepare && !inputs.shutdown_repeats && !inputs.shell_output_repeats && needs.reuse.outputs.reuse != 'true' && needs.reuse.outputs.docs_only != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install 1.99.1 --profile minimal --component rustfmt --component clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: native-v1
+          cache-on-failure: true
+      - name: Format
+        run: cargo fmt --all -- --check
+      - name: Clippy
+        run: cargo clippy --locked --all-targets --keep-going -- -D warnings
+  check:
+    needs: [reuse, quality]
+    if: always() && needs.quality.result == 'success' && !inputs.source_prepare && !inputs.shutdown_repeats && !inputs.shell_output_repeats && needs.reuse.outputs.reuse != 'true' && needs.reuse.outputs.docs_only != 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -172,7 +191,7 @@ jobs:
           persist-credentials: false
       - name: Install pinned Rust toolchain
         shell: bash
-        run: rustup toolchain install 1.99.1 --profile minimal --component rustfmt --component clippy
+        run: rustup toolchain install 1.99.1 --profile minimal
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: native-v1
@@ -211,11 +230,6 @@ jobs:
       - name: Check exact-SHA reuse failure gates
         if: runner.os == 'Linux'
         run: node --test scripts/tests/ci-reuse.test.cjs
-      - name: Format
-        run: cargo fmt --all -- --check
-      - name: Clippy
-        if: runner.os != 'macOS' || matrix.shard == '1'
-        run: cargo clippy --locked --all-targets --keep-going -- -D warnings
       - name: Diagnose native Windows overflow recovery
         if: runner.os == 'Windows' && inputs.diagnostics == true
         run: cargo test --locked --test integration runtime_features::both_overflow_retries_preserve_call_groups_and_never_execute_saved_tools_twice -- --exact --nocapture
