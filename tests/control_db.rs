@@ -2554,6 +2554,93 @@ async fn fresh_observations_can_reuse_a_mutation_id_without_replacing_its_saved_
 }
 
 #[tokio::test]
+async fn usage_get_default_returns_each_candidate_window_and_honors_explicit_limit() {
+    let (_dir, store) = store().await;
+    store
+        .database
+        .call(|db| {
+            db.execute_batch(
+                r#"
+            WITH RECURSIVE seq(n) AS (VALUES(0) UNION ALL SELECT n+1 FROM seq WHERE n<199)
+            INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)
+            SELECT printf('usage-%03d',n),'/','','test','fixture','2026-10-30' FROM seq;
+            INSERT INTO run(id,thread_id,state,created_at)
+            SELECT id,id,'completed','2026-10-30T00:00:00+00:00' FROM thread;
+            INSERT INTO turn(id,thread_id,run_id,state,created_at)
+            SELECT id,id,id,'completed','2026-10-30T00:00:00+00:00' FROM thread;
+            WITH RECURSIVE seq(n) AS (VALUES(0) UNION ALL SELECT n+1 FROM seq WHERE n<10000)
+            INSERT INTO model_attempt(id,kind,thread_id,turn_id,generation,selection_revision,
+                profile_id,model_id,reasoning_epoch,state,input_manifest_json,usage_json,started_at)
+            SELECT printf('attempt-%05d',n),'conversation',printf('usage-%03d',n%200),
+                printf('usage-%03d',n%200),0,0,'test','fixture',0,'completed','{}',
+                '{"input_tokens":2}','2026-10-30T00:00:00+00:00' FROM seq ORDER BY n;
+        "#,
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let mut args = UsageGetArgs {
+        group_by: Some("thread".into()),
+        timezone: Some("UTC".into()),
+        since: Some("2026-10-30T00:00:00Z".into()),
+        until: Some("2026-10-31T00:00:00Z".into()),
+        ..Default::default()
+    };
+    let first = execute(&store, Command::UsageGet(args.clone()))
+        .await
+        .result;
+    let first_items = first["items"].as_array().unwrap();
+    assert_eq!(first_items.len(), 200);
+    assert_eq!(first["matched_attempts"], 10_000);
+    args.cursor = Some(first["next_cursor"].as_str().unwrap().into());
+    let last = execute(&store, Command::UsageGet(args.clone()))
+        .await
+        .result;
+    let last_items = last["items"].as_array().unwrap();
+    assert_eq!(last_items.len(), 1);
+    assert_eq!(last["matched_attempts"], 1);
+    assert_eq!(last["more"], false);
+    assert!(last["next_cursor"].is_null());
+    let mut totals = std::collections::BTreeMap::new();
+    for item in first_items.iter().chain(last_items) {
+        *totals.entry(item["key"].as_str().unwrap()).or_insert(0) +=
+            item["total"]["input_tokens"]["known_sum"].as_u64().unwrap();
+    }
+    assert_eq!(totals.len(), 200);
+    for n in 0..200 {
+        assert_eq!(
+            totals[format!("usage-{n:03}").as_str()],
+            if n == 0 { 102 } else { 100 }
+        );
+    }
+
+    args.cursor = None;
+    args.limit = Some(100);
+    let limited = execute(&store, Command::UsageGet(args.clone()))
+        .await
+        .result;
+    assert_eq!(limited["group_limit"], 100);
+    assert_eq!(
+        limited["items"].as_array().unwrap().as_slice(),
+        &first_items[..100]
+    );
+    args.cursor = Some(limited["next_cursor"].as_str().unwrap().into());
+    let resumed = execute(&store, Command::UsageGet(args.clone()))
+        .await
+        .result;
+    assert_eq!(
+        resumed["items"].as_array().unwrap().as_slice(),
+        &first_items[100..]
+    );
+    args.cursor = Some(resumed["next_cursor"].as_str().unwrap().into());
+    let tail = execute(&store, Command::UsageGet(args)).await.result;
+    assert_eq!(tail["items"], last["items"]);
+    assert_eq!(tail["more"], false);
+    store.database.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn thread_get_omits_totals_and_usage_get_remains_exact_without_writes() {
     let (_root, store) = store().await;
     let parent = create(&store, None).await;

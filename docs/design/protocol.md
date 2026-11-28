@@ -696,7 +696,8 @@ attribution. Summary fields are explicit null/unknown with
 `coverage.summary=not_attributed_by_model`, never assigned to a guessed model.
 For `shell-exit`, terminal records group by owning Thread and persisted exit code; null codes are unknown. Ownership follows `owner_run_id` to `run.thread_id`.
 The default last24h/max31day saved-start period, 10,000+1 candidate scan bound,
-group/scan cursor, page-local statistics, unknown coverage and max-attempt
+frame-sized grouping by default except for `shell-exit`, group/scan cursor,
+window-local statistics, unknown coverage and max-attempt
 references are defined in [usage aggregates](usage-aggregates.md#bounded-grouped-cli-readback-101).
 The response exposes `items`, `more`, `next_cursor`, `requested_period`,
 `scanned_candidates`, `matched_attempts`, `scan_truncated`, `scope_complete`,

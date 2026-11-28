@@ -1261,11 +1261,14 @@ owner `local` time by default, or `UTC`/an explicit fixed offset (`+HH:MM` or
 accepted. Repeated local DST hours have distinct offset-bearing keys.
 
 At most 10,000 candidate attempts plus one lookahead are read per scan window,
-before time/scope/deletion filtering; at most 168 groups are returned (`--limit` lowers
-that). Repeat the same command with `--cursor NEXT_CURSOR` while `more` is true,
-even when a filtered page is empty. A cursor pages the current window's groups,
-then continues remaining candidates. `scan_truncated` means statistics cover
-only the current candidate window; a group can recur in another window. Do not
+before time/scope/deletion filtering. Without `--limit`, the reply includes all
+current-window groups that fit in the frame (`shell-exit` keeps its 168-group
+default). An explicit `--limit` of 1..168 caps groups per reply. Repeat the same
+command with `--cursor NEXT_CURSOR` while `more` is true, even if a filtered page
+is empty. The cursor advances to the next candidate window once all current
+window groups are returned; a limit or frame overflow can split that window.
+`scan_truncated` means statistics cover only the current candidate window. A
+group key can recur in later windows: sum additive facts by key, but do not
 average page percentiles or cache ratios into whole-period estimates. Cursors
 bind filters/limit/owner instance and exclude later inserts, but separate calls
 are not one persistent snapshot. Current saved UTC `+00:00` timestamps are

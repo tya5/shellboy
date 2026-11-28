@@ -97,16 +97,20 @@ with measured row/VM-work evidence and separate approval. JSON projection and
 retained samples are bounded by the candidate page. No table, worker, queue,
 producer hook or persistent aggregate is added.
 
-Responses contain at most 168 groups (default168, `--limit` can lower it).
-A cursor first pages groups in the same candidate window, then continues the
-next candidate window. `scan_truncated` explicitly marks incomplete coverage;
-statistics are exact for the displayed scan window, not whole-period estimates.
+Without an explicit limit, a reply carries as many groups from its current
+candidate window as fit in the encoded frame and reports that count in
+`group_limit`. An explicit `--limit` of 1..168 is still a group cap, subject to
+frame size. `shell-exit` keeps its existing 168-group default. A cursor advances
+to the next candidate window after the current window's groups are exhausted;
+an explicit limit or frame overflow can page within the same window first.
+`scan_truncated` marks incomplete scan coverage; statistics are exact for the
+current candidate window, not whole-period estimates.
 Model grouping reuses the same rowid candidate scan and page limits, and does not
 run the separate `app_meta` summary-usage query. Summary records lack model
 attribution, so model-group `summary_requests`, summary cache-creation totals and
 compaction counts are null with `coverage.summary=not_attributed_by_model`; they
-are not reported as zero. The same group can occur in multiple scan windows. Do
-not average percentiles or ratios across pages. Cursors bind filters, limits,
+are not reported as zero. The same group can occur in multiple scan windows. Sum additive facts by key
+across all returned items; do not average percentiles or ratios across pages. Cursors bind filters, limits,
 owner instance and an insertion watermark; they do not promise an immutable
 snapshot across separate requests.
 
