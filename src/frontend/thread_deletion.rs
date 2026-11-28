@@ -55,6 +55,8 @@ pub(super) async fn run(
 mod tests {
     use super::*;
 
+    use crate::test_watchdog::{WATCHDOG, drain_to_completion, receive_until};
+
     async fn accept_preview(
         sender: &crate::ui::actions::ActionSender,
         incoming: &std::sync::mpsc::Receiver<UiUpdate>,
@@ -71,26 +73,23 @@ mod tests {
                 execute: false,
             })
             .unwrap();
-        crate::test_watchdog::watchdog("deletion fixture preview", async {
-            loop {
-                while let Ok(update) = incoming.try_recv() {
-                    if let UiUpdate::ThreadDeletion {
+        let result =
+            receive_until(
+                "deletion fixture preview",
+                incoming,
+                WATCHDOG,
+                |update| match update {
+                    UiUpdate::ThreadDeletion {
                         request_id: id,
                         execute: false,
                         result,
                         ..
-                    } = update
-                        && id == request_id
-                    {
-                        assert!(matches!(result, Ok(ThreadDeletionReply::Preview(..))));
-                        return;
-                    }
-                }
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
-        })
-        .await
-        .unwrap();
+                    } if id == request_id => Some(result),
+                    _ => None,
+                },
+            )
+            .await;
+        assert!(matches!(result, Ok(ThreadDeletionReply::Preview(..))));
     }
 
     #[tokio::test]
@@ -295,28 +294,26 @@ mod tests {
                 known_view: None,
             })
             .unwrap();
-        crate::test_watchdog::watchdog("src/frontend/thread_deletion.rs: frontend_delete_worker_returns_typed_outcome_and_cleans_up_without_popup_ownership", async {
-            loop {
-                while let Ok(update) = incoming.try_recv() {
-                    if matches!(update, UiUpdate::History { ref thread_id, .. } if thread_id == "thread") {
-                        return;
-                    }
-                }
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
-        }).await.unwrap();
+        receive_until("selected Thread history", &incoming, WATCHDOG, |update| {
+            matches!(update, UiUpdate::History { thread_id, .. } if thread_id == "thread")
+                .then_some(())
+        })
+        .await;
         let live = control.fixture_live_text("thread");
-        assert!(live.record(0, "pending output", false));
+        // Match the real stream observer: record receive time before publishing the delta.
         live.received(std::time::Instant::now());
-        crate::test_watchdog::watchdog("native preview owned before deletion", async {
-            loop {
-                if matches!(incoming.try_recv(), Ok(UiUpdate::ModelReceive { thread_id, attempt_id, .. })
-                    if thread_id == "thread" && attempt_id == "fixture-attempt") {
-                    break;
-                }
-                tokio::task::yield_now().await;
-            }
-        }).await.unwrap();
+        assert!(live.record(0, "pending output", false));
+        receive_until(
+            "native preview owned before deletion",
+            &incoming,
+            WATCHDOG,
+            |update| {
+                matches!(update, UiUpdate::ModelReceive { thread_id, generation: 0, attempt_id, .. }
+                if thread_id == "thread" && attempt_id == "fixture-attempt")
+                .then_some(())
+            },
+        )
+        .await;
         let draft = DraftSnapshot {
             draft_id: "worker-draft".into(),
             text: "queued autosave".into(),
@@ -342,30 +339,29 @@ mod tests {
                 execute: true,
             })
             .unwrap();
-        let deleted = crate::test_watchdog::watchdog("src/frontend/thread_deletion.rs: frontend_delete_worker_returns_typed_outcome_and_cleans_up_without_popup_ownership", async {
-            loop {
-                while let Ok(update) = incoming.try_recv() {
-                    if let UiUpdate::ThreadDeletion {
+        let deleted =
+            receive_until(
+                "committed deletion result",
+                &incoming,
+                WATCHDOG,
+                |update| match update {
+                    UiUpdate::ThreadDeletion {
                         request_id: 99,
                         execute: true,
                         result,
                         ..
-                    } = update
-                    {
-                        return result.unwrap();
-                    }
-                }
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
-        })
-        .await
-        .unwrap();
+                    } => Some(result),
+                    _ => None,
+                },
+            )
+            .await
+            .unwrap();
         assert!(matches!(deleted, ThreadDeletionReply::Deleted(ids) if ids == ["thread"]));
         // After the deletion result is delivered, stale stream/receive events
         // cannot keep the deleted selection alive or repopulate its display.
         let stale = control.fixture_live_text("thread");
-        assert!(stale.record(0, "late output", false));
         stale.received(std::time::Instant::now());
+        assert!(stale.record(0, "late output", false));
         let late = super::super::saved_events::wait_scoped(
             &root.path().join("data"),
             &control.store.instance_id,
@@ -392,28 +388,29 @@ mod tests {
                 known_view: None,
             })
             .unwrap();
-        crate::test_watchdog::watchdog("src/frontend/thread_deletion.rs: frontend_delete_worker_returns_typed_outcome_and_cleans_up_without_popup_ownership", async {
-            loop {
-                while let Ok(update) = incoming.try_recv() {
-                    match update {
-                        UiUpdate::ModelReceive { thread_id, generation: 1, .. }
-                            if thread_id == "independent" => return,
-                        UiUpdate::Stream { thread_id, .. }
-                        | UiUpdate::ModelReceive { thread_id, .. }
-                        | UiUpdate::PreviewGap { thread_id, .. } => {
-                            assert_ne!(
-                                thread_id, "thread",
-                                "deleted selection must release stream ownership"
-                            );
-                        }
-                        _ => {}
-                    }
+        receive_until(
+            "independent selection receive fence",
+            &incoming,
+            WATCHDOG,
+            |update| match update {
+                UiUpdate::ModelReceive {
+                    thread_id,
+                    generation: 1,
+                    ..
+                } if thread_id == "independent" => Some(()),
+                UiUpdate::Stream { thread_id, .. }
+                | UiUpdate::ModelReceive { thread_id, .. }
+                | UiUpdate::PreviewGap { thread_id, .. } => {
+                    assert_ne!(
+                        thread_id, "thread",
+                        "deleted selection must release stream ownership"
+                    );
+                    None
                 }
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
-        })
-        .await
-        .unwrap();
+                _ => None,
+            },
+        )
+        .await;
         sender
             .try_send(UiAction::SaveDraft {
                 thread_id: "thread".into(),
@@ -423,7 +420,10 @@ mod tests {
             })
             .unwrap();
         sender.try_send(UiAction::Quit).unwrap();
-        crate::frontend::control_tests::finish_bridge(bridge, &incoming).await;
+        drain_to_completion(bridge, &incoming, WATCHDOG)
+            .await
+            .unwrap()
+            .unwrap();
         // The graceful shutdown closes the actor; inspect its durable result.
         let db = rusqlite::Connection::open(root.path().join("data/shellboy.db")).unwrap();
         assert_eq!(
