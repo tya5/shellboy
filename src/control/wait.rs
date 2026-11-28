@@ -284,7 +284,9 @@ async fn observe_inner(
     crate::thread_observation::validate(&args.conditions, args.after.as_deref())?;
     if let Some(origin) = &caller {
         let own = args.conditions.iter().any(|condition| match condition {
-            WaitCondition::ThreadSettled { thread_ids, .. } => thread_ids.contains(&origin.thread_id),
+            WaitCondition::ThreadSettled { thread_ids, .. } => {
+                thread_ids.contains(&origin.thread_id)
+            }
             WaitCondition::RunEnded { run_id } => run_id == &origin.run_id,
             WaitCondition::TurnCompleted { turn_id } => turn_id == &origin.turn_id,
             WaitCondition::ShellEnded { execution_id }
