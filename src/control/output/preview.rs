@@ -313,11 +313,10 @@ mod tests {
 
     pub(super) fn fixture(encoding: &str) -> Connection {
         let db = Connection::open_in_memory().unwrap();
-        db.execute_batch("CREATE TABLE app_meta(key TEXT PRIMARY KEY,value TEXT);
-            CREATE TABLE shell_execution(id TEXT PRIMARY KEY,owner_run_id TEXT,state TEXT,exit_code INTEGER,end_reason TEXT,output_complete INTEGER,saved_sequence INTEGER,retention_generation INTEGER,output_encoding TEXT,started_at TEXT,ended_at TEXT);
+        db.execute_batch("CREATE TABLE shell_execution(id TEXT PRIMARY KEY,owner_run_id TEXT,state TEXT,exit_code INTEGER,end_reason TEXT,output_complete INTEGER,saved_sequence INTEGER,retention_generation INTEGER,output_encoding TEXT,started_at TEXT,ended_at TEXT,raw_tombstone TEXT);
             CREATE TABLE output_chunk(execution_id TEXT,sequence INTEGER,stream TEXT,stream_offset INTEGER,bytes BLOB,received_at TEXT,PRIMARY KEY(execution_id,sequence));
             CREATE INDEX output_stream ON output_chunk(execution_id,stream,stream_offset);
-            INSERT INTO shell_execution VALUES('e','r','exited',1,NULL,1,999,7,'UTF-8','2026-10-30T00:00:00Z','2026-10-30T00:00:01Z');").unwrap();
+            INSERT INTO shell_execution VALUES('e','r','exited',1,NULL,1,999,7,'UTF-8','2026-10-30T00:00:00Z','2026-10-30T00:00:01Z',NULL);").unwrap();
         db.execute("UPDATE shell_execution SET output_encoding=?1", [encoding])
             .unwrap();
         db
@@ -416,7 +415,7 @@ mod tests {
         db.execute("UPDATE shell_execution SET output_encoding='UTF-8'", [])
             .unwrap();
         db.execute(
-            "INSERT INTO app_meta VALUES('raw_tombstone.e','{\"reason\":\"gc\"}')",
+            "UPDATE shell_execution SET raw_tombstone='{\"reason\":\"gc\"}' WHERE id='e'",
             [],
         )
         .unwrap();

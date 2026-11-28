@@ -277,10 +277,9 @@ mod tests {
     #[test]
     fn semantic_spans_share_one_walk_per_witness_and_keep_ranked_ranges() {
         let db = Connection::open_in_memory().unwrap();
-        db.execute_batch("CREATE TABLE shell_execution(id TEXT,retention_generation INTEGER,saved_sequence INTEGER,output_encoding TEXT,state TEXT);
-        CREATE TABLE app_meta(key TEXT,value TEXT);
+        db.execute_batch("CREATE TABLE shell_execution(id TEXT,retention_generation INTEGER,saved_sequence INTEGER,output_encoding TEXT,state TEXT,raw_tombstone TEXT);
         CREATE TABLE output_chunk(execution_id TEXT,sequence INTEGER,stream TEXT,bytes BLOB);
-        INSERT INTO shell_execution VALUES('large',0,1,'UTF-8','exited'),('small',0,1,'UTF-8','exited');").unwrap();
+        INSERT INTO shell_execution VALUES('large',0,1,'UTF-8','exited',NULL),('small',0,1,'UTF-8','exited',NULL);").unwrap();
         // The Unicode character crosses a 64KiB BLOB page boundary. More
         // than 100 selected spans must still read this legacy BLOB only once.
         let text = format!("{}あ{}", "x".repeat(WINDOW - 1), "tail界".repeat(WINDOW));
@@ -396,10 +395,9 @@ mod tests {
     #[test]
     fn shared_decoder_preserves_interleaved_streams_eof_and_legacy_full_references() {
         let db = Connection::open_in_memory().unwrap();
-        db.execute_batch("CREATE TABLE shell_execution(id TEXT,retention_generation INTEGER,saved_sequence INTEGER,output_encoding TEXT,state TEXT);
-        CREATE TABLE app_meta(key TEXT,value TEXT);
+        db.execute_batch("CREATE TABLE shell_execution(id TEXT,retention_generation INTEGER,saved_sequence INTEGER,output_encoding TEXT,state TEXT,raw_tombstone TEXT);
         CREATE TABLE output_chunk(execution_id TEXT,sequence INTEGER,stream TEXT,bytes BLOB);
-        INSERT INTO shell_execution VALUES('e',0,4,'UTF-8','exited');
+        INSERT INTO shell_execution VALUES('e',0,4,'UTF-8','exited',NULL);
         INSERT INTO output_chunk VALUES('e',0,'stdout',x'E381');
         INSERT INTO output_chunk VALUES('e',1,'stderr',x'42');
         INSERT INTO output_chunk VALUES('e',2,'stdout',x'82');
@@ -446,8 +444,11 @@ mod tests {
             raw_text(&db, &invalid).unwrap_err().code,
             "revision_unavailable"
         );
-        db.execute("INSERT INTO app_meta VALUES('raw_tombstone.e','true')", [])
-            .unwrap();
+        db.execute(
+            "UPDATE shell_execution SET raw_tombstone='true' WHERE id='e'",
+            [],
+        )
+        .unwrap();
         assert_eq!(
             raw_text(&db, &witness).unwrap_err().code,
             "revision_unavailable"

@@ -897,8 +897,8 @@ fn expired_output() -> ApiError {
 fn raw_tombstone(db: &Connection, execution: &str) -> Result<Option<ApiError>> {
     let marker: Option<String> = db
         .query_row(
-            "SELECT value FROM app_meta WHERE key=?1",
-            [format!("raw_tombstone.{execution}")],
+            "SELECT raw_tombstone FROM shell_execution WHERE id=?1 AND raw_tombstone IS NOT NULL",
+            [execution],
             |r| r.get(0),
         )
         .optional()

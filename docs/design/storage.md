@@ -385,11 +385,10 @@ the `db_job_slow` names.
   a full pass from the start (explicit collect) and 0 otherwise.
   `gc.GcService.details` (`storage status`) runs the full split on a reader
   connection through `presentation::work`, not on the writer.
-- **Raw markers (#450).** `RawMarkers` is the raw-marker owner. Its pending
-  work is persisted in `app_meta` (`raw_settle.def.<definition>`,
-  `raw_settle.all` with its key cursor) by the producing transaction: a
-  completed collection, a superseding reservation, a definition or Thread
-  removal, the startup transaction. Units are
+- **Raw markers (#450, #481).** The marker is part of `shell_execution` and
+  goes away with the execution. `RawMarkers` processes per-definition work
+  saved in `app_meta` by completed collection or a superseding reservation.
+  No startup or deletion sweep is needed. Units are
   at most 128 rows and save progress with their changes. See
   [GC](gc.md#raw-markers-and-thread-owned-executions-450).
 - **Runtime pins (#450).** `Work::Pins` is the pin reconciliation. Why: a

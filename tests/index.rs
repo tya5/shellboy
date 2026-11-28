@@ -736,7 +736,7 @@ async fn raw_gc_keeps_canonical_quote_and_attachment_vectors_including_legacy_wi
         attachments,
     );
     f.release_pins().await;
-    f.db.call(|db| { db.execute_batch("CREATE TRIGGER reject_raw_marker BEFORE INSERT ON app_meta WHEN NEW.key='raw_tombstone.execution' BEGIN SELECT RAISE(ABORT,'fixture raw deletion failure'); END;")?; Ok(()) }).await.unwrap();
+    f.db.call(|db| { db.execute_batch("CREATE TRIGGER reject_raw_marker BEFORE UPDATE OF raw_tombstone ON shell_execution WHEN NEW.id='execution' BEGIN SELECT RAISE(ABORT,'fixture raw deletion failure'); END;")?; Ok(()) }).await.unwrap();
     assert!(
         gc.collect(StorageCategory::Raw, chrono::Utc::now())
             .await
@@ -753,18 +753,13 @@ async fn raw_gc_keeps_canonical_quote_and_attachment_vectors_including_legacy_wi
                     [],
                     |r| r.get::<_, i64>(0),
                 )?,
-                db.query_row(
-                    "SELECT count(*) FROM app_meta WHERE key='raw_tombstone.execution'",
-                    [],
-                    |r| r.get::<_, i64>(0),
-                )?,
             ))
         })
         .await
         .unwrap();
     assert_eq!(
         unchanged,
-        (6, 0, 0),
+        (6, 0),
         "a failed expiry marker must roll back the generation and preserve saved vectors"
     );
     f.db.call(|db| {
@@ -973,7 +968,7 @@ async fn full_raw_middle_is_indexed_in_bounded_segments_and_gc_marker_blocks_new
             .iter()
             .all(|r| r["input"][0].as_str().unwrap().chars().count() <= 1000)
     );
-    f.db.call(|db|{let tx=db.transaction()?;tx.execute("INSERT INTO app_meta(key,value)VALUES('raw_tombstone.execution','{\"state\":\"deleting\"}')",[])?;tx.execute("UPDATE shell_execution SET retention_generation=retention_generation+1 WHERE id='execution'",[])?;retire_index_source_tx(&tx,"raw-node",true).unwrap();tx.execute("DELETE FROM output_chunk WHERE execution_id='execution'",[])?;tx.commit()?;Ok(())}).await.unwrap();
+    f.db.call(|db|{let tx=db.transaction()?;tx.execute("UPDATE shell_execution SET raw_tombstone='{\"state\":\"deleting\"}' WHERE id='execution'",[])?;tx.execute("UPDATE shell_execution SET retention_generation=retention_generation+1 WHERE id='execution'",[])?;retire_index_source_tx(&tx,"raw-node",true).unwrap();tx.execute("DELETE FROM output_chunk WHERE execution_id='execution'",[])?;tx.commit()?;Ok(())}).await.unwrap();
     let preview = f.service.enqueue_tool_raw("raw-node").await.unwrap();
     assert_eq!(preview.unavailable, 0);
     assert_eq!(preview.segments, 0);

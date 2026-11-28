@@ -8,7 +8,7 @@
 
 復旧待ちの `incomplete_response` は選択pathへ追加しない監査nodeだが、生存ThreadのTurn所属により保持rootになる。このINSERTと同じtransactionで `root_revision` を更新し、Roots走査後の追加も次の破壊batch前に現在到達性の再検証へ反映させる。再送対象への混入や、全nodeを無条件に保持する対処はしない。公開型・表・event・worker・依存の追加は不要。
 
-rawは確定済みshellのpipe原文だけを、既定7日/合計1 GiBの両方で回収する。生存shellと `runtime_pin(resource_kind='shell_output',resource_id=execution ID)` は回収しない。最初のbatchで `app_meta.raw_tombstone.<execution ID>` をdeletingへ保存し、retention generationを増加し、その実行のtool_raw索引だけを全spaceから同transactionで削除し、保存済みの会話引用/添付パスの索引は残す。その後に原文chunkを有限batchで消す。途中crash後もmarkerがあるrawを新たにread/indexしない。完了時markerをdeletedへ進める。metadataと履歴中の既存引用を会話期限削除にすり替えない。
+rawは確定済みshellのpipe原文だけを、既定7日/合計1 GiBの両方で回収する。生存shellと `runtime_pin(resource_kind='shell_output',resource_id=execution ID)` は回収しない。最初のbatchで `shell_execution.raw_tombstone` をdeletingへ保存し、retention generationを増加し、その実行のtool_raw索引だけを全spaceから同transactionで削除し、保存済みの会話引用/添付パスの索引は残す。その後に原文chunkを有限batchで消す。途中crash後もmarkerがあるrawを新たにread/indexしない。完了時markerをdeletedへ進める。metadataと履歴中の既存引用を会話期限削除にすり替えない。
 
 managed画像のdeleting→unlink→deletedとpin/active検査は共有AttachmentServiceへ委ねる。外部ファイルは対象にしない。期限/容量判定でpinned分を無理に削除せず、回収不能bytesを別に返す。
 
@@ -36,34 +36,20 @@ the next start or explicit collect.
 
 ## Raw markers and Thread-owned executions (#450)
 
-Raw retention owns every `app_meta.raw_tombstone.<execution>` marker; one
-marker owner (`Work::RawMarkers`) settles the rows they describe. A settled
-execution is a terminal schedule/service execution whose marker says
-`deleted`, with no chunk left, no read pin, and a newer execution of the same
-definition by rowid; it is deleted together with its marker, so `schedule list`
-and `service list` keep the same latest execution. One SQL rule (`SETTLED` in
-`src/gc.rs`) decides it.
+Raw retention owns `shell_execution.raw_tombstone`. Deleting an execution
+also deletes its marker; no full sweep is needed after deletion or startup.
+A settled execution is a terminal schedule/service execution whose marker
+says `deleted`, with no chunk left, no read pin, and a newer execution of the
+same definition by rowid. The latest execution stays visible in schedule and
+service lists.
 
-The owner's pending work is persisted in `app_meta` by the transaction that
-creates it, so nothing is lost between a commit and the owner's pass:
-
-- `raw_settle.def.<definition>`: written by the raw-retention step that
-  finishes collecting a schedule/service execution, and by a reservation that
-  supersedes an execution whose output was already collected (the
-  definition's latest was older than the retention).
-- `raw_settle.all` (value: the marker key reached): a full sweep, written by a
-  schedule/service removal or Thread deletion (their executions go, their
-  markers stay), and by the startup transaction (markers orphaned by earlier
-  versions; once per start).
-
-Each producer marks `RawMarkers` after its commit. A unit visits at most 128
-rows: the first pending definition (its executions newest to oldest from the
-saved position, a new request restarting at the newest), else one page of the
-full sweep, saving its position (request removed, or position advanced) in the
-same transaction. A deferred unit restores the kind and the next pass continues
-from the saved state; an interrupted pass leaves the state for the next mark
-or startup. The raw byte total and the age deadline never gate the owner. No
-timer is added.
+The transaction that finishes collecting a schedule/service execution, or
+reserves a run that supersedes collected output, queues its definition in
+`app_meta` (`raw_settle.def.<definition>`). `Work::RawMarkers` visits at most
+128 execution rows of the first pending definition per unit, newest to oldest.
+It advances or clears the request in the same transaction. Deferred or
+interrupted work resumes from saved progress, independent of the raw byte
+total and retention deadline.
 
 A Thread-owned execution without output is a raw candidate by the same age and
 capacity rule, so a schedule that prints nothing does not keep one row per run.

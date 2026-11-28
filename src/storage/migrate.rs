@@ -413,6 +413,11 @@ pub(super) const MIGRATIONS: &[Migration] = &[
         sql: include_str!("../../migrations/0078_context_command.sql"),
         foreign_keys: Some(Impact::IndexOnly),
     },
+    Migration {
+        version: 79,
+        sql: include_str!("../../migrations/next_raw_markers_column.sql"),
+        foreign_keys: Some(Impact::Tables(&["shell_execution"])),
+    },
 ];
 
 pub(super) fn run(

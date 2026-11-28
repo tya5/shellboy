@@ -28,7 +28,6 @@ use usage::{logical_usage, physical_usage};
 type Result<T> = std::result::Result<T, ApiError>;
 const BATCH: usize = 128;
 const RAW_BATCH_BYTES: u64 = 1024 * 1024;
-const RAW_PREFIX: &str = "raw_tombstone.";
 
 /// Bounded, content-free observation of the most recent history pass.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -809,7 +808,7 @@ impl GcService {
             .unit(ONE_ROW, |db, _| {
                 let total = usage::raw_total(db).map_err(StorageError::from)?;
                 let marked: bool = db.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM app_meta WHERE key>='raw_tombstone.' AND key<'raw_tombstone/' AND json_extract(value,'$.state')='deleting')",
+                    "SELECT EXISTS(SELECT 1 FROM shell_execution WHERE CASE WHEN json_valid(raw_tombstone) THEN json_extract(raw_tombstone,'$.state') END='deleting')",
                     [],
                     |r| r.get(0),
                 )?;
@@ -1034,14 +1033,9 @@ impl GcService {
             }
         }
     }
-    /// The raw-marker owner (#450). Its pending work is persisted in
-    /// `app_meta` by the transactions that make markers settleable: a
-    /// `raw_settle.def.<definition>` request by a collection or a superseding
-    /// reservation, and `raw_settle.all` (a full sweep with its key cursor) by
-    /// definition or Thread removal, and the startup transaction. Each unit
-    /// settles at most 128 rows and saves its progress in the same
-    /// transaction, so a deferred or interrupted pass continues from the
-    /// saved state; the byte total and age deadline never gate it.
+    /// Collection and superseding reservations persist per-definition work.
+    /// Each bounded unit saves progress in the same transaction, independent
+    /// of the raw byte total and age deadline.
     async fn collect_raw_markers(
         &self,
         requester: &mut BackgroundRequester,
@@ -1304,7 +1298,7 @@ const SPACE_UNIT: NonZeroU32 = NonZeroU32::new(32).unwrap();
 const RAW_UNIT: NonZeroU32 = NonZeroU32::new(32).unwrap();
 
 /// One window of terminal executions in retention order (`shell_terminal_time`).
-const RAW_PAGE: &str = "SELECT s.id,s.state,s.ended_at,s.started_at,s.rowid,COALESCE(s.ended_at,s.started_at),EXISTS(SELECT 1 FROM app_meta WHERE key='raw_tombstone.'||s.id AND json_extract(value,'$.state')='deleting'),EXISTS(SELECT 1 FROM runtime_pin WHERE resource_kind='shell_output' AND resource_id=s.id),COALESCE((SELECT SUM(length(bytes)) FROM output_chunk WHERE execution_id=s.id),0),s.schedule_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM app_meta WHERE key='raw_tombstone.'||s.id),s.schedule_id FROM shell_execution s INDEXED BY shell_terminal_time WHERE s.state IN ('exited','failed','stopped') AND COALESCE(s.ended_at,s.started_at)>=?1 AND (COALESCE(s.ended_at,s.started_at)>?1 OR s.rowid>?2) ORDER BY COALESCE(s.ended_at,s.started_at),s.rowid LIMIT ?3";
+const RAW_PAGE: &str = "SELECT s.id,s.state,s.ended_at,s.started_at,s.rowid,COALESCE(s.ended_at,s.started_at),COALESCE(json_extract(s.raw_tombstone,'$.state')='deleting',0),EXISTS(SELECT 1 FROM runtime_pin WHERE resource_kind='shell_output' AND resource_id=s.id),COALESCE((SELECT SUM(length(bytes)) FROM output_chunk WHERE execution_id=s.id),0),s.schedule_id IS NOT NULL AND s.raw_tombstone IS NULL,s.schedule_id FROM shell_execution s INDEXED BY shell_terminal_time WHERE s.state IN ('exited','failed','stopped') AND COALESCE(s.ended_at,s.started_at)>=?1 AND (COALESCE(s.ended_at,s.started_at)>?1 OR s.rowid>?2) ORDER BY COALESCE(s.ended_at,s.started_at),s.rowid LIMIT ?3";
 /// One key-range page of summary parts with their staleness. A part whose
 /// `sources` is missing, empty or invalid cannot be traced to a conversation
 /// and counts as stale; the same input rebuilds it on retry.
@@ -1316,7 +1310,7 @@ const INDEX_SOURCES_PAGE: &str = "SELECT n.id,EXISTS(SELECT 1 FROM embedding_job
 /// Full raw split (total, protected, eligible, reclaimable by age/marker).
 /// Runs only on a reader connection for `storage status`.
 fn raw_stats_tx(db: &Connection, cutoff: Option<String>) -> Result<(u64, u64, u64, u64)> {
-    db.query_row("WITH sizes AS (SELECT s.*,COALESCE((SELECT SUM(length(bytes)) FROM output_chunk WHERE execution_id=s.id),0) AS size,EXISTS(SELECT 1 FROM runtime_pin WHERE resource_kind='shell_output' AND resource_id=s.id) AS pinned,EXISTS(SELECT 1 FROM app_meta WHERE key='raw_tombstone.'||s.id) AS marked FROM shell_execution s), eligible AS(SELECT *,state IN ('exited','failed','stopped') AND NOT pinned AS eligible FROM sizes) SELECT COALESCE(SUM(size),0),COALESCE(SUM(CASE WHEN NOT eligible THEN size ELSE 0 END),0),COALESCE(SUM(CASE WHEN eligible THEN size ELSE 0 END),0),COALESCE(SUM(CASE WHEN eligible AND (marked OR julianday(COALESCE(ended_at,started_at))<=julianday(?1)) THEN size ELSE 0 END),0) FROM eligible",[cutoff],|r|Ok((r.get::<_,i64>(0)? as u64,r.get::<_,i64>(1)? as u64,r.get::<_,i64>(2)? as u64,r.get::<_,i64>(3)? as u64))).map_err(sql_error)
+    db.query_row("WITH sizes AS (SELECT s.*,COALESCE((SELECT SUM(length(bytes)) FROM output_chunk WHERE execution_id=s.id),0) AS size,EXISTS(SELECT 1 FROM runtime_pin WHERE resource_kind='shell_output' AND resource_id=s.id) AS pinned,s.raw_tombstone IS NOT NULL AS marked FROM shell_execution s), eligible AS(SELECT *,state IN ('exited','failed','stopped') AND NOT pinned AS eligible FROM sizes) SELECT COALESCE(SUM(size),0),COALESCE(SUM(CASE WHEN NOT eligible THEN size ELSE 0 END),0),COALESCE(SUM(CASE WHEN eligible THEN size ELSE 0 END),0),COALESCE(SUM(CASE WHEN eligible AND (marked OR julianday(COALESCE(ended_at,started_at))<=julianday(?1)) THEN size ELSE 0 END),0) FROM eligible",[cutoff],|r|Ok((r.get::<_,i64>(0)? as u64,r.get::<_,i64>(1)? as u64,r.get::<_,i64>(2)? as u64,r.get::<_,i64>(3)? as u64))).map_err(sql_error)
 }
 
 /// Shared DB-lane gate for model, shell, child, summary and index workers.
@@ -1391,32 +1385,19 @@ fn begin_raw(
     wakes: &crate::control::wait::wakes::Wakes,
 ) -> Result<bool> {
     let tx = db.transaction().map_err(sql_error)?;
-    let row=tx.query_row("SELECT state,retention_generation,EXISTS(SELECT 1 FROM runtime_pin WHERE resource_kind='shell_output' AND resource_id=?1) FROM shell_execution WHERE id=?1",[execution],|row|Ok((row.get::<_,String>(0)?,row.get::<_,i64>(1)?,row.get::<_,bool>(2)?))).optional().map_err(sql_error)?;
-    let Some((state, generation, pinned)) = row else {
+    let row=tx.query_row("SELECT state,retention_generation,raw_tombstone IS NOT NULL,EXISTS(SELECT 1 FROM runtime_pin WHERE resource_kind='shell_output' AND resource_id=?1) FROM shell_execution WHERE id=?1",[execution],|row|Ok((row.get::<_,String>(0)?,row.get::<_,i64>(1)?,row.get::<_,bool>(2)?,row.get::<_,bool>(3)?))).optional().map_err(sql_error)?;
+    let Some((state, generation, marked, pinned)) = row else {
         return Ok(false);
     };
     if pinned || !terminal(&state) {
         return Ok(false);
     }
-    let marker = format!("{RAW_PREFIX}{execution}");
-    let marked: bool = tx
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM app_meta WHERE key=?1)",
-            [&marker],
-            |row| row.get(0),
-        )
-        .map_err(sql_error)?;
     if !marked {
         let nodes=tx.prepare("SELECT DISTINCT r.node_id FROM tool_result r JOIN tool_call c ON c.group_id=r.group_id AND c.call_id=r.call_id WHERE c.operation_id=?1 OR c.operation_id=(SELECT operation_id FROM shell_execution WHERE id=?1)").map_err(sql_error)?.query_map([execution],|row|row.get::<_,String>(0)).map_err(sql_error)?.collect::<rusqlite::Result<Vec<_>>>().map_err(sql_error)?;
         for node in nodes {
             crate::index::retire_index_source_tx(&tx, &node, true)?;
         }
-        tx.execute(
-            "UPDATE shell_execution SET retention_generation=retention_generation+1 WHERE id=?1",
-            [execution],
-        )
-        .map_err(sql_error)?;
-        tx.execute("INSERT INTO app_meta(key,value)VALUES(?1,?2)",params![marker,json!({"reason":reason,"state":"deleting","collected_at":at,"generation":generation+1}).to_string()]).map_err(sql_error)?;
+        tx.execute("UPDATE shell_execution SET retention_generation=retention_generation+1,raw_tombstone=?2 WHERE id=?1",params![execution,json!({"reason":reason,"state":"deleting","collected_at":at,"generation":generation+1}).to_string()]).map_err(sql_error)?;
     }
     tx.commit().map_err(sql_error)?;
     if !marked {
@@ -1459,8 +1440,8 @@ fn raw_step(
         .map_err(sql_error)?;
     if !remaining {
         tx.execute(
-            "UPDATE app_meta SET value=json_set(value,'$.state','deleted') WHERE key=?1",
-            [format!("{RAW_PREFIX}{execution}")],
+            "UPDATE shell_execution SET raw_tombstone=json_set(raw_tombstone,'$.state','deleted') WHERE id=?1",
+            [execution],
         )
         .map_err(sql_error)?;
         // A collected schedule/service run can make older runs settleable.
@@ -1487,20 +1468,10 @@ fn raw_step(
 /// A settled execution (#450): a terminal schedule/service execution whose
 /// raw marker says `deleted`, with no chunk, no read pin, and a newer execution
 /// of the same definition, so `schedule list` keeps its latest. The marker
-/// owner's one rule, for a definition request and the full sweep alike.
-const SETTLED: &str = "s.schedule_id IS NOT NULL AND s.state IN ('exited','failed','stopped') AND EXISTS(SELECT 1 FROM app_meta k WHERE k.key='raw_tombstone.'||s.id AND CASE WHEN json_valid(k.value) THEN json_extract(k.value,'$.state') END='deleted') AND NOT EXISTS(SELECT 1 FROM output_chunk c WHERE c.execution_id=s.id) AND NOT EXISTS(SELECT 1 FROM runtime_pin p WHERE p.resource_kind='shell_output' AND p.resource_id=s.id) AND EXISTS(SELECT 1 FROM shell_execution n WHERE n.schedule_id=s.schedule_id AND n.rowid>s.rowid)";
-
-fn delete_settled(tx: &Transaction<'_>, execution: &str) -> rusqlite::Result<()> {
-    tx.execute("DELETE FROM shell_execution WHERE id=?1", [execution])?;
-    tx.execute(
-        "DELETE FROM app_meta WHERE key=?1",
-        [format!("{RAW_PREFIX}{execution}")],
-    )?;
-    Ok(())
-}
+/// is removed with the execution.
+const SETTLED: &str = "s.schedule_id IS NOT NULL AND s.state IN ('exited','failed','stopped') AND COALESCE(CASE WHEN json_valid(s.raw_tombstone) THEN json_extract(s.raw_tombstone,'$.state') END='deleted',0) AND NOT EXISTS(SELECT 1 FROM output_chunk c WHERE c.execution_id=s.id) AND NOT EXISTS(SELECT 1 FROM runtime_pin p WHERE p.resource_kind='shell_output' AND p.resource_id=s.id) AND EXISTS(SELECT 1 FROM shell_execution n WHERE n.schedule_id=s.schedule_id AND n.rowid>s.rowid)";
 
 const SETTLE_DEFINITION: &str = "raw_settle.def.";
-const SETTLE_ALL: &str = "raw_settle.all";
 
 /// Records, in the caller's transaction, that `definition` may have collected,
 /// superseded executions to settle (#450).
@@ -1515,21 +1486,8 @@ pub(crate) fn request_definition_settlement_tx(
     Ok(())
 }
 
-/// Records, in the caller's transaction, a full marker sweep from the start
-/// (#450): removed definitions and Threads leave markers of executions that
-/// are gone.
-pub(crate) fn request_marker_sweep_tx(tx: &Connection) -> rusqlite::Result<()> {
-    tx.execute(
-        "INSERT OR REPLACE INTO app_meta(key,value)VALUES(?1,'')",
-        [SETTLE_ALL],
-    )?;
-    Ok(())
-}
-
-/// One unit of the marker owner: the first pending definition (at most
-/// `limit` settled executions), else one page of the full sweep (`limit`
-/// markers). Progress is saved in `tx`. Returns the deleted executions and
-/// whether any request remains.
+/// One bounded unit of the first pending definition. Returns the deleted
+/// executions and whether any request remains.
 fn settle_pending_tx(
     tx: &Transaction<'_>,
     limit: usize,
@@ -1563,7 +1521,7 @@ fn settle_pending_tx(
             .collect::<rusqlite::Result<Vec<_>>>()?;
         for (execution, _, settled) in &rows {
             if *settled {
-                delete_settled(tx, execution)?;
+                tx.execute("DELETE FROM shell_execution WHERE id=?1", [execution])?;
                 executions.push(execution.clone());
             }
         }
@@ -1581,49 +1539,10 @@ fn settle_pending_tx(
                 tx.execute("DELETE FROM app_meta WHERE key=?1", [&key])?;
             }
         }
-    } else if let Some(after) = tx
-        .query_row(
-            "SELECT value FROM app_meta WHERE key=?1",
-            [SETTLE_ALL],
-            |r| r.get::<_, String>(0),
-        )
-        .optional()?
-    {
-        let after = if after.is_empty() {
-            RAW_PREFIX.to_owned()
-        } else {
-            after
-        };
-        let rows = tx
-            .prepare(&format!("SELECT m.key,s.id IS NULL,s.id IS NOT NULL AND {SETTLED} FROM app_meta m LEFT JOIN shell_execution s ON s.id=substr(m.key,15) WHERE m.key>?1 AND m.key<'raw_tombstone/' ORDER BY m.key LIMIT ?2"))?
-            .query_map(params![after, limit as i64], |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?, r.get::<_, bool>(2)?))
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        for (key, gone, settled) in &rows {
-            if *settled {
-                let execution = &key[RAW_PREFIX.len()..];
-                delete_settled(tx, execution)?;
-                executions.push(execution.to_owned());
-            } else if *gone {
-                tx.execute("DELETE FROM app_meta WHERE key=?1", [key])?;
-            }
-        }
-        match rows.last().filter(|_| rows.len() == limit) {
-            Some((last, _, _)) => {
-                tx.execute(
-                    "UPDATE app_meta SET value=?2 WHERE key=?1",
-                    params![SETTLE_ALL, last],
-                )?;
-            }
-            None => {
-                tx.execute("DELETE FROM app_meta WHERE key=?1", [SETTLE_ALL])?;
-            }
-        }
     }
     let more: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM app_meta WHERE key>=?1 AND key<'raw_settle/')",
-        ["raw_settle."],
+        "SELECT EXISTS(SELECT 1 FROM app_meta WHERE key>?1 AND key<'raw_settle.def/')",
+        [SETTLE_DEFINITION],
         |r| r.get(0),
     )?;
     Ok((executions, more))
@@ -2093,140 +2012,79 @@ mod tests {
         db.shutdown().await.unwrap();
     }
 
-    /// #450: the marker owner saves its sweep position with each unit, so a
-    /// pass interrupted mid-sweep is finished by the next signalled pass
-    /// without an explicit collect.
     #[tokio::test]
-    async fn an_interrupted_marker_sweep_is_finished_by_the_next_maintenance_pass() {
-        use super::{Work, WorkSet};
-        use std::sync::Arc;
-        let temp = tempfile::tempdir().unwrap();
-        let db = crate::storage::DbWorker::open(temp.path().join("fixture.db"))
-            .await
-            .unwrap();
-        let config = crate::config::Config::default();
-        let attachments = Arc::new(crate::attachments::AttachmentService::new(
-            db.clone(),
-            &config,
-            temp.path().to_owned(),
-            "fixture".into(),
-        ));
-        let gc = super::GcService::new(
-            db.clone(),
-            Arc::new(config),
-            temp.path().to_owned(),
-            attachments,
-        );
-        // Markers of executions a removed definition took with it, more than
-        // one unit, and a failure in the middle of the sweep.
-        db.call(|db| {
-            for i in 0..300 {
-                db.execute(
-                    "INSERT INTO app_meta(key,value)VALUES(?1,'{\"state\":\"deleted\"}')",
-                    [format!("raw_tombstone.gone-{i:03}")],
-                )?;
-            }
-            db.execute_batch("CREATE TRIGGER interrupt_sweep BEFORE DELETE ON app_meta WHEN OLD.key='raw_tombstone.gone-200' BEGIN SELECT RAISE(ABORT,'injected'); END;")?;
-            let tx = db.transaction()?;
-            super::request_marker_sweep_tx(&tx)?;
-            tx.commit()?;
-            Ok(())
-        })
-        .await
-        .unwrap();
-        let markers = || {
-            let db = db.clone();
-            async move {
-                db.call(|db| {
-                    Ok(db.query_row(
-                        "SELECT count(*) FROM app_meta WHERE key>='raw_tombstone.' AND key<'raw_tombstone/'",
-                        [],
-                        |r| r.get::<_, i64>(0),
-                    )?)
-                })
-                .await
-            }
+    async fn raw_marker_upgrade_preserves_expiry_and_pending_schedule_settlement() {
+        use super::{GcService, Work, WorkSet};
+        use crate::{
+            control::output::ShellOutputReader,
+            protocol::{ErrorCode, ShellReadArgs, StorageCategory},
         };
-        let mut set = WorkSet::default();
-        set.insert(Work::RawMarkers);
-        assert!(gc.collect_kinds(set, chrono::Utc::now()).await.is_err());
-        let left = markers().await.unwrap();
-        assert!(
-            left > 0 && left < 300,
-            "the committed units before the failure stay done"
-        );
-        db.call(|db| {
-            db.execute_batch("DROP TRIGGER interrupt_sweep")?;
-            Ok(())
-        })
-        .await
-        .unwrap();
-        gc.collect_kinds(set, chrono::Utc::now()).await.unwrap();
-        assert_eq!(markers().await.unwrap(), 0);
-        db.shutdown().await.unwrap();
-    }
+        use std::sync::Arc;
 
-    /// #450: markers orphaned before this start (older versions) are swept
-    /// after a restart by the maintenance pass alone, without an explicit
-    /// collect; without the startup request they stay.
-    #[tokio::test]
-    async fn orphan_markers_left_before_startup_are_collected_after_restart() {
-        use super::{Work, WorkSet};
-        use std::sync::Arc;
         let temp = tempfile::tempdir().unwrap();
-        let db = crate::storage::DbWorker::open(temp.path().join("fixture.db"))
+        let path = temp.path().join("fixture.db");
+        {
+            let mut old = Connection::open(&path).unwrap();
+            crate::storage::build_historical_schema(&mut old, 69);
+            old.execute_batch(r#"
+                INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)
+                VALUES('t','/','','p','m','now');
+                INSERT INTO schedule(id,thread_id,cron,enabled,cwd,command)
+                VALUES('s','t','0 * * * *',1,'/','true');
+                INSERT INTO shell_execution(id,schedule_id,operation_id,state,cwd,shell_json,input_encoding,output_encoding,stdin_state,started_at,ended_at,retention_generation,saved_sequence)
+                VALUES('superseded','s','superseded','exited','/','{}','UTF-8','UTF-8','closed','2020-01-01T00:00:00Z','2020-01-01T00:00:00Z',1,0),
+                      ('latest','s','latest','exited','/','{}','UTF-8','UTF-8','closed','2020-01-02T00:00:00Z','2020-01-02T00:00:00Z',1,1);
+                INSERT INTO output_chunk VALUES('latest',0,'stdout',0,X'4142','2020-01-02T00:00:00Z');
+                INSERT INTO app_meta(key,value) VALUES
+                ('raw_tombstone.superseded','{"state":"deleted","reason":"raw_retention_age","generation":1}'),
+                ('raw_tombstone.latest','{"state":"deleting","reason":"raw_retention_capacity","generation":1}'),
+                ('raw_tombstone.gone','{"state":"deleted"}'),('raw_settle.all','');
+            "#).unwrap();
+        }
+        let db = crate::storage::DbWorker::open(path).await.unwrap();
+        let output = ShellOutputReader::new(db.clone(), "fixture");
+        let expired = output
+            .read(ShellReadArgs {
+                execution_id: "latest".into(),
+                cursor: None,
+                encoding: None,
+                limit_bytes: 16,
+                tail: false,
+                segments: false,
+                expected_owner: None,
+            })
             .await
-            .unwrap();
+            .unwrap_err();
+        assert_eq!(expired.code, ErrorCode::OutputExpired);
+        let details = expired.details.unwrap();
+        assert_eq!(details["reason"], "raw_retention_capacity");
+        assert_eq!(details["tombstone"]["state"], "deleting");
         let config = crate::config::Config::default();
         let attachments = Arc::new(crate::attachments::AttachmentService::new(
             db.clone(),
             &config,
-            temp.path().to_owned(),
+            temp.path().into(),
             "fixture".into(),
         ));
-        let gc = super::GcService::new(
+        let gc = GcService::new(
             db.clone(),
             Arc::new(config),
-            temp.path().to_owned(),
+            temp.path().into(),
             attachments,
         );
-        db.call(|db| {
-            db.execute(
-                "INSERT INTO app_meta(key,value)VALUES('raw_tombstone.gone-1','{\"state\":\"deleted\"}')",
-                [],
-            )?;
-            Ok(())
-        })
-        .await
-        .unwrap();
-        let markers = || {
-            let db = db.clone();
-            async move {
-                db.call(|db| {
-                    Ok(db.query_row(
-                        "SELECT count(*) FROM app_meta WHERE key>='raw_tombstone.' AND key<'raw_tombstone/'",
-                        [],
-                        |r| r.get::<_, i64>(0),
-                    )?)
-                })
-                .await
-                .unwrap()
-            }
-        };
-        let mut set = WorkSet::default();
-        set.insert(Work::RawMarkers);
-        gc.collect_kinds(set, chrono::Utc::now()).await.unwrap();
-        assert_eq!(markers().await, 1, "no request, so the orphan stays");
-        db.call(|db| {
-            let tx = db.transaction()?;
-            crate::control::state::interrupt_previous_work(&tx, "now", false)?;
-            tx.commit()?;
-            Ok(())
-        })
-        .await
-        .unwrap();
-        gc.collect_kinds(set, chrono::Utc::now()).await.unwrap();
-        assert_eq!(markers().await, 0);
+        let mut work = WorkSet::default();
+        work.insert(Work::RawMarkers);
+        gc.collect_kinds(work, chrono::Utc::now()).await.unwrap();
+        assert_eq!(
+            output.get("superseded").await.unwrap_err().code,
+            ErrorCode::TargetUnavailable
+        );
+        output.get("latest").await.unwrap();
+        let collected = gc
+            .collect(StorageCategory::Raw, chrono::Utc::now())
+            .await
+            .unwrap();
+        assert_eq!(collected.raw_bytes_collected, 2);
         db.shutdown().await.unwrap();
     }
 
@@ -2262,7 +2120,7 @@ mod tests {
             for i in 0..300 {
                 let id = format!("run-{i:03}");
                 db.execute("INSERT INTO shell_execution(id,schedule_id,operation_id,state,cwd,shell_json,input_encoding,output_encoding,stdin_state,started_at,ended_at) VALUES(?1,'s',?1,'exited','/','{}','UTF-8','UTF-8','closed',?2,?2)", rusqlite::params![id, format!("2020-01-01T00:{:02}:{:02}Z", i / 60, i % 60)])?;
-                db.execute("INSERT INTO app_meta(key,value) VALUES('raw_tombstone.'||?1,'{\"state\":\"deleted\"}')", [&id])?;
+                db.execute("UPDATE shell_execution SET raw_tombstone='{\"state\":\"deleted\"}' WHERE id=?1", [&id])?;
             }
             db.execute_batch("CREATE TRIGGER interrupt_scan BEFORE DELETE ON shell_execution WHEN OLD.id='run-100' BEGIN SELECT RAISE(ABORT,'injected'); END;")?;
             let tx = db.transaction()?;
