@@ -1,4 +1,9 @@
 use super::*;
+
+fn read(db: &Connection, args: &UsageGetArgs, instance: &str) -> Result<Value, ApiError> {
+    super::read(db, args, instance, "fixture")
+}
+
 fn fixture() -> Connection {
     let db = Connection::open_in_memory().unwrap();
     db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();

@@ -2467,6 +2467,7 @@ mod unified_attempt_purpose_tests {
                 ..Default::default()
             },
             "fixture",
+            "fixture",
         )
         .unwrap();
         let item = &usage["items"][0];

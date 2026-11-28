@@ -43,6 +43,7 @@ impl Store {
         tx: &Transaction<'_>,
         args: &UsageGetArgs,
         caller: Option<&Origin>,
+        operation_id: &str,
     ) -> Result<MutationResult> {
         let mut args = args.clone();
         if let Some(node_id) = &args.since_node_id {
@@ -84,6 +85,7 @@ impl Store {
                 tx,
                 &args,
                 &self.instance_id,
+                operation_id,
             )?);
         }
         let scope = if let Some(id) = &args.turn_id {

@@ -1458,7 +1458,7 @@ impl Store {
             }
             Command::UsageGet(args) => {
                 // Keep the usage read inside the dispatch transaction.
-                self.usage_get(tx, args, caller)
+                self.usage_get(tx, args, caller, operation_id)
             }
             Command::ArtifactAdd(args) => {
                 let artifact = crate::artifacts::add(tx, args, now)?;

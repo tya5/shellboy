@@ -17433,11 +17433,13 @@
           "type": "string"
         },
         "group_limit": {
+          "description": "Explicit group limit, or the number emitted on a frame-sized page when omitted (except shell-exit).",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
         },
         "items": {
+          "description": "Groups cover the current candidate window. The same key can recur in later windows; sum additive fields by key.",
           "items": true,
           "type": "array"
         },

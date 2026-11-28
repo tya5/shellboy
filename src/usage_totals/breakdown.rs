@@ -1,6 +1,6 @@
 //! Finite saved-attempt scan windows; no write-worker or persistent aggregates.
 use super::*;
-use crate::protocol::{PageCursor, UsageGetArgs};
+use crate::protocol::{MAX_FRAME_BYTES, PageCursor, Response, UsageGetArgs};
 use chrono::{Duration, FixedOffset, Local, Utc};
 use sha2::{Digest, Sha256};
 
@@ -86,7 +86,7 @@ fn window(a: &UsageGetArgs, saved: Option<&Scan>) -> Result<crate::readback::Win
     }
     Ok(w)
 }
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct Scan {
     since: String,
     until: String,
@@ -568,7 +568,12 @@ fn read_shell_exits(db: &Connection, a: &UsageGetArgs, instance: &str) -> Result
     )
 }
 
-pub(crate) fn read(db: &Connection, a: &UsageGetArgs, instance: &str) -> Result<Value, ApiError> {
+pub(crate) fn read(
+    db: &Connection,
+    a: &UsageGetArgs,
+    instance: &str,
+    operation_id: &str,
+) -> Result<Value, ApiError> {
     validate(a)?;
     if a.group_by.as_deref() == Some("shell-exit") {
         return read_shell_exits(db, a, instance);
@@ -595,7 +600,7 @@ pub(crate) fn read(db: &Connection, a: &UsageGetArgs, instance: &str) -> Result<
         .as_deref()
         .ok_or_else(|| invalid("group_by required"))?;
     let include_compaction = group_by != "model";
-    let mut scan = saved.unwrap_or_else(|| Scan {
+    let scan = saved.unwrap_or_else(|| Scan {
         since: w.since.unwrap().to_rfc3339(),
         until: w.until.unwrap().to_rfc3339(),
         after: 0,
@@ -603,7 +608,7 @@ pub(crate) fn read(db: &Connection, a: &UsageGetArgs, instance: &str) -> Result<
         group_offset: 0,
         continued: false,
     });
-    if scan.group_offset > ROW_LIMIT {
+    if scan.group_offset > 2 * ROW_LIMIT {
         return Err(expired());
     }
     let watermark = match &cursor {
@@ -818,48 +823,88 @@ pub(crate) fn read(db: &Connection, a: &UsageGetArgs, instance: &str) -> Result<
         matched_compactions += 1;
         group.add_compaction(&aggregate);
     }
-    let group_more = groups.len() > scan.group_offset + a.limit.unwrap_or(GROUP_LIMIT) as usize;
-    let items = groups
+    let remaining = groups.len().saturating_sub(scan.group_offset);
+    let mut items = Vec::new();
+    let mut items_bytes = 0;
+    for (key, group) in groups
         .into_iter()
         .skip(scan.group_offset)
-        .take(a.limit.unwrap_or(GROUP_LIMIT) as usize)
-        .map(|(k, g)| g.json(&k, include_compaction))
-        .collect::<Vec<_>>();
-    let continued = scan.continued;
-    let more = group_more || row_more || compaction_row_more;
-    let next_cursor = if more {
-        if group_more {
-            scan.group_offset += items.len();
-        } else {
-            scan.after = tail.unwrap_or(scan.after);
-            scan.compaction_after = compaction_tail.unwrap_or(scan.compaction_after);
-            scan.group_offset = 0;
-            scan.continued = true;
+        .take(a.limit.map_or(remaining, |limit| limit as usize))
+    {
+        let item = group.json(&key, include_compaction);
+        let bytes = serde_json::to_vec(&item)
+            .expect("JSON value serializes")
+            .len()
+            + usize::from(!items.is_empty());
+        if items_bytes + bytes > MAX_FRAME_BYTES {
+            break;
         }
-        Some(
-            PageCursor {
-                version: 1,
-                scope: "usage.groups.v2".into(),
-                filter,
-                last_sort_key: serde_json::to_string(&scan).unwrap(),
-                watermark: watermark as u64,
-                revision: 0,
-                encoding: None,
-            }
-            .encode()?,
-        )
-    } else {
-        None
-    };
-    Ok(
-        json!({"thread_id":selection.as_ref().and_then(|s|s.threads.first()).filter(|id|id.len()<=512),"group_by":group_by,"timezone":a.timezone.as_deref().unwrap_or("local"),"requested_period":w.json(),
-        "items":items,"more":more,"next_cursor":next_cursor,"scanned_candidates":scanned,"matched_attempts":matched,
+        items_bytes += bytes;
+        items.push((item, bytes));
+    }
+    let mut result = json!({"thread_id":selection.as_ref().and_then(|s|s.threads.first()).filter(|id|id.len()<=512),"group_by":group_by,"timezone":a.timezone.as_deref().unwrap_or("local"),"requested_period":w.json(),
+        "items":[],"more":false,"next_cursor":null,"scanned_candidates":scanned,"matched_attempts":matched,
         "scanned_compaction_candidates":if include_compaction {json!(compaction_scanned)} else {Value::Null},"scanned_compaction_bytes":if include_compaction {json!(compaction_bytes)} else {Value::Null},"compaction_byte_limit":COMPACTION_PAGE_BYTES,"matched_compactions":if include_compaction {json!(matched_compactions)} else {Value::Null},
         "malformed_compaction_records":if include_compaction {json!(malformed_compactions)} else {Value::Null},"unknown_time_compaction_records":if include_compaction {json!(unknown_time_compactions)} else {Value::Null},
-        "excluded_time_count":excluded_times,"outside_period_count":outside_period,"row_limit":ROW_LIMIT,"group_limit":a.limit.unwrap_or(GROUP_LIMIT),"scan_truncated":row_more || compaction_row_more || continued,
+        "excluded_time_count":excluded_times,"outside_period_count":outside_period,"row_limit":ROW_LIMIT,"group_limit":0,"scan_truncated":row_more || compaction_row_more || scan.continued,
         "scope_complete":selection.as_ref().is_none_or(|s|s.complete),"statistics_scope":"current_candidate_window",
-        "coverage":{"unknown_starts":"excluded_time_count includes missing, malformed and non-current UTC formats","summary":if include_compaction {"recorded_first_request_at"} else {"not_attributed_by_model"},"summary_unknown_time":if include_compaction {"unknown_time_compaction_records cannot be assigned to a period"} else {"not_scanned_for_model_group"},"summary_malformed":if include_compaction {"malformed_compaction_records are excluded, never treated as zero"} else {"not_scanned_for_model_group"},"embeddings":"not_recorded"},"elapsed_ms":started.elapsed().as_secs_f64()*1000.0}),
-    )
+        "coverage":{"unknown_starts":"excluded_time_count includes missing, malformed and non-current UTC formats","summary":if include_compaction {"recorded_first_request_at"} else {"not_attributed_by_model"},"summary_unknown_time":if include_compaction {"unknown_time_compaction_records cannot be assigned to a period"} else {"not_scanned_for_model_group"},"summary_malformed":if include_compaction {"malformed_compaction_records are excluded, never treated as zero"} else {"not_scanned_for_model_group"},"embeddings":"not_recorded"},"elapsed_ms":started.elapsed().as_secs_f64()*1000.0});
+    // Size the actual success envelope, including the request ID and whichever
+    // cursor this prefix needs. Item bytes are counted once, without re-encoding
+    // the assembled page for each candidate group.
+    loop {
+        let count = items.len();
+        let group_more = count < remaining;
+        let more = group_more || row_more || compaction_row_more;
+        if count == 0 && group_more {
+            return Err(ApiError::new(
+                ErrorCode::InputLimit,
+                "usage group exceeds the frame byte limit",
+            ));
+        }
+        let next_cursor = if more {
+            let mut next = scan.clone();
+            if group_more {
+                next.group_offset += count;
+            } else {
+                next.after = tail.unwrap_or(next.after);
+                next.compaction_after = compaction_tail.unwrap_or(next.compaction_after);
+                next.group_offset = 0;
+                next.continued = true;
+            }
+            Some(
+                PageCursor {
+                    version: 1,
+                    scope: "usage.groups.v2".into(),
+                    filter: filter.clone(),
+                    last_sort_key: serde_json::to_string(&next).unwrap(),
+                    watermark: watermark as u64,
+                    revision: 0,
+                    encoding: None,
+                }
+                .encode()?,
+            )
+        } else {
+            None
+        };
+        result["more"] = json!(more);
+        result["next_cursor"] = json!(next_cursor);
+        result["group_limit"] = json!(a.limit.unwrap_or(count as u32));
+        let overhead = serde_json::to_vec(&Response::success(operation_id, &result))
+            .expect("JSON response serializes")
+            .len();
+        if overhead + items_bytes <= MAX_FRAME_BYTES {
+            result["items"] = Value::Array(items.into_iter().map(|(item, _)| item).collect());
+            return Ok(result);
+        }
+        let Some((_, bytes)) = items.pop() else {
+            return Err(ApiError::new(
+                ErrorCode::InputLimit,
+                "frame exceeds the byte limit",
+            ));
+        };
+        items_bytes -= bytes;
+    }
 }
 
 #[cfg(test)]

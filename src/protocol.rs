@@ -3613,6 +3613,7 @@ record!(UsageBreakdownResult {
     group_by: String,
     timezone: String,
     requested_period: TimeWindowResult,
+    /// Groups cover the current candidate window. The same key can recur in later windows; sum additive fields by key.
     items: Vec<Value>,
     more: bool,
     next_cursor: Option<String>,
@@ -3627,6 +3628,7 @@ record!(UsageBreakdownResult {
     excluded_time_count: u64,
     outside_period_count: u64,
     row_limit: u64,
+    /// Explicit group limit, or the number emitted on a frame-sized page when omitted (except shell-exit).
     group_limit: u32,
     scan_truncated: bool,
     scope_complete: bool,
