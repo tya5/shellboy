@@ -263,9 +263,20 @@ async fn unbound_fixture(
     crate::app::DataOwner,
     std::sync::Arc<crate::control::Control>,
 ) {
+    fixture_at(language, "http://127.0.0.1:9/v1").await
+}
+
+async fn fixture_at(
+    language: &str,
+    base_url: &str,
+) -> (
+    tempfile::TempDir,
+    crate::app::DataOwner,
+    std::sync::Arc<crate::control::Control>,
+) {
     let root = tempfile::tempdir().unwrap();
     let config = root.path().join("config.toml");
-    std::fs::write(&config, format!("default_connection=\"fixture\"\ndefault_model=\"fixture-model\"\n[ui]\nlanguage=\"{language}\"\n[connections.fixture]\nbase_url=\"http://127.0.0.1:9/v1\"\n")).unwrap();
+    std::fs::write(&config, format!("default_connection=\"fixture\"\ndefault_model=\"fixture-model\"\n[ui]\nlanguage=\"{language}\"\n[connections.fixture]\nbase_url=\"{base_url}\"\n")).unwrap();
     let owner = crate::app::DataOwner::start(
         Some(config),
         Some(root.path().join("data")),
@@ -293,13 +304,19 @@ async fn unbound_fixture(
 async fn normal_refresh_retires_only_the_observed_submission() {
     use crate::{
         ipc::{Invocation, LocalServer},
-        protocol::Command,
+        protocol::{Command, DraftGetArgs, DraftState},
         ui::UiUpdate,
     };
+    use std::sync::{Arc, Mutex};
     use tokio::sync::{mpsc, oneshot};
 
     crate::test_watchdog::watchdog("native bridge settles each admitted send once", async {
-        let (root, owner, control) = unbound_fixture("en").await;
+        let model = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let (root, owner, control) =
+            fixture_at("en", &format!("http://{}/v1", model.local_addr().unwrap())).await;
+        control.start().await.unwrap();
+        let data_dir = owner.loaded.data_dir.clone();
+        let gate = Arc::new(Mutex::new(None::<Vec<Invocation>>));
         let (rpc, mut receive) = mpsc::channel::<Invocation>(16);
         let server = LocalServer::bind(&owner, rpc).await.unwrap();
         let (real, dispatch) = mpsc::channel(16);
@@ -307,18 +324,35 @@ async fn normal_refresh_retires_only_the_observed_submission() {
         let (held, mut submits) = mpsc::channel(2);
         let relay = tokio::spawn({
             let real = real.clone();
+            let gate = gate.clone();
             async move {
                 while let Some(invocation) = receive.recv().await {
                     if matches!(invocation.request.command, Command::DraftSubmit(_)) {
                         assert!(held.send(invocation).await.is_ok());
-                    } else if real.send(invocation).await.is_err() {
+                        continue;
+                    }
+                    if matches!(invocation.request.command, Command::HistoryWindow(_))
+                        && let Some(held) = gate.lock().unwrap().as_mut()
+                    {
+                        held.push(invocation);
+                        continue;
+                    }
+                    if real.send(invocation).await.is_err() {
                         break;
                     }
                 }
             }
         });
         let (sender, receiver) = actions::channel(8);
-        let (updates, incoming) = std::sync::mpsc::sync_channel(128);
+        let (updates, source) = std::sync::mpsc::sync_channel(128);
+        let (forward, mut incoming) = mpsc::channel(128);
+        let forwarder = tokio::task::spawn_blocking(move || {
+            while let Ok(update) = source.recv() {
+                if forward.blocking_send(update).is_err() {
+                    break;
+                }
+            }
+        });
         let bridge = tokio::spawn(crate::frontend::run(
             control,
             receiver,
@@ -336,48 +370,37 @@ async fn normal_refresh_retires_only_the_observed_submission() {
             })
             .unwrap();
 
-        let await_refresh = |operation: Option<String>| {
-            let incoming = &incoming;
-            async move {
-                loop {
-                    match incoming.try_recv() {
-                        Ok(UiUpdate::CurrentView {
-                            generation: 7,
-                            history,
-                            ..
-                        }) => {
-                            let UiUpdate::History {
-                                pending,
-                                selection_revision,
-                                ..
-                            } = *history
-                            else {
-                                panic!("expected selected History");
-                            };
-                            if operation.as_ref().is_none_or(|id| {
-                                pending
-                                    .submitted
-                                    .iter()
-                                    .any(|item| &item.operation_id == id)
-                            }) {
-                                return (selection_revision, pending.submitted);
-                            }
-                        }
-                        Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                            panic!("bridge exited before projecting {operation:?}");
-                        }
-                        Err(std::sync::mpsc::TryRecvError::Empty) => {
-                            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-                        }
-                        _ => {}
+        async fn await_refresh(
+            incoming: &mut mpsc::Receiver<UiUpdate>,
+            operation: Option<&str>,
+        ) -> (u64, Vec<crate::ui::SubmittedMessage>) {
+            while let Some(update) = incoming.recv().await {
+                if let UiUpdate::CurrentView {
+                    generation: 7,
+                    history,
+                    ..
+                } = update
+                {
+                    let UiUpdate::History {
+                        pending,
+                        selection_revision,
+                        ..
+                    } = *history
+                    else {
+                        panic!("expected selected History");
+                    };
+                    if operation.is_none_or(|id| {
+                        pending.submitted.iter().any(|item| item.operation_id == id)
+                    }) {
+                        return (selection_revision, pending.submitted);
                     }
                 }
             }
-        };
-        let (mut selection_revision, initial) = await_refresh(None).await;
+            panic!("bridge exited before projecting {operation:?}");
+        }
+        let (selection_revision, initial) = await_refresh(&mut incoming, None).await;
         assert!(initial.is_empty());
-        let mut replies = Vec::new();
-        for (draft, revision) in [("first-draft", 1), ("second-draft", 2)] {
+        let send = |draft: &str, revision, selection_revision| {
             sender
                 .try_send(UiAction::Send {
                     generation: 7,
@@ -394,13 +417,31 @@ async fn normal_refresh_retires_only_the_observed_submission() {
                     effort: None,
                 })
                 .unwrap();
-            let mut invocation = submits.recv().await.unwrap();
+        };
+        *gate.lock().unwrap() = Some(Vec::new());
+        send("first-draft", 1, selection_revision);
+        let mut replies = Vec::new();
+        let mut second_request = None;
+        let mut parked_model = None;
+        for (draft, revision) in [("first-draft", 1), ("second-draft", 2)] {
+            let mut invocation = match second_request.take() {
+                Some(second) => second,
+                None => submits.recv().await.unwrap(),
+            };
             let operation = invocation.request.operation_id.clone();
             let (capture, response) = oneshot::channel();
             let client_reply = std::mem::replace(&mut invocation.reply, capture);
+            let Command::DraftSubmit(args) = &invocation.request.command else {
+                unreachable!()
+            };
+            let expected = args.expected_thread_revision;
             assert!(real.send(invocation).await.is_ok());
             let saved = response.await.unwrap();
-            assert!(saved.ok, "{:?}", saved.error);
+            assert!(
+                saved.ok,
+                "{draft} with fence {expected:?}: {:?}",
+                saved.error
+            );
             let message = saved.result.as_ref().unwrap()["message_id"]
                 .as_str()
                 .unwrap()
@@ -408,7 +449,37 @@ async fn normal_refresh_retires_only_the_observed_submission() {
             // Delay only the client acknowledgement. The real mutation and Changed
             // event drive refresh; a post-send projection cannot satisfy this test.
             replies.push((client_reply, saved));
-            let (revision_after, submitted) = await_refresh(Some(operation.clone())).await;
+            if revision == 1 {
+                // The real model attempt has entered transport; it cannot mutate the
+                // selected path again until the fixture releases its connection.
+                parked_model = Some(model.accept().await.unwrap().0);
+                // The first write advances the owner fence. Read it publicly while the
+                // selected History reply is held, then make the second send outstanding.
+                let fresh = crate::ipc::call(
+                    &data_dir,
+                    Command::DraftGet(DraftGetArgs {
+                        thread_id: Some("thread".into()),
+                        operation_id: None,
+                    }),
+                    None,
+                    None,
+                )
+                .await
+                .unwrap();
+                assert!(fresh.ok, "{:?}", fresh.error);
+                let fresh: DraftState = serde_json::from_value(fresh.result.unwrap()).unwrap();
+                assert_ne!(fresh.selection_revision, selection_revision);
+                send("second-draft", 2, fresh.selection_revision);
+                let second = submits.recv().await.unwrap();
+                let held = gate.lock().unwrap().take().unwrap();
+                for refresh in held {
+                    assert!(real.send(refresh).await.is_ok());
+                }
+                // Keep the second request behind the same owner boundary until that
+                // first real UI update proves which record retired.
+                second_request = Some(second);
+            }
+            let (_, submitted) = await_refresh(&mut incoming, Some(&operation)).await;
             assert_eq!(
                 submitted,
                 vec![crate::ui::SubmittedMessage {
@@ -418,13 +489,15 @@ async fn normal_refresh_retires_only_the_observed_submission() {
                     message_id: message,
                 }]
             );
-            selection_revision = revision_after;
         }
         for (reply, saved) in replies {
             assert!(reply.send(saved).is_ok());
         }
+        drop(parked_model);
         sender.try_send(UiAction::Quit).unwrap();
-        finish_bridge(bridge, &incoming).await;
+        drop(incoming);
+        bridge.await.unwrap().unwrap();
+        forwarder.await.unwrap();
         drop(real);
         relay.await.unwrap();
         dispatcher.await.unwrap();

@@ -1467,22 +1467,42 @@ impl RenderUnitKey {
                 .sum::<usize>()
     }
 }
-struct HistoryLayoutEntry {
-    value: Arc<HistoryLayout>,
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum LayoutKey {
+    History(HistoryLayoutKey),
+    Unit(RenderUnitKey),
+    Popup(popup::RasterKey),
+}
+enum LayoutValue {
+    History(Arc<HistoryLayout>),
+    Popup(ratatui::buffer::Buffer, Arc<()>),
+}
+struct LayoutEntry {
+    value: LayoutValue,
     bytes: usize,
     touched: Instant,
 }
+impl LayoutEntry {
+    fn pinned(&self, frame: Option<Instant>) -> bool {
+        match &self.value {
+            LayoutValue::History(_) => frame.is_some_and(|frame| self.touched >= frame),
+            LayoutValue::Popup(_, pin) => Arc::strong_count(pin) > 1,
+        }
+    }
+}
 #[derive(Default)]
 struct HistoryLayoutCache {
-    entries: BTreeMap<HistoryLayoutKey, HistoryLayoutEntry>,
-    units: BTreeMap<RenderUnitKey, HistoryLayoutEntry>,
+    entries: BTreeMap<LayoutKey, LayoutEntry>,
     bytes: usize,
+    budget: usize,
     #[cfg(test)]
     builds: usize,
     #[cfg(test)]
     unit_hits: usize,
     #[cfg(test)]
     unit_builds: usize,
+    #[cfg(test)]
+    popup_builds: usize,
 }
 impl HistoryLayoutKey {
     fn new(view_key: &str, view: &ThreadView, width: u16, _height: u16) -> Self {
@@ -1522,46 +1542,24 @@ impl HistoryLayoutKey {
     }
 }
 impl HistoryLayoutCache {
-    fn oldest(&self, frame: Instant) -> Option<Instant> {
-        self.entries
-            .values()
-            .chain(self.units.values())
-            .filter(|entry| entry.touched < frame)
-            .map(|entry| entry.touched)
-            .min()
-    }
     fn evict_oldest(&mut self, frame: Instant) -> bool {
-        let whole = self
+        let Some(key) = self
             .entries
             .iter()
-            .filter(|(_, entry)| entry.touched < frame)
+            .filter(|(_, entry)| !entry.pinned(Some(frame)))
             .min_by_key(|(_, entry)| entry.touched)
-            .map(|(key, entry)| (key.clone(), entry.touched));
-        let unit = self
-            .units
-            .iter()
-            .filter(|(_, entry)| entry.touched < frame)
-            .min_by_key(|(_, entry)| entry.touched)
-            .map(|(key, entry)| (key.clone(), entry.touched));
-        let removed = match (whole, unit) {
-            (Some((_, wt)), Some((unit, ut))) if ut < wt => self.units.remove(&unit),
-            (Some((whole, _)), _) => self.entries.remove(&whole),
-            (None, Some((unit, _))) => self.units.remove(&unit),
-            (None, None) => None,
+            .map(|(key, _)| key.clone())
+        else {
+            return false;
         };
-        if let Some(old) = removed {
-            self.bytes -= old.bytes;
-            true
-        } else {
-            false
-        }
+        self.bytes -= self.entries.remove(&key).unwrap().bytes;
+        true
     }
     fn accounting(&self, frame: Option<Instant>) -> (usize, usize) {
         let pinned = self
             .entries
             .values()
-            .chain(self.units.values())
-            .filter(|entry| frame.is_some_and(|frame| entry.touched >= frame))
+            .filter(|entry| entry.pinned(frame))
             .map(|entry| entry.bytes)
             .sum::<usize>();
         (self.bytes - pinned, pinned)
@@ -1571,99 +1569,85 @@ impl HistoryLayoutCache {
         let boundary = Instant::now();
         while self.bytes > budget && self.evict_oldest(boundary) {}
     }
+    fn lookup(&mut self, key: &LayoutKey) -> Option<&LayoutValue> {
+        let entry = self.entries.get_mut(key)?;
+        entry.touched = Instant::now();
+        Some(&entry.value)
+    }
+    fn admit(&mut self, key: LayoutKey, value: LayoutValue, bytes: usize, budget: usize) {
+        if bytes > budget || budget == 0 {
+            return;
+        }
+        if let Some(old) = self.entries.insert(
+            key,
+            LayoutEntry {
+                value,
+                bytes,
+                touched: Instant::now(),
+            },
+        ) {
+            self.bytes -= old.bytes;
+        }
+        self.bytes += bytes;
+    }
     fn unit(&mut self, key: &RenderUnitKey) -> Option<Arc<HistoryLayout>> {
+        let hit = self.history(&LayoutKey::Unit(key.clone()));
         #[cfg(test)]
         {
-            if self.units.contains_key(key) {
-                self.unit_hits += 1;
-            }
+            self.unit_hits += usize::from(hit.is_some());
         }
-        self.units.get_mut(key).map(|entry| {
-            entry.touched = Instant::now();
-            Arc::clone(&entry.value)
-        })
+        hit
     }
     fn insert_unit(&mut self, key: RenderUnitKey, value: Arc<HistoryLayout>, budget: usize) {
         #[cfg(test)]
         {
             self.unit_builds += 1;
         }
-        let bytes = key.bytes()
-            + value.text.capacity()
-            + presentation::bytes(&value.styled)
-            + value.targets.capacity() * std::mem::size_of::<Arc<str>>()
-            + value.targets.iter().map(|link| link.len()).sum::<usize>()
-            + value.sources.capacity() * std::mem::size_of::<presentation::RowSource>()
-            + history_interaction::region_bytes(&value.sources)
-            + std::mem::size_of::<HistoryLayout>()
-            + std::mem::size_of::<HistoryLayoutEntry>()
-            + 128;
-        if bytes > budget || budget == 0 {
-            return;
-        }
-        if let Some(old) = self.units.remove(&key) {
-            self.bytes -= old.bytes;
-        }
-        self.bytes += bytes;
-        self.units.insert(
-            key,
-            HistoryLayoutEntry {
-                value,
-                bytes,
-                touched: Instant::now(),
-            },
-        );
+        let bytes = key.bytes();
+        self.insert_history(LayoutKey::Unit(key), value, bytes, budget);
     }
-
     fn discard_old_revision(&mut self, key: &HistoryLayoutKey) {
         let bytes = &mut self.bytes;
         self.entries.retain(|old, entry| {
-            if old.view == key.view
-                && (old.history_revision != key.history_revision
-                    || old.items_revision != key.items_revision)
-            {
+            if matches!(old, LayoutKey::History(old) if old.view == key.view
+                && (old.history_revision != key.history_revision || old.items_revision != key.items_revision)) {
                 *bytes -= entry.bytes;
                 false
-            } else {
-                true
-            }
+            } else { true }
         });
     }
+    fn history(&mut self, key: &LayoutKey) -> Option<Arc<HistoryLayout>> {
+        match self.lookup(key)? {
+            LayoutValue::History(history) => Some(Arc::clone(history)),
+            LayoutValue::Popup(..) => unreachable!(),
+        }
+    }
     fn get(&mut self, key: &HistoryLayoutKey) -> Option<Arc<HistoryLayout>> {
-        self.entries.get_mut(key).map(|entry| {
-            entry.touched = Instant::now();
-            Arc::clone(&entry.value)
-        })
+        self.history(&LayoutKey::History(key.clone()))
     }
     fn insert(&mut self, key: HistoryLayoutKey, value: Arc<HistoryLayout>, budget: usize) {
-        // Include owned key/entry/control-block storage and conservative BTree
-        // link overhead, in addition to the actual allocated String capacities.
-        let bytes = key.bytes()
+        let bytes = key.bytes();
+        self.insert_history(LayoutKey::History(key), value, bytes, budget);
+    }
+    fn insert_history(
+        &mut self,
+        key: LayoutKey,
+        value: Arc<HistoryLayout>,
+        key_bytes: usize,
+        budget: usize,
+    ) {
+        let bytes = key_bytes
             + value.text.capacity()
             + presentation::bytes(&value.styled)
             + value.targets.capacity() * std::mem::size_of::<Arc<str>>()
             + value.targets.iter().map(|url| url.len()).sum::<usize>()
             + value.sources.capacity() * std::mem::size_of::<presentation::RowSource>()
             + history_interaction::region_bytes(&value.sources)
-            + std::mem::size_of::<HistoryLayoutKey>()
-            + std::mem::size_of::<HistoryLayoutEntry>()
             + std::mem::size_of::<HistoryLayout>()
+            + std::mem::size_of::<LayoutKey>()
+            + std::mem::size_of::<LayoutEntry>()
             + 128;
-        if budget == 0 || bytes > budget {
-            return;
-        }
-        if let Some(old) = self.entries.remove(&key) {
-            self.bytes -= old.bytes;
-        }
-        self.bytes += bytes;
-        self.entries.insert(
-            key,
-            HistoryLayoutEntry {
-                value,
-                bytes,
-                touched: Instant::now(),
-            },
-        );
+        self.admit(key, LayoutValue::History(value), bytes, budget);
     }
 }
 
@@ -1783,8 +1767,8 @@ pub struct UiState {
     popup_epoch: u64,
     popup_paint: Option<(overlay::Overlay, u64, popup::PaintBounds)>,
     aux_popup_paint: std::cell::Cell<Option<popup::PaintBounds>>,
-    help_cache: popup::ReaderCache,
-    confirmation_cache: popup::ReaderCache,
+    help_cache: popup::Reader,
+    confirmation_cache: popup::Reader,
     palette: theme::Palette,
     diagnostics: Option<crate::diagnostics::Diagnostics>,
     bell: bell::Bell,
@@ -1950,8 +1934,8 @@ impl UiState {
             popup_epoch: 0,
             popup_paint: None,
             aux_popup_paint: Default::default(),
-            help_cache: popup::ReaderCache::default(),
-            confirmation_cache: popup::ReaderCache::default(),
+            help_cache: popup::Reader::default(),
+            confirmation_cache: popup::Reader::default(),
             palette,
             diagnostics: None,
             bell: bell::Bell::default(),
@@ -6061,28 +6045,13 @@ cursor: None,
             &self.aux_popup_paint,
         );
 
-        self.help_scroll = self
-            .help_cache
-            .render(frame, body, 0, self.help_scroll, || {
-                self.help_page.lines(popup::reader_width(body)).into_owned()
-            });
-    }
-    fn reader_caches(&mut self) -> [Option<&mut popup::ReaderCache>; 5] {
-        [
-            Some(&mut self.help_cache),
-            Some(&mut self.confirmation_cache),
-            self.management.reader_mut(),
-            self.details.as_mut().and_then(details::Details::reader_mut),
-            self.operations
-                .as_mut()
-                .and_then(operations::Operations::reader_mut),
-        ]
-    }
-    fn set_reader_budgets(&mut self) {
-        let budget = self.config.cache.layout_bytes as usize;
-        for reader in self.reader_caches().into_iter().flatten() {
-            reader.set_budget(budget);
-        }
+        self.help_scroll = self.help_cache.render_lines(
+            &mut self.layout_cache,
+            frame,
+            body,
+            self.help_scroll,
+            &self.help_page.lines(popup::reader_width(body)),
+        );
     }
     fn with_native_memory_observation(&mut self, action: UiAction) -> UiAction {
         let mut inner = &action;
@@ -6101,19 +6070,8 @@ cursor: None,
         }
         let working = self.retained_working_node_ids();
         let (retained, pinned) = self.body_cache_bytes(&working, |_, _, _| {});
-        let frame_start = self.popup_layout_frame;
-        let (mut layout_retained, mut layout_pinned) = self.layout_cache.accounting(frame_start);
-        for reader in self.reader_caches().into_iter().flatten() {
-            if reader
-                .touched
-                .zip(frame_start)
-                .is_some_and(|(touch, frame)| touch >= frame)
-            {
-                layout_pinned += reader.retained_bytes();
-            } else {
-                layout_retained += reader.retained_bytes();
-            }
-        }
+        let (layout_retained, layout_pinned) =
+            self.layout_cache.accounting(self.popup_layout_frame);
         UiAction::NativeMemoryObservation {
             action: Box::new(action),
             caches: serde_json::json!({
@@ -6186,40 +6144,7 @@ cursor: None,
     fn trim_layouts(&mut self, frame_start: Instant) {
         self.popup_layout_frame = Some(frame_start);
         let budget = self.config.cache.layout_bytes as usize;
-        let mut readers = [
-            Some(&mut self.help_cache),
-            Some(&mut self.confirmation_cache),
-            self.management.reader_mut(),
-            self.details.as_mut().and_then(details::Details::reader_mut),
-            self.operations
-                .as_mut()
-                .and_then(operations::Operations::reader_mut),
-        ];
-        let mut popup_bytes: usize = readers
-            .iter()
-            .flatten()
-            .map(|reader| reader.retained_bytes())
-            .sum();
-        while self.layout_cache.bytes.saturating_add(popup_bytes) > budget {
-            let oldest = readers
-                .iter_mut()
-                .flatten()
-                .filter(|reader| {
-                    reader.touched.is_some_and(|t| t < frame_start) && reader.retained_bytes() != 0
-                })
-                .min_by_key(|reader| reader.touched);
-            if let Some(reader) = oldest
-                && self
-                    .layout_cache
-                    .oldest(frame_start)
-                    .is_none_or(|t| reader.touched < Some(t))
-            {
-                popup_bytes -= reader.retained_bytes();
-                reader.clear();
-            } else if !self.layout_cache.evict_oldest(frame_start) {
-                break;
-            }
-        }
+        while self.layout_cache.bytes > budget && self.layout_cache.evict_oldest(frame_start) {}
     }
     fn draw_overlays(
         &mut self,
@@ -6234,13 +6159,24 @@ cursor: None,
             .views
             .get(&self.active)
             .map_or("", |view| view.status.as_str());
-        self.management
-            .draw(frame, area, status, self.config.ui.language);
+        self.management.draw(
+            frame,
+            area,
+            status,
+            self.config.ui.language,
+            &mut self.layout_cache,
+        );
         if let Some(details) = &self.details {
-            link_regions = details.draw(frame, area, self.view(), self.config.ui.language);
+            link_regions = details.draw(
+                frame,
+                area,
+                &self.views[&self.active],
+                self.config.ui.language,
+                &mut self.layout_cache,
+            );
         }
         if let Some(operations) = &self.operations {
-            operations.draw(frame, area);
+            operations.draw(frame, area, &mut self.layout_cache);
             link_regions.clear();
         }
         if let Some(models) = &mut self.models {
@@ -6287,7 +6223,7 @@ cursor: None,
             let width = popup::reader_width(popup::body_area(area, &context, &footer, None)).max(1);
 
             let lines = confirmation.lines(language);
-            let rows = self.confirmation_cache.row_count(0, width, &lines);
+            let rows = popup::reader_rows(&self.layout_cache, width, &lines);
             let overhead = 5 + footer.lines().count().clamp(1, 2);
             let height = rows.saturating_add(overhead).clamp(8, u16::MAX as usize) as u16;
             let body = popup::compact_recorded(
@@ -6299,9 +6235,13 @@ cursor: None,
                 height,
                 &self.aux_popup_paint,
             );
-            self.confirmation_scroll =
-                self.confirmation_cache
-                    .render(frame, body, 0, self.confirmation_scroll, || lines);
+            self.confirmation_scroll = self.confirmation_cache.render_lines(
+                &mut self.layout_cache,
+                frame,
+                body,
+                self.confirmation_scroll,
+                &lines,
+            );
         }
         if matches!(
             self.top_overlay(),
@@ -7211,7 +7151,7 @@ pub fn draw(frame: &mut Frame<'_>, state: &mut UiState) {
             .thread_browser
             .draw(frame, popup_area, active, notice_visible);
     }
-    state.set_reader_budgets();
+    state.layout_cache.budget = state.config.cache.layout_bytes as usize;
     let overlay_links = state.draw_overlays(frame, popup_area);
     state.trim_layouts(layout_frame);
     state.visible_links = overlay_links;
@@ -8632,15 +8572,12 @@ mod layout_cache_tests {
         history(&mut ui, "a", "history a");
         open(&mut ui);
         paint(&mut ui, "retained management text");
-        let popup_builds = ui.management.reader_mut().unwrap().layout_builds();
+        let popup_builds = ui.layout_cache.popup_builds;
         ui.management.close();
         paint(&mut ui, "history a");
         open(&mut ui);
         paint(&mut ui, "retained management text");
-        assert_eq!(
-            ui.management.reader_mut().unwrap().layout_builds(),
-            popup_builds
-        );
+        assert_eq!(ui.layout_cache.popup_builds, popup_builds);
         ui.management.close();
         paint(&mut ui, "history a");
         let history_builds = ui.layout_cache.builds;
@@ -8658,7 +8595,7 @@ mod layout_cache_tests {
         assert_eq!(ui.layout_cache.builds, history_builds);
         open(&mut ui);
         paint(&mut ui, "retained management text");
-        assert!(ui.management.reader_mut().unwrap().layout_builds() > popup_builds);
+        assert!(ui.layout_cache.popup_builds > popup_builds);
     }
 
     #[test]

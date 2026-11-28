@@ -63,8 +63,7 @@ impl IndexPreviewState {
 pub struct ManagementPopup {
     language: UiLanguage,
     paint: std::cell::Cell<Option<popup::PaintBounds>>,
-    reader_cache: std::cell::RefCell<popup::ReaderCache>,
-    reader_source: [u8; 32],
+    reader_cache: std::cell::RefCell<popup::Reader>,
     frame: Option<ManagementFrame>,
     pub(super) owner: Option<ManagementContext>,
     pub(super) mode: ManagementMode,
@@ -83,7 +82,6 @@ impl Default for ManagementPopup {
             language: UiLanguage::Ja,
             paint: Default::default(),
             reader_cache: Default::default(),
-            reader_source: [0; 32],
             frame: None,
             owner: None,
             mode: ManagementMode::General,
@@ -112,13 +110,20 @@ pub(super) enum Outcome {
 impl ManagementPopup {
     pub(super) fn reader_body_bytes(&self) -> usize {
         self.frame.as_ref().map_or(0, |frame| {
-            frame.view.text.capacity() + frame.view.title.capacity()
+            frame.view.text.capacity()
+                + frame.view.title.capacity()
+                + frame
+                    .structured
+                    .as_ref()
+                    .and_then(|s| s.detail.as_ref())
+                    .map_or(0, |page| {
+                        page.text.capacity()
+                            + page.pointer.capacity()
+                            + page.next_cursor.as_ref().map_or(0, String::capacity)
+                            + page.stale.as_ref().map_or(0, String::capacity)
+                    })
         })
     }
-    pub(super) fn reader_mut(&mut self) -> Option<&mut popup::ReaderCache> {
-        Some(self.reader_cache.get_mut())
-    }
-
     pub(super) fn set_language(&mut self, language: UiLanguage) {
         if self.language != language {
             self.language = language;
@@ -184,11 +189,7 @@ impl ManagementPopup {
     }
     fn reset_reader_bounds(&mut self) {
         self.paint.set(None);
-        self.reader_cache.get_mut().reset_bounds();
-    }
-    fn reader_source(text: &str) -> [u8; 32] {
-        use sha2::{Digest, Sha256};
-        Sha256::digest(text.as_bytes()).into()
+        self.reader_cache.get_mut().clear();
     }
     pub fn is_some(&self) -> bool {
         self.frame.is_some()
@@ -210,7 +211,6 @@ impl ManagementPopup {
     }
     pub(super) fn open_text(&mut self, view: ManagementView) {
         self.reset_reader_bounds();
-        self.reader_source = Self::reader_source(&view.text);
         self.frame = Some(ManagementFrame {
             view,
             structured: None,
@@ -299,8 +299,7 @@ impl ManagementPopup {
             && state.pending_pointer.as_deref() == Some(&pointer)
         {
             self.paint.set(None);
-            self.reader_cache.get_mut().reset_bounds();
-            self.reader_source = Self::reader_source(&text);
+            self.reader_cache.get_mut().clear();
             state.detail = Some(ManagementPage {
                 source_request_id: request_id,
                 stale: None,
@@ -912,6 +911,7 @@ impl ManagementPopup {
                     structured.pending_pointer = None;
                     structured.pending_cursor = None;
                     structured.detail_request_id = structured.detail_request_id.wrapping_add(1);
+                    self.reader_cache.get_mut().clear();
                     return vec![];
                 }
                 _ => {}
@@ -973,6 +973,7 @@ impl ManagementPopup {
         area: Rect,
         status: &str,
         language: crate::config::UiLanguage,
+        layouts: &mut super::HistoryLayoutCache,
     ) {
         self.set_language(language);
         let sep = crate::ui::text_width::glyphs::separator();
@@ -1006,17 +1007,11 @@ impl ManagementPopup {
                         &self.paint,
                     );
                     reader_scroll = Some(self.reader_cache.borrow_mut().render_text(
+                        layouts,
                         frame,
                         body,
-                        self.reader_source,
                         view.scroll,
-                        || {
-                            crate::presentation::sanitize_plain(&page.text, 0)
-                                .0
-                                .lines()
-                                .map(|line| Line::from(line.to_owned()))
-                                .collect::<Vec<_>>()
-                        },
+                        &page.text,
                     ));
                 } else {
                     let selected = if structured.fields.is_empty() {
@@ -1153,17 +1148,11 @@ impl ManagementPopup {
                     popup::panel_recorded(frame, area, &view.title, &context, &hints, &self.paint);
                 let body = self.draw_preview(frame, body);
                 reader_scroll = Some(self.reader_cache.borrow_mut().render_text(
+                    layouts,
                     frame,
                     body,
-                    self.reader_source,
                     view.scroll,
-                    || {
-                        crate::presentation::sanitize_plain(&view.text, 0)
-                            .0
-                            .lines()
-                            .map(|line| Line::from(line.to_owned()))
-                            .collect::<Vec<_>>()
-                    },
+                    &view.text,
                 ));
             }
             if let Some(scroll) = reader_scroll {
@@ -1347,7 +1336,9 @@ mod preview_notice_tests {
             );
             let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
             terminal
-                .draw(|frame| popup.draw(frame, frame.area(), "", language))
+                .draw(|frame| {
+                    popup.draw(frame, frame.area(), "", language, &mut Default::default())
+                })
                 .unwrap();
             let text: String = terminal
                 .backend()

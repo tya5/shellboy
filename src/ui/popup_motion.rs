@@ -283,6 +283,7 @@ mod tests {
         }
         assert!(ui.help_scroll > 0);
         ui.help_visible = false;
+        ui.help_cache.clear();
         ui.set_confirmation(Confirmation::Index {
             command: Command::IndexStatus(Default::default()),
             attempt: 1,
@@ -322,7 +323,7 @@ mod tests {
             "an asynchronous replacement cannot consume the previous hit rectangle"
         );
         assert_eq!(ui.confirmation_scroll, 0);
-        assert_eq!(ui.confirmation_cache.retained_bytes(), 0);
+        assert_eq!(ui.confirmation_cache.bounds().total, 0);
         paint(&mut ui, 100, 30);
         assert!(ui.confirmation.is_some());
     }
