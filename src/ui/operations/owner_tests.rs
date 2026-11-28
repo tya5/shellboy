@@ -30,7 +30,7 @@ fn screen_at(operations: &Operations, width: u16, height: u16) -> String {
     let mut terminal =
         ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
     terminal
-        .draw(|frame| operations.draw(frame, frame.area()))
+        .draw(|frame| operations.draw(frame, frame.area(), &mut Default::default()))
         .unwrap();
     // Continuation cells of a wide glyph are not independent characters.
     let mut text = String::new();

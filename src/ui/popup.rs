@@ -12,7 +12,7 @@ use ratatui::{
         ScrollbarOrientation, ScrollbarState, Wrap,
     },
 };
-pub(super) use reader::{ReaderCache, reader_cached};
+pub(super) use reader::{RasterKey, Reader, reader_rows};
 pub(super) const ASCII_BORDER: ratatui::symbols::border::Set<'static> =
     ratatui::symbols::border::Set {
         top_left: "+",

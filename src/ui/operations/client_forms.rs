@@ -510,8 +510,7 @@ pub(super) fn new(operation: OpKind, c: &Context) -> Form {
         help_scroll: std::cell::Cell::new(0),
         help_page: std::cell::Cell::new(1),
         client_confirmation: None,
-        reader: std::cell::RefCell::new(popup::ReaderCache::default()),
-        help_revision: 0,
+        reader: std::cell::RefCell::new(popup::Reader::default()),
     }
 }
 fn required(form: &Form, name: &str) -> Result<String, String> {
@@ -699,7 +698,7 @@ mod tests {
         let mut terminal =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
         terminal
-            .draw(|frame| operations.draw(frame, frame.area()))
+            .draw(|frame| operations.draw(frame, frame.area(), &mut Default::default()))
             .unwrap();
     }
     #[test]

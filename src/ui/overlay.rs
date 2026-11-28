@@ -295,6 +295,7 @@ impl UiState {
             && matches!(key.code, KeyCode::F(6) | KeyCode::F(7) | KeyCode::F(8))
         {
             self.help_visible = false;
+            self.help_cache.clear();
         }
         if let Some(
             owner @ (Overlay::Confirmation
@@ -532,6 +533,7 @@ impl UiState {
             self.selection_mode = false;
             if self.top_overlay() == Some(Overlay::Help) {
                 self.help_visible = false;
+                self.help_cache.clear();
                 return Some(vec![]);
             }
             let above = self.top_overlay().is_some();
@@ -605,6 +607,7 @@ impl UiState {
                 }
                 if matches!(key.code, KeyCode::Esc | KeyCode::Enter | KeyCode::F(1)) {
                     self.help_visible = false;
+                    self.help_cache.clear();
                 }
                 vec![]
             }

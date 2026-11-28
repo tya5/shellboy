@@ -84,8 +84,7 @@ enum Mode {
 pub(super) struct Details {
     language: Cell<UiLanguage>,
     paint: Cell<Option<popup::PaintBounds>>,
-    reader_cache: std::cell::RefCell<popup::ReaderCache>,
-    reader_revision: u64,
+    reader_cache: std::cell::RefCell<popup::Reader>,
     pub node_id: String,
     pub(super) copy_choices: Option<super::code_copy::Choices>,
     source_node_ids: Vec<String>,
@@ -680,10 +679,6 @@ impl Details {
                 .as_ref()
                 .map_or(0, |body| body.text.capacity())
     }
-    pub(super) fn reader_mut(&mut self) -> Option<&mut popup::ReaderCache> {
-        Some(self.reader_cache.get_mut())
-    }
-
     pub fn new(view: &ThreadView, links: bool) -> Self {
         let selected_node = if view.navigation.follow() {
             view.nodes().len().saturating_sub(1)
@@ -705,7 +700,6 @@ impl Details {
             language: Cell::new(UiLanguage::Ja),
             paint: Cell::new(None),
             reader_cache: Default::default(),
-            reader_revision: 0,
             copy_choices: None,
             source_node_ids: vec![node_id.clone()],
             item_key: None,
@@ -1081,7 +1075,6 @@ impl Details {
             self.original = Some(body);
             self.original_observed_at =
                 Some(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
-            self.reader_revision = self.reader_revision.wrapping_add(1);
             self.original_lines = display;
             self.scroll.set(0);
         }
@@ -1390,7 +1383,6 @@ impl Details {
                         self.scroll.set(0);
                         self.original = None;
                         self.original_lines = Vec::new();
-                        self.reader_revision = self.reader_revision.wrapping_add(1);
                         self.reader_cache.get_mut().clear();
                         return Outcome::Action(Box::new(self.load_sender(next)));
                     }
@@ -1461,13 +1453,17 @@ impl Details {
             None
         }
     }
-    pub fn draw(
+    pub(super) fn draw(
         &self,
         frame: &mut Frame<'_>,
         area: Rect,
         view: &ThreadView,
         language: crate::config::UiLanguage,
+        layouts: &mut super::HistoryLayoutCache,
     ) -> Vec<crate::terminal_links::LinkRegion> {
+        if !matches!(self.mode, Mode::Original) || self.copy_choices.is_some() {
+            self.reader_cache.borrow_mut().clear();
+        }
         let sep = crate::ui::text_width::glyphs::separator();
         self.language.set(language);
         if let Some(choices) = &self.copy_choices {
@@ -1740,13 +1736,12 @@ impl Details {
                 } else {
                     &loading
                 };
-                self.scroll.set(popup::reader_cached(
+                self.scroll.set(self.reader_cache.borrow_mut().render_lines(
+                    layouts,
                     frame,
                     body,
-                    lines,
                     self.scroll.get(),
-                    &mut self.reader_cache.borrow_mut(),
-                    self.reader_revision,
+                    lines,
                 ));
                 return vec![];
             }
@@ -2852,6 +2847,7 @@ mod tests {
                     frame.area(),
                     ui.view(),
                     crate::config::UiLanguage::Ja,
+                    &mut Default::default(),
                 );
             })
             .unwrap();
@@ -2964,6 +2960,7 @@ mod tests {
                         frame.area(),
                         ui.view(),
                         crate::config::UiLanguage::Ja,
+                        &mut Default::default(),
                     );
                 })
                 .unwrap();
@@ -3001,6 +2998,7 @@ mod tests {
                         frame.area(),
                         ui.view(),
                         crate::config::UiLanguage::Ja,
+                        &mut Default::default(),
                     );
                 })
                 .unwrap();
@@ -3021,6 +3019,7 @@ mod tests {
                         frame.area(),
                         ui.view(),
                         crate::config::UiLanguage::Ja,
+                        &mut Default::default(),
                     );
                 })
                 .unwrap();
@@ -3120,6 +3119,7 @@ mod tests {
                     frame.area(),
                     ui.view(),
                     crate::config::UiLanguage::Ja,
+                    &mut Default::default(),
                 );
             })
             .unwrap();
@@ -3168,6 +3168,7 @@ mod tests {
                     frame.area(),
                     ui.view(),
                     crate::config::UiLanguage::Ja,
+                    &mut Default::default(),
                 );
             })
             .unwrap();
@@ -3223,6 +3224,7 @@ mod tests {
                     frame.area(),
                     ui.view(),
                     crate::config::UiLanguage::Ja,
+                    &mut Default::default(),
                 );
             })
             .unwrap();
@@ -3299,6 +3301,7 @@ mod tests {
                         frame.area(),
                         ui.view(),
                         crate::config::UiLanguage::Ja,
+                        &mut Default::default(),
                     )
                 })
                 .unwrap();
@@ -3356,6 +3359,7 @@ mod tests {
                     frame.area(),
                     ui.view(),
                     crate::config::UiLanguage::Ja,
+                    &mut Default::default(),
                 );
             })
             .unwrap();
@@ -3413,6 +3417,7 @@ mod tests {
                     frame.area(),
                     ui.view(),
                     crate::config::UiLanguage::Ja,
+                    &mut Default::default(),
                 );
             })
             .unwrap();
@@ -3480,6 +3485,7 @@ mod tests {
                         frame.area(),
                         ui.view(),
                         crate::config::UiLanguage::Ja,
+                        &mut Default::default(),
                     );
                 })
                 .unwrap();
@@ -3640,6 +3646,7 @@ mod tests {
                             frame.area(),
                             ui.view(),
                             crate::config::UiLanguage::Ja,
+                            &mut Default::default(),
                         );
                     })
                     .unwrap();
@@ -3748,6 +3755,7 @@ mod tests {
                     frame.area(),
                     ui.view(),
                     crate::config::UiLanguage::Ja,
+                    &mut Default::default(),
                 );
             })
             .unwrap();
@@ -3792,7 +3800,6 @@ mod tests {
             .collect::<Vec<_>>();
         let details = ui.details.as_mut().unwrap();
         details.original_lines = prepared;
-        details.reader_revision += 1;
         details.original=Some(serde_json::from_value(serde_json::json!({"node_id":"source-node","kind":"assistant_response","text":original,"context":{"state":"present","node_id":"source-node","created_at":"2026-10-30T00:00:00Z"},"provenance":{"kind":"assistant_response","created_at":"2026-10-30T00:00:00Z","source_revision":0},"source_node_ids":[],"previous_node_ids":[],"next_node_ids":[]})).unwrap());
         terminal
             .draw(|frame| crate::ui::draw(frame, &mut ui))
@@ -3812,7 +3819,7 @@ mod tests {
         let details = ui.details.as_ref().unwrap();
         assert_eq!(details.scroll.get(), 180);
         assert_eq!(details.original.as_ref().unwrap().text, before);
-        assert!(details.reader_cache.borrow().retained_bytes() <= 8 * 1024 * 1024);
+        assert!(ui.layout_cache.bytes <= ui.config.cache.layout_bytes as usize);
     }
 }
 

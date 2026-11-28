@@ -335,8 +335,7 @@ struct Form {
     help_scroll: std::cell::Cell<u16>,
     help_page: std::cell::Cell<u16>,
     client_confirmation: Option<ClientOperation>,
-    reader: std::cell::RefCell<popup::ReaderCache>,
-    help_revision: u64,
+    reader: std::cell::RefCell<popup::Reader>,
 }
 pub(super) enum Outcome {
     None,
@@ -345,10 +344,6 @@ pub(super) enum Outcome {
     Client(ClientOperation),
 }
 impl Operations {
-    pub(super) fn reader_mut(&mut self) -> Option<&mut popup::ReaderCache> {
-        self.form.as_mut().map(|form| form.reader.get_mut())
-    }
-
     pub fn new(context: Context) -> Self {
         let mut result = Self {
             language: UiLanguage::Ja,
@@ -388,7 +383,6 @@ impl Operations {
             form.language = language;
             let mut reader = form.reader.borrow_mut();
             reader.clear();
-            form.help_revision = form.help_revision.wrapping_add(1);
         }
         self.ensure_selection();
     }
@@ -563,7 +557,6 @@ impl Operations {
             match key.code {
                 KeyCode::PageUp => {
                     form.selected = form.selected.saturating_sub(self.page.get());
-                    form.help_revision = form.help_revision.wrapping_add(1);
                     return Outcome::None;
                 }
                 KeyCode::PageDown => {
@@ -571,7 +564,6 @@ impl Operations {
                         .selected
                         .saturating_add(self.page.get())
                         .min(form.fields.len().saturating_sub(1));
-                    form.help_revision = form.help_revision.wrapping_add(1);
                     return Outcome::None;
                 }
                 _ => {}
@@ -658,7 +650,6 @@ impl Operations {
                 return false;
             }
             form.selected = next;
-            form.help_revision = form.help_revision.wrapping_add(1);
             return true;
         }
         let Some(old) = self
@@ -679,7 +670,12 @@ impl Operations {
             .expect("listed operation");
         true
     }
-    pub fn draw(&self, frame: &mut Frame<'_>, area: Rect) {
+    pub(super) fn draw(
+        &self,
+        frame: &mut Frame<'_>,
+        area: Rect,
+        layouts: &mut super::HistoryLayoutCache,
+    ) {
         let sep = crate::ui::text_width::glyphs::separator();
         if let Some(form) = &self.form {
             if let Some(operation) = &form.client_confirmation {
@@ -702,12 +698,12 @@ impl Operations {
                     &self.paint,
                 );
                 form.help_page.set(body.height.max(1));
-                form.help_scroll.set(form.reader.borrow_mut().render(
+                form.help_scroll.set(form.reader.borrow_mut().render_lines(
+                    layouts,
                     frame,
                     body,
-                    form.help_revision.wrapping_mul(2).wrapping_add(1),
                     form.help_scroll.get(),
-                    || client_forms::confirmation_lines_for(operation, form.language),
+                    &client_forms::confirmation_lines_for(operation, form.language),
                 ));
                 return;
             }
@@ -731,12 +727,12 @@ impl Operations {
                     &self.paint,
                 );
                 form.help_page.set(body.height.max(1));
-                form.help_scroll.set(form.reader.borrow_mut().render(
+                form.help_scroll.set(form.reader.borrow_mut().render_lines(
+                    layouts,
                     frame,
                     body,
-                    form.help_revision.wrapping_mul(2),
                     form.help_scroll.get(),
-                    || form.help_lines(),
+                    &form.help_lines(),
                 ));
                 return;
             }
@@ -2206,8 +2202,7 @@ impl Form {
             help_scroll: std::cell::Cell::new(0),
             help_page: std::cell::Cell::new(1),
             client_confirmation: None,
-            reader: std::cell::RefCell::new(popup::ReaderCache::default()),
-            help_revision: 0,
+            reader: std::cell::RefCell::new(popup::Reader::default()),
         }
     }
     fn value(&self, name: &str) -> Result<&str, String> {
@@ -2340,7 +2335,6 @@ impl Form {
         };
         if matches!(field.kind, Kind::Text | Kind::Multiline | Kind::Number) {
             field.value.push_str(text);
-            self.help_revision = self.help_revision.wrapping_add(1);
             self.error = None;
         }
     }
@@ -2348,6 +2342,7 @@ impl Form {
         if self.client_confirmation.is_some() {
             match key.code {
                 KeyCode::Char('y' | 'Y') => {
+                    self.reader.get_mut().clear();
                     return Outcome::Client(
                         self.client_confirmation
                             .take()
@@ -2356,6 +2351,7 @@ impl Form {
                 }
                 KeyCode::Esc | KeyCode::Char('n' | 'N') => {
                     self.client_confirmation = None;
+                    self.reader.get_mut().clear();
                     self.help_scroll.set(0);
                 }
                 _ => {
@@ -2371,7 +2367,6 @@ impl Form {
         if self.fields.is_empty() && key.code != KeyCode::Enter {
             return Outcome::None;
         }
-        self.help_revision = self.help_revision.wrapping_add(1);
         match key.code {
             KeyCode::Tab | KeyCode::Down => self.selected = (self.selected + 1) % self.fields.len(),
             KeyCode::BackTab | KeyCode::Up => {
@@ -3422,7 +3417,7 @@ mod tests {
         let mut terminal =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(32, 9)).unwrap();
         terminal
-            .draw(|frame| operations.draw(frame, frame.area()))
+            .draw(|frame| operations.draw(frame, frame.area(), &mut Default::default()))
             .unwrap();
         let text = terminal
             .backend()
@@ -3442,7 +3437,7 @@ mod tests {
             let mut terminal =
                 ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
             terminal
-                .draw(|frame| operations.draw(frame, frame.area()))
+                .draw(|frame| operations.draw(frame, frame.area(), &mut Default::default()))
                 .unwrap();
             let text = terminal
                 .backend()
@@ -3478,7 +3473,7 @@ mod tests {
         let mut terminal =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
         terminal
-            .draw(|frame| operations.draw(frame, frame.area()))
+            .draw(|frame| operations.draw(frame, frame.area(), &mut Default::default()))
             .unwrap();
         operations.key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE));
         let form = operations.form.as_ref().unwrap();
@@ -3516,7 +3511,7 @@ mod entry_tests {
         let mut terminal =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
         terminal
-            .draw(|frame| operations.draw(frame, frame.area()))
+            .draw(|frame| operations.draw(frame, frame.area(), &mut Default::default()))
             .unwrap();
         let mut text = String::new();
         for y in 0..height {
@@ -3692,7 +3687,7 @@ mod entry_tests {
             let mut terminal =
                 ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
             terminal
-                .draw(|frame| operations.draw(frame, frame.area()))
+                .draw(|frame| operations.draw(frame, frame.area(), &mut Default::default()))
                 .unwrap();
             let body = operations.paint_bounds().unwrap().body;
             assert!(actions.len() > usize::from(body.height));
@@ -3713,7 +3708,7 @@ mod entry_tests {
                 let section = operations.section(*expected);
                 if previous_section != Some(section) {
                     terminal
-                        .draw(|frame| operations.draw(frame, frame.area()))
+                        .draw(|frame| operations.draw(frame, frame.area(), &mut Default::default()))
                         .unwrap();
                     let buffer = terminal.backend().buffer();
                     let selected_y = (body.y..body.bottom())
@@ -3749,7 +3744,7 @@ mod entry_tests {
             );
             assert_eq!(OpKind::ALL[operations.selected], *actions.last().unwrap());
             terminal
-                .draw(|frame| operations.draw(frame, frame.area()))
+                .draw(|frame| operations.draw(frame, frame.area(), &mut Default::default()))
                 .unwrap();
             let buffer = terminal.backend().buffer();
             let last_y = body.bottom() - 1;
@@ -3771,7 +3766,7 @@ mod entry_tests {
             assert!(!operations.rows().is_empty());
             assert!(operations.rows().len() <= usize::from(body.height));
             terminal
-                .draw(|frame| operations.draw(frame, frame.area()))
+                .draw(|frame| operations.draw(frame, frame.area(), &mut Default::default()))
                 .unwrap();
             let buffer = terminal.backend().buffer();
             assert!((body.y..body.bottom()).all(|y| buffer[(body.right() - 1, y)].symbol() == " "));

@@ -435,11 +435,17 @@ impl ThreadView {
         }
         let key = HistoryLayoutKey::new(view_key, self, width, height);
         cache.discard_old_revision(&key);
-        if let Some(value) = cache.get(&key) {
+        if budget != 0
+            && let Some(value) = cache.get(&key)
+        {
             return value;
         }
-        let (styled, targets, sources) =
-            presentation::history_with_cache(self, width, Some(cache), budget);
+        let (styled, targets, sources) = presentation::history_with_cache(
+            self,
+            width,
+            (budget != 0).then_some(&mut *cache),
+            budget,
+        );
         let text = presentation::plain(&styled);
         // history_with_cache already returns physical hanging-wrapped rows.
         let lines = if width == 0 { 0 } else { styled.len() };
