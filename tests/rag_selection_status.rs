@@ -539,7 +539,6 @@ async fn version_one_readers_reject_without_writes_then_writer_migrates_existing
     ] {
         assert_eq!(result["ok"], false, "{result}");
         assert_eq!(result["error"]["code"], "schema_unsupported", "{result}");
-
     }
     assert_eq!(std::fs::read(root.join("rag.db")).unwrap(), before);
     let migrated = call(root, RagCommand::Init).await;
@@ -690,7 +689,12 @@ async fn version_two_migration_preserves_searchable_material_without_touching_re
     )
     .await;
     assert_eq!(found["ok"], true, "{found}");
-    assert!(found["result"]["items"].as_array().is_some_and(|items| !items.is_empty()), "{found}");
+    assert!(
+        found["result"]["items"]
+            .as_array()
+            .is_some_and(|items| !items.is_empty()),
+        "{found}"
+    );
 }
 
 #[tokio::test]
