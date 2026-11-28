@@ -483,7 +483,7 @@ fn attach_reader(
     guide: &str,
     headings: &[Section],
     fingerprint: &str,
-    config: Option<&str>,
+    config: Option<&Path>,
 ) {
     let span = &hit["spans"][0];
     let section = span["start"]
@@ -495,19 +495,23 @@ fn attach_reader(
                 .rev()
                 .find(|section| section.start as u64 <= start && end <= section.end as u64)
         });
+    hit["ref"] = json!(match section {
+        Some(section) => format!("docs:{guide}#{}", section.id),
+        None => format!("docs:{guide}"),
+    });
+    hit["indexed_fingerprint"] = json!(fingerprint);
     let mut args = Vec::new();
     if let Some(config) = config {
+        let Some(config) = config.to_str() else {
+            hit["owner_read"] = json!({"unavailable": "config_path_not_unicode"});
+            return;
+        };
         args.extend(["--config", config]);
     }
     args.extend(["docs", "get", "--id", guide]);
-    let reference = if let Some(section) = section {
+    if let Some(section) = section {
         args.extend(["--section", &section.id]);
-        format!("docs:{guide}#{}", section.id)
-    } else {
-        format!("docs:{guide}")
-    };
-    hit["ref"] = json!(reference);
-    hit["indexed_fingerprint"] = json!(fingerprint);
+    }
     hit["owner_read"] = json!({"program":"shellboy", "args":args});
 }
 
@@ -1046,12 +1050,6 @@ fn search(
                 } else {
                     Vec::new()
                 };
-                let config = config
-                    .map(|path| {
-                        path.to_str()
-                            .ok_or("target_unavailable: Docs config path is not valid Unicode")
-                    })
-                    .transpose()?;
                 attach_reader(&mut h, &id, &headings, &rev, config);
                 hits.push(h);
             }
@@ -1156,6 +1154,49 @@ mod tests {
     use super::*;
 
     #[cfg(unix)]
+    #[cfg(unix)]
+    #[test]
+    fn a_non_unicode_reader_scope_does_not_hide_the_search_hit() {
+        use std::os::unix::ffi::OsStrExt;
+        let root = tempfile::tempdir().unwrap();
+        let content = "# Guide\n\n## Reading\n\nnative-config-witness\n";
+        fs::write(root.path().join("a.md"), content).unwrap();
+        fs::write(root.path().join("b.md"), content).unwrap();
+        let rows = [Registration {
+            name: "local".into(),
+            path: root.path().to_owned(),
+        }];
+        let config = Path::new(std::ffi::OsStr::from_bytes(b"native-\xff.toml"));
+        let read = |cursor| {
+            browse(
+                DocsRead::Search {
+                    query: "native-config-witness".into(),
+                    parent: None,
+                    sources: vec!["local".into()],
+                    limit: 1,
+                    cursor,
+                },
+                &rows,
+                Some(config),
+            )
+            .unwrap()
+        };
+        let first = read(None);
+        let cursor = first["next_cursor"].as_str().unwrap().to_owned();
+        for (page, file) in [(first, "a.md"), (read(Some(cursor)), "b.md")] {
+            let hit = &page["items"][0];
+            assert!(
+                hit["ref"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with(&format!("docs:local/{file}"))
+            );
+            assert_eq!(hit["indexed_fingerprint"], hash(content));
+            assert_eq!(hit["owner_read"]["unavailable"], "config_path_not_unicode");
+            assert!(hit["owner_read"].get("args").is_none());
+        }
+    }
+
     #[test]
     fn deep_escaped_search_resumes_with_the_production_cursor_limit() {
         let root = tempfile::tempdir().unwrap();
