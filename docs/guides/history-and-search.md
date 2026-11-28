@@ -20,6 +20,13 @@ shellboy history list --thread THREAD_ID --limit 20
 shellboy history read --node NODE_ID --limit-bytes 65536
 ```
 
+A positioned `history read --node NODE_ID --display` page is for display,
+not a substitute for the original. Its first page includes an outline with
+explicit clipping and omission facts; an empty omitted field is not empty
+source text, and a literal ellipsis is not evidence of truncation. For exact
+wording use the original-content command above. See the
+[outline fields](../reference/history-display.md).
+
 Omit body excerpts when inspecting path structure or locating large nodes:
 
 ```bash

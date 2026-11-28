@@ -30,6 +30,23 @@ If configuration is broken, `docs list --source shellboy` and bundled guide IDs 
 
 Registrations are `[[docs.sources]]` entries with a name and an absolute path. A folder is a menu category, and every `.md` file is a guide. The first heading supplies the title (the filename is the fallback); the first paragraph supplies the summary. There is no frontmatter or special filename. `shellboy` is reserved for the bundled guides. Adding the same name and path is a no-op; use `update` to move it. An unavailable folder remains visible as an unavailable branch. Remove only unregisters the folder; it does not delete files or change a RAG index.
 
+### Edit the running owner's registry over IPC
+
+The `docs source` CLI above works without an owner and edits the local config it
+selects. An IPC client can instead use a running owner advertising
+`docs.source.registry`. These calls use the config the owner selected at startup,
+including `--config FILE`; they accept no config-path override and refuse if
+there is no selected config file.
+
+1. Call `docs.source.list` on that owner; keep its `items` and `content_hash`.
+2. Call `docs.source.add` with `name`, an absolute `path`, and `expected_hash`
+   from list, or `docs.source.remove` with `name` and `expected_hash`. These
+   are receipt-backed owner writes. There is no IPC `update` operation.
+3. On `operation_conflict` with `reason: expected_hash_changed` and
+   `request_may_have_been_applied: false`, list again and review the change before
+   submitting a new edit. If the write reply is lost, look up its receipt on the
+   same owner instead of issuing a second edit under a fresh ID.
+
 ## Search by keyword
 
 ```sh
