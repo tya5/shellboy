@@ -18543,7 +18543,12 @@
       "type": "object"
     },
     "connection.test": true,
+    "context.add": true,
     "context.edit": true,
+    "context.get": true,
+    "context.list": true,
+    "context.remove": true,
+    "context.set": true,
     "credentials.clear": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {

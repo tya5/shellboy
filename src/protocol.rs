@@ -147,6 +147,11 @@ fn operation_result_schemas(
     opaque!("compact.preview");
     opaque!("compact");
     opaque!("context.edit");
+    for operation in crate::operations::experimental_operations().into_keys() {
+        results
+            .entry(operation)
+            .or_insert(serde_json::Value::Bool(true));
+    }
     result!("index.status", IndexStatus);
     opaque!("index.preview");
     opaque!("index.backfill");
