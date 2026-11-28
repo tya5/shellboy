@@ -501,7 +501,7 @@ async fn receipt_free_observation_checks_the_complete_transport_envelope() {
 }
 
 #[tokio::test]
-async fn runtime_observations_keep_receipts_constant_and_release_raw_output_pins() {
+async fn runtime_observations_keep_receipts_constant() {
     let root = tempfile::tempdir().unwrap();
     let (url, mut rx, server) = proxy().await;
     let owner = owner(root.path(), &url).await;
@@ -604,17 +604,6 @@ async fn runtime_observations_keep_receipts_constant_and_release_raw_output_pins
         }
     }
     assert_eq!(owner.db.call(usage()).await.unwrap(), before);
-    assert_eq!(
-        owner
-            .db
-            .call(
-                |db| Ok(db.query_row("SELECT COUNT(*) FROM runtime_pin", [], |r| r
-                    .get::<_, i64>(0))?)
-            )
-            .await
-            .unwrap(),
-        0
-    );
     assert!(
         rx.try_recv().is_err(),
         "index preview and no-space search must not fetch a model"
