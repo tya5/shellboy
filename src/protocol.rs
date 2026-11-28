@@ -146,12 +146,12 @@ fn operation_result_schemas(
     result!("attachment.remove", AttachmentRemoveResult);
     opaque!("compact.preview");
     opaque!("compact");
+    opaque!("context.add");
     opaque!("context.edit");
-    for operation in crate::operations::experimental_operations().into_keys() {
-        results
-            .entry(operation)
-            .or_insert(serde_json::Value::Bool(true));
-    }
+    opaque!("context.get");
+    opaque!("context.list");
+    opaque!("context.remove");
+    opaque!("context.set");
     result!("index.status", IndexStatus);
     opaque!("index.preview");
     opaque!("index.backfill");
