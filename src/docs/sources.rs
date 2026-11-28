@@ -1019,11 +1019,6 @@ fn search(
             if let Some(mut h) = found {
                 let headings = if offset == 0 {
                     readable_sections(&text, more)
-                } else if offset < TEXT_WORK {
-                    prefix(&path, 0, TEXT_WORK).map_or_else(
-                        |_| Vec::new(),
-                        |(head, more)| readable_sections(&head, more),
-                    )
                 } else {
                     Vec::new()
                 };

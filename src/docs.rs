@@ -700,36 +700,6 @@ mod tests {
     }
 
     #[test]
-    fn docs_search_ref_opens_the_matching_section() {
-        let id = "shellboy/user-guide";
-        let results = execute(DocsRead::Search {
-            query: "schedule add".into(),
-            parent: Some(id.into()),
-            sources: vec!["shellboy".into()],
-            limit: 20,
-            cursor: None,
-        })
-        .unwrap();
-        let item = &results["items"][0];
-        let prefix = format!("docs:{id}#");
-        let section = item["ref"].as_str().unwrap().strip_prefix(&prefix).unwrap();
-        assert_eq!(
-            item["owner_read"]["args"],
-            json!(["docs", "get", "--id", id, "--section", section])
-        );
-        let page = execute(DocsRead::Get {
-            id: id.into(),
-            sources: vec!["shellboy".into()],
-            section: Some(section.into()),
-            limit_bytes: DOCS_READ_MAX_BYTES,
-            cursor: None,
-        })
-        .unwrap();
-        assert_eq!(page["fingerprint"], item["indexed_fingerprint"]);
-        assert!(page["text"].as_str().unwrap().contains("schedule add"));
-    }
-
-    #[test]
     fn heading_parser_ignores_code_and_disambiguates() {
         let s = sections("# Same\n\n```\n# Hidden\n```\n## Same\n\n## 子\n");
         assert_eq!(

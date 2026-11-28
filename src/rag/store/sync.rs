@@ -73,7 +73,8 @@ impl FileIndexPolicy {
             store,
             [records::Record {
                 reference: &reference,
-                reader_args: &["rag", "get", "--ref", &reference],
+                reader: &json!({"path": path.to_string_lossy()}),
+                metadata: &json!({}),
                 material: RevisionInput {
                     source,
                     key,

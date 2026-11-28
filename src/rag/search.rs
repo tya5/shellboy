@@ -280,18 +280,9 @@ async fn embed_pending(
 
 #[derive(Clone)]
 pub(super) struct Original {
-    reference: String,
-    fingerprint: String,
-    args: Vec<String>,
-}
-impl Original {
-    pub(super) fn history(id: &str, fingerprint: String) -> Self {
-        Self {
-            reference: format!("history:{id}"),
-            fingerprint,
-            args: vec!["history".into(), "read".into(), "--node".into(), id.into()],
-        }
-    }
+    pub(super) reference: String,
+    pub(super) fingerprint: String,
+    pub(super) reader: Value,
 }
 
 #[derive(Clone)]
@@ -317,24 +308,11 @@ impl Hit {
             .then_with(|| a.reference.id.cmp(&b.reference.id))
     }
 
-    pub(super) fn value(&self, context: &Context) -> Value {
+    pub(super) fn value(&self) -> Value {
         let mut value = json!({"reference":encode(&self.reference),"revision":self.reference.revision,"hash":self.reference.hash,"title":self.title,"excerpt":self.excerpt,"kind":self.kind,"location":self.location,"provenance":self.provenance,"scopes":self.scopes,"score":self.score,"distance":self.distance,"embedding_space":self.space,"method":self.method});
         value["ref"] = json!(self.original.reference);
         value["indexed_fingerprint"] = json!(self.original.fingerprint);
-        let mut args = self.original.args.clone();
-        if args.first().is_some_and(|command| command == "rag") {
-            args.splice(
-                1..1,
-                [
-                    "--db".into(),
-                    context.database.to_string_lossy().into_owned(),
-                ],
-            );
-        }
-        if self.original.reference.starts_with("history:") {
-            args.splice(..0, command_prefix(context).into_iter().skip(1));
-        }
-        value["owner_read"] = json!({"program":"shellboy","args":args});
+        value["owner_read"] = self.original.reader.clone();
         if self.thread_scopes.len() == 1 {
             value["thread_scope"] = json!(self.thread_scopes[0]);
         } else if !self.thread_scopes.is_empty() {
@@ -366,7 +344,7 @@ fn material_provenance(row: &rusqlite::Row<'_>, error_column: usize) -> rusqlite
 
 fn material_original(row: &rusqlite::Row<'_>, column: usize) -> rusqlite::Result<Original> {
     let encoded: String = row.get(column + 2)?;
-    let args = serde_json::from_str(&encoded).map_err(|error| {
+    let reader = serde_json::from_str(&encoded).map_err(|error| {
         rusqlite::Error::FromSqlConversionFailure(
             column + 2,
             rusqlite::types::Type::Text,
@@ -376,12 +354,12 @@ fn material_original(row: &rusqlite::Row<'_>, column: usize) -> rusqlite::Result
     Ok(Original {
         reference: row.get(column)?,
         fingerprint: row.get(column + 1)?,
-        args,
+        reader,
     })
 }
 
 pub(super) fn material_hits(s: &store::Store, source: &str, query: &str) -> Result<Vec<Hit>> {
-    let mut q=s.db.prepare("SELECT b.ordinal,b.revision_id,b.text,b.location,r.kind,r.title,r.provenance,d.status,d.id,d.error,r.reference,r.source_hash,r.reader_args FROM blocks b JOIN revisions r ON r.id=b.revision_id JOIN documents d ON d.active_revision=r.id WHERE d.source_id=?1 ORDER BY b.revision_id,b.ordinal")?;
+    let mut q=s.db.prepare("SELECT b.ordinal,b.revision_id,b.text,b.location,r.kind,r.title,r.provenance,d.status,d.id,d.error,r.reference,r.source_hash,r.reader FROM blocks b JOIN revisions r ON r.id=b.revision_id JOIN documents d ON d.active_revision=r.id WHERE d.source_id=?1 ORDER BY b.revision_id,b.ordinal")?;
     let mut rows = q.query([source])?;
     let mut hits = Vec::new();
     while let Some(row) = rows.next()? {
@@ -448,7 +426,7 @@ pub(super) async fn material_semantic(
     }
     // Exact L2 is supplied by sqlite-vec. Full saved blocks are retrieval units;
     // indexed chunk ranges remain explicit UTF-8 coordinates in extracted text.
-    let mut q=snapshot.prepare(&format!("WITH positioned AS(SELECT revision_id,ordinal,text,location,COALESCE(SUM(length(CAST(text AS BLOB))+1) OVER(PARTITION BY revision_id ORDER BY ordinal ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING),0) AS start FROM blocks) SELECT b.ordinal,c.revision_id,b.text,b.location,r.kind,r.title,r.provenance,d.status,d.id,vec_distance_L2(v.embedding,?3) distance,c.start,c.end,d.error,r.reference,r.source_hash,r.reader_args FROM chunks c JOIN documents d ON d.active_revision=c.revision_id JOIN revisions r ON r.id=c.revision_id JOIN positioned b ON b.revision_id=c.revision_id AND c.start>=b.start AND c.end<=b.start+length(CAST(b.text AS BLOB)) JOIN embeddings e ON e.hash=c.hash AND e.space_id=?2 JOIN {table} v ON v.rowid=e.vec_rowid WHERE d.source_id=?1 ORDER BY distance,c.id"))?;
+    let mut q=snapshot.prepare(&format!("WITH positioned AS(SELECT revision_id,ordinal,text,location,COALESCE(SUM(length(CAST(text AS BLOB))+1) OVER(PARTITION BY revision_id ORDER BY ordinal ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING),0) AS start FROM blocks) SELECT b.ordinal,c.revision_id,b.text,b.location,r.kind,r.title,r.provenance,d.status,d.id,vec_distance_L2(v.embedding,?3) distance,c.start,c.end,d.error,r.reference,r.source_hash,r.reader FROM chunks c JOIN documents d ON d.active_revision=c.revision_id JOIN revisions r ON r.id=c.revision_id JOIN positioned b ON b.revision_id=c.revision_id AND c.start>=b.start AND c.end<=b.start+length(CAST(b.text AS BLOB)) JOIN embeddings e ON e.hash=c.hash AND e.space_id=?2 JOIN {table} v ON v.rowid=e.vec_rowid WHERE d.source_id=?1 ORDER BY distance,c.id"))?;
     let mut rows = q.query(params![source, profile.id, vector])?;
     let mut hits = Vec::new();
     let mut seen = HashSet::new();
@@ -897,7 +875,7 @@ pub(super) async fn search(
     let mut hits = fuse(lists);
     hits.sort_by(Hit::compare);
     hits.truncate(limit as usize);
-    let mut result = json!({"items":hits.iter().map(|hit| hit.value(context)).collect::<Vec<_>>(),"scopes":scopes,"mode":match mode{SearchMode::Keyword=>"keyword",SearchMode::Semantic=>"semantic",SearchMode::Hybrid=>"hybrid"},"rank_fusion":"rrf_k60","snapshot":"independent_sources_history_watermark_per_node_witness","scope_errors":failures,"scope_status":statuses,"degraded":!warnings.is_empty(),"warnings":warnings.into_values().collect::<Vec<_>>()});
+    let mut result = json!({"items":hits.iter().map(Hit::value).collect::<Vec<_>>(),"scopes":scopes,"mode":match mode{SearchMode::Keyword=>"keyword",SearchMode::Semantic=>"semantic",SearchMode::Hybrid=>"hybrid"},"rank_fusion":"rrf_k60","snapshot":"independent_sources_history_watermark_per_node_witness","scope_errors":failures,"scope_status":statuses,"degraded":!warnings.is_empty(),"warnings":warnings.into_values().collect::<Vec<_>>()});
     if scopes.len() == 1 && history_scope(&scopes[0]).is_some() {
         result["next_cursor"] = result["scope_status"][0]["next_cursor"].clone();
     }
@@ -1020,7 +998,11 @@ mod fusion_tests {
     use super::*;
     fn hit(id: &str, method: &str, scope: &str, thread: Option<&str>) -> Hit {
         Hit {
-            original: Original::history(id, "fixture".into()),
+            original: Original {
+                reference: format!("history:{id}"),
+                fingerprint: "fixture".into(),
+                reader: Value::Null,
+            },
             reference: Reference {
                 version: 1,
                 store: "history-fixture".into(),

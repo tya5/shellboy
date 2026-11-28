@@ -24,6 +24,46 @@ fn call(root: &std::path::Path, words: &[&str]) -> (bool, Value) {
 }
 
 #[test]
+fn docs_search_ref_opens_the_matching_section() {
+    let root = tempfile::tempdir().unwrap();
+    let (ok, hits) = call(
+        root.path(),
+        &[
+            "docs",
+            "search",
+            "--parent",
+            "shellboy/user-guide",
+            "--query",
+            "schedule add",
+        ],
+    );
+    assert!(ok, "{hits}");
+    let hit = &hits["result"]["items"][0];
+    assert!(
+        hit["ref"]
+            .as_str()
+            .unwrap()
+            .starts_with("docs:shellboy/user-guide#")
+    );
+    assert_eq!(hit["owner_read"]["program"], "shellboy");
+    let args: Vec<_> = hit["owner_read"]["args"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|arg| arg.as_str().unwrap())
+        .collect();
+    let (ok, body) = call(root.path(), &args);
+    assert!(ok, "{body}");
+    assert_eq!(body["result"]["fingerprint"], hit["indexed_fingerprint"]);
+    assert!(
+        body["result"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("schedule add")
+    );
+}
+
+#[test]
 fn binary_guides_are_offline_and_independent_of_configuration_and_cwd() {
     let root = tempfile::tempdir().unwrap();
     for args in [

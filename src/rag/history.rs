@@ -112,6 +112,7 @@ fn provenance(db: &Connection, id: &str) -> Result<Value> {
     )
 }
 fn make_hit(
+    context: &search::Context,
     reader: &HistoryDb,
     id: &str,
     body: HistoryBody,
@@ -121,8 +122,19 @@ fn make_hit(
     let db = &reader.connection;
     let (score, distance, space) = ranking;
     let (kind, revision, _, payload_hash) = node(db, id)?;
-    let original =
-        search::Original::history(id, crate::history::original_fingerprint(id, revision));
+    let mut args = Vec::new();
+    if let Some(dir) = &context.data_dir {
+        args.extend(["--data-dir".into(), dir.to_string_lossy().into_owned()]);
+    }
+    if let Some(config) = &context.config {
+        args.extend(["--config".into(), config.to_string_lossy().into_owned()]);
+    }
+    args.extend(["history".into(), "read".into(), "--node".into(), id.into()]);
+    let original = search::Original {
+        reference: format!("history:{id}"),
+        fingerprint: crate::history::original_fingerprint(id, revision),
+        reader: json!({"program":"shellboy", "args":args}),
+    };
     let provenance = provenance(db, id)?;
     let reference = Reference {
         version: 1,
@@ -376,7 +388,14 @@ pub(super) fn keyword(
             let mut node_hits = Vec::new();
             for body in bodies(&db.connection, &id, &kind, &payload)? {
                 if let Some(score) = search::keyword_score(&body.text, query) {
-                    node_hits.push(make_hit(&db, &id, body, (score, None, None), thread)?);
+                    node_hits.push(make_hit(
+                        context,
+                        &db,
+                        &id,
+                        body,
+                        (score, None, None),
+                        thread,
+                    )?);
                 }
             }
             if let Some(witness) = raw_witness(&db.connection, &id)? {
@@ -384,6 +403,7 @@ pub(super) fn keyword(
                     Ok(Some(found)) => {
                         let range = found.witness["range"].clone();
                         let mut hit = make_hit(
+                            context,
                             &db,
                             &id,
                             HistoryBody {
@@ -425,7 +445,7 @@ pub(super) fn keyword(
                 if hits.len() == limit {
                     break;
                 }
-                let size = serde_json::to_vec(&hit.value(context))
+                let size = serde_json::to_vec(&hit.value())
                     .expect("hit serializes")
                     .len()
                     + 1;
@@ -599,6 +619,7 @@ pub(super) async fn semantic(
             }
             let range = raw.as_ref().and_then(|raw| raw.get("range")).cloned();
             let mut hit = make_hit(
+                context,
                 &db,
                 &found.node_id,
                 HistoryBody {

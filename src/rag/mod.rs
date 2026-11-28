@@ -271,28 +271,6 @@ pub(crate) fn page(text: &str, reference: &str, limit: u32, cursor: Option<&str>
         json!({"text": &text[start..end], "next_cursor":next,"truncated":next.is_some(),"offset_bytes":start,"total_bytes":text.len()}),
     )
 }
-fn original_page(bytes: &[u8], reference: &str, limit: u32, cursor: Option<&str>) -> Result<Value> {
-    if let Ok(text) = std::str::from_utf8(bytes) {
-        return page(text, reference, limit, cursor);
-    }
-    let start = page_start(reference, limit, cursor)?;
-    if start > bytes.len() {
-        return Err(err("cursor_expired", "Retrieval position is unavailable"));
-    }
-    let end = bytes.len().min(start + limit as usize);
-    let next = (end < bytes.len()).then(|| {
-        encode(&Cursor {
-            version: 1,
-            reference: reference.into(),
-            offset: end,
-        })
-    });
-    let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes[start..end]);
-    Ok(
-        json!({"bytes_base64":encoded,"next_cursor":next,"truncated":next.is_some(),"offset_bytes":start,"total_bytes":bytes.len()}),
-    )
-}
-
 pub(crate) fn bounded_read(path: &Path) -> Result<Vec<u8>> {
     if !std::fs::metadata(path)?.is_file() {
         return Err(err("invalid_argument", "Input must be a regular file"));
@@ -503,18 +481,7 @@ async fn run(
             reference,
             limit_bytes,
             cursor,
-        } => {
-            if reference.starts_with("file:") {
-                store::read_file_original(
-                    &context.database,
-                    &reference,
-                    limit_bytes,
-                    cursor.as_deref(),
-                )?
-            } else {
-                search::get(&context, &reference, limit_bytes, cursor.as_deref())?
-            }
-        }
+        } => search::get(&context, &reference, limit_bytes, cursor.as_deref())?,
     };
     if value.get("partial_failure").and_then(Value::as_bool) == Some(true) {
         Ok(
