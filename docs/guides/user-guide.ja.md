@@ -394,19 +394,22 @@ Shellboy に専用のプラグイン形式はなく、既定ではスキル一�
   `shellboy docs list --parent skills` でメニューの枝をたどり、
   `shellboy docs search --source skills --query 'リリース確認'` でキーワード検索できます。
   `SKILL.md` は普通の Markdown で、最初の見出しがタイトルになります。
-  必要なら外部の変換ツールでタイトルを整えられます。登録してもスクリプトは実行されません。
+  必要なら外部の変換ツールでタイトルを整えられます。
+  閲覧とキーワード検索はオフラインで行え、スキルのスクリプトは実行しません。
   意味で探すには `shellboy docs index --source skills --dry-run` で確認してから
   `shellboy docs index --source skills` を実行し、
   `shellboy rag search --scope source:skills --mode semantic --query 'リリースの確認方法'`
   で検索します。索引の作成や意味検索には埋め込みの料金がかかる場合があります。[Docs](docs.md) を参照してください。
 - **よく使うものだけを常に見せる:** `AGENTS.md` に「名前 — 使う場面 — パス」を短く一行ずつ書きます。
-  実験的な `context` コマンドが使える環境では、Thread ごとに有効にして、新しい会話リクエストごとに短い一覧を出力させることもできます。
-  信頼できるコマンドと明示的なタイムアウトを指定してください。出力はモデルの提供元に送られます。
+  または、実験的な [`context add`](cli-reference.md#context-commands-experimental) で、
+  信頼できる読み取り専用コマンドを明示的なタイムアウト付きで Thread に登録します。
+  ツール実行後の続きも含め、新しい会話リクエストごとに短い一覧を出力させます。
+  出力はモデルの提供元と保存済み要求の参照者に見えるため、秘密情報は出力しないでください。
 - **MCP サーバー:** サーバーが対応する通信方式（stdio や HTTP など）に合わせて、外部の MCP ブリッジを設定します。
   Thread のシェルからブリッジの CLI を起動できるようにし、ツールの一覧表示と呼び出し方をモデルに伝えます。
   接続を保つために常駐が必要なプロセスは [Thread のサービス](agent-guide.md#services-for-long-running-commands) として動かします。
   資格情報はブリッジ側に置き、モデルに見えるコマンドや出力には含めません。
-  `shellboy-services` のレシピは計画段階ですが、外部ブリッジはレシピなしで使えます。Shellboy に内蔵の MCP アダプターはありません。
+  Shellboy に内蔵の MCP アダプターはありません。
 - **チームの知識:** 原本はチームのリポジトリに置きます。現在はプロジェクト用の知識 DB を用意し、
   `shellboy rag --db ./knowledge/rag.db search --scope source:handbook --query 'リリース確認'`
   のように明示して使えます。`source:` にはその DB に登録した名前を指定します。
