@@ -914,7 +914,7 @@ impl Control {
                 None => {
                     return Err(ApiError::new(
                         ErrorCode::InvalidArgument,
-                        "events cursor is ahead of this owner; restart without --after",
+                        "Change cursor is ahead of this owner; omit --change-cursor to take a fresh baseline",
                     ));
                 }
                 Some(Poll::Resync {

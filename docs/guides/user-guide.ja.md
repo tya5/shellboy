@@ -584,6 +584,9 @@ RAMの `[cache]` の上限は既定で `body_bytes` 32MiB、`layout_bytes` 16MiB
 不明値は0でなくnullです。cacheの値をfootprint/RSSに足してはいけません。
 設定は[Configuration](configuration.md#all-sections-and-defaults)、観測の詳細は[CLI参照](cli-reference.md)を参照してください。
 
+`events wait` でカーソルが owner の現在位置より先にあるため拒否された場合は、
+`--change-cursor` を省略して新しい基準位置を取得してください。
+
 ## 安全の考え方
 
 ツール行の説明はモデルが書いたもので、コマンドとの一致は検証されません。

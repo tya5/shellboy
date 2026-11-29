@@ -629,7 +629,7 @@ fn executable_compact_parent_and_new_saved_read_flags_are_reachable() {
             "wait",
             "--conditions-json",
             "[]",
-            "--after",
+            "--settlement-cursor",
             "opaque-cursor",
         ],
     ] {

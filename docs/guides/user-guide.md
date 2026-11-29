@@ -668,6 +668,9 @@ not active working memory or saved history. These are not a whole-process memory
 unknown values are null, not zero, and cache figures must not be added to footprint/RSS.
 See [Configuration](configuration.md#all-sections-and-defaults) for settings and [CLI reference](cli-reference.md) for observation details.
 
+If `events wait` rejects a cursor because it is ahead of the owner, omit
+`--change-cursor` to take a fresh baseline.
+
 ## Safety model
 
 Tool-row descriptions are written by the model, not verified against the command;
