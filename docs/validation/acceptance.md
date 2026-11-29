@@ -1,5 +1,27 @@
 # Validation record
 
+## Core v0.19.0 release readiness
+
+The candidate is the commit that introduces this table and sets the Core version to
+0.19.0, on base `a5db41badee7ef7c14894dbf819aaabb9c1a9d91`. Resolve that commit
+on `task/core-release-v0.19.0-notes` before running checks. A result for the base
+or the previous release is not candidate evidence. Dates are UTC.
+
+| Check | Status | Where | Command or method | Result | Date (UTC) |
+| --- | --- | --- | --- | --- | --- |
+| Source candidate SHA | Identified, untagged | `task/core-release-v0.19.0-notes` | Resolve the commit containing this release preparation | This commit; IPC 61, schema 79. | 2026-11-29 |
+| Hosted CI: Linux | Pending | GitHub-hosted Ubuntu | `Rust checks` on the exact candidate | No candidate result recorded. | - |
+| Hosted CI: Windows | Pending | GitHub-hosted Windows | `Rust checks` on the exact candidate | No candidate result recorded. | - |
+| Hosted CI: macOS | Pending | GitHub-hosted macOS (both shards) | `Rust checks` on the exact candidate | No candidate result recorded. | - |
+| Real-host swap (clone, then real data) | Not verified | Real host | Verify archive, trial on a clone, then check backup, upgrade and recovery. | Not run for v0.19.0. | - |
+| Installed binary: macOS | Not verified | Real macOS host | Verify the published archive and run `--version`, `serve`, `status`, and `thread list`. | Not run for v0.19.0. | - |
+| Installed or packaged binary: Linux and Windows | Not verified | Hosted runners and physical devices | Verify and install the requested release, then check `--version`. Record real-device installs separately. | Not run for v0.19.0. | - |
+| Live provider | Not verified | Upgraded owner on a real host | Record the outcome of a live request. | Not run for v0.19.0. | - |
+| Real terminal: macOS | Not verified | Interactive macOS terminal | Attach, quit, close, and reopen; check owner continuity and restored draft/view. | Not run. | - |
+| Real terminal: Linux | Not verified | Interactive Linux terminal | Attach, quit, close, and reopen; check owner continuity and restored draft/view. | Not run. | - |
+| Real terminal: Windows | Not verified | Interactive Windows terminal | Attach, quit, close, and reopen; check owner continuity and restored draft/view. | Not run. | - |
+| Physical device checklist | Not verified | Real devices | Record device, OS, terminal, and exact candidate SHA; check connection, input, scrolling, and selection. | Not run; synthetic checks do not count. | - |
+
 ## Core v0.18.0 release readiness
 
 This table tracks qualification for the Core v0.18.0 candidate. A source check is not
