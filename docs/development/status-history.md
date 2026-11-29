@@ -11548,3 +11548,15 @@ A connection task owns one correlated final reply, distinguishes clean peer EOF 
 ## Core #327 attachment list pages
 
 `attachment.list` now uses a bounded keyset query in `(selected_order,id)` order, returns `Page<AttachmentDetails>`, and performs filesystem path observations only on the page items. The cursor is bound to Thread, selection revision, and a captured ordering watermark; CLI supports `--limit` and `--cursor`. Focused paging/CLI/index-plan tests (3/3), the path-observation count unit test (1/1), and protocol schema snapshot test (1/1) pass locally; hosted CI remains pending.
+
+## Historical status text restored during the #481 landing
+
+The archived checkpoint above already preserves 898 of the 901 lines that
+`2a0124dd` restored to `status.md`. These are the three variant lines, retained
+verbatim as evidence of that landing, not as current guidance:
+
+```text
+collected, superseded schedule/service executions; #481 moves the marker
+onto its execution row, removing the startup sweep; the latest execution of each
+## Current main contract checkpoint
+```
