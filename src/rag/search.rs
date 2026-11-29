@@ -426,7 +426,7 @@ fn admit_material(db: &rusqlite::Connection, mode: SearchMode) -> Result<Option<
         while let Some(block) = rows.next()? {
             let (Some(count), Some(bytes)) = (
                 blocks_left.checked_sub(1),
-                bytes_left.checked_sub(block.get::<_, usize>(0)?),
+                bytes_left.checked_sub(block.get::<_, u32>(0)? as usize),
             ) else {
                 return Ok(None);
             };
@@ -489,7 +489,16 @@ async fn material_semantic(
             "Document publication changed during query embedding; retry search",
         ));
     }
-    material_distance(s, SOURCE_DOCUMENTS, source, &profile.id, &table, &vector)
+    Ok(material_candidates(
+        s,
+        (SOURCE_DOCUMENTS, source),
+        &profile.id,
+        &table,
+        Some(&vector),
+    )?
+    .into_iter()
+    .map(|(hit, _)| hit)
+    .collect())
 }
 
 fn material_space(
@@ -525,15 +534,16 @@ fn material_space(
     Ok((dimension, table))
 }
 
-fn material_distance(
+type MaterialCandidate = (Hit, Option<Vec<u8>>);
+
+fn material_candidates(
     s: &store::Store,
-    documents: &str,
-    selector: &str,
+    (documents, selector): (&str, &str),
     space: &str,
     table: &str,
-    vector: &str,
-) -> Result<Vec<Hit>> {
-    let mut q=s.db.prepare(&format!("WITH selected AS MATERIALIZED ({documents}), positioned AS(SELECT b.revision_id,b.ordinal,b.text,b.location,COALESCE(SUM(length(CAST(b.text AS BLOB))+1) OVER(PARTITION BY b.revision_id ORDER BY b.ordinal ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING),0) AS start FROM selected active CROSS JOIN blocks b ON b.revision_id=active.active_revision) SELECT b.ordinal,c.revision_id,b.text,b.location,r.kind,r.title,r.provenance,d.status,d.id,vec_distance_L2(v.embedding,?3) distance,c.start,c.end,d.error,r.reference,r.source_hash,r.reader,s.root,s.kind,d.source_id FROM selected d CROSS JOIN chunks c ON c.revision_id=d.active_revision CROSS JOIN revisions r ON r.id=c.revision_id JOIN positioned b ON b.revision_id=c.revision_id AND c.start>=b.start AND c.end<=b.start+length(CAST(b.text AS BLOB)) CROSS JOIN embeddings e ON e.hash=c.hash AND e.space_id=?2 CROSS JOIN {table} v ON v.rowid=e.vec_rowid CROSS JOIN sources s ON s.id=d.source_id ORDER BY distance,c.id"))?;
+    vector: Option<&str>,
+) -> Result<Vec<MaterialCandidate>> {
+    let mut q=s.db.prepare(&format!("WITH selected AS MATERIALIZED ({documents}), positioned AS(SELECT b.revision_id,b.ordinal,b.text,b.location,COALESCE(SUM(length(CAST(b.text AS BLOB))+1) OVER(PARTITION BY b.revision_id ORDER BY b.ordinal ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING),0) AS start FROM selected active CROSS JOIN blocks b ON b.revision_id=active.active_revision) SELECT b.ordinal,c.revision_id,b.text,b.location,r.kind,r.title,r.provenance,d.status,d.id,iif(?3 IS NULL,NULL,vec_distance_L2(v.embedding,?3)) distance,c.start,c.end,d.error,r.reference,r.source_hash,r.reader,s.root,s.kind,d.source_id,iif(?3 IS NULL,v.embedding,NULL) FROM selected d CROSS JOIN chunks c ON c.revision_id=d.active_revision CROSS JOIN revisions r ON r.id=c.revision_id JOIN positioned b ON b.revision_id=c.revision_id AND c.start>=b.start AND c.end<=b.start+length(CAST(b.text AS BLOB)) CROSS JOIN embeddings e ON e.hash=c.hash AND e.space_id=?2 CROSS JOIN {table} v ON v.rowid=e.vec_rowid CROSS JOIN sources s ON s.id=d.source_id ORDER BY distance,c.id"))?;
     let mut rows = q.query(params![selector, space, vector])?;
     let mut hits = Vec::new();
     let mut seen = HashSet::new();
@@ -541,13 +551,13 @@ fn material_distance(
         let revision: String = row.get(1)?;
         let ordinal: i64 = row.get(0)?;
         let unique = format!("{revision}:{ordinal}");
-        if !seen.insert(unique) {
+        if vector.is_some() && !seen.insert(unique) {
             continue;
         }
         let text: String = row.get(2)?;
-        let distance: f64 = row.get(9)?;
-        hits.push(Hit{original: material_original(s, row, 13)?, reference:Reference{version:1,store:s.uuid.clone(),kind:"material".into(),id:row.get(8)?,revision,hash:hash(text.as_bytes()),witness:Some(json!({"block_ordinal":ordinal}))},excerpt:excerpt(&text),title:row.get(5)?,kind:row.get(4)?,location:json!({"source":serde_json::from_str::<Value>(&row.get::<_,String>(3)?).unwrap_or(Value::Null),"block_ordinal":ordinal,"chunk_start_bytes":row.get::<_,i64>(10)?,"chunk_end_bytes":row.get::<_,i64>(11)?,"coordinate":"extracted_utf8_bytes"}),provenance:material_provenance(row, 12)?,scopes:vec![format!("source:{}",row.get::<_,String>(18)?) ],thread_scopes:vec![],score:distance,distance:Some(distance),space:Some(space.to_owned()),method:"semantic".into()});
-        if hits.len() >= 100 {
+        let distance: Option<f64> = row.get(9)?;
+        hits.push((Hit{original: material_original(s, row, 13)?, reference:Reference{version:1,store:s.uuid.clone(),kind:"material".into(),id:row.get(8)?,revision,hash:hash(text.as_bytes()),witness:Some(json!({"block_ordinal":ordinal}))},excerpt:excerpt(&text),title:row.get(5)?,kind:row.get(4)?,location:json!({"source":serde_json::from_str::<Value>(&row.get::<_,String>(3)?).unwrap_or(Value::Null),"block_ordinal":ordinal,"chunk_start_bytes":row.get::<_,i64>(10)?,"chunk_end_bytes":row.get::<_,i64>(11)?,"coordinate":"extracted_utf8_bytes"}),provenance:material_provenance(row, 12)?,scopes:vec![format!("source:{}",row.get::<_,String>(18)?) ],thread_scopes:vec![],score:distance.unwrap_or_default(),distance,space:Some(space.to_owned()),method:"semantic".into()},row.get(19)?));
+        if vector.is_some() && hits.len() >= 100 {
             break;
         }
     }

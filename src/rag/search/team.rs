@@ -170,11 +170,27 @@ async fn retrieve(
             return Err(err("embedding_paused", "Provider paused; no request sent"));
         }
         let (dimension, table) = material_space(s, ADMITTED_DOCUMENTS, &ids, profile)?;
+        let candidates =
+            material_candidates(s, (ADMITTED_DOCUMENTS, &ids), &profile.id, &table, None)?;
+        snapshot.commit()?;
         let vector = json!(query.vector(profile, dimension).await?).to_string();
-        material_distance(s, ADMITTED_DOCUMENTS, &ids, &profile.id, &table, &vector)
+        // The scalar reads only the two owned inputs, not any store table.
+        let mut distance = s.db.prepare("SELECT vec_distance_L2(?1,?2)")?;
+        let mut hits = Vec::with_capacity(candidates.len());
+        for (mut hit, embedding) in candidates {
+            hit.score = distance.query_row(params![embedding, vector], |row| row.get(0))?;
+            hit.distance = Some(hit.score);
+            hits.push(hit);
+        }
+        hits.sort_by(|a, b| a.score.total_cmp(&b.score));
+        let mut seen = HashSet::new();
+        hits.retain(|hit| {
+            let ordinal = hit.location["block_ordinal"].as_i64();
+            seen.insert((hit.reference.revision.clone(), ordinal))
+        });
+        Ok(hits)
     }
     .await;
-    snapshot.commit()?;
     let error = match semantic {
         Ok(hits) => {
             breaker.success();
