@@ -46,7 +46,7 @@ pub(super) struct LiveRegistry {
     #[cfg(all(test, unix))]
     pub(super) test_registration: Mutex<()>,
     #[cfg(all(test, unix))]
-    pub(super) test_hold_lookup: Notify,
+    pub(super) test_hold_acquisition_pending: Notify,
 }
 impl LiveRegistry {
     /// Hold driver and shell publication closed across a recovery rewind commit.
@@ -353,9 +353,19 @@ impl LiveRegistry {
     /// Only for read-only WAL inspections on the blocking inspection lane.
     /// Registry holders can await the writer, so never call from that worker.
     pub(super) fn inspect_foreground(&self, thread: &str, run: &str) -> Result<Option<String>, ()> {
+        let acquisition = self.drivers.lock();
         #[cfg(all(test, unix))]
-        self.test_hold_lookup.notify_waiters();
-        let drivers = self.drivers.blocking_lock();
+        let acquisition = {
+            let mut acquisition = Box::pin(acquisition);
+            std::future::poll_fn(move |cx| {
+                let result = acquisition.as_mut().poll(cx);
+                if result.is_pending() {
+                    self.test_hold_acquisition_pending.notify_waiters();
+                }
+                result
+            })
+        };
+        let drivers = tokio::runtime::Handle::current().block_on(acquisition);
         Self::foreground_in(&drivers, thread, run)
     }
 
