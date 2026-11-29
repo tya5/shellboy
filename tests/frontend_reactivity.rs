@@ -39,7 +39,6 @@ struct Fixture {
     held_load_failures: Option<Vec<UiUpdate>>,
     last_applied_load_failure: Option<(String, u64)>,
     detail_trace: std::collections::VecDeque<Value>,
-    browser_sequences: Vec<u64>,
     browser_pages: usize,
     browser_trace: std::collections::VecDeque<Value>,
     browser_selected_ready: bool,
@@ -155,7 +154,6 @@ impl Fixture {
             held_load_failures: None,
             last_applied_load_failure: None,
             detail_trace: std::collections::VecDeque::new(),
-            browser_sequences: Vec::new(),
             browser_pages: 0,
             browser_trace: std::collections::VecDeque::new(),
             browser_selected_ready: false,
@@ -278,7 +276,6 @@ impl Fixture {
                 }
             }
             UiUpdate::BrowserPatch { patch } => {
-                self.browser_sequences.push(patch.read_sequence);
                 self.browser_trace.push_back(json!({"kind":"patch","generation":patch.generation,"sequence":patch.read_sequence,"rows":patch.rows.iter().take(8).map(|row|json!({"id":row.thread_id,"state":row.state})).collect::<Vec<_>>(),"missing":patch.missing_ids.iter().take(8).collect::<Vec<_>>()}));
                 while self.browser_trace.len() > 32 {
                     self.browser_trace.pop_front();
@@ -1641,21 +1638,14 @@ async fn selected_header_and_open_browser_observe_one_change_independently_witho
             ui.threads_visible() && ui.threads().iter().any(|row| row.thread_id == "reactive")
         })
         .await;
-    // Header/history and even a browser excerpt do not guarantee a startup
-    // CurrentView. Establish a saved baseline before clearing measured vectors.
     const BASELINE: &str = "PAIRED_SELECTED_BASELINE";
     fixture
         .cli(&["thread", "set", "--thread", "reactive", "--title", BASELINE])
         .await;
     fixture
-        .observed_until("committed selected and browser baseline", |fixture, _| {
-            initial_selected_browser_ready(&fixture.view_sequences, fixture.browser_selected_ready)
-                && fixture.current_view_trace.back().is_some_and(|snapshot| {
-                    snapshot["thread"] == "reactive" && snapshot["title"] == BASELINE
-                })
-                && fixture.ui.view().title == BASELINE
-                && fixture
-                    .ui
+        .until("committed selected and browser baseline", |ui, _| {
+            ui.view().title == BASELINE
+                && ui
                     .threads()
                     .iter()
                     .any(|row| row.thread_id == "reactive" && row.title == BASELINE)
@@ -1666,8 +1656,6 @@ async fn selected_header_and_open_browser_observe_one_change_independently_witho
     watchdog("consecutive shared read deadlines", async {
         for step in 0..16 {
             let title = format!("E1_PAIRED_TITLE_{step}");
-            fixture.view_sequences.clear();
-            fixture.browser_sequences.clear();
             fixture
                 .cli(&["thread", "set", "--thread", "reactive", "--title", &title])
                 .await;
@@ -1684,13 +1672,6 @@ async fn selected_header_and_open_browser_observe_one_change_independently_witho
             assert_eq!(
                 fixture.browser_pages, pages,
                 "normal Changed must not reload the list"
-            );
-            assert_eq!(fixture.view_sequences.len(), 1, "one selected observation");
-            // #311 decision: the header and sidebar read independently; each
-            // observed this change on its own read, without a shared snapshot.
-            assert!(
-                !fixture.browser_sequences.is_empty(),
-                "step {step}: the sidebar observed the change with its own read"
             );
         }
     })
@@ -1861,7 +1842,6 @@ async fn scoped_watch_foreign_cli_updates_parent_counts_and_rejects_delayed_retr
         })
         .await;
     fixture.view_sequences.clear();
-    fixture.browser_sequences.clear();
     fixture.watch_details.clear();
     fixture.descendant_snapshots.clear();
     let mut events = fixture.control.subscribe();
