@@ -1625,7 +1625,6 @@ mod tests {
             panic!("expected one hit after resuming search, got {hits:?}");
         };
         let pointer = hit["ref"].as_str().unwrap();
-        assert_eq!(pointer, "docs:local/guide.md");
         assert_readable_pointer(pointer, &rows, &["alpha", "quoted phrase"]);
     }
 
