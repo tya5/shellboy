@@ -10,18 +10,18 @@ never stops its targets. No timer polling is introduced.
 A condition supplies 1-64 thread_ids and a nonempty states list drawn from
 completed, stopped, failed, recovery_wait. Across a request there are at most64
 Thread IDs. IDs are bounded to128 bytes; duplicate IDs/states within a condition
-are rejected. Existing non-Thread wait conditions can coexist. --after is only
+are rejected. Existing non-Thread wait conditions can coexist. `--settlement-cursor` is only
 valid when a Thread condition is present. At most64 changes are returned.
 
-Without after, read current settled states and a baseline cursor atomically.
+Without `settlement_cursor`, read current settled states and a baseline cursor atomically.
 An active Run is not completed just because an older Run ended. A Run with a
 recovery Turn is reported as recovery_wait. An empty Thread has no settled Run.
-With after, report saved matching transitions even if a newer Run is already
+With `settlement_cursor`, report saved matching transitions even if a newer Run is already
 active or the recovery Turn has resumed. Recovery is satisfied for this explicit
 condition, not a claim of successful model work. Other existing wait semantics
 are unchanged. snapshot.changes contains Thread/Run/state/stored at and optional
-Turn identity; missing timestamps remain null. cursor is the Thread cursor when
-these conditions are present, otherwise the existing shell-output cursor.
+Turn identity; missing timestamps remain null. `settlement_cursor` is the Thread continuation. A shell-only wait has no
+top-level cursor; use the shell byte cursor in its `shell_output` condition.
 
 ## Durable source and bounds
 

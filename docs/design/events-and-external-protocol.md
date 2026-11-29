@@ -78,7 +78,7 @@ polling and is deferred (stage E).
 Tables use TEXT IDs and wall-clock `created_at`/`ended_at`; state changes
 update rows in place (no change sequence). Thread observation deliberately
 refuses wall-clock ordering and uses per-stream anchors (thread-observation.md).
-Durable tail cursors exist only per kind: `thread_settled` (`wait --after`),
+Durable tail cursors exist only per kind: `thread_settled` (`wait --settlement-cursor`),
 shell raw output, and paged reads bound to a watermark. A DB-replayable
 "node appended / turn state / tool start" event stream would therefore need a
 new change-sequence column or table written in every relevant transaction.
@@ -154,7 +154,7 @@ polls of one client; that client gets `resync_required`, never a silent gap.
 
 Request `EventsWaitArgs`:
 
-- `after: Option<EventCursor>` — opaque base64url JSON `{v:1, instance_id, seq}`,
+- `change_cursor: Option<EventCursor>` — opaque base64url JSON `{v:1, instance_id, seq}`,
   a dedicated type like the shell raw cursor, not `PageCursor`.
 - `thread_ids: Vec<String>` — optional filter, 0..64 (0 = all Threads),
   same ID bounds as `thread_settled`.
@@ -162,25 +162,25 @@ Request `EventsWaitArgs`:
 - `include_text: bool` — default false; returns bounded, lossy non-reasoning answer text.
 - `include_reasoning_activity: bool` — default false; requires `events.reasoning_activity` and returns bounded activity metadata without reasoning content.
 
-Result `EventsWaitResult` contains `status`, `cursor`, `changes`, and `more`; protocol 4 adds optional `live_text` and `reasoning_activity` fields, independently requested by the two request flags:
+Result `EventsWaitResult` contains `status`, `change_cursor`, `changes`, and `more`; protocol 4 adds optional `live_text` and `reasoning_activity` fields, independently requested by the two request flags:
 
 | status | when | client action |
 |---|---|---|
-| `baseline` | `after` absent | read current state; keep `cursor` |
-| `changed` | ≥1 matching Thread entry, a mark (`config_changed`, `index_changed`, `retention_changed`) or a requested `output` entry after the cursor | re-read those Threads, `config.get`, `index.status`, affected saved reads or those executions; continue with `cursor` |
-| `timeout` | none before deadline | continue with `cursor` |
-| `resync_required` | `after.instance_id` ≠ current instance (owner restart), or `after.seq < floor` | re-read everything the client shows; continue with the new `cursor` |
+| `baseline` | `change_cursor` absent | read current state; keep `change_cursor` |
+| `changed` | ≥1 matching Thread entry, a mark (`config_changed`, `index_changed`, `retention_changed`) or a requested `output` entry after the cursor | re-read those Threads, `config.get`, `index.status`, affected saved reads or those executions; continue with `change_cursor` |
+| `timeout` | none before deadline | continue with `change_cursor` |
+| `resync_required` | `change_cursor.instance_id` ≠ current instance (owner restart), or `change_cursor.seq < floor` | re-read everything the client shows; continue with the new `change_cursor` |
 
 `seq > head` for the current instance is a forged/corrupt cursor →
 `invalid_argument`. Changes are ascending by seq, at most 64; `more=true`
-means further matching entries already exist and `cursor` is the last
-returned seq; otherwise `cursor` is the head observed in the same lock.
+means further matching entries already exist and `change_cursor` is the last
+returned seq; otherwise `change_cursor` is the head observed in the same lock.
 
 Protocol 7 adds required `config_changed: bool` to `EventsWaitResult`. The same
 `ChangeClock` retains one latest global config-write sequence (coalesced, like
 its latest-per-Thread entries); it is not filtered by `thread_ids` and has no
 Thread ID. For each caller, the flag is true exactly when that retained sequence
-is newer than its `after` cursor and no later than the returned cursor. It is
+is newer than its supplied `change_cursor` and no later than the returned cursor. It is
 not consumed: independent tabs/devices/CLI processes with older cursors all see
 the mark. A `changed` response can therefore have an empty `changes` array. `index_changed` and `retention_changed` (#311) work the same way; see
 [protocol](protocol.md#change-hints-eventswait-243-stage-b) for their writers and for the opt-in
@@ -211,7 +211,7 @@ Properties:
   a causal order of saved facts — clients must not infer cross-Thread causality.
 - Coalescing: intermediate states can be skipped (running→completed between
   polls yields one entry). Clients that need every transition read durable
-  facts (history, `shell.list`, `wait thread_settled --after`).
+  facts (history, `shell.list`, `wait` with `thread_settled` and `--settlement-cursor`).
 - Back-pressure: pull-based; the owner keeps no per-client buffer. A slow
   client only receives larger coalesced batches or `resync_required`.
 - Auth: identical to other read operations (peer-uid check on Unix, optional
@@ -240,7 +240,7 @@ independently opt into answer text with `include_text` (`--text`) (2.5) or
 reasoning activity with `include_reasoning_activity` (`--reasoning-activity`)
 (2.6).
 
-CLI (implemented): `shellboy events wait [--after CURSOR] [--thread ID]... [--timeout-ms N] [--text] [--reasoning-activity]`
+CLI (implemented): `shellboy events wait [--change-cursor CURSOR] [--thread ID]... [--timeout-ms N] [--text] [--reasoning-activity]`
 prints one JSON result per call; clients loop for continued observation. Answer
 text is bounded and lossy; reasoning activity exposes only timing and observed
 reasoning-byte metadata, never reasoning content. The command is also usable by
@@ -276,7 +276,7 @@ the pair is consistent.
 Each request flag defaults to false. The result includes `live_text` only when `include_text` is true; `reasoning_activity` is governed independently by `include_reasoning_activity`:
 
 ```json
-{"status":"text","cursor":"eyJ2IjoxLC4uLn0","changes":[],"more":false,
+{"status":"text","change_cursor":"eyJ2IjoxLC4uLn0","changes":[],"more":false,
  "live_text":[{"thread_id":"T","attempt_id":"A","gap":false,
    "deltas":[{"offset":5,"reasoning":false,"text":" こんに😀"}]}]}
 ```
