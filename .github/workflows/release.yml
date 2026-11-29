@@ -6,12 +6,12 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: Stable package label (existing tag for publication, or candidate version)
+        description: Stable package label (published tag for installer checks, existing tag for publication, or candidate version)
         required: true
         type: string
 
       installer_checks:
-        description: Test installers against public v0.3.0 assets only (no build or publication)
+        description: Test installers from the requested published release (no build, tag, or publication)
         required: false
         default: false
         type: boolean
@@ -455,34 +455,44 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Check public downloads, replacement, and failure paths
+      - name: Verify published installer, install, and check replacement and failure paths
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
         shell: bash
         run: |
           python3 - <<'PY'
-          import os, pathlib, subprocess, tempfile
-          source = pathlib.Path('install.sh').read_text()
+          import hashlib, os, pathlib, re, subprocess, tempfile
+          tag = os.environ['RELEASE_TAG']
+          assert re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+', tag), 'Expected a stable release tag'
+          base = f'https://github.com/tya5/shellboy/releases/download/{tag}'
+          def download(name):
+              return subprocess.check_output(['curl', '-fsSL', f'{base}/{name}'])
+          source = download('install.sh')
+          sums = download('SHA256SUMS').decode().splitlines()
+          expected = [line.split()[0].lower() for line in sums if len(line.split()) == 2 and line.split()[1] == 'install.sh']
+          assert expected == [hashlib.sha256(source).hexdigest()], 'Invalid checksum for install.sh'
+          source = source.decode()
+          expected_version = f'shellboy {tag[1:]}'
           with tempfile.TemporaryDirectory(prefix='shellboy-installer-') as root:
               root = pathlib.Path(root)
               dest = root / 'install dir'
-              env = dict(os.environ, SHELLBOY_INSTALL_DIR=str(dest), SHELLBOY_VERSION='0.3.0')
+              env = dict(os.environ, SHELLBOY_INSTALL_DIR=str(dest))
+              env.pop('SHELLBOY_VERSION', None)
               # Input through stdin exercises the `curl ... | sh` execution form.
               def run(script=source, ok=True, environment=env):
                   result = subprocess.run(['sh'], input=script, text=True, env=environment, capture_output=True)
                   print(result.stdout, result.stderr)
                   assert (result.returncode == 0) == ok, result.returncode
                   return result.stdout + result.stderr
-              out = run(source.replace('__SHELLBOY_RELEASE_VERSION__', 'v99.0.0'))
+              out = run()
               assert 'PATH' in out and 'restart' in out and 'back up' in out
               binary = dest / 'shellboy'
-              assert subprocess.check_output([str(binary), '--version'], text=True).strip() == 'shellboy 0.3.0'
+              version = subprocess.check_output([str(binary), '--version'], text=True).strip()
+              print(version, flush=True)
+              assert version == expected_version
               original = binary.read_bytes()
-              # A release-bound script works without an environment override.
-              pinned_env = env.copy()
-              pinned_env.pop('SHELLBOY_VERSION')
-              run(source.replace('__SHELLBOY_RELEASE_VERSION__', 'v0.3.0'), environment=pinned_env)
+              # Reinstall with the explicit version form (without the v prefix).
+              run(environment=dict(env, SHELLBOY_VERSION=tag[1:]))
               backups = list(dest.glob('shellboy.backup-*'))
               assert len(backups) == 1 and backups[0].read_bytes() == original
               mocks = root / 'mocks'
@@ -494,7 +504,7 @@ jobs:
               shift
           done
           case "$url" in
-              */SHA256SUMS) printf '%064d  shellboy-v0.3.0-%s.tar.gz\\n' 0 "$TEST_TARGET" > "$out" ;;
+              */SHA256SUMS) printf '%064d  shellboy-%s-%s.tar.gz\\n' 0 "$RELEASE_TAG" "$TEST_TARGET" > "$out" ;;
               *) printf 'corrupt archive' > "$out" ;;
           esac
           ''')
@@ -526,16 +536,18 @@ jobs:
       run:
         shell: ${{ matrix.shell }}
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Check public downloads, replacement, and failure paths
+      - name: Verify published installer, install, and check replacement and failure paths
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           $ErrorActionPreference = 'Stop'
           $root = Join-Path $env:RUNNER_TEMP ([IO.Path]::GetRandomFileName())
           $env:SHELLBOY_INSTALL_DIR = Join-Path $root 'install dir'
-          $env:SHELLBOY_VERSION = '0.3.0'
-          $source = Get-Content install.ps1 -Raw
+          $tag = $env:RELEASE_TAG
+          if ($tag -cnotmatch '\Av[0-9]+\.[0-9]+\.[0-9]+\z') { throw 'Expected a stable release tag' }
+          $expectedVersion = 'shellboy ' + $tag.Substring(1)
+          $base = "https://github.com/tya5/shellboy/releases/download/$tag"
+          Remove-Item Env:SHELLBOY_VERSION -ErrorAction SilentlyContinue
           $held = $null
           function Start-HeldBinary([string]$path) {
               # Keep the real executable mapped without an owner, provider or DB:
@@ -551,25 +563,37 @@ jobs:
               return $process
           }
           try {
+              New-Item -ItemType Directory -Path $root | Out-Null
+              $script = Join-Path $root 'install.ps1'
+              $sums = Join-Path $root 'SHA256SUMS'
+              Invoke-WebRequest -UseBasicParsing "$base/install.ps1" -OutFile $script
+              Invoke-WebRequest -UseBasicParsing "$base/SHA256SUMS" -OutFile $sums
+              $entries = @(Get-Content -LiteralPath $sums | Where-Object { $_ -cmatch '\A[0-9a-fA-F]{64}\s+install\.ps1\z' })
+              if ($entries.Count -ne 1 -or (Get-FileHash -LiteralPath $script -Algorithm SHA256).Hash -ne $entries[0].Substring(0, 64)) {
+                  throw 'Invalid checksum for install.ps1'
+              }
+              $source = Get-Content -LiteralPath $script -Raw
               # iex uses the same execution form as `irm ... | iex`.
-              $output = $source.Replace('__SHELLBOY_RELEASE_VERSION__', 'v99.0.0') | Invoke-Expression | Out-String
+              $output = $source | Invoke-Expression | Out-String
               Write-Output $output
               if ($output -notmatch 'PATH' -or $output -notmatch 'restart' -or $output -notmatch 'back up') { throw 'Missing guidance' }
               $binary = Join-Path $env:SHELLBOY_INSTALL_DIR 'shellboy.exe'
-              if ((& $binary --version) -ne 'shellboy 0.3.0') { throw 'Wrong version' }
+              $version = & $binary --version
+              Write-Output $version
+              if ($LASTEXITCODE -ne 0 -or $version -cne $expectedVersion) { throw 'Wrong version' }
               $hash = (Get-FileHash $binary).Hash
               $held = Start-HeldBinary $binary
-              Remove-Item Env:SHELLBOY_VERSION
-              $source.Replace('__SHELLBOY_RELEASE_VERSION__', 'v0.3.0') | Invoke-Expression
+              $env:SHELLBOY_VERSION = $tag.Substring(1)
+              $source | Invoke-Expression
               $backups = @(Get-ChildItem "$binary.backup-*")
               if ($backups.Count -ne 1 -or (Get-FileHash $backups[0].FullName).Hash -ne $hash) { throw 'Missing backup' }
               if ($held.HasExited) { throw 'Replacement stopped the running executable' }
-              if ((& $binary --version) -ne 'shellboy 0.3.0') { throw 'Replacement binary unusable' }
+              if ((& $binary --version) -ne $expectedVersion) { throw 'Replacement binary unusable' }
               $held.Kill()
               $held.WaitForExit()
               $held.Dispose()
               $held = Start-HeldBinary $binary
-              $env:SHELLBOY_VERSION = 'v0.3.0'
+              $env:SHELLBOY_VERSION = $tag
               # Remove the staged file after copying it to force the final rename
               # to fail after the existing (running) image has moved to backup.
               function Copy-Item {
@@ -585,7 +609,7 @@ jobs:
               Remove-Item Function:Copy-Item
               if (-not $rolledBack -or $held.HasExited) { throw 'Rollback fixture failed' }
               if ((Get-FileHash $binary).Hash -ne $hash -or @(Get-ChildItem "$binary.backup-*").Count -ne 1) { throw 'Rollback did not restore original binary' }
-              if ((& $binary --version) -ne 'shellboy 0.3.0') { throw 'Restored binary unusable' }
+              if ((& $binary --version) -ne $expectedVersion) { throw 'Restored binary unusable' }
               $held.Kill()
               $held.WaitForExit()
               $held.Dispose()
@@ -593,7 +617,7 @@ jobs:
               function Invoke-WebRequest {
                   param([switch]$UseBasicParsing, [string]$Uri, [string]$OutFile)
                   if ($Uri.EndsWith('/SHA256SUMS')) {
-                      ('0' * 64) + '  shellboy-v0.3.0-x86_64-pc-windows-msvc.zip' | Set-Content $OutFile
+                      ('0' * 64) + "  shellboy-$tag-x86_64-pc-windows-msvc.zip" | Set-Content $OutFile
                   } else { 'corrupt archive' | Set-Content $OutFile }
               }
               function Assert-Failure([string]$message) {
