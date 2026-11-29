@@ -578,6 +578,7 @@ pub(super) fn display_label(id: OperationId, language: crate::config::UiLanguage
 
 fn operation_label_for(id: OperationId, language: crate::config::UiLanguage) -> &'static str {
     match id {
+        OperationId::ShellWrite | OperationId::ShellEof => id.spec().label,
         OperationId::CompactList => local!(
             language,
             "圧縮 · 保存済み一覧",
@@ -687,9 +688,7 @@ fn operation_label_for(id: OperationId, language: crate::config::UiLanguage) -> 
         OperationId::HistoryRelations => local!(language, "履歴 · 関係", "History · Relationships"),
         OperationId::ShellGet => local!(language, "shell · 詳細", "Shell · Details"),
         OperationId::ShellRead => local!(language, "shell · 保存出力", "Shell · Saved output"),
-        OperationId::ShellWrite => local!(language, "shell · 入力", "Shell · Input"),
         OperationId::ShellBackground => local!(language, "shell · 背景化", "Shell · Background"),
-        OperationId::ShellEof => local!(language, "shell · 入力を閉じる", "Shell · Close input"),
         OperationId::ShellStop => local!(language, "shell · 停止", "Shell · Stop"),
         OperationId::AttachmentAdd => local!(language, "添付 · 追加", "Attachment · Add"),
         OperationId::AttachmentList => local!(language, "添付 · 一覧", "Attachment · List"),
@@ -771,6 +770,7 @@ fn operation_label_for(id: OperationId, language: crate::config::UiLanguage) -> 
 
 fn operation_meaning_for(id: OperationId, language: crate::config::UiLanguage) -> &'static str {
     match id {
+        OperationId::ShellWrite | OperationId::ShellEof => id.spec().meaning,
         OperationId::IndexRemove => local!(
             language,
             "指定した非アクティブの索引を完全に削除します。作り直すには埋め込みの費用がかかります。",
@@ -1088,20 +1088,10 @@ fn operation_meaning_for(id: OperationId, language: crate::config::UiLanguage) -
             "指定Executionの保存済みstdout・stderrを、文字コードとcursorを指定して読み取ります。",
             "Read saved stdout and stderr of the specified Execution using an encoding and cursor."
         ),
-        OperationId::ShellWrite => local!(
-            language,
-            "指定Executionのstdinへ入力を送ります。送信結果と相手の処理完了は別に確認します。",
-            "Send input to the specified Execution's stdin. Sending and the receiver's completion are checked separately."
-        ),
         OperationId::ShellBackground => local!(
             language,
             "指定Executionを停止せず前景待機を終了します。",
             "Release the foreground wait without stopping the shell."
-        ),
-        OperationId::ShellEof => local!(
-            language,
-            "指定Executionのstdinを閉じ、これ以降の入力を終了します。",
-            "Close the specified Execution's stdin, ending further input."
         ),
         OperationId::ShellStop => local!(
             language,
