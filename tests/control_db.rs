@@ -80,6 +80,44 @@ async fn execute(store: &Store, command: Command) -> MutationResult {
         .unwrap()
 }
 #[tokio::test]
+async fn exact_run_list_reports_saved_owners_and_states_in_request_order() {
+    let (_directory, store) = store().await;
+    store
+        .database
+        .call(|db| {
+            db.execute_batch(
+                "INSERT INTO thread(id,title,cwd,agents_path,profile_id,model_id,updated_at) VALUES
+            ('a','Alpha','/','','p','m','01'),('b','Beta','/','','p','m','02');
+            INSERT INTO run(id,thread_id,state,created_at) VALUES
+            ('first','a','completed','01'),('second','b','live','02');",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let response = execute(
+        &store,
+        Command::RunList(RunListArgs {
+            run_ids: vec!["second".into(), "missing".into(), "first".into()],
+        }),
+    )
+    .await
+    .result;
+    let items = response["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2);
+    for (item, (run, thread, state)) in items
+        .iter()
+        .zip([("second", "b", "live"), ("first", "a", "completed")])
+    {
+        assert_eq!(item["run_id"], run);
+        assert_eq!(item["thread_id"], thread);
+        assert_eq!(item["state"], state);
+        assert!(item.get("usage_totals").is_none());
+    }
+    assert!(response.get("next_cursor").is_none());
+}
+
+#[tokio::test]
 async fn exact_turn_list_returns_saved_facts_in_order_with_bounded_recovery() {
     use clap::Parser;
     let (_root, store) = store().await;

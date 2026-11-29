@@ -123,6 +123,7 @@ fn operation_result_schemas(
     result!("operation.get", OperationReceiptDetails);
     result!("operation.cancel", OperationCancelResult);
     result!("run.get", RunDetails);
+    result!("run.list", RunListResult);
     opaque!("run.retry");
     opaque!("run.stop");
     result!("turn.get", TurnDetails);
@@ -1313,6 +1314,7 @@ args!(OperationTarget {
     operation_id: String
 });
 args!(RunTarget { run_id: String });
+args!(RunListArgs { run_ids: Vec<String> });
 args!(ExpectedTurn {
     turn_id: String,
     generation: u64
@@ -2344,6 +2346,8 @@ pub enum Command {
     OperationCancel(OperationTarget),
     #[serde(rename = "run.get")]
     RunGet(RunTarget),
+    #[serde(rename = "run.list")]
+    RunList(RunListArgs),
     #[serde(rename = "run.retry")]
     RunRetry(RunRetryArgs),
     #[serde(rename = "run.stop")]
@@ -2938,6 +2942,12 @@ states!(RunStopSettlementFailure { Storage => "storage", Invariant => "invariant
 record!(RunModelRequests {
     ceiling: u32,
     used: u32
+});
+record!(RunListResult { items: Vec<RunSummary> });
+record!(RunSummary {
+    run_id: String,
+    thread_id: String,
+    state: RunState
 });
 record!(RunDetails { #[serde(default, skip_serializing_if = "Option::is_none")] stop_settlement_failure: Option<RunStopSettlementFailure>, #[serde(default, skip_serializing_if = "Option::is_none")] model_requests: Option<RunModelRequests>, #[serde(default, skip_serializing_if = "Option::is_none")] stop_reason: Option<RunStopReason>, #[serde(default, skip_serializing_if = "Option::is_none")] waiting_reason: Option<RunWaitReason>, #[serde(default, skip_serializing_if = "Option::is_none")] usage_totals: Option<Value>, context: crate::context::ExecutionContext, run_id: String, thread_id: String, state: RunState, #[serde(default, skip_serializing_if = "Option::is_none")] turn_id: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] end_message_node_id: Option<String>, owned_execution_ids: Vec<String>, #[serde(default, skip_serializing_if = "Option::is_none")] recovery_hint: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] revisit: Option<RevisitSummary> });
 record!(TurnListResult { items: Vec<TurnSummary> });

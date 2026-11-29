@@ -580,6 +580,8 @@ pub enum OperationCommand {
 pub enum RunCommand {
     /// Inspect native state, current Turn, ownership, and saved recovery reason.
     Get(RunOptions),
+    /// Read state and owning Thread for exact Run IDs.
+    List(RunListOptions),
     /// Explicitly retry a recovery-wait Turn after inspecting and fixing its cause.
     #[command(
         after_help = "Inspect first: shellboy run get --run RUN_ID\nThe response acknowledges acceptance, not execution success. Follow its exact run_id/turn_id, not the Thread's latest Turn:\n  shellboy wait --conditions-json '[{\"type\":\"turn_completed\",\"turn_id\":\"ACK_TURN_ID\"}]' --timeout-ms 30000\n  shellboy turn get --turn ACK_TURN_ID\nInspect snapshot.state, context.recovery_reason and end_message_node_id. satisfied is not necessarily success; recovery_wait requires another explicit decision. Timeout/interrupted observation does not stop the target. No attempt ID exists until model preparation.\nFor repeated same-reason recovery, capture a thread_settled cursor BEFORE retry; filter changes by the acknowledged Run/Turn. Without that baseline, or after cursor expiry, the retry epoch is unknown.\nRemaining held inputs can keep recovery_wait while a bounded 128-input unit progresses without a model call. Replaying the same operation ID returns the saved acknowledgement, not the next unit.\nGuide: shellboy docs get --id shellboy/recovery-and-storage\nAny caller may retry; act only on Runs you started or were asked to handle. Terminal Runs are not revived; do not repeat an unconfirmed side effect under a new ID."
@@ -1509,6 +1511,11 @@ pub struct RunOptions {
     pub run_id: String,
 }
 #[derive(Debug, Clone, Args)]
+pub struct RunListOptions {
+    #[arg(long = "run", required = true, num_args = 1)]
+    pub run_ids: Vec<String>,
+}
+#[derive(Debug, Clone, Args)]
 pub struct RunStopOptions {
     /// Stop the exact Run.
     #[arg(
@@ -2435,6 +2442,7 @@ impl Cli {
             }),
             CliCommand::Run { command } => match command {
                 RunCommand::Get(a) => C::RunGet(wire::RunTarget { run_id: a.run_id }),
+                RunCommand::List(a) => C::RunList(wire::RunListArgs { run_ids: a.run_ids }),
                 RunCommand::Retry(a) => C::RunRetry(wire::RunRetryArgs::exact(a.run_id)),
                 RunCommand::Stop(a) => C::RunStop(match (a.run_id, a.thread_id) {
                     (Some(run_id), None) => wire::RunStopTarget::exact(run_id),

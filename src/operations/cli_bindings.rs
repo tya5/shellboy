@@ -532,6 +532,12 @@ const MEANINGS: &[Meaning] = &[
         None,
     ),
     (
+        OperationId::RunList,
+        &["run", "list"],
+        &[("run_ids", FieldId::RunIds)],
+        None,
+    ),
+    (
         OperationId::RunRetry,
         &["run", "retry"],
         &[("run_id", FieldId::Run)],

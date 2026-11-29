@@ -152,8 +152,8 @@ fn absent<T>(result: Result<T, ApiError>) -> Result<Option<T>, ApiError> {
 }
 
 /// The selected Run's live work: one `shell.list` page of the Thread's running
-/// shells, then `shell.get` for each kept shell row's last output and each
-/// kept wait's target label (at most `limit` rows, so at most 10 reads).
+/// shells, one exact Run batch for visible Run-ended waits, and point reads
+/// for last output or labels on the kept rows (at most 10 rows).
 pub(super) async fn read(
     owner: &super::native_history::Owner<'_>,
     thread: &str,
@@ -184,6 +184,32 @@ pub(super) async fn read(
         shells: page.items,
     };
     let mut raw = assemble(run_id, owned_shells, &page, limit)?;
+    // Only the visible rows can need labels; their count is bounded by assemble.
+    let run_ids: std::collections::BTreeSet<_> = raw
+        .rows
+        .iter()
+        .filter_map(|row| match &row.wait.as_ref()?.first_condition {
+            WaitCondition::RunEnded { run_id } => Some(run_id.clone()),
+            _ => None,
+        })
+        .collect();
+    let mut run_threads = std::collections::BTreeMap::new();
+    if !run_ids.is_empty()
+        && let Ok(result) = owner
+            .call::<crate::protocol::RunListResult>(Command::RunList(
+                crate::protocol::RunListArgs {
+                    run_ids: run_ids.into_iter().collect(),
+                },
+            ))
+            .await
+    {
+        run_threads.extend(
+            result
+                .items
+                .into_iter()
+                .map(|run| (run.run_id, run.thread_id)),
+        );
+    }
     let shell =
         |id: String| Command::ShellGet(crate::protocol::ExecutionTarget { execution_id: id });
     for row in &mut raw.rows {
@@ -202,7 +228,7 @@ pub(super) async fn read(
                 row.label = target.and_then(|target| target.command);
             }
             WaitCondition::RunEnded { run_id } => {
-                if let Some(target) = &wait.target_thread_id {
+                if let Some(target) = run_threads.get(run_id) {
                     row.label = thread_title(owner, target, language).await?;
                     row.wait_target = row.label.is_some().then(|| WaitTarget::Run(run_id.clone()));
                 }
