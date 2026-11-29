@@ -5718,16 +5718,23 @@ async fn thread_auto_compact_change_waits_for_the_next_boundary_and_never_alters
         proactive_events(&control, &thread).await.is_empty(),
         "in-flight request is unchanged"
     );
-    let current = send_accepted(&control, &thread, "current task").await;
-    // The ordinary request and the retained Summary may arrive in either
-    // order. Keep any early Summary in the inbox for the report FINISH join.
+    let current_text = "current task";
+    let current = send_accepted(&control, &thread, current_text).await;
+    // Keep an early Summary buffered for the report FINISH join. The saved
+    // context line can originate in an earlier Turn, so identify this request
+    // by its distinct user message rather than the context line's Run/Turn IDs.
     let ordinary = incoming_ordinary(&control, &mut receive).await;
-    assert_eq!(
-        request_scope(&ordinary.body),
-        (
-            current.run_id.expect("accepted current Run"),
-            current.turn_id.expect("accepted current Turn"),
-        ),
+    assert!(
+        ordinary.body["input"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["role"] == "user" && item["content"][0]["text"] == current_text)
+    );
+    assert_current_context_once(
+        &ordinary.body,
+        &current_context(&control, &current.turn_id.expect("accepted current Turn")).await,
+        "current ordinary request",
     );
     ordinary
         .reply
