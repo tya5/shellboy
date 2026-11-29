@@ -598,7 +598,11 @@ async fn tui_quit_and_terminal_loss_leave_existing_serve_instance_running() {
                     .write_all(b"/quit\r")
                     .unwrap();
             }
-            assert!(tui.exited().await.success());
+            let status = tui.exited().await;
+            assert!(
+                status.success(),
+                "TUI exit (terminal_loss={terminal_loss}, controlling={controlling}): {status}"
+            );
             assert!(fixture.owner.child.try_wait().unwrap().is_none());
             assert_eq!(attach().await.instance_id, instance);
             assert_eq!(running_shell().await, execution);

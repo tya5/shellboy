@@ -7476,8 +7476,17 @@ fn run_session(
             }
         }
     }
-    if !state.is_forced() && !detached {
-        program_status.clear(terminal.backend_mut())?;
+    if !state.is_forced()
+        && !detached
+        && let Err(error) = program_status.clear(terminal.backend_mut())
+    {
+        // Quit can finish before the loop observes the PTY hangup.
+        let terminal_closed = termination.is_some()
+            && termination::check_terminal()
+                .is_err_and(|error| error.kind() == io::ErrorKind::BrokenPipe);
+        if !terminal_closed {
+            return Err(error);
+        }
     }
     Ok(if state.is_forced() {
         UiExitReason::Forced
