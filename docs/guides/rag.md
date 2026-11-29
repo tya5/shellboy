@@ -55,6 +55,23 @@ shellboy rag source remove --source notes
 
 Ordinary synchronization can retire a revision from search, but does not delete its saved embeddings. Identical chunks can reuse them when indexed again with the same profile, even after editing, excluding, or removing the original file. `rag source remove --source NAME` explicitly deletes the named registration and its cached embeddings that are not shared with another registered source. It never deletes original files or other sources' embeddings. Older stores can be upgraded with `rag init` without a provider call; existing vectors whose source cannot be recovered are retained, not assigned to an unrelated source. When synchronization fails and retains an old revision, results report `stale` and the reason. Temporary inability to access the original directory is not treated as document deletion.
 
+## Share a knowledge snapshot
+
+In a publishing checkout, register `knowledge/` relative to the database with
+`rag --db ./rag.db source add knowledge --name handbook --portable`. Index it and
+commit the closed `rag.db` alongside `knowledge/`. Review both: the DB includes
+indexed text and may retain earlier revisions. Do not ship credentials,
+conversation history, personal data, or SQLite sidecars.
+
+Use `shellboy rag search --shared team=./rag.db --query 'release checks'` to
+search the snapshot read-only alongside your personal store. Use each hit's
+`store` to select the originating database with `rag --db PATH get --ref REFERENCE`.
+Check `store_status` before concluding there are no more matches. A store with
+`coverage: incomplete` stopped at the search work limit; its hits are partial,
+and there is no multi-store continuation. Hybrid reports `keyword_only` for
+incompatible or unprepared semantic indexes; semantic reports `rebuild_needed`.
+Searching never rebuilds a shared store.
+
 ## Semantic search and multiple scopes
 
 ```bash
@@ -80,7 +97,7 @@ shellboy rag get --ref REFERENCE --limit-bytes 16384
 shellboy rag get --ref REFERENCE --limit-bytes 16384 --cursor CURSOR
 ```
 
-For the current original, follow the hit's `owner_read` locator and compare the content fingerprint with `indexed_fingerprint`. For files, this is the path recorded at ingest; open it with a filesystem tool. RAG does not reopen originals for search or retrieval. History and Docs advertise their owner reader commands. A Docs hit whose native config path cannot be represented in command arguments keeps its reference and fingerprint and reports `owner_read.unavailable: "config_path_not_unicode"` instead of an invocation.
+For the current original, follow the hit's `owner_read` locator and compare the content fingerprint with `indexed_fingerprint`. For local files, use the recorded path. For portable files, search resolves the locator against the opened database directory. If the original is missing or cannot be safely resolved, `owner_read.state` is `unavailable`; `rag get` can still read the indexed text. Search checks portable paths without reading original file contents. History and Docs advertise their owner reader commands. A Docs hit whose native config path cannot be represented in command arguments keeps its reference and fingerprint and reports `owner_read.unavailable: "config_path_not_unicode"` instead of an invocation.
 
 The saved body is in `result.text`, with `next_cursor` for continuation. Keep using the same reference. A reclaimed saved revision returns `revision_unavailable`, never the current revision's text as a substitute. Document retrieval uses `provenance.retrieval_unit=block` (an extracted block such as a page or sheet); a guide's unit is the entire document, and history's unit is the referenced body kind. get offsets are UTF-8 bytes within that retrieval unit. Location `source` is the original location reported by the backend; `chunk_start_bytes/end_bytes` describe saved extracted text, not byte offsets in the original file.
 

@@ -272,6 +272,31 @@ pub(super) fn initialize(path: &Path) -> Result<Value> {
 pub(super) fn resolve_source(db: &Connection, id: &str) -> Result<String> {
     db.query_row("SELECT id FROM sources WHERE (id=?1 OR name=?1) ORDER BY CASE WHEN id=?1 THEN 0 ELSE 1 END",[id],|r|r.get(0)).optional()?.ok_or_else(||err("source_not_found","Registered source does not exist"))
 }
+fn registered_folder(s: &Store, canonical: &Path, requested_name: &str) -> Result<Option<String>> {
+    let mut stmt = s.db.prepare("SELECT name,root,kind FROM sources WHERE kind IN ('file','portable') AND name<>?1 ORDER BY name LIMIT 201")?;
+    let mut rows = stmt.query([requested_name])?;
+    let mut visited = 0;
+    while let Some(row) = rows.next()? {
+        visited += 1;
+        if visited > 200 {
+            return Err(err(
+                "input_limit",
+                "Knowledge database supports at most 200 sources",
+            ));
+        }
+        let root: String = row.get(1)?;
+        let resolved = if row.get::<_, String>(2)? == "portable" {
+            portable::resolve(&s.path, &root).ok()
+        } else {
+            std::fs::canonicalize(&root).ok()
+        };
+        if resolved.as_deref() == Some(canonical) {
+            return Ok(Some(row.get(0)?));
+        }
+    }
+    Ok(None)
+}
+
 pub(super) fn source_command(path: &Path, command: SourceCommand, cwd: &Path) -> Result<Value> {
     let write = !matches!(command, SourceCommand::List);
     let mut s = open(path, write)?;
@@ -301,19 +326,26 @@ pub(super) fn source_command(path: &Path, command: SourceCommand, cwd: &Path) ->
                     "Source name is empty, reserved, or exceeds 128 bytes",
                 ));
             }
-            let root = if portable {
-                let relative = path
-                    .to_str()
-                    .ok_or_else(|| err("invalid_argument", "Source path must be Unicode"))?;
-                portable::resolve(&s.path, relative)?;
-                relative.to_owned()
-            } else {
-                std::fs::canonicalize(absolute(&path, cwd))
-                    .map_err(|_| err("source_unavailable", "Source path is unavailable"))?
-                    .into_os_string()
-                    .into_string()
-                    .map_err(|_| err("invalid_argument", "Source path must be Unicode"))?
+            let path_string = |path: &Path| {
+                path.to_str()
+                    .ok_or_else(|| err("invalid_argument", "Source path must be Unicode"))
+                    .map(str::to_owned)
             };
+            let (canonical, root) = if portable {
+                let root = path_string(&path)?;
+                (portable::resolve(&s.path, &root)?, root)
+            } else {
+                let path = std::fs::canonicalize(absolute(&path, cwd))
+                    .map_err(|_| err("source_unavailable", "Source path is unavailable"))?;
+                let root = path_string(&path)?;
+                (path, root)
+            };
+            if let Some(registered) = registered_folder(&s, &canonical, &name)? {
+                return Err(err(
+                    "conflict",
+                    format!("Path is already registered as {registered}; use that source name"),
+                ));
+            }
             let root = root.as_str();
             let kind = if portable { "portable" } else { "file" };
             let existing: Option<(String, String, String)> =
@@ -344,19 +376,6 @@ pub(super) fn source_command(path: &Path, command: SourceCommand, cwd: &Path) ->
                 return Ok(
                     json!({"source_id":id,"name":name,"root":root,"existing":true,"exclude":serde_json::from_str::<Value>(&patterns).unwrap_or(Value::Null)}),
                 );
-            }
-            let registered: Option<String> =
-                s.db.query_row(
-                    "SELECT name FROM sources WHERE kind=?2 AND root=?1 ORDER BY name LIMIT 1",
-                    params![root, kind],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            if let Some(registered) = registered {
-                return Err(err(
-                    "conflict",
-                    format!("Path is already registered as {registered}; use that source name"),
-                ));
             }
             let count: i64 =
                 s.db.query_row("SELECT COUNT(*) FROM sources", [], |r| r.get(0))?;
