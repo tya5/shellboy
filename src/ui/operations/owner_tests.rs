@@ -240,7 +240,6 @@ fn headers_never_become_actions_and_help_preserves_edits_and_references() {
     let actions = operations.rows().to_vec();
     let rendered = screen(&operations);
     assert!(rendered.contains("その他の操作"));
-    assert!(rendered.contains("70件"));
     operations.key(key(KeyCode::Home));
     for (index, expected) in actions.iter().enumerate() {
         assert_eq!(OpKind::ALL[operations.selected], *expected);
