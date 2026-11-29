@@ -12362,3 +12362,19 @@ shellboy-app:./kanban` stores an absolute folder, `artifact read` returns
 `index.html` and `app.js`, `../secret` is refused, a later file version reads
 alone while version 1 still serves the folder. Windows link handling, hosted CI
 and any real client are not claimed.
+
+
+## Core v0.18.0 source checkpoint cfe1aaa
+
+The following automated results apply only to `cfe1aaafbceb22b4fff2e751c3fcfd69e7a2265d` (IPC 58), not the final candidate. Dates are UTC.
+
+| Check | Status | Where | Command or method | Result | Date |
+| --- | --- | --- | --- | --- | --- |
+| Hosted CI: Linux | Verified | GitHub-hosted Ubuntu, [run 46199673831](https://github.com/tya5/shellboy/actions/runs/46199673831) | `python scripts/test-timings.py --output .local/ci-timings` in `Rust checks` | `check (ubuntu-latest)` passed on the exact SHA. | 2026-11-28 |
+| Hosted CI: Windows | Verified | GitHub-hosted Windows, [run 46199673831](https://github.com/tya5/shellboy/actions/runs/46199673831) | `python scripts/test-timings.py --output .local/ci-timings` in `Rust checks` | `check (windows-latest)` passed on the exact SHA. | 2026-11-28 |
+| Hosted CI: macOS | Verified | Two GitHub-hosted macOS shards, [run 46199673831](https://github.com/tya5/shellboy/actions/runs/46199673831) | `cargo test --locked "${targets[@]}" --no-run --message-format=json`, then `python scripts/test-timings.py --artifacts .local/ci-timings/cargo-artifacts.jsonl --output .local/ci-timings/shard-N` | Both macOS check jobs passed on the exact SHA. | 2026-11-28 |
+
+[Run 46201662878](https://github.com/tya5/shellboy/actions/runs/46201662878)
+reused the exact-SHA result from run 46199673831; its platform jobs did not
+run again. No installed-binary, live-provider, terminal, or device result is
+inferred from either run.
