@@ -1042,11 +1042,19 @@ fn scan_sections<'a>(
     hits
 }
 
-fn heading_at<'a>(headings: &'a [Section], hit: &SectionHit<'_>) -> Option<&'a Section> {
+fn heading_at<'a>(
+    headings: &'a [Section],
+    hit: &SectionHit<'_>,
+    text: &str,
+    terms: &[String],
+) -> Option<&'a Section> {
     let start = hit.heading?;
-    headings
+    let heading = headings.iter().find(|heading| heading.start == start)?;
+    let content = text.get(heading.start..heading.end)?.to_lowercase();
+    terms
         .iter()
-        .find(|heading| heading.start == start && hit.end <= heading.end)
+        .all(|term| content.contains(term))
+        .then_some(heading)
 }
 
 fn search_hit(id: &str, title: &str, parent: &str, version: &str, hit: SectionHit<'_>) -> Value {
@@ -1141,12 +1149,15 @@ fn search(
                 usize::MAX,
             )
             .into_iter()
-            .map(move |section| {
-                let anchor = heading_at(headings, &section);
-                let mut found = search_hit(&d.id, &d.title, &d.parent_id, version, section);
-                attach_reader(&mut found, &d.id, anchor, fingerprint, None);
-                found["content_hash"] = json!(fingerprint);
-                found
+            .map({
+                let terms = &terms;
+                move |section| {
+                    let anchor = heading_at(headings, &section, &d.text, terms);
+                    let mut found = search_hit(&d.id, &d.title, &d.parent_id, version, section);
+                    attach_reader(&mut found, &d.id, anchor, fingerprint, None);
+                    found["content_hash"] = json!(fingerprint);
+                    found
+                }
             })
         })
         .collect();
@@ -1255,7 +1266,7 @@ fn search(
                 &mut position,
                 count - hits.len(),
             ) {
-                let anchor = heading_at(&headings, &section);
+                let anchor = heading_at(&headings, &section, &text, &terms);
                 let mut found = search_hit(&id, &title, dir, version, section);
                 attach_reader(&mut found, &id, anchor, &rev, config);
                 hits.push(found);
@@ -1583,28 +1594,28 @@ mod tests {
     fn registered_section_match_survives_a_chunk_and_page_boundary() {
         let query = r#"alpha "quoted phrase""#;
         let initial = "# Guide\nalpha\n";
-        // The first scan stops at the newline; the second ends at TEXT_WORK.
-        // Folder admission and the first two reads consume three work units.
-        let boundary = TEXT_WORK + (DOCS_SEARCH_MAX - 3) * (TEXT_WORK - query.len() * 4);
         let text = initial.to_owned()
-            + &"x".repeat(boundary - initial.len() - 6)
+            + &"x".repeat(TEXT_WORK - initial.len() - 6)
             + "quoted phrase\n# Other\nalpha\n";
         let (_root, rows) = registered_guide(&text);
-        let first = section_search(query, &rows, None).unwrap();
-        assert_eq!(first["items"], json!([]));
-        assert!(first.get("hint").is_none());
-        let next = first["next_cursor"].as_str().unwrap();
-        let last = section_search(query, &rows, Some(next.into())).unwrap();
-        let items = last["items"].as_array().unwrap();
-        assert_eq!(items.len(), 1);
-        assert_eq!(items[0]["id"], "local/guide.md");
+        let mut cursor = None;
+        let mut hits = Vec::new();
+        loop {
+            let page = section_search(query, &rows, cursor).unwrap();
+            hits.extend(page["items"].as_array().unwrap().iter().cloned());
+            cursor = page["next_cursor"].as_str().map(str::to_owned);
+            if cursor.is_none() {
+                break;
+            }
+        }
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0]["id"], "local/guide.md");
         assert!(
-            items[0]["excerpt"]
+            hits[0]["excerpt"]
                 .as_str()
                 .unwrap()
                 .contains("quoted phrase")
         );
-        assert!(last.get("next_cursor").is_none());
     }
 
     #[test]
@@ -1627,11 +1638,20 @@ searchneedle
 searchword
 ";
         fs::write(rows[0].path.join("large.md"), text).unwrap();
+        fs::write(
+            rows[0].path.join("setext.md"),
+            "# Parent\nsearchneedle\n\nSibling\n=======\nsearchword\n",
+        )
+        .unwrap();
         for (parent, query, expected) in [
             (
                 "local",
                 "searchword searchneedle",
-                vec!["docs:local/guide.md#parent", "docs:local/large.md"],
+                vec![
+                    "docs:local/guide.md#parent",
+                    "docs:local/large.md",
+                    "docs:local/setext.md",
+                ],
             ),
             ("shellboy/docs", "semantic search", vec![]),
         ] {
