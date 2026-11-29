@@ -320,6 +320,7 @@ fn links(kind: WorkKind, item: &WorkItem) -> Result<Vec<Command>> {
     }
     if let Some(id) = &item.end_message_node_id {
         links.push(Command::HistoryRead(HistoryReadArgs {
+            excerpt_chars: None,
             node_ids: None,
             display: None,
             end_message_only: false,

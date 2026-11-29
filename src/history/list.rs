@@ -301,7 +301,7 @@ pub(super) fn history_snippet_with_items(
     })
 }
 
-fn project_excerpt(
+pub(super) fn project_excerpt(
     body: Option<&Value>,
     deleted_reason: Option<&str>,
     limit: u32,

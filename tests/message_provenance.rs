@@ -189,6 +189,7 @@ async fn ambiguous_or_oversized_direct_receipts_do_not_project_operation_id() {
         .unwrap();
     let get = || {
         request(Command::HistoryRead(HistoryReadArgs {
+            excerpt_chars: None,
             node_ids: None,
             display: None,
             node_id: node.clone(),

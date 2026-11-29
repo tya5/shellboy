@@ -166,6 +166,64 @@ async fn exact_turn_list_returns_saved_facts_in_order_with_bounded_recovery() {
 }
 
 #[tokio::test]
+async fn exact_history_excerpts_preserve_order_availability_and_limits() {
+    let (_directory, store) = store().await;
+    store.database.call(|db| {
+        db.execute("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('thread','/','','p','m','now')", [])?;
+        let tx = db.transaction()?;
+        for (id, text) in [("short", "a".to_owned()), ("long", "a\u{754c}b".to_owned()), ("oversize", "x".repeat(1024 * 1024))] {
+            shellboy::history::append_node(&tx, "thread", id, None, "message", &serde_json::json!({"content":text}), "now")?;
+        }
+        tx.commit()?;
+        Ok(())
+    }).await.unwrap();
+    let read = |excerpt_chars| {
+        Command::HistoryRead(HistoryReadArgs {
+            excerpt_chars,
+            node_ids: Some(
+                ["long", "missing", "short", "oversize"]
+                    .map(str::to_owned)
+                    .to_vec(),
+            ),
+            display: None,
+            end_message_only: false,
+            parts: false,
+            node_id: String::new(),
+            limit_bytes: MAX_BODY_BYTES,
+            cursor: None,
+            encoding: DEFAULT_ENCODING.into(),
+        })
+    };
+    let ordinary = execute(&store, read(None)).await.result;
+    assert!(
+        ordinary["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|item| item.get("excerpt_truncated").is_none() && item.get("excerpt").is_none())
+    );
+    let result = execute(&store, read(Some(2))).await.result;
+    let items = result["items"].as_array().unwrap();
+    assert_eq!(
+        items
+            .iter()
+            .map(|item| item["node_id"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["long", "missing", "short", "oversize"]
+    );
+    assert_eq!(items[0]["excerpt"], "a\u{754c}");
+    assert_eq!(items[0]["excerpt_truncated"], true);
+    assert_eq!(items[1]["availability"], "tombstoned");
+    assert!(items[1].get("excerpt").is_none() && items[1].get("excerpt_truncated").is_none());
+    assert_eq!(items[2]["excerpt"], "a");
+    assert_eq!(items[2]["excerpt_truncated"], false);
+    assert_eq!(items[3]["availability"], "available");
+    assert!(items[3].get("excerpt").is_none());
+    assert_eq!(items[3]["excerpt_truncated"], true);
+    assert!(result.get("next_cursor").is_none());
+}
+
+#[tokio::test]
 async fn thread_list_state_pages_current_failures_in_update_order() {
     use clap::Parser;
     let (directory, store) = store().await;

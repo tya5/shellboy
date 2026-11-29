@@ -5826,6 +5826,18 @@
         "availability": {
           "$ref": "#/definitions/HistoryNodeAvailability"
         },
+        "excerpt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "excerpt_truncated": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "node_id": {
           "type": "string"
         },
@@ -5914,6 +5926,14 @@
         },
         "end_message_only": {
           "type": "boolean"
+        },
+        "excerpt_chars": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "limit_bytes": {
           "default": 65536,

@@ -191,8 +191,8 @@ fn window_projected(
     for row in rows {
         let links = window_links::scan(snapshot, &row.node_id)?;
         if !args.items {
-            let (body, payload_chars) = if args.excerpt_chars > 0 {
-                load_admitted_payload(snapshot, &row)?
+            let (body, payload_chars) = if args.excerpt_chars > 0 && row.deleted_reason.is_none() {
+                load_admitted_payload(snapshot, &row.node_id, row.payload_bytes)?
                     .map_or((None, None), |(body, chars)| (Some(body), Some(chars)))
             } else {
                 (None, None)
@@ -244,7 +244,9 @@ fn window_projected(
         } else if row.payload_bytes as u64 > items::NODE_SOURCE_BYTES as u64 {
             unavailable_projection(&row.node_id, Unavailable::SourceBudget)
         } else {
-            let Some((payload, chars)) = load_admitted_payload(snapshot, &row)? else {
+            let Some((payload, chars)) =
+                load_admitted_payload(snapshot, &row.node_id, row.payload_bytes)?
+            else {
                 window_items.push(list::history_snippet_with_items(
                     snapshot,
                     list::AdmittedSnippet {
@@ -327,23 +329,17 @@ fn window_projected(
     })
 }
 
-fn load_admitted_payload(
+pub(super) fn load_admitted_payload(
     db: &Connection,
-    row: &ItemWindowRow,
+    node_id: &str,
+    payload_bytes: i64,
 ) -> Result<Option<(Value, u64)>, ApiError> {
-    if row.deleted_reason.is_some()
-        || row.payload_bytes <= 0
-        || row.payload_bytes as u64 > items::NODE_SOURCE_BYTES as u64
-    {
+    if !(1..=items::NODE_SOURCE_BYTES as i64).contains(&payload_bytes) {
         return Ok(None);
     }
     db.query_row(
         ITEM_PAYLOAD_SQL,
-        params![
-            row.node_id,
-            row.payload_bytes,
-            items::NODE_SOURCE_BYTES as i64
-        ],
+        params![node_id, payload_bytes, items::NODE_SOURCE_BYTES as i64],
         |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)? as u64)),
     )
     .optional()
@@ -368,7 +364,7 @@ pub(crate) const NODE_SQL: &str =
 pub(crate) const ORDINAL_SQL: &str =
     "SELECT node_id FROM thread_path WHERE thread_id=?1 AND ordinal=?2";
 const WINDOW_SQL: &str = "SELECT n.id,n.kind,n.deleted_reason,p.ordinal,n.payload_bytes FROM thread_path p JOIN node n ON n.id=p.node_id WHERE p.thread_id=?1 AND p.ordinal>=?2 AND p.ordinal<=?3 ORDER BY p.ordinal";
-const ITEM_PAYLOAD_SQL: &str = "SELECT payload_json,length(payload_json) FROM node WHERE id=?1 AND payload_bytes=?2 AND payload_bytes>0 AND payload_bytes<=?3 AND payload_json IS NOT NULL";
+const ITEM_PAYLOAD_SQL: &str = "SELECT payload_json,length(payload_json) FROM node WHERE id=?1 AND payload_bytes=?2 AND payload_bytes>0 AND payload_bytes<=?3 AND deleted_reason IS NULL AND payload_json IS NOT NULL";
 
 /// Integration-test hook: the statements whose plans the cost tests inspect.
 #[doc(hidden)]

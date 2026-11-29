@@ -11,3 +11,13 @@ Exact `thread.list(thread_ids)` rows include optional `title_fallback` when the
 Thread title projection could not find display text. The title string remains
 unchanged for existing clients; Running localizes the typed fallback instead
 of interpreting the string.
+
+## Exact History excerpts
+
+`history.read` with `node_ids` accepts optional `excerpt_chars` (1–4096 Unicode
+scalars). The ordinary exact observation and singular body reads are unchanged.
+Available nodes can return `excerpt` and `excerpt_truncated`. The existing
+1 MiB per-node source limit and a 4 MiB batch source limit apply before loading
+payloads. If a budget omits an available node's text, its `excerpt` is absent and
+`excerpt_truncated` is true. Unavailable nodes retain their availability and
+omit both fields. The response retains the request's order and has no cursor.
