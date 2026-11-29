@@ -2,8 +2,7 @@
 
 ## Current main
 
-Current pre-bump main: `7caacad31d2553d0dd41f41e8ac8af09faba69c1`, IPC 58,
-owner database migration 78. It includes #448 and the #487 test-only fix.
+Core v0.18.0 is tagged on main, with IPC 58 and owner database migration 78.
 See the [effective specification](../design/effective-spec.md)
 and the [release readiness table](../validation/acceptance.md#core-v0180-release-readiness).
 

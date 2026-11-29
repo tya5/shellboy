@@ -9,10 +9,10 @@ new candidate. Dates in the table are UTC.
 
 | Check | Status | Where | Command or method | Result | Date |
 | --- | --- | --- | --- | --- | --- |
-| Source candidate SHA | Pending landing | `tya5/shellboy`, published `main` | `git ls-remote origin refs/heads/main` after this branch lands | The candidate is the landing tip with the Core manifest and lockfile at v0.18.0 (IPC 58). The exact SHA is not yet published. | - |
-| Hosted CI: Linux | Not verified | GitHub-hosted Ubuntu | `Rust checks` for the landing tip | The bumped tip's own landing run qualifies it; not verified yet. | - |
-| Hosted CI: Windows | Not verified | GitHub-hosted Windows | `Rust checks` for the landing tip | The bumped tip's own landing run qualifies it; not verified yet. | - |
-| Hosted CI: macOS | Not verified | Two GitHub-hosted macOS shards | `Rust checks` for the landing tip | Both jobs must pass on the bumped tip; not verified yet. | - |
+| Source candidate SHA | Verified | `tya5/shellboy`, published `main` | `git ls-remote origin refs/heads/main refs/tags/v0.18.0` | `4268f4796b885c7f24a4693d4920820265bb8554`, tagged `v0.18.0` (IPC 58). The tag identifies the source, not an installed or packaged binary. | 2026-11-29 |
+| Hosted CI: Linux | Verified | GitHub-hosted Ubuntu | `Rust checks`, landing run [46210985313](https://github.com/tya5/shellboy/actions/runs/46210985313) | `check (ubuntu-latest)` passed on the exact candidate SHA. | 2026-11-29 |
+| Hosted CI: Windows | Verified | GitHub-hosted Windows | `Rust checks`, landing run [46210985313](https://github.com/tya5/shellboy/actions/runs/46210985313) | `check (windows-latest)` passed on the exact candidate SHA. | 2026-11-29 |
+| Hosted CI: macOS | Verified | Two GitHub-hosted macOS shards | `Rust checks`, landing run [46210985313](https://github.com/tya5/shellboy/actions/runs/46210985313) | `check (macos-latest)` and `check (macos-latest shard 2)` passed on the exact candidate SHA. | 2026-11-29 |
 | Real-host swap on a clone | Not verified | Approved host, clone of the installed release's data | Not run. Upgrade the clone with the identified candidate binary; reopen it and check owner identity, live work, and saved draft/view. Verify rollback by reopening the untouched pre-upgrade copy with the previous release. | Not run. | - |
 | Installed binary: macOS | Not verified | Approved host during the real-host swap | Not run on the bumped tip. Repeat the install and version check, then run `serve`, `status`, `thread list`, and `shutdown` with an explicit disposable data directory. | Redo during the real-host swap; the pre-bump result does not qualify the new binary. | - |
 | Installed or packaged binary: Linux and Windows | Not verified | Approved Linux and Windows installation targets | Not run. | Not run. | - |
