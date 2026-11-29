@@ -783,13 +783,24 @@ async fn exact_thread_list_reports_availability_only_when_requested() {
     assert_eq!(exact["items"].as_array().unwrap().len(), 1);
     assert_eq!(exact["items"][0]["thread_id"], available);
     assert!(exact.get("next_cursor").is_none());
+    let availability = exact["availability"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| {
+            (
+                row["thread_id"].as_str().unwrap(),
+                row["availability"].as_str().unwrap(),
+            )
+        })
+        .collect::<Vec<_>>();
     assert_eq!(
-        exact["availability"],
-        serde_json::json!([
-            {"thread_id": deleted, "availability": "deleted"},
-            {"thread_id": "unknown-thread", "availability": "missing"},
-            {"thread_id": available, "availability": "available"},
-        ])
+        availability,
+        [
+            (deleted.as_str(), "deleted"),
+            ("unknown-thread", "missing"),
+            (available.as_str(), "available"),
+        ]
     );
     let discovery = store
         .execute(

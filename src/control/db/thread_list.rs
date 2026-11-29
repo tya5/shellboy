@@ -67,7 +67,10 @@ pub(crate) fn thread_list(
             }
             ids = matching;
         }
-        let items = summaries_by_id(connection, &ids)?;
+        let (raw, availability) =
+            thread_summary::read_exact_ids_tx(connection, &ids, args.include_availability)
+                .map_err(StorageError::into_api_error)?;
+        let items = complete_summaries(connection, raw)?;
         let mut page = observation(
             connection,
             args,
@@ -77,9 +80,7 @@ pub(crate) fn thread_list(
             None,
             (read_sequence, root_count),
         )?;
-        if args.include_availability {
-            page.availability = Some(availability_by_id(connection, &ids)?);
-        }
+        page.availability = availability;
         return Ok(page);
     }
     let order = effective_order(args);
@@ -541,33 +542,10 @@ fn attach_tags(connection: &Connection, items: &mut [ThreadSummary]) -> Result<(
     Ok(())
 }
 
-fn availability_by_id(
+fn complete_summaries(
     connection: &Connection,
-    ids: &[String],
-) -> Result<Vec<ThreadAvailabilityEntry>> {
-    let mut probe = connection
-        .prepare_cached("SELECT deleted_at IS NOT NULL FROM thread WHERE id=?1")
-        .map_err(sql_error)?;
-    ids.iter()
-        .map(|id| {
-            let deleted = probe
-                .query_row([id], |row| row.get::<_, bool>(0))
-                .optional()
-                .map_err(sql_error)?;
-            Ok(ThreadAvailabilityEntry {
-                thread_id: id.clone(),
-                availability: match deleted {
-                    Some(false) => ThreadAvailability::Available,
-                    Some(true) => ThreadAvailability::Deleted,
-                    None => ThreadAvailability::Missing,
-                },
-            })
-        })
-        .collect()
-}
-
-fn summaries_by_id(connection: &Connection, ids: &[String]) -> Result<Vec<ThreadSummary>> {
-    let raw = thread_summary::read_ids_tx(connection, ids).map_err(StorageError::into_api_error)?;
+    raw: Vec<thread_summary::RawSummary>,
+) -> Result<Vec<ThreadSummary>> {
     let mut items = Vec::with_capacity(raw.len());
     for raw in raw {
         let title = thread_display_title(connection, &raw.thread_id, &raw.stored_title)?;

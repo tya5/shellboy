@@ -21,7 +21,7 @@ LEFT JOIN model_attempt a ON a.rowid=(SELECT rowid FROM model_attempt WHERE turn
 }
 pub(super) const CURRENT_STATE: &str = "COALESCE(u.state,latest.state,'idle')";
 
-fn columns_from() -> String {
+fn columns_from(source: &str, title: &str, extra_columns: &str) -> String {
     let activity_joins = activity_joins();
     let sample_limit = crate::protocol::MAX_HUMAN_REPLY_SUMMARY_DUTIES + 1;
     let limit = crate::protocol::MAX_HUMAN_REPLY_SUMMARY_DUTIES;
@@ -30,15 +30,15 @@ fn columns_from() -> String {
     // Owed duties: both open reply states (#433).
     let open = crate::control::reply::open_reply!("q.");
     format!(
-        "SELECT t.id,t.title,t.cwd,t.parent_thread_id,t.updated_at,
+        "SELECT t.id,{title},t.cwd,t.parent_thread_id,t.updated_at,
     {CURRENT_STATE}, latest.stop_reason,latest.id,{ACTIVITY_COLUMNS},
     {revisit_pending},{revisit_delivered},
     u.id,u.answer_node_id,latest.ended_at,a.started_at,u.generation,t.archived_at,
     (SELECT count(*) FROM (SELECT 1 FROM receipt q INDEXED BY receipt_reply_pending WHERE q.target_thread_id=t.id AND {open} LIMIT {sample_limit})),
     (SELECT count(*) FROM (SELECT 1 FROM receipt q INDEXED BY receipt_other_reply_pending WHERE q.target_thread_id=t.id AND {open} AND COALESCE(json_extract(q.result_json,'$.to_human'),0)<>1 LIMIT {sample_limit})),
     (SELECT count(*) FROM (SELECT 1 FROM receipt q INDEXED BY receipt_human_reply_pending WHERE q.target_thread_id=t.id AND json_extract(q.result_json,'$.reply.state')='pending' AND json_extract(q.result_json,'$.to_human')=1 LIMIT {sample_limit})),
-    CASE WHEN (SELECT count(*) FROM (SELECT 1 FROM receipt q INDEXED BY receipt_human_reply_pending WHERE q.target_thread_id=t.id AND json_extract(q.result_json,'$.reply.state')='pending' AND json_extract(q.result_json,'$.to_human')=1 LIMIT {sample_limit}))<={limit} THEN (SELECT min(q.created_at) FROM (SELECT r.created_at FROM receipt r INDEXED BY receipt_human_reply_pending WHERE r.target_thread_id=t.id AND json_extract(r.result_json,'$.reply.state')='pending' AND json_extract(r.result_json,'$.to_human')=1 ORDER BY r.created_at LIMIT {sample_limit}) q) END, t.created_at
-FROM thread t {activity_joins}
+    CASE WHEN (SELECT count(*) FROM (SELECT 1 FROM receipt q INDEXED BY receipt_human_reply_pending WHERE q.target_thread_id=t.id AND json_extract(q.result_json,'$.reply.state')='pending' AND json_extract(q.result_json,'$.to_human')=1 LIMIT {sample_limit}))<={limit} THEN (SELECT min(q.created_at) FROM (SELECT r.created_at FROM receipt r INDEXED BY receipt_human_reply_pending WHERE r.target_thread_id=t.id AND json_extract(r.result_json,'$.reply.state')='pending' AND json_extract(r.result_json,'$.to_human')=1 ORDER BY r.created_at LIMIT {sample_limit}) q) END, t.created_at{extra_columns}
+FROM {source} {activity_joins}
 "
     )
 }
@@ -355,6 +355,14 @@ pub(crate) fn read_ids_tx(
     db: &Connection,
     ids: &[String],
 ) -> Result<Vec<RawSummary>, StorageError> {
+    read_exact_ids_tx(db, ids, false).map(|(rows, _)| rows)
+}
+
+pub(super) fn read_exact_ids_tx(
+    db: &Connection,
+    ids: &[String],
+    include_availability: bool,
+) -> Result<(Vec<RawSummary>, Option<Vec<ThreadAvailabilityEntry>>), StorageError> {
     if ids.len() > crate::protocol::MAX_LIST_LIMIT as usize {
         return Err(ApiError::new(
             ErrorCode::InputLimit,
@@ -362,19 +370,50 @@ pub(crate) fn read_ids_tx(
         )
         .into());
     }
+    let mut summaries = Vec::new();
+    let mut availability = include_availability.then(Vec::new);
     if ids.is_empty() {
-        return Ok(Vec::new());
+        return Ok((summaries, availability));
     }
     let encoded = serde_json::to_string(ids).expect("Thread IDs serialize");
-    let rows = db
-        .prepare(&ids_summary_sql())?
-        .query_map([encoded], decode)?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(rows)
+    if let Some(entries) = &mut availability {
+        // Probe each requested ID once. Decode summary facts only for live rows.
+        let sql = columns_from(
+            "json_each(?1) requested LEFT JOIN thread t ON t.id=requested.value",
+            "CASE WHEN t.deleted_at IS NULL THEN t.title END",
+            ", requested.value AS requested_id, t.deleted_at IS NOT NULL AS is_deleted",
+        );
+        let mut query = db.prepare(&format!("{sql}ORDER BY requested.key"))?;
+        let mut rows = query.query([encoded])?;
+        while let Some(row) = rows.next()? {
+            let status = if row.get::<_, Option<String>>(0)?.is_none() {
+                ThreadAvailability::Missing
+            } else if row.get::<_, bool>("is_deleted")? {
+                ThreadAvailability::Deleted
+            } else {
+                summaries.push(decode(row)?);
+                ThreadAvailability::Available
+            };
+            entries.push(ThreadAvailabilityEntry {
+                thread_id: row.get("requested_id")?,
+                availability: status,
+            });
+        }
+    } else {
+        summaries = db
+            .prepare(&ids_summary_sql())?
+            .query_map([encoded], decode)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+    }
+    Ok((summaries, availability))
 }
 
 fn ids_summary_sql() -> String {
-    let sql = columns_from().replace("FROM thread t", "FROM (SELECT DISTINCT value AS id FROM json_each(?1)) requested CROSS JOIN thread t ON t.id=requested.id");
+    let sql = columns_from(
+        "(SELECT DISTINCT value AS id FROM json_each(?1)) requested CROSS JOIN thread t ON t.id=requested.id",
+        "t.title",
+        "",
+    );
     format!("{sql}WHERE t.deleted_at IS NULL")
 }
 
@@ -469,7 +508,7 @@ mod tests {
             "#)).unwrap()
             };
             let measure = || {
-                let query = format!("{}WHERE t.id='t'", columns_from());
+                let query = format!("{}WHERE t.id='t'", columns_from("thread t", "t.title", ""));
                 let mut statement = db.prepare(&query).unwrap();
                 let raw = statement.query_row([], decode).unwrap();
                 prepare(raw, "title".into(), String::new())
@@ -565,7 +604,7 @@ mod tests {
     #[test]
     fn requested_summary_reads_only_requested_threads() {
         let mut db = fixture();
-        let sql=format!("{}WHERE t.deleted_at IS NULL",columns_from().replace("FROM thread t","FROM (SELECT DISTINCT value AS id FROM json_each(?1)) requested CROSS JOIN thread t ON t.id=requested.id"));
+        let sql = ids_summary_sql();
         let measure = |db: &Connection| {
             let mut stmt = db.prepare(&sql).unwrap();
             let rows = stmt
