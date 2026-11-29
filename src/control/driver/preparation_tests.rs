@@ -1800,13 +1800,13 @@ async fn a_reported_running_shell_can_be_backgrounded_immediately() {
         assert_eq!(detail["held_by"], json!({"kind":"run_completion"}));
         {
             let busy = control.live.test_drivers().lock().await;
-            let lookup = control.live.test_hold_lookup.notified();
-            tokio::pin!(lookup);
-            lookup.as_mut().enable();
+            let acquisition_pending = control.live.test_hold_acquisition_pending.notified();
+            tokio::pin!(acquisition_pending);
+            acquisition_pending.as_mut().enable();
             let read = control.request(message_get.clone());
             tokio::pin!(read);
             tokio::select! {
-                _ = &mut lookup => {},
+                _ = &mut acquisition_pending => {},
                 reply = &mut read => panic!("hold read completed while the registry was busy: {reply:?}"),
             }
             drop(busy);
