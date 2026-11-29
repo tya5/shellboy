@@ -415,7 +415,7 @@ pub(super) const MIGRATIONS: &[Migration] = &[
     },
     Migration {
         version: 79,
-        sql: include_str!("../../migrations/next_raw_markers_column.sql"),
+        sql: include_str!("../../migrations/0079_raw_markers_column.sql"),
         foreign_keys: Some(Impact::Tables(&["shell_execution"])),
     },
 ];

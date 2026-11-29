@@ -1097,5 +1097,5 @@ PRAGMA user_version=78;
 ALTER TABLE shell_execution ADD COLUMN raw_tombstone TEXT;
 CREATE INDEX shell_raw_deleting ON shell_execution(id)
 WHERE CASE WHEN json_valid(raw_tombstone) THEN json_extract(raw_tombstone,'$.state') END='deleting';
-INSERT INTO schema_migration(version,name) VALUES(79,'next_raw_markers_column');
+INSERT INTO schema_migration(version,name) VALUES(79,'0079_raw_markers_column');
 PRAGMA user_version=79;
