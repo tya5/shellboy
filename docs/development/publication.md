@@ -145,21 +145,22 @@ release. `SHELLBOY_VERSION` explicitly overrides that default. Unprocessed repos
 scripts require this variable; they do not resolve latest independently. Do not distribute
 raw main URLs. Do not add assets to the already published v0.3.0 Release.
 
-Before publication, run the manual **Release binaries** workflow on the proposed
-branch with `installer_checks=true` and `release_tag=v0.3.0` (leave
-`candidate_ref` empty). It downloads public v0.3.0 archives without authentication, uses temporary
-`SHELLBOY_INSTALL_DIR` directories, and checks fresh/replacement installation on
-macOS ARM64, Linux x64 (dash), Windows PowerShell 5.1 and PowerShell 7. Negative
-checks use local download mocks for corrupt checksums and unsupported CPUs.
-They do not update an installed binary or start an owner/database. This workflow
-is validation only and must never publish a Release. Review its run results;
-a written procedure is not evidence of a passing run.
+**Before publication:** Run **Release binaries** with `candidate_ref` set to the
+exact candidate SHA and `release_tag` set to the proposed tag. Leave
+`installer_checks` off. The candidate installer jobs test the unpublished
+`candidate-assets` artifact: three archives, two version-bound scripts, and
+`SHA256SUMS` covering all five. Candidate checks do not publish a release and
+do not replace ordinary three-OS Rust CI.
 
-For the next candidate release, inspect the `candidate-assets` artifact: expect
-three archives, two version-bound scripts, and `SHA256SUMS` covering all five.
-Check the scripts contain the proposed tag and no template marker, and run them
-against the matching public release after publication using a temporary install
-directory. The ordinary three-OS Rust CI gate still applies independently.
+**After publication:** Run **Release binaries** with `installer_checks=true`
+and `release_tag` set to the published tag under test (for example, `v0.18.0`).
+Leave `candidate_ref` empty. Use a release that includes the standalone installer
+assets. The workflow verifies the published scripts and archives against
+`SHA256SUMS`, installs into temporary `SHELLBOY_INSTALL_DIR` directories, and
+checks the installed binaries with `--version` on GitHub-hosted macOS ARM64,
+Linux x64, Windows PowerShell 5.1, and PowerShell 7. This mode does not build,
+tag, or publish; it does not start an owner or qualify a real-device upgrade.
+Review the run results before recording evidence.
 
 ### Installer validation (2026-10-30)
 
