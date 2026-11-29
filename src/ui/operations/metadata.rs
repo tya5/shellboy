@@ -135,6 +135,7 @@ impl Form {
             "source_name" => FieldId::SourceName,
             "excludes" => FieldId::Excludes,
             "clear_excludes" => FieldId::ClearExcludes,
+            "portable" => FieldId::RagPortable,
             "dry_run" => FieldId::DryRun,
             "cancel" => FieldId::ShrinkCancel,
             "revert" => FieldId::ShrinkRevert,
@@ -145,6 +146,7 @@ impl Form {
             "text_file" | "input_mode" => FieldId::TextFile,
             "metadata_file" => FieldId::MetadataFile,
             "rag_scopes" => FieldId::RagScopes,
+            "rag_shared" => FieldId::RagShared,
             "reference" => FieldId::Reference,
             _ => return None,
         })
@@ -1442,6 +1444,11 @@ fn field_label_for(id: FieldId, language: crate::config::UiLanguage) -> &'static
             "既存の除外設定を消去",
             "Clear existing exclusions"
         ),
+        FieldId::RagPortable => local!(
+            language,
+            "資料DBからの相対パス",
+            "Path relative to the knowledge database"
+        ),
         FieldId::DryRun => local!(language, "実行対象だけを確認", "Preview targets only"),
         FieldId::ExcludeNode => local!(
             language,
@@ -1458,6 +1465,7 @@ fn field_label_for(id: FieldId, language: crate::config::UiLanguage) -> &'static
             "Supplementary metadata file"
         ),
         FieldId::RagScopes => local!(language, "検索する資料領域", "Document spaces to search"),
+        FieldId::RagShared => local!(language, "共有資料DB", "Shared knowledge databases"),
         FieldId::SpillPolicy => local!(language, "自動spill設定", "Automatic spill policy"),
         FieldId::Reference => local!(language, "原文の版付きref", "Versioned original ref"),
     }
@@ -2088,6 +2096,11 @@ fn field_help_for(id: FieldId, language: crate::config::UiLanguage) -> &'static 
             "ソース再登録時の既存除外を明示解除します。excludeとの併用はできません。",
             "Explicitly clear exclusions when re-registering a source. Cannot be combined with exclude."
         ),
+        FieldId::RagPortable => local!(
+            language,
+            "資料DBと一緒に移動できる相対パスとして登録します。",
+            "Register a path that moves with the knowledge database."
+        ),
         FieldId::DryRun => local!(
             language,
             "操作を適用せず、対象や変更の見込みを確認します。",
@@ -2127,6 +2140,11 @@ fn field_help_for(id: FieldId, language: crate::config::UiLanguage) -> &'static 
             language,
             "history/history:THREAD/source:IDまたは名前を繰り返します。",
             "Repeat history/history:THREAD/source:ID or names."
+        ),
+        FieldId::RagShared => local!(
+            language,
+            "読み取り専用の共有資料DBを名前=パスで最大4件指定します。",
+            "Specify up to four read-only snapshots as NAME=PATH."
         ),
         FieldId::Reference => local!(
             language,

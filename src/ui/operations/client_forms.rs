@@ -202,6 +202,7 @@ pub(super) fn new(operation: OpKind, c: &Context) -> Form {
                 f("source_name", "登録名", "", Text),
                 f("excludes", "除外glob（1行1パターン）", "", Multiline),
                 f("clear_excludes", "既存の除外を解除", "false", Boolean),
+                f("portable", "資料DBからの相対パス", "false", Boolean),
             ],
             |form, _| {
                 let exclude = lines(form, "excludes")?;
@@ -218,6 +219,7 @@ pub(super) fn new(operation: OpKind, c: &Context) -> Form {
                     form,
                     RagCommand::Source {
                         command: SourceCommand::Add {
+                            portable: form.boolean("portable")?,
                             path: PathBuf::from(required(form, "path")?),
                             name: required(form, "source_name")?,
                             exclude,
@@ -266,6 +268,7 @@ pub(super) fn new(operation: OpKind, c: &Context) -> Form {
                     "false",
                     Boolean,
                 ),
+                f("rag_shared", "共有資料DB（1行に名前=パス）", "", Multiline),
                 f(
                     "search_mode",
                     "索引方式",
@@ -455,6 +458,7 @@ pub(super) fn new(operation: OpKind, c: &Context) -> Form {
                 rag(
                     form,
                     RagCommand::Search {
+                        shared: lines(form, "rag_shared")?,
                         query: required(form, "query")?,
                         scope: lines(form, "rag_scopes")?,
                         mode,

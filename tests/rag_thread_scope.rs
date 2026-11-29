@@ -29,6 +29,7 @@ async fn search(root: &Path, scopes: &[&str]) -> Value {
         RagOptions {
             db: Some(root.join("absent-knowledge.db")),
             command: RagCommand::Search {
+                shared: vec![],
                 query: "scope_needle".into(),
                 scope: scopes.iter().map(|scope| (*scope).into()).collect(),
                 mode: SearchMode::Keyword,

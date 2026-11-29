@@ -898,6 +898,7 @@ const MEANINGS: &[Meaning] = &[
             ("name", FieldId::SourceName),
             ("exclude", FieldId::Excludes),
             ("clear_excludes", FieldId::ClearExcludes),
+            ("portable", FieldId::RagPortable),
         ],
         None,
     ),
@@ -949,6 +950,7 @@ const MEANINGS: &[Meaning] = &[
         &[
             ("query", FieldId::Query),
             ("scope", FieldId::RagScopes),
+            ("shared", FieldId::RagShared),
             ("mode", FieldId::SearchMode),
             ("limit", FieldId::Limit),
             ("cursor", FieldId::Cursor),

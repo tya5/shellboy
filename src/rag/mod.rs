@@ -68,6 +68,9 @@ pub enum RagCommand {
         /// Repeat history, history:THREAD, or source:ID/name.
         #[arg(long)]
         scope: Vec<String>,
+        /// Repeat NAME=PATH for up to four read-only shared snapshots.
+        #[arg(long, conflicts_with_all = ["scope", "cursor"])]
+        shared: Vec<String>,
         #[arg(long, value_enum, default_value = "keyword")]
         mode: SearchMode,
         #[arg(long, default_value_t = 10)]
@@ -97,6 +100,9 @@ pub enum SourceCommand {
         /// Explicitly remove existing exclusion patterns when re-registering a source.
         #[arg(long)]
         clear_excludes: bool,
+        /// Resolve PATH relative to the knowledge database directory.
+        #[arg(long)]
+        portable: bool,
     },
     List,
     Remove {
@@ -473,10 +479,23 @@ async fn run(
         RagCommand::Search {
             query,
             scope,
+            shared,
             mode,
             limit,
             cursor,
-        } => return search::search(&context, &query, &scope, mode, limit, cursor.as_deref()).await,
+        } => {
+            if shared.is_empty() {
+                return search::search(&context, &query, &scope, mode, limit, cursor.as_deref())
+                    .await;
+            }
+            if !scope.is_empty() || cursor.is_some() {
+                return Err(err(
+                    "invalid_argument",
+                    "Shared search uses registered materials, with no scope or cursor",
+                ));
+            }
+            return search::search_shared(&context, &shared, &query, mode, limit).await;
+        }
         RagCommand::Get {
             reference,
             limit_bytes,

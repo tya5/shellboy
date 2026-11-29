@@ -19,6 +19,7 @@ impl FileIndexPolicy {
         source: &str,
         key: &str,
         path: &Path,
+        portable_name: Option<&str>,
         counts: &mut SyncCounts,
     ) -> Result<()> {
         let bytes = bounded_read(path)?;
@@ -67,13 +68,23 @@ impl FileIndexPolicy {
                 "Source changed during extraction; retry synchronization",
             ));
         }
-        let provenance = json!({"path":path.to_string_lossy(),"source_hash":source_hash,"content_kind":"extracted"});
-        let reference = records::file_ref(source, key);
+        let (reference, reader, provenance) = match portable_name {
+            Some(name) => (
+                records::file_ref(name, key),
+                json!({"relative_key":key}),
+                json!({"source":name,"relative_path":key,"source_hash":source_hash,"content_kind":"extracted"}),
+            ),
+            None => (
+                records::file_ref(source, key),
+                json!({"path":path.to_string_lossy()}),
+                json!({"path":path.to_string_lossy(),"source_hash":source_hash,"content_kind":"extracted"}),
+            ),
+        };
         let admission = records::admit_batch(
             store,
             [records::Record {
                 reference: &reference,
-                reader: &json!({"path": path.to_string_lossy()}),
+                reader: &reader,
                 metadata: &json!({}),
                 material: RevisionInput {
                     source,

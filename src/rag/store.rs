@@ -1,5 +1,6 @@
 mod migrate;
 mod observation;
+pub(super) mod portable;
 
 mod records;
 mod scan;
@@ -72,10 +73,18 @@ impl BlockRanges {
 pub(super) struct Store {
     pub db: Connection,
     pub uuid: String,
+    pub path: PathBuf,
+    pub shared: bool,
     migrated_from_schema: Option<i64>,
     _lock: Option<WriterLock>,
 }
 pub(super) fn open(path: &Path, write: bool) -> Result<Store> {
+    open_mode(path, write, false)
+}
+pub(super) fn open_shared(path: &Path) -> Result<Store> {
+    open_mode(path, false, true)
+}
+fn open_mode(path: &Path, write: bool, shared: bool) -> Result<Store> {
     if !path.is_file() {
         return Err(err(
             "db_not_found",
@@ -94,10 +103,40 @@ pub(super) fn open(path: &Path, write: bool) -> Result<Store> {
     } else {
         OpenFlags::SQLITE_OPEN_READ_ONLY
     };
-    let db = Connection::open_with_flags(path, flags)?;
+    let canonical = std::fs::canonicalize(path)?;
+    let db = if shared {
+        for suffix in ["-wal", "-journal"] {
+            let mut sidecar = canonical.as_os_str().to_owned();
+            sidecar.push(suffix);
+            match std::fs::metadata(sidecar) {
+                Ok(meta) if meta.len() > 0 => {
+                    return Err(err(
+                        "snapshot_unavailable",
+                        "Shared snapshot has an active journal; publish a closed database",
+                    ));
+                }
+                Ok(_) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        let mut url = url::Url::from_file_path(&canonical).map_err(|_| {
+            err(
+                "invalid_argument",
+                "Shared snapshot path cannot be represented as a file URL",
+            )
+        })?;
+        url.set_query(Some("immutable=1"));
+        Connection::open_with_flags(url.as_str(), flags | OpenFlags::SQLITE_OPEN_URI)?
+    } else {
+        Connection::open_with_flags(&canonical, flags)?
+    };
     db.busy_timeout(Duration::from_secs(2))?;
     if !write {
         db.execute_batch("PRAGMA query_only=ON;")?;
+    }
+    if shared {
+        db.execute_batch("PRAGMA trusted_schema=OFF;")?;
     }
     let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     if !matches!(version, 1..=SCHEMA_VERSION) {
@@ -129,6 +168,8 @@ pub(super) fn open(path: &Path, write: bool) -> Result<Store> {
     Ok(Store {
         db,
         uuid,
+        path: canonical,
+        shared,
         migrated_from_schema: (write && version < SCHEMA_VERSION).then_some(version),
         _lock: lock,
     })
@@ -240,6 +281,7 @@ pub(super) fn source_command(path: &Path, command: SourceCommand, cwd: &Path) ->
             name,
             exclude,
             clear_excludes,
+            portable,
         } => {
             if clear_excludes && !exclude.is_empty() {
                 return Err(err(
@@ -259,18 +301,30 @@ pub(super) fn source_command(path: &Path, command: SourceCommand, cwd: &Path) ->
                     "Source name is empty, reserved, or exceeds 128 bytes",
                 ));
             }
-            let root = std::fs::canonicalize(absolute(&path, cwd))
-                .map_err(|_| err("source_unavailable", "Source path is unavailable"))?;
-            let root = root
-                .to_str()
-                .ok_or_else(|| err("invalid_argument", "Source path must be Unicode"))?;
-            let existing: Option<(String, String)> =
-                s.db.query_row("SELECT id,root FROM sources WHERE name=?1", [&name], |r| {
-                    Ok((r.get(0)?, r.get(1)?))
-                })
+            let root = if portable {
+                let relative = path
+                    .to_str()
+                    .ok_or_else(|| err("invalid_argument", "Source path must be Unicode"))?;
+                portable::resolve(&s.path, relative)?;
+                relative.to_owned()
+            } else {
+                std::fs::canonicalize(absolute(&path, cwd))
+                    .map_err(|_| err("source_unavailable", "Source path is unavailable"))?
+                    .into_os_string()
+                    .into_string()
+                    .map_err(|_| err("invalid_argument", "Source path must be Unicode"))?
+            };
+            let root = root.as_str();
+            let kind = if portable { "portable" } else { "file" };
+            let existing: Option<(String, String, String)> =
+                s.db.query_row(
+                    "SELECT id,root,kind FROM sources WHERE name=?1",
+                    [&name],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
                 .optional()?;
-            if let Some((id, previous)) = existing {
-                if previous != root {
+            if let Some((id, previous, previous_kind)) = existing {
+                if previous != root || previous_kind != kind {
                     return Err(err(
                         "conflict",
                         "Source name already refers to another path",
@@ -293,8 +347,8 @@ pub(super) fn source_command(path: &Path, command: SourceCommand, cwd: &Path) ->
             }
             let registered: Option<String> =
                 s.db.query_row(
-                    "SELECT name FROM sources WHERE kind='file' AND root=?1 ORDER BY name LIMIT 1",
-                    [root],
+                    "SELECT name FROM sources WHERE kind=?2 AND root=?1 ORDER BY name LIMIT 1",
+                    params![root, kind],
                     |row| row.get(0),
                 )
                 .optional()?;
@@ -314,11 +368,12 @@ pub(super) fn source_command(path: &Path, command: SourceCommand, cwd: &Path) ->
             }
             let id = uuid::Uuid::new_v4().to_string();
             s.db.execute(
-                "INSERT INTO sources(id,name,root,kind,exclude_json) VALUES(?1,?2,?3,'file',?4)",
+                "INSERT INTO sources(id,name,root,kind,exclude_json) VALUES(?1,?2,?3,?4,?5)",
                 params![
                     id,
                     name,
                     root,
+                    kind,
                     serde_json::to_string(&exclude).expect("patterns")
                 ],
             )?;
@@ -541,13 +596,15 @@ pub(super) async fn index(
     let selected = source.map(|id| resolve_source(&s.db, id)).transpose()?;
     let sources = {
         let mut q = s.db.prepare(
-            "SELECT id,root,exclude_json FROM sources WHERE kind='file' AND (?1 IS NULL OR id=?1) ORDER BY id",
+            "SELECT id,root,exclude_json,name,kind FROM sources WHERE kind IN ('portable','file') AND (?1 IS NULL OR id=?1) ORDER BY id",
         )?;
         q.query_map([selected.as_deref()], |r| {
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,
                 r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
             ))
         })?
         .collect::<std::result::Result<Vec<_>, _>>()?
@@ -566,10 +623,16 @@ pub(super) async fn index(
         None
     };
     let policy = FileIndexPolicy { dry_run, profile };
-    for (source, root, patterns) in sources {
+    for (source, root, patterns, name, kind) in sources {
         let patterns: Vec<String> = serde_json::from_str(&patterns)
             .map_err(|_| err("schema_unsupported", "Invalid persisted source exclusions"))?;
-        let scanned = scan::collect(Path::new(&root), &context.database, &patterns);
+        let portable = kind == "portable";
+        let resolved = if portable {
+            portable::resolve(&s.path, &root)
+        } else {
+            Ok(PathBuf::from(&root))
+        };
+        let scanned = resolved.and_then(|path| scan::collect(&path, &s.path, &patterns));
         let scan = match scanned {
             Ok(scan) => scan,
             Err(error) => {
@@ -615,9 +678,26 @@ pub(super) async fn index(
                 continue;
             }
             attempted.push(key.clone());
-            let result = policy
-                .synchronize(&mut s, &source, &key, &path, &mut counts)
-                .await;
+            let resolved = if portable {
+                portable::original(&s.path, &root, &key)
+            } else {
+                Ok(path)
+            };
+            let result = match resolved {
+                Ok(path) => {
+                    policy
+                        .synchronize(
+                            &mut s,
+                            &source,
+                            &key,
+                            &path,
+                            portable.then_some(name.as_str()),
+                            &mut counts,
+                        )
+                        .await
+                }
+                Err(error) => Err(error),
+            };
             if let Err(error) = result {
                 source_failed = true;
                 breaker.failure(&error.code);

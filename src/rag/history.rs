@@ -550,7 +550,14 @@ pub(super) async fn semantic(
         name: name.into(),
         model: model.into(),
         requested_dimensions: descriptor.requested_dimensions,
-        endpoint_hash: hash(connection.base_url.as_bytes()),
+        endpoint_hash: hash(
+            connection
+                .endpoint(crate::config::ApiEndpoint::Embeddings)
+                .map_err(|_| err("config_invalid", "Invalid history embedding endpoint"))?
+                .as_str()
+                .as_bytes(),
+        ),
+        store_identity: None,
         client: crate::model::http::HttpModelClient::for_connection(name, connection.clone())
             .map_err(|_| {
                 err(

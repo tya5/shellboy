@@ -343,6 +343,7 @@ pub(crate) enum FieldId {
     SourceName,
     Excludes,
     ClearExcludes,
+    RagPortable,
     DryRun,
     ExcludeNode,
     SearchMode,
@@ -351,6 +352,7 @@ pub(crate) enum FieldId {
     TextFile,
     MetadataFile,
     RagScopes,
+    RagShared,
     Reference,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1451,6 +1453,14 @@ pub(crate) const FIELD_SPECS: &[FieldSpec] = &[
         discovery: Discovery::RagSourceList,
     },
     FieldSpec {
+        id: FieldId::RagPortable,
+        default_origin: DefaultOrigin::Literal,
+        label: "資料DBからの相対パス",
+        help: "資料DBと一緒に移動できる相対パスとして登録します。",
+        kind: FieldType::Boolean,
+        discovery: Discovery::None,
+    },
+    FieldSpec {
         id: FieldId::ShrinkRevert,
         default_origin: DefaultOrigin::Literal,
         label: "元の索引へ戻す",
@@ -1529,6 +1539,14 @@ pub(crate) const FIELD_SPECS: &[FieldSpec] = &[
         help: "history/history:THREAD/source:IDまたは名前を繰り返します。",
         kind: FieldType::TextList,
         discovery: Discovery::RagSourceList,
+    },
+    FieldSpec {
+        id: FieldId::RagShared,
+        default_origin: DefaultOrigin::None,
+        label: "共有資料DB",
+        help: "読み取り専用の共有資料DBを名前=パスで最大4件指定します。",
+        kind: FieldType::TextList,
+        discovery: Discovery::None,
     },
     FieldSpec {
         id: FieldId::Reference,
@@ -2658,6 +2676,7 @@ pub(crate) const SPECS: &[OperationSpec] = &[
             FieldId::SourceName,
             FieldId::Excludes,
             FieldId::ClearExcludes,
+            FieldId::RagPortable,
         ],
     },
     OperationSpec {
@@ -2731,6 +2750,7 @@ pub(crate) const SPECS: &[OperationSpec] = &[
         fields: &[
             FieldId::Query,
             FieldId::RagScopes,
+            FieldId::RagShared,
             FieldId::SearchMode,
             FieldId::Limit,
             FieldId::Cursor,

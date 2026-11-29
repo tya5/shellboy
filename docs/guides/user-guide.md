@@ -509,15 +509,33 @@ of those skills are relevant. Keep the full collection available on demand.
   [Thread service](agent-guide.md#services-for-long-running-commands). Keep
   credentials in the bridge, out of commands and output visible to the model.
   Shellboy does not supply a built-in MCP adapter.
-- **Team knowledge:** Keep the original documents in the team repository. Today
-  you can pair them with a project knowledge DB and select it explicitly with
-  `shellboy rag --db ./knowledge/rag.db search --scope source:handbook --query 'release checks'`.
-  Use the source name registered in that store. `--db` does not select the
-  conversation store. The planned prebuilt-store workflow
-  ([#467](https://github.com/tya5/shellboy/issues/467)) would let the team ship the
-  store alongside its originals in the repo; it is not needed for the explicit
-  `--db` path today.
-  See [RAG](rag.md) for registration and indexing.
+- **Team knowledge:** In a clean publishing checkout, put the documents in
+  `knowledge/` and build a separate database beside that folder:
+
+  ```sh
+  shellboy rag --db ./rag.db init
+  shellboy rag --db ./rag.db source add knowledge --name handbook --portable
+  shellboy rag --db ./rag.db index --source handbook
+  git add -- knowledge/ rag.db
+  ```
+
+  Commit only the reviewed originals and the closed `rag.db`. The database also
+  contains indexed text and can retain older revisions. Do not ship secrets,
+  credentials, conversation history, a personal store, or SQLite sidecars. Keep
+  the folder and database together in Git; do not refresh the snapshot while a
+  search is reading it. Use `--shared handbook=./rag.db` to search the snapshot
+  read-only alongside your personal store:
+
+  ```sh
+  shellboy rag search --shared handbook=./rag.db --query 'release checks'
+  ```
+
+  `store` names each hit's database. If the originals are missing or a symlink
+  would escape the checkout, you can still get indexed text. For semantic
+  retrieval, the publisher must explicitly build a matching semantic index.
+  Check `store_status`: `keyword_only` means hybrid used only saved text in that
+  store; `rebuild_needed` means semantic search could not use its index. The
+  consumer never rebuilds a shared store. See [RAG](rag.md).
 
 ## Ask and reply
 
