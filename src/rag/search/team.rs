@@ -1,20 +1,5 @@
 //! Bounded standalone search over independently published material stores.
 use super::*;
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-};
-
-const SQL_PROGRESS_INTERVAL: i32 = 100;
-const SQL_PROGRESS_BUDGET: usize = 2_000;
-
-pub(super) fn work_limit() -> Error {
-    err(
-        "search_work_limit",
-        "Shared search reached the store work limit; coverage is incomplete",
-    )
-}
-
 pub(in crate::rag) async fn search_shared(
     context: &Context,
     shared: &[String],
@@ -89,7 +74,7 @@ pub(in crate::rag) async fn search_shared(
         })();
         let (lists, state, failure) = match opened {
             Ok(Some(s)) => {
-                match retrieve_bounded(&s, &mut query, profile.as_ref(), mode, &mut breaker).await {
+                match retrieve(&s, &mut query, profile.as_ref(), mode, &mut breaker).await {
                     Ok(value) => value,
                     Err(error) => (Vec::new(), "error", Some(error)),
                 }
@@ -164,38 +149,6 @@ pub(in crate::rag) async fn search_shared(
     Ok(reply)
 }
 
-async fn retrieve_bounded(
-    s: &store::Store,
-    query: &mut QueryEmbedding<'_>,
-    profile: Option<&Result<Profile>>,
-    mode: SearchMode,
-    breaker: &mut ProviderBreaker,
-) -> Result<(Vec<Hit>, &'static str, Option<Error>)> {
-    // Charge SQLite while it scans and sorts, including before the first row
-    // and during semantic coverage checks. This connection is owned by this read.
-    let interrupted = Arc::new(AtomicBool::new(false));
-    let exhausted = Arc::clone(&interrupted);
-    let mut remaining = SQL_PROGRESS_BUDGET;
-    s.db.progress_handler(
-        SQL_PROGRESS_INTERVAL,
-        Some(move || {
-            remaining = remaining.saturating_sub(1);
-            if remaining == 0 {
-                exhausted.store(true, Ordering::Relaxed);
-            }
-            remaining == 0
-        }),
-    )?;
-    let result = retrieve(s, query, profile, mode, breaker).await;
-    if interrupted.load(Ordering::Relaxed) {
-        return Ok((Vec::new(), "partial", Some(work_limit())));
-    }
-    match result {
-        Err(error) if error.code == "search_work_limit" => Ok((Vec::new(), "partial", Some(error))),
-        result => result,
-    }
-}
-
 async fn retrieve(
     s: &store::Store,
     query: &mut QueryEmbedding<'_>,
@@ -203,24 +156,23 @@ async fn retrieve(
     mode: SearchMode,
     breaker: &mut ProviderBreaker,
 ) -> Result<(Vec<Hit>, &'static str, Option<Error>)> {
-    let sources = {
-        let mut stmt = s.db.prepare("SELECT id FROM sources WHERE EXISTS (SELECT 1 FROM documents WHERE source_id=sources.id AND active_revision IS NOT NULL) ORDER BY id LIMIT 201")?;
-        stmt.query_map([], |r| r.get::<_, String>(0))?
-            .collect::<rusqlite::Result<Vec<_>>>()?
-    };
-    if sources.len() > 200 {
-        return Err(err(
-            "input_limit",
-            "Store exceeds 200 active material sources",
+    let Some(admitted) = MaterialAdmission::read(s, mode)? else {
+        return Ok((
+            Vec::new(),
+            "partial",
+            Some(err(
+                "search_work_limit",
+                "Shared search reached the store work limit; coverage is incomplete",
+            )),
         ));
-    }
+    };
+    let sources = &admitted.sources;
     let mut keyword = Vec::new();
     let mut ranked = Vec::new();
     let mut failure = None;
-    let mut bytes_left = MAX_INPUT;
-    for id in &sources {
+    for id in sources {
         let keyword_hits = if mode != SearchMode::Semantic {
-            material_hits(s, id, query.text, Some(&mut bytes_left))?
+            material_hits_admitted(s, id, query.text, Some(&admitted))?
         } else {
             Vec::new()
         };
@@ -232,7 +184,9 @@ async fn retrieve(
                 continue;
             }
             let semantic = match profile {
-                Ok(profile) if !breaker.paused() => material_semantic(s, id, query, profile).await,
+                Ok(profile) if !breaker.paused() => {
+                    material_semantic(s, id, query, profile, Some(&admitted)).await
+                }
                 Ok(_) => Err(err("embedding_paused", "Provider paused; no request sent")),
                 Err(error) => Err(err(&error.code, error.message.clone())),
             };

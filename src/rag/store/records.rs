@@ -176,7 +176,7 @@ mod tests {
         assert!(matches!(outcomes.next(), Some(Err(error)) if error.code == "input_limit"));
         outcomes.next().unwrap().unwrap();
         let visible = |store: &Store| {
-            let mut titles: Vec<_> = search::material_hits(store, "@derived", text, None)
+            let mut titles: Vec<_> = search::material_hits(store, "@derived", text)
                 .unwrap()
                 .into_iter()
                 .map(|hit| hit.title)
