@@ -14,7 +14,7 @@
 Markdown 本文、見出し、内部リンクを取得できる。IDと配置パスは分離する。
 モデルへの常時提示は一覧・検索の短い案内のみ。全文は必要時に読む。
 
-Search defaults to keyword over the English bundled catalogue. Matching remains Unicode-aware, case-insensitive literal substring search, including Japanese literals where present; queries are not translated. See the [documentation language policy](documentation-language.md).
+Search defaults to keyword over the English bundled catalogue. Matching requires every literal word or quoted phrase in the same section, case-insensitively and in any order; queries are not translated. See the [documentation language policy](documentation-language.md).
 Embedding 不在時にも使える。semantic/hybrid は `rag search` で明示選択する。
 一覧は既定50、最大200、検索は既定10、最大100件。
 本文は既定16KiB、最大64KiBのUTF-8境界付きページ。
@@ -65,7 +65,7 @@ with a new operation ID.
 
 ### Search continuation and resource limits
 
-Offline Docs search is case-insensitive literal matching. It scans bundled guides
+Offline Docs search matches all query terms within a single top-level ATX section. It scans bundled guides
 first, then registered roots in configuration order and entries in path order.
 Results are not globally ranked across pages. Continue using `next_cursor` with
 the same query, parent, and selected sources; page size may change. A page may be

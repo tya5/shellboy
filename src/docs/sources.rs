@@ -498,20 +498,10 @@ fn readable_sections(head: &str, truncated: bool) -> Vec<Section> {
 fn attach_reader(
     hit: &mut Value,
     guide: &str,
-    headings: &[Section],
+    section: Option<&Section>,
     fingerprint: &str,
     config: Option<&Path>,
 ) {
-    let span = &hit["spans"][0];
-    let section = span["start"]
-        .as_u64()
-        .zip(span["end"].as_u64())
-        .and_then(|(start, end)| {
-            headings
-                .iter()
-                .rev()
-                .find(|section| section.start as u64 <= start && end <= section.end as u64)
-        });
     hit["ref"] = json!(match section {
         Some(section) => format!("docs:{guide}#{}", section.id),
         None => format!("docs:{guide}"),
@@ -830,6 +820,7 @@ impl FolderWalk {
 #[derive(Default, Serialize, Deserialize)]
 struct SearchMark {
     matched: bool,
+    incomplete: bool,
     bundled: usize,
     source: usize,
     walk: FolderWalk,
@@ -878,6 +869,8 @@ struct SectionPosition {
     found: u16,
     fence: isize,
     continued_line: bool,
+    delimiter: Option<FenceDelimiter>,
+    heading: Option<usize>,
 }
 
 struct SectionHit<'a> {
@@ -885,33 +878,71 @@ struct SectionHit<'a> {
     start: usize,
     end: usize,
     score: usize,
+    heading: Option<usize>,
 }
 
-fn section_heading(line: &str, fence: &mut isize) -> bool {
-    let trimmed = line.trim_start_matches(' ');
-    if line.len() - trimmed.len() > 3 {
-        return false;
+#[derive(Clone, Copy, Serialize, Deserialize)]
+struct FenceDelimiter {
+    run: isize,
+    tail: bool,
+}
+
+impl FenceDelimiter {
+    fn start(line: &str, fence: isize) -> Option<(Self, &str)> {
+        let trimmed = line.trim_start_matches(' ');
+        let sign = match trimmed.as_bytes().first()? {
+            b'`' => 1,
+            b'~' => -1,
+            _ => return None,
+        };
+        if line.len() - trimmed.len() > 3 || (fence != 0 && sign != fence.signum()) {
+            return None;
+        }
+        Some((
+            Self {
+                run: sign,
+                tail: false,
+            },
+            &trimmed[1..],
+        ))
     }
-    let Some(marker) = trimmed.as_bytes().first().copied() else {
-        return false;
-    };
-    let width = trimmed.bytes().take_while(|&byte| byte == marker).count();
-    let rest = &trimmed[width..];
-    let fence_sign = match marker {
-        b'`' => 1,
-        b'~' => -1,
-        _ => 0,
-    };
-    if *fence != 0 {
-        if fence_sign == fence.signum() && width >= fence.unsigned_abs() && rest.trim().is_empty() {
+
+    fn extend(mut self, fragment: &str, fence: isize) -> Option<Self> {
+        let marker = if self.run > 0 { b'`' } else { b'~' };
+        let width = if self.tail {
+            0
+        } else {
+            fragment.bytes().take_while(|&b| b == marker).count()
+        };
+        self.run = self.run.saturating_add(self.run.signum() * width as isize);
+        let tail = &fragment[width..];
+        self.tail |= !tail.is_empty();
+        if fence != 0
+            && !tail
+                .bytes()
+                .all(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
+            || fence == 0 && marker == b'`' && tail.contains('`')
+        {
+            return None;
+        }
+        Some(self)
+    }
+
+    fn finish(self, fence: &mut isize) {
+        if *fence == 0 && self.run.unsigned_abs() >= 3 {
+            *fence = self.run;
+        } else if *fence != 0 && self.run.unsigned_abs() >= fence.unsigned_abs() {
             *fence = 0;
         }
-        return false;
     }
-    if fence_sign != 0 && width >= 3 && (marker != b'`' || !rest.contains('`')) {
-        *fence = fence_sign * width as isize;
-    }
-    marker == b'#' && width <= 6 && (rest.is_empty() || rest.starts_with([' ', '\t', '\r', '\n']))
+}
+
+fn section_heading(line: &str) -> bool {
+    let trimmed = line.trim_start_matches(' ');
+    let width = trimmed.bytes().take_while(|&byte| byte == b'#').count();
+    line.len() - trimmed.len() <= 3
+        && (1..=6).contains(&width)
+        && (trimmed.len() == width || trimmed[width..].starts_with([' ', '\t', '\r', '\n']))
 }
 
 fn scan_sections<'a>(
@@ -936,7 +967,7 @@ fn scan_sections<'a>(
     } else {
         text.len()
     };
-    let record = |start: usize, end: usize, found: &mut u16| {
+    let record = |start: usize, end: usize, found: &mut u16, heading| {
         if *found == full || start == end {
             return None;
         }
@@ -964,15 +995,30 @@ fn scan_sections<'a>(
             start: base + start + from,
             end: base + start + to,
             score,
+            heading,
         })
     };
     for line in text[offset..end].split_inclusive('\n') {
-        if !(at == offset && pos.continued_line) && section_heading(line, &mut fence) {
-            if let Some(hit) = record(section, at, &mut pos.found) {
+        let continued = at == offset && pos.continued_line;
+        let complete = line.ends_with('\n') || !more;
+        let delimiter = if continued {
+            pos.delimiter
+                .take()
+                .and_then(|pending| pending.extend(line, fence))
+        } else {
+            FenceDelimiter::start(line, fence).and_then(|(new, rest)| new.extend(rest, fence))
+        };
+        if complete {
+            if let Some(delimiter) = delimiter {
+                delimiter.finish(&mut fence);
+            }
+        } else {
+            pos.delimiter = delimiter;
+        }
+        if !continued && fence == 0 && section_heading(line) {
+            if let Some(hit) = record(section, at, &mut pos.found, pos.heading) {
                 hits.push(hit);
             }
-            section = at;
-            pos.found = 0;
             if hits.len() == limit {
                 *pos = SectionPosition {
                     offset: base + at,
@@ -980,10 +1026,13 @@ fn scan_sections<'a>(
                 };
                 return hits;
             }
+            section = at;
+            pos.found = 0;
+            pos.heading = Some(base + at);
         }
         at += line.len();
     }
-    if let Some(hit) = record(section, end, &mut pos.found) {
+    if let Some(hit) = record(section, end, &mut pos.found, pos.heading) {
         hits.push(hit);
     }
     pos.offset = base + end;
@@ -991,6 +1040,13 @@ fn scan_sections<'a>(
     pos.fence = fence;
     pos.continued_line = end > 0 && text.as_bytes()[end - 1] != b'\n';
     hits
+}
+
+fn heading_at<'a>(headings: &'a [Section], hit: &SectionHit<'_>) -> Option<&'a Section> {
+    let start = hit.heading?;
+    headings
+        .iter()
+        .find(|heading| heading.start == start && hit.end <= heading.end)
 }
 
 fn search_hit(id: &str, title: &str, parent: &str, version: &str, hit: SectionHit<'_>) -> Value {
@@ -1021,9 +1077,8 @@ fn search(
             source_for(id, rows)?;
         }
     }
-    let scope = hash(
-        serde_json::to_vec(&json!(["search-sections", query, parent, sources])).expect("scope"),
-    );
+    let scope =
+        hash(serde_json::to_vec(&json!(["search-atx", query, parent, sources])).expect("scope"));
     let root_rel = parent
         .as_deref()
         .and_then(|p| p.split_once('/'))
@@ -1087,8 +1142,9 @@ fn search(
             )
             .into_iter()
             .map(move |section| {
+                let anchor = heading_at(headings, &section);
                 let mut found = search_hit(&d.id, &d.title, &d.parent_id, version, section);
-                attach_reader(&mut found, &d.id, headings, fingerprint, None);
+                attach_reader(&mut found, &d.id, anchor, fingerprint, None);
                 found["content_hash"] = json!(fingerprint);
                 found
             })
@@ -1199,8 +1255,9 @@ fn search(
                 &mut position,
                 count - hits.len(),
             ) {
+                let anchor = heading_at(&headings, &section);
                 let mut found = search_hit(&id, &title, dir, version, section);
-                attach_reader(&mut found, &id, &headings, &rev, config);
+                attach_reader(&mut found, &id, anchor, &rev, config);
                 hits.push(found);
             }
             if more || position.offset < offset + text.len() {
@@ -1253,12 +1310,13 @@ fn search(
         }
     }
     pos.matched |= !hits.is_empty();
+    pos.incomplete |= !unavailable.is_empty();
     let next = (pos.source < rows.len() || pos.bundled < bundled_count)
         .then(|| next_cursor(version, &scope, &pos));
     let mut result =
         json!({"version":version,"mode":"keyword","items":hits,"unavailable":unavailable});
     if next.is_none() && !pos.matched {
-        let searched: Vec<_> = std::iter::once("shellboy")
+        let scope: Vec<_> = std::iter::once("shellboy")
             .chain(rows.iter().map(|row| row.name.as_str()))
             .filter(|name| included(&sources, name))
             .filter(|name| {
@@ -1267,8 +1325,15 @@ fn search(
                     .is_none_or(|id| id.split('/').next() == Some(*name))
             })
             .collect();
-        result["searched_sources"] = json!(searched);
-        result["hint"] = json!("No section contained all the words; try fewer words.");
+        if pos.incomplete {
+            result["selected_sources"] = json!(scope);
+            result["complete"] = json!(false);
+            result["hint"] =
+                json!("No match in the content searched; some content was unavailable.");
+        } else {
+            result["searched_sources"] = json!(scope);
+            result["hint"] = json!("No section contained all the words; try fewer words.");
+        }
     }
     Ok(paginated(result, next))
 }
@@ -1296,6 +1361,11 @@ impl SearchMark {
                 found: u16::MAX,
                 fence: isize::MIN,
                 continued_line: false,
+                delimiter: Some(FenceDelimiter {
+                    run: isize::MIN,
+                    tail: false,
+                }),
+                heading: Some(usize::MAX),
             },
             rev,
         ));
@@ -1511,11 +1581,15 @@ mod tests {
 
     #[test]
     fn registered_section_match_survives_a_chunk_and_page_boundary() {
-        let text = "# Guide\nalpha\n".to_owned()
-            + &"x".repeat(TEXT_WORK * DOCS_SEARCH_MAX)
-            + "\nquoted phrase\n# Other\nalpha\n";
-        let (_root, rows) = registered_guide(&text);
         let query = r#"alpha "quoted phrase""#;
+        let initial = "# Guide\nalpha\n";
+        // The first scan stops at the newline; the second ends at TEXT_WORK.
+        // Folder admission and the first two reads consume three work units.
+        let boundary = TEXT_WORK + (DOCS_SEARCH_MAX - 3) * (TEXT_WORK - query.len() * 4);
+        let text = initial.to_owned()
+            + &"x".repeat(boundary - initial.len() - 6)
+            + "quoted phrase\n# Other\nalpha\n";
+        let (_root, rows) = registered_guide(&text);
         let first = section_search(query, &rows, None).unwrap();
         assert_eq!(first["items"], json!([]));
         assert!(first.get("hint").is_none());
@@ -1531,6 +1605,128 @@ mod tests {
                 .contains("quoted phrase")
         );
         assert!(last.get("next_cursor").is_none());
+    }
+
+    #[test]
+    fn search_pointer_opens_the_matched_atx_section_or_document() {
+        let (_root, rows) = registered_guide(
+            "preamble
+# Parent
+searchneedle
+> ## Nested
+> searchword
+# Sibling
+",
+        );
+        let text = "# Large
+searchneedle
+"
+        .to_owned()
+            + &"x".repeat(TEXT_WORK)
+            + "
+searchword
+";
+        fs::write(rows[0].path.join("large.md"), text).unwrap();
+        for (parent, query, expected) in [
+            (
+                "local",
+                "searchword searchneedle",
+                vec!["docs:local/guide.md#parent", "docs:local/large.md"],
+            ),
+            ("shellboy/docs", "semantic search", vec![]),
+        ] {
+            let page = browse(
+                DocsRead::Search {
+                    query: query.into(),
+                    parent: Some(parent.into()),
+                    sources: vec![],
+                    limit: 100,
+                    cursor: None,
+                },
+                &rows,
+                None,
+            )
+            .unwrap();
+            let hits = page["items"].as_array().unwrap();
+            assert!(!hits.is_empty());
+            assert!(page.get("next_cursor").is_none());
+            if !expected.is_empty() {
+                assert_eq!(
+                    hits.iter()
+                        .map(|hit| hit["ref"].as_str().unwrap())
+                        .collect::<Vec<_>>(),
+                    expected
+                );
+            }
+            for hit in hits {
+                let pointer = hit["ref"].as_str().unwrap().strip_prefix("docs:").unwrap();
+                let (id, section) = pointer
+                    .split_once('#')
+                    .map_or((pointer, None), |(id, section)| (id, Some(section)));
+                let mut text = String::new();
+                let mut cursor = None;
+                loop {
+                    let page = browse(
+                        DocsRead::Get {
+                            id: id.into(),
+                            sources: vec![],
+                            section: section.map(str::to_owned),
+                            limit_bytes: DOCS_READ_MAX_BYTES,
+                            cursor,
+                        },
+                        &rows,
+                        None,
+                    )
+                    .unwrap();
+                    text.push_str(page["text"].as_str().unwrap());
+                    cursor = page["next_cursor"].as_str().map(str::to_owned);
+                    if cursor.is_none() {
+                        break;
+                    }
+                }
+                assert!(
+                    query
+                        .split_whitespace()
+                        .all(|term| text.to_lowercase().contains(term)),
+                    "{pointer}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn split_fence_delimiter_does_not_turn_code_into_a_section() {
+        let text = "# Guide
+alpha
+```
+```"
+        .to_owned()
+            + &" ".repeat(TEXT_WORK)
+            + "not a closer
+# Code
+beta
+```
+# Other
+";
+        let (_root, rows) = registered_guide(&text);
+        let page = section_search("alpha beta", &rows, None).unwrap();
+        assert_eq!(page["items"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn terminal_empty_search_reports_incomplete_coverage() {
+        let (_root, mut rows) = registered_guide(
+            "# Guide
+alpha
+",
+        );
+        rows[0].path.push("unavailable");
+        let page = section_search("notfound", &rows, None).unwrap();
+        assert_eq!(page["items"], json!([]));
+        assert_eq!(page["selected_sources"], json!(["local"]));
+        assert_eq!(page["complete"], false);
+        assert!(page.get("searched_sources").is_none());
+        assert!(!page["unavailable"].as_array().unwrap().is_empty());
     }
 
     #[test]
