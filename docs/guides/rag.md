@@ -67,8 +67,9 @@ Use `shellboy rag search --shared team=./rag.db --query 'release checks'` to
 search the snapshot read-only alongside your personal store. Use each hit's
 `store` to select the originating database with `rag --db PATH get --ref REFERENCE`.
 Check `store_status` before concluding there are no more matches. A store with
-`coverage: incomplete` stopped at the search work limit; its hits are partial,
-and there is no multi-store continuation. Hybrid reports `keyword_only` for
+`coverage: incomplete` exceeded the search page or work limit and can return
+no hits even when matches exist. Other stores are still searched; there is no
+multi-store continuation. Hybrid reports `keyword_only` for
 incompatible or unprepared semantic indexes; semantic reports `rebuild_needed`.
 Searching never rebuilds a shared store.
 

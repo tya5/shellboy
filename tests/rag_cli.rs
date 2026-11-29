@@ -623,10 +623,14 @@ fn shared_search_reports_incomplete_coverage_even_with_a_small_output_limit() {
     let shared = tempfile::tempdir().unwrap();
     let root = shared.path();
     std::fs::create_dir(root.join("knowledge")).unwrap();
-    let mut text = vec![b'x'; 9 * 1024 * 1024];
-    for name in ["a.txt", "b.txt"] {
-        text[0] += 1;
-        std::fs::write(root.join("knowledge").join(name), &text).unwrap();
+    // One document beyond the existing retrieval page, with small inputs so
+    // coverage does not depend on corpus size or SQLite's query plan.
+    for index in 0..=shellboy::protocol::MAX_LIST_LIMIT {
+        std::fs::write(
+            root.join("knowledge").join(format!("note-{index:03}.md")),
+            format!("SHELLBOY_KNOWLEDGE_OLD team note {index}"),
+        )
+        .unwrap();
     }
     call(root, &["init"], true);
     call(
