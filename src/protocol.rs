@@ -118,6 +118,7 @@ fn operation_result_schemas(
     result!("message.send", MessageAccepted);
     result!("message.get", MessageGetResult);
     result!("message.list", MessageListPage);
+    result!("message.recipients", MessageRecipientsPage);
     result!("message.cancel", MessageCancelResult);
     result!("operation.get", OperationReceiptDetails);
     result!("operation.cancel", OperationCancelResult);
@@ -1195,6 +1196,10 @@ impl ThreadSetArgs {
         }
     }
 }
+args!(MessageRecipientsArgs {
+    #[serde(default = "list_limit")] limit: u32,
+    #[serde(default)] cursor: Option<String>,
+});
 args!(MessageListArgs { #[serde(default)] owed_by_thread_id: Option<String>, #[serde(default)] asked_by_thread_id: Option<String>, #[serde(default)] to: Option<String>, #[serde(default = "list_limit")] limit: u32, #[serde(default)] cursor: Option<String> });
 args!(MessageAskArgs {
     #[serde(default, skip_serializing_if = "is_false")] human: bool,
@@ -2326,6 +2331,8 @@ pub enum Command {
     MessageGet(MessageTarget),
     #[serde(rename = "message.list")]
     MessageList(MessageListArgs),
+    #[serde(rename = "message.recipients")]
+    MessageRecipients(MessageRecipientsArgs),
     #[serde(rename = "message.cancel")]
     MessageCancel(MessageCancelArgs),
     #[serde(rename = "operation.get")]
@@ -2553,6 +2560,11 @@ record!(MessageListFilters {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")] to_omitted: bool,
 });
 pub type MessageListPage = RecordPage<Value, MessageListFilters>;
+record!(NamedRecipient {
+    name: String,
+    pending: PendingReplyCount
+});
+pub type MessageRecipientsPage = RecordPage<NamedRecipient, NoListFilters>;
 
 record!(NoListFilters {});
 record!(ArtifactListFilter { #[serde(default, skip_serializing_if = "Option::is_none")] thread_id: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] scheme: Option<String> });

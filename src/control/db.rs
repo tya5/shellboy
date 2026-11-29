@@ -1673,6 +1673,9 @@ impl Store {
             Command::MessageReply(args) => self.reply(tx, args, caller, operation_id, now),
             Command::MessageSend(args) => self.send(tx, args, caller, operation_id, now),
             Command::MessageAsk(args) => self.ask(tx, args, caller, operation_id, now),
+            Command::MessageRecipients(args) => {
+                MutationResult::value(super::reply::named_recipients(tx, args)?)
+            }
             Command::MessageList(args) => {
                 MutationResult::value(super::reply::list_pending(tx, args)?)
             }

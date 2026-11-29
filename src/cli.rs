@@ -546,6 +546,13 @@ pub enum MessageCommand {
     Ask(MessageAskOptions),
     /// List pending replies without marking them read.
     List(MessageListOptions),
+    /// List named recipients with pending asks and their bounded counts.
+    Recipients {
+        #[arg(long, default_value_t = wire::DEFAULT_LIST_LIMIT)]
+        limit: u32,
+        #[arg(long)]
+        cursor: Option<String>,
+    },
     /// Reply once to a received reply-expected message.
     #[command(
         after_help = "Do not reply to your own Ask. If ordinary input already answered a human Ask in its Thread, a later otherwise-authorized reply returns invalid_state: reply is already terminal."
@@ -2381,6 +2388,9 @@ impl Cli {
                     text: read_text(a.text, stdin).await?,
                     deliver: a.deliver.unwrap_or_default(),
                 }),
+                MessageCommand::Recipients { limit, cursor } => {
+                    C::MessageRecipients(wire::MessageRecipientsArgs { limit, cursor })
+                }
                 MessageCommand::List(a) => C::MessageList(wire::MessageListArgs {
                     owed_by_thread_id: a.owed_by_thread_id,
                     asked_by_thread_id: a.asked_by_thread_id,

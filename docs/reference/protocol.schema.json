@@ -1881,6 +1881,22 @@
         {
           "properties": {
             "args": {
+              "$ref": "#/definitions/MessageRecipientsArgs"
+            },
+            "command": {
+              "const": "message.recipients",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "args"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "args": {
               "$ref": "#/definitions/MessageCancelArgs"
             },
             "command": {
@@ -8433,6 +8449,25 @@
       ],
       "type": "object"
     },
+    "MessageRecipientsArgs": {
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "limit": {
+          "default": 50,
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
     "MessageReplyArgs": {
       "additionalProperties": false,
       "properties": {
@@ -8652,6 +8687,21 @@
         "unavailable_features"
       ],
       "title": "ModelListResult",
+      "type": "object"
+    },
+    "NamedRecipient": {
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "pending": {
+          "$ref": "#/definitions/PendingReplyCount"
+        }
+      },
+      "required": [
+        "name",
+        "pending"
+      ],
       "type": "object"
     },
     "NewDelivery": {
@@ -11822,6 +11872,35 @@
             },
             "command": {
               "const": "message.list",
+              "type": "string"
+            },
+            "operation_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "origin": true,
+            "protocol_version": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "args",
+            "command",
+            "operation_id",
+            "protocol_version"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "args": {
+              "$ref": "#/definitions/MessageRecipientsArgs"
+            },
+            "command": {
+              "const": "message.recipients",
               "type": "string"
             },
             "operation_id": {
@@ -19945,6 +20024,39 @@
         },
         "items": {
           "items": true,
+          "type": "array"
+        },
+        "limit": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "next_cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "items",
+        "limit",
+        "filters"
+      ],
+      "title": "RecordPage",
+      "type": "object"
+    },
+    "message.recipients": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A resumable owner record list. Readers own selection and cursor issuance;\nthis envelope owns the public page fields.",
+      "properties": {
+        "filters": {
+          "$ref": "#/definitions/NoListFilters"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/definitions/NamedRecipient"
+          },
           "type": "array"
         },
         "limit": {

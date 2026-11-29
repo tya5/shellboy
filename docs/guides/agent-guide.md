@@ -207,6 +207,8 @@ request, so send interim status with `shellboy message send`, not `message reply
 Reply only to a request this Thread received, never on behalf of a child or to
 a request you sent. To withdraw your own
 request, use `message cancel`. Do not reply after cancellation.
+Use `shellboy message recipients` to page through named recipients with pending asks, then `shellboy message list --awaiting --to NAME` for one recipient’s asks.
+
 After context loss, run `shellboy message list --awaiting --owed-by-thread THREAD_ID`
 to find duties this Thread owes; `thread get` shows the `pending_replies` counts
 and lists duties in `pending_replies.awaiting_own_ask`.

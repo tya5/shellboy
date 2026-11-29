@@ -1179,6 +1179,10 @@ impl Command {
                 nonempty(&a.message_id, "message_id")?;
                 validate_sender_label(a.sender_label.as_deref())
             }
+            Self::MessageRecipients(a) => {
+                limit(a.limit, MAX_LIST_LIMIT)?;
+                optional_nonempty(a.cursor.as_deref(), "cursor")
+            }
             Self::MessageList(a) => {
                 limit(a.limit, MAX_LIST_LIMIT)?;
                 optional_nonempty(a.cursor.as_deref(), "cursor")?;
