@@ -144,9 +144,9 @@ State styles are shared with activity/watch/descendant markers: active LightCyan
 
 ThreadBrowser has enum BrowserMode {List,Watch}; do not expose independent combinations of row height/state filter/order. Tab switches modes in the browser without consuming filter input; header names the mode. Retain selected Thread if present, otherwise choose first. /threads opens List; /threads active opens Watch; /threads descendants opens Watch scoped to selected Thread lineage. Add one conversation shortcut to descendant Watch (proposed Alt+D, with final collision test before adoption), and retain the previous mode only for this UI process.
 
-List remains the existing tree and deletion surface. Watch shows exactly the Threads List shows (same scope, filter, bounds and paging; #140) and changes only order and row presentation. It is flat, two lines unless narrow, ordered recovery, failed, unread completion, active, background, then uncertain completion, stopped, read completion, idle. A stopped row uses List's word `中断済み` with the saved transition time (or `時刻不明`); a saved stop reason of `previous_instance_interrupted`/`app_shutdown` adds `（アプリ終了）`, never inferred otherwise. Include parent title. First line contains state/title/state age; second has active shell command+output age, model-request age, background counts/oldest work, recovery reason+hint, or last answer first line. All external strings are sanitized and width-bounded. Pending messages and Revisit counts are appended only when nonzero. Read details only for visible watch rows and reuse D snapshots/projections; no hidden-page per-row activity reads.
+List remains the existing tree and deletion surface. Watch shows exactly the Threads List shows (same scope, filter, bounds and paging; #140) and changes row presentation. It is flat, two lines unless narrow, in creation order, newest first. Activity changes the row mark, not the row position. A stopped row uses List's word `中断済み` with the saved transition time (or `時刻不明`); a saved stop reason of `previous_instance_interrupted`/`app_shutdown` adds `（アプリ終了）`, never inferred otherwise. Include parent title. First line contains state/title/state age; second has active shell command+output age, model-request age, background counts/oldest work, recovery reason+hint, or last answer first line. All external strings are sanitized and width-bounded. Pending messages and Revisit counts are appended only when nonzero. Read details only for visible watch rows and reuse D snapshots/projections; no hidden-page per-row activity reads.
 
-Unseen completion is keyed by latest completed Run/answer identity in session-only UI memory, not updated_at (settings do not create unread answers). Opening that conversation marks its completion seen. Read completions are ordinary members of the page (after stopped rows) and are never dropped. Never expire rows by time. Category transitions trigger priority reordering; local clock ticks and new output ages do not. Within active category, establish stale-output ordering at entry/category insertion, then retain stable order until category transition.
+Unseen completion is keyed by latest completed Run/answer identity in session-only UI memory, not updated_at (settings do not create unread answers). Opening that conversation marks its completion seen. Read completions remain ordinary members of the page. Never expire rows by time. Category transitions, clock ticks and output ages do not reorder rows.
 
 Watch actions: Enter opens, confirmed stop uses existing RunStop, retry uses existing RunRetry and saved recovery state, output opens existing shell management. No composer/send inside watch; deletion only List. Revalidate exact target Run/generation before a late confirmation can stop a replacement Run.
 
@@ -1183,16 +1183,10 @@ only be reused from that same transaction. No new worker/queue/table is added.
 
 ### F Watch discovery-page ownership
 
-Canonical Watch discovery covers every undeleted Thread in scope, like List (#140); priority only orders it. It is an explicit paged read on the existing finite
-presentation pool and current-view progress admission semaphore. It opens a
-short readonly WAL transaction; release it before title/JSON/text projection.
-Assign the observation sequence before asynchronous admission, then retain
-generation/cursor/root fences so a late page cannot overwrite newer patches.
-Check cancellation before admission/open and after collection. Discovery limits
-retained candidate metadata to4096 and title witnesses to128, with existing
-per-page title-source budgets; these are retained-result bounds, not a claim
-that priority sorting touches at most4096 SQLite rows. Ordinary Changed patches
-remain exact-ID reads and do not rediscover the whole candidate page.
+Watch discovers every undeleted Thread in scope using the owner’s creation-order
+`thread.list` page and cursor. It retains the current-view progress admission
+semaphore, cancellation and generation/cursor/root fences. Ordinary Changed
+patches remain exact-ID reads and do not rediscover the candidate page.
 
 Lineage query diagnostics add one fixed numeric/boolean aggregate only when
 the measured read takes at least50ms, through the existing bounded diagnostic

@@ -99,7 +99,7 @@ impl ThreadListArgs {
                 ));
             }
             if self.cursor.is_some()
-                || !self.order.is_updated()
+                || !self.order.is_created()
                 || self.query.is_some()
                 || self.awaiting.is_some()
                 || self.archived != ArchivedFilter::Exclude
@@ -1416,7 +1416,7 @@ mod thread_list_id_tests {
                 ..Default::default()
             },
             ThreadListArgs {
-                order: ThreadListOrder::Created,
+                order: ThreadListOrder::Updated,
                 ..Default::default()
             },
         ] {

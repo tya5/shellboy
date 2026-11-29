@@ -142,7 +142,7 @@ them explicitly if wanted. Copying would silently change a Thread's model or
 working directory on a drag-and-drop.
 
 **updated_at.** Organization changes (parent, archive, folder, pin) do not bump
-`updated_at`, so the list order (by `updated_at`) does not jump on a drag. They
+`updated_at`, so even an explicit updated-order listing does not jump on a drag. They
 bump `revision` like the title-only path (no compaction or adoption fence reads
 `revision`; fences use `selection_revision`, `profile_revision`,
 `reasoning_epoch`).
@@ -235,8 +235,7 @@ explicit ID set, with no filter-driven writes that could catch unexpected
 Threads. Nothing archives automatically. A later opt-in "auto-archive finished
 Threads older than N days" could be a setting, but is not proposed now.
 
-List paging: the existing order (`updated_at DESC, id DESC`,
-`src/control/db/thread_summary.rs:112-118`, index `threads_updated`) gains the
+Explicit updated-order list paging (`updated_at DESC, id DESC`) uses the
 filter `archived_at IS NULL` (default) or `IS NOT NULL`. With many archived
 Threads a residual filter would scan past them, so add two partial indexes:
 

@@ -677,6 +677,7 @@ mod tests {
             db.execute("UPDATE thread SET cwd=?1", [&work]).unwrap();
             let tag_args = ThreadListArgs {
                 tags: vec!["common".into(), "rare".into()],
+                order: ThreadListOrder::Updated,
                 ..Default::default()
             };
             let tag_page = thread_list(&db, &tag_args).unwrap();
@@ -685,6 +686,7 @@ mod tests {
             let args = ThreadListArgs {
                 cwd: Some(work.clone()),
                 limit: 1,
+                order: ThreadListOrder::Updated,
                 ..Default::default()
             };
             let cursor = PageCursor {
@@ -718,6 +720,7 @@ mod tests {
                 &db,
                 &ThreadListArgs {
                     cwd: Some(archive.clone()),
+                    order: ThreadListOrder::Updated,
                     ..Default::default()
                 },
             )
@@ -775,6 +778,7 @@ mod tests {
             ")).unwrap();
             let args = ThreadListArgs {
                 state: Some(crate::protocol::ThreadListState::Failed),
+                order: ThreadListOrder::Updated,
                 archived: ArchivedFilter::Include,
                 limit: 1,
                 ..Default::default()

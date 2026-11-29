@@ -532,7 +532,7 @@ pub struct WatchSummary {
     pub updated_at: String,
     pub latest_run_id: Option<String>,
     pub answer_id: Option<String>,
-    pub awaiting_you: bool,
+    pub created_at: Option<String>,
     /// The saved stop reason names an app exit/owner restart (never inferred).
     pub interrupted: bool,
 }
@@ -542,6 +542,7 @@ impl WatchSummary {
             .into_iter()
             .chain(self.latest_run_id.iter())
             .chain(self.answer_id.iter())
+            .chain(self.created_at.iter())
             .map(String::capacity)
             .sum()
     }
@@ -554,7 +555,7 @@ impl WatchSummary {
             updated_at: summary.updated_at.clone(),
             latest_run_id: None,
             answer_id: None,
-            awaiting_you: summary.awaiting_named_count > 0,
+            created_at: summary.created_at.clone(),
             interrupted: matches!(
                 summary.latest_run_stop_reason.as_deref(),
                 Some("previous_instance_interrupted" | "app_shutdown")
@@ -637,15 +638,6 @@ pub struct WatchRow<'a> {
 pub struct VisibleWatchScope {
     pub ids: Vec<String>,
     pub limited: bool,
-}
-fn priority_group(category: WatchCategory, awaiting_you: bool) -> u8 {
-    match category {
-        WatchCategory::Recovery => 0,
-        WatchCategory::Failed => 1,
-        _ if awaiting_you => 2,
-        WatchCategory::Active | WatchCategory::Background => 3,
-        _ => 4,
-    }
 }
 fn ordinary_category(phase: ActivityPhase) -> WatchCategory {
     match phase {
@@ -964,13 +956,9 @@ impl WatchState {
         self.order.sort_by(|a, b| {
             let a = &self.entries[a];
             let b = &self.entries[b];
-            priority_group(a.category, a.summary.awaiting_you)
-                .cmp(&priority_group(b.category, b.summary.awaiting_you))
-                .then_with(|| {
-                    (b.category == WatchCategory::Unread)
-                        .cmp(&(a.category == WatchCategory::Unread))
-                })
-                .then_with(|| b.summary.updated_at.cmp(&a.summary.updated_at))
+            b.summary
+                .created_at
+                .cmp(&a.summary.created_at)
                 .then_with(|| b.summary.thread_id.cmp(&a.summary.thread_id))
         });
     }
@@ -1389,7 +1377,7 @@ mod tests {
             updated_at: "saved".into(),
             latest_run_id: None,
             answer_id: None,
-            awaiting_you: false,
+            created_at: None,
             interrupted: false,
         }
     }
@@ -1439,52 +1427,13 @@ mod tests {
         facts.prepare_in(UiLanguage::Ja)
     }
     #[test]
-    fn stopped_read_and_idle_rows_follow_live_work_and_name_saved_interruption_only() {
+    fn stopped_rows_name_saved_interruption_only() {
         let mut state = japanese_watch();
-        let mut done = summary("read", ActivityPhase::Completed);
-        done.latest_run_id = Some("run-read".into());
-        done.answer_id = Some("answer-read".into());
-        let mut unread = summary("unread", ActivityPhase::Completed);
-        unread.latest_run_id = Some("run-unread".into());
-        unread.answer_id = Some("answer-unread".into());
         let mut restarted = summary("restarted", ActivityPhase::Stopped);
         restarted.interrupted = true;
-        let mut no_answer = summary("no-answer", ActivityPhase::Completed);
-        no_answer.latest_run_id = Some("run-none".into());
         state.open(
             1,
-            vec![
-                summary("idle", ActivityPhase::Idle),
-                done,
-                summary("stopped", ActivityPhase::Stopped),
-                restarted,
-                no_answer,
-                summary("working", ActivityPhase::Running),
-                unread,
-                summary("failed", ActivityPhase::Failed),
-                summary("recover", ActivityPhase::Recovery),
-            ],
-        );
-        state.mark_seen(
-            "read",
-            CompletionIdentity {
-                run_id: "run-read".into(),
-                answer_id: "answer-read".into(),
-            },
-        );
-        assert_eq!(
-            state.ordered_ids(),
-            [
-                "recover",
-                "failed",
-                "working",
-                "unread",
-                "stopped",
-                "restarted",
-                "read",
-                "no-answer",
-                "idle"
-            ]
+            vec![summary("stopped", ActivityPhase::Stopped), restarted],
         );
         assert_eq!(
             state.row("restarted").unwrap().status,
@@ -1542,54 +1491,7 @@ mod tests {
         );
         state.close();
         state.open(2, vec![settings]);
-        assert_eq!(
-            state.ordered_ids(),
-            ["t"],
-            "read completions stay listed, after unread work"
-        );
-    }
-    #[test]
-    fn unread_promotion_does_not_jump_another_priority_group() {
-        let mut state = japanese_watch();
-        let unread = summary("unread", ActivityPhase::Completed)
-            .with_identity(Some("run".into()), Some("answer".into()));
-        let mut awaiting = summary("awaiting", ActivityPhase::Idle);
-        awaiting.awaiting_you = true;
-        state.open(
-            1,
-            vec![unread, awaiting, summary("working", ActivityPhase::Tools)],
-        );
-        assert_eq!(state.ordered_ids(), ["awaiting", "working", "unread"]);
-        assert_eq!(state.row("unread").unwrap().category, WatchCategory::Unread);
-    }
-    #[test]
-    fn active_order_follows_saved_update_and_category_transitions_but_not_output_age() {
-        let mut state = japanese_watch();
-        let mut older = summary("a", ActivityPhase::Tools);
-        older.updated_at = "2026-11-27T09:00:00Z".into();
-        let mut newer = summary("b", ActivityPhase::Tools);
-        newer.updated_at = "2026-11-27T09:00:01Z".into();
-        state.open(1, vec![older, newer]);
-        state.apply_details(1, 1, vec![output_detail("a", 20), output_detail("b", 5)]);
-        assert_eq!(state.ordered_ids(), ["b", "a"]);
-        state.apply_detail(1, 2, output_detail("a", 100));
-        assert_eq!(
-            state.ordered_ids(),
-            ["b", "a"],
-            "new output age cannot reorder an active category"
-        );
-        let mut recovery = detail("a", "a", None, ActivityPhase::Recovery);
-        recovery.recovery_reason = Some("saved failure".into());
-        state.apply_detail(1, 3, recovery.prepare_in(UiLanguage::Ja));
-        assert_eq!(state.ordered_ids(), ["a", "b"]);
-        let ids = state.visible_scope(0, 2).ids;
-        let at = Instant::now();
-        state.tick(&ids, at);
-        let order = state.ordered_ids().to_vec();
-        for second in 1..100 {
-            state.tick(&ids, at + Duration::from_secs(second));
-            assert_eq!(state.ordered_ids(), order);
-        }
+        assert_eq!(state.ordered_ids(), ["t"], "read completions stay listed");
     }
     #[test]
     fn visible_clocks_distinguish_saved_transition_from_observed_age_and_are_bounded() {

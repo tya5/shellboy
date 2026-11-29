@@ -2819,10 +2819,10 @@
     "reason": "App-authored browser resync notice. Browser::changed sends complete Japanese and English sentences together; ThreadBrowser::notice_for_language selects the current UI language. Tests preserve Japanese, require ASCII English, and keep raw notices untranslated.",
     "source_tokens_sha256": "b19577163373022a78041657f1a33f4fb96511b422de15069e2ae5e9aad4db7c"
   },
-  "src/operations.rs:ca2ba4f25c6681dd:1": {
+  "src/operations.rs:a4a98a7c181b4ba7:1": {
     "category": "a",
     "reason": "Shared Japanese Thread list order help for the catalogue and the Japanese TUI projection. The English TUI and CLI help are separate.",
-    "source_tokens_sha256": "4123df6fb75886faa7629c7c9a20522d5b8e62b5f69d2059b087d769a6632948"
+    "source_tokens_sha256": "8bea2c73e027e47a24e0dd3ccbdaf8f14ba7289d11ce0b1792de474b1f06e46c"
   },
   "src/operations.rs:5f95d31e5a4a57d7:1": {
     "category": "a",

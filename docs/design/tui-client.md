@@ -326,11 +326,10 @@ row changes. The client drops that obsolete autosave without treating it as
 a shutdown failure. Newer, unconsumed snapshots still use the normal save
 fence. `draft.submit` keeps its separate selected-revision fence.
 
-Watch discovers recovery, failed, awaiting-you, active, and remaining Threads in
-that order, using updated-order `thread.list` cursors for each state group. A
-rooted Watch uses the same state filters with the selected root. Unread
-completion identities remain in the client and only promote loaded rows within
-their group; Watch does not claim a global unread order.
+Watch uses the owner’s `thread.list` creation-order cursor, newest first,
+including when scoped to a root. Active work, failed or recovering work, pending
+replies and unread completion change row marks, not position. Unread completion
+identities remain in the client.
 
 Exact-ID `thread.list` accepts `include_detail`. The same owner transaction
 returns row facts, parent title and deletion state, pending count, recovery

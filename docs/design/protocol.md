@@ -460,10 +460,12 @@ Absent keys mean zero. `capped` means the counts are lower bounds.
 `read_sequence` orders owner observations within the selected instance; it is
 not a database revision, cursor, or write precondition.
 
-`thread.list` defaults to updated order unless `awaiting` is present. Explicit
-`order: created` works with discovery filters and seeks by `created_at DESC`
-(nulls last), then Thread ID descending. Activity does not move rows in this
-order. Both orders seek within the archive partition; updated order can also
+`thread.list` defaults to creation order, newest first, and seeks by
+`created_at DESC` (nulls last), then Thread ID descending. Activity does not
+move rows in this order. Explicit `order: updated` remains available outside
+Awaiting lists. A cursor from the former implicit updated order expires if
+resumed in creation order; restart without it. Both orders seek within the
+archive partition; updated order can also
 seek within a cwd partition. Creation-order selection applies archive, cwd,
 root, tags, state, and named-reply membership in one indexed query before
 applying the candidate limit. Text search then checks up to 200 selected

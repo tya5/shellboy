@@ -1159,8 +1159,8 @@ impl Form {
                     v.push(f(
                         "order",
                         "並び順",
-                        "updated".into(),
-                        Choice(&["updated", "created"]),
+                        "created".into(),
+                        Choice(&["created", "updated"]),
                     ));
                     v.push(f(
                         "archived",
@@ -1185,10 +1185,10 @@ impl Form {
                         include_detail: false,
                         thread_ids: None,
                         state: None,
-                        order: if form.optional("order")?.as_deref() == Some("created") {
-                            crate::protocol::ThreadListOrder::Created
-                        } else {
+                        order: if form.optional("order")?.as_deref() == Some("updated") {
                             crate::protocol::ThreadListOrder::Updated
+                        } else {
+                            crate::protocol::ThreadListOrder::default()
                         },
                         limit: form.number("limit")?,
                         cursor: form.optional("cursor")?,

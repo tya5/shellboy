@@ -1553,8 +1553,8 @@ impl ThreadBrowser {
     }
     fn sort_items(&mut self) {
         self.items.sort_by(|a, b| {
-            b.updated_at
-                .cmp(&a.updated_at)
+            b.created_at
+                .cmp(&a.created_at)
                 .then_with(|| b.thread_id.cmp(&a.thread_id))
         });
     }
@@ -4068,7 +4068,7 @@ mod tests {
                             updated_at: "saved".into(),
                             latest_run_id: Some("run".into()),
                             answer_id: Some("answer".into()),
-                            awaiting_you: false,
+                            created_at: None,
                             interrupted: false,
                         }]
                     ));
@@ -6287,7 +6287,7 @@ mod watch_integration_tests {
         text
     }
     #[test]
-    fn watch_renders_prepared_priority_rows_and_observes_only_painted_details_and_parents() {
+    fn watch_renders_prepared_rows_and_observes_only_painted_details_and_parents() {
         let mut browser = browser();
         let text = paint(&browser, 120, 28);
         assert!(text.contains("作業の監視"), "{text}");
@@ -6323,6 +6323,60 @@ mod watch_integration_tests {
                 ThreadOutcome::Delete(_)
             ),
             "deletion is List only"
+        );
+    }
+    #[test]
+    fn watch_keeps_a_thread_in_its_painted_row_when_it_becomes_active() {
+        use crate::activity::ActivityPhase::{Idle, Tools};
+        let mut ui = UiState::new(&japanese_config(), std::path::PathBuf::new());
+        let browser = &mut ui.thread_browser;
+        browser.open_watch(String::new(), None, None);
+        let generation = browser.generation;
+        let mut older = row("a", Idle);
+        older.created_at = Some("2026-11-28T10:00:00Z".into());
+        older.updated_at = older.created_at.clone().unwrap();
+        let mut newer = row("b", Idle);
+        newer.created_at = Some("2026-11-28T11:00:00Z".into());
+        newer.updated_at = newer.created_at.clone().unwrap();
+        let rows = vec![older.clone(), newer];
+        let summaries = rows.iter().map(WatchSummary::prepare).collect();
+        assert!(browser.apply(generation, 10, None, rows, vec![], None, vec![], None));
+        browser.apply_watch_summaries(generation, 10, summaries);
+        let painted_row = |screen: &str, title: &str| {
+            screen
+                .lines()
+                .position(|line| line.contains(title))
+                .unwrap()
+        };
+        let before = paint(browser, 120, 28);
+        let old_position = painted_row(&before, "task a");
+        assert!(painted_row(&before, "task b") < old_position);
+        older.activity = Tools;
+        older.updated_at = "2026-11-28T12:00:00Z".into();
+        let active = WatchSummary::prepare(&older).with_identity(Some("run-a".into()), None);
+        ui.apply(UiUpdate::BrowserPatch {
+            patch: Box::new(BrowserPatch {
+                generation,
+                read_sequence: 11,
+                rows: vec![older],
+                display_times: vec![],
+                missing_ids: vec![],
+                limited_titles: vec![],
+                excerpt: None,
+                watch_summaries: vec![active],
+            }),
+        });
+        let after = paint(&ui.thread_browser, 120, 28);
+        assert_eq!(painted_row(&after, "task a"), old_position);
+        assert_eq!(
+            painted_row(&after, "task b"),
+            painted_row(&before, "task b")
+        );
+        let mark = Tools.column_label();
+        assert!(!before.lines().nth(old_position).unwrap().contains(mark));
+        assert!(
+            after.lines().nth(old_position).unwrap().contains(mark),
+            "{after}"
         );
     }
     #[test]
