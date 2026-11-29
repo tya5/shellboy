@@ -101,10 +101,22 @@ const SUMMARY_STARTED_AT: &str = "json_extract(input_manifest_json,'$.summary.st
 // pre-epoch dates and leap seconds. Keep the SQL expression and bound in sync.
 const SEEK_BIAS: i64 = 100_000_000_000;
 
-fn time_key(column: &str) -> String {
-    let seconds = crate::readback::seconds(column);
-    let nanos = crate::readback::nanos(column);
-    format!("printf('%012lld%010d', ({seconds})+{SEEK_BIAS}, ({nanos}))")
+fn time_key(column: &str, conversation: bool) -> String {
+    // Chrono's saved-time grammar also accepts a space separator and a Unicode minus offset.
+    let normalized = format!(
+        "(CASE WHEN substr({column},11,1) IN ('T','t',' ') THEN substr({column},1,10)||'T'||substr({column},12,length({column})-17)||replace(substr({column},-6,1),char(8722),'-')||substr({column},-5) END)"
+    );
+    let time = format!("(CASE WHEN length({column})>19 THEN {normalized} END)");
+    // Force SQLite to normalize calendar overflow, even on versions that otherwise echo it.
+    let seconds =
+        crate::readback::seconds(&time).replace("||'Z')=upper", "||'Z','+0 seconds')=upper");
+    let nanos = crate::readback::nanos(&time).replace("||'Z')=upper", "||'Z','+0 seconds')=upper");
+    let key = format!("printf('%012lld%010d', ({seconds})+{SEEK_BIAS}, ({nanos}))");
+    if conversation {
+        format!("CASE WHEN length({column})<=64 AND substr({column},-6)='+00:00' THEN {key} END")
+    } else {
+        key
+    }
 }
 
 fn time_bound(at: DateTime<Utc>) -> String {
@@ -135,19 +147,17 @@ fn query() -> String {
         FROM candidates c JOIN model_attempt a ON a.rowid=c.rid
         JOIN turn u ON u.id=a.turn_id JOIN thread t ON t.id=u.thread_id
         ORDER BY c.time_key,c.rid",
-        candidates("conversation", "usage_attempt_time", &time_key("started_at")),
+        candidates("conversation", "usage_attempt_time", &time_key("started_at", true)),
         usage::sql_projection("a.usage_json")
     )
 }
 
-fn saved_utc(raw: Option<&str>) -> Option<DateTime<Utc>> {
-    let raw = raw?;
-    if raw.len() > 64 || !raw.ends_with("+00:00") {
-        return None;
-    }
-    DateTime::parse_from_rfc3339(raw)
-        .ok()
-        .map(|v| v.with_timezone(&Utc))
+fn key_time(key: &str) -> Option<DateTime<Utc>> {
+    let (seconds, nanos) = key.split_at_checked(12)?;
+    DateTime::from_timestamp(
+        seconds.parse::<i64>().ok()?.checked_sub(SEEK_BIAS)?,
+        nanos.parse().ok()?,
+    )
 }
 
 struct Row {
@@ -360,7 +370,7 @@ impl Group {
         }})
     }
 }
-fn bucket_time(time: DateTime<FixedOffset>, group: &str, zone: Option<FixedOffset>) -> String {
+fn bucket_time(time: DateTime<Utc>, group: &str, zone: Option<FixedOffset>) -> String {
     let local = match zone {
         Some(offset) => time.with_timezone(&offset),
         None => time.with_timezone(&Local).fixed_offset(),
@@ -380,7 +390,7 @@ fn bucket(row: &Row, group: &str, zone: Option<FixedOffset>) -> Option<String> {
     if group == "model" {
         return Some(row.model.clone());
     }
-    let time = DateTime::parse_from_rfc3339(row.started.as_deref()?).ok()?;
+    let time = key_time(&row.key.0)?;
     Some(bucket_time(time, group, zone))
 }
 fn compaction_query() -> String {
@@ -391,7 +401,7 @@ fn compaction_query() -> String {
             SELECT g.rowid FROM model_attempt g WHERE g.kind='summary' AND g.thread_id=a.thread_id
             AND json_extract(g.input_manifest_json,'$.summary.id')={SUMMARY_ID} ORDER BY g.rowid LIMIT 1)
         LEFT JOIN turn u ON u.id=a.turn_id LEFT JOIN thread t ON t.id=a.thread_id ORDER BY c.time_key,c.rid",
-        candidates("summary", "usage_summary_time", &time_key(SUMMARY_STARTED_AT)),
+        candidates("summary", "usage_summary_time", &time_key(SUMMARY_STARTED_AT, false)),
     )
 }
 
@@ -750,12 +760,6 @@ pub(crate) fn read(
     let mut matched_compactions = 0u64;
     let mut malformed_compactions = 0u64;
     for row in rows {
-        let Some(at) = saved_utc(row.started.as_deref()) else {
-            continue;
-        };
-        if at < since || at >= until {
-            continue;
-        }
         if row.deleted {
             continue;
         }
@@ -789,7 +793,7 @@ pub(crate) fn read(
         )
     );
     let mut members = db.prepare(&member_sql).map_err(error)?;
-    for (_, thread, id, started, profile, turn, run, deleted) in compaction_rows {
+    for ((key, _), thread, id, _, profile, turn, run, deleted) in compaction_rows {
         let Some(thread) = thread else { continue };
         let (Some(id), Some(profile)) = (id, profile) else {
             malformed_compactions += 1;
@@ -804,19 +808,10 @@ pub(crate) fn read(
         {
             continue;
         }
-        let Some(at) = started
-            .as_deref()
-            .and_then(|start| DateTime::parse_from_rfc3339(start).ok())
-        else {
-            continue;
-        };
-        let at_utc = at.with_timezone(&Utc);
-        if at_utc < w.since.unwrap() || at_utc >= w.until.unwrap() {
-            continue;
-        }
         let group_key = if group_by == "thread" {
             thread.clone()
         } else {
+            let at = key_time(&key).ok_or_else(|| invalid("invalid saved usage seek key"))?;
             bucket_time(at, group_by, zone)
         };
         let group = groups.entry(group_key).or_default();

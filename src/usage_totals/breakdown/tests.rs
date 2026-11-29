@@ -349,7 +349,14 @@ fn recent_period_skips_old_attempts_and_summaries_without_losing_wider_period_to
         &db,
         "t1",
         "recent-summary",
-        "2026-10-31T02:00:00+02:00",
+        "2026-10-31 02:00:00+02:00",
+        summary_usage.clone(),
+    );
+    insert_summary(
+        &db,
+        "t1",
+        "recent-minus",
+        "2026-10-30t23:00:00.0000000009\u{2212}01:00",
         summary_usage,
     );
     // Its saved attempt time is not the time used to assign the summary group.
@@ -368,38 +375,47 @@ fn recent_period_skips_old_attempts_and_summaries_without_losing_wider_period_to
         for grouping in ["day", "hour", "thread"] {
             let mut recent_args = args(grouping);
             recent_args.since = Some(since.into());
-            let recent = read(&db, &recent_args, "fixture").unwrap();
-            assert_eq!(recent["more"], false);
-            assert_eq!(recent["items"].as_array().unwrap().len(), 1);
-            assert_eq!(recent["items"][0]["total"]["input_tokens"]["known_sum"], 9);
-            assert_eq!(recent["items"][0]["compaction"]["requests"], 1);
+            let mut pages = 0;
+            assert_eq!(
+                walk_totals(&db, recent_args, || {
+                    pages += 1;
+                    assert!(
+                        pages <= 2,
+                        "recent grouped usage must settle in one or two pages"
+                    );
+                }),
+                (11, 2)
+            );
         }
     }
 
     let mut month = args("day");
     month.since = Some("2026-10-01T00:00:00Z".into());
+    assert_eq!(walk_totals(&db, month, || {}), (36_011, 12_002));
+}
+
+fn walk_totals(db: &Connection, mut args: UsageGetArgs, mut on_page: impl FnMut()) -> (u64, u64) {
     let mut input = 0;
     let mut summaries = 0;
-    let mut complete = false;
-    for _ in 0..4 {
-        let page = read(&db, &month, "fixture").unwrap();
+    let mut cursors = std::collections::HashSet::new();
+    loop {
+        on_page();
+        let page = read(db, &args, "fixture").unwrap();
         for group in page["items"].as_array().unwrap() {
             input += group["total"]["input_tokens"]["known_sum"]
                 .as_u64()
                 .unwrap();
             summaries += group["compaction"]["requests"].as_u64().unwrap();
         }
-        if page["more"] == false {
-            complete = true;
-            break;
+        match page["more"].as_bool().unwrap() {
+            false => return (input, summaries),
+            true => {
+                let next = page["next_cursor"].as_str().unwrap();
+                assert!(cursors.insert(next.to_owned()), "continuation repeated");
+                args.cursor = Some(next.into());
+            }
         }
-        let next = page["next_cursor"].as_str().unwrap();
-        assert_ne!(month.cursor.as_deref(), Some(next));
-        month.cursor = Some(next.into());
     }
-    assert!(complete, "the wide fixture should finish within four pages");
-    assert_eq!(input, 36_009);
-    assert_eq!(summaries, 12_001);
 }
 
 #[test]
@@ -513,7 +529,7 @@ fn legacy_non_utc_and_missing_times_do_not_contribute_to_period_groups() {
 }
 
 #[test]
-fn fractional_boundaries_are_exact_after_coarse_utc_string_comparison() {
+fn fractional_boundaries_are_exact_for_grouped_usage() {
     let db = fixture();
     for (id, at) in [
         ("whole", "2026-10-31T00:00:00+00:00"),

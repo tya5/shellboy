@@ -89,8 +89,8 @@ The saved-start interval is half-open, defaults to the last 24 hours, and cannot
 exceed 31 days. Grouped attempt reads seek the requested period independently
 for conversation attempts and summary first-request timestamps. Each stream
 selects at most 10,000 candidates plus one lookahead, ordered by indexed UTC
-instant then insertion rowid. Saved timestamps are still validated before
-aggregation.
+instant then insertion rowid. The indexed key validates the saved time and
+determines period membership; bucket labels decode that same instant.
 Scope and deletion filters still apply. Summary candidates also retain the
 existing byte budget and group attribution/member semantics.
 
