@@ -156,6 +156,14 @@ pub(super) fn epoch_rolled(mut error: ApiError) -> ApiError {
         Some(json!({"reason":"operation_epoch_rolled","request_may_have_been_applied":false}));
     error
 }
+/// Reject an unknown non-current ID without claiming it never ran: the owner
+/// may have reclaimed its earlier receipt.
+pub(super) fn epoch_stale(message: &'static str) -> ApiError {
+    ApiError::new(ErrorCode::OperationExpired, message).details(json!({
+        "reason": "operation_epoch_stale",
+        "request_may_have_been_applied": true,
+    }))
+}
 /// Saved identities that pending deliveries or compactions still reference.
 const UNPROTECTED: &str = "AND NOT EXISTS(SELECT 1 FROM receipt r WHERE r.client_operation_id=o.operation_id AND r.state IN ('accepted','held'))
         AND NOT EXISTS(SELECT 1 FROM attachment_delivery d WHERE d.operation_id=o.operation_id AND d.status IN ('accepted','held'))
