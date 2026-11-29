@@ -300,6 +300,81 @@ async fn fixture_at(
     (root, owner, control)
 }
 
+#[tokio::test]
+async fn running_run_waits_resolve_the_owner_without_the_shell_bundle() {
+    use crate::{
+        ipc::{Invocation, LocalServer},
+        protocol::Command,
+    };
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let (_root, owner, control) = unbound_fixture("en").await;
+    let (rpc, mut incoming) = tokio::sync::mpsc::channel::<Invocation>(16);
+    let _server = LocalServer::bind(&owner, rpc).await.unwrap();
+    let (dispatch, receive) = tokio::sync::mpsc::channel(16);
+    let owner_task = tokio::spawn(control.clone().serve(receive));
+    let batches = std::sync::Arc::new(AtomicUsize::new(0));
+    let counted = batches.clone();
+    let relay = tokio::spawn(async move {
+        while let Some(invocation) = incoming.recv().await {
+            match &invocation.request.command {
+                Command::ShellList(_) => {
+                    let items: Vec<_> = ["independent-run", "unknown-run"].into_iter().enumerate().map(|(n, target)| {
+                        serde_json::json!({"execution_id":format!("exec-{n}"), "run_id":"target-run", "state":"running",
+                            "wait":{"operation_id":format!("wait-{n}"), "accepted_at":"2026-11-24T00:00:00Z", "timeout_ms":30000, "condition_count":1,
+                                "first_condition":{"type":"run_ended", "run_id":target}, "target_thread_id":"thread"}})
+                    }).collect();
+                    let _ = invocation.reply.send(crate::protocol::Response::success(
+                        invocation.request.operation_id,
+                        serde_json::json!({"items":items}),
+                    ));
+                }
+                command => {
+                    if matches!(command, Command::RunList(_)) {
+                        counted.fetch_add(1, Ordering::Relaxed);
+                    }
+                    if dispatch.send(invocation).await.is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+    });
+    let client = super::native_history::Owner {
+        data_dir: &owner.loaded.data_dir,
+        instance: &control.store.instance_id,
+    };
+    let raw = super::live_work::read(
+        &client,
+        "thread",
+        "target-run",
+        2,
+        2,
+        crate::config::UiLanguage::En,
+    )
+    .await
+    .unwrap();
+    let snapshot = super::live_work::prepare_in(raw, crate::config::UiLanguage::En);
+    relay.abort();
+    owner_task.abort();
+    assert_eq!(batches.load(Ordering::Relaxed), 1);
+    assert_eq!(snapshot.rows.len(), 2);
+    assert!(snapshot.rows[0].label.contains("independent"));
+    assert!(matches!(
+        &snapshot.rows[0].wait_info.as_ref().unwrap().target,
+        Some(crate::ui::live_work::WaitTarget::Run(id)) if id == "independent-run"
+    ));
+    assert!(
+        snapshot.rows[1]
+            .wait_info
+            .as_ref()
+            .unwrap()
+            .target
+            .is_none()
+    );
+    assert!(snapshot.rows[1].label.contains("Unknown target"));
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn normal_refresh_retires_only_the_observed_submission() {
     use crate::{

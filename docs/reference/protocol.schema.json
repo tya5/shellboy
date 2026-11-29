@@ -1961,6 +1961,22 @@
         {
           "properties": {
             "args": {
+              "$ref": "#/definitions/RunListArgs"
+            },
+            "command": {
+              "const": "run.list",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "args"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "args": {
               "$ref": "#/definitions/RunRetryArgs"
             },
             "command": {
@@ -12067,6 +12083,35 @@
           "additionalProperties": false,
           "properties": {
             "args": {
+              "$ref": "#/definitions/RunListArgs"
+            },
+            "command": {
+              "const": "run.list",
+              "type": "string"
+            },
+            "operation_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "origin": true,
+            "protocol_version": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "args",
+            "command",
+            "operation_id",
+            "protocol_version"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "args": {
               "$ref": "#/definitions/RunRetryArgs"
             },
             "command": {
@@ -13586,6 +13631,21 @@
       "title": "RunDetails",
       "type": "object"
     },
+    "RunListArgs": {
+      "additionalProperties": false,
+      "properties": {
+        "run_ids": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "run_ids"
+      ],
+      "type": "object"
+    },
     "RunModelRequests": {
       "properties": {
         "ceiling": {
@@ -13723,6 +13783,25 @@
           "type": "object"
         }
       ]
+    },
+    "RunSummary": {
+      "properties": {
+        "run_id": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/definitions/RunState"
+        },
+        "thread_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "run_id",
+        "thread_id",
+        "state"
+      ],
+      "type": "object"
     },
     "RunTarget": {
       "additionalProperties": false,
@@ -20507,6 +20586,22 @@
         "owned_execution_ids"
       ],
       "title": "RunDetails",
+      "type": "object"
+    },
+    "run.list": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/definitions/RunSummary"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "title": "RunListResult",
       "type": "object"
     },
     "run.retry": true,

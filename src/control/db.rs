@@ -1706,6 +1706,7 @@ impl Store {
                 &args.operation_id,
                 &self.instance_id,
             )?),
+            Command::RunList(args) => MutationResult::value(run_list(tx, args)?),
             Command::RunGet(args) => {
                 let mut details = run_details(tx, &args.run_id)?;
                 details.usage_totals = Some(saved_usage_for_detail(
@@ -3190,6 +3191,34 @@ pub(crate) fn saved_usage_for_detail(
         }
         Err(e) => Err(e),
     }
+}
+
+fn run_list(connection: &Connection, args: &RunListArgs) -> Result<RunListResult> {
+    let requested = serde_json::to_string(&args.run_ids).expect("string list serializes");
+    // Keep the request's bounded ID list outermost; each Run is a primary-key lookup.
+    let mut stmt = connection.prepare("SELECT r.id,r.thread_id,r.state FROM json_each(?1) requested CROSS JOIN run r ON r.id=requested.value ORDER BY requested.key").map_err(sql_error)?;
+    let rows = stmt
+        .query_map([requested], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })
+        .map_err(sql_error)?;
+    let items = rows
+        .map(|row| {
+            let (run_id, thread_id, state) = row.map_err(sql_error)?;
+            let state = serde_json::from_value(json!(state))
+                .map_err(|_| error(ErrorCode::InvalidState, "unknown saved Run state"))?;
+            Ok(RunSummary {
+                run_id,
+                thread_id,
+                state,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(RunListResult { items })
 }
 
 pub fn run_details(connection: &Connection, id: &str) -> Result<RunDetails> {

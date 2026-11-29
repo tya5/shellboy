@@ -1235,6 +1235,24 @@ impl Command {
                 nonempty(&a.operation_id, "operation_id")
             }
             Self::RunGet(a) => nonempty(&a.run_id, "run_id"),
+            Self::RunList(a) => {
+                if !(1..=MAX_LIST_LIMIT as usize).contains(&a.run_ids.len()) {
+                    return Err(ApiError::new(
+                        ErrorCode::InputLimit,
+                        format!("run_ids requires 1..={MAX_LIST_LIMIT} IDs"),
+                    ));
+                }
+                let mut seen = std::collections::HashSet::with_capacity(a.run_ids.len());
+                for id in &a.run_ids {
+                    nonempty(id, "Run ID")?;
+                    if id.len() > 256 || !seen.insert(id) {
+                        return Err(invalid(
+                            "run_ids must contain distinct IDs of at most 256 bytes",
+                        ));
+                    }
+                }
+                Ok(())
+            }
             Self::RunRetry(a) => {
                 nonempty(&a.run_id, "run_id")?;
                 if a.expected_turn.is_some() && a.expected_selection.is_some() {

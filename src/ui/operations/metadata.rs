@@ -682,6 +682,7 @@ fn operation_label_for(id: OperationId, language: crate::config::UiLanguage) -> 
             "操作 · 観測取消",
             "Operation · Cancel observation"
         ),
+        OperationId::RunList => local!(language, "作業 · 一覧", "Run · List"),
         OperationId::RunGet => local!(language, "作業 · 詳細", "Run · Details"),
         OperationId::RunRetry => local!(language, "作業 · 復旧を再試行", "Run · Retry recovery"),
         OperationId::RunStop => local!(language, "作業 · 停止", "Run · Stop"),
@@ -1036,6 +1037,11 @@ fn operation_meaning_for(id: OperationId, language: crate::config::UiLanguage) -
             "指定operation_idの観測だけを取り消します。対象の作業は停止しません。",
             "Cancel only the observation with the exact operation ID. The observed work is not stopped."
         ),
+        OperationId::RunList => local!(
+            language,
+            "指定したRunの状態と所有Threadを表示します。",
+            "Show state and owning Thread for the specified Runs."
+        ),
         OperationId::RunGet => local!(
             language,
             "Runの保存状態、現在のTurn、所有関係、子作業・shellと保存された復旧理由を表示します。",
@@ -1289,6 +1295,7 @@ fn field_label_for(id: FieldId, language: crate::config::UiLanguage) -> &'static
         FieldId::CommandContains => local!(language, "コマンドを含む", "Command contains"),
         FieldId::ExitCode => local!(language, "終了コード", "Exit code"),
         FieldId::Thread => local!(language, "会話ID", "Thread ID"),
+        FieldId::RunIds => local!(language, "作業IDの一覧", "Run IDs"),
         FieldId::Run => local!(language, "作業ID（Run）", "Run ID"),
         FieldId::RecoveryRun => local!(language, "復旧停止対象Run ID", "Recovery Run to stop"),
         FieldId::Attempt => local!(
@@ -1554,6 +1561,11 @@ fn field_help_for(id: FieldId, language: crate::config::UiLanguage) -> &'static 
             language,
             "対象の保存Threadを指定します。CLI省略時は認証済みモデルの自分のThreadだけが既定です。",
             "Specify the saved target Thread. On CLI, an authenticated model defaults only to its own Thread."
+        ),
+        FieldId::RunIds => local!(
+            language,
+            "読み取るRunの完全なIDを指定します。",
+            "Specify the full IDs of the Runs to read."
         ),
         FieldId::Run => local!(
             language,
