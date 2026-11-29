@@ -1799,9 +1799,19 @@ async fn a_reported_running_shell_can_be_backgrounded_immediately() {
         let detail = control.request(get(&revisit)).await.result.unwrap();
         assert_eq!(detail["held_by"], json!({"kind":"run_completion"}));
         {
-            let _busy = control.live.test_drivers().lock().await;
-            let detail = control.request(message_get.clone()).await.result.unwrap();
-            assert_eq!(detail["held_by"], json!({"kind":"unknown"}));
+            let busy = control.live.test_drivers().lock().await;
+            let lookup = control.live.test_hold_lookup.notified();
+            tokio::pin!(lookup);
+            lookup.as_mut().enable();
+            let read = control.request(message_get.clone());
+            tokio::pin!(read);
+            tokio::select! {
+                _ = &mut lookup => {},
+                reply = &mut read => panic!("hold read completed while the registry was busy: {reply:?}"),
+            }
+            drop(busy);
+            let detail = read.await.result.unwrap();
+            assert_eq!(detail["held_by"], json!({"kind":"foreground_shell","execution_id":execution}));
         }
         let accepted = if wire {
             let wrong = control.request(Request::new(format!("{}:stale", owner.operation_epoch.current()), Command::ShellBackground(crate::protocol::ExecutionTarget { execution_id: "stale".into() }))).await;
