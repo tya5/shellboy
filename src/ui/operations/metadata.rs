@@ -656,6 +656,11 @@ fn operation_label_for(id: OperationId, language: crate::config::UiLanguage) -> 
         OperationId::ThreadSet => local!(language, "会話 · 設定", "Conversation · Settings"),
         OperationId::MessageReply => local!(language, "依頼 · 返信", "Message · Reply"),
         OperationId::MessageSend => local!(language, "依頼 · 送信", "Message · Send"),
+        OperationId::MessageRecipients => local!(
+            language,
+            "依頼 · 名前付き宛先",
+            "Message · Named recipients"
+        ),
         OperationId::MessageList => {
             local!(language, "依頼 · 返信待ち", "Message · Pending replies")
         }
@@ -997,6 +1002,11 @@ fn operation_meaning_for(id: OperationId, language: crate::config::UiLanguage) -
             language,
             "指定Threadへ入力を保存します。受付、Run・Turnへの採用、回答完了は個別に追跡します。",
             "Save input to the specified Thread. Receipt, Run and Turn assignment, and response completion are tracked separately."
+        ),
+        OperationId::MessageRecipients => local!(
+            language,
+            "回答待ちの依頼がある名前付き宛先と件数を一覧します。",
+            "List named recipients with pending asks and their counts."
         ),
         OperationId::MessageList => local!(
             language,

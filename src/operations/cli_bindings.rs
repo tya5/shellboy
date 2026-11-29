@@ -483,6 +483,12 @@ const MEANINGS: &[Meaning] = &[
         None,
     ),
     (
+        OperationId::MessageRecipients,
+        &["message", "recipients"],
+        &[("limit", FieldId::Limit), ("cursor", FieldId::Cursor)],
+        None,
+    ),
+    (
         OperationId::MessageList,
         &["message", "list"],
         &[

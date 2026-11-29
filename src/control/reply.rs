@@ -137,6 +137,73 @@ pub(super) fn pending_counts(
     })
 }
 
+pub(super) fn named_recipients(
+    db: &Connection,
+    args: &crate::protocol::MessageRecipientsArgs,
+) -> Result<crate::protocol::MessageRecipientsPage, crate::protocol::ApiError> {
+    use crate::protocol::{
+        NamedRecipient, NoListFilters, PageCursor, PendingReplyCount, RecordPage,
+    };
+    const SCOPE: &str = "message.recipients";
+    const NEXT: &str = concat!(
+        "SELECT json_extract(r.result_json,'$.ask_name') FROM receipt r INDEXED BY receipt_pending_to WHERE ",
+        open_reply!("r."),
+        " AND json_extract(r.result_json,'$.ask_name')>?1 ORDER BY json_extract(r.result_json,'$.ask_name') LIMIT 1"
+    );
+    let mut after = match &args.cursor {
+        Some(token) => PageCursor::decode_live(token, SCOPE, "", 0, None)?.last_sort_key,
+        None => String::new(),
+    };
+    let (index, predicate, _) = pending_direction(None, None, Some(""));
+    let cap = crate::protocol::MAX_PENDING_REPLY_DUTIES;
+    let mut read = || -> rusqlite::Result<(Vec<NamedRecipient>, bool)> {
+        let mut next = db.prepare(NEXT)?;
+        let mut count = db.prepare(&count_sql(index, predicate))?;
+        let mut items = Vec::new();
+        // Seek past each name instead of scanning all asks in that name's range.
+        for _ in 0..args.limit {
+            let Some(name) = next
+                .query_row([&after], |row| row.get::<_, String>(0))
+                .optional()?
+            else {
+                return Ok((items, false));
+            };
+            let pending: u64 = count.query_row(params![name, cap + 1], |row| row.get(0))?;
+            after.clone_from(&name);
+            items.push(NamedRecipient {
+                name,
+                pending: PendingReplyCount {
+                    count: pending,
+                    exact: pending <= cap,
+                },
+            });
+        }
+        let more = next.query_row([&after], |_| Ok(())).optional()?.is_some();
+        Ok((items, more))
+    };
+    let (items, more) = read().map_err(|error| crate::app::storage_error(error.into()))?;
+    let next_cursor = more
+        .then(|| {
+            PageCursor {
+                version: 2,
+                scope: SCOPE.into(),
+                filter: String::new(),
+                last_sort_key: after,
+                watermark: 0,
+                revision: 0,
+                encoding: None,
+            }
+            .encode()
+        })
+        .transpose()?;
+    Ok(RecordPage::new(
+        args.limit,
+        NoListFilters {},
+        items,
+        next_cursor,
+    ))
+}
+
 pub(super) fn list_pending(
     db: &Connection,
     args: &crate::protocol::MessageListArgs,

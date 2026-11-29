@@ -860,7 +860,7 @@ The adopted [reply design](reply-expected-messages.md) adds `message.ask` (repla
 `message.reply` (`message_id`, text, optional sender label),
 `reply_received` to wait conditions, and `reply_cancelled` to cancel outcomes.
 `message.get` removes `answer_node_id` in favor of optional `expect_reply`,
-`reply`, and `reply_to`. `thread.get` exposes `pending_replies` `{owed_by, asked_by}` counts (`{count, exact}`, exact through 16); `message.list` pages the duties.
+`reply`, and `reply_to`. `thread.get` exposes `pending_replies` `{owed_by, asked_by}` counts (`{count, exact}`, exact through 16); `message.list` pages the duties. `message.recipients` takes `limit` (1–200, default 50) and an optional live `cursor`, and pages `{name, pending: {count, exact}}` in name order for named recipients only; `count` is exact through 16 and a lower bound of 17 beyond that.
 Reply eligibility, authority, body creation, delivery, and terminal-state CAS
 commit atomically. Operation replay returns the saved result, not a second
 reply. The receiving Thread's model, or a caller without an Origin, may reply after application.

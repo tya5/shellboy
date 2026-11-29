@@ -1467,3 +1467,89 @@ async fn id_resolve_is_a_receipt_free_observation() {
     assert_eq!(receipt_count, 0);
     store.database.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn named_recipients_page_live_counts_without_thread_duties() {
+    use serde_json::json;
+    let (_root, store) = fixture().await;
+    let origin = Origin {
+        instance_id: "fixture".into(),
+        thread_id: "sender".into(),
+        run_id: "run".into(),
+        turn_id: "turn".into(),
+        execution_id: "shell".into(),
+        token: "synthetic".into(),
+    };
+    let ask = |name: &str| {
+        request(Command::MessageAsk(MessageAskArgs {
+            thread_id: None,
+            to: Some(name.into()),
+            text: "Synthetic question".into(),
+            deliver: Deliver::Next,
+            human: false,
+            sender_label: None,
+        }))
+    };
+    let page = |cursor| {
+        request(Command::MessageRecipients(MessageRecipientsArgs {
+            limit: 1,
+            cursor,
+        }))
+    };
+    let single = store
+        .execute(ask("zeta"), Some(origin.clone()))
+        .await
+        .unwrap()
+        .result;
+    let second = Origin {
+        thread_id: "recipient".into(),
+        ..origin.clone()
+    };
+    for sender in [&origin, &second] {
+        for _ in 0..(MAX_PENDING_REPLY_DUTIES / 2 + 1) {
+            store
+                .execute(ask("alpha"), Some(sender.clone()))
+                .await
+                .unwrap();
+        }
+    }
+    store
+        .execute(request(send(true)), Some(origin))
+        .await
+        .unwrap();
+    let first = store.execute(page(None), None).await.unwrap().result;
+    crate::operation_result_schema::assert_result("message.recipients", &first);
+    assert_eq!(
+        first["items"],
+        json!([{"name":"alpha","pending":{"count":MAX_PENDING_REPLY_DUTIES+1,"exact":false}}])
+    );
+    let cursor = first["next_cursor"].as_str().unwrap().to_owned();
+    let last = store
+        .execute(page(Some(cursor.clone())), None)
+        .await
+        .unwrap()
+        .result;
+    assert_eq!(
+        last["items"],
+        json!([{"name":"zeta","pending":{"count":1,"exact":true}}])
+    );
+    assert!(last.get("next_cursor").is_none());
+    store
+        .execute(
+            request(Command::MessageReply(MessageReplyArgs {
+                message_id: single["message_id"].as_str().unwrap().into(),
+                text: "Synthetic answer".into(),
+                sender_label: None,
+            })),
+            None,
+        )
+        .await
+        .unwrap();
+    let last = store
+        .execute(page(Some(cursor)), None)
+        .await
+        .unwrap()
+        .result;
+    assert_eq!(last["items"], json!([]));
+    assert!(last.get("next_cursor").is_none());
+}
