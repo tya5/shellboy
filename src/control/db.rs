@@ -732,8 +732,7 @@ impl Store {
                     return Ok(Some(saved));
                 }
                 if !epoch.admits(&operation) {
-                    return Err(StorageError::from(error(
-                        ErrorCode::OperationExpired,
+                    return Err(StorageError::from(super::receipt::epoch_stale(
                         "Unknown draft operation belongs to an earlier owner",
                     )));
                 }
@@ -770,8 +769,7 @@ impl Store {
                         )));
                     }
                 } else if !epoch.admits(&operation) {
-                    return Err(StorageError::from(error(
-                        ErrorCode::OperationExpired,
+                    return Err(StorageError::from(super::receipt::epoch_stale(
                         "Draft submission has no active owner operation identity",
                     )));
                 }
@@ -993,7 +991,7 @@ impl Store {
                 }else{RuntimeReservation::Pending};
                 return Ok(Ok(result));
             }
-            if !epoch.admits(&operation_id) {return Ok(Err(error(ErrorCode::OperationExpired,"unknown operation from an earlier operation epoch cannot execute")));}
+            if !epoch.admits(&operation_id) {return Ok(Err(super::receipt::epoch_stale("unknown operation from an earlier operation epoch cannot execute")));}
             if let Some(error)=preflight {return Ok(Err(error));}
             if let Err(error)=super::receipt::reserve(&tx,&instance_id,&operation_id,&serde_json::to_string(&caller.as_ref().map(|origin|origin.identity())).unwrap(),&fingerprint,&chrono::Utc::now().to_rfc3339(),admission) {
                 if error.code==ErrorCode::StorageLimit {tx.commit()?; *pressure=true;}
@@ -1264,8 +1262,7 @@ impl Store {
             return Ok(saved);
         }
         if !self.operation_epoch.admits(operation_id) {
-            return Err(error(
-                ErrorCode::OperationExpired,
+            return Err(super::receipt::epoch_stale(
                 "unknown operation from an earlier operation epoch cannot execute",
             ));
         }
@@ -4497,11 +4494,26 @@ mod receipt_wait_tests {
         })
         .await
         .unwrap();
-        let refused = call(format!("{epoch}:never-admitted")).await;
-        let details = refused.error.unwrap().details.unwrap();
+        let roller = format!("{epoch}:never-admitted");
+        let stale = format!("{epoch}:minted-before-roll");
+        let refused = call(roller.clone()).await.error.unwrap();
+        assert_eq!(refused.code, ErrorCode::StorageLimit);
+        let details = refused.details.unwrap();
         assert_eq!(details["reason"], "operation_epoch_rolled");
         assert_eq!(details["request_may_have_been_applied"], false);
         assert_ne!(control.store.operation_epoch.current(), epoch);
+
+        // Both an unused ID minted before the roll and the refused roller ID
+        // are now unknown old IDs. Neither reply certifies prior non-application.
+        for id in [stale, roller] {
+            let response = call(id.clone()).await;
+            assert_eq!(response.operation_id, id);
+            let refused = response.error.unwrap();
+            assert_eq!(refused.code, ErrorCode::OperationExpired);
+            let details = refused.details.unwrap();
+            assert_eq!(details["reason"], "operation_epoch_stale");
+            assert_eq!(details["request_may_have_been_applied"], true);
+        }
         release_tx.send(()).unwrap();
         let first = first.await.unwrap();
         assert_eq!(first.operation_id, same);
