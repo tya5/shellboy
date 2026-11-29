@@ -178,6 +178,7 @@ impl<W: Write> Chat<'_, W> {
                 include_descendant_count: false,
                 include_activity: false,
                 include_detail: false,
+                include_availability: false,
                 thread_ids: None,
                 state: None,
                 order: Default::default(),

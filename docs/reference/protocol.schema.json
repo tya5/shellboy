@@ -9702,6 +9702,15 @@
     "Page": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
+        "availability": {
+          "items": {
+            "$ref": "#/definitions/ThreadAvailabilityEntry"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "filters": {
           "$ref": "#/definitions/ThreadListFilters"
         },
@@ -15749,6 +15758,29 @@
       },
       "type": "object"
     },
+    "ThreadAvailability": {
+      "enum": [
+        "available",
+        "deleted",
+        "missing"
+      ],
+      "type": "string"
+    },
+    "ThreadAvailabilityEntry": {
+      "properties": {
+        "availability": {
+          "$ref": "#/definitions/ThreadAvailability"
+        },
+        "thread_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "availability",
+        "thread_id"
+      ],
+      "type": "object"
+    },
     "ThreadBranchesArgs": {
       "additionalProperties": false,
       "properties": {
@@ -16277,6 +16309,9 @@
           ]
         },
         "include_activity": {
+          "type": "boolean"
+        },
+        "include_availability": {
           "type": "boolean"
         },
         "include_descendant_count": {
@@ -21266,6 +21301,15 @@
     "thread.list": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
+        "availability": {
+          "items": {
+            "$ref": "#/definitions/ThreadAvailabilityEntry"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "filters": {
           "$ref": "#/definitions/ThreadListFilters"
         },

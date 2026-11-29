@@ -68,7 +68,7 @@ pub(crate) fn thread_list(
             ids = matching;
         }
         let items = summaries_by_id(connection, &ids)?;
-        return observation(
+        let mut page = observation(
             connection,
             args,
             MAX_LIST_LIMIT,
@@ -76,7 +76,11 @@ pub(crate) fn thread_list(
             items,
             None,
             (read_sequence, root_count),
-        );
+        )?;
+        if args.include_availability {
+            page.availability = Some(availability_by_id(connection, &ids)?);
+        }
+        return Ok(page);
     }
     let order = effective_order(args);
     let filter = args.query.as_deref().unwrap_or("");
@@ -246,6 +250,7 @@ fn observation(
         }
     }
     Ok(ThreadListPage {
+        availability: None,
         items,
         limit,
         filters: list_filters(args, has_query),
@@ -534,6 +539,31 @@ fn attach_tags(connection: &Connection, items: &mut [ThreadSummary]) -> Result<(
         item.tags = tagged.remove(&item.thread_id).unwrap_or_default();
     }
     Ok(())
+}
+
+fn availability_by_id(
+    connection: &Connection,
+    ids: &[String],
+) -> Result<Vec<ThreadAvailabilityEntry>> {
+    let mut probe = connection
+        .prepare_cached("SELECT deleted_at IS NOT NULL FROM thread WHERE id=?1")
+        .map_err(sql_error)?;
+    ids.iter()
+        .map(|id| {
+            let deleted = probe
+                .query_row([id], |row| row.get::<_, bool>(0))
+                .optional()
+                .map_err(sql_error)?;
+            Ok(ThreadAvailabilityEntry {
+                thread_id: id.clone(),
+                availability: match deleted {
+                    Some(false) => ThreadAvailability::Available,
+                    Some(true) => ThreadAvailability::Deleted,
+                    None => ThreadAvailability::Missing,
+                },
+            })
+        })
+        .collect()
 }
 
 fn summaries_by_id(connection: &Connection, ids: &[String]) -> Result<Vec<ThreadSummary>> {

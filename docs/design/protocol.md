@@ -195,12 +195,13 @@ The current joins read each fact from its single stored source; they are not
 storage defects. When these interfaces are next touched, or during the pre-1.0
 API cleanup, let each list return its own object's facts and let clients join by
 ID. This section is a plan, not the current wire contract: no release dependency,
-wire change, migration, stored copy, or screen-specific endpoint now.
+migration, stored copy, or screen-specific endpoint. The exact Thread availability
+reader below is implemented; client composition is still planned.
 
 | Bundle | Replacement and minimum generic read change |
 | --- | --- |
 | `artifact.list.owner_title` | Resolve distinct `thread_id`s with `thread.list(thread_ids)`. `thread.get(thread_id)` already reads one; the exact list already supports one or many (up to 200, no discovery cursor). No new reader or field for titles. |
-| `ThreadListDetail` parent title and deletion | Use the child's `parent_thread_id` and the same exact Thread list for parent titles. It omits deleted rows; omission alone is not proof of deletion. To preserve the explicit deleted state, add opt-in per-ID availability on that exact Thread read, distinguishing a retained tombstone from a missing ID without exposing a deleted title. |
+| `ThreadListDetail` parent title and deletion | Use the child's `parent_thread_id` and the same exact Thread list for parent titles. Opt into `include_availability` to distinguish a retained tombstone from a missing ID without exposing a deleted title. |
 | `ThreadListDetail.shell` | `shell.get(execution_id)` reads one execution; `shell.list` has neither exact execution IDs nor a batched Run scope. Add an exact `execution_ids` selector with bounded Shell facts for known IDs. Watch knows the latest Run IDs, not necessarily the first active execution IDs: batch the `shell.list` active selection by exact Run scopes, with a per-Run bound and the existing first-shell ordering, not a global limit that can starve a Run. Return bounded command text, state, start and last-output facts from the Shell reader. |
 | `ThreadListDetail.pending_messages` | `message.get(message_id)` reads one saved message; `message.list` is a reply-duty query, not the queue of not-yet-admitted messages. The count needs a message-owned pending summary keyed by exact target Thread IDs (same form for one or many), using the existing pending-delivery predicate. A list of message IDs does not discover these counts; do not add that batch until a consumer already has message IDs. Report completeness if a count is bounded; unavailable is not zero. |
 | `ThreadListDetail` recovery and answer | Keep latest Run/Turn identities from Thread activity. `run.get(run_id)` and `turn.get(turn_id)` are singular. Add bounded exact-ID summary forms, without the full-detail usage walks; Watch needs only the Turn batch here. The Turn reader owns the typed recovery error and its limit flag (today `turn.get` exposes a hint) and already provides the answer node ID as `end_message_node_id`. Follow that ID with `history.read`: `node_id` reads one body, and `node_ids` already batches observations but does not return excerpts. Add a bounded excerpt projection to the exact-node form, retaining per-node availability and explicit truncation. |
@@ -438,6 +439,13 @@ order, including archived Threads, omitting unknown/deleted IDs. An empty set
 returns no items. There is no continuation; `limit` is validated but does not
 truncate this result. Do not combine it with a cursor, nondefault order or
 list filters.
+
+Native clients can opt into `include_availability: true` (#488) with 1–200
+exact IDs (each at most 256 bytes), without `root` or `state`. The same read
+includes `availability` in request order, one `{thread_id, availability}`
+entry per ID: `available` (including archived), `deleted` (retained tombstone)
+or `missing` (no record). Deleted and missing IDs still have no summary or
+title in `items`. Omit the option to keep the ordinary exact list shape.
 
 The optional `state` filter (#378) matches the row's `state`, not `activity`:
 `idle`, `live`, `stopping`, `preparing`, `running`, `waiting`, `recovery_wait`,

@@ -1474,7 +1474,7 @@ impl ThreadListState {
         }
     }
 }
-args!(ThreadListArgs { #[serde(default, skip_serializing_if = "Option::is_none")] root: Option<String>, #[serde(default, skip_serializing_if = "std::ops::Not::not")] include_descendant_count: bool, #[serde(default, skip_serializing_if = "std::ops::Not::not")] include_activity: bool, #[serde(default, skip_serializing_if = "std::ops::Not::not")] include_detail: bool, #[serde(default, skip_serializing_if = "Option::is_none")] state: Option<ThreadListState>, #[serde(default, skip_serializing_if = "Option::is_none")] thread_ids: Option<Vec<String>>, #[serde(default, skip_serializing_if = "ThreadListOrder::is_created")] order: ThreadListOrder, #[serde(default = "list_limit")] limit: u32, #[serde(default)] cursor: Option<String>, #[serde(default)] query: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] awaiting: Option<String>, #[serde(default, skip_serializing_if = "ArchivedFilter::is_exclude")] archived: ArchivedFilter, #[serde(default, skip_serializing_if = "Vec::is_empty")] tags: Vec<String>, #[serde(default, skip_serializing_if = "Option::is_none")] cwd: Option<String> });
+args!(ThreadListArgs { #[serde(default, skip_serializing_if = "Option::is_none")] root: Option<String>, #[serde(default, skip_serializing_if = "std::ops::Not::not")] include_descendant_count: bool, #[serde(default, skip_serializing_if = "std::ops::Not::not")] include_activity: bool, #[serde(default, skip_serializing_if = "std::ops::Not::not")] include_detail: bool, #[serde(default, skip_serializing_if = "std::ops::Not::not")] include_availability: bool, #[serde(default, skip_serializing_if = "Option::is_none")] state: Option<ThreadListState>, #[serde(default, skip_serializing_if = "Option::is_none")] thread_ids: Option<Vec<String>>, #[serde(default, skip_serializing_if = "ThreadListOrder::is_created")] order: ThreadListOrder, #[serde(default = "list_limit")] limit: u32, #[serde(default)] cursor: Option<String>, #[serde(default)] query: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] awaiting: Option<String>, #[serde(default, skip_serializing_if = "ArchivedFilter::is_exclude")] archived: ArchivedFilter, #[serde(default, skip_serializing_if = "Vec::is_empty")] tags: Vec<String>, #[serde(default, skip_serializing_if = "Option::is_none")] cwd: Option<String> });
 impl Default for ThreadListArgs {
     fn default() -> Self {
         Self {
@@ -1482,6 +1482,7 @@ impl Default for ThreadListArgs {
             include_descendant_count: false,
             include_activity: false,
             include_detail: false,
+            include_availability: false,
             thread_ids: None,
             state: None,
             order: ThreadListOrder::default(),
@@ -2521,7 +2522,13 @@ record!(ThreadListFilters {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")] cwd_omitted: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")] query_omitted: bool,
 });
+states!(ThreadAvailability { Available => "available", Deleted => "deleted", Missing => "missing" });
+record!(ThreadAvailabilityEntry {
+    thread_id: String,
+    availability: ThreadAvailability
+});
 record!(ThreadListPage {
+    #[serde(default, skip_serializing_if = "Option::is_none")] availability: Option<Vec<ThreadAvailabilityEntry>>,
     items: Vec<ThreadSummary>,
     limit: u32,
     filters: ThreadListFilters,
