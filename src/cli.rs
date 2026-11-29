@@ -2519,6 +2519,7 @@ impl Cli {
                         ));
                     }
                     C::HistoryRead(wire::HistoryReadArgs {
+                        excerpt_chars: None,
                         node_ids: (!body_mode).then(|| std::mem::take(&mut a.node_ids)),
                         display: a
                             .offset

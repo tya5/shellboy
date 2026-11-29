@@ -683,6 +683,7 @@ impl<'a> HistoryReader<'a> {
             }
             use crate::protocol::{Command, HistoryNodeAvailability, HistoryNodeSelection, HistoryReadArgs};
             let observation: HistoryNodeSelection = owner.call(Command::HistoryRead(HistoryReadArgs {
+                excerpt_chars: None,
                 node_ids: Some(node_ids.clone()), node_id: String::new(), display: None,
                 end_message_only: false, parts: false, limit_bytes: crate::protocol::MAX_BODY_BYTES,
                 cursor: None, encoding: "UTF-8".into(),

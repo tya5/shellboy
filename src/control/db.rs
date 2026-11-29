@@ -5631,6 +5631,7 @@ mod agents_reference_tests {
                     let body = history::read_node_body(
                         db,
                         &HistoryReadArgs {
+                            excerpt_chars: None,
                             node_ids: None,
                             display: None,
                             end_message_only: false,

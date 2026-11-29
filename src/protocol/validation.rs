@@ -735,7 +735,13 @@ impl HistoryReadArgs {
             {
                 return Err(invalid("Expected a bounded list of distinct node IDs"));
             }
+            if let Some(chars) = self.excerpt_chars {
+                limit(chars, MAX_HISTORY_EXCERPT_CHARS)?;
+            }
             return Ok(());
+        }
+        if self.excerpt_chars.is_some() {
+            return Err(invalid("excerpt_chars requires node_ids"));
         }
         nonempty(&self.node_id, "node_id")?;
         nonempty(&self.encoding, "encoding")?;

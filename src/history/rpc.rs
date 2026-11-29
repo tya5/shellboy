@@ -16,7 +16,7 @@ pub(crate) fn read(
         return finish(
             "history.read",
             operation,
-            serialize(observe_nodes(db, ids, next_sequence())?)?,
+            serialize(observe_nodes(db, ids, args.excerpt_chars, next_sequence())?)?,
         );
     }
     let (body, parts) = read_node(db, args)?;
@@ -31,6 +31,7 @@ pub(crate) fn read(
 fn observe_nodes(
     db: &Connection,
     ids: &[String],
+    excerpt_chars: Option<u32>,
     read_sequence: u64,
 ) -> Result<crate::protocol::HistoryNodeSelection, ApiError> {
     use crate::protocol::{
@@ -38,17 +39,18 @@ fn observe_nodes(
     };
     use rusqlite::OptionalExtension;
     let mut items = Vec::with_capacity(ids.len());
+    let mut source_left = 4 * super::items::NODE_SOURCE_BYTES as i64;
     let mut query = db.prepare(
-        "SELECT payload_revision,deleted_reason IS NOT NULL OR payload_json IS NULL FROM node WHERE id=?1",
+        "SELECT payload_revision,deleted_reason IS NOT NULL OR payload_json IS NULL,payload_bytes FROM node WHERE id=?1",
     ).map_err(super::sql_error)?;
     for id in ids {
-        let saved: Option<(i64, bool)> = query
-            .query_row([id], |r| Ok((r.get(0)?, r.get(1)?)))
+        let saved: Option<(i64, bool, i64)> = query
+            .query_row([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
             .optional()
             .map_err(super::sql_error)?;
         let availability = match saved {
-            None | Some((_, true)) => State::Tombstoned,
-            Some((_, false)) => {
+            None | Some((_, true, _)) => State::Tombstoned,
+            Some((_, false, _)) => {
                 if super::reachability::searchable(db, id).map_err(super::sql_error)? {
                     State::Available
                 } else if super::reachability::released_by_prune(db, id)
@@ -60,10 +62,27 @@ fn observe_nodes(
                 }
             }
         };
+        let (mut excerpt, mut excerpt_truncated) = (None, None);
+        if let (State::Available, Some(chars), Some((_, _, bytes))) =
+            (availability, excerpt_chars, saved)
+        {
+            excerpt_truncated = Some(true);
+            if bytes > 0
+                && bytes <= source_left
+                && let Some((body, _)) = window::load_admitted_payload(db, id, bytes)?
+            {
+                source_left -= bytes;
+                let (text, _, truncated) = super::list::project_excerpt(Some(&body), None, chars);
+                excerpt = Some(text);
+                excerpt_truncated = Some(truncated);
+            }
+        }
         items.push(HistoryNodeObservation {
             node_id: id.clone(),
             availability,
-            source_revision: saved.map(|(revision, _)| revision),
+            source_revision: saved.map(|(revision, _, _)| revision),
+            excerpt,
+            excerpt_truncated,
             tools: Vec::new(),
             tools_truncated: false,
             notice: None,

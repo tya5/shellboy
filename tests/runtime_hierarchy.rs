@@ -209,6 +209,7 @@ async fn full_history(owner: &DataOwner, node: &str) -> String {
     loop {
         let body = shellboy::history::History::new(owner.db.clone())
             .read(HistoryReadArgs {
+                excerpt_chars: None,
                 node_ids: None,
                 display: None,
                 end_message_only: false,
@@ -505,6 +506,7 @@ async fn restart_exposes_interrupted_waits_and_assignments_only_on_explicit_new_
     );
     let original = shellboy::history::History::new(owner.db.clone())
         .read(HistoryReadArgs {
+            excerpt_chars: None,
             node_ids: None,
             display: None,
             end_message_only: false,

@@ -1712,7 +1712,7 @@ args!(HistoryDisplayRead {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     selection: Option<HistoryDisplaySelection>
 });
-args!(HistoryReadArgs { #[serde(default, skip_serializing_if = "Option::is_none")] display: Option<HistoryDisplayRead>, #[serde(default, skip_serializing_if = "is_false")] end_message_only: bool, #[serde(default, skip_serializing_if = "is_false")] parts: bool, #[serde(default, skip_serializing_if = "String::is_empty")] node_id: String, #[serde(default, skip_serializing_if = "Option::is_none")] node_ids: Option<Vec<String>>, #[serde(default = "body_limit")] limit_bytes: u32, #[serde(default)] cursor: Option<String>, #[serde(default = "utf8")] encoding: String });
+args!(HistoryReadArgs { #[serde(default, skip_serializing_if = "Option::is_none")] excerpt_chars: Option<u32>, #[serde(default, skip_serializing_if = "Option::is_none")] display: Option<HistoryDisplayRead>, #[serde(default, skip_serializing_if = "is_false")] end_message_only: bool, #[serde(default, skip_serializing_if = "is_false")] parts: bool, #[serde(default, skip_serializing_if = "String::is_empty")] node_id: String, #[serde(default, skip_serializing_if = "Option::is_none")] node_ids: Option<Vec<String>>, #[serde(default = "body_limit")] limit_bytes: u32, #[serde(default)] cursor: Option<String>, #[serde(default = "utf8")] encoding: String });
 args!(HistorySearchArgs {
     query: String,
     #[serde(default = "search_limit")]
@@ -3362,6 +3362,8 @@ record!(HistoryNodeSelection {
     read_sequence: u64, observed_at: String, items: Vec<HistoryNodeObservation>
 });
 record!(HistoryNodeObservation {
+    #[serde(skip_serializing_if = "Option::is_none")] excerpt: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")] excerpt_truncated: Option<bool>,
     node_id: String, availability: HistoryNodeAvailability, source_revision: Option<i64>,
     tools: Vec<HistoryWindowToolCall>, tools_truncated: bool,
     #[serde(skip_serializing_if = "Option::is_none")] notice: Option<HistoryWindowNotice>

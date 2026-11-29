@@ -202,6 +202,7 @@ impl Session {
             .request(
                 "capability",
                 Command::HistoryRead(HistoryReadArgs {
+                    excerpt_chars: None,
                     node_ids: None,
                     display: None,
                     end_message_only: true,
@@ -551,6 +552,7 @@ impl Session {
                 .request(
                     "answer",
                     Command::HistoryRead(HistoryReadArgs {
+                        excerpt_chars: None,
                         node_ids: None,
                         display: None,
                         end_message_only: mode != ResultMode::Reply,

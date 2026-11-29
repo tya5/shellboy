@@ -145,6 +145,7 @@ impl Owner<'_> {
         position: HistoryDisplayPosition,
     ) -> Result<DisplayExtent, ApiError> {
         let mut args = HistoryReadArgs {
+            excerpt_chars: None,
             node_ids: None,
             display: Some(HistoryDisplayRead {
                 position,
