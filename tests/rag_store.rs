@@ -2271,7 +2271,8 @@ async fn shared_semantic_search_uses_matching_spaces_and_reports_incompatible_on
     for root in [&personal, &compatible, &mismatch] {
         std::fs::create_dir(root).unwrap();
     }
-    let (requests, _, fixture) = proxy(&personal).await;
+    let (gate, mut arrivals) = mpsc::channel(1);
+    let (requests, _, fixture) = proxy_with_gate(&personal, Some(gate)).await;
     let config = std::fs::read_to_string(personal.join("config.toml")).unwrap();
     std::fs::write(
         compatible.join("config.toml"),
@@ -2364,6 +2365,38 @@ async fn shared_semantic_search_uses_matching_spaces_and_reports_incompatible_on
     assert_eq!(status(&result, "compatible"), "keyword_only");
     assert!(result["result"]["items"].as_array().unwrap().is_empty());
     assert_eq!(requests.load(Ordering::SeqCst), before + 2);
+    let mut delayed = search(
+        SearchMode::Semantic,
+        vec![format!(
+            "compatible={}",
+            dir.path().join("compatible/knowledge.db").display()
+        )],
+    );
+    if let RagCommand::Search { query, .. } = &mut delayed {
+        *query = "DELAY release".into();
+    }
+    let publish = async {
+        let release = held_query(&mut arrivals).await;
+        std::fs::write(personal.join("note.txt"), "new personal publication").unwrap();
+        assert_eq!(
+            index(&personal, None, IndexMode::Semantic).await["ok"],
+            true
+        );
+        release.send(()).unwrap();
+    };
+    let (result, ()) = tokio::join!(call(&personal, delayed), publish);
+    assert_eq!(status(&result, "personal"), "ok", "{result}");
+    assert!(
+        result["result"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|hit| hit["store"] == "personal"
+                && hit["excerpt"]
+                    .as_str()
+                    .unwrap()
+                    .contains("release personal"))
+    );
     fixture.abort();
     assert!(fixture.await.unwrap_err().is_cancelled());
 }

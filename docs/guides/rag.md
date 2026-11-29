@@ -71,7 +71,8 @@ Check `store_status` before concluding there are no more matches. A store with
 no hits even when matches exist. Other stores are still searched; there is no
 multi-store continuation. Hybrid reports `keyword_only` for
 incompatible or unprepared semantic indexes; semantic reports `rebuild_needed`.
-Searching never rebuilds a shared store.
+Searching never rebuilds a shared store. If a snapshot needs a storage upgrade,
+its producer runs `rag init` on the writable database and republishes it.
 
 ## Semantic search and multiple scopes
 

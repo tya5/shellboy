@@ -640,23 +640,50 @@ fn shared_search_reports_incomplete_coverage_even_with_a_small_output_limit() {
     );
     call(root, &["index"], true);
     let selector = format!("team={}", root.join("knowledge.db").display());
-    let found = call(
-        personal.path(),
-        &[
-            "search",
-            "--query",
-            "SHELLBOY_KNOWLEDGE_OLD",
-            "--shared",
-            &selector,
-            "--limit",
-            "1",
-        ],
-        true,
-    );
+    let search = |limit, ok| {
+        call(
+            personal.path(),
+            &[
+                "search",
+                "--query",
+                "SHELLBOY_KNOWLEDGE_OLD",
+                "--shared",
+                &selector,
+                "--limit",
+                limit,
+            ],
+            ok,
+        )
+    };
+    let found = search("1", true);
     assert_eq!(found["result"]["items"][0]["store"], "personal");
     let statuses = found["result"]["store_status"].as_array().unwrap();
     for (name, coverage) in [("personal", "complete"), ("team", "incomplete")] {
         let status = statuses.iter().find(|item| item["store"] == name).unwrap();
         assert_eq!(status["coverage"], coverage, "{found}");
     }
+    for index in 1..=shellboy::protocol::MAX_LIST_LIMIT {
+        std::fs::remove_file(root.join("knowledge").join(format!("note-{index:03}.md"))).unwrap();
+    }
+    call(root, &["index"], true);
+    assert!(
+        search("2", true)["result"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|hit| hit["store"] == "team" && hit["title"] == "note-000.md")
+    );
+    rusqlite::Connection::open(root.join("knowledge.db"))
+        .unwrap()
+        .execute_batch("DROP INDEX documents_active_revision; PRAGMA wal_checkpoint(TRUNCATE);")
+        .unwrap();
+    assert_eq!(
+        search("2", false)["result"]["store_status"][1]["state"],
+        "rebuild_needed"
+    );
+    call(root, &["init"], true);
+    assert_eq!(
+        search("2", true)["result"]["store_status"][1]["state"],
+        "ok"
+    );
 }
