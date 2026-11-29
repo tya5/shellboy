@@ -15776,8 +15776,8 @@
         }
       },
       "required": [
-        "availability",
-        "thread_id"
+        "thread_id",
+        "availability"
       ],
       "type": "object"
     },
