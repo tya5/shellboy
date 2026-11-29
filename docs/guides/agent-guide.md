@@ -1205,6 +1205,11 @@ Every summary carries `created_at`; for Threads created before schema 54,
 created_at is the earliest recorded activity. If none was recorded, it is null.
 Creation order puts null last and breaks ties by descending Thread ID.
 
+Native protocol clients resolving known Thread IDs can use `thread.list` with
+`thread_ids` and `include_availability: true` to tell a retained deleted Thread
+from an unknown ID. This exact read has no cursor; only available Threads have
+summaries. There is no new CLI flag.
+
 To tidy mass-produced Threads, archive finished ones instead of deleting them: `shellboy thread archive --thread ID_1 --thread ID_2` (up to 200 IDs per call; add `--descendants` to include each Thread's children) hides them from the default `shellboy thread list` and changes nothing else (history, search, usage and messages still work, no storage is freed, `updated_at` does not move). There is no archive-by-filter command, so choose the IDs yourself: read `shellboy thread list --limit 200` (each item has `state`, `updated_at`, `last_end_message` and `parent_thread_id`) and pick Threads whose work is complete and whose results you or the user no longer need in the list. Do not archive a Thread whose Run you still wait on; a Run in progress is not stopped, but the Thread leaves the list. List what you archived with `thread list --archived only` and reverse it with `shellboy thread unarchive --thread ID`. Omitting `--thread` archives your own Thread, and a bare `thread archive --descendants` hides your whole own subtree, so name IDs explicitly. Archive only Threads you created or were asked to tidy: never your parent or the Thread the user is talking in, since that hides it from the user's list. A new Run on an archived Thread unarchives it, and a call that selects more than 256 Threads with `--descendants` is refused without changes.
 
 Use `shellboy thread list --state failed --limit 50` (or `--state recovery_wait`) to page current Thread states in update order; keep all filters when passing `--cursor NEXT_CURSOR`. A short or empty page

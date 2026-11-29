@@ -745,6 +745,66 @@ async fn default_thread_list_keeps_creation_order_across_activity_and_pages() {
 }
 
 #[tokio::test]
+async fn exact_thread_list_reports_availability_only_when_requested() {
+    let (_directory, store) = store().await;
+    let available = create(&store, None).await.thread_id;
+    let deleted = create(&store, None).await.thread_id;
+    execute(
+        &store,
+        Command::ThreadDelete(ThreadDeleteArgs {
+            preview_marker: None,
+            thread_id: deleted.clone(),
+            descendants: false,
+        }),
+    )
+    .await;
+    let args = ThreadListArgs {
+        thread_ids: Some(vec![
+            deleted.clone(),
+            "unknown-thread".into(),
+            available.clone(),
+        ]),
+        ..Default::default()
+    };
+    let ordinary = execute(&store, Command::ThreadList(args.clone()))
+        .await
+        .result;
+    assert!(ordinary.get("availability").is_none());
+    let exact = execute(
+        &store,
+        Command::ThreadList(ThreadListArgs {
+            include_availability: true,
+            ..args
+        }),
+    )
+    .await
+    .result;
+    assert_eq!(exact["items"], ordinary["items"]);
+    assert_eq!(exact["items"].as_array().unwrap().len(), 1);
+    assert_eq!(exact["items"][0]["thread_id"], available);
+    assert!(exact.get("next_cursor").is_none());
+    assert_eq!(
+        exact["availability"],
+        serde_json::json!([
+            {"thread_id": deleted, "availability": "deleted"},
+            {"thread_id": "unknown-thread", "availability": "missing"},
+            {"thread_id": available, "availability": "available"},
+        ])
+    );
+    let discovery = store
+        .execute(
+            request(Command::ThreadList(ThreadListArgs {
+                include_availability: true,
+                ..Default::default()
+            })),
+            None,
+        )
+        .await;
+    assert_eq!(discovery.unwrap_err().code, ErrorCode::InvalidArgument);
+    store.database.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn list_watermark_and_query_cursor_are_bounded_and_filter_bound() {
     let (_directory, store) = store().await;
     for _ in 0..3 {
@@ -757,6 +817,7 @@ async fn list_watermark_and_query_cursor_are_bounded_and_filter_bound() {
             include_descendant_count: false,
             include_activity: false,
             include_detail: false,
+            include_availability: false,
             thread_ids: None,
             state: None,
             order: ThreadListOrder::Updated,
@@ -780,6 +841,7 @@ async fn list_watermark_and_query_cursor_are_bounded_and_filter_bound() {
             include_descendant_count: false,
             include_activity: false,
             include_detail: false,
+            include_availability: false,
             thread_ids: None,
             state: None,
             order: ThreadListOrder::Updated,
@@ -806,6 +868,7 @@ async fn list_watermark_and_query_cursor_are_bounded_and_filter_bound() {
                 include_descendant_count: false,
                 include_activity: false,
                 include_detail: false,
+                include_availability: false,
                 thread_ids: None,
                 state: None,
                 order: ThreadListOrder::Updated,
@@ -893,6 +956,7 @@ async fn thread_list_awaiting_human_pages_only_human_waits_with_oldest_timestamp
             include_descendant_count: false,
             include_activity: false,
             include_detail: false,
+            include_availability: false,
             thread_ids: None,
             state: None,
             order: Default::default(),
@@ -946,6 +1010,7 @@ async fn thread_list_awaiting_human_pages_only_human_waits_with_oldest_timestamp
             include_descendant_count: false,
             include_activity: false,
             include_detail: false,
+            include_availability: false,
             thread_ids: None,
             state: None,
             order: Default::default(),

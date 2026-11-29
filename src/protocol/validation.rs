@@ -91,6 +91,15 @@ impl ThreadListArgs {
         if self.include_detail && self.thread_ids.is_none() {
             return Err(invalid("include_detail requires exact Thread IDs"));
         }
+        if self.include_availability
+            && (self.thread_ids.as_ref().is_none_or(Vec::is_empty)
+                || self.root.is_some()
+                || self.state.is_some())
+        {
+            return Err(invalid(
+                "include_availability requires nonempty exact Thread IDs without root or state",
+            ));
+        }
         if let Some(ids) = &self.thread_ids {
             if ids.len() > MAX_LIST_LIMIT as usize {
                 return Err(ApiError::new(
@@ -113,6 +122,9 @@ impl ThreadListArgs {
             let mut seen = std::collections::HashSet::with_capacity(ids.len());
             for id in ids {
                 nonempty(id, "thread ID")?;
+                if self.include_availability && id.len() > 256 {
+                    return Err(invalid("thread ID exceeds 256 bytes"));
+                }
                 if !seen.insert(id) {
                     return Err(invalid("thread_ids must not contain duplicates"));
                 }
