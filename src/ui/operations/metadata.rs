@@ -1815,14 +1815,12 @@ fn field_help_for(id: FieldId, language: crate::config::UiLanguage) -> &'static 
         ),
         FieldId::ThreadListState => match language {
             crate::config::UiLanguage::Ja => crate::operations::THREAD_LIST_STATE_HELP_JA,
-            crate::config::UiLanguage::En => {
-                "Filter by the current state shown in list rows, in update order."
-            }
+            crate::config::UiLanguage::En => "Filter by the current state shown in list rows.",
         },
         FieldId::ThreadListOrder => local!(
             language,
-            "updatedは更新順、createdは作成順（新しい順）。createdはアーカイブ指定とのみ併用できます。",
-            "Choose updated (default) or created (newest first). Created order only supports archive selection."
+            "updatedは更新順、createdは作成順（新しい順）。返信待ちの一覧は作成順です。",
+            "Choose updated (default) or created (newest first). Awaiting lists always use creation order."
         ),
         FieldId::Archived => local!(
             language,

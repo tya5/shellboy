@@ -88,13 +88,6 @@ impl ThreadListArgs {
         if self.root.as_ref().is_some_and(|root| root.len() > 256) {
             return Err(invalid("root exceeds the Thread identity bound"));
         }
-        if self.root.is_some()
-            && (self.order == ThreadListOrder::Created || self.awaiting.is_some())
-        {
-            return Err(invalid(
-                "root cannot be combined with order=created or awaiting",
-            ));
-        }
         if self.include_detail && self.thread_ids.is_none() {
             return Err(invalid("include_detail requires exact Thread IDs"));
         }
@@ -128,29 +121,11 @@ impl ThreadListArgs {
         }
         optional_nonempty(self.cursor.as_deref(), "cursor")?;
         optional_nonempty(self.cwd.as_deref(), "cwd")?;
-        if self.order == ThreadListOrder::Created
-            && (self.query.is_some()
-                || !self.tags.is_empty()
-                || self.cwd.is_some()
-                || self.awaiting.is_some()
-                || self.state.is_some())
-        {
-            return Err(invalid(
-                "order=created cannot be combined with query, tags, cwd, awaiting, or state",
-            ));
-        }
         if let Some(name) = self.awaiting.as_deref() {
             validate_recipient_name(name)?;
-        }
-        if self.awaiting.is_some()
-            && (self.query.is_some()
-                || !self.tags.is_empty()
-                || self.cwd.is_some()
-                || self.state.is_some())
-        {
-            return Err(invalid(
-                "awaiting cannot be combined with query, tags, cwd, or state",
-            ));
+            if self.state.is_some() {
+                return Err(invalid("awaiting cannot be combined with state"));
+            }
         }
         if self.tags.len() > MAX_THREAD_TAGS {
             return Err(ApiError::new(

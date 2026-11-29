@@ -1402,7 +1402,7 @@ impl ArchivedFilter {
         *self == Self::Exclude
     }
 }
-/// Ordering of the Thread list's unfiltered or archive-filtered rows.
+/// Thread list ordering: updated by default; created (newest first) works with discovery filters and is always used with awaiting.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ThreadListOrder {

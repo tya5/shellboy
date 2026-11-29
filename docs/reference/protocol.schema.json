@@ -16385,7 +16385,7 @@
       "type": "object"
     },
     "ThreadListOrder": {
-      "description": "Ordering of the Thread list's unfiltered or archive-filtered rows.",
+      "description": "Thread list ordering: updated by default; created (newest first) works with discovery filters and is always used with awaiting.",
       "enum": [
         "updated",
         "created"
