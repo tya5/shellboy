@@ -1012,7 +1012,7 @@ fn english_field_label(label: &str) -> &str {
         "観測する条件" => "Condition to observe",
         "対象ID" => "Target ID",
         "出力観測の開始cursor" => "Output observation start cursor",
-        "前回waitのcursor" => "Previous wait cursor",
+        "前回waitのsettlement_cursor" => "Previous settlement cursor",
         "会話の観測状態（空白区切り）" => {
             "Thread observation states (space-separated)"
         }

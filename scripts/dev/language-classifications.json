@@ -2009,16 +2009,6 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "486094ce581fe0311b87330238b8f96c2324b26a1b43e7eea63227de914c9e19"
   },
-  "src/ui/operations.rs:42204d3800ce3b29:1": {
-    "category": "a",
-    "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
-    "source_tokens_sha256": "9b64affa7dfa8587fbde18a55f223e0a6c3c2928cc5439e8a654aa2dfaba8b81"
-  },
-  "src/ui/operations.rs:42204d3800ce3b29:2": {
-    "category": "a",
-    "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
-    "source_tokens_sha256": "9b64affa7dfa8587fbde18a55f223e0a6c3c2928cc5439e8a654aa2dfaba8b81"
-  },
   "src/ui/operations.rs:438f56e0f9f6230b:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
@@ -2093,6 +2083,16 @@
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback (FieldId::Archived / FieldId::Descendants labels in metadata.rs). Command field values are unchanged. Re-reviewed for #263: message-send form adds a boolean choice only; existing Japanese labels remain UI-only and English display continues through the existing field-label fallback. Re-reviewed for #296: the enclosing operation builder adds only HistoryWindowArgs.items=false; Japanese label literals, bilingual rendering and command field values are unchanged. Re-reviewed for #303: obsolete summary controls removed and Thread output/target fields replaced. This unchanged Japanese literal remains UI-only; existing Ja/English projection and command values are unchanged. Re-reviewed for the schema45 spill setting change: the only enclosing Form::new delta is the internal ThreadSetArgs initializer spill: None; this legacy form adds no visible field or localized string, and Japanese labels/routing and command values are unchanged. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "cedf3c06f038e25d10bae0c8802226665df601e145381fbb38c4622ddd38d860"
+  },
+  "src/ui/operations.rs:5ab0c9656d8789b7:1": {
+    "category": "a",
+    "reason": "Reviewed #421 Wait form: Japanese label is UI-only; english_field_label translates the same label for English. The settlement_cursor request key is separate.",
+    "source_tokens_sha256": "4465443caa95047f01dabff87c9ad112b28db6d6a27aa3ac8ac382ddba4b84b2"
+  },
+  "src/ui/operations.rs:5ab0c9656d8789b7:2": {
+    "category": "a",
+    "reason": "Reviewed #421 Wait form: Japanese label is UI-only; english_field_label translates the same label for English. The settlement_cursor request key is separate.",
+    "source_tokens_sha256": "4465443caa95047f01dabff87c9ad112b28db6d6a27aa3ac8ac382ddba4b84b2"
   },
   "src/ui/operations.rs:5bd32228272813a9:1": {
     "category": "a",
