@@ -156,14 +156,32 @@ fn registration_command(
     Ok(output)
 }
 
-fn browse_error(message: String) -> ApiError {
-    let (code, detail) = message
-        .split_once(": ")
-        .unwrap_or(("invalid_argument", &message));
-    refusal(
-        serde_json::from_value(json!(code)).unwrap_or(ErrorCode::InvalidArgument),
-        detail,
-    )
+#[derive(Debug)]
+enum ObservationError {
+    Api(ApiError),
+    Label(&'static str),
+}
+
+impl From<ApiError> for ObservationError {
+    fn from(error: ApiError) -> Self {
+        Self::Api(error)
+    }
+}
+
+impl ObservationError {
+    fn report(&self) -> String {
+        match self {
+            Self::Label(label) => (*label).into(),
+            Self::Api(error) => {
+                let code = json!(error.code);
+                format!(
+                    "{}: {}",
+                    code.as_str().expect("error code string"),
+                    error.message
+                )
+            }
+        }
+    }
 }
 
 pub fn configured_response(command: DocsRead, explicit: Option<&Path>, cwd: &Path) -> Value {
@@ -183,11 +201,10 @@ pub fn configured_response(command: DocsRead, explicit: Option<&Path>, cwd: &Pat
         }
     };
     envelope(if bundled_only {
-        browse(command, &[], None).map_err(browse_error)
+        browse(command, &[], None)
     } else {
-        load_sources(explicit, cwd).and_then(|(path, _, settings)| {
-            browse(command, &settings.sources, Some(&path)).map_err(browse_error)
-        })
+        load_sources(explicit, cwd)
+            .and_then(|(path, _, settings)| browse(command, &settings.sources, Some(&path)))
     })
 }
 
@@ -245,14 +262,14 @@ fn is_bundled(id: &str) -> bool {
     id.split('/').next() == Some("shellboy")
 }
 
-fn canonical_root(path: &Path) -> Result<PathBuf, String> {
+fn canonical_root(path: &Path) -> Result<PathBuf, ApiError> {
     fs::canonicalize(path).map_err(io_error)
 }
 
-fn io_error(_: std::io::Error) -> String {
-    "target_unavailable: Docs folder or file is unavailable".into()
+fn io_error(_: std::io::Error) -> ApiError {
+    missing("Docs folder or file is unavailable")
 }
-fn under(root: &Path, relative: &str) -> Result<PathBuf, String> {
+fn under(root: &Path, relative: &str) -> Result<PathBuf, ApiError> {
     let mut path = root.to_owned();
     if !relative.is_empty() {
         for part in relative.split('/') {
@@ -263,7 +280,7 @@ fn under(root: &Path, relative: &str) -> Result<PathBuf, String> {
                     [Component::Normal(_)]
                 )
             {
-                return Err("invalid_argument: Invalid docs path".into());
+                return Err(invalid("Invalid docs path"));
             }
             path.push(part);
             if fs::symlink_metadata(&path)
@@ -271,18 +288,18 @@ fn under(root: &Path, relative: &str) -> Result<PathBuf, String> {
                 .file_type()
                 .is_symlink()
             {
-                return Err("target_unavailable: Docs does not follow symbolic links".into());
+                return Err(missing("Docs does not follow symbolic links"));
             }
         }
     }
     let resolved = fs::canonicalize(&path).map_err(io_error)?;
     if resolved != path || !resolved.starts_with(root) {
-        return Err("target_unavailable: Docs path changed or resolves outside its root".into());
+        return Err(missing("Docs path changed or resolves outside its root"));
     }
     Ok(resolved)
 }
 
-fn prefix(path: &Path, offset: usize, max: usize) -> Result<(String, bool), String> {
+fn prefix(path: &Path, offset: usize, max: usize) -> Result<(String, bool), ApiError> {
     let mut file = File::open(path).map_err(io_error)?;
     file.seek(SeekFrom::Start(offset as u64))
         .map_err(io_error)?;
@@ -297,10 +314,10 @@ fn prefix(path: &Path, offset: usize, max: usize) -> Result<(String, bool), Stri
         Err(error) if more && error.error_len().is_none() => {
             std::str::from_utf8(&bytes[..error.valid_up_to()]).expect("checked UTF-8 prefix")
         }
-        Err(_) => return Err("target_unavailable: Docs guide is not UTF-8".into()),
+        Err(_) => return Err(missing("Docs guide is not UTF-8")),
     };
     if more && text.is_empty() {
-        return Err("invalid_argument: Byte limit cannot hold the next UTF-8 character".into());
+        return Err(invalid("Byte limit cannot hold the next UTF-8 character"));
     }
     Ok((text.to_owned(), more))
 }
@@ -346,7 +363,7 @@ fn metadata(text: &str, fallback: &str) -> (String, String) {
 
 const TOO_WIDE: &str = "too_wide";
 
-fn sorted_names(path: &Path) -> Result<Vec<std::ffi::OsString>, String> {
+fn sorted_names(path: &Path) -> Result<Vec<std::ffi::OsString>, ObservationError> {
     use crate::input_path::FOLDER_WALK_MAX_ENTRIES as CAP;
     let mut names = fs::read_dir(path)
         .map_err(io_error)?
@@ -354,7 +371,7 @@ fn sorted_names(path: &Path) -> Result<Vec<std::ffi::OsString>, String> {
         .map(|entry| entry.map(|entry| entry.file_name()).map_err(io_error))
         .collect::<Result<Vec<_>, _>>()?;
     if names.len() > CAP {
-        return Err(TOO_WIDE.into());
+        return Err(ObservationError::Label(TOO_WIDE));
     }
     names.sort_unstable_by(|a, b| a.as_encoded_bytes().cmp(b.as_encoded_bytes()));
     Ok(names)
@@ -364,7 +381,7 @@ fn child(
     root: &Path,
     parent: &str,
     name: &std::ffi::OsStr,
-) -> Result<Option<(String, PathBuf, bool)>, String> {
+) -> Result<Option<(String, PathBuf, bool)>, ApiError> {
     let Some(name) = name.to_str().filter(|name| !name.contains('\\')) else {
         return Ok(None);
     };
@@ -386,7 +403,7 @@ fn list_directory(
     cursor: Option<&str>,
     version: &str,
     scope: &str,
-) -> Result<Value, String> {
+) -> Result<Value, ApiError> {
     let path = under(root, tail)?;
     let scope = format!("{scope}:{}", revision(&path));
     let mut offset = read_cursor(cursor, version, &scope)?;
@@ -394,13 +411,13 @@ fn list_directory(
         Ok(names) => names,
         Err(reason) => {
             return Ok(paginated(
-                json!({"version":version,"items":[],"unavailable":[{"id":id,"reason":reason}]}),
+                json!({"version":version,"items":[],"unavailable":[{"id":id,"reason":reason.report()}]}),
                 None,
             ));
         }
     };
     if offset > names.len() {
-        return Err("cursor_expired: Offset is outside list".into());
+        return Err(expired("Offset is outside list"));
     }
     let mut items = Vec::new();
     let source = id.split('/').next().expect("source ID");
@@ -454,12 +471,12 @@ pub(super) fn preview(row: &Registration) -> Value {
                 WalkStep::Advanced => {}
             }
         }
-        Err("work_limit".into())
+        Err(ObservationError::Label("work_limit"))
     })();
     let mut result =
         json!({"source":row.name,"files":count,"bytes":bytes,"complete":observed.is_ok()});
     if let Err(reason) = observed {
-        result["reason"] = json!(reason);
+        result["reason"] = json!(reason.report());
     }
     result
 }
@@ -515,13 +532,13 @@ fn attach_reader(
     hit["owner_read"] = json!({"program":"shellboy", "args":args});
 }
 
-fn source_for<'a>(id: &str, rows: &'a [Registration]) -> Result<&'a Registration, String> {
+fn source_for<'a>(id: &str, rows: &'a [Registration]) -> Result<&'a Registration, ApiError> {
     let name = id.split('/').next().unwrap_or_default();
     rows.iter()
         .find(|row| row.name == name)
-        .ok_or_else(|| "target_unavailable: Unknown docs source".into())
+        .ok_or_else(|| missing("Unknown docs source"))
 }
-fn file_view(id: &str, path: &Path, version: &str) -> Result<Value, String> {
+fn file_view(id: &str, path: &Path, version: &str) -> Result<Value, ApiError> {
     let (text, _) = prefix(path, 0, TEXT_WORK)?;
     let (title, summary) = metadata(&text, id.rsplit('/').next().unwrap_or(id));
     Ok(
@@ -537,14 +554,14 @@ fn browse(
     command: DocsRead,
     rows: &[Registration],
     config: Option<&Path>,
-) -> Result<Value, String> {
+) -> Result<Value, ApiError> {
     let version = hash(serde_json::to_vec(&json!([BUNDLED.version, rows])).expect("version"));
     let version = version.as_str();
     if let DocsRead::Get { id, sources, .. } = &command {
         selected(rows, sources)?;
         let name = id.split('/').next().unwrap_or_default();
         if !included(sources, name) {
-            return Err("target_unavailable: Guide is outside the selected sources".into());
+            return Err(missing("Guide is outside the selected sources"));
         }
     }
     match command {
@@ -564,7 +581,7 @@ fn browse(
                 return Ok(branch(&id, true, version));
             }
             if !kind.is_file() || !id.ends_with(".md") {
-                return Err("target_unavailable: Unknown docs guide".into());
+                return Err(missing("Unknown docs guide"));
             }
             let fingerprint = revision(&path);
             let scope = hash(
@@ -573,25 +590,26 @@ fn browse(
             );
             let offset = read_cursor(cursor.as_deref(), version, &scope)?;
             if offset as u64 > kind.len() {
-                return Err("cursor_expired: File offset out of range".into());
+                return Err(expired("File offset out of range"));
             }
             let (head, truncated) = prefix(&path, 0, TEXT_WORK)?;
             let headings = readable_sections(&head, truncated);
             let (start, end) = match &section {
                 None => (
                     0,
-                    usize::try_from(kind.len()).map_err(|_| "input_limit: File too large")?,
+                    usize::try_from(kind.len())
+                        .map_err(|_| refusal(ErrorCode::InputLimit, "File too large"))?,
                 ),
                 Some(section) => {
-                    let found = headings.iter().find(|s| s.id == *section).ok_or(
-                        "target_unavailable: Section has no complete boundary in the first 64 KiB",
-                    )?;
+                    let found = headings.iter().find(|s| s.id == *section).ok_or_else(|| {
+                        missing("Section has no complete boundary in the first 64 KiB")
+                    })?;
                     (found.start, found.end)
                 }
             };
             let offset = if cursor.is_some() { offset } else { start };
             if !(start..=end).contains(&offset) {
-                return Err("cursor_expired: Invalid section offset".into());
+                return Err(expired("Invalid section offset"));
             }
             let text = if offset == end {
                 String::new()
@@ -648,7 +666,7 @@ fn browse(
             let offset = read_cursor(cursor.as_deref(), version, &scope)?;
             let total = items.len() + registered.clone().count();
             if offset > total {
-                return Err("cursor_expired: Offset is outside list".into());
+                return Err(expired("Offset is outside list"));
             }
             let end = (offset + count).min(total);
             let registered_skip = offset.saturating_sub(items.len());
@@ -697,16 +715,16 @@ fn browse(
 fn included(filters: &[String], name: &str) -> bool {
     filters.is_empty() || filters.iter().any(|s| s == name)
 }
-pub(super) fn selected(rows: &[Registration], filters: &[String]) -> Result<(), String> {
+pub(super) fn selected(rows: &[Registration], filters: &[String]) -> Result<(), ApiError> {
     if filters
         .iter()
         .any(|name| name != "shellboy" && !rows.iter().any(|row| &row.name == name))
     {
-        return Err("target_unavailable: Unknown docs source filter".into());
+        return Err(missing("Unknown docs source filter"));
     }
     Ok(())
 }
-fn bundled_list(parent: Option<&str>) -> Result<Vec<Value>, String> {
+fn bundled_list(parent: Option<&str>) -> Result<Vec<Value>, ApiError> {
     let bundled = &*BUNDLED;
     if let Some(id) = parent {
         find(&bundled.docs, id)?;
@@ -728,7 +746,7 @@ struct FolderWalk {
 enum WalkStep {
     Directory(String, PathBuf),
     File(String, PathBuf),
-    Unavailable(String, String),
+    Unavailable(String, ObservationError),
     Advanced,
     Done,
 }
@@ -752,7 +770,7 @@ impl FolderWalk {
         &mut self,
         root: &Path,
         dirs: &mut BTreeMap<String, Vec<std::ffi::OsString>>,
-    ) -> Result<WalkStep, String> {
+    ) -> Result<WalkStep, ApiError> {
         use std::collections::btree_map::Entry;
         let Some((saved, next)) = self.levels.last_mut() else {
             return Ok(WalkStep::Done);
@@ -760,15 +778,17 @@ impl FolderWalk {
         let names = match dirs.entry(self.path.clone()) {
             Entry::Occupied(entry) => entry.into_mut(),
             Entry::Vacant(entry) => {
-                let names = under(root, &self.path).and_then(|path| {
-                    if revision(&path) != *saved {
-                        return Err("cursor_expired: Docs folder changed".into());
+                let names = match under(root, &self.path) {
+                    Ok(path) => {
+                        if revision(&path) != *saved {
+                            return Err(expired("Docs folder changed"));
+                        }
+                        sorted_names(&path)
                     }
-                    sorted_names(&path)
-                });
+                    Err(error) => Err(error.into()),
+                };
                 match names {
                     Ok(names) => entry.insert(names),
-                    Err(reason) if reason.starts_with("cursor_expired:") => return Err(reason),
                     Err(reason) => {
                         let path = self.path.clone();
                         self.leave();
@@ -778,7 +798,7 @@ impl FolderWalk {
             }
         };
         if *next > names.len() {
-            return Err("cursor_expired: Invalid folder position".into());
+            return Err(expired("Invalid folder position"));
         }
         let Some(name) = names.get(*next) else {
             dirs.remove(&self.path);
@@ -795,11 +815,14 @@ impl FolderWalk {
             Ok(Some((rel, path, true))) if self.levels.len() <= FOLDER_WALK_MAX_DEPTH => {
                 WalkStep::Directory(rel, path)
             }
-            Ok(Some((rel, _, true))) => WalkStep::Unavailable(rel, "depth_limit".into()),
-            Ok(None) => WalkStep::Advanced,
-            Err(reason) => {
-                WalkStep::Unavailable(child_path(&self.path, &name.to_string_lossy()), reason)
+            Ok(Some((rel, _, true))) => {
+                WalkStep::Unavailable(rel, ObservationError::Label("depth_limit"))
             }
+            Ok(None) => WalkStep::Advanced,
+            Err(reason) => WalkStep::Unavailable(
+                child_path(&self.path, &name.to_string_lossy()),
+                reason.into(),
+            ),
         })
     }
 }
@@ -835,7 +858,7 @@ fn hit(
     needle: &str,
     position: FoldPosition,
     version: &str,
-) -> Result<(Option<Value>, FoldPosition), String> {
+) -> Result<(Option<Value>, FoldPosition), ApiError> {
     let lowered = text.to_lowercase();
     let skip = usize::from(position.1);
     if skip != 0
@@ -844,7 +867,7 @@ fn hit(
                 skip >= scalar.to_lowercase().map(char::len_utf8).sum::<usize>()
             }))
     {
-        return Err("cursor_expired: Invalid folded search position".into());
+        return Err(expired("Invalid folded search position"));
     }
     let offset = position.0;
     let mut matches = lowered[skip..]
@@ -873,16 +896,16 @@ fn search(
     cursor: Option<String>,
     registry: (&[Registration], Option<&Path>),
     version: &str,
-) -> Result<Value, String> {
+) -> Result<Value, ApiError> {
     let (rows, config) = registry;
     limit(count, DOCS_SEARCH_MAX)?;
     if query.trim().is_empty() || query.len() > 4096 {
-        return Err("invalid_argument: Query must contain 1 to 4096 bytes".into());
+        return Err(invalid("Query must contain 1 to 4096 bytes"));
     }
     selected(rows, &sources)?;
     if let Some(id) = &parent {
         if id.len() > 4096 {
-            return Err("invalid_argument: Docs parent ID exceeds 4096 bytes".into());
+            return Err(invalid("Docs parent ID exceeds 4096 bytes"));
         }
         if is_bundled(id) {
             find(&BUNDLED.docs, id)?;
@@ -925,7 +948,7 @@ fn search(
                     .as_ref()
                     .is_some_and(|(name, _, _)| name != root_rel)))
     {
-        return Err("cursor_expired: Invalid search position".into());
+        return Err(expired("Invalid search position"));
     }
     let needle = query.to_lowercase();
     let mut hits = Vec::new();
@@ -968,7 +991,7 @@ fn search(
             .then_with(|| a["id"].as_str().cmp(&b["id"].as_str()))
     });
     if pos.bundled > bundled_hits.len() || pos.source > rows.len() {
-        return Err("cursor_expired: Invalid search position".into());
+        return Err(expired("Invalid search position"));
     }
     let bundled_count = bundled_hits.len();
     hits.extend(bundled_hits.into_iter().skip(pos.bundled).take(count));
@@ -1016,7 +1039,8 @@ fn search(
             let (path, meta) = match observation {
                 Ok(value) => value,
                 Err(reason) => {
-                    unavailable.push(json!({"source":row.name,"path":rel,"reason":reason}));
+                    unavailable
+                        .push(json!({"source":row.name,"path":rel,"reason":ObservationError::from(reason).report()}));
                     pos.advance_source_if_idle();
                     continue;
                 }
@@ -1026,12 +1050,13 @@ fn search(
                 || !meta.is_file()
                 || !rel.ends_with(".md")
             {
-                return Err("cursor_expired: Invalid or changed docs file".into());
+                return Err(expired("Invalid or changed docs file"));
             }
             let (text, more) = match prefix(&path, offset, TEXT_WORK) {
                 Ok(value) => value,
                 Err(reason) => {
-                    unavailable.push(json!({"source":row.name,"path":rel,"reason":reason}));
+                    unavailable
+                        .push(json!({"source":row.name,"path":rel,"reason":ObservationError::from(reason).report()}));
                     pos.advance_source_if_idle();
                     continue;
                 }
@@ -1098,7 +1123,7 @@ fn search(
                 }
             }
             WalkStep::Unavailable(path, reason) => {
-                unavailable.push(json!({"source":row.name,"path":path,"reason":reason}));
+                unavailable.push(json!({"source":row.name,"path":path,"reason":reason.report()}));
                 pos.advance_source_if_idle();
             }
             WalkStep::Done => pos.source += 1,
