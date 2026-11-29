@@ -4079,6 +4079,7 @@ mod thread_list_plan_tests {
                 ArchivedFilter::Include,
                 Some(&Some("2".into())),
                 None,
+                false,
             );
             let mut statement = db.prepare(&sql).unwrap();
             let ids = statement
@@ -4090,7 +4091,6 @@ mod thread_list_plan_tests {
                         None::<String>,
                         None::<String>,
                         "[]",
-                        None::<String>,
                         None::<String>
                     ],
                     |row| row.get::<_, String>(0),

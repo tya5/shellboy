@@ -199,9 +199,10 @@ pub(super) fn created_page_sql(
     mode: ArchivedFilter,
     after: Option<&Option<String>>,
     state: Option<&str>,
+    awaiting: bool,
 ) -> String {
     let state_filter = match state {
-        None => "?8 IS NULL".to_owned(),
+        None => "?7 IS NULL".to_owned(),
         Some(state) => {
             let expression = if matches!(state, "awaiting_you" | "active_work" | "other_work") {
                 state_group_expression()
@@ -209,9 +210,18 @@ pub(super) fn created_page_sql(
                 CURRENT_STATE.to_owned()
             };
             format!(
-                "(SELECT {expression} FROM thread t {RUN_TURN_JOINS} WHERE t.id=candidate.id)=?8"
+                "(SELECT {expression} FROM thread t {RUN_TURN_JOINS} WHERE t.id=candidate.id)=?7"
             )
         }
+    };
+    let awaiting_filter = if awaiting {
+        "AND EXISTS (
+           SELECT 1 FROM receipt INDEXED BY receipt_named_reply_pending
+           WHERE target_thread_id=candidate.id AND json_extract(result_json,'$.reply.state')='pending'
+             AND json_extract(result_json,'$.ask_name')=?8
+         )"
+    } else {
+        ""
     };
     let filters = format!(
         "AND (?4 IS NULL OR candidate.cwd=?4)
@@ -220,11 +230,7 @@ pub(super) fn created_page_sql(
            SELECT 1 FROM json_each(?6) AS required
            WHERE NOT EXISTS (SELECT 1 FROM thread_tag WHERE thread_id=candidate.id AND tag=required.value)
          )
-         AND (?7 IS NULL OR EXISTS (
-           SELECT 1 FROM receipt INDEXED BY receipt_named_reply_pending
-           WHERE target_thread_id=candidate.id AND json_extract(result_json,'$.reply.state')='pending'
-             AND json_extract(result_json,'$.ask_name')=?7
-         )) AND {state_filter}"
+         {awaiting_filter} AND {state_filter}"
     );
     let partitions: &[u8] = match mode {
         ArchivedFilter::Exclude => &[0],

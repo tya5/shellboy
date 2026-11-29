@@ -108,23 +108,21 @@ fn additional_pages_merge_by_id_preserve_selection_and_reject_stale_cursors() {
     // Model real server ordering: the orphan child is newest, and its
     // parent is old enough to arrive on the subsequent cursor page.
     let mut child = item("child", Some("parent"));
+    child.created_at = Some("2026-10-25T10:00:00Z".into());
     child.updated_at = "2026-10-25T10:00:01Z".into();
-    page(
-        &mut ui,
-        None,
-        vec![child, item("other", None)],
-        Some("page2"),
-    );
+    let mut other = item("other", None);
+    other.created_at = Some("2026-10-25T09:59:59Z".into());
+    page(&mut ui, None, vec![child, other.clone()], Some("page2"));
     assert_eq!(selected(&ui), "child");
     let request = key(&mut ui, KeyCode::PageDown);
     assert!(matches!(&request[..],[UiAction::LoadThreads{cursor:Some(c),..}]if c=="page2"));
     assert!(key(&mut ui, KeyCode::PageDown).is_empty());
     page(&mut ui, Some("wrong"), vec![item("wrong", None)], None);
     assert_eq!(ui.threads().len(), 2);
-    let mut changed = item("other", None);
+    let mut changed = other;
     changed.title = "updated".into();
     let mut parent = item("parent", None);
-    parent.updated_at = "2026-10-25T09:59:59Z".into();
+    parent.created_at = Some("2026-10-25T09:59:58Z".into());
     page(&mut ui, Some("page2"), vec![changed, parent], Some("page3"));
     assert_eq!(ui.threads().len(), 3);
     assert_eq!(selected(&ui), "child");

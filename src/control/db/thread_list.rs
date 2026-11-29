@@ -338,13 +338,16 @@ fn scan_page(
                 &filter.cwd,
                 &root_json,
                 &tags_json,
-                &args.awaiting,
                 &filter.state,
             ];
+            if let Some(name) = &args.awaiting {
+                binds.push(name);
+            }
             thread_summary::created_page_sql(
                 args.archived,
                 position.map(|(time, _)| time),
                 filter.state,
+                args.awaiting.is_some(),
             )
         }
     };
