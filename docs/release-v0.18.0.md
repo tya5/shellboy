@@ -33,8 +33,9 @@
 
 ## Guides and reliability
 
-- **Find command rules in one place (#457):** The [CLI reference](guides/cli-reference.md) has tables for when an owner must be running, exit codes for ordinary commands, `exec`, and `chat`, what Thread operations inherit or copy, and when work unarchives a Thread.
-- **Read message, wait, and shell outcomes without guessing (#421):** The [CLI reference](guides/cli-reference.md), [agent guide](guides/agent-guide.md), and [shell guide](guides/shell.md) explain who owes a reply and when delivery happens, how to distinguish a wait match from completion, how to follow change observations and use typed recovery hints, and what to do when saved shell output has expired. These are guide updates.
+- **Keep the original submission record when a draft copy is removed (#448):** `draft.get` and `draft.list` continue to show the same submitted draft and message association after cleanup. The owner uses the original acceptance receipt rather than writing a second association during cleanup. No new flags, response fields, or migration are required.
+- **Find command rules in one place (#457):** The [CLI reference](guides/cli-reference.md) has tables for when an owner must be running, exit codes for ordinary commands, `exec`, and `chat`, what Thread operations inherit or copy, when work unarchives a Thread, and when cursor positions expire.
+- **Read message, wait, and shell outcomes without guessing (#421):** The [CLI reference](guides/cli-reference.md), [agent guide](guides/agent-guide.md), and [shell guide](guides/shell.md) include a table of reply duties and explain when delivery happens, how to distinguish a wait match from completion, how to follow change observations and use typed recovery hints, and what to do when saved shell output has expired. These are guide updates.
 - **Less CPU spent re-reading long histories (#465):** The owner does less History work when delivering queued input, preparing the next request, replaying saved input, and checking which context can be reclaimed. Existing History and retention rules are unchanged.
 - **Fixed attachment slots (#469):** The first adopted send fixes the attachment's slot. An unavailable file becomes a permanent omission on adoption. A change observed on a later adopted send also replaces the bytes in that slot with a permanent omission. Failed attempts do not fix or retire a slot. Attach the file again to send its current contents under a new attachment ID.
 - **Shell starts account for available descriptors (#450 item 3):** On Unix, admission checks live descriptor use, the cost of starting the shell, and headroom for owner IPC. A refused start reports `descriptor_budget` without launching the command or retrying it automatically. This applies to Run shells, services, and scheduled work.
@@ -46,6 +47,8 @@
 - **Guides and examples (#438, #439, #456):** The README includes a terminal demo. The guides explain when to delegate with an Ask, how to reuse project procedures and existing skills or MCP servers, and how to recover an uncertain result over IPC.
 
 ## Upgrade notes
+
+See the [release readiness table](validation/acceptance.md#core-v0180-release-readiness) for verified checks and checks not yet run.
 
 - **Backup and compatibility:** Back up the entire data directory before starting the new owner. Upgrade all components that connect to the owner at the same time. To stop the owner, use `shellboy shutdown --data-dir DIR`; closing the TUI is no longer a shutdown. The owner applies database upgrades automatically. Published migrations 66–78 include saved stop diagnostics, reply duties, schedule notices, instruction retention, artifacts, service names, attachment omissions, History performance, and context definitions.
 - **IPC protocol changes since v0.17.0 (protocol 36):** Versions 37-40 cover delivery observation, the exact Background result, the operation receipt result, and the shell output tail. Versions 41-44 remove immediate delivery and add Run stop diagnostics, shell foreground placement, and the open ask-back state. Versions 45-47 update shell list fields, schedule notices, and artifact content reads. Version 48 adds artifact scheme filtering; 49 adds named local service endpoints; 50 adds the operation epoch; 51 adds the owning Thread's title to scheme-filtered artifact lists (#471); 52 adds experimental context commands. Version 53 (#311) adds owner-backed History, draft, attachment, activity and event reads, stale-selection checks and exact Wait cancellation; the Context follow-up declares the experimental Context results as opaque at the protocol boundary, without changing the commands or their results. Version 54 (#479) adds owner configuration operations for Docs sources. Version 55 (#459) changes the History display outline to report truncation and omission as typed fields. Version 56 (#450) can return `accepted: true` with `anchor_refusal: "cursor_expired"` when `draft.save` saves the draft but keeps the previous saved view because the requested anchor expired. Version 57 (#467) adds fingerprints to History body reads so clients can verify the content behind a search hit. Version 58 (#457) aligns artifact page limits and reports `self_wait` for a Thread settlement condition that includes the caller. Regenerate typed clients from `shellboy protocol schema` in the new release and use that release’s handshake version. Check the connected owner’s `Welcome` for capabilities. Honor cursors and typed refusals, and do not retry work against a replacement owner.
@@ -97,8 +100,9 @@
 
 ### ガイドと信頼性
 
-- **コマンドの決まりを表で確認する (#457):** [CLIリファレンス](guides/cli-reference.md) に、オーナーの起動が必要な操作、通常コマンド・`exec`・`chat` の終了コード、Thread操作で引き継ぐ設定やコピーするデータ、アーカイブが解除される条件の表を追加しました。
-- **メッセージ・待機・シェルの結果を正しく読む (#421):** [CLIリファレンス](guides/cli-reference.md)、[エージェントガイド](guides/agent-guide.md)、[シェルガイド](guides/shell.md) に、返信義務と配達のタイミング、待機条件の成立と処理完了の区別、変更の追跡と型付きの復旧情報の読み方、保存済みシェル出力が失効した場合の対処を追記しました。ガイドのみの変更です。
+- **下書きのコピーを削除しても送信時の記録を維持する (#448):** 整理後も `draft.get` と `draft.list` では、送信済みの下書きとメッセージの対応を同じように確認できます。オーナーは受理時のレシートを使い、整理時にその対応を書き直しません。新しいオプション、応答フィールド、マイグレーションはありません。
+- **コマンドの決まりを表で確認する (#457):** [CLIリファレンス](guides/cli-reference.md) に、オーナーの起動が必要な操作、通常コマンド・`exec`・`chat` の終了コード、Thread操作で引き継ぐ設定やコピーするデータ、アーカイブが解除される条件、カーソルの有効期限を確認できる表を追加しました。
+- **メッセージ・待機・シェルの結果を正しく読む (#421):** [CLIリファレンス](guides/cli-reference.md)、[エージェントガイド](guides/agent-guide.md)、[シェルガイド](guides/shell.md) に、返信義務の表と、配達のタイミング、待機条件の成立と処理完了の区別、変更の追跡と型付きの復旧情報の読み方、保存済みシェル出力が失効した場合の対処を追記しました。ガイドのみの変更です。
 - **長い履歴の再読み取りに使うCPUを削減 (#465):** 保留入力の配達、次の要求の準備、保存済み入力の再構成、不要なコンテキストの確認に必要な履歴処理を減らしました。履歴の内容や保持ルールは変更しません。
 - **添付の送信位置を固定 (#469):** 応答が初めて採用された送信で添付の位置が決まります。ファイルを利用できなかった要求や、以後にファイルの変更を観測した要求の応答が採用されると、その位置では以後、実データの代わりに省略情報を送ります。失敗した試行は位置の確定や省略に影響しません。現在の内容を送るには、新しい添付IDで添付し直してください。
 - **シェル開始時のファイル記述子確認 (#450 item 3):** Unixでは使用中の記述子、起動に必要な数、IPC用の余裕を確認します。不足時は `descriptor_budget` を返し、起動や自動再試行はしません。Runのシェル、サービス、スケジュールに適用します。
@@ -110,6 +114,8 @@
 - **ガイドと実演 (#438, #439, #456):** READMEにターミナルの実演を追加し、ガイドでは質問による委任、既存の手順やスキル・MCPサーバーの活用、結果が不明な場合の復旧を説明します。
 
 ### アップグレード
+
+確認済みの項目と未実施の項目は、[リリース準備状況の表](validation/acceptance.md#core-v0180-release-readiness)を参照してください。
 
 - **バックアップと互換性:** 起動前にデータディレクトリ全体をバックアップし、接続するすべてのコンポーネントを同時に更新してください。オーナーを止めるには `shellboy shutdown --data-dir DIR` を使ってください。UIを閉じても停止しません。オーナーはDBを自動更新します。公開済みのマイグレーション66〜78は、停止診断、返信義務、スケジュール通知、指示の保持、成果物、サービス名、添付の省略情報、履歴処理の効率化、コンテキスト定義に対応します。
 - **v0.17.0 (プロトコル36) 以降のIPCの変更:** 37〜40は配達の観測、バックグラウンド移動の結果、操作レシート、シェル出力の末尾読み取りに対応します。41〜44では即時配達を廃止し、停止診断、シェルの配置、聞き返し中の返信義務を追加します。45〜47はシェル一覧、スケジュール通知、成果物の読み取りを更新し、48は成果物のスキーム検索、49は名前付きサービスの接続先、50は操作エポックを追加します。51では、スキームで絞り込んだ成果物一覧に所有Threadのタイトルを追加し (#471)、52は実験的なコンテキストコマンドを追加します。53 (#311) は履歴・下書き・添付・作業状態・イベントのオーナー経由の読み取り、表示対象の照合、Waitの取消を追加します。Contextの追補では実験的なContext操作の結果を、個別の型を定義しない結果としてプロトコルに明示しました。コマンドとその結果は変わりません。54 (#479) はDocs登録のオーナー経由の編集を追加します。55 (#459) では履歴の表示用概要で、短縮と省略を型付きフィールドとして返します。56 (#450) では、指定した表示位置が失効した場合、`draft.save` は下書きを保存して以前の表示位置を維持し、`accepted: true` と `anchor_refusal: "cursor_expired"` を返すことがあります。57 (#467) は履歴本文の読み取り結果にフィンガープリントを追加し、検索結果が指す内容を照合できるようにします。58 (#457) は成果物のページ件数を統一し、呼び出し元のThreadを含む待機条件を `self_wait` で拒否します。新しいリリースの `shellboy protocol schema` からクライアントの型を再生成し、そのリリースの接続時のバージョンを使ってください。接続先の `Welcome` で機能を確認し、カーソルと型付きの拒否を扱い、別のオーナーに自動で再送しないでください。
