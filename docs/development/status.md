@@ -4,7 +4,7 @@
 
 Current main: `7caacad31d2553d0dd41f41e8ac8af09faba69c1`, IPC 58, owner
 database migration 78. It includes #448 and the #487 test-only fix. The v0.18.0
-candidate is not selected yet. See the [effective specification](../design/effective-spec.md)
+source candidate is this exact SHA. See the [effective specification](../design/effective-spec.md)
 and the [release readiness table](../validation/acceptance.md#core-v0180-release-readiness).
 
 - **Terminal and owner:** #311 landed. The TUI attaches to the selected owner or

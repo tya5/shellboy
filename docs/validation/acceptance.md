@@ -9,10 +9,10 @@ new candidate. Dates in the table are UTC.
 
 | Check | Status | Where | Command or method | Result | Date |
 | --- | --- | --- | --- | --- | --- |
-| Source candidate SHA | Not selected yet | `tya5/shellboy`, published `main` | `git ls-remote origin refs/heads/main` after the release items land | The #471 withdrawal is on hold pending a decision. | - |
-| Hosted CI: Linux | Not verified | GitHub-hosted Ubuntu | Verify `Rust checks` on the selected SHA. | No candidate result recorded. | - |
-| Hosted CI: Windows | Not verified | GitHub-hosted Windows | Verify `Rust checks` on the selected SHA. | No candidate result recorded. | - |
-| Hosted CI: macOS | Not verified | Two GitHub-hosted macOS shards | Verify `Rust checks` on the selected SHA. | No candidate result recorded. | - |
+| Source candidate SHA | Verified | `tya5/shellboy`, published `main` | `git ls-remote origin refs/heads/main`; #487 landing run [46203831531](https://github.com/tya5/shellboy/actions/runs/46203831531) | `7caacad31d2553d0dd41f41e8ac8af09faba69c1` (IPC 58). Not a tag or a packaged build. | 2026-11-29 |
+| Hosted CI: Linux | Verified | GitHub-hosted Ubuntu | `Rust checks`, landing run [46203831531](https://github.com/tya5/shellboy/actions/runs/46203831531) | `check (ubuntu-latest)` passed on the exact candidate SHA. | 2026-11-29 |
+| Hosted CI: Windows | Verified | GitHub-hosted Windows | `Rust checks`, landing run [46203831531](https://github.com/tya5/shellboy/actions/runs/46203831531) | `check (windows-latest)` passed on the exact candidate SHA. | 2026-11-29 |
+| Hosted CI: macOS | Verified | Two GitHub-hosted macOS shards | `Rust checks`, landing run [46203831531](https://github.com/tya5/shellboy/actions/runs/46203831531) | `check (macos-latest)` and `check (macos-latest shard 2)` passed on the exact candidate SHA. | 2026-11-29 |
 | Real-host swap on a clone | Not verified | Approved host, clone of the installed release's data | Not run. Upgrade the clone with the identified candidate binary; reopen it and check owner identity, live work, and saved draft/view. Verify rollback by reopening the untouched pre-upgrade copy with the previous release. | Not run. | - |
 | Installed or packaged binary | Not verified | Approved installation target | Not run. Identify the package/build and executable path; check installed `shellboy --version`, `shellboy protocol schema`, and attachment to the expected owner on test data. | Not run. | - |
 | Live provider | Not verified | Approved real provider and test account | Not run. Complete a live request using the identified installed binary and check the saved outcome. | Not run; loopback fixtures do not count. | - |
@@ -25,4 +25,4 @@ Earlier branch and candidate records are preserved in the
 [validation history](acceptance-history.md), including the [exact-SHA hosted
 results for cfe1aaa](acceptance-history.md#core-v0180-source-checkpoint-cfe1aaa).
 Those results apply only to that checkpoint, not current main `7caacad` or the
-unselected candidate.
+selected release candidate.
