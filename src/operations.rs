@@ -2324,8 +2324,8 @@ pub(crate) const SPECS: &[OperationSpec] = &[
     },
     OperationSpec {
         id: OperationId::ShellWrite,
-        label: "shell · 入力",
-        meaning: "指定Executionのstdinへ入力を送ります。送信結果と相手の処理完了は別に確認します。",
+        label: "shell write",
+        meaning: "Write to the specified execution's stdin.",
         effect: Effect::RuntimeControl,
         confirmation: Confirmation::None,
         route: Route::Owner,
@@ -2342,8 +2342,8 @@ pub(crate) const SPECS: &[OperationSpec] = &[
     },
     OperationSpec {
         id: OperationId::ShellEof,
-        label: "shell · 入力を閉じる",
-        meaning: "指定Executionのstdinを閉じ、これ以降の入力を終了します。",
+        label: "shell eof",
+        meaning: "Close the specified execution's stdin.",
         effect: Effect::RuntimeControl,
         confirmation: Confirmation::None,
         route: Route::Owner,

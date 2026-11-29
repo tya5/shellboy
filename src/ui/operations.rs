@@ -75,8 +75,6 @@ ThreadList,
     ShellList,
     ShellGet,
     ShellRead,
-    ShellWrite,
-    ShellEof,
     ShellStop,
     AttachmentAdd,
     AttachmentList,
@@ -999,9 +997,7 @@ fn english_field_label(label: &str) -> &str {
         "effort（空=変更なし/none=解除）" => {
             "Reasoning effort (empty = unchanged; none = clear)"
         }
-        "依頼本文（Ctrl+J改行）" | "stdin本文（Ctrl+J改行）" => {
-            "Request text (Ctrl+J for newline)"
-        }
+        "依頼本文（Ctrl+J改行）" => "Request text (Ctrl+J for newline)",
         "送信者の表示名（任意）" => "Sender display name (optional)",
         "回復待ちを解除" => "Explicitly resume recovery wait",
         "届けるとき（空=次の区切り）" => "Delivery time (empty = next boundary)",
@@ -1863,23 +1859,6 @@ impl Form {
                     }))
                 },
             ),
-            OpKind::ShellWrite => (
-                vec![
-                    execution(),
-                    f("text", "stdin本文（Ctrl+J改行）", String::new(), Multiline),
-                    f("encoding", "encoding", DEFAULT_ENCODING.into(), Text),
-                ],
-                |form, _cwd| {
-                    Ok(Command::ShellWrite(ShellWriteArgs {
-                        execution_id: form.owned("execution")?,
-                        text: form.owned("text")?,
-                        encoding: form.owned("encoding")?,
-                    }))
-                },
-            ),
-            OpKind::ShellEof => (vec![execution()], |form, _cwd| {
-                Ok(Command::ShellEof(form.execution_target()?))
-            }),
             OpKind::ShellStop => (vec![execution()], |form, _cwd| {
                 Ok(Command::ShellStop(form.execution_target()?))
             }),
@@ -2757,12 +2736,6 @@ mod tests {
                 json!({"execution_id":id(8),"limit_bytes":65536}),
             ),
             (
-                OpKind::ShellWrite,
-                "shell.write",
-                json!({"execution_id":id(8),"text":"synthetic text","encoding":"UTF-8"}),
-            ),
-            (OpKind::ShellEof, "shell.eof", json!({"execution_id":id(8)})),
-            (
                 OpKind::ShellStop,
                 "shell.stop",
                 json!({"execution_id":id(8)}),
@@ -2883,8 +2856,6 @@ mod tests {
             "run.retry",
             "run.stop",
             "wait",
-            "shell.write",
-            "shell.eof",
             "shell.stop",
             "attachment.add",
             "attachment.remove",
@@ -2940,8 +2911,6 @@ mod tests {
                     name,
                     "model.list"
                         | "thread.delete"
-                        | "shell.write"
-                        | "shell.eof"
                         | "shell.stop"
                         | "shell.get"
                         | "shell.read"
@@ -2989,7 +2958,7 @@ mod tests {
             );
             assert_eq!(
                 command.runtime_allowed_while_stopping(),
-                matches!(name, "shell.stop" | "shell.eof")
+                matches!(name, "shell.stop")
             );
             assert_eq!(
                 command.changes_context(),

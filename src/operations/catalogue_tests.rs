@@ -282,7 +282,10 @@ fn identities_are_complete_and_attach_is_the_only_explicit_alias() {
         assert!(!spec.label.trim().is_empty() && !spec.meaning.trim().is_empty());
         assert_eq!(id.label_text().key, TextKey::Label(*id));
         assert_eq!(id.meaning_text().key, TextKey::Meaning(*id));
-        assert!(spec.meaning.ends_with('。'), "complete meaning: {id:?}");
+        assert!(
+            spec.meaning.ends_with(['。', '.']),
+            "complete meaning: {id:?}"
+        );
         for &field in spec.fields {
             let field = spec.field(field).unwrap();
             assert!(!field.field.label.is_empty() && !field.field.help.is_empty());

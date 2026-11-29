@@ -2739,16 +2739,6 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "bebded790db20ecc682d7d669c9bac5b65b0c5504cba0f912f0b6fb4723113be"
   },
-  "src/ui/operations.rs:f2872a7fcec2f195:1": {
-    "category": "a",
-    "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
-    "source_tokens_sha256": "e7a7cc8fdadbfdb5031fd0eed8858622fcca405d7ce50fac6f8f69ded36b1f5e"
-  },
-  "src/ui/operations.rs:f2872a7fcec2f195:2": {
-    "category": "a",
-    "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
-    "source_tokens_sha256": "e7a7cc8fdadbfdb5031fd0eed8858622fcca405d7ce50fac6f8f69ded36b1f5e"
-  },
   "src/ui/operations.rs:f2d90a0be0cb1b6e:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
@@ -3918,26 +3908,6 @@
     "category": "a",
     "reason": "Japanese is the intentional TUI operation-catalogue source, not model input. Labels and meanings render through src/ui/operations.rs::catalogue_label/catalogue_meaning -> src/ui/operations/metadata.rs::text_for; field labels/help use text_for with field_label_for/field_help_for; global options use global_argument_text. The owner decision and consumer audit are recorded in docs/development/decisions.md. Re-reviewed for S6a Thread spill policy: adding SpillPolicy to the operation catalogue invalidates the enclosing FIELD_SPECS/SPECS scope fingerprint; this unchanged Japanese literal remains UI-only under the existing bilingual catalogue projection. Re-reviewed for #327: AttachmentList now declares Limit and Cursor in operation metadata; the existing Japanese catalogue literals and bilingual UI projection are unchanged.",
     "source_tokens_sha256": "90fc5fc6fff96e27301b722c7a02e0199ecd053a5c1c47bd61bbb759fda74e60"
-  },
-  "src/operations.rs:ab3d48d9a68d44b2:1": {
-    "category": "a",
-    "reason": "Japanese is the intentional TUI operation-catalogue source, not model input. Labels and meanings render through src/ui/operations.rs::catalogue_label/catalogue_meaning -> src/ui/operations/metadata.rs::text_for; field labels/help use text_for with field_label_for/field_help_for; global options use global_argument_text. The owner decision and consumer audit are recorded in docs/development/decisions.md. Re-reviewed for S6a Thread spill policy: adding SpillPolicy to the operation catalogue invalidates the enclosing FIELD_SPECS/SPECS scope fingerprint; this unchanged Japanese literal remains UI-only under the existing bilingual catalogue projection. Re-reviewed for #327: AttachmentList now declares Limit and Cursor in operation metadata; the existing Japanese catalogue literals and bilingual UI projection are unchanged.",
-    "source_tokens_sha256": "69196e496d322502dee3ecccfccd45c7c31f9fde82e55e244b3db68da363c82c"
-  },
-  "src/operations.rs:a843e42aa9f90208:1": {
-    "category": "a",
-    "reason": "Japanese is the intentional TUI operation-catalogue source, not model input. Labels and meanings render through src/ui/operations.rs::catalogue_label/catalogue_meaning -> src/ui/operations/metadata.rs::text_for; field labels/help use text_for with field_label_for/field_help_for; global options use global_argument_text. The owner decision and consumer audit are recorded in docs/development/decisions.md. Re-reviewed for S6a Thread spill policy: adding SpillPolicy to the operation catalogue invalidates the enclosing FIELD_SPECS/SPECS scope fingerprint; this unchanged Japanese literal remains UI-only under the existing bilingual catalogue projection. Re-reviewed for #327: AttachmentList now declares Limit and Cursor in operation metadata; the existing Japanese catalogue literals and bilingual UI projection are unchanged.",
-    "source_tokens_sha256": "1e2fbde711863ec8886a219e9f32780e5732c0dd8bbb736f30e56943abf05d69"
-  },
-  "src/operations.rs:6936ee9f24c5a15a:1": {
-    "category": "a",
-    "reason": "Japanese is the intentional TUI operation-catalogue source, not model input. Labels and meanings render through src/ui/operations.rs::catalogue_label/catalogue_meaning -> src/ui/operations/metadata.rs::text_for; field labels/help use text_for with field_label_for/field_help_for; global options use global_argument_text. The owner decision and consumer audit are recorded in docs/development/decisions.md. Re-reviewed for S6a Thread spill policy: adding SpillPolicy to the operation catalogue invalidates the enclosing FIELD_SPECS/SPECS scope fingerprint; this unchanged Japanese literal remains UI-only under the existing bilingual catalogue projection. Re-reviewed for #327: AttachmentList now declares Limit and Cursor in operation metadata; the existing Japanese catalogue literals and bilingual UI projection are unchanged.",
-    "source_tokens_sha256": "9efb96451973c3b00eb71b3dfc15468695f6dac9a30f007d8c536c855aadba0e"
-  },
-  "src/operations.rs:af080bee711b4f37:1": {
-    "category": "a",
-    "reason": "Japanese is the intentional TUI operation-catalogue source, not model input. Labels and meanings render through src/ui/operations.rs::catalogue_label/catalogue_meaning -> src/ui/operations/metadata.rs::text_for; field labels/help use text_for with field_label_for/field_help_for; global options use global_argument_text. The owner decision and consumer audit are recorded in docs/development/decisions.md. Re-reviewed for S6a Thread spill policy: adding SpillPolicy to the operation catalogue invalidates the enclosing FIELD_SPECS/SPECS scope fingerprint; this unchanged Japanese literal remains UI-only under the existing bilingual catalogue projection. Re-reviewed for #327: AttachmentList now declares Limit and Cursor in operation metadata; the existing Japanese catalogue literals and bilingual UI projection are unchanged.",
-    "source_tokens_sha256": "0fc17f4aeaaaea2c06a0d606acd044b973f5a650600c3605da8af01c3fa08bdd"
   },
   "src/operations.rs:1af716e66c961e33:1": {
     "category": "a",
