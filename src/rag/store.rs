@@ -34,7 +34,8 @@ CREATE INDEX source_chunk_hashes_by_hash ON source_chunk_hashes(hash,source_id);
 // Proven hot paths: max vector row allocation and orphan-hash cleanup (#26).
 const HOT_QUERY_INDEXES: &str = "
 CREATE INDEX IF NOT EXISTS embeddings_vec_rowid ON embeddings(space_id,vec_rowid);
-CREATE INDEX IF NOT EXISTS chunks_hash ON chunks(hash);";
+CREATE INDEX IF NOT EXISTS chunks_hash ON chunks(hash);
+CREATE INDEX IF NOT EXISTS documents_active_revision ON documents(active_revision,id,source_id) WHERE active_revision IS NOT NULL;";
 
 pub(super) struct BlockRanges {
     blocks: Vec<String>,

@@ -7,15 +7,9 @@ pub(in crate::rag) async fn search_shared(
     mode: SearchMode,
     limit: u32,
 ) -> Result<Value> {
-    if shared.len() > 4
-        || text.trim().is_empty()
-        || text.len() > 16384
-        || !(1..=100).contains(&limit)
-    {
-        return Err(err(
-            "invalid_argument",
-            "Use at most four shared stores, query 1..=16384 bytes, and limit 1..=100",
-        ));
+    validate_query(text, limit)?;
+    if shared.len() > 4 {
+        return Err(err("invalid_argument", "Use at most four shared stores"));
     }
     let mut stores = BTreeMap::new();
     for entry in shared {
@@ -127,20 +121,7 @@ pub(in crate::rag) async fn search_shared(
         .collect::<Vec<_>>();
     let mut result =
         json!({"items":items,"store_status":statuses,"degraded":degraded,"rank_fusion":"rrf_k60"});
-    while serde_json::to_vec(&result).expect("result JSON").len() > 512 * 1024 {
-        if result["items"]
-            .as_array_mut()
-            .expect("items")
-            .pop()
-            .is_none()
-        {
-            return Err(err(
-                "output_limit",
-                "Store diagnostics exceed response budget",
-            ));
-        }
-        result["truncated"] = json!(true);
-    }
+    ranked_output(&mut result, false)?;
     let mut reply =
         json!({"protocol_version":crate::protocol::PROTOCOL_VERSION,"ok":!fatal,"result":result});
     if fatal {
@@ -156,7 +137,11 @@ async fn retrieve(
     mode: SearchMode,
     breaker: &mut ProviderBreaker,
 ) -> Result<(Vec<Hit>, &'static str, Option<Error>)> {
-    let Some(admitted) = MaterialAdmission::read(s, mode)? else {
+    let snapshot = s.db.unchecked_transaction()?;
+    if !snapshot.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='index' AND name='documents_active_revision')", [], |row| row.get::<_, bool>(0))? {
+        return Ok((Vec::new(), "rebuild_needed", Some(err("schema_unsupported", "Run rag init on a writable copy before searching or publishing this store"))));
+    }
+    let Some(ids) = admit_material(&snapshot, mode)? else {
         return Ok((
             Vec::new(),
             "partial",
@@ -166,66 +151,49 @@ async fn retrieve(
             )),
         ));
     };
-    let sources = &admitted.sources;
-    let mut keyword = Vec::new();
-    let mut ranked = Vec::new();
-    let mut failure = None;
-    for id in sources {
-        let keyword_hits = if mode != SearchMode::Semantic {
-            material_hits_admitted(s, id, query.text, Some(&admitted))?
-        } else {
-            Vec::new()
+    if ids == "[]" {
+        return Ok((Vec::new(), "ok", None));
+    }
+    let keyword = if mode != SearchMode::Semantic {
+        material_keyword(s, ADMITTED_DOCUMENTS, &ids, query.text)?
+    } else {
+        Vec::new()
+    };
+    let semantic = async {
+        let Some(profile) = profile else {
+            return Ok(Vec::new());
         };
-        if mode == SearchMode::Hybrid {
-            merge(&mut keyword, fuse(vec![keyword_hits.clone()]));
+        let profile = profile
+            .as_ref()
+            .map_err(|e| err(&e.code, e.message.clone()))?;
+        if breaker.paused() {
+            return Err(err("embedding_paused", "Provider paused; no request sent"));
         }
-        if let Some(profile) = profile {
-            if failure.is_some() {
-                continue;
-            }
-            let semantic = match profile {
-                Ok(profile) if !breaker.paused() => {
-                    material_semantic(s, id, query, profile, Some(&admitted)).await
-                }
-                Ok(_) => Err(err("embedding_paused", "Provider paused; no request sent")),
-                Err(error) => Err(err(&error.code, error.message.clone())),
-            };
-            match semantic {
-                Ok(hits) => merge(&mut ranked, fuse(vec![keyword_hits, hits])),
-                Err(error) => failure = Some(error),
-            }
-        } else {
-            merge(&mut ranked, fuse(vec![keyword_hits]));
-        }
+        let (dimension, table) = material_space(s, ADMITTED_DOCUMENTS, &ids, profile)?;
+        let vector = json!(query.vector(profile, dimension).await?).to_string();
+        material_distance(s, ADMITTED_DOCUMENTS, &ids, &profile.id, &table, &vector)
     }
-    match failure {
-        None => {
-            if !sources.is_empty() {
-                breaker.success();
-            }
-            Ok((ranked, "ok", None))
+    .await;
+    snapshot.commit()?;
+    let error = match semantic {
+        Ok(hits) => {
+            breaker.success();
+            return Ok((fuse(vec![keyword, hits]), "ok", None));
         }
-        Some(error) => {
-            breaker.failure(&error.code);
-            let mismatch = matches!(
-                error.code.as_str(),
-                "rag_semantic_profile_missing"
-                    | "rag_semantic_coverage_missing"
-                    | "rag_semantic_dimension_mismatch"
-            );
-            if mismatch && mode == SearchMode::Hybrid {
-                Ok((keyword, "keyword_only", Some(error)))
-            } else if mismatch {
-                Ok((Vec::new(), "rebuild_needed", Some(error)))
-            } else {
-                Ok((keyword, "error", Some(error)))
-            }
-        }
+        Err(error) => error,
+    };
+    breaker.failure(&error.code);
+    let mismatch = matches!(
+        error.code.as_str(),
+        "rag_semantic_profile_missing"
+            | "rag_semantic_coverage_missing"
+            | "rag_semantic_dimension_mismatch"
+    );
+    if mismatch && mode == SearchMode::Hybrid {
+        Ok((fuse(vec![keyword]), "keyword_only", Some(error)))
+    } else if mismatch {
+        Ok((Vec::new(), "rebuild_needed", Some(error)))
+    } else {
+        Ok((fuse(vec![keyword]), "error", Some(error)))
     }
-}
-
-fn merge(retained: &mut Vec<Hit>, next: Vec<Hit>) {
-    retained.extend(next);
-    retained.sort_by(Hit::compare);
-    retained.truncate(100);
 }

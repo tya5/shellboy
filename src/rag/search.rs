@@ -395,13 +395,9 @@ fn material_original(
     })
 }
 
-// Admit a whole store before scoring or requesting a query embedding. Count
-// inactive document rows too, so finding active revisions cannot scan an
-// unbounded tombstone set. Child rows use their existing revision indexes.
-struct MaterialAdmission {
-    sources: std::collections::BTreeSet<String>,
-    generation: String,
-}
+const SOURCE_DOCUMENTS: &str = "SELECT * FROM documents WHERE source_id=?1";
+const ADMITTED_DOCUMENTS: &str =
+    "SELECT d.* FROM json_each(?1) ids CROSS JOIN documents d ON d.id=ids.value";
 
 fn material_generation(db: &rusqlite::Connection) -> Result<String> {
     Ok(
@@ -411,100 +407,63 @@ fn material_generation(db: &rusqlite::Connection) -> Result<String> {
     )
 }
 
-impl MaterialAdmission {
-    fn read(s: &store::Store, mode: SearchMode) -> Result<Option<Self>> {
-        const PAGE: u32 = crate::protocol::MAX_LIST_LIMIT;
-        let snapshot = s.db.unchecked_transaction()?;
-        let generation = material_generation(&snapshot)?;
-        let mut sources = std::collections::BTreeSet::new();
-        {
-            let mut documents =
-                snapshot.prepare("SELECT source_id,active_revision FROM documents LIMIT ?1")?;
-            let mut blocks = snapshot.prepare(
-                "SELECT length(CAST(text AS BLOB)) FROM blocks WHERE revision_id=?1 LIMIT ?2",
-            )?;
-            let mut chunks =
-                snapshot.prepare("SELECT 1 FROM chunks WHERE revision_id=?1 LIMIT ?2")?;
-            let mut docs_left = PAGE;
-            let mut blocks_left = PAGE;
-            let mut chunks_left = PAGE;
-            let mut bytes_left = MAX_INPUT;
-            let mut rows = documents.query([PAGE + 1])?;
-            while let Some(doc) = rows.next()? {
-                let Some(left) = docs_left.checked_sub(1) else {
+fn admit_material(db: &rusqlite::Connection, mode: SearchMode) -> Result<Option<String>> {
+    const PAGE: u32 = crate::protocol::MAX_LIST_LIMIT;
+    let mut docs = db.prepare("SELECT id,active_revision FROM documents INDEXED BY documents_active_revision WHERE active_revision IS NOT NULL LIMIT ?1")?;
+    let mut blocks =
+        db.prepare("SELECT length(CAST(text AS BLOB)) FROM blocks WHERE revision_id=?1 LIMIT ?2")?;
+    let mut chunks = db.prepare("SELECT 1 FROM chunks WHERE revision_id=?1 LIMIT ?2")?;
+    let mut rows = docs.query([PAGE + 1])?;
+    let (mut ids, mut blocks_left, mut chunks_left, mut bytes_left) =
+        (Vec::<String>::new(), PAGE, PAGE, MAX_INPUT);
+    while let Some(doc) = rows.next()? {
+        if ids.len() == PAGE as usize {
+            return Ok(None);
+        }
+        ids.push(doc.get(0)?);
+        let revision: String = doc.get(1)?;
+        let mut rows = blocks.query(params![revision, blocks_left + 1])?;
+        while let Some(block) = rows.next()? {
+            let (Some(count), Some(bytes)) = (
+                blocks_left.checked_sub(1),
+                bytes_left.checked_sub(block.get::<_, usize>(0)?),
+            ) else {
+                return Ok(None);
+            };
+            (blocks_left, bytes_left) = (count, bytes);
+        }
+        if mode != SearchMode::Keyword {
+            let mut rows = chunks.query(params![revision, chunks_left + 1])?;
+            while rows.next()?.is_some() {
+                let Some(count) = chunks_left.checked_sub(1) else {
                     return Ok(None);
                 };
-                docs_left = left;
-                let Some(revision) = doc.get::<_, Option<String>>(1)? else {
-                    continue;
-                };
-                sources.insert(doc.get(0)?);
-                let mut block_rows = blocks.query(params![revision, blocks_left + 1])?;
-                while let Some(block) = block_rows.next()? {
-                    let Some(left) = blocks_left.checked_sub(1) else {
-                        return Ok(None);
-                    };
-                    blocks_left = left;
-                    let Some(left) = bytes_left.checked_sub(block.get::<_, usize>(0)?) else {
-                        return Ok(None);
-                    };
-                    bytes_left = left;
-                }
-                if mode != SearchMode::Keyword {
-                    let mut chunk_rows = chunks.query(params![revision, chunks_left + 1])?;
-                    while chunk_rows.next()?.is_some() {
-                        let Some(left) = chunks_left.checked_sub(1) else {
-                            return Ok(None);
-                        };
-                        chunks_left = left;
-                    }
-                }
+                chunks_left = count;
             }
         }
-        snapshot.commit()?;
-        Ok(Some(Self {
-            sources,
-            generation,
-        }))
     }
-
-    fn verify(&self, generation: &str) -> Result<()> {
-        if self.generation != generation {
-            return Err(err(
-                "source_changed",
-                "Document publication changed during shared search; retry search",
-            ));
-        }
-        Ok(())
-    }
+    Ok(Some(json!(ids).to_string()))
 }
 
 pub(super) fn material_hits(s: &store::Store, source: &str, query: &str) -> Result<Vec<Hit>> {
-    material_hits_admitted(s, source, query, None)
+    material_keyword(s, SOURCE_DOCUMENTS, source, query)
 }
 
-fn material_hits_admitted(
+fn material_keyword(
     s: &store::Store,
-    source: &str,
+    documents: &str,
+    selector: &str,
     query: &str,
-    admission: Option<&MaterialAdmission>,
 ) -> Result<Vec<Hit>> {
-    let snapshot = admission
-        .map(|_| s.db.unchecked_transaction())
-        .transpose()?;
-    let db = snapshot.as_deref().unwrap_or(&s.db);
-    if let Some(admission) = admission {
-        admission.verify(&material_generation(db)?)?;
-    }
-    let mut q=db.prepare("SELECT b.ordinal,b.revision_id,b.text,b.location,r.kind,r.title,r.provenance,d.status,d.id,d.error,r.reference,r.source_hash,r.reader,s.root,s.kind FROM documents d CROSS JOIN revisions r ON r.id=d.active_revision CROSS JOIN blocks b ON b.revision_id=r.id CROSS JOIN sources s ON s.id=d.source_id WHERE d.source_id=?1 ORDER BY b.revision_id,b.ordinal")?;
-    let mut rows = q.query([source])?;
+    let mut q=s.db.prepare(&format!("WITH selected AS MATERIALIZED ({documents}) SELECT b.ordinal,b.revision_id,b.text,b.location,r.kind,r.title,r.provenance,d.status,d.id,d.error,r.reference,r.source_hash,r.reader,s.root,s.kind,d.source_id FROM selected d CROSS JOIN revisions r ON r.id=d.active_revision CROSS JOIN blocks b ON b.revision_id=r.id CROSS JOIN sources s ON s.id=d.source_id ORDER BY b.revision_id,b.ordinal"))?;
+    let mut rows = q.query([selector])?;
     let mut hits = Vec::new();
     while let Some(row) = rows.next()? {
         let text: String = row.get(2)?;
         if let Some(score) = keyword_score(&text, query) {
             let ordinal: i64 = row.get(0)?;
             let content_hash = hash(text.as_bytes());
-            hits.push(Hit{original: material_original(s, row, 10)?, reference:Reference{version:1,store:s.uuid.clone(),kind:"material".into(),id:row.get(8)?,revision:row.get(1)?,hash:content_hash,witness:Some(json!({"block_ordinal":ordinal}))},excerpt:excerpt(&text),title:row.get(5)?,kind:row.get(4)?,location:json!({"source":serde_json::from_str::<Value>(&row.get::<_,String>(3)?).unwrap_or(Value::Null),"block_ordinal":ordinal,"block_offset_bytes":0,"block_end_bytes":text.len(),"coordinate":"extracted_utf8_bytes"}),provenance:material_provenance(row, 9)?,scopes:vec![format!("source:{source}")],thread_scopes:vec![],score,distance:None,space:None,method:"keyword".into()});
+            hits.push(Hit{original: material_original(s, row, 10)?, reference:Reference{version:1,store:s.uuid.clone(),kind:"material".into(),id:row.get(8)?,revision:row.get(1)?,hash:content_hash,witness:Some(json!({"block_ordinal":ordinal}))},excerpt:excerpt(&text),title:row.get(5)?,kind:row.get(4)?,location:json!({"source":serde_json::from_str::<Value>(&row.get::<_,String>(3)?).unwrap_or(Value::Null),"block_ordinal":ordinal,"block_offset_bytes":0,"block_end_bytes":text.len(),"coordinate":"extracted_utf8_bytes"}),provenance:material_provenance(row, 9)?,scopes:vec![format!("source:{}",row.get::<_,String>(15)?) ],thread_scopes:vec![],score,distance:None,space:None,method:"keyword".into()});
             hits.sort_by(Hit::compare);
             hits.truncate(100);
         }
@@ -517,15 +476,30 @@ async fn material_semantic(
     source: &str,
     query: &mut QueryEmbedding<'_>,
     profile: &Profile,
-    admission: Option<&MaterialAdmission>,
 ) -> Result<Vec<Hit>> {
     let before = s.db.unchecked_transaction()?;
     let generation = material_generation(&before)?;
-    if let Some(admission) = admission {
-        admission.verify(&generation)?;
+    let (dimension, table) = material_space(s, SOURCE_DOCUMENTS, source, profile)?;
+    before.commit()?;
+    let vector = json!(query.vector(profile, dimension).await?).to_string();
+    let snapshot = s.db.unchecked_transaction()?;
+    if generation != material_generation(&snapshot)? {
+        return Err(err(
+            "source_changed",
+            "Document publication changed during query embedding; retry search",
+        ));
     }
-    let space: Option<(usize, String)> = before
-        .query_row(
+    material_distance(s, SOURCE_DOCUMENTS, source, &profile.id, &table, &vector)
+}
+
+fn material_space(
+    s: &store::Store,
+    documents: &str,
+    selector: &str,
+    profile: &Profile,
+) -> Result<(usize, String)> {
+    let space: Option<(usize, String)> =
+        s.db.query_row(
             "SELECT dimension,table_name FROM spaces WHERE id=?1 AND profile=?2",
             params![profile.id, profile.store_identity],
             |r| Ok((r.get::<_, i64>(0)? as usize, r.get(1)?)),
@@ -541,28 +515,26 @@ async fn material_semantic(
     if table != expected {
         return Err(err("schema_unsupported", "Invalid vector table identity"));
     }
-    let missing: bool = before.query_row("SELECT EXISTS(SELECT 1 FROM documents d CROSS JOIN chunks c ON c.revision_id=d.active_revision WHERE d.source_id=?1 AND NOT EXISTS(SELECT 1 FROM embeddings e WHERE e.hash=c.hash AND e.space_id=?2))",params![source,profile.id],|r|r.get(0))?;
+    let missing: bool = s.db.query_row(&format!("WITH selected AS MATERIALIZED ({documents}) SELECT EXISTS(SELECT 1 FROM selected d CROSS JOIN chunks c ON c.revision_id=d.active_revision WHERE NOT EXISTS(SELECT 1 FROM embeddings e WHERE e.hash=c.hash AND e.space_id=?2))"),params![selector,profile.id],|r|r.get(0))?;
     if missing {
         return Err(err(
             "rag_semantic_coverage_missing",
             "Some current documents lack embeddings for the configured profile; run rag index --mode semantic",
         ));
     }
-    before.commit()?;
-    let vector =
-        serde_json::to_string(query.vector(profile, dimension).await?).expect("finite vector");
-    let snapshot = s.db.unchecked_transaction()?;
-    let current = material_generation(&snapshot)?;
-    if generation != current {
-        return Err(err(
-            "source_changed",
-            "Document publication changed during query embedding; retry search",
-        ));
-    }
-    // Exact L2 is supplied by sqlite-vec. Full saved blocks are retrieval units;
-    // indexed chunk ranges remain explicit UTF-8 coordinates in extracted text.
-    let mut q=snapshot.prepare(&format!("WITH positioned AS(SELECT b.revision_id,b.ordinal,b.text,b.location,COALESCE(SUM(length(CAST(b.text AS BLOB))+1) OVER(PARTITION BY b.revision_id ORDER BY b.ordinal ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING),0) AS start FROM documents active CROSS JOIN blocks b ON b.revision_id=active.active_revision WHERE active.source_id=?1) SELECT b.ordinal,c.revision_id,b.text,b.location,r.kind,r.title,r.provenance,d.status,d.id,vec_distance_L2(v.embedding,?3) distance,c.start,c.end,d.error,r.reference,r.source_hash,r.reader,s.root,s.kind FROM documents d CROSS JOIN chunks c ON c.revision_id=d.active_revision CROSS JOIN revisions r ON r.id=c.revision_id JOIN positioned b ON b.revision_id=c.revision_id AND c.start>=b.start AND c.end<=b.start+length(CAST(b.text AS BLOB)) CROSS JOIN embeddings e ON e.hash=c.hash AND e.space_id=?2 CROSS JOIN {table} v ON v.rowid=e.vec_rowid CROSS JOIN sources s ON s.id=d.source_id WHERE d.source_id=?1 ORDER BY distance,c.id"))?;
-    let mut rows = q.query(params![source, profile.id, vector])?;
+    Ok((dimension, table))
+}
+
+fn material_distance(
+    s: &store::Store,
+    documents: &str,
+    selector: &str,
+    space: &str,
+    table: &str,
+    vector: &str,
+) -> Result<Vec<Hit>> {
+    let mut q=s.db.prepare(&format!("WITH selected AS MATERIALIZED ({documents}), positioned AS(SELECT b.revision_id,b.ordinal,b.text,b.location,COALESCE(SUM(length(CAST(b.text AS BLOB))+1) OVER(PARTITION BY b.revision_id ORDER BY b.ordinal ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING),0) AS start FROM selected active CROSS JOIN blocks b ON b.revision_id=active.active_revision) SELECT b.ordinal,c.revision_id,b.text,b.location,r.kind,r.title,r.provenance,d.status,d.id,vec_distance_L2(v.embedding,?3) distance,c.start,c.end,d.error,r.reference,r.source_hash,r.reader,s.root,s.kind,d.source_id FROM selected d CROSS JOIN chunks c ON c.revision_id=d.active_revision CROSS JOIN revisions r ON r.id=c.revision_id JOIN positioned b ON b.revision_id=c.revision_id AND c.start>=b.start AND c.end<=b.start+length(CAST(b.text AS BLOB)) CROSS JOIN embeddings e ON e.hash=c.hash AND e.space_id=?2 CROSS JOIN {table} v ON v.rowid=e.vec_rowid CROSS JOIN sources s ON s.id=d.source_id ORDER BY distance,c.id"))?;
+    let mut rows = q.query(params![selector, space, vector])?;
     let mut hits = Vec::new();
     let mut seen = HashSet::new();
     while let Some(row) = rows.next()? {
@@ -574,14 +546,11 @@ async fn material_semantic(
         }
         let text: String = row.get(2)?;
         let distance: f64 = row.get(9)?;
-        hits.push(Hit{original: material_original(s, row, 13)?, reference:Reference{version:1,store:s.uuid.clone(),kind:"material".into(),id:row.get(8)?,revision,hash:hash(text.as_bytes()),witness:Some(json!({"block_ordinal":ordinal}))},excerpt:excerpt(&text),title:row.get(5)?,kind:row.get(4)?,location:json!({"source":serde_json::from_str::<Value>(&row.get::<_,String>(3)?).unwrap_or(Value::Null),"block_ordinal":ordinal,"chunk_start_bytes":row.get::<_,i64>(10)?,"chunk_end_bytes":row.get::<_,i64>(11)?,"coordinate":"extracted_utf8_bytes"}),provenance:material_provenance(row, 12)?,scopes:vec![format!("source:{source}")],thread_scopes:vec![],score:distance,distance:Some(distance),space:Some(profile.id.clone()),method:"semantic".into()});
+        hits.push(Hit{original: material_original(s, row, 13)?, reference:Reference{version:1,store:s.uuid.clone(),kind:"material".into(),id:row.get(8)?,revision,hash:hash(text.as_bytes()),witness:Some(json!({"block_ordinal":ordinal}))},excerpt:excerpt(&text),title:row.get(5)?,kind:row.get(4)?,location:json!({"source":serde_json::from_str::<Value>(&row.get::<_,String>(3)?).unwrap_or(Value::Null),"block_ordinal":ordinal,"chunk_start_bytes":row.get::<_,i64>(10)?,"chunk_end_bytes":row.get::<_,i64>(11)?,"coordinate":"extracted_utf8_bytes"}),provenance:material_provenance(row, 12)?,scopes:vec![format!("source:{}",row.get::<_,String>(18)?) ],thread_scopes:vec![],score:distance,distance:Some(distance),space:Some(space.to_owned()),method:"semantic".into()});
         if hits.len() >= 100 {
             break;
         }
     }
-    drop(rows);
-    drop(q);
-    snapshot.commit()?;
     Ok(hits)
 }
 
@@ -779,6 +748,35 @@ fn fuse(lists: Vec<Vec<Hit>>) -> Vec<Hit> {
     fused.into_values().map(|(hit, _)| hit).collect()
 }
 
+fn validate_query(query: &str, limit: u32) -> Result<()> {
+    if query.trim().is_empty() || query.len() > 16384 || !(1..=100).contains(&limit) {
+        return Err(err(
+            "invalid_argument",
+            "Provide query (1..=16384 bytes) and limit 1..=100",
+        ));
+    }
+    Ok(())
+}
+
+fn ranked_output(result: &mut Value, preserve_page: bool) -> Result<()> {
+    while serde_json::to_vec(result).expect("result JSON").len() > 512 * 1024 {
+        if preserve_page
+            || result["items"]
+                .as_array_mut()
+                .expect("items")
+                .pop()
+                .is_none()
+        {
+            return Err(err(
+                "output_limit",
+                "Search response exceeds its output budget",
+            ));
+        }
+        result["truncated"] = json!(true);
+    }
+    Ok(())
+}
+
 pub(super) async fn search(
     context: &Context,
     query: &str,
@@ -787,15 +785,9 @@ pub(super) async fn search(
     limit: u32,
     cursor: Option<&str>,
 ) -> Result<Value> {
-    if query.trim().is_empty()
-        || query.len() > 16384
-        || !(1..=100).contains(&limit)
-        || scopes.len() > 200
-    {
-        return Err(err(
-            "invalid_argument",
-            "Provide query (1..=16384 bytes), limit 1..=100, and at most 200 scopes",
-        ));
+    validate_query(query, limit)?;
+    if scopes.len() > 200 {
+        return Err(err("invalid_argument", "Use at most 200 scopes"));
     }
     if cursor.is_some()
         && (mode != SearchMode::Keyword || scopes.len() != 1 || history_scope(&scopes[0]).is_none())
@@ -935,7 +927,7 @@ pub(super) async fn search(
                     ));
                 }
                 let profile = embedding_profile(context)?;
-                lists.push(material_semantic(&s, &id, &mut query_embedding, &profile, None).await?);
+                lists.push(material_semantic(&s, &id, &mut query_embedding, &profile).await?);
                 semantic = "ok";
             }
             Ok(())
@@ -1014,23 +1006,10 @@ pub(super) async fn search(
     if scopes.len() == 1 && history_scope(&scopes[0]).is_some() {
         result["next_cursor"] = result["scope_status"][0]["next_cursor"].clone();
     }
-    while serde_json::to_vec(&result).expect("result JSON").len() > 512 * 1024 {
-        if scopes.len() == 1 && history_scope(&scopes[0]).is_some() && mode == SearchMode::Keyword {
-            return Err(err(
-                "output_limit",
-                "History search response exceeds its output budget",
-            ));
-        }
-        if result["items"]
-            .as_array_mut()
-            .expect("items")
-            .pop()
-            .is_none()
-        {
-            return Err(err("output_limit", "Scope errors exceed response budget"));
-        }
-        result["truncated"] = json!(true);
-    }
+    ranked_output(
+        &mut result,
+        scopes.len() == 1 && history_scope(&scopes[0]).is_some() && mode == SearchMode::Keyword,
+    )?;
     if !fatal {
         Ok(json!({"protocol_version":crate::protocol::PROTOCOL_VERSION,"ok":true,"result":result}))
     } else {

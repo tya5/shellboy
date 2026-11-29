@@ -5,7 +5,7 @@ use super::{
 
 pub(super) fn run(db: &Connection, version: i64) -> Result<()> {
     if version == SCHEMA_VERSION {
-        return Ok(());
+        return Ok(db.execute_batch(HOT_QUERY_INDEXES)?);
     }
     let tx = db.unchecked_transaction()?;
     if version == 1 {
@@ -55,7 +55,6 @@ pub(super) fn run(db: &Connection, version: i64) -> Result<()> {
     if version < 5 {
         tx.execute_batch(SOURCE_HASH_SCHEMA)?;
         tx.execute_batch("INSERT OR IGNORE INTO source_chunk_hashes SELECT d.source_id,c.hash FROM chunks c JOIN revisions r ON r.id=c.revision_id JOIN documents d ON d.id=r.document_id;")?;
-        tx.execute_batch(HOT_QUERY_INDEXES)?;
     }
     if version < 6 {
         tx.execute_batch(include_str!("next_retire_builtin_docs.sql"))?;
@@ -85,6 +84,7 @@ pub(super) fn run(db: &Connection, version: i64) -> Result<()> {
             )?;
         }
     }
+    tx.execute_batch(HOT_QUERY_INDEXES)?;
     tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     tx.commit()?;
     Ok(())
