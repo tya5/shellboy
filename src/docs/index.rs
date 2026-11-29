@@ -191,6 +191,7 @@ async fn index(
                 name: name.into(),
                 exclude: Vec::new(),
                 clear_excludes: false,
+                portable: false,
             },
         })
         .await;

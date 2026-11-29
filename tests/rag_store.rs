@@ -2312,18 +2312,22 @@ async fn shared_semantic_search_uses_matching_spaces_and_reports_incompatible_on
     }
     let mismatched = format!("changed={}", mismatch.join("knowledge.db").display());
     let matching = format!("compatible={}", compatible.join("knowledge.db").display());
-    let search = |mode, shared| RagCommand::Search {
+    let search = |mode, shared, query: &str| RagCommand::Search {
         shared,
         mode,
         cursor: None,
         scope: vec![],
-        query: "release".into(),
+        query: query.into(),
         limit: 10,
     };
     let before = requests.load(Ordering::SeqCst);
     let result = call(
         &personal,
-        search(SearchMode::Hybrid, vec![matching, mismatched.clone()]),
+        search(
+            SearchMode::Hybrid,
+            vec![matching.clone(), mismatched.clone()],
+            "release",
+        ),
     )
     .await;
     assert_eq!(result["ok"], true, "{result}");
@@ -2351,30 +2355,24 @@ async fn shared_semantic_search_uses_matching_spaces_and_reports_incompatible_on
     let empty = dir.path().join("empty");
     std::fs::create_dir(&empty).unwrap();
     std::fs::write(empty.join("config.toml"), config).unwrap();
-    let result = call(&empty, search(SearchMode::Semantic, vec![mismatched])).await;
+    let result = call(
+        &empty,
+        search(SearchMode::Semantic, vec![mismatched], "release"),
+    )
+    .await;
     assert_eq!(result["ok"], false, "{result}");
     assert_eq!(status(&result, "changed"), "rebuild_needed");
     assert_eq!(requests.load(Ordering::SeqCst), before + 1);
-    let compatible = format!("compatible={}", compatible.join("knowledge.db").display());
-    let mut wider = search(SearchMode::Hybrid, vec![compatible]);
-    if let RagCommand::Search { query, .. } = &mut wider {
-        *query = "WIDER_QUERY".into();
-    }
-    let result = call(&empty, wider).await;
+    let result = call(
+        &empty,
+        search(SearchMode::Hybrid, vec![matching.clone()], "WIDER_QUERY"),
+    )
+    .await;
     assert_eq!(result["ok"], true, "{result}");
     assert_eq!(status(&result, "compatible"), "keyword_only");
     assert!(result["result"]["items"].as_array().unwrap().is_empty());
     assert_eq!(requests.load(Ordering::SeqCst), before + 2);
-    let mut delayed = search(
-        SearchMode::Semantic,
-        vec![format!(
-            "compatible={}",
-            dir.path().join("compatible/knowledge.db").display()
-        )],
-    );
-    if let RagCommand::Search { query, .. } = &mut delayed {
-        *query = "DELAY release".into();
-    }
+    let delayed = search(SearchMode::Semantic, vec![matching], "DELAY release");
     let publish = async {
         let release = held_query(&mut arrivals).await;
         std::fs::write(personal.join("note.txt"), "new personal publication").unwrap();
@@ -2382,6 +2380,11 @@ async fn shared_semantic_search_uses_matching_spaces_and_reports_incompatible_on
             index(&personal, None, IndexMode::Semantic).await["ok"],
             true
         );
+        let db = rusqlite::Connection::open(personal.join("knowledge.db")).unwrap();
+        let busy: i64 = db
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(busy, 0, "reader pinned the WAL during embedding");
         release.send(()).unwrap();
     };
     let (result, ()) = tokio::join!(call(&personal, delayed), publish);
