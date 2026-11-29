@@ -11,7 +11,6 @@
 
 ## Interface changes
 
-- **Read app titles from their owning Threads (#471 withdrawal, awaiting landing):** Scheme-filtered `artifact.list` rows will no longer carry `owner_title`, a field added in IPC 51. To display an app’s Thread title, use `thread.list` with the exact `thread_ids` from the page. If a Thread is gone, keep its app row and show it without a title.
 - **Use the same operation ID option on every command (#457):** Every command accepts `--operation-id`. Standalone commands ignore it, and `exec` and `chat` use their own per-step IDs. A read can carry the supplied ID without saving a receipt.
 - **Keep artifact MIME types and control page size (#457):** `artifact update` keeps the previous MIME type unless you specify a new one. `artifact list` and version history from `artifact get` default to 50 entries per page and accept `--limit` from 1 to 200.
 - **Get a typed refusal for a self-wait (#457):** A Thread waiting for settlement is refused with `self_wait` if the condition includes its own Thread, even when other Threads are also listed.
@@ -79,7 +78,6 @@ See the [release readiness table](validation/acceptance.md#core-v0180-release-re
 
 ### インターフェースの変更
 
-- **アプリを所有するThreadからタイトルを読む (#471の撤回、取り込み前):** スキームで絞り込んだ `artifact.list` の行から、IPC 51で追加した `owner_title` を削除します。アプリのThreadタイトルを表示する場合は、ページ内の正確な `thread_ids` を指定して `thread.list` で取得してください。Threadが見つからない場合もアプリの行は残し、タイトルなしで表示します。
 - **どのコマンドでも同じ操作IDオプションを使う (#457):** すべてのコマンドが `--operation-id` を受け付けます。オーナーを使わない単独コマンドでは無視され、`exec` と `chat` は処理ごとに独自のIDを使います。読み取り要求では指定したIDを使えますが、レシートは保存されません。
 - **成果物のMIMEタイプを引き継ぎ、ページ件数を指定する (#457):** `artifact update` で新しいMIMEタイプを指定しない場合は、以前の値を引き継ぎます。`artifact list` と `artifact get` のバージョン履歴 は既定で1ページ50件を返し、`--limit` には1〜200を指定できます。
 - **自分自身への待機を型付きのエラーで拒否する (#457):** Threadの処理が落ち着くのを待つ条件に自分のThreadが含まれると、他のThreadも指定されていても、`self_wait` が返ります。

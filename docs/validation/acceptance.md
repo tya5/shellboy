@@ -9,7 +9,7 @@ new candidate. Dates in the table are UTC.
 
 | Check | Status | Where | Command or method | Result | Date |
 | --- | --- | --- | --- | --- | --- |
-| Source candidate SHA | Not selected yet | `tya5/shellboy`, published `main` | `git ls-remote origin refs/heads/main` after the release items land | Awaiting #487 (test-only flake fix) and the #471 withdrawal. | - |
+| Source candidate SHA | Not selected yet | `tya5/shellboy`, published `main` | `git ls-remote origin refs/heads/main` after the release items land | The #471 withdrawal is on hold pending a decision. | - |
 | Hosted CI: Linux | Not verified | GitHub-hosted Ubuntu | Verify `Rust checks` on the selected SHA. | No candidate result recorded. | - |
 | Hosted CI: Windows | Not verified | GitHub-hosted Windows | Verify `Rust checks` on the selected SHA. | No candidate result recorded. | - |
 | Hosted CI: macOS | Not verified | Two GitHub-hosted macOS shards | Verify `Rust checks` on the selected SHA. | No candidate result recorded. | - |
@@ -24,3 +24,5 @@ new candidate. Dates in the table are UTC.
 Earlier branch and candidate records are preserved in the
 [validation history](acceptance-history.md), including the [exact-SHA hosted
 results for cfe1aaa](acceptance-history.md#core-v0180-source-checkpoint-cfe1aaa).
+Those results apply only to that checkpoint, not current main `7caacad` or the
+unselected candidate.
