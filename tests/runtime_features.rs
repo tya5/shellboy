@@ -5740,24 +5740,23 @@ async fn thread_auto_compact_change_waits_for_the_next_boundary_and_never_alters
         .reply
         .send((200, answer_with_usage("last answer", 10)))
         .unwrap();
-    let mut trace = ProactiveTrace {
-        report_owners: vec![report.owner],
-        ..Default::default()
-    };
-    let summary_reply = (200, answer("## 目的\nSummarized"));
-    let finished = finish_proactive_trace(&control, &mut receive, &mut trace, &summary_reply).await;
+    // A Summary is not required to carry a saved Conversation context item.
+    // Join the retained source report rather than deriving its owner from the payload.
+    let summary = incoming_summary(&control, &mut receive).await;
+    summary
+        .reply
+        .send((200, answer("## 目的\nSummarized")))
+        .unwrap();
+    let finished = automatic_report_finished(&control, &report.owner.attempt_id).await;
     settled(&control, &thread).await;
     assert_eq!(
-        trace.summary_requests, 1,
+        summary_request_count_for_thread(&control, &thread).await,
+        1,
         "the next boundary check uses the new value"
     );
-    assert_eq!(finished.len(), 1);
     let events = proactive_events(&control, &thread).await;
     assert_eq!(events.len(), 1, "{events:?}");
-    assert_eq!(
-        events[0]["attempt_id"],
-        finished[0].boundary.report.attempt_id.as_str(),
-    );
+    assert_eq!(events[0]["attempt_id"], finished.id.as_str());
     assert_eq!(events[0]["trigger"]["auto_at_tokens"], 100);
     control.shutdown().await.unwrap();
     owner.shutdown().await.unwrap();
