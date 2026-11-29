@@ -5027,7 +5027,11 @@ mod patch_tests {
     #[test]
     fn additions_reorders_and_deletion_preserve_selected_screen_anchor_and_local_drafts() {
         let items = (0..40)
-            .map(|n| row(&format!("t{n:02}"), "topic", "2026-10-01"))
+            .map(|n| {
+                let mut saved = row(&format!("t{n:02}"), "topic", "2026-11-02T00:00:00Z");
+                saved.created_at = Some(format!("2026-10-01T00:{n:02}:00Z"));
+                saved
+            })
             .collect();
         let mut browser = initial(items);
         browser
@@ -5041,12 +5045,9 @@ mod patch_tests {
         let position = browser.selected_position().unwrap();
         *browser.table_state.borrow_mut().offset_mut() = position - 4;
         let screen = browser.selected_screen_row();
-        assert!(browser.patch(patch(
-            &browser,
-            20,
-            vec![row("new", "new topic", "2026-11-01")],
-            &["t01"]
-        )));
+        let mut created = row("new", "new topic", "2026-11-01T00:00:00Z");
+        created.created_at = Some("2026-11-01T00:00:00Z".into());
+        assert!(browser.patch(patch(&browser, 20, vec![created], &["t01"])));
         assert_eq!(browser.items[browser.selected].thread_id, "t15");
         assert_eq!(browser.selected_screen_row(), screen);
         assert_eq!(browser.items[0].thread_id, "new");
