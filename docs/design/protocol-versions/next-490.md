@@ -1,5 +1,7 @@
 # Protocol next (#490)
 
+## Thread list creation order
+
 Discovery requests to `thread.list` that omit `order` now use creation order:
 newest first, unknown creation times last, with descending Thread IDs for ties.
 Activity changes do not move rows in this order. Explicit `order: updated`
