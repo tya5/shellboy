@@ -90,32 +90,56 @@ fn window(a: &UsageGetArgs, saved: Option<&Scan>) -> Result<crate::readback::Win
 struct Scan {
     since: String,
     until: String,
-    after: i64,
-    compaction_after: i64,
+    after: Option<(String, i64)>,
+    compaction_after: Option<(String, i64)>,
     group_offset: usize,
     continued: bool,
 }
+const SUMMARY_STARTED_AT: &str = "json_extract(input_manifest_json,'$.summary.started_at')";
+
+// Fixed-width UTC seconds and nanoseconds preserve chronological order, including
+// pre-epoch dates and leap seconds. Keep the SQL expression and bound in sync.
+const SEEK_BIAS: i64 = 100_000_000_000;
+
+fn time_key(column: &str) -> String {
+    let seconds = crate::readback::seconds(column);
+    let nanos = crate::readback::nanos(column);
+    format!("printf('%012lld%010d', ({seconds})+{SEEK_BIAS}, ({nanos}))")
+}
+
+fn time_bound(at: DateTime<Utc>) -> String {
+    let seconds = at.timestamp() + SEEK_BIAS;
+    let nanos = at.timestamp_subsec_nanos();
+    format!("{seconds:012}{nanos:010}")
+}
+
+fn candidates(kind: &str, index: &str, time: &str) -> String {
+    let take = ROW_LIMIT + 1;
+    // Separate the equal-time tail from later timestamps so ties can seek by rowid.
+    format!("WITH tied AS MATERIALIZED (
+        SELECT rowid AS rid, ({time}) AS time_key FROM model_attempt INDEXED BY {index}
+        WHERE kind='{kind}' AND ({time})=?1 AND ?1<?3 AND rowid>?2 AND rowid<=?4 ORDER BY rowid LIMIT {take}
+    ), later AS MATERIALIZED (
+        SELECT rowid AS rid, ({time}) AS time_key FROM model_attempt INDEXED BY {index}
+        WHERE kind='{kind}' AND ({time})>?1 AND ({time})<?3 AND rowid<=?4
+        ORDER BY ({time}), rowid LIMIT ({take} - (SELECT count(*) FROM tied))
+    ), candidates AS (SELECT * FROM tied UNION ALL SELECT * FROM later)")
+}
+
 fn query() -> String {
-    // Page by the existing primary rowid before time/scope filtering: even an
-    // empty period cannot make one request walk the full attempt table.
-    let source = "CASE WHEN a.started_at>=?1 AND a.started_at<?2 THEN a.usage_json END";
     format!(
-        "WITH candidates AS MATERIALIZED (
-        SELECT rowid scan_id,id FROM model_attempt WHERE rowid>?3 AND rowid<=?4 AND kind='conversation'
-        ORDER BY rowid LIMIT {}
-        ) SELECT c.scan_id,a.id,a.turn_id,u.run_id,u.thread_id,t.deleted_at,
-            a.state,a.started_at,a.ended_at,
-            CASE WHEN a.started_at>=?1 AND a.started_at<?2 THEN 1 ELSE 0 END,{},
-            a.profile_id,a.model_id,
+        "{} SELECT c.rid,a.id,a.turn_id,u.run_id,u.thread_id,t.deleted_at,
+            a.state,a.started_at,a.ended_at,c.time_key,{},a.profile_id,a.model_id,
             CASE WHEN json_type(a.input_manifest_json,'$.rate_observation.status')='integer' AND typeof(json_extract(a.input_manifest_json,'$.rate_observation.status'))='integer' THEN json_extract(a.input_manifest_json,'$.rate_observation.status') END,
             CASE WHEN json_type(a.input_manifest_json,'$.rate_observation.applied_wait_ms')='integer' AND typeof(json_extract(a.input_manifest_json,'$.rate_observation.applied_wait_ms'))='integer' THEN json_extract(a.input_manifest_json,'$.rate_observation.applied_wait_ms') END
-        FROM candidates c JOIN model_attempt a ON a.id=c.id
+        FROM candidates c JOIN model_attempt a ON a.rowid=c.rid
         JOIN turn u ON u.id=a.turn_id JOIN thread t ON t.id=u.thread_id
-        ORDER BY c.scan_id",
-        ROW_LIMIT + 1,
-        usage::sql_projection(source)
+        ORDER BY c.time_key,c.rid",
+        candidates("conversation", "usage_attempt_time", &time_key("started_at")),
+        usage::sql_projection("a.usage_json")
     )
 }
+
 fn saved_utc(raw: Option<&str>) -> Option<DateTime<Utc>> {
     let raw = raw?;
     if raw.len() > 64 || !raw.ends_with("+00:00") {
@@ -127,7 +151,7 @@ fn saved_utc(raw: Option<&str>) -> Option<DateTime<Utc>> {
 }
 
 struct Row {
-    key: i64,
+    key: (String, i64),
     id: String,
     turn: String,
     run: String,
@@ -136,7 +160,6 @@ struct Row {
     state: String,
     started: Option<String>,
     ended: Option<String>,
-    in_range: bool,
     usage: usage::StandardUsage,
     profile: String,
     model: String,
@@ -361,16 +384,14 @@ fn bucket(row: &Row, group: &str, zone: Option<FixedOffset>) -> Option<String> {
     Some(bucket_time(time, group, zone))
 }
 fn compaction_query() -> String {
-    // Sample candidates by rowid before filtering. A group is read once, at
-    // its first attempt, and each member is constrained by the same watermark.
+    // Attribute only the group's first member. The member read shares the original watermark.
     format!(
-        "WITH candidates AS MATERIALIZED (SELECT rowid FROM model_attempt WHERE kind='summary' AND rowid>?1 AND rowid<=?2 ORDER BY rowid LIMIT {})
-        SELECT c.rowid,a.thread_id,{SUMMARY_ID},{SUMMARY_START},a.profile_id,a.turn_id,u.run_id,t.deleted_at
-        FROM candidates c LEFT JOIN model_attempt a ON a.rowid=c.rowid AND a.kind='summary' AND c.rowid=(
+        "{} SELECT c.rid,c.time_key,a.thread_id,{SUMMARY_ID},{SUMMARY_START},a.profile_id,a.turn_id,u.run_id,t.deleted_at
+        FROM candidates c LEFT JOIN model_attempt a ON a.rowid=c.rid AND a.kind='summary' AND c.rid=(
             SELECT g.rowid FROM model_attempt g WHERE g.kind='summary' AND g.thread_id=a.thread_id
             AND json_extract(g.input_manifest_json,'$.summary.id')={SUMMARY_ID} ORDER BY g.rowid LIMIT 1)
-        LEFT JOIN turn u ON u.id=a.turn_id LEFT JOIN thread t ON t.id=a.thread_id ORDER BY c.rowid",
-        ROW_LIMIT + 1
+        LEFT JOIN turn u ON u.id=a.turn_id LEFT JOIN thread t ON t.id=a.thread_id ORDER BY c.time_key,c.rid",
+        candidates("summary", "usage_summary_time", &time_key(SUMMARY_STARTED_AT)),
     )
 }
 
@@ -593,7 +614,10 @@ pub(crate) fn read(
     let cursor = a
         .cursor
         .as_deref()
-        .map(|s| PageCursor::decode(s, "usage.groups.v2", &filter, 0, None))
+        .map(|s| {
+            PageCursor::decode(s, "usage.groups.v3", &filter, 0, None)
+                .map_err(|err| err.hint("restart grouped usage without the previous cursor"))
+        })
         .transpose()?;
     let saved: Option<Scan> = cursor
         .as_ref()
@@ -608,8 +632,8 @@ pub(crate) fn read(
     let scan = saved.unwrap_or_else(|| Scan {
         since: w.since.unwrap().to_rfc3339(),
         until: w.until.unwrap().to_rfc3339(),
-        after: 0,
-        compaction_after: 0,
+        after: None,
+        compaction_after: None,
         group_offset: 0,
         continued: false,
     });
@@ -640,21 +664,16 @@ pub(crate) fn read(
         .as_ref()
         .map(|s| selection(db, s, &mut Trace::default()))
         .transpose()?;
-    // Coarse whole-second string bounds include both fractional boundary
-    // seconds. The bounded Rust pass validates UTC and exact [since,until).
-    let lower = w.since.unwrap().format("%Y-%m-%dT%H:%M:%S").to_string();
-    let upper = w
-        .until
-        .unwrap()
-        .checked_add_signed(Duration::seconds(1))
-        .ok_or_else(|| invalid("invalid upper period"))?
-        .format("%Y-%m-%dT%H:%M:%S")
-        .to_string();
+    let since = w.since.unwrap();
+    let until = w.until.unwrap();
+    let upper = time_bound(until);
+    let initial = (time_bound(since), i64::MIN);
+    let (key, rowid) = scan.after.as_ref().unwrap_or(&initial);
     let mut statement = db.prepare(&query()).map_err(error)?;
     let mut rows = statement
-        .query_map(params![lower, upper, scan.after, watermark], |r| {
+        .query_map(params![key, rowid, upper, watermark], |r| {
             Ok(Row {
-                key: r.get(0)?,
+                key: (r.get(9)?, r.get(0)?),
                 id: r.get(1)?,
                 turn: r.get(2)?,
                 run: r.get(3)?,
@@ -663,7 +682,6 @@ pub(crate) fn read(
                 state: r.get(6)?,
                 started: r.get(7)?,
                 ended: r.get(8)?,
-                in_range: r.get(9)?,
                 usage: usage::StandardUsage::read(r, 10)?,
                 profile: r.get(15)?,
                 model: r.get(16)?,
@@ -681,18 +699,19 @@ pub(crate) fn read(
     let row_more = rows.len() > ROW_LIMIT;
     rows.truncate(ROW_LIMIT);
     let scanned = rows.len();
-    let tail = rows.last().map(|r| r.key);
+    let tail = rows.last().map(|r| r.key.clone());
     let mut compaction_rows = Vec::new();
     let mut compaction_bytes = 0;
     let mut compaction_row_more = false;
     if include_compaction {
         let mut query = db.prepare(&compaction_query()).map_err(error)?;
+        let (key, rowid) = scan.compaction_after.as_ref().unwrap_or(&initial);
         let mut candidates = query
-            .query(params![scan.compaction_after, watermark])
+            .query(params![key, rowid, upper, watermark])
             .map_err(error)?;
         while let Some(row) = candidates.next().map_err(error)? {
             let mut bytes = 0;
-            for col in 1..8 {
+            for col in 2..9 {
                 if let rusqlite::types::ValueRef::Text(value) = row.get_ref(col).map_err(error)? {
                     bytes += value.len();
                 }
@@ -705,19 +724,22 @@ pub(crate) fn read(
             }
             compaction_bytes += bytes;
             compaction_rows.push((
-                row.get::<_, i64>(0).map_err(error)?,
-                row.get::<_, Option<String>>(1).map_err(error)?,
+                (
+                    row.get::<_, String>(1).map_err(error)?,
+                    row.get::<_, i64>(0).map_err(error)?,
+                ),
                 row.get::<_, Option<String>>(2).map_err(error)?,
                 row.get::<_, Option<String>>(3).map_err(error)?,
                 row.get::<_, Option<String>>(4).map_err(error)?,
                 row.get::<_, Option<String>>(5).map_err(error)?,
                 row.get::<_, Option<String>>(6).map_err(error)?,
-                row.get::<_, Option<String>>(7).map_err(error)?.is_some(),
+                row.get::<_, Option<String>>(7).map_err(error)?,
+                row.get::<_, Option<String>>(8).map_err(error)?.is_some(),
             ));
         }
     }
     let compaction_scanned = compaction_rows.len();
-    let compaction_tail = compaction_rows.last().map(|row| row.0);
+    let compaction_tail = compaction_rows.last().map(|row| row.0.clone());
     let zone = offset(a.timezone.as_deref().unwrap_or("local"))?;
     let group_by = a
         .group_by
@@ -727,16 +749,11 @@ pub(crate) fn read(
     let mut matched = 0;
     let mut matched_compactions = 0u64;
     let mut malformed_compactions = 0u64;
-    let mut unknown_time_compactions = 0u64;
-    let mut excluded_times = 0;
-    let mut outside_period = 0;
     for row in rows {
         let Some(at) = saved_utc(row.started.as_deref()) else {
-            excluded_times += 1;
             continue;
         };
-        if !row.in_range || at < w.since.unwrap() || at >= w.until.unwrap() {
-            outside_period += 1;
+        if at < since || at >= until {
             continue;
         }
         if row.deleted {
@@ -791,7 +808,6 @@ pub(crate) fn read(
             .as_deref()
             .and_then(|start| DateTime::parse_from_rfc3339(start).ok())
         else {
-            unknown_time_compactions += 1;
             continue;
         };
         let at_utc = at.with_timezone(&Utc);
@@ -850,10 +866,10 @@ pub(crate) fn read(
     let mut result = json!({"thread_id":selection.as_ref().and_then(|s|s.threads.first()).filter(|id|id.len()<=512),"group_by":group_by,"timezone":a.timezone.as_deref().unwrap_or("local"),"requested_period":w.json(),
         "items":[],"more":false,"next_cursor":null,"scanned_candidates":scanned,"matched_attempts":matched,
         "scanned_compaction_candidates":if include_compaction {json!(compaction_scanned)} else {Value::Null},"scanned_compaction_bytes":if include_compaction {json!(compaction_bytes)} else {Value::Null},"compaction_byte_limit":COMPACTION_PAGE_BYTES,"matched_compactions":if include_compaction {json!(matched_compactions)} else {Value::Null},
-        "malformed_compaction_records":if include_compaction {json!(malformed_compactions)} else {Value::Null},"unknown_time_compaction_records":if include_compaction {json!(unknown_time_compactions)} else {Value::Null},
-        "excluded_time_count":excluded_times,"outside_period_count":outside_period,"row_limit":ROW_LIMIT,"group_limit":0,"scan_truncated":row_more || compaction_row_more || scan.continued,
+        "malformed_compaction_records":if include_compaction {json!(malformed_compactions)} else {Value::Null},
+        "row_limit":ROW_LIMIT,"group_limit":0,"scan_truncated":row_more || compaction_row_more || scan.continued,
         "scope_complete":selection.as_ref().is_none_or(|s|s.complete),"statistics_scope":"current_candidate_window",
-        "coverage":{"unknown_starts":"excluded_time_count includes missing, malformed and non-current UTC formats","summary":if include_compaction {"recorded_first_request_at"} else {"not_attributed_by_model"},"summary_unknown_time":if include_compaction {"unknown_time_compaction_records cannot be assigned to a period"} else {"not_scanned_for_model_group"},"summary_malformed":if include_compaction {"malformed_compaction_records are excluded, never treated as zero"} else {"not_scanned_for_model_group"},"embeddings":"not_recorded"},"elapsed_ms":started.elapsed().as_secs_f64()*1000.0});
+        "coverage":{"unknown_starts":"missing or malformed starts cannot be assigned to a period","summary":if include_compaction {"recorded_first_request_at"} else {"not_attributed_by_model"},"summary_unknown_time":if include_compaction {"missing or malformed summary starts cannot be assigned to a period"} else {"not_scanned_for_model_group"},"summary_malformed":if include_compaction {"malformed_compaction_records are excluded, never treated as zero"} else {"not_scanned_for_model_group"},"embeddings":"not_recorded"},"elapsed_ms":started.elapsed().as_secs_f64()*1000.0});
     // Size the actual success envelope, including the request ID and whichever
     // cursor this prefix needs. Item bytes are counted once, without re-encoding
     // the assembled page for each candidate group.
@@ -872,15 +888,15 @@ pub(crate) fn read(
             if group_more {
                 next.group_offset += count;
             } else {
-                next.after = tail.unwrap_or(next.after);
-                next.compaction_after = compaction_tail.unwrap_or(next.compaction_after);
+                next.after = tail.clone().or(next.after);
+                next.compaction_after = compaction_tail.clone().or(next.compaction_after);
                 next.group_offset = 0;
                 next.continued = true;
             }
             Some(
                 PageCursor {
                     version: 1,
-                    scope: "usage.groups.v2".into(),
+                    scope: "usage.groups.v3".into(),
                     filter: filter.clone(),
                     last_sort_key: serde_json::to_string(&next).unwrap(),
                     watermark: watermark as u64,

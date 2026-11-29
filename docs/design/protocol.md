@@ -752,7 +752,7 @@ feeds the TUI, without a new Run/Turn state or protocol-version change (#102).
 Timezone/limit/cursor require grouping; existing scope exclusivity still applies.
 Grouped unscoped reads span non-deleted Threads, not an implicitly selected Thread.
 Model groups use saved `model_attempt.model_id`; they retain the same bounded
-rowid window and omit summary-compaction queries because records have no model
+period seek and omit summary-compaction queries because records have no model
 attribution. Summary fields are explicit null/unknown with
 `coverage.summary=not_attributed_by_model`, never assigned to a guessed model.
 For `shell-exit`, terminal records group by owning Thread and persisted exit code; null codes are unknown. Ownership follows `owner_run_id` to `run.thread_id`.
@@ -762,9 +762,10 @@ window-local statistics, unknown coverage and max-attempt
 references are defined in [usage aggregates](usage-aggregates.md#bounded-grouped-cli-readback-101).
 The response exposes `items`, `more`, `next_cursor`, `requested_period`,
 `scanned_candidates`, `matched_attempts`, `scan_truncated`, `scope_complete`,
-`statistics_scope`, `excluded_time_count`, `outside_period_count`, coverage and
-observed `elapsed_ms`. No migration/index is added. No receipt or new lifecycle
-state is created. Existing ungrouped response shape is unchanged.
+`statistics_scope`, coverage and observed `elapsed_ms`. Only `shell-exit`
+reports `excluded_time_count` and `outside_period_count`. See the
+[grouped usage wire change](protocol-versions/next-502.md#grouped-usage-seeks-the-requested-period)
+for cursor expiry and removed fields. No receipt or new lifecycle state is created. Existing ungrouped response shape is unchanged.
 
 ## Optional Deletion Target Marker (#122)
 

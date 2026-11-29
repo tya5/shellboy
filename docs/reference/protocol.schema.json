@@ -17595,9 +17595,13 @@
           "type": "number"
         },
         "excluded_time_count": {
+          "description": "Shell-exit only: terminal executions in scope with no usable saved start.",
           "format": "uint64",
           "minimum": 0,
-          "type": "integer"
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "group_by": {
           "type": "string"
@@ -17648,9 +17652,13 @@
           ]
         },
         "outside_period_count": {
+          "description": "Shell-exit only: terminal executions in scope outside the requested period.",
           "format": "uint64",
           "minimum": 0,
-          "type": "integer"
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "requested_period": {
           "$ref": "#/definitions/TimeWindowResult"
@@ -17700,15 +17708,6 @@
         },
         "timezone": {
           "type": "string"
-        },
-        "unknown_time_compaction_records": {
-          "default": null,
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
         }
       },
       "required": [
@@ -17719,8 +17718,6 @@
         "more",
         "scanned_candidates",
         "matched_attempts",
-        "excluded_time_count",
-        "outside_period_count",
         "row_limit",
         "group_limit",
         "scan_truncated",

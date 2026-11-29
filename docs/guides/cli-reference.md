@@ -1284,8 +1284,8 @@ owner `local` time by default, or `UTC`/an explicit fixed offset (`+HH:MM` or
 `-HH:MM`; use `--timezone=-05:00` for a leading minus). IANA zone names are not
 accepted. Repeated local DST hours have distinct offset-bearing keys.
 
-At most 10,000 candidate attempts plus one lookahead are read per scan window,
-before time/scope/deletion filtering. Without `--limit`, the reply includes all
+Attempt and summary reads seek the selected period before opening bounded
+windows of up to 10,000 candidates plus one lookahead per stream. Without `--limit`, the reply includes all
 current-window groups that fit in the frame (`shell-exit` keeps its 168-group
 default). An explicit `--limit` of 1..168 caps groups per reply. Repeat the same
 command with `--cursor NEXT_CURSOR` while `more` is true, even if a filtered page
@@ -1295,16 +1295,13 @@ window groups are returned; a limit or frame overflow can split that window.
 group key can recur in later windows: sum additive facts by key, but do not
 average page percentiles or cache ratios into whole-period estimates. Cursors
 bind filters/limit/owner instance and exclude later inserts, but separate calls
-are not one persistent snapshot. Current saved UTC `+00:00` timestamps are
-selected by string range; missing, malformed and non-current timestamp formats
-are excluded and counted in `excluded_time_count` for each scan window. Valid
-UTC timestamps outside the period appear in `outside_period_count`.
-`elapsed_ms` is an observation, not a pass/fail
-threshold. Summary records use first-request time, not completion time. There is
-an independent 10,000-candidate scan window and cursor for summary metadata; follow
-the same `next_cursor` until `more` is false. A missing/invalid timestamp is
-reported in `unknown_time_compaction_records`, and malformed summary metadata is
-reported in `malformed_compaction_records`; neither contributes a guessed zero.
+are not one persistent snapshot. If a cursor expires (including after the
+period-seek upgrade), restart without it. Attempt reads do not count unrelated
+history; only `shell-exit` reports `excluded_time_count` and
+`outside_period_count`. `elapsed_ms` is an observation, not a pass/fail threshold.
+Summary records use first-request time, not completion time. Missing or invalid
+starts are not assigned to any period. Malformed metadata encountered in the
+selected summary window is excluded, not counted as zero usage.
 To combine cache usage, sum `cache.paired_input_tokens` and
 `cache.paired_cached_tokens` separately as exact unsigned decimal integers, then
 divide cached by input only when the input sum is nonzero. These sums include

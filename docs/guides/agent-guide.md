@@ -916,7 +916,9 @@ usage with the separate summary/compaction section and their combined token tota
 Use `usage get --group-by model` to group saved attempts by model ID; summary
 usage is not attributed to a model and remains explicitly unknown.
 Summary groups are assigned by the first summary-request timestamp; unavailable
-values remain unknown, and summary records may require following `next_cursor`.
+values remain unknown. The owner seeks the selected period; follow `next_cursor`
+while `more` is true even on an empty page. If the cursor expires, restart the
+read without it. Attempt groups do not report counts of unrelated history.
 This reports provider usage, not cost. `--group-by shell-exit` groups saved shell executions by Thread and exit code instead.
 Use `compact list --thread THREAD_ID --limit 20` for retained compaction facts
 and `thread get` for the latest observation found in the bounded recent window.

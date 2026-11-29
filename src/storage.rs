@@ -102,6 +102,7 @@ pub(crate) const MIGRATION_NAMES: &[(i64, &str)] = &[
     (77, "0077_ordered_thread_replacement"),
     (78, "0078_context_command"),
     (79, "0079_raw_markers_column"),
+    (80, "next_usage_period_seek"),
 ];
 pub const SCHEMA_VERSION: i64 = MIGRATION_NAMES.len() as i64;
 pub const DEFAULT_QUEUE_CAPACITY: usize = 128;

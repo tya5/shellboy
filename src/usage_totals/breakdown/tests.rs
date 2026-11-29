@@ -123,8 +123,8 @@ fn exact_statistics_periods_states_unknowns_and_read_only_counts() {
     );
     assert!(value["items"][1]["cache"]["ratio"].is_null());
     assert_eq!(value["more"], false);
-    assert_eq!(value["excluded_time_count"], 1);
-    assert_eq!(value["outside_period_count"], 2);
+    assert!(value.get("excluded_time_count").is_none());
+    assert!(value.get("outside_period_count").is_none());
     eprintln!(
         "usage101 synthetic exact stats elapsed_ms={}",
         value["elapsed_ms"]
@@ -320,6 +320,110 @@ fn row_cap_continuation_and_empty_filtered_pages_are_honest() {
     assert!(v["next_cursor"].is_string());
 }
 #[test]
+fn recent_period_skips_old_attempts_and_summaries_without_losing_wider_period_totals() {
+    let db = fixture();
+    db.execute_batch("BEGIN").unwrap();
+    let summary_usage = json!({"requests": 1,
+        "input_tokens": {"known_sum": 2, "unknown_count": 0},
+        "cached_tokens": {"known_sum": null, "unknown_count": 1},
+        "cache_creation_tokens": {"known_sum": null, "unknown_count": 1},
+        "output_tokens": {"known_sum": null, "unknown_count": 1}});
+    for i in 0..12_000 {
+        insert(
+            &db,
+            &format!("old-{i}"),
+            "t1",
+            "2026-10-03T00:00:00Z",
+            "completed",
+            Some(r#"{"input_tokens":1}"#),
+        );
+        insert_summary(
+            &db,
+            "t1",
+            &format!("old-summary-{i}"),
+            "2026-10-03T00:00:00Z",
+            summary_usage.clone(),
+        );
+    }
+    insert_summary(
+        &db,
+        "t1",
+        "recent-summary",
+        "2026-10-31T02:00:00+02:00",
+        summary_usage,
+    );
+    // Its saved attempt time is not the time used to assign the summary group.
+    db.execute("UPDATE model_attempt SET started_at='2026-11-02T00:00:00+00:00' WHERE id='recent-summary:0'", []).unwrap();
+    insert(
+        &db,
+        "recent",
+        "t1",
+        "2026-10-31T00:00:00Z",
+        "completed",
+        Some(r#"{"input_tokens":7}"#),
+    );
+    db.execute_batch("COMMIT").unwrap();
+
+    for since in ["2026-10-31T00:00:00Z", "2026-10-25T00:00:00Z"] {
+        for grouping in ["day", "hour", "thread"] {
+            let mut recent_args = args(grouping);
+            recent_args.since = Some(since.into());
+            let recent = read(&db, &recent_args, "fixture").unwrap();
+            assert_eq!(recent["more"], false);
+            assert_eq!(recent["items"].as_array().unwrap().len(), 1);
+            assert_eq!(recent["items"][0]["total"]["input_tokens"]["known_sum"], 9);
+            assert_eq!(recent["items"][0]["compaction"]["requests"], 1);
+        }
+    }
+
+    let mut month = args("day");
+    month.since = Some("2026-10-01T00:00:00Z".into());
+    let mut input = 0;
+    let mut summaries = 0;
+    let mut complete = false;
+    for _ in 0..4 {
+        let page = read(&db, &month, "fixture").unwrap();
+        for group in page["items"].as_array().unwrap() {
+            input += group["total"]["input_tokens"]["known_sum"]
+                .as_u64()
+                .unwrap();
+            summaries += group["compaction"]["requests"].as_u64().unwrap();
+        }
+        if page["more"] == false {
+            complete = true;
+            break;
+        }
+        let next = page["next_cursor"].as_str().unwrap();
+        assert_ne!(month.cursor.as_deref(), Some(next));
+        month.cursor = Some(next.into());
+    }
+    assert!(complete, "the wide fixture should finish within four pages");
+    assert_eq!(input, 36_009);
+    assert_eq!(summaries, 12_001);
+}
+
+#[test]
+fn legacy_rowid_cursor_requires_restarting_grouped_usage() {
+    let db = fixture();
+    let mut a = args("day");
+    let filter = Sha256::digest(serde_json::to_vec(&("fixture", &a)).unwrap())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    a.cursor = Some(PageCursor {
+        version: 1, scope: "usage.groups.v2".into(), filter,
+        last_sort_key: json!({"since": "2026-10-31T00:00:00+00:00", "until": "2026-11-01T00:00:00+00:00", "after": 10000, "compaction_after": 0, "group_offset": 0, "continued": true}).to_string(),
+        watermark: 20000, revision: 0, encoding: None,
+    }.encode().unwrap().into());
+    assert_eq!(
+        read(&db, &a, "fixture").unwrap_err().code,
+        ErrorCode::CursorExpired
+    );
+    a.cursor = None;
+    assert_eq!(read(&db, &a, "fixture").unwrap()["more"], false);
+}
+
+#[test]
 fn rejects_invalid_grouping_parameters() {
     for (key, value) in [
         ("timezone", json!("bad")),
@@ -383,7 +487,7 @@ fn descendants_overflow_and_unreported_input_are_not_inferred() {
 }
 
 #[test]
-fn legacy_non_utc_and_missing_times_are_counted_not_guessed() {
+fn legacy_non_utc_and_missing_times_do_not_contribute_to_period_groups() {
     let db = fixture();
     for id in ["offset", "z", "empty"] {
         insert(&db, id, "t1", "2026-10-31T00:00:00Z", "completed", None);
@@ -404,8 +508,7 @@ fn legacy_non_utc_and_missing_times_are_counted_not_guessed() {
     )
     .unwrap();
     let v = read(&db, &args("thread"), "f").unwrap();
-    assert_eq!(v["excluded_time_count"], 3);
-    assert_eq!(v["scanned_candidates"], 3);
+    assert_eq!(v["more"], false);
     assert!(v["items"].as_array().unwrap().is_empty());
 }
 
@@ -432,7 +535,6 @@ fn fractional_boundaries_are_exact_after_coarse_utc_string_comparison() {
     a.until = Some("2026-10-31T00:00:00.2Z".into());
     let v = read(&db, &a, "f").unwrap();
     assert_eq!(v["matched_attempts"], 2);
-    assert_eq!(v["outside_period_count"], 2);
     assert_eq!(
         v["items"][0]["model_attempts"]["completed"]["input_tokens"]["known_sum"],
         20
@@ -572,7 +674,7 @@ fn compaction_usage_uses_first_request_time_half_open_buckets_and_unknowns() {
     assert_eq!(item["total"]["input_tokens"]["unknown_count"], 1);
     assert_eq!(item["total"]["cached_tokens"]["known_sum"], 20);
     assert_eq!(value["coverage"]["summary"], "recorded_first_request_at");
-    assert_eq!(value["unknown_time_compaction_records"], 2);
+    assert!(value.get("unknown_time_compaction_records").is_none());
     assert_eq!(value["malformed_compaction_records"], 0);
 }
 
