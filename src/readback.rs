@@ -16,7 +16,7 @@ pub(crate) use compact::{
 pub(crate) use compact_display::last_compaction;
 pub(crate) use run_wait::read as run_wait_reason;
 pub(crate) use shell::list as shells;
-pub(crate) use time::Window;
+pub(crate) use time::{Window, nanos, seconds};
 pub(crate) fn decode_stop_settlement_failure(
     reason: Option<&str>,
 ) -> Result<Option<RunStopSettlementFailure>, ApiError> {

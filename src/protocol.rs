@@ -3659,9 +3659,10 @@ record!(UsageBreakdownResult {
     #[serde(default)] compaction_byte_limit: Option<u64>,
     #[serde(default)] matched_compactions: Option<u64>,
     #[serde(default)] malformed_compaction_records: Option<u64>,
-    #[serde(default)] unknown_time_compaction_records: Option<u64>,
-    excluded_time_count: u64,
-    outside_period_count: u64,
+    /// Shell-exit only: terminal executions in scope with no usable saved start.
+    #[serde(default, skip_serializing_if = "Option::is_none")] excluded_time_count: Option<u64>,
+    /// Shell-exit only: terminal executions in scope outside the requested period.
+    #[serde(default, skip_serializing_if = "Option::is_none")] outside_period_count: Option<u64>,
     row_limit: u64,
     /// Explicit group limit, or the number emitted on a frame-sized page when omitted (except shell-exit).
     group_limit: u32,

@@ -86,16 +86,22 @@ provide the multi-conversation alternative; model groups key saved attempts by
 existing descendant selection remain available.
 
 The saved-start interval is half-open, defaults to the last 24 hours, and cannot
-exceed 31 days. Unknown starts are excluded. Each scan page reads at most 10,000
-candidates plus one lookahead in existing primary-rowid order, before time/scope/
-deletion filters. UTC `started_at` string ranges gate scalar JSON extraction;
-the bounded pass validates current UTC format and exact fractional boundaries.
-Missing/malformed/non-current time formats increment `excluded_time_count`;
-valid UTC rows outside the interval increment `outside_period_count`.
-No migration or index is added. A plain started_at index may be proposed only
-with measured row/VM-work evidence and separate approval. JSON projection and
-retained samples are bounded by the candidate page. No table, worker, queue,
-producer hook or persistent aggregate is added.
+exceed 31 days. Grouped attempt reads seek the requested period independently
+for conversation attempts and summary first-request timestamps. Each stream
+selects at most 10,000 candidates plus one lookahead, ordered by indexed UTC
+instant then insertion rowid. Saved timestamps are still validated before
+aggregation.
+Scope and deletion filters still apply. Summary candidates also retain the
+existing byte budget and group attribution/member semantics.
+
+Migration `next_usage_period_seek` adds one partial time index for each stream:
+one on saved conversation starts and one on summary attribution times. Existing
+kind and Thread-first indexes cannot seek these global time ranges. SQLite's
+implicit rowid tie-breaker supplies the second cursor key without another index
+column. No new aggregate, writer, cache, or provider call is involved.
+Missing or malformed starts cannot be assigned to a period and do not contribute;
+no extra scan counts unrelated history. `shell-exit` keeps its own rowid scan,
+cursor, and exclusion counters.
 
 Without an explicit limit, a reply carries as many groups from its current
 candidate window as fit in the encoded frame and reports that count in

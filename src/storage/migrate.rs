@@ -418,6 +418,11 @@ pub(super) const MIGRATIONS: &[Migration] = &[
         sql: include_str!("../../migrations/0079_raw_markers_column.sql"),
         foreign_keys: Some(Impact::Tables(&["shell_execution"])),
     },
+    Migration {
+        version: 80,
+        sql: include_str!("../../migrations/next_usage_period_seek.sql"),
+        foreign_keys: Some(Impact::IndexOnly),
+    },
 ];
 
 pub(super) fn run(

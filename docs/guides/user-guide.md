@@ -11,8 +11,9 @@ usage separately from `model_attempts`, plus a combined token total. The summary
 section reports compaction request count and provider-reported
 input, cached, cache-creation and output tokens. Period buckets use the time the
 first summary request was sent. Missing measurements stay unknown, not zero;
-summary metadata is read in bounded cursor pages. These are usage facts, not a
-cost estimate.
+the read starts in the selected period and may still span several pages. Follow
+`next_cursor` while `more` is true. After upgrading, restart a read if its old
+cursor expires. These are usage facts, not a cost estimate.
 
 
 ## Jump to a task
