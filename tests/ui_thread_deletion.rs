@@ -53,13 +53,15 @@ fn list(ui: &mut UiState, ids: &[&str]) {
                 parent_thread_id: None,
                 state: "completed".into(),
                 // Supplied fixture order represents a newest-first server page.
-                created_at: None,
-                updated_at: chrono::DateTime::<chrono::Utc>::from_timestamp(
-                    1_700_000_000 - position as i64,
-                    0,
-                )
-                .unwrap()
-                .to_rfc3339(),
+                created_at: Some(
+                    chrono::DateTime::<chrono::Utc>::from_timestamp(
+                        1_700_000_000 - position as i64,
+                        0,
+                    )
+                    .unwrap()
+                    .to_rfc3339(),
+                ),
+                updated_at: "2026-10-25T00:00:00Z".into(),
                 excerpt: String::new(),
                 excerpt_complete: true,
             })
@@ -406,6 +408,7 @@ fn worker_panic_reply_releases_global_deletion_ownership_for_another_thread() {
         let mut ui = ui();
         list(&mut ui, &["chosen", "next"]);
         let (id, args) = request(key(&mut ui, KeyCode::Delete), false);
+        assert_eq!(args.thread_id, "chosen");
         accept(&mut ui, id, &args, true);
         let (id, args) = request(key(&mut ui, KeyCode::Char('y')), true);
         if close_dialog {
