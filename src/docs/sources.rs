@@ -829,64 +829,172 @@ impl FolderWalk {
 
 #[derive(Default, Serialize, Deserialize)]
 struct SearchMark {
+    matched: bool,
     bundled: usize,
     source: usize,
     walk: FolderWalk,
-    file: Option<(String, FoldPosition, String)>,
+    file: Option<(String, SectionPosition, String)>,
 }
 
-// Ordered by original scalar, then by UTF-8 byte within its lowercase expansion.
-#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-struct FoldPosition(usize, u8);
+const MAX_SEARCH_TERMS: usize = u16::BITS as usize;
+const MAX_SEARCH_QUERY_BYTES: usize = 4096;
 
-fn fold_position(text: &str, mut offset: usize) -> FoldPosition {
-    for (source, scalar) in text.char_indices() {
-        let width = scalar.to_lowercase().map(char::len_utf8).sum::<usize>();
-        if offset < width {
-            return FoldPosition(source, offset as u8);
+fn search_terms(query: &str) -> Result<Vec<String>, ApiError> {
+    let mut terms = Vec::new();
+    let mut add = |term: &str| {
+        if terms.len() == MAX_SEARCH_TERMS {
+            return Err(invalid(
+                "Docs search accepts at most 16 words or quoted phrases",
+            ));
         }
-        offset -= width;
+        terms.push(term.to_lowercase());
+        Ok(())
+    };
+    let mut parts = query.split('"');
+    while let Some(words) = parts.next() {
+        for word in words.split_whitespace() {
+            add(word)?;
+        }
+        if let Some(phrase) = parts.next() {
+            if parts.clone().next().is_none() {
+                return Err(invalid("Close the quoted search phrase"));
+            }
+            if !phrase.trim().is_empty() {
+                add(phrase)?;
+            }
+        }
     }
-    FoldPosition(text.len(), 0)
+    if terms.is_empty() {
+        return Err(invalid("Query must contain a word or quoted phrase"));
+    }
+    Ok(terms)
 }
 
-fn hit(
-    id: &str,
-    title: &str,
-    parent: &str,
-    text: &str,
-    needle: &str,
-    position: FoldPosition,
-    version: &str,
-) -> Result<(Option<Value>, FoldPosition), ApiError> {
-    let lowered = text.to_lowercase();
-    let skip = usize::from(position.1);
-    if skip != 0
-        && (!lowered.is_char_boundary(skip)
-            || text.chars().next().is_none_or(|scalar| {
-                skip >= scalar.to_lowercase().map(char::len_utf8).sum::<usize>()
-            }))
-    {
-        return Err(expired("Invalid folded search position"));
+// Offsets are file bytes. The overlap is reread for phrases, never for heading detection.
+#[derive(Clone, Copy, Default, Serialize, Deserialize)]
+struct SectionPosition {
+    offset: usize,
+    overlap: usize,
+    found: u16,
+    fence: isize,
+    continued_line: bool,
+}
+
+struct SectionHit<'a> {
+    excerpt: &'a str,
+    start: usize,
+    end: usize,
+    score: usize,
+}
+
+fn section_heading(line: &str, fence: &mut isize) -> bool {
+    let trimmed = line.trim_start_matches(' ');
+    if line.len() - trimmed.len() > 3 {
+        return false;
     }
-    let offset = position.0;
-    let mut matches = lowered[skip..]
-        .match_indices(needle)
-        .map(|(at, _)| at + skip);
-    let Some(at) = matches.next() else {
-        return Ok((None, FoldPosition::default()));
+    let Some(marker) = trimmed.as_bytes().first().copied() else {
+        return false;
     };
-    let (score, last) = matches.fold((1, at), |(count, _), at| (count + 1, at));
-    let matched_end = fold_position(text, last + needle.len());
-    let (start, end) = original_span(text, at, at + needle.len());
-    let before = text.ceil_char_boundary(start.saturating_sub(96));
-    let after = text.floor_char_boundary((end + 192).min(text.len()));
-    Ok((
-        Some(
-            json!({"id":id,"title":title,"parent_id":parent,"version":version,"excerpt":&text[before..after],"spans":[{"start":offset+start,"end":offset+end}],"score":score}),
-        ),
-        matched_end,
-    ))
+    let width = trimmed.bytes().take_while(|&byte| byte == marker).count();
+    let rest = &trimmed[width..];
+    let fence_sign = match marker {
+        b'`' => 1,
+        b'~' => -1,
+        _ => 0,
+    };
+    if *fence != 0 {
+        if fence_sign == fence.signum() && width >= fence.unsigned_abs() && rest.trim().is_empty() {
+            *fence = 0;
+        }
+        return false;
+    }
+    if fence_sign != 0 && width >= 3 && (marker != b'`' || !rest.contains('`')) {
+        *fence = fence_sign * width as isize;
+    }
+    marker == b'#' && width <= 6 && (rest.is_empty() || rest.starts_with([' ', '\t', '\r', '\n']))
+}
+
+fn scan_sections<'a>(
+    text: &'a str,
+    base: usize,
+    more: bool,
+    terms: &[String],
+    overlap_bytes: usize,
+    pos: &mut SectionPosition,
+    limit: usize,
+) -> Vec<SectionHit<'a>> {
+    let offset = pos.offset - base;
+    let mut hits = Vec::new();
+    let mut section = 0;
+    let mut at = offset;
+    let mut fence = pos.fence;
+    let full = u16::MAX >> (MAX_SEARCH_TERMS - terms.len());
+    // Prefer complete lines; a long line still makes bounded forward progress.
+    let fresh = &text[offset..];
+    let end = if more {
+        fresh.rfind('\n').map_or(text.len(), |end| offset + end + 1)
+    } else {
+        text.len()
+    };
+    let record = |start: usize, end: usize, found: &mut u16| {
+        if *found == full || start == end {
+            return None;
+        }
+        let content = &text[start..end];
+        let lowered = content.to_lowercase();
+        let mut anchor = None;
+        let mut score = 0;
+        for (index, term) in terms.iter().enumerate() {
+            let mut matches = lowered.match_indices(term);
+            if let Some((at, _)) = matches.next() {
+                *found |= 1 << index;
+                anchor = anchor.or(Some((at, at + term.len())));
+                score += 1 + matches.count();
+            }
+        }
+        if *found != full {
+            return None;
+        }
+        let (start_in_fold, end_in_fold) = anchor?;
+        let (from, to) = original_span(content, start_in_fold, end_in_fold);
+        let before = content.ceil_char_boundary(from.saturating_sub(96));
+        let after = content.floor_char_boundary(to.saturating_add(192).min(content.len()));
+        Some(SectionHit {
+            excerpt: &content[before..after],
+            start: base + start + from,
+            end: base + start + to,
+            score,
+        })
+    };
+    for line in text[offset..end].split_inclusive('\n') {
+        if !(at == offset && pos.continued_line) && section_heading(line, &mut fence) {
+            if let Some(hit) = record(section, at, &mut pos.found) {
+                hits.push(hit);
+            }
+            section = at;
+            pos.found = 0;
+            if hits.len() == limit {
+                *pos = SectionPosition {
+                    offset: base + at,
+                    ..SectionPosition::default()
+                };
+                return hits;
+            }
+        }
+        at += line.len();
+    }
+    if let Some(hit) = record(section, end, &mut pos.found) {
+        hits.push(hit);
+    }
+    pos.offset = base + end;
+    pos.overlap = end - text.ceil_char_boundary(section.max(end.saturating_sub(overlap_bytes)));
+    pos.fence = fence;
+    pos.continued_line = end > 0 && text.as_bytes()[end - 1] != b'\n';
+    hits
+}
+
+fn search_hit(id: &str, title: &str, parent: &str, version: &str, hit: SectionHit<'_>) -> Value {
+    json!({"id":id,"title":title,"parent_id":parent,"version":version,"excerpt":hit.excerpt,"spans":[{"start":hit.start,"end":hit.end}],"score":hit.score})
 }
 fn search(
     query: String,
@@ -899,7 +1007,7 @@ fn search(
 ) -> Result<Value, ApiError> {
     let (rows, config) = registry;
     limit(count, DOCS_SEARCH_MAX)?;
-    if query.trim().is_empty() || query.len() > 4096 {
+    if query.trim().is_empty() || query.len() > MAX_SEARCH_QUERY_BYTES {
         return Err(invalid("Query must contain 1 to 4096 bytes"));
     }
     selected(rows, &sources)?;
@@ -914,8 +1022,7 @@ fn search(
         }
     }
     let scope = hash(
-        serde_json::to_vec(&json!(["search-fold-position", query, parent, sources]))
-            .expect("scope"),
+        serde_json::to_vec(&json!(["search-sections", query, parent, sources])).expect("scope"),
     );
     let root_rel = parent
         .as_deref()
@@ -950,7 +1057,8 @@ fn search(
     {
         return Err(expired("Invalid search position"));
     }
-    let needle = query.to_lowercase();
+    let terms = search_terms(&query)?;
+    let overlap_bytes = query.len() * 4;
     let mut hits = Vec::new();
     let mut unavailable = Vec::new();
     let mut work = 0;
@@ -965,23 +1073,25 @@ fn search(
                     .as_ref()
                     .is_none_or(|p| d.id == *p || descendant(d, p, bundled))
         })
-        .filter_map(|(index, d)| {
-            let mut found = hit(
-                &d.id,
-                &d.title,
-                &d.parent_id,
-                &d.text,
-                &needle,
-                FoldPosition::default(),
-                version,
-            )
-            .expect("valid initial position")
-            .0?;
+        .flat_map(|(index, d)| {
             let fingerprint = BUNDLED.hashes[index].get_or_init(|| hash(&d.text));
             let headings = BUNDLED.sections[index].get_or_init(|| sections(&d.text));
-            attach_reader(&mut found, &d.id, headings, fingerprint, None);
-            found["content_hash"] = json!(fingerprint);
-            Some(found)
+            scan_sections(
+                &d.text,
+                0,
+                false,
+                &terms,
+                overlap_bytes,
+                &mut SectionPosition::default(),
+                usize::MAX,
+            )
+            .into_iter()
+            .map(move |section| {
+                let mut found = search_hit(&d.id, &d.title, &d.parent_id, version, section);
+                attach_reader(&mut found, &d.id, headings, fingerprint, None);
+                found["content_hash"] = json!(fingerprint);
+                found
+            })
         })
         .collect();
     bundled_hits.sort_by(|a, b| {
@@ -1028,8 +1138,12 @@ fn search(
             }
         }
         let (_, root) = current_root.as_ref().expect("opened source root");
-        if let Some((name, position, rev)) = pos.file.take() {
-            let offset = position.0;
+        if let Some((name, mut position, rev)) = pos.file.take() {
+            let offset = position
+                .offset
+                .checked_sub(position.overlap)
+                .filter(|_| position.overlap <= overlap_bytes)
+                .ok_or_else(|| expired("Invalid search overlap"))?;
             work += 1;
             let rel = child_path(&pos.walk.path, &name);
             let observation = under(root, &rel).and_then(|path| {
@@ -1063,26 +1177,34 @@ fn search(
             };
             let id = format!("{}/{rel}", row.name);
             let (dir, basename) = id.rsplit_once('/').expect("guide id");
-            let title = if position == FoldPosition::default() {
+            if position.overlap > text.len() || !text.is_char_boundary(position.overlap) {
+                return Err(expired("Invalid search position"));
+            }
+            let title = if offset == 0 {
                 metadata(&text, basename).0
             } else {
                 basename.into()
             };
-            let (found, matched_end) = hit(&id, &title, dir, &text, &needle, position, version)?;
-            if let Some(mut h) = found {
-                let headings = if offset == 0 {
-                    readable_sections(&text, more)
-                } else {
-                    Vec::new()
-                };
-                attach_reader(&mut h, &id, &headings, &rev, config);
-                hits.push(h);
+            let headings = if offset == 0 {
+                readable_sections(&text, more)
+            } else {
+                Vec::new()
+            };
+            for section in scan_sections(
+                &text,
+                offset,
+                more,
+                &terms,
+                overlap_bytes,
+                &mut position,
+                count - hits.len(),
+            ) {
+                let mut found = search_hit(&id, &title, dir, version, section);
+                attach_reader(&mut found, &id, &headings, &rev, config);
+                hits.push(found);
             }
-            if more {
-                // Revisit possible crossing starts, but never restart inside an accepted match.
-                let overlap = text.ceil_char_boundary(text.len().saturating_sub(query.len() * 4));
-                let FoldPosition(source, skip) = FoldPosition(overlap, 0).max(matched_end);
-                pos.file = Some((name, FoldPosition(offset + source, skip), rev));
+            if more || position.offset < offset + text.len() {
+                pos.file = Some((name, position, rev));
             } else {
                 pos.advance_source_if_idle();
             }
@@ -1130,12 +1252,25 @@ fn search(
             WalkStep::Advanced => {}
         }
     }
+    pos.matched |= !hits.is_empty();
     let next = (pos.source < rows.len() || pos.bundled < bundled_count)
         .then(|| next_cursor(version, &scope, &pos));
-    Ok(paginated(
-        json!({"version":version,"mode":"keyword","items":hits,"unavailable":unavailable}),
-        next,
-    ))
+    let mut result =
+        json!({"version":version,"mode":"keyword","items":hits,"unavailable":unavailable});
+    if next.is_none() && !pos.matched {
+        let searched: Vec<_> = std::iter::once("shellboy")
+            .chain(rows.iter().map(|row| row.name.as_str()))
+            .filter(|name| included(&sources, name))
+            .filter(|name| {
+                parent
+                    .as_deref()
+                    .is_none_or(|id| id.split('/').next() == Some(*name))
+            })
+            .collect();
+        result["searched_sources"] = json!(searched);
+        result["hint"] = json!("No section contained all the words; try fewer words.");
+    }
+    Ok(paginated(result, next))
 }
 
 impl SearchMark {
@@ -1153,9 +1288,19 @@ impl SearchMark {
 
     fn admit_file(&mut self, (name, rev): (String, String), fits: &impl Fn(&Self) -> bool) -> bool {
         // Reserve the full offset width at entry so a later chunk always fits.
-        self.file = Some((name, FoldPosition(usize::MAX, u8::MAX), rev));
+        self.file = Some((
+            name,
+            SectionPosition {
+                offset: usize::MAX,
+                overlap: MAX_SEARCH_QUERY_BYTES * 4,
+                found: u16::MAX,
+                fence: isize::MIN,
+                continued_line: false,
+            },
+            rev,
+        ));
         if fits(self) {
-            self.file.as_mut().expect("admitted file").1 = FoldPosition::default();
+            self.file.as_mut().expect("admitted file").1 = SectionPosition::default();
             return true;
         }
         self.file = None;
@@ -1313,84 +1458,103 @@ mod tests {
         assert!(resumed["unavailable"].as_array().unwrap().is_empty());
     }
 
-    #[test]
-    fn search_overlap_yields_crossing_match_but_not_a_duplicate() {
-        let needle = "match-token";
-        let first = TEXT_WORK - needle.len() * 2;
-        let crossing = TEXT_WORK - 3;
-        let text =
-            "x".repeat(first) + needle + &"x".repeat(crossing - first - needle.len()) + needle;
-        assert_eq!(
-            search_fixture_pages(needle, text),
-            vec![
-                (first, first + needle.len(), 1),
-                (crossing, crossing + needle.len(), 1)
-            ]
-        );
+    fn section_search(
+        query: &str,
+        rows: &[Registration],
+        cursor: Option<String>,
+    ) -> Result<Value, ApiError> {
+        search(
+            query.into(),
+            Some("local".into()),
+            vec!["local".into()],
+            DOCS_SEARCH_MAX,
+            cursor,
+            (rows, None),
+            "fixture",
+        )
     }
 
-    #[test]
-    fn self_overlapping_needle_keeps_match_alignment_across_pages() {
-        let first = TEXT_WORK - 13;
-        assert_eq!(
-            search_fixture_pages("aaa", "x".repeat(first) + &"a".repeat(15)),
-            vec![(first, first + 3, 4), (first + 12, first + 15, 1)]
-        );
-    }
-
-    #[test]
-    fn overlapping_display_spans_do_not_skip_a_hit_inside_a_folded_scalar() {
-        let needle = "\u{307}i";
-        let first = TEXT_WORK - 4;
-        let text = "x".repeat(first) + "\u{307}\u{130}i";
-        assert_eq!(text.to_lowercase().matches(needle).count(), 2);
-        assert_eq!(
-            search_fixture_pages(needle, text),
-            vec![(first, TEXT_WORK, 1), (TEXT_WORK - 2, TEXT_WORK + 1, 1)]
-        );
-    }
-
-    fn search_fixture_pages(needle: &str, text: String) -> Vec<(usize, usize, u64)> {
+    fn registered_guide(text: &str) -> (tempfile::TempDir, [Registration; 1]) {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().canonicalize().unwrap();
         fs::write(path.join("guide.md"), text).unwrap();
-        let rows = [Registration {
-            name: "local".into(),
-            path,
-        }];
-        let run = |cursor| {
-            browse(
-                DocsRead::Search {
-                    query: needle.into(),
-                    parent: Some("local/guide.md".into()),
-                    sources: vec!["local".into()],
-                    limit: 1,
-                    cursor,
-                },
-                &rows,
-                None,
-            )
-            .unwrap()
-        };
-        let mut page = run(None);
-        let mut spans = Vec::new();
-        let mut seen = HashSet::new();
-        loop {
-            for hit in page["items"].as_array().unwrap() {
-                let span = &hit["spans"][0];
-                spans.push((
-                    span["start"].as_u64().unwrap() as usize,
-                    span["end"].as_u64().unwrap() as usize,
-                    hit["score"].as_u64().unwrap(),
-                ));
-            }
-            let Some(cursor) = page["next_cursor"].as_str() else {
-                break;
-            };
-            assert!(seen.insert(cursor.to_owned()));
-            page = run(Some(cursor.into()));
-        }
-        spans
+        (
+            root,
+            [Registration {
+                name: "local".into(),
+                path,
+            }],
+        )
+    }
+
+    #[test]
+    fn search_requires_all_words_in_one_section_in_any_order() {
+        let (_root, rows) = registered_guide(
+            "alpha\n# First\nBETA\n\n````md\n# Not a heading\n````\nALPHA\n# Second\nbeta\n# Third\nalpha\n",
+        );
+        let page = section_search("alpha beta", &rows, None).unwrap();
+        let items = page["items"].as_array().unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["ref"], "docs:local/guide.md#first");
+    }
+
+    #[test]
+    fn search_keeps_quoted_words_together() {
+        let (_root, rows) = registered_guide(
+            "# Separate\nlaunch the service now through the shell\n# Phrase\nShell can LAUNCH SERVICE\n",
+        );
+        let page = section_search(r#""launch service" shell"#, &rows, None).unwrap();
+        let items = page["items"].as_array().unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["ref"], "docs:local/guide.md#phrase");
+    }
+
+    #[test]
+    fn registered_section_match_survives_a_chunk_and_page_boundary() {
+        let text = "# Guide\nalpha\n".to_owned()
+            + &"x".repeat(TEXT_WORK * DOCS_SEARCH_MAX)
+            + "\nquoted phrase\n# Other\nalpha\n";
+        let (_root, rows) = registered_guide(&text);
+        let query = r#"alpha "quoted phrase""#;
+        let first = section_search(query, &rows, None).unwrap();
+        assert_eq!(first["items"], json!([]));
+        assert!(first.get("hint").is_none());
+        let next = first["next_cursor"].as_str().unwrap();
+        let last = section_search(query, &rows, Some(next.into())).unwrap();
+        let items = last["items"].as_array().unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["id"], "local/guide.md");
+        assert!(
+            items[0]["excerpt"]
+                .as_str()
+                .unwrap()
+                .contains("quoted phrase")
+        );
+        assert!(last.get("next_cursor").is_none());
+    }
+
+    #[test]
+    fn terminal_empty_search_names_its_sources_and_offers_a_hint() {
+        let (_root, rows) = registered_guide("# First\nalpha\n# Second\nbeta\n");
+        let page = section_search("alpha beta", &rows, None).unwrap();
+        assert_eq!(page["items"], json!([]));
+        assert_eq!(page["searched_sources"], json!(["local"]));
+        assert!(page["hint"].as_str().is_some_and(|hint| !hint.is_empty()));
+    }
+
+    #[test]
+    fn search_refuses_more_than_sixteen_terms() {
+        let (_root, rows) = registered_guide("alpha\n");
+        let sixteen_terms = "alpha ".repeat(16);
+        assert_eq!(
+            section_search(&sixteen_terms, &rows, None).unwrap()["items"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        let error = section_search(&(sixteen_terms + "beta"), &rows, None).unwrap_err();
+        assert_eq!(error.code, ErrorCode::InvalidArgument);
     }
 
     #[test]

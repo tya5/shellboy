@@ -34,7 +34,7 @@ fn docs_search_ref_opens_the_matching_section() {
             "--parent",
             "shellboy/user-guide",
             "--query",
-            "schedule add",
+            r#""schedule add""#,
         ],
     );
     assert!(ok, "{hits}");
@@ -204,7 +204,7 @@ fn document_pages_omit_terminal_cursor_and_follow_real_continuations_offline() {
             "--limit-bytes",
             "512",
         ],
-        vec!["docs", "search", "--query", "shell", "--limit", "2"],
+        vec!["docs", "search", "--query", "subagent", "--limit", "2"],
     ] {
         let mut cursor: Option<String> = None;
         let mut pages = 0;
@@ -219,7 +219,7 @@ fn document_pages_omit_terminal_cursor_and_follow_real_continuations_offline() {
             let result = page["result"].as_object().unwrap();
             if let Some(items) = result.get("items").and_then(Value::as_array) {
                 for item in items {
-                    assert!(ids.insert(item["id"].as_str().unwrap().to_owned()));
+                    assert!(ids.insert(format!("{}:{}", item["id"], item["spans"][0]["start"])));
                 }
             }
             pages += 1;
