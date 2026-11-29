@@ -1,5 +1,7 @@
 # Protocol next (#488)
 
+## Exact Thread availability
+
 `thread.list` accepts opt-in `include_availability: true` with 1–200 distinct
 nonempty `thread_ids` (at most 256 bytes each), without `root` or `state`.
 The `availability` array has one `{thread_id, availability}` entry per ID in
