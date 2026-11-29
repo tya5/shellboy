@@ -1,3 +1,4 @@
+mod team;
 use super::*;
 use crate::{
     config::{Config, PathEnvironment},
@@ -5,6 +6,7 @@ use crate::{
 };
 use rusqlite::{OptionalExtension, params};
 use std::collections::{BTreeMap, HashSet};
+pub(super) use team::search_shared;
 use tokio_util::sync::CancellationToken;
 
 pub(super) struct Context {
@@ -20,6 +22,7 @@ pub(super) struct Profile {
     pub model: String,
     pub requested_dimensions: Option<usize>,
     pub endpoint_hash: String,
+    pub store_identity: Option<String>,
     pub client: HttpModelClient,
 }
 pub(super) fn embedding_profile(context: &Context) -> Result<Profile> {
@@ -52,13 +55,23 @@ pub(super) fn embedding_profile(context: &Context) -> Result<Profile> {
         .connections
         .get(name)
         .ok_or_else(|| err("config_invalid", "Embedding connection is not configured"))?;
-    let id = hash(
-        format!(
-            "{name}\0{}\0{model}\0rag-unicode-2000-v1",
-            connection.base_url
-        )
-        .as_bytes(),
-    );
+    let endpoint = connection
+        .endpoint(crate::config::ApiEndpoint::Embeddings)
+        .map_err(|_| err("config_invalid", "Invalid embedding endpoint"))?;
+    let endpoint_hash = hash(endpoint.as_str().as_bytes());
+    // These are the fixed options sent by standalone embeddings; credentials
+    // and the local connection alias are never part of a space.
+    let options = crate::model::http::embedding_request_options(None);
+    let identity = json!([
+        "standalone-rag-space-v2",
+        endpoint_hash,
+        model,
+        options,
+        "rag-unicode-2000-v1",
+        "sqlite-vec-l2-v1"
+    ])
+    .to_string();
+    let id = hash(identity.as_bytes());
     let client = HttpModelClient::for_connection(name, connection.clone())
         .map_err(|_| err("config_invalid", "Cannot initialize embedding connection"))?;
     Ok(Profile {
@@ -66,7 +79,8 @@ pub(super) fn embedding_profile(context: &Context) -> Result<Profile> {
         name: name.clone(),
         model: model.clone(),
         requested_dimensions: None,
-        endpoint_hash: hash(connection.base_url.as_bytes()),
+        endpoint_hash,
+        store_identity: Some(identity),
         client,
     })
 }
@@ -119,7 +133,6 @@ struct QueryIdentity {
     endpoint: String,
     model: String,
     requested_dimensions: Option<usize>,
-    dimension: usize,
 }
 
 pub(super) struct QueryEmbedding<'a> {
@@ -134,13 +147,12 @@ impl QueryEmbedding<'_> {
             endpoint: profile.endpoint_hash.clone(),
             model: profile.model.clone(),
             requested_dimensions: profile.requested_dimensions,
-            dimension,
         };
         use std::collections::hash_map::Entry;
-        Ok(match self.vectors.entry(key) {
+        let vector = match self.vectors.entry(key) {
             Entry::Occupied(saved) => saved.into_mut(),
             Entry::Vacant(slot) => {
-                let response = embed(profile, &[self.text.into()], Some(dimension)).await?;
+                let response = embed(profile, &[self.text.into()], None).await?;
                 slot.insert(
                     response
                         .vectors
@@ -149,7 +161,14 @@ impl QueryEmbedding<'_> {
                         .expect("one query vector"),
                 )
             }
-        })
+        };
+        if vector.len() != dimension {
+            return Err(err(
+                "rag_semantic_dimension_mismatch",
+                "Embedding response does not match the saved index dimension",
+            ));
+        }
+        Ok(vector)
     }
 }
 
@@ -241,7 +260,10 @@ async fn embed_pending(
             params![
                 profile.id,
                 response.dimension as i64,
-                profile.name,
+                profile
+                    .store_identity
+                    .as_deref()
+                    .expect("standalone profile"),
                 profile.model,
                 profile.endpoint_hash,
                 table
@@ -339,15 +361,33 @@ fn material_provenance(row: &rusqlite::Row<'_>, error_column: usize) -> rusqlite
     Ok(provenance)
 }
 
-fn material_original(row: &rusqlite::Row<'_>, column: usize) -> rusqlite::Result<Original> {
+fn material_original(
+    s: &store::Store,
+    row: &rusqlite::Row<'_>,
+    column: usize,
+) -> rusqlite::Result<Original> {
     let encoded: String = row.get(column + 2)?;
-    let reader = serde_json::from_str(&encoded).map_err(|error| {
+    let mut reader: Value = serde_json::from_str(&encoded).map_err(|error| {
         rusqlite::Error::FromSqlConversionFailure(
             column + 2,
             rusqlite::types::Type::Text,
             Box::new(error),
         )
     })?;
+    let root: String = row.get(column + 3)?;
+    let kind: String = row.get(column + 4)?;
+    if kind == "portable" {
+        reader = match reader
+            .get("relative_key")
+            .and_then(Value::as_str)
+            .and_then(|key| store::portable::original(&s.path, &root, key).ok())
+        {
+            Some(path) => json!({"path":path}),
+            None => json!({"state":"unavailable","reason":"source_unavailable"}),
+        };
+    } else if s.shared {
+        reader = json!({"state":"unavailable","reason":"not_portable"});
+    }
     Ok(Original {
         reference: row.get(column)?,
         fingerprint: row.get(column + 1)?,
@@ -356,7 +396,7 @@ fn material_original(row: &rusqlite::Row<'_>, column: usize) -> rusqlite::Result
 }
 
 pub(super) fn material_hits(s: &store::Store, source: &str, query: &str) -> Result<Vec<Hit>> {
-    let mut q=s.db.prepare("SELECT b.ordinal,b.revision_id,b.text,b.location,r.kind,r.title,r.provenance,d.status,d.id,d.error,r.reference,r.source_hash,r.reader FROM blocks b JOIN revisions r ON r.id=b.revision_id JOIN documents d ON d.active_revision=r.id WHERE d.source_id=?1 ORDER BY b.revision_id,b.ordinal")?;
+    let mut q=s.db.prepare("SELECT b.ordinal,b.revision_id,b.text,b.location,r.kind,r.title,r.provenance,d.status,d.id,d.error,r.reference,r.source_hash,r.reader,s.root,s.kind FROM blocks b JOIN revisions r ON r.id=b.revision_id JOIN documents d ON d.active_revision=r.id JOIN sources s ON s.id=d.source_id WHERE d.source_id=?1 ORDER BY b.revision_id,b.ordinal")?;
     let mut rows = q.query([source])?;
     let mut hits = Vec::new();
     while let Some(row) = rows.next()? {
@@ -364,7 +404,7 @@ pub(super) fn material_hits(s: &store::Store, source: &str, query: &str) -> Resu
         if let Some(score) = keyword_score(&text, query) {
             let ordinal: i64 = row.get(0)?;
             let content_hash = hash(text.as_bytes());
-            hits.push(Hit{original: material_original(row, 10)?, reference:Reference{version:1,store:s.uuid.clone(),kind:"material".into(),id:row.get(8)?,revision:row.get(1)?,hash:content_hash,witness:Some(json!({"block_ordinal":ordinal}))},excerpt:excerpt(&text),title:row.get(5)?,kind:row.get(4)?,location:json!({"source":serde_json::from_str::<Value>(&row.get::<_,String>(3)?).unwrap_or(Value::Null),"block_ordinal":ordinal,"block_offset_bytes":0,"block_end_bytes":text.len(),"coordinate":"extracted_utf8_bytes"}),provenance:material_provenance(row, 9)?,scopes:vec![format!("source:{source}")],thread_scopes:vec![],score,distance:None,space:None,method:"keyword".into()});
+            hits.push(Hit{original: material_original(s, row, 10)?, reference:Reference{version:1,store:s.uuid.clone(),kind:"material".into(),id:row.get(8)?,revision:row.get(1)?,hash:content_hash,witness:Some(json!({"block_ordinal":ordinal}))},excerpt:excerpt(&text),title:row.get(5)?,kind:row.get(4)?,location:json!({"source":serde_json::from_str::<Value>(&row.get::<_,String>(3)?).unwrap_or(Value::Null),"block_ordinal":ordinal,"block_offset_bytes":0,"block_end_bytes":text.len(),"coordinate":"extracted_utf8_bytes"}),provenance:material_provenance(row, 9)?,scopes:vec![format!("source:{source}")],thread_scopes:vec![],score,distance:None,space:None,method:"keyword".into()});
             hits.sort_by(Hit::compare);
             hits.truncate(100);
         }
@@ -381,8 +421,8 @@ pub(super) async fn material_semantic(
     let before = s.db.unchecked_transaction()?;
     let space: Option<(usize, String)> = before
         .query_row(
-            "SELECT dimension,table_name FROM spaces WHERE id=?1",
-            [&profile.id],
+            "SELECT dimension,table_name FROM spaces WHERE id=?1 AND profile=?2",
+            params![profile.id, profile.store_identity],
             |r| Ok((r.get::<_, i64>(0)? as usize, r.get(1)?)),
         )
         .optional()?;
@@ -423,7 +463,7 @@ pub(super) async fn material_semantic(
     }
     // Exact L2 is supplied by sqlite-vec. Full saved blocks are retrieval units;
     // indexed chunk ranges remain explicit UTF-8 coordinates in extracted text.
-    let mut q=snapshot.prepare(&format!("WITH positioned AS(SELECT revision_id,ordinal,text,location,COALESCE(SUM(length(CAST(text AS BLOB))+1) OVER(PARTITION BY revision_id ORDER BY ordinal ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING),0) AS start FROM blocks) SELECT b.ordinal,c.revision_id,b.text,b.location,r.kind,r.title,r.provenance,d.status,d.id,vec_distance_L2(v.embedding,?3) distance,c.start,c.end,d.error,r.reference,r.source_hash,r.reader FROM chunks c JOIN documents d ON d.active_revision=c.revision_id JOIN revisions r ON r.id=c.revision_id JOIN positioned b ON b.revision_id=c.revision_id AND c.start>=b.start AND c.end<=b.start+length(CAST(b.text AS BLOB)) JOIN embeddings e ON e.hash=c.hash AND e.space_id=?2 JOIN {table} v ON v.rowid=e.vec_rowid WHERE d.source_id=?1 ORDER BY distance,c.id"))?;
+    let mut q=snapshot.prepare(&format!("WITH positioned AS(SELECT revision_id,ordinal,text,location,COALESCE(SUM(length(CAST(text AS BLOB))+1) OVER(PARTITION BY revision_id ORDER BY ordinal ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING),0) AS start FROM blocks) SELECT b.ordinal,c.revision_id,b.text,b.location,r.kind,r.title,r.provenance,d.status,d.id,vec_distance_L2(v.embedding,?3) distance,c.start,c.end,d.error,r.reference,r.source_hash,r.reader,s.root,s.kind FROM chunks c JOIN documents d ON d.active_revision=c.revision_id JOIN revisions r ON r.id=c.revision_id JOIN positioned b ON b.revision_id=c.revision_id AND c.start>=b.start AND c.end<=b.start+length(CAST(b.text AS BLOB)) JOIN embeddings e ON e.hash=c.hash AND e.space_id=?2 JOIN {table} v ON v.rowid=e.vec_rowid JOIN sources s ON s.id=d.source_id WHERE d.source_id=?1 ORDER BY distance,c.id"))?;
     let mut rows = q.query(params![source, profile.id, vector])?;
     let mut hits = Vec::new();
     let mut seen = HashSet::new();
@@ -436,7 +476,7 @@ pub(super) async fn material_semantic(
         }
         let text: String = row.get(2)?;
         let distance: f64 = row.get(9)?;
-        hits.push(Hit{original: material_original(row, 13)?, reference:Reference{version:1,store:s.uuid.clone(),kind:"material".into(),id:row.get(8)?,revision,hash:hash(text.as_bytes()),witness:Some(json!({"block_ordinal":ordinal}))},excerpt:excerpt(&text),title:row.get(5)?,kind:row.get(4)?,location:json!({"source":serde_json::from_str::<Value>(&row.get::<_,String>(3)?).unwrap_or(Value::Null),"block_ordinal":ordinal,"chunk_start_bytes":row.get::<_,i64>(10)?,"chunk_end_bytes":row.get::<_,i64>(11)?,"coordinate":"extracted_utf8_bytes"}),provenance:material_provenance(row, 12)?,scopes:vec![format!("source:{source}")],thread_scopes:vec![],score:distance,distance:Some(distance),space:Some(profile.id.clone()),method:"semantic".into()});
+        hits.push(Hit{original: material_original(s, row, 13)?, reference:Reference{version:1,store:s.uuid.clone(),kind:"material".into(),id:row.get(8)?,revision,hash:hash(text.as_bytes()),witness:Some(json!({"block_ordinal":ordinal}))},excerpt:excerpt(&text),title:row.get(5)?,kind:row.get(4)?,location:json!({"source":serde_json::from_str::<Value>(&row.get::<_,String>(3)?).unwrap_or(Value::Null),"block_ordinal":ordinal,"chunk_start_bytes":row.get::<_,i64>(10)?,"chunk_end_bytes":row.get::<_,i64>(11)?,"coordinate":"extracted_utf8_bytes"}),provenance:material_provenance(row, 12)?,scopes:vec![format!("source:{source}")],thread_scopes:vec![],score:distance,distance:Some(distance),space:Some(profile.id.clone()),method:"semantic".into()});
         if hits.len() >= 100 {
             break;
         }
@@ -914,7 +954,17 @@ pub(super) fn get(
     }
     let (text, provenance) = match reference.kind.as_str() {
         "material" => {
-            let s = store::open(&context.database, false)?;
+            let s = if reference
+                .witness
+                .as_ref()
+                .and_then(|w| w.get("shared"))
+                .and_then(Value::as_bool)
+                == Some(true)
+            {
+                store::open_shared(&context.database)?
+            } else {
+                store::open(&context.database, false)?
+            };
             if s.uuid != reference.store {
                 return Err(err(
                     "revision_unavailable",

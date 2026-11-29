@@ -25,6 +25,7 @@ async fn add(root: &Path, path: &str, exclude: &[&str], clear: bool) -> Value {
         root,
         RagCommand::Source {
             command: SourceCommand::Add {
+                portable: false,
                 path: path.into(),
                 name: "materials".into(),
                 exclude: exclude.iter().map(|value| (*value).into()).collect(),
@@ -681,6 +682,7 @@ async fn version_two_migration_preserves_searchable_material_without_touching_re
     let found = call(
         root,
         RagCommand::Search {
+            shared: vec![],
             query: "Version two ownership".into(),
             scope: vec!["source:materials".into()],
             mode: shellboy::rag::SearchMode::Keyword,
@@ -713,6 +715,7 @@ async fn readonly_history_rejects_older_conversation_schema_without_migrating() 
     let result = call(
         root,
         RagCommand::Search {
+            shared: vec![],
             query: "synthetic migration".into(),
             scope: vec!["history".into()],
             mode: SearchMode::Keyword,
@@ -732,6 +735,7 @@ async fn readonly_history_rejects_older_conversation_schema_without_migrating() 
     let result = call(
         root,
         RagCommand::Search {
+            shared: vec![],
             query: "synthetic migration".into(),
             scope: vec!["history".into()],
             mode: SearchMode::Keyword,

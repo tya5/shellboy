@@ -1007,6 +1007,27 @@ Omitting `--thread` searches all indexed conversations, not just your selected p
 
 Do not request disclosure of private model reasoning or secret values. Report conclusions, work results, shareable source evidence, and verification useful to the user. The ability to retrieve saved provider items differs from a request to disclose secrets or private reasoning.
 
+### Searching a team's checked-out knowledge
+
+Use `shellboy rag search --shared handbook=/path/to/checkout/rag.db --query TEXT`
+for a read-only keyword search across the personal store and up to four named
+shared snapshots. This searches registered materials, not conversation history.
+Check each `store_status` before calling a result complete. Use the hit's
+`store` to select the originating database, then read saved text with
+`shellboy rag --db PATH get --ref REFERENCE`. Do not treat an unavailable
+`owner_read` as proof that the indexed text is gone.
+
+To publish, build a fresh standalone `rag.db` beside `knowledge/` and register
+with `rag --db ./rag.db source add knowledge --name NAME --portable`. After
+indexing and closing the database, review and commit just `knowledge/` and
+`rag.db`; indexed text and earlier revisions can remain inside, so never ship
+credentials, history or a personal database. No SQLite sidecars go in Git.
+Semantic indexing and querying require authorization for any paid request.
+`keyword_only` (hybrid) or `rebuild_needed` (semantic) is explicit evidence of
+incompatibility or missing semantic coverage, not a reason to silently switch
+a connection or write to a shared snapshot. A legacy standalone index without
+portable space identity needs an explicit rebuild to support semantic searches.
+
 ### Finding exact text, command output and kinds that are not indexed
 
 By default only user messages (including messages sent from other Threads), summaries and model replies are indexed automatically (`auto_kinds` in `scope_status`). Tool output, spilled detail and Shellboy event notices are not, so a semantic `history search` can miss them; `scope_status.kinds_not_auto_indexed` lists them. For a command's output, an error message, a file path or any exact string, search the original text, which covers every kind and sends no embedding request:

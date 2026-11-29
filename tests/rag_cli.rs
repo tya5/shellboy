@@ -498,3 +498,114 @@ async fn history_keyword_cursor_round_trips_through_cli() {
     );
     db.shutdown().await.unwrap();
 }
+
+#[test]
+fn portable_snapshot_moves_and_fuses_with_personal_knowledge() {
+    let temp = tempfile::tempdir().unwrap();
+    let builder = temp.path().join("builder");
+    let checkout = temp.path().join("fresh checkout #1");
+    let personal = temp.path().join("personal");
+    for dir in [&builder, &checkout, &personal] {
+        std::fs::create_dir_all(dir.join("knowledge")).unwrap();
+    }
+    for dir in [&builder, &personal] {
+        std::fs::write(dir.join("knowledge/common.md"), "release common").unwrap();
+        std::fs::write(
+            dir.join("knowledge/variant.md"),
+            format!(
+                "release version in {}",
+                dir.file_name().unwrap().to_str().unwrap()
+            ),
+        )
+        .unwrap();
+    }
+    std::fs::write(builder.join("knowledge/shared.md"), "release shared").unwrap();
+    for dir in [&builder, &personal] {
+        call(dir, &["init"], true);
+        call(
+            dir,
+            &[
+                "source",
+                "add",
+                "knowledge",
+                "--name",
+                "handbook",
+                "--portable",
+            ],
+            true,
+        );
+        call(dir, &["index"], true);
+    }
+    let database = checkout.join("knowledge.db");
+    std::fs::copy(builder.join("knowledge.db"), &database).unwrap();
+    for file in ["common.md", "variant.md", "shared.md"] {
+        std::fs::copy(
+            builder.join("knowledge").join(file),
+            checkout.join("knowledge").join(file),
+        )
+        .unwrap();
+    }
+    let snapshot = std::fs::read(&database).unwrap();
+    let selector = format!("team={}", database.display());
+    let query = || {
+        call(
+            &personal,
+            &["search", "--query", "release", "--shared", &selector],
+            true,
+        )
+    };
+    let found = query();
+    let hits = found["result"]["items"].as_array().unwrap();
+    assert_eq!(hits.len(), 4, "{found}");
+    let common = hits.iter().find(|hit| hit["title"] == "common.md").unwrap();
+    assert_eq!(common["store"], "personal");
+    assert_eq!(
+        hits.iter()
+            .filter(|hit| hit["title"] == "variant.md")
+            .count(),
+        2
+    );
+    let shared = hits.iter().find(|hit| hit["title"] == "shared.md").unwrap();
+    assert_eq!(shared["store"], "team");
+    let path = Path::new(shared["owner_read"]["path"].as_str().unwrap());
+    assert_eq!(
+        std::fs::canonicalize(path).unwrap(),
+        std::fs::canonicalize(checkout.join("knowledge/shared.md")).unwrap()
+    );
+    assert!(!shared["provenance"].to_string().contains("builder"));
+    let token = shared["reference"].as_str().unwrap();
+    assert_eq!(
+        call(&checkout, &["get", "--ref", token], true)["result"]["text"],
+        "release shared"
+    );
+    assert_eq!(
+        call(&personal, &["get", "--ref", token], false)["error"]["code"],
+        "revision_unavailable"
+    );
+    std::fs::rename(checkout.join("knowledge"), checkout.join("unavailable")).unwrap();
+    let missing = query();
+    let shared = missing["result"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|hit| hit["title"] == "shared.md")
+        .unwrap();
+    assert_eq!(shared["owner_read"]["state"], "unavailable");
+    assert_eq!(shared["excerpt"], "release shared");
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(builder.join("knowledge"), checkout.join("knowledge")).unwrap();
+        let escaped = query();
+        let hit = escaped["result"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|hit| hit["title"] == "shared.md")
+            .unwrap();
+        assert_eq!(hit["owner_read"]["state"], "unavailable");
+    }
+    assert_eq!(std::fs::read(&database).unwrap(), snapshot);
+    for suffix in ["-shm", "-wal", "-journal"] {
+        assert!(!checkout.join(format!("knowledge.db{suffix}")).exists());
+    }
+}

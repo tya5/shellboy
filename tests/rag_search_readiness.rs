@@ -37,6 +37,7 @@ async fn source(root: &Path, name: &str) {
         root,
         RagCommand::Source {
             command: SourceCommand::Add {
+                portable: false,
                 path: name.into(),
                 name: name.into(),
                 exclude: vec![],
@@ -63,6 +64,7 @@ async fn search(root: &Path, scopes: &[&str], mode: SearchMode) -> Value {
     call(
         root,
         RagCommand::Search {
+            shared: vec![],
             query: "readiness".into(),
             scope: scopes.iter().map(|s| (*s).into()).collect(),
             mode,

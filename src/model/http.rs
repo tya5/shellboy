@@ -106,6 +106,14 @@ pub(crate) struct ResolvedOutputLimit {
     pub source: Option<crate::protocol::OutputLimitSource>,
 }
 
+pub(crate) fn embedding_request_options(requested_dimensions: Option<usize>) -> serde_json::Value {
+    let mut options = json!({"encoding_format":"float"});
+    if let Some(dimension) = requested_dimensions {
+        options["dimensions"] = json!(dimension);
+    }
+    options
+}
+
 impl HttpModelClient {
     pub(crate) fn resolve_output_limit(
         connection: &Connection,
@@ -712,10 +720,9 @@ impl HttpModelClient {
             &self.connection,
             &self.connection_name,
         )?;
-        let mut request = json!({"model":model,"input":input,"encoding_format":"float"});
-        if let Some(dimension) = requested_dimensions {
-            request["dimensions"] = json!(dimension);
-        }
+        let mut request = embedding_request_options(requested_dimensions);
+        request["model"] = json!(model);
+        request["input"] = json!(input);
         let (response, secrets, _observation) = self
             .send(
                 ApiEndpoint::Embeddings,

@@ -34,6 +34,7 @@ async fn add(root: &Path, name: &str, path: &str) {
             root,
             RagCommand::Source {
                 command: SourceCommand::Add {
+                    portable: false,
                     exclude: vec![],
                     clear_excludes: false,
                     path: path.into(),
@@ -68,6 +69,7 @@ async fn a_canonical_source_root_cannot_be_registered_under_two_names() {
         root,
         RagCommand::Source {
             command: SourceCommand::Add {
+                portable: false,
                 path: "notes/.".into(),
                 name: "alias".into(),
                 exclude: vec!["*.md".into()],
@@ -107,6 +109,7 @@ async fn search(root: &Path, scope: &str, query: &str, mode: SearchMode) -> Valu
     call(
         root,
         RagCommand::Search {
+            shared: vec![],
             query: query.into(),
             scope: vec![scope.into()],
             mode,
@@ -126,6 +129,7 @@ async fn history_page(
     call(
         root,
         RagCommand::Search {
+            shared: vec![],
             query: query.into(),
             scope: vec![scope.into()],
             mode: SearchMode::Keyword,
@@ -244,7 +248,7 @@ async fn proxy_with_gate(
                 {
                     (true, json!({"error":{"message":"synthetic failure"}}))
                 } else {
-                    let data=request["input"].as_array().unwrap().iter().enumerate().map(|(i,t)|json!({"index":i,"embedding":if t.as_str().unwrap().contains("NEAR"){vec![1.0,0.0]}else{vec![0.0,1.0]}})).collect::<Vec<_>>();
+                    let data=request["input"].as_array().unwrap().iter().enumerate().map(|(i,t)|json!({"index":i,"embedding":if t.as_str() == Some("WIDER_QUERY") {vec![0.0,1.0,0.0]}else if t.as_str().unwrap().contains("NEAR"){vec![1.0,0.0]}else{vec![0.0,1.0]}})).collect::<Vec<_>>();
                     (false, json!({"data":data}))
                 };
                 let body = body.to_string();
@@ -1301,6 +1305,7 @@ async fn history_keyword_warns_when_node_limit_truncates_search() {
     let shared = call(
         root,
         RagCommand::Search {
+            shared: vec![],
             query: "NO_SUCH_MATCH".into(),
             scope: vec!["history".into(), "history:old-thread".into()],
             mode: SearchMode::Keyword,
@@ -1401,6 +1406,7 @@ async fn history_cursor_pages_dense_matches_and_checks_scope_query_and_watermark
     let mixed = call(
         root,
         RagCommand::Search {
+            shared: vec![],
             query: "復旧識別".into(),
             scope: vec!["source:notes".into(), "history".into()],
             mode: SearchMode::Keyword,
@@ -1691,6 +1697,7 @@ async fn successful_semantic_scope_breaks_provider_failure_streak_without_extra_
     let result = call(
         root,
         RagCommand::Search {
+            shared: vec![],
             query: "explicit bounded query".into(),
             scope: scopes.clone(),
             mode: SearchMode::Semantic,
@@ -1713,6 +1720,7 @@ async fn successful_semantic_scope_breaks_provider_failure_streak_without_extra_
     let stopped = call(
         root,
         RagCommand::Search {
+            shared: vec![],
             query: "another explicit query".into(),
             scope: scopes,
             mode: SearchMode::Semantic,
@@ -2214,6 +2222,7 @@ async fn docs_index_exports_to_a_stable_generic_rag_source() {
         RagOptions {
             db: None,
             command: RagCommand::Search {
+                shared: vec![],
                 query: "recovery".into(),
                 scope: vec!["source:shellboy".into()],
                 mode: SearchMode::Semantic,
@@ -2251,4 +2260,110 @@ async fn docs_index_exports_to_a_stable_generic_rag_source() {
     assert_eq!(refused["result"]["sources"][0]["export"]["ok"], false);
     assert!(export.join("user-owned.md").is_file());
     provider.abort();
+}
+
+#[tokio::test]
+async fn shared_semantic_search_uses_matching_spaces_and_reports_incompatible_ones() {
+    let dir = tempfile::tempdir().unwrap();
+    let personal = dir.path().join("personal");
+    let compatible = dir.path().join("compatible");
+    let mismatch = dir.path().join("mismatch");
+    for root in [&personal, &compatible, &mismatch] {
+        std::fs::create_dir(root).unwrap();
+    }
+    let (requests, _, fixture) = proxy(&personal).await;
+    let config = std::fs::read_to_string(personal.join("config.toml")).unwrap();
+    std::fs::write(
+        compatible.join("config.toml"),
+        config.replace("fixture", "other_alias"),
+    )
+    .unwrap();
+    std::fs::write(
+        mismatch.join("config.toml"),
+        config.replace("model='synthetic'", "model='other_model'"),
+    )
+    .unwrap();
+    for (root, text) in [
+        (&personal, "release personal"),
+        (&compatible, "release shared"),
+        (&mismatch, "release mismatch"),
+    ] {
+        init(root).await;
+        std::fs::write(root.join("note.txt"), text).unwrap();
+        assert_eq!(
+            call(
+                root,
+                RagCommand::Source {
+                    command: SourceCommand::Add {
+                        path: "note.txt".into(),
+                        name: "notes".into(),
+                        exclude: vec![],
+                        clear_excludes: false,
+                        portable: true,
+                    }
+                }
+            )
+            .await["ok"],
+            true
+        );
+        let indexed = index(root, None, IndexMode::Semantic).await;
+        assert_eq!(indexed["ok"], true, "{indexed}");
+    }
+    let mismatched = format!("changed={}", mismatch.join("knowledge.db").display());
+    let matching = format!("compatible={}", compatible.join("knowledge.db").display());
+    let search = |mode, shared| RagCommand::Search {
+        shared,
+        mode,
+        cursor: None,
+        scope: vec![],
+        query: "release".into(),
+        limit: 10,
+    };
+    let before = requests.load(Ordering::SeqCst);
+    let result = call(
+        &personal,
+        search(SearchMode::Hybrid, vec![matching, mismatched.clone()]),
+    )
+    .await;
+    assert_eq!(result["ok"], true, "{result}");
+    let status = |v: &Value, name: &str| {
+        v["result"]["store_status"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["store"] == name)
+            .unwrap()["state"]
+            .clone()
+    };
+    assert_eq!(status(&result, "compatible"), "ok");
+    assert_eq!(status(&result, "changed"), "keyword_only");
+    assert!(
+        result["result"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|hit| hit["store"] == "compatible" && hit["method"] == "hybrid")
+    );
+    assert_eq!(requests.load(Ordering::SeqCst), before + 1);
+    // The only shared store in this query is incompatible, and the personal
+    // store has no material. No store authorizes a provider call.
+    let empty = dir.path().join("empty");
+    std::fs::create_dir(&empty).unwrap();
+    std::fs::write(empty.join("config.toml"), config).unwrap();
+    let result = call(&empty, search(SearchMode::Semantic, vec![mismatched])).await;
+    assert_eq!(result["ok"], false, "{result}");
+    assert_eq!(status(&result, "changed"), "rebuild_needed");
+    assert_eq!(requests.load(Ordering::SeqCst), before + 1);
+    let compatible = format!("compatible={}", compatible.join("knowledge.db").display());
+    let mut wider = search(SearchMode::Hybrid, vec![compatible]);
+    if let RagCommand::Search { query, .. } = &mut wider {
+        *query = "WIDER_QUERY".into();
+    }
+    let result = call(&empty, wider).await;
+    assert_eq!(result["ok"], true, "{result}");
+    assert_eq!(status(&result, "compatible"), "keyword_only");
+    assert!(result["result"]["items"].as_array().unwrap().is_empty());
+    assert_eq!(requests.load(Ordering::SeqCst), before + 2);
+    fixture.abort();
+    assert!(fixture.await.unwrap_err().is_cancelled());
 }
