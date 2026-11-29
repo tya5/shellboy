@@ -102,7 +102,7 @@ async fn thread_list_state_pages_current_failures_in_update_order() {
         .unwrap();
 
     let cli = shellboy::cli::Cli::try_parse_from([
-        "shellboy", "thread", "list", "--state", "failed", "--limit", "1",
+        "shellboy", "thread", "list", "--order", "updated", "--state", "failed", "--limit", "1",
     ])
     .unwrap();
     let command = cli.into_command(directory.path()).await.unwrap().unwrap();
@@ -706,6 +706,45 @@ async fn receipt_failure_rolls_back_message_run_turn_and_caches_error_without_ef
 }
 
 #[tokio::test]
+async fn default_thread_list_keeps_creation_order_across_activity_and_pages() {
+    let (_directory, store) = store().await;
+    store.database.call(|db| {
+        db.execute_batch("INSERT INTO thread(id,title,cwd,agents_path,profile_id,model_id,created_at,updated_at) VALUES
+          ('old','Old','/','','p','m','2026-11-28T10:00:00Z','2026-11-28T10:00:00Z'),
+          ('new','New','/','','p','m','2026-11-28T11:00:00Z','2026-11-28T11:00:00Z');")?;
+        Ok(())
+    }).await.unwrap();
+    let args: ThreadListArgs = serde_json::from_value(serde_json::json!({"limit": 1})).unwrap();
+    let first = execute(&store, Command::ThreadList(args.clone()))
+        .await
+        .result;
+    assert_eq!(first["items"][0]["thread_id"], "new");
+    let cursor = first["next_cursor"].as_str().unwrap().to_owned();
+    store.database.call(|db| {
+        db.execute_batch("UPDATE thread SET updated_at='2026-11-28T12:00:00Z' WHERE id='old';
+          INSERT INTO run(id,thread_id,state,created_at) VALUES('r','old','live','2026-11-28T12:00:00Z');")?;
+        Ok(())
+    }).await.unwrap();
+    let refreshed = execute(&store, Command::ThreadList(args.clone()))
+        .await
+        .result;
+    assert_eq!(refreshed["items"][0]["thread_id"], "new");
+    let continued = execute(
+        &store,
+        Command::ThreadList(ThreadListArgs {
+            cursor: Some(cursor),
+            ..args
+        }),
+    )
+    .await
+    .result;
+    assert_eq!(continued["items"][0]["thread_id"], "old");
+    assert_eq!(continued["items"][0]["state"], "live");
+    assert!(continued["next_cursor"].is_null());
+    store.database.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn list_watermark_and_query_cursor_are_bounded_and_filter_bound() {
     let (_directory, store) = store().await;
     for _ in 0..3 {
@@ -720,7 +759,7 @@ async fn list_watermark_and_query_cursor_are_bounded_and_filter_bound() {
             include_detail: false,
             thread_ids: None,
             state: None,
-            order: Default::default(),
+            order: ThreadListOrder::Updated,
             limit: 1,
             cursor: None,
             query: None,
@@ -743,7 +782,7 @@ async fn list_watermark_and_query_cursor_are_bounded_and_filter_bound() {
             include_detail: false,
             thread_ids: None,
             state: None,
-            order: Default::default(),
+            order: ThreadListOrder::Updated,
             limit: 200,
             cursor: first.next_cursor.clone(),
             query: None,
@@ -769,7 +808,7 @@ async fn list_watermark_and_query_cursor_are_bounded_and_filter_bound() {
                 include_detail: false,
                 thread_ids: None,
                 state: None,
-                order: Default::default(),
+                order: ThreadListOrder::Updated,
                 limit: 1,
                 cursor: first.next_cursor,
                 query: Some("changed".into()),

@@ -1195,7 +1195,7 @@ request-equality checks.
 
 To move a conversation back to an earlier point, `shellboy thread rewind --thread THREAD --node NODE` cuts that Thread's selected path to end at NODE and keeps the removed part as a child Thread (`branch_thread_id` in the result; opening it undoes the rewind). It rewinds the conversation only: shell side effects are not undone, and the result lists the shell executions and child Threads started after NODE. It is refused while the target has a live or stopping Run or messages with unknown path admission; definitely unadmitted queued messages are allowed. `--run RUN` atomically stops that exact `recovery_wait` Run and rewinds its Thread. Because you always run inside a live Run, omitting `--thread` (your own Thread) is refused; rewind only another idle Thread, or continue from an earlier point with `shellboy thread fork --thread THREAD --node NODE`, or ask the user to run `/rewind`. `--exclude-node` ends the path just before NODE. The result also lists unanswered replies to messages the Thread sent (`pending_replies_to_sent_messages`); background shells from the removed part may still report `shell_ended`. Going back into a summarized range works only while the originals exist (not after `thread prune`).
 
-`thread list --order created` returns newest Threads first without reordering
+`thread list` returns newest-created Threads first by default without reordering
 when their activity changes, including when filtering by query, tag, directory,
 state, or archive selection. `--awaiting NAME` always uses creation order and
 combines with `--query`, `--tag`, and `--cwd`, but not `--state`. Continue with

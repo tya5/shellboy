@@ -195,7 +195,7 @@ async fn record_page_contract_cli_and_native_ipc() {
     for (args, expected_filters, first, second) in [
         (
             &["thread", "list", "--query", "needle"][..],
-            json!({"order":"updated","archived":"exclude","query_omitted":true}),
+            json!({"order":"created","archived":"exclude","query_omitted":true}),
             "b",
             "a",
         ),

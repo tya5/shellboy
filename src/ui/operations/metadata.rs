@@ -1820,7 +1820,7 @@ fn field_help_for(id: FieldId, language: crate::config::UiLanguage) -> &'static 
         FieldId::ThreadListOrder => match language {
             crate::config::UiLanguage::Ja => crate::operations::THREAD_LIST_ORDER_HELP_JA,
             crate::config::UiLanguage::En => {
-                "Choose updated (default) or created (newest first). Awaiting lists always use creation order."
+                "Choose created (default, newest first) or updated. Awaiting lists always use creation order."
             }
         },
         FieldId::Archived => local!(

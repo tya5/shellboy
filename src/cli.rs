@@ -1084,9 +1084,9 @@ pub enum StorageCommand {
 
 #[derive(Debug, Clone, Args)]
 pub struct ListOptions {
-    /// Sort by updated (default) or created (newest first); --awaiting always uses created order.
+    /// Sort by created (default, newest first) or updated; --awaiting always uses created order.
     /// Created pages are live: refresh page 1 for Threads above the cursor. A new Thread below the cursor, for example after a clock rollback, can appear once on a later page.
-    #[arg(long, value_enum, default_value = "updated")]
+    #[arg(long, value_enum, default_value = "created")]
     pub order: wire::ThreadListOrder,
     #[arg(long,default_value_t=wire::DEFAULT_LIST_LIMIT)]
     pub limit: u32,
