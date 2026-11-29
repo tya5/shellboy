@@ -189,6 +189,49 @@ that opens artifact content; the version URI's scheme decides what it may read.
 a Thread alone). Scheme lists include only live, non-archived Threads and
 return the owning `thread_id` and `owner_title` with each artifact. The title is projected in the same owner query/read as the bounded membership and ordering selection; ordinary per-Thread lists omit it. See [Thread artifacts](thread-artifacts.md) and the [protocol change note](protocol-versions/51.md).
 
+## Composing object reads (planned, #488)
+
+The current joins read each fact from its single stored source; they are not
+storage defects. When these interfaces are next touched, or during the pre-1.0
+API cleanup, let each list return its own object's facts and let clients join by
+ID. This section is a plan, not the current wire contract: no release dependency,
+wire change, migration, stored copy, or screen-specific endpoint now.
+
+| Bundle | Replacement and minimum generic read change |
+| --- | --- |
+| `artifact.list.owner_title` | Resolve distinct `thread_id`s with `thread.list(thread_ids)`. `thread.get(thread_id)` already reads one; the exact list already supports one or many (up to 200, no discovery cursor). No new reader or field for titles. |
+| `ThreadListDetail` parent title and deletion | Use the child's `parent_thread_id` and the same exact Thread list for parent titles. It omits deleted rows; omission alone is not proof of deletion. To preserve the explicit deleted state, add opt-in per-ID availability on that exact Thread read, distinguishing a retained tombstone from a missing ID without exposing a deleted title. |
+| `ThreadListDetail.shell` | `shell.get(execution_id)` reads one execution; `shell.list` has neither exact execution IDs nor a batched Run scope. Add an exact `execution_ids` selector with bounded Shell facts for known IDs. Watch knows the latest Run IDs, not necessarily the first active execution IDs: batch the `shell.list` active selection by exact Run scopes, with a per-Run bound and the existing first-shell ordering, not a global limit that can starve a Run. Return bounded command text, state, start and last-output facts from the Shell reader. |
+| `ThreadListDetail.pending_messages` | `message.get(message_id)` reads one saved message; `message.list` is a reply-duty query, not the queue of not-yet-admitted messages. The count needs a message-owned pending summary keyed by exact target Thread IDs (same form for one or many), using the existing pending-delivery predicate. A list of message IDs does not discover these counts; do not add that batch until a consumer already has message IDs. Report completeness if a count is bounded; unavailable is not zero. |
+| `ThreadListDetail` recovery and answer | Keep latest Run/Turn identities from Thread activity. `run.get(run_id)` and `turn.get(turn_id)` are singular. Add bounded exact-ID summary forms, without the full-detail usage walks; Watch needs only the Turn batch here. The Turn reader owns the typed recovery error and its limit flag (today `turn.get` exposes a hint) and already provides the answer node ID as `end_message_node_id`. Follow that ID with `history.read`: `node_id` reads one body, and `node_ids` already batches observations but does not return excerpts. Add a bounded excerpt projection to the exact-node form, retaining per-node availability and explicit truncation. |
+| `ShellWait.target_thread_id` | Resolve `RunEnded` via `run.get` and `TurnCompleted` via `turn.get`; both already return `thread_id`, so only the exact-ID summary forms above are missing for batches. `ThreadSettled` already names its Threads; use the first target named by the condition for the existing label, without a Run/Turn read. Shell conditions already name the execution; resolve with the Shell reader, not the waiting shell's Thread. |
+
+Calls per refresh, for one bounded page or visible row set (skip empty batches):
+
+- **Studio Apps (#176):** one scheme `artifact.list` page, then one exact Thread
+  batch. Keep artifact order and continuation, even when a title is missing.
+  The TUI has no Apps title consumer to change.
+- **TUI Watch:** one exact `thread.list` for the detail rows and activity IDs,
+  then up to four independent batches (parents, Shells by Run, pending counts,
+  Turns), then one History batch for the returned answer IDs: at most six
+  calls for detail refresh. Existing discovery pages or a separate row-only
+  refresh are additional and unchanged. Studio does not request `include_detail`;
+  it adds no Watch reads and continues its existing panel reads.
+- **TUI Running:** one `shell.list` page, at most one exact Shell batch for
+  shown executions and shell-condition targets, at most one Run and one Turn
+  batch for wait targets, then at most one exact Thread batch for labels: at
+  most five calls. Studio has no `target_thread_id` label consumer today; its
+  ordinary Shell reads are unchanged. A single wait detail can use one point
+  Run or Turn read instead of a batch, then one Thread read if it needs a title.
+
+Deduplicate IDs, bound both request cardinality and response bytes, and use
+indexed exact lookups. If a page exceeds a reader's bound, chunk by that bound,
+not by row. Replies are independent observations, not one shared snapshot; keep
+selection and freshness fences, and reject late replies for old selections.
+Missing, deleted, limited, or refused enrichment must not discard valid base
+rows or masquerade as an empty result. This plan does not decide whether to
+retain `ShellWait` itself or change other projections under audit in #488.
+
 ## Named service endpoints
 
 Authenticated local clients call `service.endpoint` by exact `service_id` or
