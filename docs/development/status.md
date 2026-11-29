@@ -2,8 +2,8 @@
 
 ## Current main
 
-Published checkpoint: `57d53641811ac644e0050356951d3256bb590af5`, IPC 58,
-owner database migration 78. This checkpoint includes #448. The v0.18.0
+Current main: `7caacad31d2553d0dd41f41e8ac8af09faba69c1`, IPC 58, owner
+database migration 78. It includes #448 and the #487 test-only fix. The v0.18.0
 candidate is not selected yet. See the [effective specification](../design/effective-spec.md)
 and the [release readiness table](../validation/acceptance.md#core-v0180-release-readiness).
 
