@@ -5697,8 +5697,16 @@ async fn thread_auto_compact_change_waits_for_the_next_boundary_and_never_alters
         .send((200, answer_with_usage("saved answer", 50)))
         .unwrap();
     settled(&control, &thread).await;
-    send(&control, &thread, "task 1").await;
+    let second = send_accepted(&control, &thread, "task 1").await;
     let in_flight = incoming(&control, &mut receive).await;
+    let report = prepared_report_from_incoming(
+        &control,
+        second.turn_id.as_deref().expect("accepted reporting Turn"),
+        1,
+        &in_flight,
+        150,
+    )
+    .await;
     // The request is already on the wire: lowering the threshold now changes nothing for it.
     set_thread_auto_compact(&control, &thread, "100").await;
     in_flight
@@ -5710,26 +5718,39 @@ async fn thread_auto_compact_change_waits_for_the_next_boundary_and_never_alters
         proactive_events(&control, &thread).await.is_empty(),
         "in-flight request is unchanged"
     );
-    send(&control, &thread, "current task").await;
-    let mut summaries = 0;
-    loop {
-        let next = incoming(&control, &mut receive).await;
-        if next.kind() == ProviderRequestKind::Summary {
-            summaries += 1;
-            assert!(summaries <= 4, "bounded summary requests");
-            next.reply
-                .send((200, answer("## 目的\nSummarized")))
-                .unwrap();
-            continue;
-        }
-        next.reply
-            .send((200, answer_with_usage("last answer", 10)))
-            .unwrap();
-        break;
-    }
+    let current = send_accepted(&control, &thread, "current task").await;
+    // The ordinary request and the retained Summary may arrive in either
+    // order. Keep any early Summary in the inbox for the report FINISH join.
+    let ordinary = incoming_ordinary(&control, &mut receive).await;
+    assert_eq!(
+        request_scope(&ordinary.body),
+        (
+            current.run_id.expect("accepted current Run"),
+            current.turn_id.expect("accepted current Turn"),
+        ),
+    );
+    ordinary
+        .reply
+        .send((200, answer_with_usage("last answer", 10)))
+        .unwrap();
+    let mut trace = ProactiveTrace {
+        report_owners: vec![report.owner],
+        ..Default::default()
+    };
+    let summary_reply = (200, answer("## 目的\nSummarized"));
+    let finished = finish_proactive_trace(&control, &mut receive, &mut trace, &summary_reply).await;
     settled(&control, &thread).await;
-    assert_eq!(summaries, 1, "the next boundary check uses the new value");
+    assert_eq!(
+        trace.summary_requests, 1,
+        "the next boundary check uses the new value"
+    );
+    assert_eq!(finished.len(), 1);
     let events = proactive_events(&control, &thread).await;
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert_eq!(
+        events[0]["attempt_id"],
+        finished[0].boundary.report.attempt_id.as_str(),
+    );
     assert_eq!(events[0]["trigger"]["auto_at_tokens"], 100);
     control.shutdown().await.unwrap();
     owner.shutdown().await.unwrap();
