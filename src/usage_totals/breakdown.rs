@@ -112,11 +112,13 @@ fn time_key(column: &str, conversation: bool) -> String {
         crate::readback::seconds(&time).replace("||'Z')=upper", "||'Z','+0 seconds')=upper");
     let nanos = crate::readback::nanos(&time).replace("||'Z')=upper", "||'Z','+0 seconds')=upper");
     let key = format!("printf('%012lld%010d', ({seconds})+{SEEK_BIAS}, ({nanos}))");
-    if conversation {
-        format!("CASE WHEN length({column})<=64 AND substr({column},-6)='+00:00' THEN {key} END")
+    // SQLite's text length and substring can hide everything after a NUL.
+    let format_guard = if conversation {
+        format!(" AND length({column})<=64 AND substr({column},-6)='+00:00'")
     } else {
-        key
-    }
+        String::new()
+    };
+    format!("CASE WHEN instr({column},char(0))=0{format_guard} THEN {key} END")
 }
 
 fn time_bound(at: DateTime<Utc>) -> String {
