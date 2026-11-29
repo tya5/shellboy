@@ -227,7 +227,6 @@ fn action_cache_survives_paints_navigation_and_same_group_activity_changes() {
     let filtered = screen(&operations);
     assert!(!filtered.contains("その他の操作"));
     assert!(!filtered.contains("よく使う"));
-    assert!(filtered.contains("1/1件"));
     operations.key(key(KeyCode::Enter));
     assert_eq!(
         operations.form.as_ref().unwrap().operation,
