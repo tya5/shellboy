@@ -1716,6 +1716,7 @@ impl Store {
                 )?);
                 MutationResult::value(details)
             }
+            Command::TurnList(args) => MutationResult::value(turn_list(tx, args)?),
             Command::TurnGet(args) => {
                 let mut details = turn_details(tx, &args.turn_id)?;
                 details.usage_totals = Some(saved_usage_for_detail(
@@ -3271,6 +3272,45 @@ fn recovery_status(
         .unwrap_or_else(|| json!({"reason":reason}));
     value["remaining_held"] = json!(remaining);
     Ok(Some(value.to_string()))
+}
+
+fn turn_list(db: &Connection, args: &TurnListArgs) -> Result<TurnListResult> {
+    const RECOVERY_BYTES_PER_TURN: i64 = 16 * 1024;
+    let mut recovery_bytes_left = 64 * 1024;
+    let ids = serde_json::to_string(&args.turn_ids).expect("Turn IDs serialize");
+    let mut query = db.prepare("SELECT t.id,t.run_id,t.thread_id,t.state,t.answer_node_id,octet_length(t.recovery_reason_json) FROM json_each(?1) requested CROSS JOIN turn t ON t.id=requested.value ORDER BY requested.key").map_err(sql_error)?;
+    let mut reason = db
+        .prepare("SELECT recovery_reason_json FROM turn WHERE id=?1")
+        .map_err(sql_error)?;
+    let mut rows = query.query([ids]).map_err(sql_error)?;
+    let mut items = Vec::with_capacity(args.turn_ids.len());
+    while let Some(row) = rows.next().map_err(sql_error)? {
+        let turn_id: String = row.get(0).map_err(sql_error)?;
+        let state: String = row.get(3).map_err(sql_error)?;
+        let bytes: Option<i64> = row.get(5).map_err(sql_error)?;
+        let recovery_limited =
+            bytes.is_some_and(|n| n > RECOVERY_BYTES_PER_TURN || n > recovery_bytes_left);
+        let recovery_error = if let Some(n) = bytes.filter(|_| !recovery_limited) {
+            recovery_bytes_left -= n;
+            let saved: String = reason
+                .query_row([&turn_id], |r| r.get(0))
+                .map_err(sql_error)?;
+            serde_json::from_str(&saved).ok()
+        } else {
+            None
+        };
+        items.push(TurnSummary {
+            turn_id,
+            run_id: row.get(1).map_err(sql_error)?,
+            thread_id: row.get(2).map_err(sql_error)?,
+            state: serde_json::from_value(json!(state))
+                .map_err(|_| error(ErrorCode::InvalidState, "unknown saved Turn state"))?,
+            end_message_node_id: row.get(4).map_err(sql_error)?,
+            recovery_error,
+            recovery_limited,
+        });
+    }
+    Ok(TurnListResult { items })
 }
 
 pub fn turn_details(connection: &Connection, id: &str) -> Result<TurnDetails> {

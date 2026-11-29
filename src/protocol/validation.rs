@@ -1260,6 +1260,19 @@ impl Command {
                 nonempty(thread_id, "thread_id")?;
                 validate_expected_turn(expected_turn.as_ref())
             }
+            Self::TurnList(a) => {
+                let ids = &a.turn_ids;
+                if ids.is_empty()
+                    || ids.len() > MAX_LIST_LIMIT as usize
+                    || ids.iter().any(|id| id.trim().is_empty() || id.len() > 256)
+                    || ids.iter().collect::<std::collections::HashSet<_>>().len() != ids.len()
+                {
+                    return Err(invalid(
+                        "Expected 1 to 200 distinct Turn IDs of at most 256 bytes each",
+                    ));
+                }
+                Ok(())
+            }
             Self::TurnGet(a) | Self::TurnInterrupt(a) => nonempty(&a.turn_id, "turn_id"),
             Self::Wait(a) => a.validate(),
             Self::HistoryList(a) => a.validate(),

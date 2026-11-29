@@ -421,7 +421,7 @@ shellboy message get --message MESSAGE
 
 PowerShell can use `--text '...'` or pipeline `--text-stdin`. Native stdin encoding and empty arguments depend on shell settings. UTF-8 files can help preserve quoting in complex JSON examples.
 
-### Run / Turn (5 operations)
+### Run / Turn (6 operations)
 
 | Operation and all specific flags | Main result and conditions |
 |---|---|
@@ -430,6 +430,7 @@ PowerShell can use `--text '...'` or pipeline `--text-stdin`. Native stdin encod
 | `run stop --run RUN` | Confirmed stopping/Run state; stops the target Run and its owned shells without affecting independent Runs. Any caller may target any Run (no authority check; check the ID first). Check get/wait for completed resource cleanup |
 | `run stop --thread THREAD` | The owner selects and stops that Thread's current live or stopping Run atomically. Use `--run` instead if you have an exact Run to stop. |
 | `turn get --turn TURN` | turn_id/run_id/thread_id/state/end_message_node_id/recovery_hint. Background owned work may keep the Run live after answering |
+| `turn list --turn TURN [--turn TURN ...]` | Exact saved Turn summaries in request order, omitting missing IDs; no usage totals or cursor |
 | `turn interrupt --turn TURN` | Request the same Turn-only interruption as Esc. The Run is not stopped. Confirm the outcome with `turn get`. |
 
 `run retry` returning `ok: true` is acceptance, not execution success. Follow the

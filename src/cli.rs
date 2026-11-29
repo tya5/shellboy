@@ -595,6 +595,8 @@ pub enum TurnCommand {
         after_help = "  shellboy turn get --turn TURN_ID\n  shellboy history read --node END_MESSAGE_NODE_ID --limit-bytes 65536\n\nFetch only a returned end_message_node_id; stopped/failed terminal states need not have an end message. Guide: shellboy docs get --id shellboy/delegation"
     )]
     Get(TurnOptions),
+    /// Read saved state and recovery facts for exact Turn IDs.
+    List(TurnListOptions),
     /// Interrupt this Turn without stopping the Run.
     Interrupt(TurnOptions),
 }
@@ -1525,6 +1527,11 @@ pub struct TurnOptions {
     pub turn_id: String,
 }
 #[derive(Debug, Clone, Args)]
+pub struct TurnListOptions {
+    #[arg(long = "turn", required = true, num_args = 1)]
+    pub turn_ids: Vec<String>,
+}
+#[derive(Debug, Clone, Args)]
 pub struct ExecutionOptions {
     /// ID returned by the shell tool that started the target command.
     #[arg(long = "execution")]
@@ -2441,6 +2448,11 @@ impl Cli {
             CliCommand::Turn {
                 command: TurnCommand::Get(a),
             } => C::TurnGet(wire::TurnTarget { turn_id: a.turn_id }),
+            CliCommand::Turn {
+                command: TurnCommand::List(a),
+            } => C::TurnList(wire::TurnListArgs {
+                turn_ids: a.turn_ids,
+            }),
             CliCommand::Turn {
                 command: TurnCommand::Interrupt(a),
             } => C::TurnInterrupt(wire::TurnTarget { turn_id: a.turn_id }),

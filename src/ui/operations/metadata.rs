@@ -684,6 +684,7 @@ fn operation_label_for(id: OperationId, language: crate::config::UiLanguage) -> 
         OperationId::RunRetry => local!(language, "作業 · 復旧を再試行", "Run · Retry recovery"),
         OperationId::RunStop => local!(language, "作業 · 停止", "Run · Stop"),
         OperationId::TurnInterrupt => local!(language, "応答処理 · 中断", "Turn · Interrupt"),
+        OperationId::TurnList => local!(language, "応答処理 · 一覧", "Turn · List"),
         OperationId::TurnGet => local!(language, "応答処理 · 詳細", "Turn · Details"),
         OperationId::Wait => local!(language, "待機 · 条件を観測", "Wait · Observe conditions"),
         OperationId::HistoryList => local!(language, "履歴 · 一覧", "History · List"),
@@ -1053,6 +1054,11 @@ fn operation_meaning_for(id: OperationId, language: crate::config::UiLanguage) -
             "指定Turnだけを中断します。",
             "Interrupt only the selected Turn."
         ),
+        OperationId::TurnList => local!(
+            language,
+            "指定したTurnの保存状態と復旧情報を表示します。",
+            "Show saved state and recovery facts for the specified Turns."
+        ),
         OperationId::TurnGet => local!(
             language,
             "一つのTurnの保存状態と回答ノードIDを表示します。回答本文は履歴原文から参照できます。",
@@ -1288,6 +1294,7 @@ fn field_label_for(id: FieldId, language: crate::config::UiLanguage) -> &'static
             "モデル試行ID（単独指定）",
             "Model attempt ID (alone)"
         ),
+        FieldId::TurnIds => local!(language, "応答処理IDの一覧", "Turn IDs"),
         FieldId::Turn => local!(language, "応答処理ID（Turn）", "Turn ID"),
         FieldId::Node => local!(language, "履歴ノードID", "History node ID"),
         FieldId::Before => local!(language, "この履歴ノードより前", "Before this history node"),
@@ -1554,6 +1561,11 @@ fn field_help_for(id: FieldId, language: crate::config::UiLanguage) -> &'static 
             language,
             "保存attemptの使用量とキャッシュ診断を取得します。他の集計指定は空にします。",
             "Retrieve saved attempt usage and cache diagnostics. Leave other grouping options empty."
+        ),
+        FieldId::TurnIds => local!(
+            language,
+            "読み取るTurnの完全なIDを指定します。",
+            "Specify the full IDs of the Turns to read."
         ),
         FieldId::Turn => local!(
             language,
