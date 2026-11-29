@@ -64,7 +64,7 @@ pub enum DocsRead {
         #[arg(long)]
         cursor: Option<String>,
     },
-    /// Search literal text without an embedding service or owner.
+    /// Search guide sections for all query words in any order; use double quotes for a phrase.
     Search {
         #[arg(long)]
         query: String,

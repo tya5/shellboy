@@ -21,8 +21,9 @@ lists become too long in practice.
 
 See the [User Guide](user-guide.md#bring-your-skills-mcp-servers-and-team-knowledge)
 ([日本語](user-guide.ja.md#スキルmcp-サーバーチームの知識を持ち込む)) for setup.
-Find registered skills with `docs search` and read only the one you need. Call
-the configured MCP bridge through the shell without exposing its credentials,
+Find registered skills with `docs search` and read only the one you need.
+Docs search finds sections containing all query words in any order; double quotes keep a phrase together.
+Call the configured MCP bridge through the shell without exposing its credentials,
 and select the team knowledge store with `rag --db`. `docs source` CLI commands
 work offline; IPC clients editing a running owner's selected config must use
 its [hash-checked Docs registry](docs.md#edit-the-running-owners-registry-over-ipc).
