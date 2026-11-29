@@ -173,8 +173,7 @@ jobs:
       - name: Clippy
         run: cargo clippy --locked --all-targets --keep-going -- -D warnings
   check:
-    needs: [reuse, quality]
-    if: always() && needs.quality.result == 'success' && !inputs.source_prepare && !inputs.shutdown_repeats && !inputs.shell_output_repeats && needs.reuse.outputs.reuse != 'true' && needs.reuse.outputs.docs_only != 'true'
+    needs: quality
     strategy:
       fail-fast: false
       matrix:
