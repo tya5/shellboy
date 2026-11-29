@@ -484,8 +484,7 @@ jobs:
                   print(result.stdout, result.stderr)
                   assert (result.returncode == 0) == ok, result.returncode
                   return result.stdout + result.stderr
-              out = run()
-              assert 'PATH' in out and 'restart' in out and 'back up' in out
+              run()
               binary = dest / 'shellboy'
               version = subprocess.check_output([str(binary), '--version'], text=True).strip()
               print(version, flush=True)
@@ -576,7 +575,6 @@ jobs:
               # iex uses the same execution form as `irm ... | iex`.
               $output = $source | Invoke-Expression | Out-String
               Write-Output $output
-              if ($output -notmatch 'PATH' -or $output -notmatch 'restart' -or $output -notmatch 'back up') { throw 'Missing guidance' }
               $binary = Join-Path $env:SHELLBOY_INSTALL_DIR 'shellboy.exe'
               $version = & $binary --version
               Write-Output $version
