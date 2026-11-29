@@ -536,6 +536,12 @@ fn portable_snapshot_moves_and_fuses_with_personal_knowledge() {
         );
         call(dir, &["index"], true);
     }
+    let duplicate = call(
+        &builder,
+        &["source", "add", "./knowledge", "--name", "local-copy"],
+        false,
+    );
+    assert_eq!(duplicate["error"]["code"], "conflict");
     let database = checkout.join("knowledge.db");
     std::fs::copy(builder.join("knowledge.db"), &database).unwrap();
     for file in ["common.md", "variant.md", "shared.md"] {
@@ -607,5 +613,46 @@ fn portable_snapshot_moves_and_fuses_with_personal_knowledge() {
     assert_eq!(std::fs::read(&database).unwrap(), snapshot);
     for suffix in ["-shm", "-wal", "-journal"] {
         assert!(!checkout.join(format!("knowledge.db{suffix}")).exists());
+    }
+}
+
+#[test]
+fn shared_search_reports_incomplete_coverage_even_with_a_small_output_limit() {
+    let personal = tempfile::tempdir().unwrap();
+    setup(personal.path());
+    let shared = tempfile::tempdir().unwrap();
+    let root = shared.path();
+    std::fs::create_dir(root.join("knowledge")).unwrap();
+    let mut text = vec![b'x'; 9 * 1024 * 1024];
+    for name in ["a.txt", "b.txt"] {
+        text[0] += 1;
+        std::fs::write(root.join("knowledge").join(name), &text).unwrap();
+    }
+    call(root, &["init"], true);
+    call(
+        root,
+        &["source", "add", "knowledge", "--name", "team", "--portable"],
+        true,
+    );
+    call(root, &["index"], true);
+    let selector = format!("team={}", root.join("knowledge.db").display());
+    let found = call(
+        personal.path(),
+        &[
+            "search",
+            "--query",
+            "SHELLBOY_KNOWLEDGE_OLD",
+            "--shared",
+            &selector,
+            "--limit",
+            "1",
+        ],
+        true,
+    );
+    assert_eq!(found["result"]["items"][0]["store"], "personal");
+    let statuses = found["result"]["store_status"].as_array().unwrap();
+    for (name, coverage) in [("personal", "complete"), ("team", "incomplete")] {
+        let status = statuses.iter().find(|item| item["store"] == name).unwrap();
+        assert_eq!(status["coverage"], coverage, "{found}");
     }
 }

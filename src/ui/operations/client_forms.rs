@@ -268,7 +268,6 @@ pub(super) fn new(operation: OpKind, c: &Context) -> Form {
                     "false",
                     Boolean,
                 ),
-                f("rag_shared", "共有資料DB（1行に名前=パス）", "", Multiline),
                 f(
                     "search_mode",
                     "索引方式",
@@ -423,6 +422,7 @@ pub(super) fn new(operation: OpKind, c: &Context) -> Form {
                     "",
                     Multiline,
                 ),
+                f("rag_shared", "共有資料DB（1行に名前=パス）", "", Multiline),
                 f(
                     "search_mode",
                     "検索方式",
@@ -884,6 +884,14 @@ mod tests {
         };
         assert!(
             matches!(options.command,RagCommand::Search{scope,mode:SearchMode::Hybrid,limit:17, cursor: None,..}if scope==["history","history:thread","source:folder name"])
+        );
+        let mut shared_search = fixture(OpKind::RagSearch);
+        set(&mut shared_search, "rag_shared", "team=./rag.db");
+        let ClientOperation::Rag { options, .. } = client(&shared_search) else {
+            panic!()
+        };
+        assert!(
+            matches!(options.command, RagCommand::Search { shared, .. } if shared == ["team=./rag.db"])
         );
         let mut continuation = fixture(OpKind::RagSearch);
         set(&mut continuation, "query", "previous query");

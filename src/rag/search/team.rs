@@ -1,5 +1,19 @@
 //! Bounded standalone search over independently published material stores.
 use super::*;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+
+const SQL_PROGRESS_INTERVAL: i32 = 100;
+const SQL_PROGRESS_BUDGET: usize = 2_000;
+
+pub(super) fn work_limit() -> Error {
+    err(
+        "search_work_limit",
+        "Shared search reached the store work limit; coverage is incomplete",
+    )
+}
 
 pub(in crate::rag) async fn search_shared(
     context: &Context,
@@ -75,7 +89,7 @@ pub(in crate::rag) async fn search_shared(
         })();
         let (lists, state, failure) = match opened {
             Ok(Some(s)) => {
-                match retrieve(&s, &mut query, profile.as_ref(), mode, &mut breaker).await {
+                match retrieve_bounded(&s, &mut query, profile.as_ref(), mode, &mut breaker).await {
                     Ok(value) => value,
                     Err(error) => (Vec::new(), "error", Some(error)),
                 }
@@ -84,8 +98,13 @@ pub(in crate::rag) async fn search_shared(
             Err(error) => (Vec::new(), "error", Some(error)),
         };
         fatal |= matches!(state, "error" | "rebuild_needed");
-        degraded |= state == "keyword_only";
+        degraded |= matches!(state, "keyword_only" | "partial");
         let mut status = json!({"store":name,"state":state});
+        if state == "partial" {
+            status["coverage"] = json!("incomplete");
+        } else if state == "ok" {
+            status["coverage"] = json!("complete");
+        }
         if let Some(error) = failure {
             status["error"] = json!({"code":error.code,"message":error.message});
         }
@@ -145,6 +164,38 @@ pub(in crate::rag) async fn search_shared(
     Ok(reply)
 }
 
+async fn retrieve_bounded(
+    s: &store::Store,
+    query: &mut QueryEmbedding<'_>,
+    profile: Option<&Result<Profile>>,
+    mode: SearchMode,
+    breaker: &mut ProviderBreaker,
+) -> Result<(Vec<Hit>, &'static str, Option<Error>)> {
+    // Charge SQLite while it scans and sorts, including before the first row
+    // and during semantic coverage checks. This connection is owned by this read.
+    let interrupted = Arc::new(AtomicBool::new(false));
+    let exhausted = Arc::clone(&interrupted);
+    let mut remaining = SQL_PROGRESS_BUDGET;
+    s.db.progress_handler(
+        SQL_PROGRESS_INTERVAL,
+        Some(move || {
+            remaining = remaining.saturating_sub(1);
+            if remaining == 0 {
+                exhausted.store(true, Ordering::Relaxed);
+            }
+            remaining == 0
+        }),
+    )?;
+    let result = retrieve(s, query, profile, mode, breaker).await;
+    if interrupted.load(Ordering::Relaxed) {
+        return Ok((Vec::new(), "partial", Some(work_limit())));
+    }
+    match result {
+        Err(error) if error.code == "search_work_limit" => Ok((Vec::new(), "partial", Some(error))),
+        result => result,
+    }
+}
+
 async fn retrieve(
     s: &store::Store,
     query: &mut QueryEmbedding<'_>,
@@ -166,9 +217,10 @@ async fn retrieve(
     let mut keyword = Vec::new();
     let mut ranked = Vec::new();
     let mut failure = None;
+    let mut bytes_left = MAX_INPUT;
     for id in &sources {
         let keyword_hits = if mode != SearchMode::Semantic {
-            material_hits(s, id, query.text)?
+            material_hits(s, id, query.text, Some(&mut bytes_left))?
         } else {
             Vec::new()
         };

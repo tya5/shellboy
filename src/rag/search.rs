@@ -395,12 +395,20 @@ fn material_original(
     })
 }
 
-pub(super) fn material_hits(s: &store::Store, source: &str, query: &str) -> Result<Vec<Hit>> {
+pub(super) fn material_hits(
+    s: &store::Store,
+    source: &str,
+    query: &str,
+    mut bytes_left: Option<&mut usize>,
+) -> Result<Vec<Hit>> {
     let mut q=s.db.prepare("SELECT b.ordinal,b.revision_id,b.text,b.location,r.kind,r.title,r.provenance,d.status,d.id,d.error,r.reference,r.source_hash,r.reader,s.root,s.kind FROM blocks b JOIN revisions r ON r.id=b.revision_id JOIN documents d ON d.active_revision=r.id JOIN sources s ON s.id=d.source_id WHERE d.source_id=?1 ORDER BY b.revision_id,b.ordinal")?;
     let mut rows = q.query([source])?;
     let mut hits = Vec::new();
     while let Some(row) = rows.next()? {
         let text: String = row.get(2)?;
+        if let Some(left) = bytes_left.as_deref_mut() {
+            *left = left.checked_sub(text.len()).ok_or_else(team::work_limit)?;
+        }
         if let Some(score) = keyword_score(&text, query) {
             let ordinal: i64 = row.get(0)?;
             let content_hash = hash(text.as_bytes());
@@ -825,7 +833,7 @@ pub(super) async fn search(
             }
             if mode != SearchMode::Semantic {
                 keyword = "error";
-                lists.push(material_hits(&s, &id, query)?);
+                lists.push(material_hits(&s, &id, query, None)?);
                 keyword = "ok";
             }
             if mode != SearchMode::Keyword {
