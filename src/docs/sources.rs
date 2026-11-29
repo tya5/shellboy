@@ -1593,29 +1593,70 @@ mod tests {
     #[test]
     fn registered_section_match_survives_a_chunk_and_page_boundary() {
         let query = r#"alpha "quoted phrase""#;
-        let initial = "# Guide\nalpha\n";
+        let initial = "# Guide\n";
+        // Split the phrase at the first byte seam, then place the other word
+        // beyond a whole traversal budget so restoring the found bits matters.
         let text = initial.to_owned()
             + &"x".repeat(TEXT_WORK - initial.len() - 6)
-            + "quoted phrase\n# Other\nalpha\n";
+            + "quoted phrase\n"
+            + &"padding\n".repeat(DOCS_SEARCH_MAX * TEXT_WORK / "padding\n".len())
+            + "\nalpha\n# Other\nalpha\n";
         let (_root, rows) = registered_guide(&text);
         let mut cursor = None;
+        let mut resumed = false;
         let mut hits = Vec::new();
         loop {
+            resumed |= cursor.is_some();
             let page = section_search(query, &rows, cursor).unwrap();
-            hits.extend(page["items"].as_array().unwrap().iter().cloned());
+            hits.extend(
+                page["items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .cloned()
+                    .map(|hit| (resumed, hit)),
+            );
             cursor = page["next_cursor"].as_str().map(str::to_owned);
             if cursor.is_none() {
                 break;
             }
         }
-        assert_eq!(hits.len(), 1);
-        assert_eq!(hits[0]["id"], "local/guide.md");
-        assert!(
-            hits[0]["excerpt"]
-                .as_str()
-                .unwrap()
-                .contains("quoted phrase")
-        );
+        let [(true, hit)] = hits.as_slice() else {
+            panic!("expected one hit after resuming search, got {hits:?}");
+        };
+        let pointer = hit["ref"].as_str().unwrap();
+        assert_eq!(pointer, "docs:local/guide.md");
+        assert_readable_pointer(pointer, &rows, &["alpha", "quoted phrase"]);
+    }
+
+    fn assert_readable_pointer(pointer: &str, rows: &[Registration], terms: &[&str]) {
+        let path = pointer.strip_prefix("docs:").unwrap();
+        let (id, section) = path
+            .split_once('#')
+            .map_or((path, None), |(id, section)| (id, Some(section)));
+        let mut text = String::new();
+        let mut cursor = None;
+        loop {
+            let page = browse(
+                DocsRead::Get {
+                    id: id.into(),
+                    sources: vec![],
+                    section: section.map(str::to_owned),
+                    limit_bytes: DOCS_READ_MAX_BYTES,
+                    cursor,
+                },
+                rows,
+                None,
+            )
+            .unwrap();
+            text.push_str(page["text"].as_str().unwrap());
+            cursor = page["next_cursor"].as_str().map(str::to_owned);
+            if cursor.is_none() {
+                break;
+            }
+        }
+        let text = text.to_lowercase();
+        assert!(terms.iter().all(|term| text.contains(term)), "{pointer}");
     }
 
     #[test]
@@ -1679,37 +1720,9 @@ searchword
                 );
             }
             for hit in hits {
-                let pointer = hit["ref"].as_str().unwrap().strip_prefix("docs:").unwrap();
-                let (id, section) = pointer
-                    .split_once('#')
-                    .map_or((pointer, None), |(id, section)| (id, Some(section)));
-                let mut text = String::new();
-                let mut cursor = None;
-                loop {
-                    let page = browse(
-                        DocsRead::Get {
-                            id: id.into(),
-                            sources: vec![],
-                            section: section.map(str::to_owned),
-                            limit_bytes: DOCS_READ_MAX_BYTES,
-                            cursor,
-                        },
-                        &rows,
-                        None,
-                    )
-                    .unwrap();
-                    text.push_str(page["text"].as_str().unwrap());
-                    cursor = page["next_cursor"].as_str().map(str::to_owned);
-                    if cursor.is_none() {
-                        break;
-                    }
-                }
-                assert!(
-                    query
-                        .split_whitespace()
-                        .all(|term| text.to_lowercase().contains(term)),
-                    "{pointer}"
-                );
+                let pointer = hit["ref"].as_str().unwrap();
+                let terms: Vec<_> = query.split_whitespace().collect();
+                assert_readable_pointer(pointer, &rows, &terms);
             }
         }
     }
