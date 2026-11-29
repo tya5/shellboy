@@ -7480,11 +7480,11 @@ fn run_session(
         && !detached
         && let Err(error) = program_status.clear(terminal.backend_mut())
     {
-        // Quit can finish before the loop observes the PTY hangup.
-        let terminal_closed = termination.is_some()
-            && termination::check_terminal()
-                .is_err_and(|error| error.kind() == io::ErrorKind::BrokenPipe);
-        if !terminal_closed {
+        // Quit can finish before the output endpoint reports its hangup.
+        let output_closed = error.kind() == io::ErrorKind::BrokenPipe;
+        #[cfg(unix)]
+        let output_closed = output_closed || error.raw_os_error() == Some(libc::EIO);
+        if termination.is_none() || !output_closed {
             return Err(error);
         }
     }
