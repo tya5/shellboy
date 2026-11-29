@@ -1,6 +1,6 @@
 # Shellboy Core v0.19.0
 
-Draft from `main` at `ac882beaa6f128db2b5896e004478b91d295fffe`. The release candidate is not frozen.
+This commit is the v0.19.0 release candidate, based on Core `main` at `a5db41badee7ef7c14894dbf819aaabb9c1a9d91`. It has not been tagged.
 
 ## Terminal UI
 
@@ -13,7 +13,7 @@ Draft from `main` at `ac882beaa6f128db2b5896e004478b91d295fffe`. The release can
 - **Read grouped usage with fewer pages (#484):** If `usage.get` groups model attempts and no `limit` is supplied, each bounded scan returns as many groups as fit in the response frame. Follow `next_cursor`; a group can recur on later pages. Sum `cache.paired_input_tokens` and `cache.paired_cached_tokens` as exact decimal integers before computing a combined cache ratio. Shell exit grouping keeps its old default limit.
 - **Combine Awaiting with other Thread filters (#489):** `thread list` can combine Awaiting with search, tags, and working directory. Creation order works with discovery filters and is required for Awaiting. Follow `next_cursor` even if a page is sparse, and restart older Awaiting lists without their old cursor.
 - **Inspect what actually holds a message (#495):** A briefly busy owner registry no longer produces an `unknown` hold on its own. If the evidence still does not identify a blocker, `unknown` remains possible.
-- **Find all query terms within a guide section (#496, pending landing):** Planned: case-insensitive matching of all query terms within one section, with quoted phrases kept intact.
+- **Find all query terms within a guide section (#496):** `shellboy docs search` matches every term in any order within one section, ignoring case and keeping quoted phrases intact. Queries are limited to 16 terms and 4,096 bytes. An empty result distinguishes a complete search from content that could not be searched.
 - **Discover named recipients with pending asks (#497):** `shellboy message recipients` lists names in name order with a pending count that is exact through 16 and reported as at least 17 above that. Use `--limit` and follow `next_cursor` with `--cursor`. For one recipient’s asks, use `shellboy message list --awaiting --to NAME`. Thread recipients are not included.
 
 ## Guides and reliability
@@ -28,7 +28,7 @@ Draft from `main` at `ac882beaa6f128db2b5896e004478b91d295fffe`. The release can
 ## Upgrade notes
 
 - **Backup and compatibility:** Back up the full data directory before starting a new owner. Upgrade owner clients together; use `shellboy shutdown --data-dir DIR` to stop the owner. The owner applies database migration 79 automatically. It moves saved raw-output deletion markers to their shell execution rows.
-- **IPC and schema on this draft's source:** IPC protocol 61 and owner database schema 79, up from 58 and 78 in v0.18.0. [Protocol 59](design/protocol-versions/59.md) changes grouped usage pages and adds paired cache sums. [Protocol 60](design/protocol-versions/60.md) separates wait cursor families and enables filtered Thread lists in creation order. Protocol 61 adds `message.recipients`. Regenerate typed clients with `shellboy protocol schema` from the release you use. Use the same owner's cursors and check its `Welcome` rather than replaying work against a replacement owner. Pending entries are not included in these version numbers.
+- **IPC and schema:** IPC protocol 61 and owner database schema 79, up from 58 and 78 in v0.18.0. [Protocol 59](design/protocol-versions/59.md) changes grouped usage pages and adds paired cache sums. [Protocol 60](design/protocol-versions/60.md) separates wait cursor families and enables filtered Thread lists in creation order. Protocol 61 adds `message.recipients`. Regenerate typed clients with `shellboy protocol schema` from the release you use. Use the same owner's cursors and check its `Welcome` rather than replaying work against a replacement owner.
 
 | Surface | Before | After |
 | --- | --- | --- |
@@ -39,14 +39,14 @@ Draft from `main` at `ac882beaa6f128db2b5896e004478b91d295fffe`. The release can
 
 ## Verification
 
-This is a pre-freeze source checkpoint, not release qualification. The final candidate needs exact-SHA evidence. Previous releases' installed binaries, real-host checks, and device results do not carry forward.
+The readiness table records the status of this candidate. [Run 46266910652](https://github.com/tya5/shellboy/actions/runs/46266910652) passed on Linux, Windows and both macOS shards at the base `a5db41badee7ef7c14894dbf819aaabb9c1a9d91`, not on this candidate. Previous releases' install and real-host evidence does not carry forward.
 
 | Check | Status | Where | Command or method | Result | Date (UTC) |
 | --- | --- | --- | --- | --- | --- |
-| Source candidate SHA | Not frozen | `tya5/shellboy` | Read current `origin/main` | Draft based on `ac882beaa6f128db2b5896e004478b91d295fffe`; no candidate tag. | 2026-11-29 |
-| Hosted CI: Linux | Verified for draft base only | GitHub-hosted Ubuntu | [Rust checks 46254787840](https://github.com/tya5/shellboy/actions/runs/46254787840) | Ubuntu job passed on the draft base. | 2026-11-29 |
-| Hosted CI: Windows | Verified for draft base only | GitHub-hosted Windows | Same run | Windows job passed on the draft base. | 2026-11-29 |
-| Hosted CI: macOS | Verified for draft base only | GitHub-hosted macOS | Same run | Both macOS shards passed on the draft base. | 2026-11-29 |
+| Source candidate SHA | Identified, untagged | `task/core-release-v0.19.0-notes` | Resolve the commit containing this release preparation | This commit; IPC 61, schema 79. | 2026-11-29 |
+| Hosted CI: Linux | Pending | GitHub-hosted Ubuntu | `Rust checks` on the exact candidate | No candidate result recorded. | - |
+| Hosted CI: Windows | Pending | GitHub-hosted Windows | `Rust checks` on the exact candidate | No candidate result recorded. | - |
+| Hosted CI: macOS | Pending | GitHub-hosted macOS (both shards) | `Rust checks` on the exact candidate | No candidate result recorded. | - |
 | Real-host swap (clone, then real data) | Not verified | Real host | Verify archive, trial on a clone, then check backup, upgrade and recovery. | Not run for v0.19.0. | - |
 | Installed binary: macOS | Not verified | Real macOS host | Verify the published archive and run `--version`, `serve`, `status`, and `thread list`. | Not run for v0.19.0. | - |
 | Installed or packaged binary: Linux and Windows | Not verified | Hosted runners and physical devices | Verify and install the requested release, then check `--version`. Record real-device installs separately. | Not run for v0.19.0. | - |
@@ -69,7 +69,7 @@ This is a pre-freeze source checkpoint, not release qualification. The final can
 - **使用量の集計を少ないページで取得 (#484):** `usage.get` のモデル試行の集計で `limit` を省略すると、各走査範囲で応答に収まるグループを返します。`next_cursor` をたどり、同じグループが再び現れる場合は、その加算可能な値を合計してください。キャッシュ比率は `cache.paired_input_tokens` と `cache.paired_cached_tokens` をそれぞれ正確な整数として合計してから計算します。
 - **返信待ちと他のThreadフィルターを併用 (#489):** 検索、タグ、作業ディレクトリを組み合わせられます。返信待ちは作成順です。以前の返信待ちのカーソルは使わず、先頭から読み直してください。
 - **入力を止めている理由を確認 (#495):** オーナーが一時的に参照処理中であることだけを理由に `unknown` を返さなくなりました。理由を特定できない場合は引き続き `unknown` です。
-- **ガイドの同一セクション内で全検索語に一致 (#496、取り込み待ち):** 大文字と小文字を区別せず、引用符で囲んだ語句はひとまとまりとして検索する予定です。
+- **ガイドの同一セクション内で全検索語に一致 (#496):** `shellboy docs search` は語順や大文字・小文字に関係なく、同じセクション内で全検索語に一致します。引用符で囲んだ語句はひとまとまりとして扱います。上限は16語、4,096バイトです。一致なしと、検索できなかった内容がある場合を区別します。
 - **返信待ちの名前付き宛先を確認 (#497):** `shellboy message recipients` は宛先を名前順に表示します。返信待ちの件数は16件まで正確に表示し、それを超えると17件以上と表示します。`--limit` で上限を指定し、`next_cursor` を `--cursor` に渡して次のページを取得できます。個別の宛先への依頼は `shellboy message list --awaiting --to NAME` で確認できます。Thread 宛ては含まれません。
 
 ### ガイドと信頼性
@@ -81,6 +81,6 @@ This is a pre-freeze source checkpoint, not release qualification. The final can
 
 ### アップグレード
 
-データディレクトリ全体をバックアップし、オーナーと接続クライアントを同時に更新してください。この草案のソースはIPC 61（`message.recipients` を追加）、データベースのスキーマ79です。新しいリリースの `shellboy protocol schema` を使ってクライアントの型を再生成してください。
+データディレクトリ全体をバックアップし、オーナーと接続クライアントを同時に更新してください。このリリース候補はIPC 61（`message.recipients` を追加）、データベースのスキーマ79です。新しいリリースの `shellboy protocol schema` を使ってクライアントの型を再生成してください。
 
-草案の基準コミットではLinux、Windows、macOSのホストCIが通っています。リリース候補は未確定です。v0.19.0 の実機更新、インストール、プロバイダー、各OSの実端末、物理デバイスは未検証です。
+Linux、Windows、macOS のホスト CI は基準コミットで通過しています。このリリース候補自体の結果は未記録です。v0.19.0 の実機更新、インストール、プロバイダー、各OSの実端末、物理デバイスは未検証です。
