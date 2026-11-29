@@ -195,7 +195,37 @@ pub(super) fn state_sql(group: bool) -> String {
 
 /// Each archive partition and nullable-key segment offers at most one page to
 /// the merge. Only those bounded IDs can reach the summary joins.
-pub(super) fn created_page_sql(mode: ArchivedFilter, after: Option<&Option<String>>) -> String {
+pub(super) fn created_page_sql(
+    mode: ArchivedFilter,
+    after: Option<&Option<String>>,
+    state: Option<&str>,
+) -> String {
+    let state_filter = match state {
+        None => "?8 IS NULL".to_owned(),
+        Some(state) => {
+            let expression = if matches!(state, "awaiting_you" | "active_work" | "other_work") {
+                state_group_expression()
+            } else {
+                CURRENT_STATE.to_owned()
+            };
+            format!(
+                "(SELECT {expression} FROM thread t {RUN_TURN_JOINS} WHERE t.id=candidate.id)=?8"
+            )
+        }
+    };
+    let filters = format!(
+        "AND (?4 IS NULL OR candidate.cwd=?4)
+         AND (?5 IS NULL OR candidate.id IN (SELECT value FROM json_each(?5)))
+         AND NOT EXISTS (
+           SELECT 1 FROM json_each(?6) AS required
+           WHERE NOT EXISTS (SELECT 1 FROM thread_tag WHERE thread_id=candidate.id AND tag=required.value)
+         )
+         AND (?7 IS NULL OR EXISTS (
+           SELECT 1 FROM receipt INDEXED BY receipt_named_reply_pending
+           WHERE target_thread_id=candidate.id AND json_extract(result_json,'$.reply.state')='pending'
+             AND json_extract(result_json,'$.ask_name')=?7
+         )) AND {state_filter}"
+    );
     let partitions: &[u8] = match mode {
         ArchivedFilter::Exclude => &[0],
         ArchivedFilter::Only => &[1],
@@ -213,10 +243,11 @@ pub(super) fn created_page_sql(mode: ArchivedFilter, after: Option<&Option<Strin
     let legs: Vec<_> = partitions
         .iter()
         .flat_map(|archived| {
+            let filters = &filters;
             ranges.iter().map(move |range| {
                 format!(
-                    "SELECT * FROM (SELECT id,created_at FROM thread INDEXED BY threads_created
-             WHERE deleted_at IS NULL AND (archived_at IS NOT NULL)={archived} {range}
+                    "SELECT * FROM (SELECT id,created_at FROM thread AS candidate INDEXED BY threads_created
+             WHERE deleted_at IS NULL AND (archived_at IS NOT NULL)={archived} {range} {filters}
              ORDER BY created_at DESC,id DESC LIMIT ?3)"
                 )
             })
