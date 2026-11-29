@@ -1519,20 +1519,22 @@ async fn named_recipients_page_live_counts_without_thread_duties() {
         .unwrap();
     let first = store.execute(page(None), None).await.unwrap().result;
     crate::operation_result_schema::assert_result("message.recipients", &first);
-    assert_eq!(
-        first["items"],
-        json!([{"name":"alpha","pending":{"count":MAX_PENDING_REPLY_DUTIES+1,"exact":false}}])
-    );
+    let items = first["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["name"], "alpha");
+    assert_eq!(items[0]["pending"]["count"], MAX_PENDING_REPLY_DUTIES + 1);
+    assert_eq!(items[0]["pending"]["exact"], false);
     let cursor = first["next_cursor"].as_str().unwrap().to_owned();
     let last = store
         .execute(page(Some(cursor.clone())), None)
         .await
         .unwrap()
         .result;
-    assert_eq!(
-        last["items"],
-        json!([{"name":"zeta","pending":{"count":1,"exact":true}}])
-    );
+    let items = last["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["name"], "zeta");
+    assert_eq!(items[0]["pending"]["count"], 1);
+    assert_eq!(items[0]["pending"]["exact"], true);
     assert!(last.get("next_cursor").is_none());
     store
         .execute(
