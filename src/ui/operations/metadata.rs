@@ -1819,7 +1819,7 @@ fn field_help_for(id: FieldId, language: crate::config::UiLanguage) -> &'static 
         },
         FieldId::ThreadListOrder => local!(
             language,
-            "updatedは更新順、createdは作成順（新しい順）。返信待ちの一覧は作成順です。",
+            crate::operations::THREAD_LIST_ORDER_HELP_JA,
             "Choose updated (default) or created (newest first). Awaiting lists always use creation order."
         ),
         FieldId::Archived => local!(

@@ -460,6 +460,8 @@ pub(crate) const RAG_DB_ARGUMENT: GlobalArgument = GlobalArgument {
 };
 
 pub(crate) const DEFAULT_SETTLEMENT_STATES: &str = "completed recovery_wait failed stopped";
+pub(crate) const THREAD_LIST_ORDER_HELP_JA: &str =
+    "updatedは更新順、createdは作成順（新しい順）。返信待ちの一覧は作成順です。";
 pub(crate) const THREAD_LIST_STATE_HELP_JA: &str = "一覧行の現在状態で絞り込みます。";
 
 pub(crate) const FIELD_SPECS: &[FieldSpec] = &[
@@ -971,7 +973,7 @@ pub(crate) const FIELD_SPECS: &[FieldSpec] = &[
         id: FieldId::ThreadListOrder,
         default_origin: DefaultOrigin::Literal,
         label: "並び順",
-        help: "updatedは更新順、createdは作成順（新しい順）。createdはアーカイブ指定とのみ併用できます。",
+        help: THREAD_LIST_ORDER_HELP_JA,
         kind: FieldType::Choice,
         discovery: Discovery::None,
     },
