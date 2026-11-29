@@ -503,26 +503,40 @@ fn descendants_overflow_and_unreported_input_are_not_inferred() {
 }
 
 #[test]
-fn legacy_non_utc_and_missing_times_do_not_contribute_to_period_groups() {
+fn unusable_saved_times_do_not_contribute_to_period_groups() {
     let db = fixture();
-    for id in ["offset", "z", "empty"] {
-        insert(&db, id, "t1", "2026-10-31T00:00:00Z", "completed", None);
+    let with_nul = "2026-10-31T00:00:00+00:00\0junk";
+    for (id, start) in [
+        ("offset", "2026-10-31T09:00:00+09:00"),
+        ("z", "2026-10-31T00:00:00Z"),
+        ("empty", ""),
+        ("nul", with_nul),
+    ] {
+        insert(
+            &db,
+            id,
+            "t1",
+            "2026-10-31T00:00:00Z",
+            "completed",
+            Some(r#"{"input_tokens":99}"#),
+        );
+        db.execute(
+            "UPDATE model_attempt SET started_at=?1 WHERE id=?2",
+            params![start, id],
+        )
+        .unwrap();
     }
-    db.execute(
-        "UPDATE model_attempt SET started_at='2026-10-31T09:00:00+09:00' WHERE id='offset'",
-        [],
-    )
-    .unwrap();
-    db.execute(
-        "UPDATE model_attempt SET started_at='2026-10-31T00:00:00Z' WHERE id='z'",
-        [],
-    )
-    .unwrap();
-    db.execute(
-        "UPDATE model_attempt SET started_at='' WHERE id='empty'",
-        [],
-    )
-    .unwrap();
+    insert_summary(
+        &db,
+        "t1",
+        "nul-summary",
+        with_nul,
+        json!({"requests":1,
+        "input_tokens":{"known_sum":99,"unknown_count":0},
+        "cached_tokens":{"known_sum":null,"unknown_count":1},
+        "cache_creation_tokens":{"known_sum":null,"unknown_count":1},
+        "output_tokens":{"known_sum":null,"unknown_count":1}}),
+    );
     let v = read(&db, &args("thread"), "f").unwrap();
     assert_eq!(v["more"], false);
     assert!(v["items"].as_array().unwrap().is_empty());
