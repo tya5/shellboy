@@ -1072,6 +1072,98 @@ async fn thread_list_combines_awaiting_with_filters_and_pages_by_creation() {
 }
 
 #[tokio::test]
+async fn thread_list_awaiting_continues_sparse_search_with_live_membership() {
+    let (_directory, store) = store().await;
+    let start = async |text: &str| {
+        let id = create(&store, None).await.thread_id;
+        let (message, _) = send(&store, &id, text).await;
+        caller(
+            &id,
+            message.run_id.as_deref().unwrap(),
+            message.turn_id.as_deref().unwrap(),
+        )
+    };
+    let ask = async |origin: Origin| {
+        let result = store
+            .execute(
+                request(Command::MessageAsk(MessageAskArgs {
+                    to: None,
+                    human: false,
+                    sender_label: None,
+                    deliver: Deliver::Next,
+                    thread_id: None,
+                    text: "Question".into(),
+                })),
+                Some(origin),
+            )
+            .await
+            .unwrap();
+        serde_json::from_value::<MessageAccepted>(result.result)
+            .unwrap()
+            .message_id
+    };
+    let oldest = start("needle oldest").await;
+    ask(oldest.clone()).await;
+    let late = start("needle joins after cursor").await;
+    let leaving = ask(start("needle leaves after cursor").await).await;
+    // Seed more nonmatching titles than a full public page; do not assume which
+    // cursor carries a match or how many sparse pages precede it.
+    for _ in 0..=MAX_LIST_LIMIT {
+        ask(start("Unrelated").await).await;
+    }
+    let first_match = start("needle first").await;
+    ask(first_match.clone()).await;
+    let above = start("needle joins before cursor").await;
+    let read = async |cursor| {
+        serde_json::from_value::<ThreadListPage>(
+            execute(
+                &store,
+                Command::ThreadList(ThreadListArgs {
+                    query: Some("needle".into()),
+                    awaiting: Some("human".into()),
+                    limit: 2,
+                    cursor,
+                    ..Default::default()
+                }),
+            )
+            .await
+            .result,
+        )
+        .unwrap()
+    };
+    let first = read(None).await;
+    let [item] = first.items.as_slice() else {
+        panic!("expected a short first page")
+    };
+    assert_eq!(item.thread_id, first_match.thread_id);
+    let mut next = first.next_cursor;
+    assert!(next.is_some());
+    ask(above.clone()).await;
+    ask(late.clone()).await;
+    execute(
+        &store,
+        Command::MessageReply(MessageReplyArgs {
+            message_id: leaving,
+            text: "Answered".into(),
+            sender_label: None,
+        }),
+    )
+    .await;
+
+    let mut ids = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    while let Some(cursor) = next {
+        assert!(seen.insert(cursor.clone()), "cursor must advance");
+        let page = read(Some(cursor)).await;
+        ids.extend(page.items.into_iter().map(|item| item.thread_id));
+        next = page.next_cursor;
+    }
+    assert_eq!(ids, [late.thread_id, oldest.thread_id]);
+    assert_eq!(read(None).await.items[0].thread_id, above.thread_id);
+    store.database.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn model_request_ceiling_refuses_live_and_stopping_runs_without_assigning_input() {
     let (_directory, store) = store().await;
     let thread = create(&store, None).await;

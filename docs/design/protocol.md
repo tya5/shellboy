@@ -417,8 +417,10 @@ not a database revision, cursor, or write precondition.
 `order: created` works with discovery filters and seeks by `created_at DESC`
 (nulls last), then Thread ID descending. Activity does not move rows in this
 order. Both orders seek within the archive partition; updated order can also
-seek within a cwd partition. A read examines at most 200 candidate Threads
-plus one lookahead. `next_cursor` resumes after the last examined key, even
+seek within a cwd partition. Creation-order selection applies archive, cwd,
+root, tags, state, and named-reply membership in one indexed query before
+applying the candidate limit. Text search then checks up to 200 selected
+candidates plus one lookahead using the same display title as the list. `next_cursor` resumes after the last examined key, even
 when the page is empty. A cursor means unexamined candidates remain, not that
 another match is known. Continue with the same effective filters and order.
 Tags use indexed membership probes. Summary and excerpt reads follow admission;
@@ -450,8 +452,8 @@ reply duties do not qualify. The cursor binds the recipient name, all other
 filters, and the live creation keyset. Older Awaiting cursors expire; restart
 without one. This is not a snapshot: refresh the first page to see changes
 above the cursor; matches below the cursor can appear on later pages. Each
-candidate uses `receipt_named_reply_pending` for a bounded count; only admitted
-IDs are hydrated.
+candidate uses `receipt_named_reply_pending` to test membership in SQL; only
+admitted IDs are hydrated and receive a bounded count for that recipient.
 
 ### Observing long-running shells (Issue #45)
 

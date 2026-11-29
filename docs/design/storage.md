@@ -808,8 +808,8 @@ column alone. Draft contents remain in `draft.body_json`. No migration is needed
 
 
 `thread.list` with `awaiting` reads candidates from the live creation-order
-keyset (`threads_created`), then probes `receipt_named_reply_pending` for the
-exact recipient. A count is exact through 16; 17 is a lower bound. The minimum
+keyset (`threads_created`), with an indexed `receipt_named_reply_pending`
+existence predicate for the exact recipient in the same candidate statement. A count is exact through 16; 17 is a lower bound. The minimum
 receipt timestamp is returned only for an exact count. Archive/deletion scope
 is part of the candidate read; other list predicates apply before projection.
 The older Thread-ID keyset cursor expires rather than being reinterpreted.

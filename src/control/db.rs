@@ -4072,11 +4072,26 @@ mod thread_list_plan_tests {
                 [count],
             )
             .unwrap();
-            let sql =
-                thread_summary::created_page_sql(ArchivedFilter::Include, Some(&Some("2".into())));
+            let sql = thread_summary::created_page_sql(
+                ArchivedFilter::Include,
+                Some(&Some("2".into())),
+                None,
+            );
             let mut statement = db.prepare(&sql).unwrap();
             let ids = statement
-                .query_map(params!["2", "b", 2], |row| row.get::<_, String>(0))
+                .query_map(
+                    params![
+                        "2",
+                        "b",
+                        2,
+                        None::<String>,
+                        None::<String>,
+                        "[]",
+                        None::<String>,
+                        None::<String>
+                    ],
+                    |row| row.get::<_, String>(0),
+                )
                 .unwrap()
                 .collect::<rusqlite::Result<Vec<_>>>()
                 .unwrap();

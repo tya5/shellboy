@@ -303,10 +303,17 @@ fn scan_page(
     let root_json = filter
         .root_ids
         .map(|ids| serde_json::to_string(ids).expect("serializable Thread identities"));
-    let limit = MAX_LIST_LIMIT;
+    // Created order has already applied the indexed filters in SQL. Only
+    // display-title search can require examining more candidates than fit.
+    let limit = if order == ThreadListOrder::Created && !filter.has_query {
+        args.limit
+    } else {
+        MAX_LIST_LIMIT
+    };
     let candidate_limit = i64::from(limit) + 1;
     let last_time = position.and_then(|(time, _)| time.as_deref()).unwrap_or("");
     let last_id = position.map_or("", |(_, id)| id.as_str());
+    let tags_json = serde_json::to_string(filter.tags).expect("serializable tags");
     let mut binds: Vec<&dyn rusqlite::ToSql>;
     let sql = match order {
         ThreadListOrder::Updated => {
@@ -324,20 +331,38 @@ fn scan_page(
             )
         }
         ThreadListOrder::Created => {
-            binds = vec![&last_time, &last_id, &candidate_limit];
-            thread_summary::created_page_sql(args.archived, position.map(|(time, _)| time))
+            binds = vec![
+                &last_time,
+                &last_id,
+                &candidate_limit,
+                &filter.cwd,
+                &root_json,
+                &tags_json,
+                &args.awaiting,
+                &filter.state,
+            ];
+            thread_summary::created_page_sql(
+                args.archived,
+                position.map(|(time, _)| time),
+                filter.state,
+            )
         }
     };
     let mut statement = connection.prepare_cached(&sql).map_err(sql_error)?;
     let mut rows = statement.query(binds.as_slice()).map_err(sql_error)?;
-    let mut tag_probe = connection
-        .prepare_cached("SELECT EXISTS(SELECT 1 FROM thread_tag WHERE thread_id=?1 AND tag=?2)")
-        .map_err(sql_error)?;
-    let mut state_probe = connection
-        .prepare_cached(&thread_summary::state_sql(matches!(
-            filter.state,
-            Some("awaiting_you" | "active_work" | "other_work")
-        )))
+    let mut updated_probes = (order == ThreadListOrder::Updated)
+        .then(|| {
+            Ok::<_, rusqlite::Error>((
+                connection.prepare_cached(
+                    "SELECT EXISTS(SELECT 1 FROM thread_tag WHERE thread_id=?1 AND tag=?2)",
+                )?,
+                connection.prepare_cached(&thread_summary::state_sql(matches!(
+                    filter.state,
+                    Some("awaiting_you" | "active_work" | "other_work")
+                )))?,
+            ))
+        })
+        .transpose()
         .map_err(sql_error)?;
     let mut awaiting_probe = args
         .awaiting
@@ -372,51 +397,26 @@ fn scan_page(
         if filter.watermark.is_some_and(|watermark| rowid > watermark) {
             continue;
         }
-        let cwd: String = row.get(3).map_err(sql_error)?;
-        if order == ThreadListOrder::Created
-            && (filter.cwd.is_some_and(|wanted| wanted != cwd)
-                || filter
-                    .root_ids
-                    .is_some_and(|members| !members.contains(&id)))
-        {
-            continue;
-        }
-        for tag in filter.tags {
-            if !tag_probe
-                .query_row(params![id, tag], |r| r.get::<_, bool>(0))
-                .map_err(sql_error)?
-            {
-                continue 'candidates;
+        if let Some((tag_probe, state_probe)) = &mut updated_probes {
+            for tag in filter.tags {
+                if !tag_probe
+                    .query_row(params![id, tag], |r| r.get::<_, bool>(0))
+                    .map_err(sql_error)?
+                {
+                    continue 'candidates;
+                }
             }
-        }
-        if let Some(state) = filter.state {
-            let actual: String = state_probe
-                .query_row([&id], |r| r.get(0))
-                .map_err(sql_error)?;
-            if actual != state {
-                continue;
-            }
-        }
-        let awaiting =
-            if let Some((probe, name)) = awaiting_probe.as_mut().zip(args.awaiting.as_ref()) {
-                let (count, oldest): (i64, Option<String>) = probe
-                    .query_row(
-                        params![
-                            id,
-                            name,
-                            (crate::protocol::MAX_HUMAN_REPLY_SUMMARY_DUTIES + 1) as i64
-                        ],
-                        |r| Ok((r.get(0)?, r.get(1)?)),
-                    )
+            if let Some(state) = filter.state {
+                let actual: String = state_probe
+                    .query_row([&id], |r| r.get(0))
                     .map_err(sql_error)?;
-                if count == 0 {
+                if actual != state {
                     continue;
                 }
-                Some((count as u64, oldest))
-            } else {
-                None
-            };
+            }
+        }
         if filter.has_query {
+            let cwd: String = row.get(3).map_err(sql_error)?;
             let stored: String = row.get(2).map_err(sql_error)?;
             let title = thread_display_title(connection, &id, &stored)?;
             if !thread_summary::matches_filter(
@@ -429,17 +429,18 @@ fn scan_page(
             }
             titles.insert(id.clone(), title);
         }
-        accepted.push((id, awaiting));
+        accepted.push(id);
     }
-    let ids: Vec<_> = accepted.iter().map(|(id, _)| id.clone()).collect();
+
     // Heavy summary, observations and excerpt reads run only for admitted IDs.
-    let mut by_id: std::collections::HashMap<_, _> = thread_summary::read_ids_tx(connection, &ids)
-        .map_err(StorageError::into_api_error)?
-        .into_iter()
-        .map(|raw| (raw.thread_id.clone(), raw))
-        .collect();
-    let mut items = Vec::with_capacity(ids.len());
-    for (id, awaiting) in accepted {
+    let mut by_id: std::collections::HashMap<_, _> =
+        thread_summary::read_ids_tx(connection, &accepted)
+            .map_err(StorageError::into_api_error)?
+            .into_iter()
+            .map(|raw| (raw.thread_id.clone(), raw))
+            .collect();
+    let mut items = Vec::with_capacity(accepted.len());
+    for id in accepted {
         let raw = by_id.remove(&id).ok_or_else(|| {
             error(
                 ErrorCode::InvalidState,
@@ -451,7 +452,18 @@ fn scan_page(
             None => thread_display_title(connection, &id, &raw.stored_title)?,
         };
         let mut item = complete_summary(connection, raw, title)?;
-        if let Some((count, oldest)) = awaiting {
+        if let Some((probe, name)) = awaiting_probe.as_mut().zip(args.awaiting.as_ref()) {
+            let (count, oldest): (i64, Option<String>) = probe
+                .query_row(
+                    params![
+                        id,
+                        name,
+                        (crate::protocol::MAX_HUMAN_REPLY_SUMMARY_DUTIES + 1) as i64
+                    ],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .map_err(sql_error)?;
+            let count = count as u64;
             item.awaiting_named_count = count;
             item.awaiting_named_count_exact = thread_summary::reply_count_exact(count);
             item.awaiting_named_oldest_at = oldest.filter(|_| item.awaiting_named_count_exact);
