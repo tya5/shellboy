@@ -1,7 +1,10 @@
 //! Owner-independent product documentation.
 mod index;
 mod sources;
-use crate::digest::sha256_hex as hash;
+use crate::{
+    digest::sha256_hex as hash,
+    protocol::{ApiError, ErrorCode},
+};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use clap::Subcommand;
 pub use index::execute as index;
@@ -283,29 +286,29 @@ pub(crate) use sources::{DOCS_LIST_MAX, DOCS_SEARCH_MAX};
 
 const CURSOR_BYTES: usize = 8192;
 
-fn read_cursor(cursor: Option<&str>, version: &str, scope: &str) -> Result<usize, String> {
+fn read_cursor(cursor: Option<&str>, version: &str, scope: &str) -> Result<usize, ApiError> {
     decode_cursor(cursor, version, scope)
 }
 fn decode_cursor<T: Default + serde::de::DeserializeOwned>(
     cursor: Option<&str>,
     version: &str,
     scope: &str,
-) -> Result<T, String> {
+) -> Result<T, ApiError> {
     let Some(cursor) = cursor else {
         return Ok(T::default());
     };
     if cursor.len() > CURSOR_BYTES {
-        return Err("cursor_expired: Cursor is too large".into());
+        return Err(expired("Cursor is too large"));
     }
     let c: Cursor<T> = URL_SAFE_NO_PAD
         .decode(cursor)
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok())
-        .ok_or("cursor_expired: Invalid cursor")?;
+        .ok_or_else(|| expired("Invalid cursor"))?;
     if c.v != 1 || c.version != version || c.scope != scope {
-        return Err(
-            "cursor_expired: Cursor belongs to different documentation or arguments".into(),
-        );
+        return Err(expired(
+            "Cursor belongs to different documentation or arguments",
+        ));
     }
     Ok(c.offset)
 }
@@ -320,22 +323,30 @@ fn next_cursor(version: &str, scope: &str, offset: impl Serialize) -> String {
         .expect("cursor"),
     )
 }
-fn limit(value: usize, max: usize) -> Result<(), String> {
+fn invalid(message: impl Into<String>) -> ApiError {
+    ApiError::new(ErrorCode::InvalidArgument, message)
+}
+fn expired(message: &str) -> ApiError {
+    ApiError::new(ErrorCode::CursorExpired, message)
+}
+fn missing(message: impl Into<String>) -> ApiError {
+    ApiError::new(ErrorCode::TargetUnavailable, message)
+}
+
+fn limit(value: usize, max: usize) -> Result<(), ApiError> {
     if value == 0 || value > max {
-        Err(format!(
-            "invalid_argument: Limit must be between 1 and {max}"
-        ))
+        Err(invalid(format!("Limit must be between 1 and {max}")))
     } else {
         Ok(())
     }
 }
-fn find<'a>(docs: &'a [Document], id: &str) -> Result<&'a Document, String> {
+fn find<'a>(docs: &'a [Document], id: &str) -> Result<&'a Document, ApiError> {
     if id.is_empty() || id.len() > 256 {
-        return Err("invalid_argument: Document ID must contain 1 to 256 bytes".into());
+        return Err(invalid("Document ID must contain 1 to 256 bytes"));
     }
     docs.iter()
         .find(|d| d.id == id)
-        .ok_or_else(|| format!("target_unavailable: Unknown document ID {id}"))
+        .ok_or_else(|| missing(format!("Unknown document ID {id}")))
 }
 fn descendant(d: &Document, parent: &str, docs: &[Document]) -> bool {
     let mut current = d.parent_id.as_str();
@@ -482,7 +493,7 @@ fn bundled_get(
     section: Option<String>,
     limit_bytes: usize,
     cursor: Option<String>,
-) -> Result<Value, String> {
+) -> Result<Value, ApiError> {
     let bundled = &*BUNDLED;
     let docs = &bundled.docs;
     let version = bundled.version.as_str();
@@ -498,7 +509,7 @@ fn bundled_get(
         let sec = sections
             .iter()
             .find(|sec| &sec.id == s)
-            .ok_or("target_unavailable: Unknown section ID")?;
+            .ok_or_else(|| missing("Unknown section ID"))?;
         (sec.start, sec.end)
     } else {
         (0, d.text.len())
@@ -511,13 +522,13 @@ fn bundled_get(
         start
     };
     if offset < start || offset > end || !d.text.is_char_boundary(offset) {
-        return Err("cursor_expired: Invalid text offset".into());
+        return Err(expired("Invalid text offset"));
     }
     let page_end = d
         .text
         .floor_char_boundary(offset.saturating_add(limit_bytes).min(end));
     if page_end == offset && offset < end {
-        return Err("invalid_argument: Byte limit cannot hold the next UTF-8 character".into());
+        return Err(invalid("Byte limit cannot hold the next UTF-8 character"));
     }
     Ok(paginated(
         json!({"id":d.id,"title":d.title,"version":version,"content_hash":content_hash,"fingerprint":content_hash,"text":&d.text[offset..page_end],"start":offset,"end":page_end,"total_bytes":d.text.len(),"section":section,"sections":sections,"links":bundled.links[index].get_or_init(|| links(d, docs))}),
