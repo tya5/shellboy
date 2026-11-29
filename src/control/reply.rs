@@ -155,7 +155,7 @@ pub(super) fn named_recipients(
         None => String::new(),
     };
     let (index, predicate, _) = pending_direction(None, None, Some(""));
-    let cap = crate::protocol::MAX_PENDING_REPLY_DUTIES;
+    let cap = crate::protocol::MAX_PENDING_REPLY_DUTIES as i64;
     let mut read = || -> rusqlite::Result<(Vec<NamedRecipient>, bool)> {
         let mut next = db.prepare(NEXT)?;
         let mut count = db.prepare(&count_sql(index, predicate))?;
@@ -168,12 +168,12 @@ pub(super) fn named_recipients(
             else {
                 return Ok((items, false));
             };
-            let pending: u64 = count.query_row(params![name, cap + 1], |row| row.get(0))?;
+            let pending: i64 = count.query_row(params![name, cap + 1], |row| row.get(0))?;
             after.clone_from(&name);
             items.push(NamedRecipient {
                 name,
                 pending: PendingReplyCount {
-                    count: pending,
+                    count: pending as u64,
                     exact: pending <= cap,
                 },
             });
