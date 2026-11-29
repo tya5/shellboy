@@ -2,9 +2,9 @@
 
 ## Current main
 
-Published checkpoint: `cfe1aaafbceb22b4fff2e751c3fcfd69e7a2265d`, IPC 58,
-owner database migration 78. This is the Core v0.18.0 source checkpoint, not a tag
-or an installed release. See the [effective specification](../design/effective-spec.md)
+Published checkpoint: `57d53641811ac644e0050356951d3256bb590af5`, IPC 58,
+owner database migration 78. This checkpoint includes #448. The v0.18.0
+candidate is not selected yet. See the [effective specification](../design/effective-spec.md)
 and the [release readiness table](../validation/acceptance.md#core-v0180-release-readiness).
 
 - **Terminal and owner:** #311 landed. The TUI attaches to the selected owner or
