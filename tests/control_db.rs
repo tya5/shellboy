@@ -1121,7 +1121,7 @@ async fn thread_list_awaiting_continues_sparse_search_with_live_membership() {
                 Command::ThreadList(ThreadListArgs {
                     query: Some("needle".into()),
                     awaiting: Some("human".into()),
-                    limit: 2,
+                    limit: 1,
                     cursor,
                     ..Default::default()
                 }),
@@ -1131,13 +1131,18 @@ async fn thread_list_awaiting_continues_sparse_search_with_live_membership() {
         )
         .unwrap()
     };
-    let first = read(None).await;
-    let [item] = first.items.as_slice() else {
-        panic!("expected a short first page")
+    // Stop at the first returned match, not at a particular scan boundary.
+    let mut seen = std::collections::HashSet::new();
+    let mut page = read(None).await;
+    let mut next = loop {
+        if let Some(item) = page.items.first() {
+            assert_eq!(item.thread_id, first_match.thread_id);
+            break Some(page.next_cursor.expect("older matches remain"));
+        }
+        let cursor = page.next_cursor.expect("first match not yet returned");
+        assert!(seen.insert(cursor.clone()), "cursor must advance");
+        page = read(Some(cursor)).await;
     };
-    assert_eq!(item.thread_id, first_match.thread_id);
-    let mut next = first.next_cursor;
-    assert!(next.is_some());
     ask(above.clone()).await;
     ask(late.clone()).await;
     execute(
@@ -1151,7 +1156,6 @@ async fn thread_list_awaiting_continues_sparse_search_with_live_membership() {
     .await;
 
     let mut ids = Vec::new();
-    let mut seen = std::collections::HashSet::new();
     while let Some(cursor) = next {
         assert!(seen.insert(cursor.clone()), "cursor must advance");
         let page = read(Some(cursor)).await;
