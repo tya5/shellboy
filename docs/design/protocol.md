@@ -206,7 +206,8 @@ wire change, migration, stored copy, or screen-specific endpoint now.
 | `ThreadListDetail` recovery and answer | Keep latest Run/Turn identities from Thread activity. `run.get(run_id)` and `turn.get(turn_id)` are singular. Add bounded exact-ID summary forms, without the full-detail usage walks; Watch needs only the Turn batch here. The Turn reader owns the typed recovery error and its limit flag (today `turn.get` exposes a hint) and already provides the answer node ID as `end_message_node_id`. Follow that ID with `history.read`: `node_id` reads one body, and `node_ids` already batches observations but does not return excerpts. Add a bounded excerpt projection to the exact-node form, retaining per-node availability and explicit truncation. |
 | `ShellWait.target_thread_id` | Resolve `RunEnded` via `run.get` and `TurnCompleted` via `turn.get`; both already return `thread_id`, so only the exact-ID summary forms above are missing for batches. `ThreadSettled` already names its Threads; use the first target named by the condition for the existing label, without a Run/Turn read. Shell conditions already name the execution; resolve with the Shell reader, not the waiting shell's Thread. |
 
-Calls per refresh, for one bounded page or visible row set (skip empty batches):
+Calls per refresh for one page or visible row set, **when each nonempty
+exact-ID batch fits in one request** (skip empty batches):
 
 - **Studio Apps (#176):** one scheme `artifact.list` page, then one exact Thread
   batch. Keep artifact order and continuation, even when a title is missing.
@@ -225,9 +226,12 @@ Calls per refresh, for one bounded page or visible row set (skip empty batches):
   Run or Turn read instead of a batch, then one Thread read if it needs a title.
 
 Deduplicate IDs, bound both request cardinality and response bytes, and use
-indexed exact lookups. If a page exceeds a reader's bound, chunk by that bound,
-not by row. Replies are independent observations, not one shared snapshot; keep
-selection and freshness fences, and reject late replies for old selections.
+indexed exact lookups. If a derived batch exceeds its reader's request bound,
+split it into bounded chunks for that reader and count each chunk after the
+first as one additional call. Read all chunks; do not cap the base page or drop
+enrichment to stay within the single-request counts. Replies are independent
+observations, not one shared snapshot; keep selection and freshness fences,
+and reject late replies for old selections.
 Missing, deleted, limited, or refused enrichment must not discard valid base
 rows or masquerade as an empty result. This plan does not decide whether to
 retain `ShellWait` itself or change other projections under audit in #488.
