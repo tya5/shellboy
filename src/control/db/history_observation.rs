@@ -75,7 +75,7 @@ impl Store {
 }
 
 impl Store {
-    /// `message.get` with its live hold, read on the inspection lane.
+    /// `message.get` with its live hold, read on the independent inspection lane.
     pub(in crate::control) async fn observe_message(
         &self,
         args: crate::protocol::MessageTarget,

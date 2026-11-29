@@ -45,6 +45,8 @@ pub(super) struct LiveRegistry {
     shells: Mutex<HashMap<String, LiveShell>>,
     #[cfg(all(test, unix))]
     pub(super) test_registration: Mutex<()>,
+    #[cfg(all(test, unix))]
+    pub(super) test_hold_lookup: Notify,
 }
 impl LiveRegistry {
     /// Hold driver and shell publication closed across a recovery rewind commit.
@@ -348,14 +350,12 @@ impl LiveRegistry {
         }
     }
 
-    /// Called on the DB worker. Never wait for a driver lock there: some
-    /// lifecycle transitions hold it across their database commit.
-    pub(super) fn foreground_observation(
-        &self,
-        thread: &str,
-        run: &str,
-    ) -> Result<Option<String>, ()> {
-        let drivers = self.drivers.try_lock().map_err(|_| ())?;
+    /// Only for read-only WAL inspections on the blocking inspection lane.
+    /// Registry holders can await the writer, so never call from that worker.
+    pub(super) fn inspect_foreground(&self, thread: &str, run: &str) -> Result<Option<String>, ()> {
+        #[cfg(all(test, unix))]
+        self.test_hold_lookup.notify_waiters();
+        let drivers = self.drivers.blocking_lock();
         Self::foreground_in(&drivers, thread, run)
     }
 

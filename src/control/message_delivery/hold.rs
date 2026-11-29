@@ -31,6 +31,7 @@ impl MessageHolds {
 
     /// Project only the supplied rows, reusing the driver's ordered admission
     /// plan and one live binding observation per Turn in this read snapshot.
+    /// Run on the blocking inspection lane, never on the writer.
     pub(crate) fn read<'a>(
         &self,
         db: &rusqlite::Connection,
@@ -95,7 +96,7 @@ impl MessageHolds {
             Entry::Vacant(entry) => {
                 let (thread, run, turn) = entry.key();
                 let (_, plan) = super::plan_turn_input(db, thread, turn, &now())?;
-                let blocker = match self.0.foreground_observation(thread, run) {
+                let blocker = match self.0.inspect_foreground(thread, run) {
                     Ok(execution) => phase(db, thread, run, turn, execution)?,
                     Err(()) => Some(MessageHeldBy::Unknown),
                 };
