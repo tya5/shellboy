@@ -93,6 +93,7 @@ impl Command {
             Self::TurnInterrupt(_) => ("turn.interrupt", CommandRoute::Runtime),
             Self::ShellBackground(_) => ("shell.background", CommandRoute::Runtime),
             Self::TurnGet(_) => ("turn.get", CommandRoute::Database),
+            Self::TurnList(_) => ("turn.list", CommandRoute::Database),
             Self::Wait(_) => ("wait", CommandRoute::Runtime),
             Self::EventsWait(_) => ("events.wait", CommandRoute::Runtime),
             Self::HistoryList(_) => ("history.list", CommandRoute::Database),
@@ -241,6 +242,7 @@ impl Command {
             | Self::RunRetry(_)
             | Self::RunStop(_)
             | Self::TurnGet(_)
+            | Self::TurnList(_)
             | Self::Wait(_)
             | Self::HistoryList(_)
             | Self::HistoryWindow(_)
@@ -340,6 +342,7 @@ impl Command {
             | Self::RunRetry(_)
             | Self::RunStop(_)
             | Self::TurnGet(_)
+            | Self::TurnList(_)
             | Self::Wait(_)
             | Self::EventsWait(_)
             | Self::HistoryList(_)
@@ -457,6 +460,7 @@ impl Command {
             | Self::OperationCancel(_)
             | Self::RunGet(_)
             | Self::TurnGet(_)
+            | Self::TurnList(_)
             | Self::Wait(_)
             | Self::EventsWait(_)
             | Self::HistoryList(_)
@@ -545,6 +549,7 @@ impl Command {
             | Self::OperationGet(_)
             | Self::RunGet(_)
             | Self::TurnGet(_)
+            | Self::TurnList(_)
             | Self::HistoryList(_)
             | Self::HistoryWindow(_)
             | Self::HistoryRecall(_)

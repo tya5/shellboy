@@ -550,6 +550,12 @@ const MEANINGS: &[Meaning] = &[
         None,
     ),
     (
+        OperationId::TurnList,
+        &["turn", "list"],
+        &[("turn_ids", FieldId::TurnIds)],
+        None,
+    ),
+    (
         OperationId::TurnGet,
         &["turn", "get"],
         &[("turn_id", FieldId::Turn)],

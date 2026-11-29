@@ -132,6 +132,7 @@ async fn all_public_cli_operations_map_to_shared_typed_contracts() {
         (&["run", "retry", "--run", "r"], "run.retry"),
         (&["run", "stop", "--run", "r"], "run.stop"),
         (&["turn", "get", "--turn", "u"], "turn.get"),
+        (&["turn", "list", "--turn", "u"], "turn.list"),
         (
             &[
                 "wait",

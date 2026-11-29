@@ -80,6 +80,54 @@ async fn execute(store: &Store, command: Command) -> MutationResult {
         .unwrap()
 }
 #[tokio::test]
+async fn exact_turn_list_returns_saved_facts_in_order_with_bounded_recovery() {
+    use clap::Parser;
+    let (_root, store) = store().await;
+    store.database.call(|db| {
+        db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('thread','/','','p','m','now');
+            INSERT INTO run(id,thread_id,state,created_at) VALUES('run','thread','completed','now');
+            INSERT INTO node(id,kind,created_at) VALUES('answer','assistant_response','now');
+            INSERT INTO turn(id,thread_id,run_id,state,created_at,answer_node_id) VALUES('finished','thread','run','completed','now','answer');")?;
+        for (id, size) in [("huge", 17_000), ("a", 15_000), ("b", 15_000), ("c", 15_000), ("d", 15_000), ("e", 15_000)] {
+            let recovery = serde_json::json!({"code":"model_request_failed","message":"retry later","details":"x".repeat(size)}).to_string();
+            db.execute("INSERT INTO turn(id,thread_id,run_id,state,created_at,recovery_reason_json) VALUES(?1,'thread','run','failed','now',?2)", rusqlite::params![id, recovery])?;
+        }
+        Ok(())
+    }).await.unwrap();
+    let ids = ["huge", "d", "missing", "b", "finished", "a", "c", "e"];
+    let argv = ["shellboy", "turn", "list"]
+        .into_iter()
+        .chain(ids.into_iter().flat_map(|id| ["--turn", id]));
+    let command = shellboy::cli::Cli::try_parse_from(argv)
+        .unwrap()
+        .into_command(std::path::Path::new("/"))
+        .await
+        .unwrap()
+        .unwrap();
+    let result = execute(&store, command).await.result;
+    let items = result["items"].as_array().unwrap();
+    assert_eq!(
+        items
+            .iter()
+            .map(|item| item["turn_id"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["huge", "d", "b", "finished", "a", "c", "e"]
+    );
+    assert_eq!(items[1]["recovery_error"]["code"], "model_request_failed");
+    assert_eq!(items[1]["recovery_limited"], false);
+    assert_eq!(items[3]["thread_id"], "thread");
+    assert_eq!(items[3]["run_id"], "run");
+    assert_eq!(items[3]["state"], "completed");
+    assert_eq!(items[3]["end_message_node_id"], "answer");
+    for row in [&items[0], &items[6]] {
+        assert_eq!(row["recovery_limited"], true);
+        assert!(row.get("recovery_error").is_none());
+    }
+    assert!(items.iter().all(|item| item.get("usage_totals").is_none()));
+    assert!(result.get("next_cursor").is_none());
+}
+
+#[tokio::test]
 async fn thread_list_state_pages_current_failures_in_update_order() {
     use clap::Parser;
     let (directory, store) = store().await;

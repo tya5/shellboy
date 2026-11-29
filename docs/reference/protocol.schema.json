@@ -2009,6 +2009,22 @@
         {
           "properties": {
             "args": {
+              "$ref": "#/definitions/TurnListArgs"
+            },
+            "command": {
+              "const": "turn.list",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "args"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "args": {
               "$ref": "#/definitions/TurnTarget"
             },
             "command": {
@@ -12138,6 +12154,35 @@
           "additionalProperties": false,
           "properties": {
             "args": {
+              "$ref": "#/definitions/TurnListArgs"
+            },
+            "command": {
+              "const": "turn.list",
+              "type": "string"
+            },
+            "operation_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "origin": true,
+            "protocol_version": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "args",
+            "command",
+            "operation_id",
+            "protocol_version"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "args": {
               "$ref": "#/definitions/TurnTarget"
             },
             "command": {
@@ -17073,6 +17118,21 @@
       ],
       "type": "string"
     },
+    "TurnListArgs": {
+      "additionalProperties": false,
+      "properties": {
+        "turn_ids": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "turn_ids"
+      ],
+      "type": "object"
+    },
     "TurnState": {
       "enum": [
         "preparing",
@@ -17084,6 +17144,49 @@
         "failed"
       ],
       "type": "string"
+    },
+    "TurnSummary": {
+      "properties": {
+        "end_message_node_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "recovery_error": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ApiError"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "recovery_limited": {
+          "type": "boolean"
+        },
+        "run_id": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/definitions/TurnState"
+        },
+        "thread_id": {
+          "type": "string"
+        },
+        "turn_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "turn_id",
+        "run_id",
+        "thread_id",
+        "state",
+        "recovery_limited"
+      ],
+      "type": "object"
     },
     "TurnTarget": {
       "additionalProperties": false,
@@ -21736,6 +21839,22 @@
         "interrupt_requested_at"
       ],
       "title": "TurnInterruptResult",
+      "type": "object"
+    },
+    "turn.list": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/definitions/TurnSummary"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "title": "TurnListResult",
       "type": "object"
     },
     "usage.get": {

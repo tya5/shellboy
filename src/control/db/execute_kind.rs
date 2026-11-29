@@ -69,7 +69,7 @@ named_jobs! {
     ThreadUnarchive => thread_unarchive, ThreadTag => thread_tag, ThreadTags => thread_tags, ThreadCwds => thread_cwds, ThreadSet => thread_set,
     MessageSend => message_send, MessageAsk => message_ask, MessageReply => message_reply, MessageCancel => message_cancel, MessageGet => message_get, MessageList => message_list, MessageRecipients => message_recipients, IdResolve => id_resolve,
     OperationGet => operation_get, OperationCancel => operation_cancel, RunGet => run_get, RunRetry => run_retry, RunStop => run_stop,
-    TurnInterrupt => turn_interrupt, ShellBackground => shell_background, TurnGet => turn_get, Wait => wait, EventsWait => events_wait, HistoryList => history_list, HistoryWindow => history_window, HistoryRecall => history_recall, HistoryReceived => history_received, HistoryRead => history_read,
+    TurnInterrupt => turn_interrupt, ShellBackground => shell_background, TurnGet => turn_get, TurnList => turn_list, Wait => wait, EventsWait => events_wait, HistoryList => history_list, HistoryWindow => history_window, HistoryRecall => history_recall, HistoryReceived => history_received, HistoryRead => history_read,
     HistorySearch => history_search, HistoryRelations => history_relations, HistoryExport => history_export, ShellGet => shell_get,
     ShellRead => shell_read, ShellWrite => shell_write, ShellEof => shell_eof, ShellStop => shell_stop,
     AttachmentAdd => attachment_add, AttachmentList => attachment_list, AttachmentReload => attachment_reload, AttachmentRemove => attachment_remove,
@@ -141,6 +141,7 @@ impl Kind {
             | Kind::OperationGet
             | Kind::RunGet
             | Kind::TurnGet
+            | Kind::TurnList
             | Kind::HistoryList
             | Kind::HistoryWindow
             | Kind::HistoryRecall

@@ -126,6 +126,7 @@ fn operation_result_schemas(
     opaque!("run.retry");
     opaque!("run.stop");
     result!("turn.get", TurnDetails);
+    result!("turn.list", TurnListResult);
     result!("turn.interrupt", TurnInterruptResult);
     result!("wait", WaitResult);
     result!("events.wait", EventsWaitResult);
@@ -1360,6 +1361,7 @@ impl RunStopTarget {
     }
 }
 args!(TurnTarget { turn_id: String });
+args!(TurnListArgs { turn_ids: Vec<String> });
 args!(ExecutionTarget {
     execution_id: String
 });
@@ -2348,6 +2350,8 @@ pub enum Command {
     RunStop(RunStopTarget),
     #[serde(rename = "turn.get")]
     TurnGet(TurnTarget),
+    #[serde(rename = "turn.list")]
+    TurnList(TurnListArgs),
     #[serde(rename = "turn.interrupt")]
     TurnInterrupt(TurnTarget),
     #[serde(rename = "wait")]
@@ -2936,6 +2940,13 @@ record!(RunModelRequests {
     used: u32
 });
 record!(RunDetails { #[serde(default, skip_serializing_if = "Option::is_none")] stop_settlement_failure: Option<RunStopSettlementFailure>, #[serde(default, skip_serializing_if = "Option::is_none")] model_requests: Option<RunModelRequests>, #[serde(default, skip_serializing_if = "Option::is_none")] stop_reason: Option<RunStopReason>, #[serde(default, skip_serializing_if = "Option::is_none")] waiting_reason: Option<RunWaitReason>, #[serde(default, skip_serializing_if = "Option::is_none")] usage_totals: Option<Value>, context: crate::context::ExecutionContext, run_id: String, thread_id: String, state: RunState, #[serde(default, skip_serializing_if = "Option::is_none")] turn_id: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] end_message_node_id: Option<String>, owned_execution_ids: Vec<String>, #[serde(default, skip_serializing_if = "Option::is_none")] recovery_hint: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] revisit: Option<RevisitSummary> });
+record!(TurnListResult { items: Vec<TurnSummary> });
+record!(TurnSummary {
+    turn_id: String, run_id: String, thread_id: String, state: TurnState,
+    #[serde(skip_serializing_if = "Option::is_none")] end_message_node_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")] recovery_error: Option<ApiError>,
+    recovery_limited: bool
+});
 record!(TurnDetails { #[serde(default, skip_serializing_if = "Option::is_none")] usage_totals: Option<Value>, context: crate::context::ExecutionContext, turn_id: String, run_id: String, thread_id: String, state: TurnState, #[serde(default, skip_serializing_if = "Option::is_none")] end_message_node_id: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] recovery_hint: Option<String> });
 // Optional shell fields describe unknown/live lifecycle facts and the internal
 // output-reader snapshot, which deliberately does not load command ownership.
