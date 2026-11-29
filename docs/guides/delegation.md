@@ -147,7 +147,7 @@ shellboy wait --conditions-json '[{"type":"thread_settled","thread_ids":["CHILD_
 ```
 
 Read `result.snapshot.changes` for the Thread/Run/state/stored time and keep
-`result.cursor`, including after a timeout. Continue with the **same conditions**:
+`result.settlement_cursor`, including after a timeout. Continue with the **same conditions**:
 
 ```sh
 shellboy wait --conditions-json '[{"type":"thread_settled","thread_ids":["CHILD_A","CHILD_B"],"states":["completed","recovery_wait","failed","stopped"]}]' --settlement-cursor 'CURSOR'
@@ -157,7 +157,7 @@ shellboy wait --conditions-json '[{"type":"thread_settled","thread_ids":["CHILD_
 followed by new work or recovery followed by resume. It survives owner restart.
 `snapshot.more=true` means continue immediately with that cursor for the rest;
 each reply contains at most64 changes and each request names at most64 Threads.
-No-after is a current-state observation plus a new baseline, not a replay of all
+Without `--settlement-cursor` this is a current-state observation plus a new baseline, not a replay of all
 past completions. An empty Thread has no settled Run. `satisfied` is not success:
 inspect failed/stopped/recovery records before deciding what to do. The wait does
 not stop or resume work. When a wait times out on a Thread whose Turn ended but whose

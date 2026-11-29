@@ -510,7 +510,7 @@ Example: `{"status":"changed","change_cursor":"eyJ2IjoxLC4uLn0","changes":[],"mo
 
 Rules:
 
-- Take a baseline with the filters you will use. Keep the latest `cursor`, even
+- Take a baseline with the filters you will use. Keep the latest `change_cursor`, even
   on timeout. While `more` is true, continue immediately with that cursor and
   the same filters. Collect the indicated IDs and reread their saved facts;
   a preview or attempt-end signal is not saved answer text or proof of completion.
@@ -582,7 +582,7 @@ Pass the returned token unchanged to the same query and follow it even when a pa
 | Live record lists such as artifact pages | Follow `next_cursor` with the same scope and filters. The walk is not a snapshot; restart to include changes that now sort before the cursor. Some lists bind to additional state, such as Thread family membership in `thread branches`. |
 | History list and body reads | A changed selected path or bound revision/target can return `cursor_expired`. Keep the same projection (`--end-message-only` is not interchangeable with ordinary read). |
 | Shell output reads | The token binds to an execution, retention generation, position and encoding. Changing encoding while reusing a cursor returns `cursor_encoding_mismatch`; use the original encoding or read without the cursor. Reclaimed raw bytes can return `output_expired`; read again without the cursor to discover the retained window. |
-| `wait` with `thread_settled` | Use `--after` with unchanged conditions, including after timeout. The token is independent of owner instance; if data removal invalidates its anchor, start a fresh observation. |
+| `wait` with `thread_settled` | Use `--settlement-cursor` with unchanged conditions, including after timeout. The token is independent of owner instance; if data removal invalidates its anchor, start a fresh observation. |
 
 ## Record page fields
 
