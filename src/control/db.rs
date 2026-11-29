@@ -19,8 +19,6 @@ use std::{
     sync::Arc,
 };
 pub(crate) use thread_list::thread_list;
-#[cfg(test)]
-use thread_list::thread_list_awaiting_human;
 
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
@@ -3874,66 +3872,6 @@ mod thread_list_plan_tests {
     use super::*;
 
     #[test]
-    fn awaiting_human_late_arrivals_keep_page_order_and_live_cursor_recovers() {
-        fn setup(late: usize) -> Connection {
-            let db = Connection::open_in_memory().unwrap();
-            db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
-            db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('a','','','p','m','now'),('b','','','p','m','now'),('z','','','p','m','now'); INSERT INTO node(id,kind,created_at,payload_json) VALUES('na','message','1','{}'),('nb','message','2','{}'),('nz','message','3','{}');").unwrap();
-            db.execute("INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,state,created_at,result_json) VALUES('ra','oa','{}','a','na','applied','10','{\"reply\":{\"state\":\"pending\"},\"ask_name\":\"human\",\"to_human\":true}')",[]).unwrap();
-            db.execute("INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,state,created_at,result_json) VALUES('rb','ob','{}','b','nb','applied','11','{\"reply\":{\"state\":\"pending\"},\"ask_name\":\"human\",\"to_human\":true}')",[]).unwrap();
-            let tx = db.unchecked_transaction().unwrap();
-            for n in 0..late {
-                let id = format!("m{n:06}");
-                let node = format!("n{n:06}");
-                tx.execute("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES(?1,'','','p','m','now')",[&id]).unwrap();
-                tx.execute("INSERT INTO node(id,kind,created_at,payload_json) VALUES(?1,'message','1','{}')",[&node]).unwrap();
-                tx.execute("INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,state,created_at,result_json) VALUES(?1,?1,'{}',?2,?3,'applied','1','{\"reply\":{\"state\":\"pending\"},\"ask_name\":\"human\",\"to_human\":true}')",params![format!("r{n}"),id,node]).unwrap();
-            }
-            tx.commit().unwrap();
-            db
-        }
-        for late in [0, 100, 2_000] {
-            let db = setup(late);
-            let args = |cursor| ThreadListArgs {
-                root: None,
-                include_descendant_count: false,
-                include_activity: false,
-                include_detail: false,
-                thread_ids: None,
-                state: None,
-                order: Default::default(),
-                limit: 1,
-                cursor,
-                query: None,
-                awaiting: Some("human".into()),
-                archived: ArchivedFilter::Include,
-                tags: vec![],
-                cwd: None,
-            };
-            let first = thread_list_awaiting_human(&db, &args(None)).unwrap();
-            assert_eq!(first.items[0].thread_id, "a");
-            let cursor = first.next_cursor.unwrap();
-            db.execute("INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,state,created_at,result_json) VALUES('rz','oz','{}','z','nz','applied','0','{\"reply\":{\"state\":\"pending\"},\"ask_name\":\"human\",\"to_human\":true}')",[]).unwrap();
-            let second = thread_list_awaiting_human(&db, &args(Some(cursor))).unwrap();
-            assert_eq!(second.items[0].thread_id, "b");
-            let mut next = thread_list_awaiting_human(&db, &args(second.next_cursor)).unwrap();
-            if late > 0 {
-                assert!(next.items[0].thread_id.starts_with("m"));
-                for _ in 1..late {
-                    next = thread_list_awaiting_human(&db, &args(next.next_cursor)).unwrap();
-                }
-                assert!(next.items[0].thread_id.starts_with("m"));
-                next = thread_list_awaiting_human(&db, &args(next.next_cursor)).unwrap();
-            }
-            assert_eq!(next.items[0].thread_id, "z");
-            assert!(
-                next.next_cursor.is_none(),
-                "cursor terminates after the final key"
-            );
-        }
-    }
-
-    #[test]
     fn awaiting_human_legacy_excess_is_bounded_and_readable() {
         let db = Connection::open_in_memory().unwrap();
         db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
@@ -3947,7 +3885,7 @@ mod thread_list_plan_tests {
             .unwrap();
             db.execute("INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,state,created_at,result_json) VALUES(?1,?1,'{}','thread',?2,'applied',?1,'{\"reply\":{\"state\":\"pending\"},\"ask_name\":\"human\",\"to_human\":true}')", params![format!("receipt-{index}"), node]).unwrap();
         }
-        let page = thread_list_awaiting_human(
+        let page = thread_list(
             &db,
             &ThreadListArgs {
                 root: None,
@@ -3983,7 +3921,7 @@ mod thread_list_plan_tests {
         let db = Connection::open_in_memory().unwrap();
         db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
         for id in ["a", "b", "c"] {
-            db.execute("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES(?1,'','','p','m','now')", [id]).unwrap();
+            db.execute("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at,created_at) VALUES(?1,'','','p','m','now',?2)", params![id, match id { "a" => "3", "b" => "2", _ => "1" }]).unwrap();
             let node = format!("n{id}");
             db.execute(
                 "INSERT INTO node(id,kind,created_at,payload_json) VALUES(?1,'message','now','{}')",
@@ -4008,10 +3946,10 @@ mod thread_list_plan_tests {
             tags: vec![],
             cwd: None,
         };
-        let first = thread_list_awaiting_human(&db, &args(None)).unwrap();
+        let first = thread_list(&db, &args(None)).unwrap();
         assert_eq!(first.items[0].thread_id, "a");
         db.execute("UPDATE receipt SET result_json=json_set(result_json,'$.reply.state','replied') WHERE id='rb'", []).unwrap();
-        let next = thread_list_awaiting_human(&db, &args(first.next_cursor)).unwrap();
+        let next = thread_list(&db, &args(first.next_cursor)).unwrap();
         assert_eq!(next.items[0].thread_id, "c");
         assert!(next.next_cursor.is_none());
     }
@@ -4036,7 +3974,7 @@ mod thread_list_plan_tests {
             db.execute("INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,state,created_at,result_json) VALUES(?1,?1,'{}','t',?2,'applied',?3,'{\"reply\":{\"state\":\"pending\"},\"ask_name\":\"human\",\"to_human\":true}')", params![format!("receipt-{index}"), node, created]).unwrap();
         }
         let page = |db: &Connection| {
-            thread_list_awaiting_human(
+            thread_list(
                 db,
                 &ThreadListArgs {
                     root: None,
@@ -4068,119 +4006,6 @@ mod thread_list_plan_tests {
         assert_eq!(
             exact.items[0].awaiting_named_oldest_at.as_deref(),
             Some("1999-01-01")
-        );
-    }
-
-    #[test]
-    fn awaiting_human_live_cursor_handles_add_reply_cancel_archive_and_scope() {
-        let db = Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
-        db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('0','','','p','m','now'),('a','','','p','m','now'),('b','','','p','m','now'),('c','','','p','m','now'),('d','','','p','m','now'); INSERT INTO node(id,kind,created_at,payload_json) VALUES('n0','message','0','{}'),('na','message','1','{}'),('nb','message','2','{}'),('nc','message','3','{}'),('nd','message','4','{}');").unwrap();
-        let insert = "INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,state,created_at,result_json) VALUES(?1,?1,'{}',?2,?3,'applied',?4,'{\"reply\":{\"state\":\"pending\"},\"ask_name\":\"human\",\"to_human\":true}')";
-        for (id, thread, node) in [("ra", "a", "na"), ("rb", "b", "nb"), ("rc", "c", "nc")] {
-            db.execute(insert, params![id, thread, node, id]).unwrap();
-        }
-        let args = |cursor, archived| ThreadListArgs {
-            root: None,
-            include_descendant_count: false,
-            include_activity: false,
-            include_detail: false,
-            thread_ids: None,
-            state: None,
-            order: Default::default(),
-            limit: 1,
-            cursor,
-            query: None,
-            awaiting: Some("human".into()),
-            archived,
-            tags: vec![],
-            cwd: None,
-        };
-        let first = thread_list_awaiting_human(&db, &args(None, ArchivedFilter::Exclude)).unwrap();
-        assert_eq!(first.items[0].thread_id, "a");
-        let cursor = first.next_cursor.unwrap();
-        db.execute("INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,state,created_at,result_json) VALUES('r0','o0','{}','0','n0','applied','0','{\"reply\":{\"state\":\"pending\"},\"ask_name\":\"human\",\"to_human\":true}')",[]).unwrap();
-        db.execute("UPDATE thread SET archived_at='now' WHERE id='b'", [])
-            .unwrap();
-        db.execute("UPDATE thread SET deleted_at='now' WHERE id='c'", [])
-            .unwrap();
-        let next =
-            thread_list_awaiting_human(&db, &args(Some(cursor.clone()), ArchivedFilter::Exclude))
-                .unwrap();
-        assert_eq!(
-            next.items.len(),
-            0,
-            "bounded archived/deleted candidates may yield an empty page"
-        );
-        assert!(
-            next.items.iter().all(|item| item.thread_id != "0"),
-            "a late key before the live cursor is deferred to a fresh listing"
-        );
-        assert!(
-            next.next_cursor.is_some(),
-            "empty page still advances over examined candidate keys"
-        );
-        db.execute(insert, params!["rd", "d", "nd", "0"]).unwrap();
-        let hidden =
-            thread_list_awaiting_human(&db, &args(next.next_cursor, ArchivedFilter::Exclude))
-                .unwrap();
-        assert!(hidden.items.is_empty());
-        assert!(hidden.next_cursor.is_some());
-        let last =
-            thread_list_awaiting_human(&db, &args(hidden.next_cursor, ArchivedFilter::Exclude))
-                .unwrap();
-        assert_eq!(last.items[0].thread_id, "d");
-        let before = thread_list_awaiting_human(&db, &args(None, ArchivedFilter::Exclude)).unwrap();
-        assert_eq!(
-            before.items[0].thread_id, "0",
-            "a fresh listing includes late keys before the old cursor"
-        );
-        let wrong_scope =
-            thread_list_awaiting_human(&db, &args(Some(cursor.clone()), ArchivedFilter::Include));
-        assert!(wrong_scope.is_err());
-        let mut old = PageCursor {
-            version: 1,
-            scope: "thread.list.awaiting_human".into(),
-            filter: "human:include".into(),
-            last_sort_key: "a".into(),
-            watermark: 1,
-            revision: 0,
-            encoding: None,
-        };
-        let token = old.encode().unwrap();
-        assert!(
-            PageCursor::decode_live(
-                &token,
-                "thread.list.awaiting_human.live.v2",
-                "human:include",
-                0,
-                None
-            )
-            .is_err()
-        );
-        old.version = 2;
-        let token = old.encode().unwrap();
-        assert!(
-            PageCursor::decode_live(
-                &token,
-                "thread.list.awaiting_human.live.v2",
-                "human:include",
-                0,
-                None
-            )
-            .is_err(),
-            "wrong scope is rejected"
-        );
-        assert!(
-            PageCursor::decode_live(
-                "not-a-cursor",
-                "thread.list.awaiting_human.live.v2",
-                "human:include",
-                0,
-                None
-            )
-            .is_err(),
-            "malformed cursor is rejected, never silently restarted"
         );
     }
 

@@ -6942,10 +6942,10 @@
     "reason": "Japanese domain catalogue copy for ThreadListState; English UI projection is in src/ui/operations/metadata.rs and CLI help is in src/cli.rs.",
     "source_tokens_sha256": "7150aed2451d5b1248345c23824ca93a5af77bcf04403bcb35c912d6be913623"
   },
-  "src/operations.rs:dabfe3aff655ceb8:1": {
+  "src/operations.rs:2ce67fa508797f12:1": {
     "category": "a",
     "reason": "Japanese domain catalogue copy for ThreadListState; English UI projection is in src/ui/operations/metadata.rs and CLI help is in src/cli.rs.",
-    "source_tokens_sha256": "4c6b1a16aae19333fc64502a14f4992108426d07c81ecce139980a12887e158e"
+    "source_tokens_sha256": "f2daed899efad9034e73f3ee954c44e7380507e301eef5d701e91bc6ba918219"
   },
   "src/ui/threads.rs:8b86bd1c37313140:1": {
     "category": "a",

@@ -886,7 +886,20 @@ async fn thread_list_awaiting_human_pages_only_human_waits_with_oldest_timestamp
         first.items[0].awaiting_named_oldest_at.as_deref(),
         Some(oldest.as_str())
     );
-    assert!(first.next_cursor.is_none());
+    if let Some(cursor) = first.next_cursor {
+        let tail = execute(
+            &store,
+            Command::ThreadList(ThreadListArgs {
+                awaiting: Some("human".into()),
+                cursor: Some(cursor),
+                limit: 1,
+                ..Default::default()
+            }),
+        )
+        .await;
+        let tail: Page<ThreadSummary> = serde_json::from_value(tail.result).unwrap();
+        assert!(tail.items.is_empty() && tail.next_cursor.is_none());
+    }
     let all = execute(
         &store,
         Command::ThreadList(ThreadListArgs {
@@ -915,6 +928,146 @@ async fn thread_list_awaiting_human_pages_only_human_waits_with_oldest_timestamp
             .collect::<Vec<_>>(),
         vec![human.thread_id.as_str()]
     );
+    store.database.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn thread_list_combines_awaiting_with_filters_and_pages_by_creation() {
+    let (directory, store) = store().await;
+    let mut fixtures = Vec::new();
+    for (tagged, awaiting) in [
+        (true, true),
+        (false, true),
+        (true, false),
+        (true, true),
+        (true, true),
+    ] {
+        let thread = create(&store, None).await;
+        let id = thread.thread_id;
+        if tagged {
+            execute(
+                &store,
+                Command::ThreadTag(ThreadTagArgs {
+                    thread_ids: vec![id.clone()],
+                    add: vec!["x".into()],
+                    remove: vec![],
+                }),
+            )
+            .await;
+        }
+        if awaiting {
+            let (message, _) = send(&store, &id, "needle").await;
+            let origin = caller(
+                &id,
+                message.run_id.as_deref().unwrap(),
+                message.turn_id.as_deref().unwrap(),
+            );
+            store
+                .execute(
+                    request(Command::MessageAsk(MessageAskArgs {
+                        to: None,
+                        human: false,
+                        sender_label: None,
+                        deliver: Deliver::Next,
+                        thread_id: None,
+                        text: "question".into(),
+                    })),
+                    Some(origin),
+                )
+                .await
+                .unwrap();
+        }
+        execute(
+            &store,
+            Command::ThreadSet(Box::new(ThreadSetArgs {
+                thread_id: Some(id.clone()),
+                title: Some("needle".into()),
+                ..Default::default()
+            })),
+        )
+        .await;
+        fixtures.push((id, tagged && awaiting, thread.cwd));
+    }
+    let read = async |args| {
+        serde_json::from_value::<ThreadListPage>(
+            execute(&store, Command::ThreadList(args)).await.result,
+        )
+        .unwrap()
+    };
+    let created = read(ThreadListArgs {
+        order: ThreadListOrder::Created,
+        ..Default::default()
+    })
+    .await;
+    let expected: Vec<_> = created
+        .items
+        .into_iter()
+        .map(|item| item.thread_id)
+        .filter(|id| {
+            fixtures
+                .iter()
+                .any(|(tid, matches, _)| tid == id && *matches)
+        })
+        .collect();
+    assert_eq!(expected.len(), 3);
+    let args = ThreadListArgs {
+        awaiting: Some("human".into()),
+        tags: vec!["x".into()],
+        query: Some("needle".into()),
+        cwd: Some(fixtures[0].2.clone()),
+        limit: 2,
+        ..Default::default()
+    };
+    for mismatch in [
+        ThreadListArgs {
+            query: Some("not present".into()),
+            ..args.clone()
+        },
+        ThreadListArgs {
+            cwd: Some(directory.path().to_string_lossy().into_owned()),
+            ..args.clone()
+        },
+    ] {
+        assert!(read(mismatch).await.items.is_empty());
+    }
+    let first = read(args.clone()).await;
+    assert_eq!(first.filters.order, Some(ThreadListOrder::Created));
+    let ids = |page: ThreadListPage| {
+        page.items
+            .into_iter()
+            .map(|item| item.thread_id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ids(first.clone()), expected[..2]);
+    let cursor = first.next_cursor.unwrap();
+    let wrong_filter = store
+        .execute(
+            request(Command::ThreadList(ThreadListArgs {
+                query: Some("different".into()),
+                cursor: Some(cursor.clone()),
+                ..args.clone()
+            })),
+            None,
+        )
+        .await;
+    assert_eq!(wrong_filter.unwrap_err().code, ErrorCode::CursorExpired);
+    execute(
+        &store,
+        Command::ThreadSet(Box::new(ThreadSetArgs {
+            thread_id: Some(expected[2].clone()),
+            title: Some("needle updated".into()),
+            ..Default::default()
+        })),
+    )
+    .await;
+    let second = read(ThreadListArgs {
+        order: ThreadListOrder::Created,
+        cursor: Some(cursor),
+        ..args.clone()
+    })
+    .await;
+    assert_eq!(ids(second), expected[2..]);
+    assert_eq!(ids(read(args).await), expected[..2]);
     store.database.shutdown().await.unwrap();
 }
 

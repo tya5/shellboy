@@ -78,12 +78,10 @@ pub(crate) fn thread_list(
             (read_sequence, root_count),
         );
     }
-    if args.awaiting.is_some() {
-        return thread_list_awaiting_human(connection, args);
-    }
+    let order = effective_order(args);
     let filter = args.query.as_deref().unwrap_or("");
     let has_query = !title_text(filter).is_empty();
-    // Tags and cwd narrow in SQL; the cursor is bound to them through a digest.
+    // Normalize filters before binding them to the cursor.
     let tags = tags::normalize_all(&args.tags)?;
     // Same lexical rule as saved cwds (`normalize`): `/work/proj/` and `/work/./proj` find
     // `/work/proj`; a relative path has no base here and is refused, never silently empty.
@@ -115,20 +113,33 @@ pub(crate) fn thread_list(
             .expect("serializable list filters"),
         );
     }
+    if let Some(name) = &args.awaiting {
+        cursor_filter =
+            hash(serde_json::to_vec(&(cursor_filter, name)).expect("serializable awaiting filter"));
+    }
     let state = args.state.map(crate::protocol::ThreadListState::as_str);
-    let scope = match (args.order, state) {
+    let scope = match (order, state) {
         (ThreadListOrder::Updated, Some(state)) => {
             format!("{}.state_scan.{state}", list_scope(args.archived))
         }
         (ThreadListOrder::Updated, None) => list_scope(args.archived).to_owned(),
-        (ThreadListOrder::Created, _) => format!("thread.list.created.{}", args.archived.as_str()),
+        (ThreadListOrder::Created, Some(state)) => format!(
+            "thread.list.created.{}.state_scan.{state}",
+            args.archived.as_str()
+        ),
+        (ThreadListOrder::Created, None) if args.awaiting.is_some() => {
+            format!("thread.list.created.awaiting.{}", args.archived.as_str())
+        }
+        (ThreadListOrder::Created, None) => {
+            format!("thread.list.created.{}", args.archived.as_str())
+        }
     };
     let cursor = args
         .cursor
         .as_deref()
         .map(|token| PageCursor::decode(token, &scope, &cursor_filter, 0, None))
         .transpose()?;
-    let watermark: i64 = match (args.order, &cursor) {
+    let watermark: i64 = match (order, &cursor) {
         _ if state.is_some() => 0,
         (ThreadListOrder::Created, _) => 0,
         (ThreadListOrder::Updated, Some(cursor)) => i64::try_from(cursor.watermark)
@@ -145,7 +156,7 @@ pub(crate) fn thread_list(
         .map(serde_json::from_str::<(Option<String>, String)>)
         .transpose()
         .map_err(|_| error(ErrorCode::CursorExpired, "invalid thread list position"))?;
-    if args.order == ThreadListOrder::Updated
+    if order == ThreadListOrder::Updated
         && position.as_ref().is_some_and(|(time, _)| time.is_none())
     {
         return Err(error(
@@ -153,51 +164,20 @@ pub(crate) fn thread_list(
             "invalid thread list position",
         ));
     }
-    let last_time = position
-        .as_ref()
-        .and_then(|(time, _)| time.as_deref())
-        .unwrap_or("");
-    let last_id = position.as_ref().map_or("", |(_, id)| id.as_str());
-    let (mut items, continuation) = match args.order {
-        ThreadListOrder::Updated => updated_page(
-            connection,
-            args,
-            (last_time, last_id),
-            position.is_some(),
-            UpdatedFilter {
-                cwd,
-                tags: &tags,
-                state,
-                has_query,
-                watermark,
-                root_ids: root_ids.as_deref(),
-            },
-        )?,
-        ThreadListOrder::Created => {
-            let sql = thread_summary::created_page_sql(
-                args.archived,
-                position.as_ref().map(|(time, _)| time),
-            );
-            let mut statement = connection.prepare(&sql).map_err(sql_error)?;
-            let mut rows = statement
-                .query(params![last_time, last_id, i64::from(args.limit) + 1])
-                .map_err(sql_error)?;
-            let mut items = Vec::new();
-            let mut continuation = None;
-            while let Some(row) = rows.next().map_err(sql_error)? {
-                if items.len() == args.limit as usize {
-                    continuation = items.last().map(|item: &ThreadSummary| {
-                        (item.created_at.clone(), item.thread_id.clone())
-                    });
-                    break;
-                }
-                let raw = thread_summary::decode(row).map_err(sql_error)?;
-                let title = thread_display_title(connection, &raw.thread_id, &raw.stored_title)?;
-                items.push(complete_summary(connection, raw, title)?);
-            }
-            (items, continuation)
-        }
-    };
+    let (mut items, continuation) = scan_page(
+        connection,
+        args,
+        position.as_ref(),
+        order,
+        ScanFilter {
+            cwd,
+            tags: &tags,
+            state,
+            has_query,
+            watermark: (order == ThreadListOrder::Updated && state.is_none()).then_some(watermark),
+            root_ids: root_ids.as_deref(),
+        },
+    )?;
     let next_cursor = continuation
         .map(|position| {
             PageCursor {
@@ -283,7 +263,7 @@ fn list_filters(args: &ThreadListArgs, has_query: bool) -> ThreadListFilters {
         include_activity: args.include_activity,
         include_detail: args.include_detail,
         include_descendant_count: args.include_descendant_count,
-        order: (discovery && args.awaiting.is_none()).then_some(args.order),
+        order: discovery.then(|| effective_order(args)),
         archived: discovery.then_some(args.archived),
         state: args.state,
         thread_ids: args.thread_ids.clone(),
@@ -294,42 +274,61 @@ fn list_filters(args: &ThreadListArgs, has_query: bool) -> ThreadListFilters {
     }
 }
 
+fn effective_order(args: &ThreadListArgs) -> ThreadListOrder {
+    if args.awaiting.is_some() {
+        ThreadListOrder::Created
+    } else {
+        args.order
+    }
+}
+
 type ListPosition = (Option<String>, String);
 
-struct UpdatedFilter<'a> {
+struct ScanFilter<'a> {
     cwd: Option<&'a str>,
     tags: &'a [String],
     state: Option<&'a str>,
     has_query: bool,
-    watermark: i64,
+    watermark: Option<i64>,
     root_ids: Option<&'a [String]>,
 }
 
-fn updated_page(
+fn scan_page(
     connection: &Connection,
     args: &ThreadListArgs,
-    (last_time, last_id): (&str, &str),
-    after: bool,
-    filter: UpdatedFilter<'_>,
+    position: Option<&ListPosition>,
+    order: ThreadListOrder,
+    filter: ScanFilter<'_>,
 ) -> Result<(Vec<ThreadSummary>, Option<ListPosition>)> {
     let root_json = filter
         .root_ids
         .map(|ids| serde_json::to_string(ids).expect("serializable Thread identities"));
-    let sql = thread_summary::updated_candidate_sql(
-        args.archived,
-        after,
-        filter.cwd.is_some(),
-        root_json.is_some(),
-    );
-    let mut statement = connection.prepare_cached(&sql).map_err(sql_error)?;
-    let limit = crate::protocol::MAX_LIST_LIMIT;
+    let limit = MAX_LIST_LIMIT;
     let candidate_limit = i64::from(limit) + 1;
-    let mut binds: Vec<&dyn rusqlite::ToSql> = vec![&candidate_limit];
-    if after {
-        binds.extend([&last_time as &dyn rusqlite::ToSql, &last_id]);
-    }
-    binds.extend(filter.cwd.iter().map(|cwd| cwd as &dyn rusqlite::ToSql));
-    binds.extend(root_json.iter().map(|ids| ids as &dyn rusqlite::ToSql));
+    let last_time = position.and_then(|(time, _)| time.as_deref()).unwrap_or("");
+    let last_id = position.map_or("", |(_, id)| id.as_str());
+    let mut binds: Vec<&dyn rusqlite::ToSql>;
+    let sql = match order {
+        ThreadListOrder::Updated => {
+            binds = vec![&candidate_limit];
+            if position.is_some() {
+                binds.extend([&last_time as &dyn rusqlite::ToSql, &last_id]);
+            }
+            binds.extend(filter.cwd.iter().map(|cwd| cwd as &dyn rusqlite::ToSql));
+            binds.extend(root_json.iter().map(|ids| ids as &dyn rusqlite::ToSql));
+            thread_summary::updated_candidate_sql(
+                args.archived,
+                position.is_some(),
+                filter.cwd.is_some(),
+                root_json.is_some(),
+            )
+        }
+        ThreadListOrder::Created => {
+            binds = vec![&last_time, &last_id, &candidate_limit];
+            thread_summary::created_page_sql(args.archived, position.map(|(time, _)| time))
+        }
+    };
+    let mut statement = connection.prepare_cached(&sql).map_err(sql_error)?;
     let mut rows = statement.query(binds.as_slice()).map_err(sql_error)?;
     let mut tag_probe = connection
         .prepare_cached("SELECT EXISTS(SELECT 1 FROM thread_tag WHERE thread_id=?1 AND tag=?2)")
@@ -340,7 +339,21 @@ fn updated_page(
             Some("awaiting_you" | "active_work" | "other_work")
         )))
         .map_err(sql_error)?;
-    let mut ids = Vec::new();
+    let mut awaiting_probe = args
+        .awaiting
+        .as_ref()
+        .map(|_| {
+            connection.prepare_cached(
+                "SELECT count(*), min(created_at) FROM (
+            SELECT created_at FROM receipt INDEXED BY receipt_named_reply_pending
+            WHERE target_thread_id=?1 AND json_extract(result_json,'$.reply.state')='pending'
+            AND json_extract(result_json,'$.ask_name')=?2 ORDER BY created_at LIMIT ?3
+        )",
+            )
+        })
+        .transpose()
+        .map_err(sql_error)?;
+    let mut accepted = Vec::new();
     let mut titles = std::collections::HashMap::new();
     let mut last_examined = None;
     let mut continuation = None;
@@ -348,15 +361,24 @@ fn updated_page(
         let Some(row) = rows.next().map_err(sql_error)? else {
             break;
         };
-        if scanned == limit || ids.len() == args.limit as usize {
+        if scanned == limit || accepted.len() == args.limit as usize {
             continuation = last_examined;
             break;
         }
         let id: String = row.get(0).map_err(sql_error)?;
-        let updated_at: String = row.get(1).map_err(sql_error)?;
-        last_examined = Some((Some(updated_at), id.clone()));
+        let time: Option<String> = row.get(1).map_err(sql_error)?;
+        last_examined = Some((time, id.clone()));
         let rowid: i64 = row.get(4).map_err(sql_error)?;
-        if filter.state.is_none() && rowid > filter.watermark {
+        if filter.watermark.is_some_and(|watermark| rowid > watermark) {
+            continue;
+        }
+        let cwd: String = row.get(3).map_err(sql_error)?;
+        if order == ThreadListOrder::Created
+            && (filter.cwd.is_some_and(|wanted| wanted != cwd)
+                || filter
+                    .root_ids
+                    .is_some_and(|members| !members.contains(&id)))
+        {
             continue;
         }
         for tag in filter.tags {
@@ -375,9 +397,27 @@ fn updated_page(
                 continue;
             }
         }
+        let awaiting =
+            if let Some((probe, name)) = awaiting_probe.as_mut().zip(args.awaiting.as_ref()) {
+                let (count, oldest): (i64, Option<String>) = probe
+                    .query_row(
+                        params![
+                            id,
+                            name,
+                            (crate::protocol::MAX_HUMAN_REPLY_SUMMARY_DUTIES + 1) as i64
+                        ],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )
+                    .map_err(sql_error)?;
+                if count == 0 {
+                    continue;
+                }
+                Some((count as u64, oldest))
+            } else {
+                None
+            };
         if filter.has_query {
             let stored: String = row.get(2).map_err(sql_error)?;
-            let cwd: String = row.get(3).map_err(sql_error)?;
             let title = thread_display_title(connection, &id, &stored)?;
             if !thread_summary::matches_filter(
                 &id,
@@ -389,8 +429,9 @@ fn updated_page(
             }
             titles.insert(id.clone(), title);
         }
-        ids.push(id);
+        accepted.push((id, awaiting));
     }
+    let ids: Vec<_> = accepted.iter().map(|(id, _)| id.clone()).collect();
     // Heavy summary, observations and excerpt reads run only for admitted IDs.
     let mut by_id: std::collections::HashMap<_, _> = thread_summary::read_ids_tx(connection, &ids)
         .map_err(StorageError::into_api_error)?
@@ -398,7 +439,7 @@ fn updated_page(
         .map(|raw| (raw.thread_id.clone(), raw))
         .collect();
     let mut items = Vec::with_capacity(ids.len());
-    for id in ids {
+    for (id, awaiting) in accepted {
         let raw = by_id.remove(&id).ok_or_else(|| {
             error(
                 ErrorCode::InvalidState,
@@ -409,7 +450,13 @@ fn updated_page(
             Some(title) => title,
             None => thread_display_title(connection, &id, &raw.stored_title)?,
         };
-        items.push(complete_summary(connection, raw, title)?);
+        let mut item = complete_summary(connection, raw, title)?;
+        if let Some((count, oldest)) = awaiting {
+            item.awaiting_named_count = count;
+            item.awaiting_named_count_exact = thread_summary::reply_count_exact(count);
+            item.awaiting_named_oldest_at = oldest.filter(|_| item.awaiting_named_count_exact);
+        }
+        items.push(item);
     }
     Ok((items, continuation))
 }
@@ -483,157 +530,6 @@ fn summaries_by_id(connection: &Connection, ids: &[String]) -> Result<Vec<Thread
     }
     attach_tags(connection, &mut items)?;
     Ok(items)
-}
-
-/// Enumerate only target Threads present in the partial pending-reply index.
-/// The dedicated partial index excludes Thread-directed replies before paging,
-/// so work follows human reply duties rather than the complete Thread table.
-pub(super) fn thread_list_awaiting_human(
-    connection: &Connection,
-    args: &ThreadListArgs,
-) -> Result<ThreadListPage> {
-    const SCOPE: &str = "thread.list.awaiting_human.live.v2";
-    let name = args.awaiting.as_deref().expect("awaiting filter");
-    let archived_filter = format!("{name}:{}", args.archived.as_str());
-    let decoded = args
-        .cursor
-        .as_ref()
-        .map(|token| PageCursor::decode_live(token, SCOPE, &archived_filter, 0, None))
-        .transpose()?;
-    let after = decoded
-        .as_ref()
-        .map_or("", |cursor| cursor.last_sort_key.as_str());
-    let candidates = awaiting_human_candidates(connection, after, args.limit, name)?;
-    let has_more = candidates.len() > args.limit as usize;
-    let examined = &candidates[..candidates.len().min(args.limit as usize)];
-    let candidate_ids: Vec<String> = examined.iter().map(|(id, _)| id.clone()).collect();
-    let mut visible_ids = Vec::with_capacity(candidate_ids.len());
-    for id in &candidate_ids {
-        let row: Option<Option<String>> = connection
-            .query_row(
-                "SELECT archived_at FROM thread WHERE id=?1 AND deleted_at IS NULL",
-                [id],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(sql_error)?;
-        let Some(archived_at) = row else {
-            continue;
-        };
-        if matches!(
-            (args.archived, archived_at.is_some()),
-            (ArchivedFilter::Exclude, true) | (ArchivedFilter::Only, false)
-        ) {
-            continue;
-        }
-        visible_ids.push(id.clone());
-    }
-    let mut items = summaries_by_id(connection, &visible_ids)?;
-    for item in &mut items {
-        if let Some((_, counts)) = candidates.iter().find(|(id, _)| id == &item.thread_id) {
-            item.awaiting_named_count = counts.count;
-            item.awaiting_named_count_exact = counts.exact;
-            item.awaiting_named_oldest_at = counts.oldest.clone();
-        }
-    }
-    items.retain(|item| item.awaiting_named_count > 0);
-    let next_cursor = if has_more {
-        let last = examined.last().expect("continued page has candidates");
-        Some(
-            PageCursor {
-                version: 2,
-                scope: SCOPE.into(),
-                filter: archived_filter,
-                last_sort_key: last.0.clone(),
-                watermark: 0,
-                revision: 0,
-                encoding: None,
-            }
-            .encode()
-            .map_err(|_| error(ErrorCode::InvalidState, "cannot encode thread cursor"))?,
-        )
-    } else {
-        None
-    };
-    observation(
-        connection,
-        args,
-        args.limit,
-        false,
-        items,
-        next_cursor,
-        (super::history_observation::next_read_sequence(), None),
-    )
-}
-
-#[derive(Debug)]
-struct AwaitingHumanCount {
-    count: u64,
-    exact: bool,
-    oldest: Option<String>,
-}
-
-/// Read a bounded page of pending Thread keys and exact page-local aggregates.
-fn awaiting_human_candidates(
-    connection: &Connection,
-    after: &str,
-    limit: u32,
-    name: &str,
-) -> Result<Vec<(String, AwaitingHumanCount)>> {
-    let mut statement = connection
-        .prepare(awaiting_human_candidates_sql())
-        .map_err(sql_error)?;
-    let rows = statement
-        .query_map(
-            params![
-                after,
-                i64::from(limit) + 1,
-                (crate::protocol::MAX_HUMAN_REPLY_SUMMARY_DUTIES + 1) as i64,
-                name,
-            ],
-            |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, i64>(1)?,
-                    row.get::<_, Option<String>>(2)?,
-                ))
-            },
-        )
-        .map_err(sql_error)?;
-    rows.collect::<rusqlite::Result<Vec<_>>>()
-        .map(|rows| {
-            rows.into_iter()
-                .map(|(id, count, oldest)| {
-                    let exact = thread_summary::reply_count_exact(count.max(0) as u64);
-                    (
-                        id,
-                        AwaitingHumanCount {
-                            count: count.max(0) as u64,
-                            exact,
-                            oldest: if exact { oldest } else { None },
-                        },
-                    )
-                })
-                .collect()
-        })
-        .map_err(sql_error)
-}
-
-/// Each candidate costs at most one index seek; per-Thread aggregates stop at 17.
-pub(super) fn awaiting_human_candidates_sql() -> &'static str {
-    "WITH RECURSIVE page(target_thread_id) AS (\
-       SELECT (SELECT r.target_thread_id FROM receipt r INDEXED BY receipt_named_reply_pending \
-         WHERE r.target_thread_id>?1 AND json_extract(r.result_json,'$.reply.state')='pending' AND json_extract(r.result_json,'$.ask_name')=?4 ORDER BY r.target_thread_id LIMIT 1) \
-       UNION ALL SELECT (SELECT r.target_thread_id FROM receipt r INDEXED BY receipt_named_reply_pending \
-         WHERE r.target_thread_id>page.target_thread_id AND json_extract(r.result_json,'$.reply.state')='pending' AND json_extract(r.result_json,'$.ask_name')=?4 ORDER BY r.target_thread_id LIMIT 1) FROM page WHERE page.target_thread_id IS NOT NULL LIMIT ?2) \
-     SELECT page.target_thread_id,\
-       (SELECT count(*) FROM (SELECT 1 FROM receipt r INDEXED BY receipt_named_reply_pending WHERE r.target_thread_id=page.target_thread_id \
-         AND json_extract(r.result_json,'$.reply.state')='pending' AND json_extract(r.result_json,'$.ask_name')=?4 LIMIT ?3)),\
-       CASE WHEN (SELECT count(*) FROM (SELECT 1 FROM receipt r INDEXED BY receipt_named_reply_pending WHERE r.target_thread_id=page.target_thread_id \
-         AND json_extract(r.result_json,'$.reply.state')='pending' AND json_extract(r.result_json,'$.ask_name')=?4 LIMIT ?3))<?3 \
-         THEN (SELECT min(r.created_at) FROM (SELECT r.created_at FROM receipt r INDEXED BY receipt_named_reply_pending WHERE r.target_thread_id=page.target_thread_id \
-         AND json_extract(r.result_json,'$.reply.state')='pending' AND json_extract(r.result_json,'$.ask_name')=?4 ORDER BY r.created_at LIMIT ?3) r) END \
-     FROM page WHERE page.target_thread_id IS NOT NULL ORDER BY page.target_thread_id"
 }
 
 /// The cursor's filter: the text query alone when nothing else narrows the list,

@@ -222,15 +222,12 @@ pub(super) fn created_page_sql(mode: ArchivedFilter, after: Option<&Option<Strin
             })
         })
         .collect();
-    let summaries = columns_from().replacen(
-        "FROM thread t ",
-        "FROM page CROSS JOIN thread t ON t.id=page.id ",
-        1,
-    );
     format!(
         "WITH candidates AS ({}), page AS MATERIALIZED (
             SELECT id,created_at FROM candidates ORDER BY created_at DESC,id DESC LIMIT ?3
-         ) {summaries} ORDER BY page.created_at DESC,page.id DESC",
+         ) SELECT thread.id,page.created_at,thread.title,thread.cwd,thread.rowid
+         FROM page CROSS JOIN thread ON thread.id=page.id
+         ORDER BY page.created_at DESC,page.id DESC",
         legs.join(" UNION ALL ")
     )
 }

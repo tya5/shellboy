@@ -1077,7 +1077,7 @@ pub enum StorageCommand {
 
 #[derive(Debug, Clone, Args)]
 pub struct ListOptions {
-    /// Sort by updated (default) or created (newest first; only with archive selection, not query, tag, cwd, awaiting, or state filters).
+    /// Sort by updated (default) or created (newest first); --awaiting always uses created order.
     /// Created pages are live: refresh page 1 for Threads above the cursor. A new Thread below the cursor, for example after a clock rollback, can appear once on a later page.
     #[arg(long, value_enum, default_value = "updated")]
     pub order: wire::ThreadListOrder,
@@ -1087,10 +1087,10 @@ pub struct ListOptions {
     pub cursor: Option<String>,
     #[arg(long)]
     pub query: Option<String>,
-    /// Only Threads with an unanswered question for this recipient name; cannot be combined with --query, --tag, --cwd, or --state.
+    /// Only Threads with an unanswered question for this recipient name; combines with --query, --tag, and --cwd, but not --state.
     #[arg(long)]
     pub awaiting: Option<String>,
-    /// Only Threads whose current list state matches (updated order only).
+    /// Only Threads whose current list state matches; cannot be combined with --awaiting.
     #[arg(long, value_enum)]
     pub state: Option<wire::ThreadListState>,
     /// Archived Threads: exclude (default, hidden), include, or only.

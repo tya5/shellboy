@@ -394,11 +394,10 @@ list filters.
 
 The optional `state` filter (#378) matches the row's `state`, not `activity`:
 `idle`, `live`, `stopping`, `preparing`, `running`, `waiting`, `recovery_wait`,
-`completed`, `stopped`, or `failed`. It requires updated order, excludes
-`thread_ids` and `awaiting`, and binds the cursor to the state. Pre-v19
-state-filter cursors expire.
+`completed`, `stopped`, or `failed`. It works with either order, excludes
+`awaiting`, and binds the cursor to the state. Pre-v19 state-filter cursors expire.
 
-`thread.list` accepts `root` to scope updated-order discovery to saved descendants
+`thread.list` accepts `root` to scope discovery to saved descendants
 of that Thread. Exact `thread_ids` intersect that same scope. Deleted bridges
 are traversed but not returned; the root itself is not a descendant. A rooted
 response carries `root_count` and `root_count_exact` for the bounded lineage,
@@ -414,12 +413,16 @@ Absent keys mean zero. `capped` means the counts are lower bounds.
 `read_sequence` orders owner observations within the selected instance; it is
 not a database revision, cursor, or write precondition.
 
-Ordinary updated-order `thread.list` seeks within the archive and optional cwd
-partition (#381). It examines at most 200 candidate Threads plus one lookahead;
-`next_cursor` resumes after the last examined key, even when the page is empty.
-A cursor means unexamined candidates remain, not that another match is known.
-Continue with the same filters. Tags use indexed membership probes. Summary and
-excerpt reads follow admission; the untitled fallback is not newly bounded.
+`thread.list` defaults to updated order unless `awaiting` is present. Explicit
+`order: created` works with discovery filters and seeks by `created_at DESC`
+(nulls last), then Thread ID descending. Activity does not move rows in this
+order. Both orders seek within the archive partition; updated order can also
+seek within a cwd partition. A read examines at most 200 candidate Threads
+plus one lookahead. `next_cursor` resumes after the last examined key, even
+when the page is empty. A cursor means unexamined candidates remain, not that
+another match is known. Continue with the same effective filters and order.
+Tags use indexed membership probes. Summary and excerpt reads follow admission;
+the untitled fallback is not newly bounded.
 All list shapes, including exact IDs and awaiting lists, inspect the latest
 32 selected nodes for excerpt prose. `ThreadSummary.excerpt_complete` is
 omitted when true. `false` means no prose was found and older nodes remain;
@@ -432,9 +435,10 @@ flag false (a lower bound); an omitted flag means exact.
 
 ### Cross-Thread human waiting list
 
-`thread.list` accepts optional `awaiting: NAME` (exclusive with `query`,
-`tags`, `cwd`, `state`, `thread_ids`, and created order; it composes with
-`archived`, `limit`, and `cursor`). Use `shellboy thread list --awaiting NAME`.
+`thread.list` accepts `awaiting: NAME` alongside `query`, `tags`, `cwd`,
+and other discovery filters, except `state`. It does not accept `thread_ids`.
+`awaiting` always uses creation order, even when `order` is omitted or `updated`.
+For example: `shellboy thread list --awaiting human --tag x`.
 `human` is one possible recipient name, not a wildcard. This returns a keyset
 page of Threads with pending replies directed to that exact name. Items carry
 `awaiting_named_count` and `awaiting_named_count_exact`: through 16 the count is
@@ -442,16 +446,12 @@ exact and the bool is omitted/default true; 17 with false means 17 or more.
 `awaiting_named_oldest_at` is the minimum `created_at` only when all pending
 receipts were observed (at most 16); it is null/absent when the bounded 17-row
 sample proves an overflow. Legacy receipts are preserved. Thread-directed
-reply duties do not qualify. Cursor v2 is scoped to the recipient name, the live
-Thread-ID keyset and archived mode, has no receipt watermark, and rejects the old snapshot cursor
-(v1) with `cursor_expired`. The cursor is validated before its keyset is used;
-malformed, wrong-scope/filter, or older-version cursors never silently restart.
-It is not a snapshot: changes before the cursor require restarting without a
-cursor; additions after it may appear while paging. This neither promises a
-consistent snapshot nor hides same-Thread count/state changes between pages. The reader uses the
-partial index `receipt_named_reply_pending` and hydrates summary
-rows only for the returned page. Plan and SQLite VM-step counts are fixed by a
-regression test; no full Thread-table scan is permitted.
+reply duties do not qualify. The cursor binds the recipient name, all other
+filters, and the live creation keyset. Older Awaiting cursors expire; restart
+without one. This is not a snapshot: refresh the first page to see changes
+above the cursor; matches below the cursor can appear on later pages. Each
+candidate uses `receipt_named_reply_pending` for a bounded count; only admitted
+IDs are hydrated.
 
 ### Observing long-running shells (Issue #45)
 
