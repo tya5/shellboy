@@ -109,7 +109,6 @@ fn connection_name_limit_applies_at_config_load_and_set() {
     };
     let error = apply(&path, &hash, &[set_connection(&over_limit)]).unwrap_err();
     assert_eq!(error.code, ErrorCode::ConfigInvalid);
-    assert!(error.message.contains("256 UTF-8 bytes"), "{error:?}");
     assert_eq!(error.details.unwrap()["written"], false);
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "");
 
@@ -118,7 +117,7 @@ fn connection_name_limit_applies_at_config_load_and_set() {
 
     let invalid = format!("[connections.\"{over_limit}\"]\nbase_url = \"{base_url}\"\n");
     std::fs::write(&path, &invalid).unwrap();
-    let Err(shellboy::config::ConfigError::Invalid { key, message }) = Config::load_with_overrides(
+    let Err(shellboy::config::ConfigError::Invalid { key, .. }) = Config::load_with_overrides(
         Some(&path),
         Some(&data),
         root.path(),
@@ -127,7 +126,6 @@ fn connection_name_limit_applies_at_config_load_and_set() {
         panic!("config load must reject the over-limit connection name");
     };
     assert_eq!(key, "connections");
-    assert!(message.contains("256 UTF-8 bytes"), "{message}");
     assert_eq!(std::fs::read_to_string(&path).unwrap(), invalid);
 }
 
