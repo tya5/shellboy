@@ -5513,6 +5513,63 @@ async fn thread_auto_compact_override_replaces_the_connection_threshold_for_that
     server.abort();
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn auto_compact_override_changed_in_flight_applies_at_next_boundary() {
+    let root = tempfile::tempdir().unwrap();
+    let (url, mut receive, server) = proxy().await;
+    let owner = proactive_owner(root.path(), &url, "").await;
+    let control = Control::new(&owner, root.path().into());
+    let thread = thread(&control).await;
+    send(&control, &thread, "establish saved context").await;
+    incoming(&control, &mut receive)
+        .await
+        .reply
+        .send((200, answer_with_usage("saved answer", 50)))
+        .unwrap();
+    settled(&control, &thread).await;
+
+    let held = send_accepted(&control, &thread, "request already on the wire").await;
+    let request_on_wire = incoming(&control, &mut receive).await;
+    assert_eq!(request_on_wire.kind(), ProviderRequestKind::Ordinary);
+    set_thread_auto_compact(&control, &thread, "100").await;
+    request_on_wire
+        .reply
+        .send((200, answer_with_usage("finish the held request", 150)))
+        .unwrap();
+    let ended = request(
+        &control,
+        Command::Wait(WaitArgs {
+            settlement_cursor: None,
+            conditions: vec![WaitCondition::RunEnded {
+                run_id: held.run_id.expect("accepted Run"),
+            }],
+            timeout_ms: 5_000,
+        }),
+    );
+    tokio::select! {
+        biased;
+        premature = receive.recv() => panic!("next provider request arrived before a new boundary: {:?}", premature.map(|request| request.kind())),
+        ended = ended => assert_eq!(ended["status"], "satisfied", "{ended}"),
+    }
+
+    // Both HTTP arrival orders are valid once a new request is admitted.
+    send(&control, &thread, "start the next request boundary").await;
+    let ordinary = incoming_ordinary(&control, &mut receive).await;
+    ordinary
+        .reply
+        .send((200, answer_with_usage("done", 10)))
+        .unwrap();
+    let summary = incoming_summary(&control, &mut receive).await;
+    summary
+        .reply
+        .send((200, answer("## Objective\nSummarized")))
+        .unwrap();
+    settled(&control, &thread).await;
+    control.shutdown().await.unwrap();
+    owner.shutdown().await.unwrap();
+    server.abort();
+}
+
 /// A deterministic closed-summary failure is followed by a stale high-token
 /// tool report. Its report token predates the failed attempt's A-boundary reset,
 /// so usage cannot become #A; the later preflight is spill-only and no-target.
