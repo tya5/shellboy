@@ -3,7 +3,7 @@
 ## Current main
 
 Core v0.19.0 is published (IPC 61, owner database migration 79).
-Core main includes IPC 64 and still uses owner database schema 79. See the
+Core main includes IPC 66 and uses owner database schema 80. See the
 [v0.20.0 draft release notes](../release-v0.20.0.md),
 [release readiness table](../validation/acceptance.md#core-v0200-release-readiness),
 and [effective specification](../design/effective-spec.md).

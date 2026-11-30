@@ -2,7 +2,7 @@
 
 ## Core v0.20.0 release readiness
 
-Draft as of 2026-11-30 UTC. Source review for the [draft release notes](../release-v0.20.0.md) compared published Core `main` with the `v0.19.0` tag and verified IPC 65 and owner database schema 80 on `main` (`4d364b11c7`). No final release candidate is selected. Do not carry forward earlier release or task-branch results as candidate evidence.
+Draft as of 2026-11-30 UTC. Source review for the [draft release notes](../release-v0.20.0.md) compared published Core `main` with the `v0.19.0` tag and verified IPC 66 and owner database schema 80 on the reviewed `main` baseline. No final release candidate is selected. Do not carry forward earlier release or task-branch results as candidate evidence.
 
 | Check | Status | Where | Command or method | Result | Date (UTC) |
 | --- | --- | --- | --- | --- | --- |
