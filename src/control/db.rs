@@ -3209,8 +3209,7 @@ fn run_list(connection: &Connection, args: &RunListArgs) -> Result<RunListResult
     let items = rows
         .map(|row| {
             let (run_id, thread_id, state) = row.map_err(sql_error)?;
-            let state = serde_json::from_value(json!(state))
-                .map_err(|_| error(ErrorCode::InvalidState, "unknown saved Run state"))?;
+            let state = saved_run_state(&state)?;
             Ok(RunSummary {
                 run_id,
                 thread_id,
@@ -3221,6 +3220,11 @@ fn run_list(connection: &Connection, args: &RunListArgs) -> Result<RunListResult
     Ok(RunListResult { items })
 }
 
+fn saved_run_state(state: &str) -> Result<RunState> {
+    serde_json::from_value(json!(state))
+        .map_err(|_| error(ErrorCode::InvalidState, "unknown saved Run state"))
+}
+
 pub fn run_details(connection: &Connection, id: &str) -> Result<RunDetails> {
     let row = connection
         .query_row("SELECT thread_id,state,max_model_requests,model_requests_used,stop_reason,stop_settlement_failure FROM run WHERE id=?1", [id], |row| {
@@ -3229,8 +3233,7 @@ pub fn run_details(connection: &Connection, id: &str) -> Result<RunDetails> {
         .optional()
         .map_err(sql_error)?
         .ok_or_else(|| error(ErrorCode::TargetUnavailable, "Run not found"))?;
-    let state = serde_json::from_value(json!(row.1))
-        .map_err(|_| error(ErrorCode::InvalidState, "unknown saved Run state"))?;
+    let state = saved_run_state(&row.1)?;
     let turn:Option<(String,Option<String>,Option<String>)>=connection.query_row("SELECT id,answer_node_id,recovery_reason_json FROM turn WHERE run_id=?1 ORDER BY created_at DESC,id DESC LIMIT 1",[id],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?))).optional().map_err(sql_error)?;
     let (turn_id, end_message_node_id, recovery_hint) = turn
         .map_or((None, None, None), |(id, answer, reason)| {
