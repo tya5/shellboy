@@ -1683,8 +1683,15 @@ async fn selected_header_and_open_browser_observe_one_change_independently_witho
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn open_thread_list_shows_external_creation_and_deletion() {
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
-    let (url, _requests, _proxy) = failing_proxy().await;
-    let mut fixture = Fixture::new(&url).await;
+    let mut fixture = Fixture::new("http://127.0.0.1:9/v1").await;
+    let shows_baseline = |ui: &UiState, screen: &str| {
+        ui.threads_visible()
+            && ui
+                .threads()
+                .iter()
+                .any(|row| row.thread_id == "reactive" && row.title == "EXISTING_THREAD")
+            && screen.contains("EXISTING_THREAD")
+    };
     fixture
         .cli_only(&[
             "thread",
@@ -1702,9 +1709,7 @@ async fn open_thread_list_shows_external_creation_and_deletion() {
         fixture.actions.send(action).await.unwrap();
     }
     fixture
-        .until("open Thread list shows existing Thread", |ui, screen| {
-            ui.threads_visible() && screen.contains("EXISTING_THREAD")
-        })
+        .until("open Thread list shows existing Thread", shows_baseline)
         .await;
 
     let created = fixture.cli_only(&["thread", "create"]).await;
@@ -1732,11 +1737,7 @@ async fn open_thread_list_shows_external_creation_and_deletion() {
     fixture
         .until(
             "open Thread list no longer shows deleted Thread",
-            |ui, screen| {
-                ui.threads_visible()
-                    && screen.contains("EXISTING_THREAD")
-                    && !screen.contains("EXTERNALLY_CREATED")
-            },
+            |ui, screen| shows_baseline(ui, screen) && !screen.contains("EXTERNALLY_CREATED"),
         )
         .await;
     fixture.finish().await;
