@@ -1,5 +1,6 @@
 //! Terminal-free adapter over the shared owner bootstrap and shutdown path.
 use crate::{
+    app::lock_holder::Holder,
     owner_session,
     protocol::{ApiError, ErrorCode, PROTOCOL_VERSION},
 };
@@ -191,7 +192,14 @@ async fn wait_for_owner(
     match tokio::time::timeout_at(Instant::now() + Duration::from_secs(30), readiness).await {
         Ok(result) => result,
         Err(_) if lock_held => {
-            let mut error = owner_lock_refused(data, ErrorCode::IoFailed);
+            let path = data.to_path_buf();
+            let holder = tokio::task::spawn_blocking(move || {
+                Holder::read(&crate::app::open_owner_lock(&path, false).ok()?)
+            })
+            .await
+            .ok()
+            .flatten();
+            let mut error = owner_lock_refused(data, ErrorCode::IoFailed, holder.as_ref());
             error
                 .message
                 .insert_str(0, "No owner answered before the startup deadline. ");
@@ -200,6 +208,9 @@ async fn wait_for_owner(
                     .message
                     .push_str(&format!("\nThe started owner exited ({status})."));
                 add_exit_status(&mut error, status);
+            }
+            if holder.is_some() {
+                return Err(error);
             }
             Err(error.hint("If no other Shellboy window is open, use your system process viewer (Task Manager on Windows) to identify the Shellboy process for this data directory before ending it and trying again."))
         }
@@ -238,14 +249,27 @@ pub(crate) fn startup_diagnostic(
         .hint(hint)
 }
 
-pub(crate) fn owner_lock_refused(data: &std::path::Path, code: ErrorCode) -> ApiError {
-    startup_diagnostic(
+pub(crate) fn owner_lock_refused(
+    data: &std::path::Path,
+    code: ErrorCode,
+    holder: Option<&Holder>,
+) -> ApiError {
+    let message = "The selected data directory did not allow startup: its Shellboy owner lock was already held";
+    let message = match holder {
+        Some(holder) => format!("{message}: {}", holder.description()),
+        None => message.into(),
+    };
+    let error = startup_diagnostic(
         data,
         code,
         "owner_lock_held",
-        "The selected data directory did not allow startup: its Shellboy owner lock was already held",
+        message,
         "Use a different data directory to start a separate owner.",
-    )
+    );
+    match holder {
+        Some(holder) => error.hint(holder.hint()),
+        None => error,
+    }
 }
 
 fn owner_exited(data: &std::path::Path, status: ExitStatus) -> ApiError {
@@ -302,9 +326,9 @@ fn profile_is_unowned(data: &std::path::Path) -> Result<bool, ApiError> {
             ));
         }
     };
-    match fs2::FileExt::try_lock_exclusive(&file) {
+    match crate::app::try_lock_owner_file(&file) {
         Ok(()) => {
-            fs2::FileExt::unlock(&file)
+            crate::app::unlock_owner_file(&file)
                 .map_err(|_| attach_error("Cannot release owner lock inspection"))?;
             Ok(true)
         }

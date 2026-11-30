@@ -179,6 +179,13 @@ Esc, Ctrl+C, or Ctrl+Q during startup ends the client's wait;
 it does not stop the owner or roll back work. Explicit `serve` runs in its own
 terminal; closing that terminal is not the same as closing an attached TUI.
 
+If startup reports that the owner lock is held, it may show the holder's PID,
+command, Core version, and UTC startup time. Use that information to identify
+the owner in your system process viewer (Task Manager on Windows). Verify the
+process before ending it; the recorded PID alone does not prove liveness or
+identity. If no holder is shown, the lock still prevents a second owner from
+starting. Do not remove the lock file.
+
 The startup migration markers count schema upgrade steps, not the fraction of startup time or work completed. A long step can remain on the same marker; no remaining time is estimated. When there is not enough room for the markers, only the step count is shown.
 
 When upgrading, stop the old owner and back up the whole data directory before

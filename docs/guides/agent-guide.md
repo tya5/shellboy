@@ -1468,6 +1468,10 @@ not establish success. No bounded completion time or owner handover/reconnect is
 promised. Native ownership/recovery qualification
 is tracked in issue #5; use disposable data for experiments.
 
+An `owner_lock_held` startup failure may show a PID, command, version, and UTC
+start time. Treat this as a troubleshooting hint, not proof of process identity
+or liveness. Do not kill a process or remove `owner.lock` based on the hint.
+
 Headless owners remain owned descendants of their launching background shell;
 parent shell/Run/owner stop can terminate them and their tools. Do not detach or
 break away. On Unix Ctrl+C/INT, TERM and HUP request cleanup. Repeated TERM during
