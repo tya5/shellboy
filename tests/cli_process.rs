@@ -2344,7 +2344,7 @@ async fn tui_owner_startup_reports_a_held_lock_and_selected_paths() {
     let response: Value = serde_json::from_slice(&output.stderr).unwrap();
     let cli = &response["error"]["details"];
     assert_eq!(cli["reason"], "owner_lock_held");
-    assert_eq!(cli["last_startup_record"], details["last_startup_record"]);
+    assert_eq!(cli["startup_stage"], "owner_lock");
     assert_eq!(cli["startup_log"], details["startup_log"]);
     drop(held);
 }

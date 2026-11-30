@@ -69,7 +69,14 @@ pub(crate) fn add_last_record(mut error: ApiError, record: Record) -> ApiError {
         record.pid, record.started_at
     ));
     error.details.get_or_insert_with(|| json!({}))["last_startup_record"] = json!(record);
-    error.hint = Some("In Task Manager or your system process viewer, confirm that the recorded PID and start time match an unresponsive Shellboy process before ending it and reopening Shellboy.".into());
+    if error
+        .details
+        .as_ref()
+        .and_then(|details| details["reason"].as_str())
+        == Some("owner_lock_held")
+    {
+        error.hint = Some("In Task Manager or your system process viewer, confirm that the recorded PID and start time match an unresponsive Shellboy process before ending it and reopening Shellboy.".into());
+    }
     error
 }
 
@@ -126,7 +133,7 @@ pub(crate) fn publish(directory: &Path, stage: StartupStage) {
         })?;
         let mut output = crate::atomic_file::AtomicFile::new(temporary, true)?;
         output.file().write_all(&bytes)?;
-        output.publish(&directory.join(FILE))
+        output.publish_snapshot(&directory.join(FILE))
     })();
 }
 
@@ -146,7 +153,27 @@ pub async fn read(directory: &Path) -> Option<StartupStage> {
     read_record(directory).await.map(|record| record.stage)
 }
 
-pub(crate) async fn read_record(directory: &Path) -> Option<Record> {
+/// Observe at most one bounded snapshot read at a time. The primary operation
+/// never waits for a sample, including at its own deadline.
+pub(crate) async fn observe_while<T>(
+    directory: &Path,
+    work: impl std::future::Future<Output = T>,
+) -> (T, Option<Record>) {
+    tokio::pin!(work);
+    let mut record = None;
+    loop {
+        tokio::select! { biased;
+            result = &mut work => return (result, record),
+            sample = read_record(directory) => record = sample,
+        }
+        tokio::select! { biased;
+            result = &mut work => return (result, record),
+            _ = tokio::time::sleep(std::time::Duration::from_millis(250)) => {},
+        }
+    }
+}
+
+async fn read_record(directory: &Path) -> Option<Record> {
     let path = directory.join(FILE);
     tokio::task::spawn_blocking(move || {
         let mut options = OpenOptions::new();

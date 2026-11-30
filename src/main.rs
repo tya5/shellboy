@@ -192,7 +192,10 @@ fn main() -> ExitCode {
                     "serve requires an explicit --data-dir DIR",
                 ));
             };
-            match runtime.block_on(shellboy::serve::run(cli.config, data)) {
+            let result = runtime.block_on(shellboy::serve::run(cli.config, data));
+            // An optional file observation must not delay a known startup refusal.
+            runtime.shutdown_background();
+            match result {
                 Ok(true) => ExitCode::SUCCESS,
                 Ok(false) => ExitCode::FAILURE,
                 Err(error) => shellboy::serve::startup_error(error),

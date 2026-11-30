@@ -446,26 +446,24 @@ impl DataOwner {
         let lock_started = std::time::Instant::now();
         progress(StartupStage::OwnerLock, language, motion);
         let directory = loaded.data_dir.clone();
-        let lock = match tokio::task::spawn_blocking(move || OwnerLock::acquire(&directory))
-            .await
+        let acquire = tokio::task::spawn_blocking(move || OwnerLock::acquire(&directory));
+        let (acquired, record) = startup_stage::observe_while(&loaded.data_dir, acquire).await;
+        let lock = acquired
             .map_err(|_| ApiError::new(ErrorCode::IoFailed, "Owner lock worker failed"))
             .and_then(|result| result)
-        {
-            Ok(lock) => lock,
-            Err(error) => {
+            .map_err(|error| {
                 let mut error = StartupStage::OwnerLock.failure(error);
                 if error
                     .details
                     .as_ref()
                     .and_then(|details| details["reason"].as_str())
                     == Some("owner_lock_held")
-                    && let Some(record) = startup_stage::read_record(&loaded.data_dir).await
+                    && let Some(record) = record
                 {
                     error = startup_stage::add_last_record(error, record);
                 }
-                return Err(startup_stage::startup_context(&loaded, error));
-            }
-        };
+                startup_stage::startup_context(&loaded, error)
+            })?;
         // Keep database and endpoint I/O on the same resolved directory as the lock.
         #[cfg(windows)]
         let loaded = LoadedConfig {

@@ -173,11 +173,7 @@ async fn wait_for_owner(
     });
     let mut exit_status = None;
     let mut lock_held = child.is_none();
-    let mut record = None;
     let readiness = async {
-        if lock_held {
-            record = crate::app::startup_stage::read_record(data).await;
-        }
         loop {
             if let Some(welcome) = crate::ipc::probe_selected(data).await? {
                 return Ok(Some(welcome));
@@ -194,28 +190,28 @@ async fn wait_for_owner(
                         .map(Some)
                         .ok_or_else(|| owner_not_ready(exit_status, lock_held));
                 }
-                record = crate::app::startup_stage::read_record(data).await;
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
     };
-    let result =
-        match tokio::time::timeout_at(Instant::now() + Duration::from_secs(30), readiness).await {
-            Ok(result) => result,
-            Err(_) => {
-                // The deadline can interrupt a probe before the loop observes an exit.
-                let status = observe_exit(child)?.or(exit_status);
-                Err(owner_not_ready(status, lock_held))
-            }
-        };
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let (ready, record) = crate::app::startup_stage::observe_while(
+        data,
+        tokio::time::timeout_at(deadline, readiness),
+    )
+    .await;
+    let result = match ready {
+        Ok(result) => result,
+        Err(_) => {
+            // The deadline can interrupt a probe before the loop observes an exit.
+            Err(match observe_exit(child) {
+                Ok(status) => owner_not_ready(status.or(exit_status), lock_held),
+                Err(error) => error,
+            })
+        }
+    };
     result.map_err(|mut error| {
-        if error
-            .details
-            .as_ref()
-            .and_then(|details| details["reason"].as_str())
-            == Some("owner_lock_held")
-            && let Some(record) = record
-        {
+        if let Some(record) = record {
             error = crate::app::startup_stage::add_last_record(error, record);
         }
         if let Some((pid, launched_at)) = launched {
@@ -540,14 +536,16 @@ mod detached_tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn startup_timeout_reports_a_detached_process_that_is_still_alive() {
+    async fn startup_timeout_reports_live_child_and_independent_startup_record() {
         let root = tempfile::tempdir().unwrap();
+        let _lock = crate::app::OwnerLock::acquire(root.path()).unwrap();
         let process = tokio::process::Command::new("/bin/cat")
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .kill_on_drop(true)
             .spawn()
             .unwrap();
+        let pid = process.id().unwrap();
         let mut child = Some(super::DetachedChild(process));
         let result = super::wait_for_owner(root.path(), &mut child).await;
         if let Some(mut child) = child {
@@ -559,6 +557,9 @@ mod detached_tests {
             .details
             .unwrap();
         assert_eq!(details["reason"], "owner_still_starting");
+        assert_eq!(details["detached_pid"], pid);
+        assert_eq!(details["last_startup_record"]["pid"], std::process::id());
+        assert_eq!(details["last_startup_record"]["stage"], "owner_lock");
     }
 
     #[test]
