@@ -480,6 +480,78 @@ pub(crate) async fn send(control: &Arc<Control>, thread: &str, text: &str) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn history_observation_reports_only_ended_turns_in_its_cut() {
+    let root = tempfile::tempdir().unwrap();
+    let (url, mut receive, server) = proxy().await;
+    let owner = owner(root.path(), &url).await;
+    let control = Control::new(&owner, root.path().into());
+    let thread = thread(&control).await;
+    let wait_ended = |run_id| {
+        request(
+            &control,
+            Command::Wait(WaitArgs {
+                settlement_cursor: None,
+                conditions: vec![WaitCondition::RunEnded { run_id }],
+                timeout_ms: 5_000,
+            }),
+        )
+    };
+    let read_cut = async |node_id, before, after| {
+        serde_json::from_value::<HistoryWindow>(
+            request(
+                &control,
+                Command::HistoryWindow(HistoryWindowArgs {
+                    thread_id: thread.clone(),
+                    include_observation: true,
+                    observe_node_ids: Vec::new(),
+                    items: false,
+                    ordinal: None,
+                    node_id,
+                    expect_node_id: None,
+                    before,
+                    after,
+                    excerpt_chars: 256,
+                }),
+            )
+            .await,
+        )
+        .unwrap()
+    };
+    let first = send_accepted(&control, &thread, "first question").await;
+    let first_turn = first.turn_id.unwrap();
+    incoming(&control, &mut receive)
+        .await
+        .reply
+        .send((200, answer("first answer")))
+        .unwrap();
+    assert_eq!(
+        wait_ended(first.run_id.unwrap()).await["status"],
+        "satisfied"
+    );
+
+    let second = send_accepted(&control, &thread, "second question").await;
+    let second_turn = second.turn_id.unwrap();
+    let gated = incoming(&control, &mut receive).await;
+    let live = read_cut(Some(second.message_id.clone()), 16, 0).await;
+    assert!(live.items.iter().any(|row| row.node_id == second.message_id
+        && row.provenance.turn_id.as_ref() == Some(&second_turn)));
+    assert_eq!(live.observation.unwrap().ended_turn_ids, [first_turn]);
+
+    gated.reply.send((200, answer("second answer"))).unwrap();
+    assert_eq!(
+        wait_ended(second.run_id.unwrap()).await["status"],
+        "satisfied"
+    );
+    let tail = read_cut(Some(second.message_id), 0, 16).await;
+    assert!(tail.items.iter().any(|row| row.kind == "assistant_response"
+        && row.excerpt.contains("second answer")
+        && row.provenance.turn_id.as_ref() == Some(&second_turn)));
+    assert_eq!(tail.observation.unwrap().ended_turn_ids, [second_turn]);
+    owner.shutdown().await.unwrap();
+    server.abort();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn preparation_failure_preserves_accepted_message_and_retry_reuses_its_turn() {
     let root = tempfile::tempdir().unwrap();
     let (url, mut receive, server) = proxy().await;

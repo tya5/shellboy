@@ -6717,6 +6717,12 @@
           },
           "type": "array"
         },
+        "ended_turn_ids": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "observed_at": {
           "type": "string"
         },
@@ -6766,6 +6772,7 @@
         "observed_at",
         "pending",
         "committed_attempts",
+        "ended_turn_ids",
         "activity",
         "tools",
         "recovery",

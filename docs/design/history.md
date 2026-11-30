@@ -195,6 +195,8 @@ characters per row, 1 MiB of stored source JSON per admitted node, and the nativ
 frame limit. Source and response budget omission states are passed through;
 an omitted body is not an empty source. Execution link scan bounds are the
 existing `history.window` bounds, not a separate inspector query.
+With `include_observation: true`, [ended Turn IDs](protocol-versions/next-511.md#ended-turns-in-a-history-window)
+are read from the same snapshot as the returned rows.
 
 ### TUI input recall (#311 Unit 2)
 

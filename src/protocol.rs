@@ -1545,6 +1545,7 @@ record!(HistoryWindowObservation {
     observed_at: String,
     pending: HistoryWindowPending,
     committed_attempts: Vec<HistoryWindowCommittedAttempt>,
+    ended_turn_ids: Vec<String>,
     activity: HistoryWindowActivity,
     tools: HistoryWindowTools,
     recovery: Vec<HistoryWindowRecovery>,
