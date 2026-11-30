@@ -150,7 +150,7 @@ pub async fn attach_or_start(
         } else {
             None
         };
-        wait_for_owner(data, child, !free).await
+        wait_for_owner(data, child, !free, observe_last_owner).await
     };
     tokio::select! { biased;
         _ = cancel.cancelled() => Ok(None),
@@ -158,15 +158,23 @@ pub async fn attach_or_start(
     }
 }
 
+const ATTACH_READY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
 async fn wait_for_owner(
     data: &std::path::Path,
     mut child: Option<DetachedChild>,
     mut lock_held: bool,
+    observe: impl FnOnce(&std::path::Path) -> tokio::sync::oneshot::Receiver<Option<Holder>>,
 ) -> Result<Option<crate::ipc::Welcome>, ApiError> {
     use tokio::time::{Duration, Instant};
 
-    let deadline = Instant::now() + Duration::from_secs(30);
-    let mut observation = lock_held.then(|| observe_last_owner(data));
+    let deadline = Instant::now() + ATTACH_READY_TIMEOUT;
+    let mut observe = Some(observe);
+    let mut observation = if lock_held {
+        observe.take().map(|start| start(data))
+    } else {
+        None
+    };
     let mut exit = None;
     let readiness = async {
         loop {
@@ -187,7 +195,7 @@ async fn wait_for_owner(
                         .map(Some)
                         .ok_or_else(|| owner_exited(data, status));
                 }
-                observation = Some(observe_last_owner(data));
+                observation = observe.take().map(|start| start(data));
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
@@ -529,6 +537,56 @@ fn spawn_owner(
     }
 }
 
+#[cfg(test)]
+mod attach_deadline_tests {
+    use super::{ATTACH_READY_TIMEOUT, wait_for_owner};
+    use crate::protocol::ErrorCode;
+    use serde_json::json;
+
+    #[tokio::test(start_paused = true)]
+    async fn attach_refusal_uses_completed_owner_observation_without_waiting_for_pending_read() {
+        let root = tempfile::tempdir().unwrap();
+        let recorded = json!({
+            "pid": 1234,
+            "command": "shellboy serve",
+            "core_version": "0.20.0",
+            "started_at": "2026-12-01 06:14 UTC"
+        });
+        for completed in [true, false] {
+            let (send, receive) = tokio::sync::oneshot::channel();
+            let wait = wait_for_owner(root.path(), None, true, |_| receive);
+            tokio::pin!(wait);
+            assert!(futures_util::poll!(&mut wait).is_pending());
+            let unfinished = if completed {
+                assert!(
+                    send.send(Some(serde_json::from_value(recorded.clone()).unwrap()))
+                        .is_ok()
+                );
+                None
+            } else {
+                Some(send)
+            };
+            tokio::time::advance(ATTACH_READY_TIMEOUT).await;
+            let error =
+                crate::test_watchdog::watchdog("attach refusal at the startup deadline", wait)
+                    .await
+                    .unwrap()
+                    .err()
+                    .expect("the owner never answered");
+            assert_eq!(error.code, ErrorCode::IoFailed);
+            let details = error.details.unwrap();
+            assert_eq!(details["reason"], "owner_lock_held");
+            if let Some(send) = unfinished {
+                // The sender stayed alive without publishing until after the refusal.
+                assert!(send.is_closed());
+                assert!(details.get("last_recorded_owner").is_none());
+            } else {
+                assert_eq!(details["last_recorded_owner"], recorded);
+            }
+        }
+    }
+}
+
 #[cfg(all(test, unix))]
 mod detached_tests {
     use super::configure_detached_child;
@@ -548,7 +606,7 @@ mod detached_tests {
 
     #[tokio::test(start_paused = true)]
     async fn attach_wait_distinguishes_live_child_from_exit_and_keeps_exit_on_contention() {
-        use super::{DetachedChild, wait_for_owner};
+        use super::{DetachedChild, observe_last_owner, wait_for_owner};
         let root = tempfile::tempdir().unwrap();
         let data = root.path();
         let child = tokio::process::Command::new("/bin/cat")
@@ -557,7 +615,7 @@ mod detached_tests {
             .kill_on_drop(true)
             .spawn()
             .unwrap();
-        let error = wait_for_owner(data, Some(DetachedChild(child)), false)
+        let error = wait_for_owner(data, Some(DetachedChild(child)), false, observe_last_owner)
             .await
             .err()
             .expect("a running child without a listener is not ready");
@@ -571,7 +629,7 @@ mod detached_tests {
                 .unwrap();
             child.wait().await.unwrap();
             let _competitor = contention.then(|| crate::app::OwnerLock::acquire(data).unwrap());
-            let error = wait_for_owner(data, Some(DetachedChild(child)), false)
+            let error = wait_for_owner(data, Some(DetachedChild(child)), false, observe_last_owner)
                 .await
                 .err()
                 .expect("the exited child never listened");
