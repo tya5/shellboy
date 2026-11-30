@@ -187,9 +187,13 @@ Thread-owned services](protocol-versions/16.md) retain their individual cursor
 and ownership contracts.
 `artifact.read` ([#445](protocol-versions/47.md)) is the one operation
 that opens artifact content; the version URI's scheme decides what it may read.
-`artifact.list` accepts a current URI `scheme` with optional `thread_id` (or
-a Thread alone). Scheme lists include only live, non-archived Threads and
-return the owning `thread_id` and `owner_title` with each artifact. The title is projected in the same owner query/read as the bounded membership and ordering selection; ordinary per-Thread lists omit it. See [Thread artifacts](thread-artifacts.md) and the [protocol change note](protocol-versions/51.md).
+`artifact.list` without `thread_id` lists the owner's artifacts, optionally
+filtered by the latest URI scheme. It includes archived Threads but not
+deleted artifacts, orders by newest creation time with ties by artifact ID,
+and has its own scope- and scheme-bound cursor. Rows include `thread_id` but
+not Thread titles or state. Thread-scoped lists retain their update order and
+existing title and scheme behavior. See [Thread artifacts](thread-artifacts.md)
+and the [owner-wide protocol change note](protocol-versions/next-516.md).
 
 ## Composing object reads (#488)
 
@@ -201,7 +205,7 @@ The artifact entry describes a separate cutover.
 
 | Consumer | Object reads |
 | --- | --- |
-| `artifact.list.owner_title` (planned removal) | Resolve distinct `thread_id`s with `thread.list(thread_ids)`, up to 200 per batch without a discovery cursor. |
+| `artifact.list` owner-wide Thread titles | Resolve distinct `thread_id`s with `thread.list(thread_ids)`, up to 200 per batch without a discovery cursor. |
 | Watch parent | Take `parent_thread_id` from the child and read exact Thread summaries with `include_availability`. Deleted and missing remain distinct; deleted titles are not returned. |
 | Watch active Shell | Use `shell.list(active_run_ids)` for the first active Shell in each Run. The owner returns bounded command, state, start and last-output facts, and explicitly lists Runs over budget in `limited_run_ids` without guessing a Shell. `shell.list(execution_ids)` separately selects known executions; discovery omits both selectors. |
 | Watch pending deliveries | Use `message.pending(thread_ids)` for counts and completeness, not message previews or reply duties. An unavailable count is not zero. |

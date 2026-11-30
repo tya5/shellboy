@@ -1069,7 +1069,7 @@ async fn archive_unarchive_and_auto_unarchive_by_a_new_run_are_announced() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn artifact_scheme_list_pages_live_threads_and_follows_current_version() {
+async fn owner_artifact_scheme_list_includes_archived_and_follows_current_version() {
     use shellboy::protocol::{ArtifactAddArgs, ArtifactListArgs, ArtifactUpdateArgs};
     let (_root, owner, control, receive, server) = fixture().await;
     let a = thread(&control).await;
@@ -1088,27 +1088,6 @@ async fn artifact_scheme_list_pages_live_threads_and_follows_current_version() {
         .await
         .unwrap()
     };
-    let title_ids = [a.clone(), b.clone(), gone.clone()];
-    control
-        .store
-        .database
-        .call(move |db| {
-            db.execute(
-                "UPDATE thread SET title='Owner A' WHERE id=?1",
-                [&title_ids[0]],
-            )?;
-            db.execute(
-                "UPDATE thread SET title='Owner B' WHERE id=?1",
-                [&title_ids[1]],
-            )?;
-            db.execute(
-                "UPDATE thread SET title='Deleted owner' WHERE id=?1",
-                [&title_ids[2]],
-            )?;
-            Ok(())
-        })
-        .await
-        .unwrap();
     let first = add(&a).await;
     add(&b).await;
     add(&gone).await;
@@ -1137,29 +1116,29 @@ async fn artifact_scheme_list_pages_live_threads_and_follows_current_version() {
     };
     let page = list("SHELLBOY-APP", None, 1).await;
     assert_eq!(page["filters"], json!({"scheme":"shellboy-app"}));
-    assert_eq!(page["items"][0]["thread_id"], b);
-    assert_eq!(page["items"][0]["owner_title"], "Owner B");
     let next = list(
         "shellboy-app",
         Some(page["next_cursor"].as_str().unwrap().into()),
         1,
     )
     .await;
-    assert_eq!(next["items"][0]["thread_id"], a);
-    assert_eq!(next["items"][0]["owner_title"], "Owner A");
+    let rows = [&page["items"][0], &next["items"][0]];
+    let mut threads = rows.map(|item| item["thread_id"].as_str().unwrap());
+    threads.sort_unstable();
+    let mut expected = [a.as_str(), b.as_str()];
+    expected.sort_unstable();
+    assert_eq!(threads, expected);
+    assert!(rows.iter().all(|item| item.get("owner_title").is_none()));
     assert!(next["next_cursor"].is_null());
     command(
         &control,
         Command::ThreadArchive(ThreadArchiveArgs {
-            thread_ids: vec![b],
+            thread_ids: vec![b.clone()],
             descendants: false,
         }),
     )
     .await
     .unwrap();
-    let page = list("shellboy-app", None, 32).await;
-    assert_eq!(page["items"].as_array().unwrap().len(), 1);
-    assert_eq!(page["items"][0]["thread_id"], a);
     command(
         &control,
         Command::ArtifactUpdate(ArtifactUpdateArgs {
@@ -1171,7 +1150,9 @@ async fn artifact_scheme_list_pages_live_threads_and_follows_current_version() {
     )
     .await
     .unwrap();
-    assert_eq!(list("shellboy-app", None, 32).await["items"], json!([]));
+    let remaining = list("shellboy-app", None, 32).await;
+    assert_eq!(remaining["items"].as_array().unwrap().len(), 1);
+    assert_eq!(remaining["items"][0]["thread_id"], b);
     assert_eq!(
         list("file", None, 32).await["items"][0]["artifact_id"],
         first["artifact_id"]
