@@ -83,6 +83,7 @@ impl Command {
             Self::MessageCancel(_) => ("message.cancel", CommandRoute::Database),
             Self::MessageGet(_) => ("message.get", CommandRoute::Database),
             Self::MessageList(_) => ("message.list", CommandRoute::Database),
+            Self::MessagePending(_) => ("message.pending", CommandRoute::Database),
             Self::MessageRecipients(_) => ("message.recipients", CommandRoute::Database),
             Self::IdResolve(_) => ("id.resolve", CommandRoute::Database),
             Self::OperationGet(_) => ("operation.get", CommandRoute::Database),
@@ -236,6 +237,7 @@ impl Command {
             | Self::MessageGet(_)
             | Self::MessageList(_)
             | Self::MessageRecipients(_)
+            | Self::MessagePending(_)
             | Self::IdResolve(_)
             | Self::OperationGet(_)
             | Self::OperationCancel(_)
@@ -337,6 +339,7 @@ impl Command {
             | Self::MessageGet(_)
             | Self::MessageList(_)
             | Self::MessageRecipients(_)
+            | Self::MessagePending(_)
             | Self::IdResolve(_)
             | Self::OperationGet(_)
             | Self::OperationCancel(_)
@@ -458,6 +461,7 @@ impl Command {
             | Self::MessageGet(_)
             | Self::MessageList(_)
             | Self::MessageRecipients(_)
+            | Self::MessagePending(_)
             | Self::IdResolve(_)
             | Self::OperationGet(_)
             | Self::OperationCancel(_)
@@ -549,6 +553,7 @@ impl Command {
             | Self::MessageGet(_)
             | Self::MessageList(_)
             | Self::MessageRecipients(_)
+            | Self::MessagePending(_)
             | Self::IdResolve(_)
             | Self::OperationGet(_)
             | Self::RunGet(_)

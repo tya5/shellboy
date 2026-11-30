@@ -120,6 +120,7 @@ fn operation_result_schemas(
     result!("message.send", MessageAccepted);
     result!("message.get", MessageGetResult);
     result!("message.list", MessageListPage);
+    result!("message.pending", MessagePendingResult);
     result!("message.recipients", MessageRecipientsPage);
     result!("message.cancel", MessageCancelResult);
     result!("operation.get", OperationReceiptDetails);
@@ -1200,6 +1201,13 @@ impl ThreadSetArgs {
         }
     }
 }
+args!(MessagePendingArgs { thread_ids: Vec<String> });
+record!(MessagePendingItem {
+    thread_id: String,
+    total: u64,
+    total_exact: bool
+});
+record!(MessagePendingResult { items: Vec<MessagePendingItem> });
 args!(MessageRecipientsArgs {
     #[serde(default = "list_limit")] limit: u32,
     #[serde(default)] cursor: Option<String>,
@@ -2340,6 +2348,8 @@ pub enum Command {
     MessageList(MessageListArgs),
     #[serde(rename = "message.recipients")]
     MessageRecipients(MessageRecipientsArgs),
+    #[serde(rename = "message.pending")]
+    MessagePending(MessagePendingArgs),
     #[serde(rename = "message.cancel")]
     MessageCancel(MessageCancelArgs),
     #[serde(rename = "operation.get")]

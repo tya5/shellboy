@@ -227,15 +227,9 @@ fn observe(
     })
 }
 
-fn pending(
-    db: &Connection,
-    thread: &str,
-    holds: &MessageHolds,
-) -> rusqlite::Result<HistoryWindowPending> {
-    // Seek each status separately using the receipt index. Filter after the
-    // bounded raw prefix so admitted receipts cannot turn this into a scan.
-    let mut rows = db.prepare_cached(
-        "WITH candidates AS MATERIALIZED (
+// Read bounded raw prefixes before checking path admission. The accepted and
+// held queues each use an indexed seek, even if many saved rows are admitted.
+const PENDING_PREFIX_SQL: &str = "WITH candidates AS MATERIALIZED (
              SELECT rowid, message_node_id, client_operation_id, created_at, path_admission
                FROM receipt INDEXED BY receipt_target
               WHERE target_thread_id=?1 AND state=?2 ORDER BY created_at,rowid LIMIT ?3
@@ -243,14 +237,55 @@ fn pending(
          SELECT rowid, message_node_id, client_operation_id, created_at,
                 path_admission<>'admitted' AND NOT EXISTS(
                     SELECT 1 FROM thread_path p WHERE p.thread_id=?1 AND p.node_id=message_node_id
-                ) FROM candidates ORDER BY created_at,rowid",
+                ) FROM candidates ORDER BY created_at,rowid";
+const PENDING_STATES: [(&str, DeliveryStatus); 2] = [
+    ("accepted", DeliveryStatus::Accepted),
+    ("held", DeliveryStatus::Held),
+];
+
+pub(super) fn pending_by_thread(
+    db: &Connection,
+    args: &MessagePendingArgs,
+) -> rusqlite::Result<MessagePendingResult> {
+    let ids = serde_json::json!(args.thread_ids).to_string();
+    let mut targets = db.prepare_cached(
+        "SELECT t.id FROM json_each(?1) requested CROSS JOIN thread t ON t.id=requested.value
+          WHERE t.deleted_at IS NULL ORDER BY requested.key",
     )?;
+    let targets = targets.query_map([ids], |row| row.get::<_, String>(0))?;
+    let mut prefix = db.prepare_cached(PENDING_PREFIX_SQL)?;
+    let mut items = Vec::with_capacity(args.thread_ids.len());
+    for thread_id in targets {
+        let thread_id = thread_id?;
+        let mut total = 0;
+        let mut total_exact = true;
+        for (state, _) in PENDING_STATES {
+            let mut rows = prefix.query(params![thread_id, state, (PENDING_LIMIT + 1) as i64])?;
+            let mut examined = 0;
+            while let Some(row) = rows.next()? {
+                examined += 1;
+                total += u64::from(row.get::<_, bool>(4)?);
+            }
+            total_exact &= examined <= PENDING_LIMIT;
+        }
+        items.push(MessagePendingItem {
+            thread_id,
+            total,
+            total_exact,
+        });
+    }
+    Ok(MessagePendingResult { items })
+}
+
+fn pending(
+    db: &Connection,
+    thread: &str,
+    holds: &MessageHolds,
+) -> rusqlite::Result<HistoryWindowPending> {
+    let mut rows = db.prepare_cached(PENDING_PREFIX_SQL)?;
     let mut candidates = Vec::with_capacity(PENDING_LIMIT * 2);
     let mut first_unproven: Option<(String, i64)> = None;
-    for (state, delivery_status) in [
-        ("accepted", DeliveryStatus::Accepted),
-        ("held", DeliveryStatus::Held),
-    ] {
+    for (state, delivery_status) in PENDING_STATES {
         let mut result = rows.query(params![thread, state, (PENDING_LIMIT + 1) as i64])?;
         let mut examined = 0;
         while let Some(row) = result.next()? {

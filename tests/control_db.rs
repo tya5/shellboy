@@ -241,6 +241,61 @@ async fn exact_history_excerpts_preserve_order_availability_and_limits() {
 }
 
 #[tokio::test]
+async fn message_pending_counts_delivery_not_reply_duties_over_ipc() {
+    use shellboy::{control::Control, ipc};
+
+    crate::test_watchdog::watchdog("pending message counts over IPC", async {
+        let root = tempfile::tempdir().unwrap();
+        let owner = crate::runtime_features::owner(root.path(), "http://127.0.0.1:1/v1").await;
+        let control = Control::new(&owner, root.path().into());
+        control.start().await.unwrap();
+        owner.db.call(|db| {
+            db.execute_batch(r#"
+                INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at,deleted_at)
+                VALUES ('queue','/','','p','m','now',NULL), ('empty','/','','p','m','now',NULL),
+                       ('limited','/','','p','m','now',NULL), ('deleted','/','','p','m','now','now');
+                INSERT INTO node(id,kind,created_at) VALUES
+                    ('accepted','user_message','now'), ('held','user_message','now'),
+                    ('on-path','user_message','now'), ('duty','user_message','now');
+                INSERT INTO thread_path(thread_id,ordinal,node_id) VALUES ('queue',0,'on-path');
+                INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,state,created_at,path_admission,result_json)
+                VALUES ('accepted','op1','{}','queue','accepted','accepted','now','unadmitted',NULL),
+                       ('held','op2','{}','queue','held','held','now','unadmitted',NULL),
+                       ('on-path','op3','{}','queue','on-path','accepted','now','unknown',NULL),
+                       ('duty','op4','{}','queue','duty','applied','now','admitted','{"reply":{"state":"pending"}}');
+                WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<130)
+                INSERT INTO node(id,kind,created_at) SELECT printf('limited-%03d',n),'user_message','now' FROM seq;
+                INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,state,created_at,path_admission)
+                SELECT id,id,'{}','limited',id,'accepted',id,IIF(id='limited-130','unadmitted','admitted')
+                  FROM node WHERE id LIKE 'limited-%';
+            "#)?;
+            Ok(())
+        }).await.unwrap();
+        let (tx, rx) = tokio::sync::mpsc::channel(8);
+        let server = ipc::LocalServer::bind(&owner, tx).await.unwrap();
+        let serving = tokio::spawn(control.serve(rx));
+        let data = root.path().join("data");
+        let args = MessagePendingArgs {
+            thread_ids: ["queue", "absent", "limited", "deleted", "empty"]
+                .into_iter().map(str::to_owned).collect(),
+        };
+        let reply = ipc::call(&data, Command::MessagePending(args), None, None).await.unwrap();
+        assert!(reply.ok, "{:?}", reply.error);
+        let result = reply.result.unwrap();
+        crate::operation_result_schema::assert_result("message.pending", &result);
+        let counts: MessagePendingResult = serde_json::from_value(result).unwrap();
+        let facts = counts.items.iter().map(|row| (row.thread_id.as_str(), row.total, row.total_exact)).collect::<Vec<_>>();
+        assert_eq!(facts, [("queue", 2, true), ("limited", 0, false), ("empty", 0, true)]);
+        let invalid = MessagePendingArgs { thread_ids: vec!["queue".into(); 2] };
+        let error = ipc::call(&data, Command::MessagePending(invalid), None, None).await.unwrap_err();
+        assert_eq!(error.code, ErrorCode::InvalidArgument);
+        server.shutdown().await.unwrap();
+        serving.await.unwrap();
+        owner.shutdown().await.unwrap();
+    }).await.unwrap();
+}
+
+#[tokio::test]
 async fn thread_list_state_pages_current_failures_in_update_order() {
     use clap::Parser;
     let (directory, store) = store().await;

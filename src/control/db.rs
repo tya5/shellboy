@@ -1670,6 +1670,9 @@ impl Store {
             Command::MessageReply(args) => self.reply(tx, args, caller, operation_id, now),
             Command::MessageSend(args) => self.send(tx, args, caller, operation_id, now),
             Command::MessageAsk(args) => self.ask(tx, args, caller, operation_id, now),
+            Command::MessagePending(args) => MutationResult::value(
+                history_observation::pending_by_thread(tx, args).map_err(sql_error)?,
+            ),
             Command::MessageRecipients(args) => {
                 MutationResult::value(super::reply::named_recipients(tx, args)?)
             }

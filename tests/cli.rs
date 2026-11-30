@@ -100,6 +100,7 @@ async fn all_public_cli_operations_map_to_shared_typed_contracts() {
             "usage.get",
         ),
         (&["model", "list"], "model.list"),
+        (&["message", "pending", "--thread", "t"], "message.pending"),
         (&["shell", "list"], "shell.list"),
         (&["compact", "list", "--thread", "t"], "compact.list"),
         (&["thread", "list"], "thread.list"),

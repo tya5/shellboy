@@ -1197,6 +1197,19 @@ impl Command {
                 nonempty(&a.message_id, "message_id")?;
                 validate_sender_label(a.sender_label.as_deref())
             }
+            Self::MessagePending(a) => {
+                let ids = &a.thread_ids;
+                if ids.is_empty()
+                    || ids.len() > MAX_LIST_LIMIT as usize
+                    || ids.iter().any(|id| id.trim().is_empty() || id.len() > 256)
+                    || ids.iter().collect::<std::collections::HashSet<_>>().len() != ids.len()
+                {
+                    return Err(invalid(
+                        "Expected 1 to 200 distinct Thread IDs of at most 256 bytes each",
+                    ));
+                }
+                Ok(())
+            }
             Self::MessageRecipients(a) => {
                 limit(a.limit, MAX_LIST_LIMIT)?;
                 optional_nonempty(a.cursor.as_deref(), "cursor")

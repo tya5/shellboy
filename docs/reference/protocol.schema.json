@@ -1897,6 +1897,22 @@
         {
           "properties": {
             "args": {
+              "$ref": "#/definitions/MessagePendingArgs"
+            },
+            "command": {
+              "const": "message.pending",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "args"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "args": {
               "$ref": "#/definitions/MessageCancelArgs"
             },
             "command": {
@@ -8468,6 +8484,42 @@
       },
       "type": "object"
     },
+    "MessagePendingArgs": {
+      "additionalProperties": false,
+      "properties": {
+        "thread_ids": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "thread_ids"
+      ],
+      "type": "object"
+    },
+    "MessagePendingItem": {
+      "properties": {
+        "thread_id": {
+          "type": "string"
+        },
+        "total": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "total_exact": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "thread_id",
+        "total",
+        "total_exact"
+      ],
+      "type": "object"
+    },
     "MessageProvenance": {
       "properties": {
         "expect_reply": {
@@ -11962,6 +12014,35 @@
             },
             "command": {
               "const": "message.recipients",
+              "type": "string"
+            },
+            "operation_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "origin": true,
+            "protocol_version": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "args",
+            "command",
+            "operation_id",
+            "protocol_version"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "args": {
+              "$ref": "#/definitions/MessagePendingArgs"
+            },
+            "command": {
+              "const": "message.pending",
               "type": "string"
             },
             "operation_id": {
@@ -20306,6 +20387,22 @@
         "filters"
       ],
       "title": "RecordPage",
+      "type": "object"
+    },
+    "message.pending": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/definitions/MessagePendingItem"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "title": "MessagePendingResult",
       "type": "object"
     },
     "message.recipients": {
