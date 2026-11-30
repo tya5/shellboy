@@ -33,7 +33,7 @@ fn columns_from(source: &str, title: &str, extra_columns: &str) -> String {
         "SELECT t.id,{title},t.cwd,t.parent_thread_id,t.updated_at,
     {CURRENT_STATE}, latest.stop_reason,latest.id,{ACTIVITY_COLUMNS},
     {revisit_pending},{revisit_delivered},
-    u.id,u.answer_node_id,latest.ended_at,a.started_at,u.generation,t.archived_at,
+    u.id,u.answer_node_id,u.generation,t.archived_at,
     (SELECT count(*) FROM (SELECT 1 FROM receipt q INDEXED BY receipt_reply_pending WHERE q.target_thread_id=t.id AND {open} LIMIT {sample_limit})),
     (SELECT count(*) FROM (SELECT 1 FROM receipt q INDEXED BY receipt_other_reply_pending WHERE q.target_thread_id=t.id AND {open} AND COALESCE(json_extract(q.result_json,'$.to_human'),0)<>1 LIMIT {sample_limit})),
     (SELECT count(*) FROM (SELECT 1 FROM receipt q INDEXED BY receipt_human_reply_pending WHERE q.target_thread_id=t.id AND json_extract(q.result_json,'$.reply.state')='pending' AND json_extract(q.result_json,'$.to_human')=1 LIMIT {sample_limit})),
@@ -114,15 +114,13 @@ pub(crate) struct RawSummary {
     pub(crate) awaiting_replies: u64,
 }
 
-/// Saved identities/times, never an invented timestamp for a phase transition.
+/// Saved identities used by the browser metadata tests.
 #[derive(Clone)]
 #[cfg(test)]
 pub(crate) struct SummaryIdentity {
     pub run_id: Option<String>,
     pub turn_id: Option<String>,
     pub answer_id: Option<String>,
-    pub run_ended_at: Option<String>,
-    pub attempt_started_at: Option<String>,
     pub turn_generation: Option<u64>,
 }
 
@@ -276,7 +274,7 @@ pub(crate) fn decode(row: &Row<'_>) -> rusqlite::Result<RawSummary> {
         cwd: row.get(2)?,
         parent_thread_id: row.get(3)?,
         updated_at: row.get(4)?,
-        created_at: row.get(26)?,
+        created_at: row.get(24)?,
         state: row.get(5)?,
         stop_reason: row.get(6)?,
         activity: decode_activity(row, 8)?,
@@ -285,20 +283,18 @@ pub(crate) fn decode(row: &Row<'_>) -> rusqlite::Result<RawSummary> {
             run_id: row.get(7)?,
             turn_id: row.get(16)?,
             answer_id: row.get(17)?,
-            run_ended_at: row.get(18)?,
-            attempt_started_at: row.get(19)?,
             turn_generation: row
                 .get::<_, Option<i64>>(20)?
                 .and_then(|value| u64::try_from(value).ok()),
         },
         revisit_pending: row.get(14)?,
         revisit_delivered: row.get::<_, i64>(15)?.unsigned_abs(),
-        archived_at: row.get(21)?,
-        awaiting_replies: row.get::<_, i64>(22)?.max(0) as u64,
-        awaiting_reply: row.get::<_, i64>(24)?.max(0) as u64,
-        awaiting_reply_exact: reply_count_exact(row.get::<_, i64>(24)?.max(0) as u64),
-        awaiting_thread_replies: row.get::<_, i64>(23)?.max(0) as u64,
-        awaiting_named_oldest_at: row.get(25)?,
+        archived_at: row.get(19)?,
+        awaiting_replies: row.get::<_, i64>(20)?.max(0) as u64,
+        awaiting_reply: row.get::<_, i64>(22)?.max(0) as u64,
+        awaiting_reply_exact: reply_count_exact(row.get::<_, i64>(22)?.max(0) as u64),
+        awaiting_thread_replies: row.get::<_, i64>(21)?.max(0) as u64,
+        awaiting_named_oldest_at: row.get(23)?,
     })
 }
 pub(super) fn reply_count_exact(count: u64) -> bool {

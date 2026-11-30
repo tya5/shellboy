@@ -315,11 +315,15 @@ async fn watch_detail_composes_saved_owner_facts_over_ipc() {
             INSERT INTO node(id,kind,created_at,payload_json) VALUES
                 ('watch-answer','message','2026-11-24T00:00:01Z','{"content":[{"type":"output_text","text":"visible saved answer"}]}'),
                 ('watch-pending','user','2026-11-24T00:00:02Z','{}');
+            UPDATE node SET turn_id='target-run', payload_bytes=octet_length(payload_json) WHERE id='watch-answer';
             UPDATE turn SET answer_node_id='watch-answer' WHERE id='target-run';
             INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,state,created_at)
                 VALUES('watch-receipt','watch-op','{}','thread','watch-pending','accepted','2026-11-24T00:00:02Z');
             INSERT INTO shell_execution(id,owner_run_id,turn_id,operation_id,state,cwd,shell_json,input_encoding,output_encoding,stdin_state,started_at)
-                VALUES('watch-shell','target-run','target-run','watch-shell-op','stopping','/','{"command":"echo watch"}','UTF-8','UTF-8','closed','2026-11-24T00:00:02Z');
+                VALUES('watch-shell','target-run','target-run','watch-shell-op','stopping','/','{"command":"echo watch"}','UTF-8','UTF-8','closed','2026-11-24T00:00:01Z');
+            WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<127)
+            INSERT INTO shell_execution(id,owner_run_id,turn_id,operation_id,state,cwd,shell_json,input_encoding,output_encoding,stdin_state,started_at)
+            VALUES ('watch-extra-128','target-run','target-run','watch-extra-op-128','stopping','/','{}','UTF-8','UTF-8','closed','2026-11-24T00:00:02Z');
         "#)?;
         Ok(())
     }).await.unwrap();
@@ -377,6 +381,7 @@ async fn watch_detail_composes_saved_owner_facts_over_ipc() {
     );
     assert_eq!(facts.pending_messages, Some((1, true)));
     let work = facts.work.as_ref().unwrap();
+    assert_eq!(work.shells, 128);
     assert_eq!(work.rows.len(), 1);
     assert_eq!(work.rows[0].state, "stopping");
     assert!(work.rows[0].label.contains("echo watch"));
@@ -386,9 +391,8 @@ async fn watch_detail_composes_saved_owner_facts_over_ipc() {
     refuse_pending.store(true, Ordering::Relaxed);
     owner.db.call(|db| {
         db.execute_batch(r#"
-            WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<128)
             INSERT INTO shell_execution(id,owner_run_id,turn_id,operation_id,state,cwd,shell_json,input_encoding,output_encoding,stdin_state,started_at)
-            SELECT 'watch-extra-'||i,'target-run','target-run','watch-extra-op-'||i,'stopping','/','{}','UTF-8','UTF-8','closed','2026-11-24T00:00:02Z' FROM n;
+            VALUES ('watch-extra-128','target-run','target-run','watch-extra-op-128','stopping','/','{}','UTF-8','UTF-8','closed','2026-11-24T00:00:02Z');
         "#)?;
         Ok(())
     }).await.unwrap();
@@ -413,7 +417,9 @@ async fn watch_detail_composes_saved_owner_facts_over_ipc() {
         Some("visible saved answer")
     );
     assert!(facts.shell_selection_limited);
-    assert!(facts.work.as_ref().unwrap().rows.is_empty());
+    let work = facts.work.as_ref().unwrap();
+    assert_eq!(work.shells, 128);
+    assert!(work.rows.is_empty());
     server.shutdown().await.unwrap();
     relay.await.unwrap();
     serving.await.unwrap();
