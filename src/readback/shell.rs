@@ -290,7 +290,7 @@ fn active_by_run(db: &Connection, ids: &[String], window: &Window) -> Result<Val
     let items = project_rows(db, rows)?;
     let filters = ShellListFilters {
         execution_ids: None,
-        active_run_ids: Some(ids.into()),
+        active_run_ids: Some(ids.to_vec()),
         thread_id: None,
         since: None,
         until: None,
