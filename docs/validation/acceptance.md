@@ -2,11 +2,13 @@
 
 ## Core v0.20.0 release readiness
 
-Draft as of 2026-11-30 UTC. The [draft release notes](../release-v0.20.0.md) describe Core `main` at `8167069` (IPC 69, owner database schema 80), compared with the `v0.19.0` tag. This is the draft baseline, not a release candidate. No final release candidate is selected. Do not carry forward earlier release or task-branch results as candidate evidence.
+The candidate is the commit that updates this table and sets the Core version to
+0.20.0, on base `1f81dd6cf0482495c99b67a5264beeecc32f15b9`. Resolve it on `task/core-v020-prepare` before running
+checks. Earlier releases or task-branch results are not candidate evidence. Dates are UTC.
 
 | Check | Status | Where | Command or method | Result | Date (UTC) |
 | --- | --- | --- | --- | --- | --- |
-| Source candidate SHA | Pending | Core repository | Resolve the final release commit and record IPC and database schema | No candidate selected. | - |
+| Source candidate SHA | Identified, untagged | `task/core-v020-prepare` | Resolve the commit containing this release preparation | This commit; IPC 71, schema 80. | 2026-11-30 |
 | Hosted CI: Linux, Windows, macOS | Pending | GitHub Actions | On the exact candidate SHA, require `Tests` to pass on Ubuntu and Windows and `Run macOS test shard with timing records` to pass on both macOS shards; build-only success does not qualify | No candidate result. | - |
 | Published packages and installed binaries | Not run | Hosted runners and physical devices | Verify published checksums and install the matching package; record runners and devices separately | No v0.20.0 archive or installation verified. | - |
 | Real-host upgrade and recovery | Not run | Real owner host | Verify backup, upgrade and rollback on a clone before any authorized real-data swap | No v0.20.0 swap verified. | - |

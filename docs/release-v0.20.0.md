@@ -1,13 +1,18 @@
 # Shellboy Core v0.20.0
 
-Draft, not tagged. The landed changes below are on the reviewed Core `main` baseline. The freeze checklist is not part of the release yet.
+This candidate includes the Core changes below and is not tagged.
 
 ## Terminal UI
+
+- **See why the owner did not start (#512):** Startup diagnostics report the observed lock refusal, child exit (with status when available), or a child still running without readiness, plus the selected data directory, owner log path, and one next step. On a contended attach deadline the TUI reports that no owner answered and preserves any observed child exit. Explicit `serve` refuses immediately on lock contention without claiming it probed the owner.
 
 - **Keep Threads where you can find them (#490):** The Thread list and Watch show newest-created Threads first. New activity no longer moves an existing row in creation order. For recent activity first, use `thread list --order updated` or set `order: updated` in IPC.
 - **Quit cleanly when the terminal closes:** If the terminal disconnects during the final screen cleanup after a termination signal, the TUI no longer turns that disconnect into a failed exit.
 
 ## Interface changes
+
+- **Read the named recipient of an exact message (#514):** `message.get` and `message get --message ID` return `named_recipient` with the admitted name for a named ask, including `human` for the human inbox. It is omitted when the ask has no named recipient. The exact read returns the immutable name alongside the current reply state without a discovery read.
+- **See ended Turns in the observed History window (#511):** `history.window` with `include_observation: true` returns `observation.ended_turn_ids` for completed, stopped, or failed Turns represented by its returned rows. The owner reads these facts in the same snapshot as History; the default response is unchanged.
 
 - **Tell a deleted Thread from a missing ID (#488, unit 1):** Exact `thread.list` requests can opt into `include_availability`. With 1–200 distinct IDs and no `root` or `state` filter, the `availability` array reports `available`, `deleted` (a retained deletion record), or `missing` for every ID in request order. Only available Threads have summaries; the exact read has no cursor. Without the option, the response shape is unchanged. This is IPC 63; no existing projection was removed.
 - **Know whether it is safe to try a refused operation again (#503):** `storage_limit` with `operation_epoch_rolled` means this request caused the roll and was not applied. An explicit new attempt needs an ID from the current epoch. `operation_expired` with `operation_epoch_stale` means this submission did not run, but without a retained receipt the owner cannot tell whether an earlier submission ran. Check saved state and History before trying again; do not retry automatically.
@@ -35,16 +40,10 @@ Core's artifact `owner_title` is unchanged.
 - **Check that proactive compaction completed before counting requests:** The regression test now identifies the current request by its user message and waits for its saved compaction report. This is a test correction, not a change to when Core compacts.
 - **Test-only reliability changes:** The external Thread-list test waits for the initial Threads page and its baseline row before recording page and generation counters and checking external CLI create/delete (#505). A focused owner-command test covers explicit attachment reload without sending or changing the selection (#507). Compact-preview tests no longer depend on unrelated database metadata counts, and frozen-submission failures report the draft selector and returned state (#508). The auto-compaction test verifies the threshold change at the next Run and Turn boundary without relying on provider arrival order; redundant timing- and fixture-dependent assertions were removed (#509). None of these changes alters product behavior.
 
-## Freeze checklist
-
-Move this item into the release notes if it lands by the cut; otherwise drop it. IPC and migration numbers are assigned at landing.
-
-- Pending — #511: Return saved Turn terminal facts from the same snapshot as the History cut.
-
 ## Upgrade notes
 
 - **Backup and pairing:** Back up the full data directory before starting a new owner. Request shutdown with `shellboy shutdown --data-dir DIR`, then confirm the old owner process has exited before upgrading. The command reply only confirms acceptance; see [how to verify shutdown](guides/cli-reference.md#terminal-free-owner-startup-5). Upgrade the owner and its IPC clients together, verify the owner's protocol in `Welcome`, and regenerate typed clients with `shellboy protocol schema` from the selected release. Do not replay saved work or reuse cursors against a replacement owner.
-- **Landed IPC and schema:** Core `main` at `8167069` is at IPC 69 (up from 61 in v0.19.0) and owner database schema 80 (up from 79). [Protocol 62](design/protocol-versions/62.md) changes the default Thread order; [protocol 63](design/protocol-versions/63.md) adds opt-in exact Thread availability; [protocol 64](design/protocol-versions/64.md) distinguishes the two operation-epoch refusals; [protocol 65](design/protocol-versions/65.md) updates grouped usage; [protocol 66](design/protocol-versions/66.md) adds exact Turn summaries; [protocol 67](design/protocol-versions/67.md) adds exact Run summaries, History excerpts, Shell execution reads, and pending delivery counts; [protocol 68](design/protocol-versions/68.md) bounds configured connection names; [protocol 69](design/protocol-versions/69.md) adds active Shell selection and removes the bundled Running and Watch fields as their consumers switch to exact reads. The final versions may change if pending work lands.
+- **Landed IPC and schema:** This candidate uses IPC 71 (up from 61 in v0.19.0) and owner database schema 80 (up from 79). [Protocol 62](design/protocol-versions/62.md) changes the default Thread order; [protocol 63](design/protocol-versions/63.md) adds opt-in exact Thread availability; [protocol 64](design/protocol-versions/64.md) distinguishes the two operation-epoch refusals; [protocol 65](design/protocol-versions/65.md) updates grouped usage; [protocol 66](design/protocol-versions/66.md) adds exact Turn summaries; [protocol 67](design/protocol-versions/67.md) adds exact Run summaries, History excerpts, Shell execution reads, and pending delivery counts; [protocol 68](design/protocol-versions/68.md) bounds configured connection names; [protocol 69](design/protocol-versions/69.md) adds active Shell selection and removes the bundled Running and Watch fields as their consumers switch to exact reads. [Protocol 70](design/protocol-versions/70.md) adds ended Turns to observed History windows; [protocol 71](design/protocol-versions/71.md) adds the named recipient to exact message reads.
 
 | Surface | Before | After |
 | --- | --- | --- |
@@ -55,13 +54,17 @@ Move this item into the release notes if it lands by the cut; otherwise drop it.
 
 ## Verification
 
-See the [release readiness table](validation/acceptance.md#core-v0200-release-readiness). No final candidate has been selected. Results for v0.19.0 and individual task branches do not qualify v0.20.0. Exact-candidate hosted CI, installed binaries, real-host upgrade, live provider use, and real terminals remain unverified for this draft.
+See the [release readiness table](validation/acceptance.md#core-v0200-release-readiness). Results for v0.19.0 and individual task branches do not qualify this candidate. The verification record distinguishes hosted checks from installations, real-host upgrades, live provider use, and real terminals.
 
 ## 日本語
 
-タグ作成前のドラフトです。取り込み済みの変更と、リリース確定時に確認する項目を分けています。
+以下は Shellboy Core のリリース候補に含まれる変更です。タグはまだ作成していません。
 
 ### ターミナルUIとインターフェース
+
+- **オーナーが起動しなかった理由を表示 (#512):** 起動時に確認できたロックの取得拒否、起動したプロセスの終了（取得できた場合は終了ステータス）、または準備ができないままプロセスが稼働していることを表示します。選択されたデータディレクトリ、オーナーログのパス、次に行う操作も示します。ロックが保持されている状態で TUI の接続期限を迎えた場合は、期限までに応答がなかったことを示し、確認済みの終了情報も残します。明示的な `serve` は応答の有無を確認せず、ロック取得拒否を直ちに返します。
+- **メッセージを ID 指定で読み取り、名前宛ての依頼の宛先を確認 (#514):** `message.get` と `message get --message ID` は、名前宛ての依頼に対し、受理時の宛先を `named_recipient` に返します。人間の受信箱は `human` です。名前宛てでなければこの項目は省略します。一覧を読み直さず、変更されない宛先と現在の返信状態を一緒に確認できます。
+- **観測した履歴ウィンドウで終了済みの Turn を確認 (#511):** `include_observation: true` を指定した `history.window` は、返した行に対応する完了・停止・失敗済みの Turn ID を `observation.ended_turn_ids` に返します。履歴と終了状態は同じスナップショットから読み取ります。既定の応答は変わりません。
 
 - **Thread の位置を作成順で維持 (#490):** Thread 一覧と Watch は作成日時が新しい順に表示し、新しい活動があっても行は移動しません。活動の新しい順に読むには `updated` を明示してください。以前のカーソルは破棄するか、同じ条件で `updated` を明示して続けます。ID 指定の読み取りでは順序を省略するか `created` を指定してください。
 - **端末が閉じても正常に終了:** 終了シグナルを受けた後、画面を片付ける途中で端末が切断されても、TUI の終了を失敗扱いにしません。
@@ -87,14 +90,8 @@ See the [release readiness table](validation/acceptance.md#core-v0200-release-re
 
 - **テストのみの変更:** Thread 一覧のテストでは、初回ページの受信と既存行が一覧にあることを確認してから、ページ数と一覧の世代番号を記録し、外部 CLI による作成・削除を検証します (#505)。明示的な添付の再読み込みでは、送信や選択の変更が起きないことをオーナーコマンドで検証します (#507)。コンパクションのプレビューは無関係な DB メタデータの件数に依存せず、確定済み送信の検証に失敗した場合は下書きの指定値と応答状態を示します (#508)。自動コンパクションのしきい値変更は、プロバイダーへの要求の到着順ではなく、次の Run と Turn の境界で検証します。タイミングやフィクスチャに依存する重複した検証は削除しました (#509)。製品の動作は変わりません。
 
-### リリース確定時の確認項目
-
-確定までに取り込まれた項目だけを本文に移し、残りは削除します。IPC とマイグレーションの番号は取り込み時に決まります。
-
-- 保留 — #511: 履歴の読み取りと同じスナップショットから、Turn の保存済み終了情報を返します。
-
 ### アップグレードと検証
 
-データディレクトリ全体をバックアップしてください。`shellboy shutdown --data-dir DIR` で終了を要求し、旧オーナーのプロセスが終了したことを確認してから、オーナーと IPC クライアントを一緒に更新してください。コマンドの応答は要求の受理を示すだけです。[終了の確認方法](guides/cli-reference.md#terminal-free-owner-startup-5)を参照してください。`8167069` 時点の Core `main` は IPC 69、オーナー DB スキーマ 80 です。IPC 62 は Thread の既定順、63 は ID 指定時の存在状態、64 は操作エポックによる拒否理由、65 は使用量集計の変更、66 は ID 指定の Turn 読み取り、67 は ID 指定の Run、履歴の抜粋、Shell 実行、配信件数の読み取り、68 は接続名の上限、69 は稼働中 Shell の指定読み取りと、Running および Watch の個別読み取りへの切り替えです。保留中の変更の番号は取り込み時に決まります。クライアントの型は対象リリースの `shellboy protocol schema` で再生成してください。
+データディレクトリ全体をバックアップしてください。`shellboy shutdown --data-dir DIR` で終了を要求し、旧オーナーのプロセスが終了したことを確認してから、オーナーと IPC クライアントを一緒に更新してください。コマンドの応答は要求の受理を示すだけです。[終了の確認方法](guides/cli-reference.md#terminal-free-owner-startup-5)を参照してください。この候補は IPC 71、オーナー DB スキーマ 80 です。IPC 62 は Thread の既定順、63 は ID 指定時の存在状態、64 は操作エポックによる拒否理由、65 は使用量集計の変更、66 は ID 指定の Turn 読み取り、67 は ID 指定の Run、履歴の抜粋、Shell 実行、配信件数の読み取り、68 は接続名の上限、69 は稼働中 Shell の指定読み取りと、Running および Watch の個別読み取りへの切り替えです。IPC 70 は観測した履歴ウィンドウでの終了済み Turn、71 は ID 指定で読み取ったメッセージの名前宛先を追加します。クライアントの型は対象リリースの `shellboy protocol schema` で再生成してください。
 
-[リリース準備の検証表](validation/acceptance.md#core-v0200-release-readiness)を参照してください。候補コミットでのホスト CI、インストール、実データの更新、実プロバイダー、実端末はこのドラフトでは未検証です。
+[リリース準備の検証表](validation/acceptance.md#core-v0200-release-readiness)を参照してください。候補コミットの CI と、インストール、実データの更新、実プロバイダー、実端末での検証は分けて記録します。
