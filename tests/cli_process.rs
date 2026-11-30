@@ -707,6 +707,7 @@ async fn attach_reports_lock_contention_when_the_selected_owner_never_answers() 
     assert_eq!(error.details.unwrap()["reason"], "owner_lock_held");
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn headless_non_utf8_data_directory_is_a_startup_error_not_a_json_panic() {
     use std::os::unix::ffi::OsStringExt;
