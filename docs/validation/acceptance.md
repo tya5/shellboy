@@ -1,5 +1,17 @@
 # Validation record
 
+## Core v0.20.0 release readiness
+
+Draft as of 2026-11-30 UTC. Source review for the [draft release notes](../release-v0.20.0.md) compared published Core `main` with the `v0.19.0` tag and verified IPC 64 and owner database schema 79 on main. No final release candidate is selected. Do not carry forward earlier release or task-branch results as candidate evidence.
+
+| Check | Status | Where | Command or method | Result | Date (UTC) |
+| --- | --- | --- | --- | --- | --- |
+| Source candidate SHA | Pending | Core repository | Resolve the final release commit and record IPC and database schema | No candidate selected. | - |
+| Hosted CI: Linux, Windows, macOS | Pending | GitHub Actions | Run `Rust checks` on the exact candidate, including both macOS shards | No candidate result. | - |
+| Published packages and installed binaries | Not run | Hosted runners and physical devices | Verify published checksums and install the matching package; record runners and devices separately | No v0.20.0 archive or installation verified. | - |
+| Real-host upgrade and recovery | Not run | Real owner host | Verify backup, upgrade and rollback on a clone before any authorized real-data swap | No v0.20.0 swap verified. | - |
+| Live provider and interactive terminal | Not run | Real host and macOS, Linux, and Windows terminals | Record live request and terminal attach, quit, reopen, and draft/view restoration separately | No v0.20.0 live or real-terminal evidence. | - |
+
 ## Core v0.19.0 release readiness
 
 This table records release evidence for tag `v0.19.0` at `ee82d3d31df90cdb39ea3e80c4f59b761cf84f8d`.

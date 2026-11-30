@@ -2,10 +2,11 @@
 
 ## Current main
 
-Core v0.18.0 is published (IPC 58, owner database migration 78).
-Current main is ahead of that release, at IPC 60 and owner database migration 79.
-See the [effective specification](../design/effective-spec.md)
-and the [release readiness table](../validation/acceptance.md#core-v0180-release-readiness).
+Core v0.19.0 is published (IPC 61, owner database migration 79).
+Core main includes IPC 64 and still uses owner database schema 79. See the
+[v0.20.0 draft release notes](../release-v0.20.0.md),
+[release readiness table](../validation/acceptance.md#core-v0200-release-readiness),
+and [effective specification](../design/effective-spec.md).
 
 - **Terminal and owner:** #311 landed. The TUI attaches to the selected owner or
   starts a detached one on confirmed absence. Quitting the TUI does not stop the
