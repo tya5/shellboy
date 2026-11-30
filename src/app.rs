@@ -25,6 +25,7 @@ fn io_error(error: std::io::Error) -> ApiError {
 /// actual writer have released it; cancelling an observer does not release early.
 pub struct OwnerLock {
     _file: File,
+    stage_active: Arc<std::sync::atomic::AtomicBool>,
     #[cfg(windows)]
     directory: PathBuf,
 }
@@ -33,6 +34,8 @@ impl Drop for OwnerLock {
         // Closing only our descriptor can leave flock held by a fork/dup of
         // the same open-file description. The last legitimate owner releases
         // exclusion explicitly, after the DB writer has dropped its Arc too.
+        self.stage_active
+            .store(false, std::sync::atomic::Ordering::Release);
         let _ = FileExt::unlock(&self._file);
     }
 }
@@ -124,7 +127,7 @@ impl OwnerLock {
             )
             .hint("Run shellboy status for the selected data directory to see the last recorded startup process, if available.")
             .details(
-                serde_json::json!({"reason": if error.raw_os_error() == fs2::lock_contended_error().raw_os_error() {
+                serde_json::json!({"reason": if is_owner_lock_contended(&error) {
                     "owner_lock_held"
                 } else {
                     "owner_lock_unavailable"
@@ -135,6 +138,7 @@ impl OwnerLock {
         // a subsequent directory-setup failure also explicitly unlocks it.
         let owner = Arc::new(Self {
             _file: file,
+            stage_active: Arc::new(std::sync::atomic::AtomicBool::new(true)),
             #[cfg(windows)]
             directory: resolved.clone(),
         });
@@ -144,6 +148,10 @@ impl OwnerLock {
         }
         Ok((owner, report))
     }
+}
+
+pub(crate) fn is_owner_lock_contended(error: &std::io::Error) -> bool {
+    error.raw_os_error() == fs2::lock_contended_error().raw_os_error()
 }
 
 /// Open the authority file without following a replaced lock path. When
@@ -454,9 +462,14 @@ impl DataOwner {
         let lock_started = std::time::Instant::now();
         progress(StartupStage::OwnerLock, language, motion);
         let directory = loaded.data_dir.clone();
+        let instance = uuid::Uuid::new_v4();
         let (lock, stages) = tokio::task::spawn_blocking(move || {
             OwnerLock::acquire_reporting(&directory, |directory, lock| {
-                let writer = startup_stage::Writer::start(directory.to_owned(), lock.clone());
+                let writer = startup_stage::Writer::start(
+                    directory.to_owned(),
+                    instance,
+                    lock.stage_active.clone(),
+                );
                 writer.record(StartupStage::OwnerLock);
                 writer
             })
@@ -567,7 +580,7 @@ impl DataOwner {
         for failure in report.failures {
             diagnostics.record_tool_repair_failure(failure);
         }
-        let instance_id = uuid::Uuid::new_v4().to_string();
+        let instance_id = instance.to_string();
         Ok(Self {
             operation_epoch: crate::control::OperationEpoch::new(&instance_id),
             instance_id,

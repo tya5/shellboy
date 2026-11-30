@@ -74,17 +74,10 @@ impl AtomicFile {
         &self.temporary
     }
 
-    pub(crate) fn publish(self, target: &Path) -> io::Result<()> {
-        self.file
-            .as_ref()
-            .expect("temporary file is open")
-            .sync_all()?;
-        self.publish_snapshot(target)
-    }
-
-    /// Atomically replace a diagnostic snapshot without a durability flush.
-    pub(crate) fn publish_snapshot(mut self, target: &Path) -> io::Result<()> {
-        drop(self.file.take());
+    pub(crate) fn publish(mut self, target: &Path) -> io::Result<()> {
+        let file = self.file.take().expect("temporary file is open");
+        file.sync_all()?;
+        drop(file);
         let renamed = std::fs::rename(&self.temporary, target);
         #[cfg(windows)]
         let renamed = renamed.map_err(|error| windows::diagnose_rename_error(target, error));

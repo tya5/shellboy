@@ -172,7 +172,7 @@ async fn wait_for_owner(
             .map(|pid| (pid, chrono::Utc::now().to_rfc3339()))
     });
     let mut exit_status = None;
-    let mut lock_held = child.is_none();
+    let mut lock_held = child.is_none().then_some(true);
     let readiness = async {
         loop {
             if let Some(welcome) = crate::ipc::probe_selected(data).await? {
@@ -181,8 +181,9 @@ async fn wait_for_owner(
             if let Some(status) = observe_exit(child)? {
                 exit_status = Some(status);
                 *child = None;
+                lock_held = None;
                 let free = inspect_owner_lock(data).await?;
-                lock_held = !free;
+                lock_held = Some(!free);
                 if free {
                     // A concurrent owner may have published readiness since the last probe.
                     return crate::ipc::probe_selected(data)
@@ -194,26 +195,18 @@ async fn wait_for_owner(
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
     };
-    let deadline = Instant::now() + Duration::from_secs(30);
-    let (ready, record) = crate::app::startup_stage::observe_while(
-        data,
-        tokio::time::timeout_at(deadline, readiness),
-    )
-    .await;
-    let result = match ready {
-        Ok(result) => result,
-        Err(_) => {
-            // The deadline can interrupt a probe before the loop observes an exit.
-            Err(match observe_exit(child) {
-                Ok(status) => owner_not_ready(status.or(exit_status), lock_held),
-                Err(error) => error,
-            })
-        }
-    };
+    let result =
+        match tokio::time::timeout_at(Instant::now() + Duration::from_secs(30), readiness).await {
+            Ok(result) => result,
+            Err(_) => {
+                // The deadline can interrupt a probe before the loop observes an exit.
+                Err(match observe_exit(child) {
+                    Ok(status) => owner_not_ready(status.or(exit_status), lock_held),
+                    Err(error) => error,
+                })
+            }
+        };
     result.map_err(|mut error| {
-        if let Some(record) = record {
-            error = crate::app::startup_stage::add_last_record(error, record);
-        }
         if let Some((pid, launched_at)) = launched {
             error.message.push_str(&format!(
                 "\nDetached launch: PID {pid}, launched at {launched_at}."
@@ -233,8 +226,8 @@ fn observe_exit(child: &mut Option<DetachedChild>) -> Result<Option<ExitStatus>,
         .map_err(|_| attach_error("Cannot check whether the detached owner is still running"))
 }
 
-fn owner_not_ready(exit_status: Option<ExitStatus>, lock_held: bool) -> ApiError {
-    let (reason, mut message) = if lock_held {
+fn owner_not_ready(exit_status: Option<ExitStatus>, lock_held: Option<bool>) -> ApiError {
+    let (reason, mut message) = if lock_held == Some(true) {
         (
             "owner_lock_held",
             "Another owner held the lock for this data directory, but did not become reachable."
@@ -251,7 +244,7 @@ fn owner_not_ready(exit_status: Option<ExitStatus>, lock_held: bool) -> ApiError
             "The detached owner is still running, but did not become reachable in time.".to_owned(),
         )
     };
-    let mut details = json!({"reason": reason});
+    let mut details = json!({"reason": reason, "lock_held": lock_held});
     if let Some(status) = exit_status {
         message.push_str(&format!(" Detached owner status: {status}."));
         details["exit_status"] = json!(status.to_string());
@@ -300,7 +293,7 @@ fn profile_is_unowned(data: &std::path::Path) -> Result<bool, ApiError> {
                 .map_err(|_| attach_error("Cannot release owner lock inspection"))?;
             Ok(true)
         }
-        Err(error) if error.kind() == fs2::lock_contended_error().kind() => Ok(false),
+        Err(error) if crate::app::is_owner_lock_contended(&error) => Ok(false),
         Err(_) => Err(attach_error(
             "The selected owner lock state cannot be verified",
         )),
@@ -538,11 +531,6 @@ mod detached_tests {
     #[tokio::test(start_paused = true)]
     async fn startup_timeout_reports_live_child_and_independent_startup_record() {
         let root = tempfile::tempdir().unwrap();
-        std::fs::write(
-            root.path().join("startup-stage.json"),
-            br#"{"stage":"owner_lock","pid":42,"started_at":"2026-11-30T09:50:00Z"}"#,
-        )
-        .unwrap();
         let process = tokio::process::Command::new("/bin/cat")
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
@@ -551,19 +539,30 @@ mod detached_tests {
             .unwrap();
         let pid = process.id().unwrap();
         let mut child = Some(super::DetachedChild(process));
-        let result = super::wait_for_owner(root.path(), &mut child).await;
+        let error = {
+            let wait = super::wait_for_owner(root.path(), &mut child);
+            tokio::pin!(wait);
+            assert!(futures_util::poll!(&mut wait).is_pending());
+            std::fs::write(
+                root.path().join("startup-stage.json"),
+                br#"{"instance":"025cf138-d963-428f-8b27-d3ab5888445a","stage":"database_migration","pid":42,"started_at":"2026-11-30T09:50:00Z"}"#,
+            ).unwrap();
+            wait.await.err().expect("owner should not be ready")
+        };
         if let Some(mut child) = child {
             child.0.kill().await.unwrap();
         }
-        let details = result
-            .err()
-            .expect("owner should not be ready")
-            .details
-            .unwrap();
+        let mut error = error;
+        let record = crate::app::startup_stage::read(root.path()).await.unwrap();
+        crate::app::startup_stage::present_last_record(&mut error, record);
+        let details = error.details.unwrap();
         assert_eq!(details["reason"], "owner_still_starting");
         assert_eq!(details["detached_pid"], pid);
         assert_eq!(details["last_startup_record"]["pid"], 42);
-        assert_eq!(details["last_startup_record"]["stage"], "owner_lock");
+        assert_eq!(
+            details["last_startup_record"]["stage"],
+            "database_migration"
+        );
     }
 
     #[test]

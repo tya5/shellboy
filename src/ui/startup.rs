@@ -290,22 +290,32 @@ pub fn wait<T>(
     result: &Receiver<Result<Option<T>, ApiError>>,
     cancel: &CancellationToken,
 ) -> io::Result<Result<Option<T>, ApiError>> {
-    wait_inner(session, stages, result, cancel, None, Instant::now())
+    wait_inner(session, stages, result, None, cancel, None, Instant::now())
 }
 pub fn wait_with_termination<T>(
     session: &mut TerminalSession,
     stages: &watch::Receiver<crate::app::StartupProgress>,
     result: &Receiver<Result<Option<T>, ApiError>>,
+    record: &Receiver<crate::app::startup_stage::Record>,
     cancel: &CancellationToken,
     termination: &super::termination::Termination,
     start: Instant,
 ) -> io::Result<Result<Option<T>, ApiError>> {
-    wait_inner(session, stages, result, cancel, Some(termination), start)
+    wait_inner(
+        session,
+        stages,
+        result,
+        Some(record),
+        cancel,
+        Some(termination),
+        start,
+    )
 }
 fn wait_inner<T>(
     session: &mut TerminalSession,
     stages: &watch::Receiver<crate::app::StartupProgress>,
     result: &Receiver<Result<Option<T>, ApiError>>,
+    record: Option<&Receiver<crate::app::startup_stage::Record>>,
     cancel: &CancellationToken,
     termination: Option<&super::termination::Termination>,
     start: Instant,
@@ -343,6 +353,12 @@ fn wait_inner<T>(
                 }
                 Err(TryRecvError::Empty) => {}
             }
+        }
+        if let Some(error) = screen.error.as_mut()
+            && let Some(record) = record.and_then(|record| record.try_recv().ok())
+        {
+            crate::app::startup_stage::present_last_record(error, record);
+            drawn = None;
         }
         // Owner readiness is independent of capability-response arrival.
         if ready.is_some() {

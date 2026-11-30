@@ -494,7 +494,7 @@ fn startup_stage_status_keeps_unavailable_exit_and_prints_last_stage() {
     assert!(status().is_null());
     std::fs::write(
         root.path().join("startup-stage.json"),
-        br#"{"stage":"database_migration","pid":42,"started_at":"2026-11-30T09:50:00Z"}"#,
+        br#"{"instance":"025cf138-d963-428f-8b27-d3ab5888445a","stage":"database_migration","pid":42,"started_at":"2026-11-30T09:50:00Z"}"#,
     )
     .unwrap();
     let record = status();

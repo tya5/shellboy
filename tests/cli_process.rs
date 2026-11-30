@@ -608,16 +608,21 @@ async fn headless_ready_accepts_cli_after_stdin_eof_and_rejects_duplicate_owner(
             &shellboy::config::PathEnvironment::current(),
         )
         .unwrap();
-        for _ in 0..2 {
-            let attached = shellboy::serve::attach_or_start(
-                &profile,
-                &tokio_util::sync::CancellationToken::new(),
-            )
-            .await
-            .unwrap()
+        let record = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(data.join("startup-stage.json"))
             .unwrap();
-            assert_eq!(attached.instance_id, ready["instance_id"].as_str().unwrap());
-        }
+        fs2::FileExt::lock_exclusive(&record).unwrap();
+        let attached =
+            shellboy::serve::attach_or_start(&profile, &tokio_util::sync::CancellationToken::new())
+                .await
+                .unwrap()
+                .unwrap();
+        drop(record);
+        assert_eq!(attached.instance_id, ready["instance_id"].as_str().unwrap());
         for _ in 0..2 {
             let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_shellboy"))
                 .arg("--data-dir")
@@ -2330,22 +2335,8 @@ async fn tui_owner_startup_reports_a_held_lock_and_selected_paths() {
         profile.config_path.unwrap().to_string_lossy().as_ref()
     );
     assert_eq!(
-        details["startup_log"],
-        profile
-            .data_dir
-            .join("logs/shellboy.log")
-            .to_string_lossy()
-            .as_ref()
-    );
-    assert_eq!(details["last_startup_record"]["pid"], std::process::id());
-    assert!(details["last_startup_record"]["stage"].is_string());
-    assert!(
-        chrono::DateTime::parse_from_rfc3339(
-            details["last_startup_record"]["started_at"]
-                .as_str()
-                .unwrap()
-        )
-        .is_ok()
+        std::path::Path::new(details["startup_log"].as_str().unwrap()),
+        profile.data_dir.join("logs").join("shellboy.log")
     );
     assert!(error.hint.is_some());
     let output = Command::new(env!("CARGO_BIN_EXE_shellboy"))
@@ -2384,9 +2375,13 @@ async fn tui_owner_startup_reports_a_held_lock_and_selected_paths() {
         status["error"]["details"]["last_startup_record"]["pid"],
         std::process::id()
     );
-    assert_eq!(
-        status["error"]["details"]["last_startup_record"]["started_at"],
-        details["last_startup_record"]["started_at"]
+    assert!(
+        chrono::DateTime::parse_from_rfc3339(
+            status["error"]["details"]["last_startup_record"]["started_at"]
+                .as_str()
+                .unwrap()
+        )
+        .is_ok()
     );
     assert!(status["error"]["details"]["last_startup_record"]["stage"].is_string());
     owner.shutdown().await.unwrap();

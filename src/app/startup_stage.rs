@@ -5,9 +5,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{
     fs::OpenOptions,
-    io::{self, Read, Write},
+    io::{self, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, OnceLock, mpsc},
+    sync::{
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
 };
 
 const FILE: &str = "startup-stage.json";
@@ -56,19 +60,30 @@ fn writer_started_at() -> Option<String> {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Record {
+    instance: uuid::Uuid,
     stage: StartupStage,
     pid: u32,
     started_at: String,
 }
 
-pub(crate) fn add_last_record(mut error: ApiError, record: Record) -> ApiError {
+impl Record {
+    pub fn attach_to(&self, error: &mut ApiError) {
+        let details = error.details.get_or_insert_with(|| json!({}));
+        if !details.is_object() {
+            *details = json!({"cause_details": details.take()});
+        }
+        details["last_startup_record"] = json!(self);
+    }
+}
+
+pub(crate) fn present_last_record(error: &mut ApiError, record: Record) {
     let stage = json!(record.stage);
     let stage = stage.as_str().unwrap_or_default();
     error.message.push_str(&format!(
         "\nLast startup record: PID {}, started at {}, stage {stage}. This record does not verify who holds the lock.",
         record.pid, record.started_at
     ));
-    error.details.get_or_insert_with(|| json!({}))["last_startup_record"] = json!(record);
+    record.attach_to(error);
     if error
         .details
         .as_ref()
@@ -77,7 +92,6 @@ pub(crate) fn add_last_record(mut error: ApiError, record: Record) -> ApiError {
     {
         error.hint = Some("In Task Manager or your system process viewer, confirm that the recorded PID and start time match an unresponsive Shellboy process before ending it and reopening Shellboy.".into());
     }
-    error
 }
 
 pub(crate) fn startup_context(
@@ -129,22 +143,21 @@ enum Update {
 }
 
 impl Writer {
-    pub(super) fn start(directory: PathBuf, lock: Arc<super::OwnerLock>) -> Self {
+    pub(super) fn start(directory: PathBuf, instance: uuid::Uuid, active: Arc<AtomicBool>) -> Self {
         let (wake, receive) = mpsc::sync_channel(1);
         let pending = Arc::new(Mutex::new(None));
         let slot = pending.clone();
         let _ = std::thread::Builder::new()
             .name("shellboy-startup-stage".into())
             .spawn(move || {
-                // Serialize with the next owner's writer, including during cleanup.
-                let _lock = lock;
                 while receive.recv().is_ok() {
                     let update = slot.lock().expect("stage slot is available").take();
                     match update {
-                        Some(Update::Stage(stage)) => publish(&directory, stage),
+                        Some(Update::Stage(stage)) => {
+                            let _ = commit(&directory, instance, &active, Some(stage));
+                        }
                         Some(Update::Clear(done)) => {
-                            let _ = remove_if_present(&directory.join(FILE));
-                            drop(_lock);
+                            let _ = commit(&directory, instance, &active, None);
                             let _ = done.send(());
                             break;
                         }
@@ -177,95 +190,110 @@ impl Writer {
     }
 }
 
-fn publish(directory: &Path, stage: StartupStage) {
-    let Some(started_at) = mark_start() else {
-        return;
-    };
-    let _ = (|| -> io::Result<()> {
-        let temporary = directory.join("startup-stage.tmp");
-        remove_if_present(&temporary)?;
-        let bytes = serde_json::to_vec(&Record {
-            stage,
-            pid: std::process::id(),
-            started_at: started_at.to_owned(),
-        })?;
-        let mut output = crate::atomic_file::AtomicFile::new(temporary, true)?;
-        output.file().write_all(&bytes)?;
-        output.publish_snapshot(&directory.join(FILE))
-    })();
-}
-
-fn remove_if_present(path: &Path) -> io::Result<()> {
-    match std::fs::remove_file(path) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        result => result,
-    }
-}
-
-/// Sample once without postponing the outcome of the readiness probe.
-pub(crate) async fn observe_while<T>(
+// Keep the snapshot inode stable. All participants serialize on this file,
+// never on the owner lock. A crash mid-write can leave an unreadable record.
+fn commit(
     directory: &Path,
-    work: impl std::future::Future<Output = T>,
-) -> (T, Option<Record>) {
-    tokio::pin!(work);
-    tokio::select! { biased;
-        result = &mut work => (result, None),
-        record = read(directory) => (work.await, record),
-    }
+    instance: uuid::Uuid,
+    active: &AtomicBool,
+    stage: Option<StartupStage>,
+) -> io::Result<()> {
+    let mut file = open_record(directory, true)?;
+    fs2::FileExt::lock_exclusive(&file)?;
+    commit_locked(&mut file, instance, active, stage)
 }
 
-/// Read the last startup record without connecting or opening the database.
+fn commit_locked(
+    file: &mut std::fs::File,
+    instance: uuid::Uuid,
+    active: &AtomicBool,
+    stage: Option<StartupStage>,
+) -> io::Result<()> {
+    if let Some(stage) = stage {
+        // OwnerLock revokes this flag before unlocking. If we are already past
+        // the check, a successor still cannot publish until this commit ends.
+        if active.load(Ordering::Acquire)
+            && let Some(started_at) = mark_start()
+        {
+            let bytes = serde_json::to_vec(&Record {
+                instance,
+                stage,
+                pid: std::process::id(),
+                started_at: started_at.to_owned(),
+            })?;
+            file.set_len(0)?;
+            file.write_all(&bytes)?;
+        }
+    } else if decode(file).is_some_and(|record| record.instance == instance) {
+        file.set_len(0)?;
+    }
+    Ok(())
+}
+
+fn open_record(directory: &Path, write: bool) -> io::Result<std::fs::File> {
+    let mut options = OpenOptions::new();
+    options
+        .read(true)
+        .write(write)
+        .create(write)
+        .truncate(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.custom_flags(windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let file = options.open(directory.join(FILE))?;
+    let metadata = file.metadata()?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if metadata.file_attributes()
+            & windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT
+            != 0
+        {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+    }
+    if !metadata.is_file() || metadata.file_type().is_symlink() {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    Ok(file)
+}
+
+fn decode(file: &mut std::fs::File) -> Option<Record> {
+    file.seek(SeekFrom::Start(0)).ok()?;
+    let mut bytes = Vec::new();
+    file.take(MAX_RECORD_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() as u64 > MAX_RECORD_BYTES {
+        return None;
+    }
+    let mut record: Record = serde_json::from_slice(&bytes).ok()?;
+    if record.pid == 0 {
+        return None;
+    }
+    record.started_at = chrono::DateTime::parse_from_rfc3339(&record.started_at)
+        .ok()?
+        .to_utc()
+        .to_rfc3339();
+    Some(record)
+}
+
+/// Read the last completed startup record without contacting the owner.
 pub async fn read(directory: &Path) -> Option<Record> {
-    let path = directory.join(FILE);
+    let directory = directory.to_owned();
     tokio::task::spawn_blocking(move || {
-        let mut options = OpenOptions::new();
-        options.read(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-        }
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::OpenOptionsExt;
-            options.custom_flags(
-                windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT,
-            );
-        }
-        let file = options.open(path).ok()?;
-        let metadata = file.metadata().ok()?;
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::MetadataExt;
-            if metadata.file_attributes()
-                & windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT
-                != 0
-            {
-                return None;
-            }
-        }
-        if !metadata.is_file()
-            || metadata.file_type().is_symlink()
-            || metadata.len() > MAX_RECORD_BYTES
-        {
-            return None;
-        }
-        let mut bytes = Vec::new();
-        file.take(MAX_RECORD_BYTES + 1)
-            .read_to_end(&mut bytes)
-            .ok()?;
-        if bytes.len() as u64 > MAX_RECORD_BYTES {
-            return None;
-        }
-        let mut record: Record = serde_json::from_slice(&bytes).ok()?;
-        if record.pid == 0 {
-            return None;
-        }
-        record.started_at = chrono::DateTime::parse_from_rfc3339(&record.started_at)
-            .ok()?
-            .to_utc()
-            .to_rfc3339();
-        Some(record)
+        let mut file = open_record(&directory, false).ok()?;
+        fs2::FileExt::try_lock_shared(&file).ok()?;
+        decode(&mut file)
     })
     .await
     .ok()?
@@ -276,13 +304,67 @@ mod tests {
     use super::*;
 
     #[test]
+    fn delayed_stage_write_and_cleanup_cannot_exclude_or_replace_a_successor() {
+        let directory = tempfile::tempdir().unwrap();
+        let dir = directory.path();
+        let old = super::super::OwnerLock::acquire(dir).unwrap();
+        let old_active = old.stage_active.clone();
+        let old_instance = uuid::Uuid::new_v4();
+        let mut blocked = open_record(dir, true).unwrap();
+        fs2::FileExt::lock_exclusive(&blocked).unwrap();
+        std::thread::scope(|scope| {
+            let (started, waiting) = mpsc::channel();
+            let delayed = scope.spawn(move || {
+                let mut file = open_record(dir, true).unwrap();
+                started.send(()).unwrap();
+                fs2::FileExt::lock_exclusive(&file).unwrap();
+                commit_locked(
+                    &mut file,
+                    old_instance,
+                    &old_active,
+                    Some(StartupStage::Database),
+                )
+                .unwrap();
+                commit_locked(&mut file, old_instance, &old_active, None).unwrap();
+            });
+            waiting.recv().unwrap();
+            drop(old);
+            // Acquire exclusion and publish a successor while the old writer
+            // is still unable to commit. Release the fixture lock before asserting.
+            let next = super::super::OwnerLock::acquire(dir);
+            let successor = uuid::Uuid::new_v4();
+            let write = next.as_ref().ok().map(|next| {
+                commit_locked(
+                    &mut blocked,
+                    successor,
+                    &next.stage_active,
+                    Some(StartupStage::Endpoint),
+                )
+            });
+            drop(blocked);
+            delayed.join().unwrap();
+            write
+                .expect("diagnostics must not hold owner exclusion")
+                .unwrap();
+            let mut file = open_record(dir, false).unwrap();
+            assert_eq!(decode(&mut file).unwrap().instance, successor);
+        });
+    }
+
+    #[test]
     fn startup_stage_migration_crash_child() {
         let Some(directory) = std::env::var_os("SB_STARTUP_STAGE_CRASH_FIXTURE") else {
             return;
         };
         let directory = PathBuf::from(directory);
         let _owner = super::super::OwnerLock::acquire(&directory).unwrap();
-        publish(&directory, StartupStage::DatabaseMigration);
+        commit(
+            &directory,
+            uuid::Uuid::new_v4(),
+            &_owner.stage_active,
+            Some(StartupStage::DatabaseMigration),
+        )
+        .unwrap();
         // Abrupt process exit bypasses lock and snapshot cleanup.
         std::process::exit(42);
     }
