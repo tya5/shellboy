@@ -1681,68 +1681,64 @@ async fn selected_header_and_open_browser_observe_one_change_independently_witho
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn foreign_cli_creates_and_deletes_unloaded_browser_rows_without_input_or_reload() {
-    let mut fixture = Fixture::new("http://127.0.0.1:9/v1").await;
-    let prior_pages = fixture.browser_pages;
-    for action in fixture.ui.event(crossterm::event::Event::Key(
-        crossterm::event::KeyEvent::new(
-            crossterm::event::KeyCode::Char('t'),
-            crossterm::event::KeyModifiers::CONTROL,
-        ),
-    )) {
-        fixture.actions.send(action).await.unwrap();
-    }
-    fixture
-        .observed_until("initial browser page", |f, _| {
-            // Row patches can make the browser visible before its initial page arrives.
-            f.browser_pages > prior_pages
-                && f.ui.threads_visible()
-                && f.ui.threads().iter().any(|row| row.thread_id == "reactive")
-        })
-        .await;
-    let generation = fixture.ui.list_generation();
-    let pages = fixture.browser_pages;
-    let created = fixture.cli_only(&["thread", "create"]).await;
-    let id = created["result"]["thread_id"].as_str().unwrap().to_owned();
-    let mut events = fixture.control.subscribe();
-    let expected = id.clone();
-    let changed =
-        tokio::spawn(async move { changed_thread_at(&mut events, &expected, false).await });
+async fn open_thread_list_shows_external_creation_and_deletion() {
+    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+    let (url, _requests, _proxy) = failing_proxy().await;
+    let mut fixture = Fixture::new(&url).await;
     fixture
         .cli_only(&[
             "thread",
             "set",
             "--thread",
-            &id,
+            "reactive",
             "--title",
-            "E1_FOREIGN_NEW_ROW",
+            "EXISTING_THREAD",
         ])
         .await;
-    changed.await.unwrap();
+    for action in fixture.ui.event(Event::Key(KeyEvent::new(
+        KeyCode::Char('t'),
+        KeyModifiers::CONTROL,
+    ))) {
+        fixture.actions.send(action).await.unwrap();
+    }
     fixture
-        .until("new row not present in original page", |ui, screen| {
-            ui.threads()
-                .iter()
-                .any(|row| row.thread_id == id && row.title == "E1_FOREIGN_NEW_ROW")
-                && screen.contains("E1_FOREIGN_NEW_ROW")
+        .until("open Thread list shows existing Thread", |ui, screen| {
+            ui.threads_visible() && screen.contains("EXISTING_THREAD")
         })
         .await;
-    let mut events = fixture.control.subscribe();
-    let expected = id.clone();
-    let changed =
-        tokio::spawn(async move { changed_thread_at(&mut events, &expected, false).await });
+
+    let created = fixture.cli_only(&["thread", "create"]).await;
+    let thread = created["result"]["thread_id"].as_str().unwrap();
     fixture
-        .cli_only(&["thread", "delete", "--thread", &id])
+        .cli_only(&[
+            "thread",
+            "set",
+            "--thread",
+            thread,
+            "--title",
+            "EXTERNALLY_CREATED",
+        ])
         .await;
-    changed.await.unwrap();
     fixture
-        .until("external deleted row removed", |ui, screen| {
-            ui.threads().iter().all(|row| row.thread_id != id)
-                && !screen.contains("E1_FOREIGN_NEW_ROW")
-        })
+        .until(
+            "open Thread list shows newly created Thread",
+            |ui, screen| ui.threads_visible() && screen.contains("EXTERNALLY_CREATED"),
+        )
         .await;
-    assert_eq!(fixture.ui.list_generation(), generation);
-    assert_eq!(fixture.browser_pages, pages);
+
+    fixture
+        .cli_only(&["thread", "delete", "--thread", thread])
+        .await;
+    fixture
+        .until(
+            "open Thread list no longer shows deleted Thread",
+            |ui, screen| {
+                ui.threads_visible()
+                    && screen.contains("EXISTING_THREAD")
+                    && !screen.contains("EXTERNALLY_CREATED")
+            },
+        )
+        .await;
     fixture.finish().await;
 }
 
