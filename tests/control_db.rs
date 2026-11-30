@@ -4506,7 +4506,7 @@ async fn shell_list_selects_first_active_per_run_over_ipc() {
         let data = root.path().join("data");
         let args = ShellListArgs {
             execution_ids: None,
-            active_run_ids: Some(["busy", "z", "missing", "a"].map(str::to_owned).to_vec()),
+            active_run_ids: Some(["busy", "z", "missing", "a"].map(str::to_owned).into()),
             thread_id: None, since: None, until: None, command_contains: None, state: None,
             exit_code: None, limit: DEFAULT_LIST_LIMIT, cursor: None,
         };
