@@ -4550,6 +4550,8 @@ async fn exact_shell_execution_readback_over_ipc() {
                 INSERT INTO shell_execution(id,owner_run_id,turn_id,operation_id,state,cwd,shell_json,input_encoding,output_encoding,stdin_state,started_at,ended_at,exit_code)
                 VALUES ('old','run','turn','op-old','exited','/','{"command":"echo old"}','utf-8','utf-8','closed','2026-11-28T00:00:00Z','2026-11-28T00:01:00Z',0),
                        ('new','run','turn','op-new','exited','/','{"command":"echo new"}','utf-8','utf-8','closed','2026-11-29T00:00:00Z','2026-11-29T00:01:00Z',2);
+                INSERT INTO output_chunk(execution_id,sequence,stream,stream_offset,bytes,received_at)
+                VALUES('old',1,'stdout',0,X'61','2026-11-28T00:00:01Z'),('old',2,'stdout',1,X'62','2026-11-28T00:00:02Z');
             "#)?;
             Ok(())
         }).await.unwrap();
@@ -4573,6 +4575,7 @@ async fn exact_shell_execution_readback_over_ipc() {
         assert_eq!(items[0]["execution_id"], "old");
         assert_eq!(items[0]["command_excerpt"], "echo old");
         assert_eq!(items[0]["thread_id"], "thread");
+        assert_eq!(items[0]["last_output_at"], "2026-11-28T00:00:02Z");
         assert_eq!(items[1]["execution_id"], "new");
         assert_eq!(items[1]["exit_code"], 2);
         assert!(result.get("next_cursor").is_none());
