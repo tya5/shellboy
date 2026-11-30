@@ -1,7 +1,7 @@
 //! Bounded observations of work owned by the selected saved Run, from the
 //! owner's `shell.list` running rows and their waits.
 use crate::{
-    protocol::{ApiError, Command, ErrorCode, ShellWait, WaitCondition},
+    protocol::{ApiError, Command, ErrorCode, ShellWait, ThreadTitleFallback, WaitCondition},
     ui::live_work::{LiveWorkRow, LiveWorkSnapshot, LiveWorkTarget, WaitInfo, WaitTarget},
 };
 use std::time::{Duration, Instant};
@@ -50,6 +50,7 @@ struct RawRow {
     related: Option<String>,
     execution: String,
     label: Option<String>,
+    title_fallback: Option<ThreadTitleFallback>,
     description: Option<String>,
     state: String,
     started_at: Option<String>,
@@ -92,6 +93,7 @@ pub(super) fn assemble(
                     related: None,
                     execution: shell.execution_id.clone(),
                     label: None,
+                    title_fallback: None,
                     description: None,
                     state: "waiting".into(),
                     started_at: Some(wait.accepted_at.clone()),
@@ -107,6 +109,7 @@ pub(super) fn assemble(
                 related: shell.turn_id.clone(),
                 execution: shell.execution_id.clone(),
                 label: shell.command_excerpt.clone(),
+                title_fallback: None,
                 description: shell.description.clone(),
                 state: shell.state.clone(),
                 started_at: shell.started_at.clone(),
@@ -200,10 +203,7 @@ pub(super) async fn read(
         use crate::protocol::{RunListArgs, RunListResult, ThreadListArgs, ThreadListPage};
         use std::collections::{BTreeMap, BTreeSet};
         if run_ids.is_empty() {
-            return Ok::<_, ApiError>((
-                BTreeMap::<String, String>::new(),
-                Ok(BTreeMap::<String, String>::new()),
-            ));
+            return Ok::<_, ApiError>((BTreeMap::<String, String>::new(), Ok(BTreeMap::new())));
         }
         let runs: RunListResult = owner
             .call(Command::RunList(RunListArgs {
@@ -223,7 +223,7 @@ pub(super) async fn read(
                 .map(|page| {
                     page.items
                         .into_iter()
-                        .map(|row| (row.thread_id, row.title))
+                        .map(|row| (row.thread_id, (row.title, row.title_fallback)))
                         .collect()
                 })
         };
@@ -258,9 +258,11 @@ pub(super) async fn read(
                 Ok((runs, titles)) if runs.contains_key(run_id) => match titles {
                     Err(_) => row.target_read_failed = true,
                     Ok(titles) => {
-                        row.label = titles.get(&runs[run_id]).cloned();
-                        row.wait_target =
-                            row.label.is_some().then(|| WaitTarget::Run(run_id.clone()));
+                        if let Some((title, fallback)) = titles.get(&runs[run_id]) {
+                            row.label = Some(title.clone());
+                            row.title_fallback = *fallback;
+                            row.wait_target = Some(WaitTarget::Run(run_id.clone()));
+                        }
                     }
                 },
                 Ok(_) => {}
@@ -381,8 +383,11 @@ pub(super) fn prepare_in(
                                 "Unknown wait target"
                             ),
                         };
+                        let title = row.title_fallback.map(|fallback| {
+                            crate::thread_header::title_fallback(fallback, language)
+                        });
                         let name = label(
-                            row.label.as_deref(),
+                            title.as_deref().or(row.label.as_deref()),
                             if row.target_read_failed {
                                 crate::ui::i18n::local!(
                                     language,

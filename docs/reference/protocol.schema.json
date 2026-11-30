@@ -16956,6 +16956,16 @@
         "title": {
           "type": "string"
         },
+        "title_fallback": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ThreadTitleFallback"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "title_truncated": {
           "type": "boolean"
         },

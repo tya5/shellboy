@@ -2962,8 +2962,17 @@ pub(crate) fn thread_display_title(
     id: &str,
     stored: &str,
 ) -> Result<String> {
+    thread_title_projection(connection, id, stored).map(|(title, _)| title)
+}
+
+fn thread_title_projection(
+    connection: &Connection,
+    id: &str,
+    stored: &str,
+) -> Result<(String, Option<crate::protocol::ThreadTitleFallback>)> {
+    use crate::protocol::ThreadTitleFallback;
     if !stored.trim().is_empty() {
-        return Ok(stored.into());
+        return Ok((stored.into(), None));
     }
     let sources = [
         "SELECT n.payload_json FROM thread_path p JOIN node n ON n.id=p.node_id WHERE p.thread_id=?1 AND n.kind='user' ORDER BY p.ordinal",
@@ -2984,11 +2993,16 @@ pub(crate) fn thread_display_title(
                 continue;
             };
             if let Some(title) = title_from_user_payload(&payload) {
-                return Ok(title);
+                return Ok((title, None));
             }
         }
     }
-    Ok(if user_exists { "Untitled" } else { "Unsent" }.into())
+    let (title, fallback) = if user_exists {
+        ("Untitled", ThreadTitleFallback::Untitled)
+    } else {
+        ("Unsent", ThreadTitleFallback::NotSent)
+    };
+    Ok((title.into(), Some(fallback)))
 }
 
 fn message_source(

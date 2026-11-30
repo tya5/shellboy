@@ -308,7 +308,15 @@ async fn running_run_waits_resolve_the_owner_without_the_shell_bundle() {
     };
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-    let (_root, owner, control) = unbound_fixture("en").await;
+    use crate::config::UiLanguage::Ja;
+    use crate::ui::live_work::{LiveWorkTarget, WaitTarget};
+
+    let (_root, owner, control) = unbound_fixture("ja").await;
+    owner.db.call(|db| {
+        db.execute("UPDATE thread SET title='' WHERE id='independent'", [])?;
+        db.execute("INSERT INTO run(id,thread_id,state,created_at,ended_at)VALUES('earlier-run','independent','completed','2026-11-23T00:00:00Z','2026-11-23T00:01:00Z')", [])?;
+        Ok(())
+    }).await.unwrap();
     let (rpc, mut incoming) = tokio::sync::mpsc::channel::<Invocation>(16);
     let _server = LocalServer::bind(&owner, rpc).await.unwrap();
     let (dispatch, receive) = tokio::sync::mpsc::channel(16);
@@ -319,11 +327,13 @@ async fn running_run_waits_resolve_the_owner_without_the_shell_bundle() {
     let counted_threads = thread_batches.clone();
     let refuse = std::sync::Arc::new(AtomicBool::new(false));
     let refuse_runs = refuse.clone();
+    let refuse_titles = std::sync::Arc::new(AtomicBool::new(false));
+    let refuse_threads = refuse_titles.clone();
     let relay = tokio::spawn(async move {
         while let Some(invocation) = incoming.recv().await {
             match &invocation.request.command {
                 Command::ShellList(_) => {
-                    let items: Vec<_> = ["independent-run", "unknown-run", "independent-run"].into_iter().enumerate().map(|(n, target)| {
+                    let items: Vec<_> = ["independent-run", "unknown-run", "earlier-run"].into_iter().enumerate().map(|(n, target)| {
                         serde_json::json!({"execution_id":format!("exec-{n}"), "run_id":"target-run", "state":"running",
                             "wait":{"operation_id":format!("wait-{n}"), "accepted_at":"2026-11-24T00:00:00Z", "timeout_ms":30000, "condition_count":1,
                                 "first_condition":{"type":"run_ended", "run_id":target}, "target_thread_id":"thread"}})
@@ -334,7 +344,15 @@ async fn running_run_waits_resolve_the_owner_without_the_shell_bundle() {
                     ));
                 }
                 command => {
-                    if matches!(command, Command::RunList(_)) {
+                    assert!(
+                        !matches!(command, Command::ThreadGet(_)),
+                        "unexpected Thread point read"
+                    );
+                    if let Command::RunList(args) = command {
+                        assert_eq!(
+                            args.run_ids,
+                            ["earlier-run", "independent-run", "unknown-run"]
+                        );
                         counted.fetch_add(1, Ordering::Relaxed);
                         if refuse_runs.load(Ordering::Relaxed) {
                             let _ = invocation.reply.send(crate::protocol::Response::failure(
@@ -353,6 +371,16 @@ async fn running_run_waits_resolve_the_owner_without_the_shell_bundle() {
                             Some(["independent".to_owned()].as_slice())
                         );
                         counted_threads.fetch_add(1, Ordering::Relaxed);
+                        if refuse_threads.load(Ordering::Relaxed) {
+                            let _ = invocation.reply.send(crate::protocol::Response::failure(
+                                invocation.request.operation_id,
+                                crate::protocol::ApiError::new(
+                                    crate::protocol::ErrorCode::InvalidState,
+                                    "fixture refusal",
+                                ),
+                            ));
+                            continue;
+                        }
                     }
                     if dispatch.send(invocation).await.is_err() {
                         break;
@@ -365,39 +393,24 @@ async fn running_run_waits_resolve_the_owner_without_the_shell_bundle() {
         data_dir: &owner.loaded.data_dir,
         instance: &control.store.instance_id,
     };
-    let read = || {
-        super::live_work::read(
-            &client,
-            "thread",
-            "target-run",
-            3,
-            3,
-            crate::config::UiLanguage::En,
-        )
+    let read = || async {
+        let raw = super::live_work::read(&client, "thread", "target-run", 3, 3, Ja)
+            .await
+            .unwrap();
+        super::live_work::prepare_in(raw, Ja)
     };
-    let raw = read().await.unwrap();
-    let snapshot = super::live_work::prepare_in(raw, crate::config::UiLanguage::En);
-    refuse.store(true, Ordering::Relaxed);
-    let raw = read().await.unwrap();
-    let refused = super::live_work::prepare_in(raw, crate::config::UiLanguage::En);
-    relay.abort();
-    owner_task.abort();
-    assert_eq!(batches.load(Ordering::Relaxed), 2);
+    let snapshot = read().await;
     assert_eq!(thread_batches.load(Ordering::Relaxed), 1);
-    assert_eq!(snapshot.rows.len(), 3);
-    assert_eq!(refused.rows.len(), 3);
-    assert!(
-        refused
-            .rows
-            .iter()
-            .all(|row| row.wait_info.as_ref().unwrap().target.is_none())
-    );
-    assert_ne!(refused.rows[1].label, snapshot.rows[1].label);
-    assert!(snapshot.rows[0].label.contains("independent"));
-    assert!(matches!(
-        &snapshot.rows[0].wait_info.as_ref().unwrap().target,
-        Some(crate::ui::live_work::WaitTarget::Run(id)) if id == "independent-run"
-    ));
+    let localized =
+        crate::thread_header::title_fallback(crate::protocol::ThreadTitleFallback::NotSent, Ja);
+    for (position, id) in [(0, "independent-run"), (2, "earlier-run")] {
+        let row = &snapshot.rows[position];
+        assert!(row.label.contains(&localized));
+        assert!(matches!(
+            &row.wait_info.as_ref().unwrap().target,
+            Some(WaitTarget::Run(run)) if run == id
+        ));
+    }
     assert!(
         snapshot.rows[1]
             .wait_info
@@ -406,6 +419,43 @@ async fn running_run_waits_resolve_the_owner_without_the_shell_bundle() {
             .target
             .is_none()
     );
+
+    refuse_titles.store(true, Ordering::Relaxed);
+    let refused_titles = read().await;
+    refuse_titles.store(false, Ordering::Relaxed);
+    owner
+        .db
+        .call(|db| {
+            db.execute(
+                "UPDATE thread SET deleted_at='2026-11-24T00:00:00Z' WHERE id='independent'",
+                [],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let omitted_titles = read().await;
+    refuse.store(true, Ordering::Relaxed);
+    let refused_runs = read().await;
+    relay.abort();
+    owner_task.abort();
+
+    assert_eq!(batches.load(Ordering::Relaxed), 4);
+    assert_eq!(thread_batches.load(Ordering::Relaxed), 3);
+    for page in [&refused_titles, &omitted_titles, &refused_runs] {
+        assert_eq!(page.rows.len(), 3);
+        for (position, row) in page.rows.iter().enumerate() {
+            assert!(
+                matches!(&row.target, LiveWorkTarget::Wait { operation_id, .. }
+                if operation_id == &format!("wait-{position}"))
+            );
+            assert!(row.wait_info.as_ref().unwrap().target.is_none());
+        }
+    }
+    assert_ne!(refused_titles.rows[0].label, omitted_titles.rows[0].label);
+    assert_ne!(refused_titles.rows[2].label, omitted_titles.rows[2].label);
+    assert_eq!(refused_titles.rows[1].label, omitted_titles.rows[1].label);
+    assert_ne!(refused_runs.rows[1].label, snapshot.rows[1].label);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
