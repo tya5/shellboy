@@ -4492,7 +4492,9 @@ async fn shell_list_selects_first_active_per_run_over_ipc() {
               SELECT id,run,run,id,state,'/','{"command":"echo fixture"}','utf-8','utf-8','closed',started FROM samples;
               WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<129)
               INSERT INTO shell_execution(id,owner_run_id,turn_id,operation_id,state,cwd,shell_json,input_encoding,output_encoding,stdin_state,started_at)
-              SELECT 'busy-'||n,'busy','busy','busy-'||n,'running','/','{}','utf-8','utf-8','closed','2026-11-26T00:00:00Z' FROM seq;
+              SELECT 'busy-'||n,'busy','busy','busy-'||n,'running','/','{}','utf-8','utf-8','closed','2026-11-26T00:00:00Z' FROM seq
+              UNION ALL
+              SELECT 'z-extra-'||n,'z','z','z-extra-'||n,'running','/','{}','utf-8','utf-8','closed','2026-11-30T00:00:00Z' FROM seq WHERE n<=124;
               INSERT INTO output_chunk(execution_id,sequence,stream,stream_offset,bytes,received_at)
               VALUES('z-a',1,'stdout',0,X'61','2026-11-28T00:00:01Z'),('z-a',2,'stdout',1,X'62','2026-11-28T00:00:02Z');
             "#)?;
