@@ -18,6 +18,7 @@ fn shell_row(c: &Connection, id: &str, t: &str, at: &str, command: &str, exit: i
 }
 fn args() -> ShellListArgs {
     ShellListArgs {
+        execution_ids: None,
         thread_id: None,
         since: None,
         until: None,

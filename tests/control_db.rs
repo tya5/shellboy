@@ -4413,3 +4413,56 @@ async fn long_public_model_selection_round_trips_without_normalization() {
     }
     store.database.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn exact_shell_execution_readback_over_ipc() {
+    use shellboy::{control::Control, ipc};
+
+    crate::test_watchdog::watchdog("exact Shell execution readback", async {
+        let root = tempfile::tempdir().unwrap();
+        let owner = crate::runtime_features::owner(root.path(), "http://127.0.0.1:1/v1").await;
+        owner.db.call(|db| {
+            db.execute_batch(r#"
+                INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('thread','/','','p','m','now');
+                INSERT INTO run(id,thread_id,state,created_at) VALUES('run','thread','completed','now');
+                INSERT INTO turn(id,thread_id,run_id,state,created_at) VALUES('turn','thread','run','completed','now');
+                INSERT INTO shell_execution(id,owner_run_id,turn_id,operation_id,state,cwd,shell_json,input_encoding,output_encoding,stdin_state,started_at,ended_at,exit_code)
+                VALUES ('old','run','turn','op-old','exited','/','{"command":"echo old"}','utf-8','utf-8','closed','2026-11-28T00:00:00Z','2026-11-28T00:01:00Z',0),
+                       ('new','run','turn','op-new','exited','/','{"command":"echo new"}','utf-8','utf-8','closed','2026-11-29T00:00:00Z','2026-11-29T00:01:00Z',2);
+            "#)?;
+            Ok(())
+        }).await.unwrap();
+        let control = Control::new(&owner, root.path().into());
+        control.start().await.unwrap();
+        let (tx, rx) = tokio::sync::mpsc::channel(8);
+        let server = ipc::LocalServer::bind(&owner, tx).await.unwrap();
+        let serving = tokio::spawn(control.serve(rx));
+        let data = root.path().join("data");
+        let args = ShellListArgs {
+            execution_ids: Some(vec!["old".into(), "missing".into(), "new".into()]),
+            thread_id: None, since: None, until: None, command_contains: None,
+            state: None, exit_code: None, limit: DEFAULT_LIST_LIMIT, cursor: None,
+        };
+        let reply = ipc::call(&data, Command::ShellList(args.clone()), None, None).await.unwrap();
+        assert!(reply.ok, "{:?}", reply.error);
+        let result = reply.result.unwrap();
+        let items = result["items"].as_array().unwrap();
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0]["execution_id"], "old");
+        assert_eq!(items[0]["command_excerpt"], "echo old");
+        assert_eq!(items[0]["thread_id"], "thread");
+        assert_eq!(items[1]["execution_id"], "new");
+        assert_eq!(items[1]["exit_code"], 2);
+        assert!(result.get("next_cursor").is_none());
+        for invalid in [
+            ShellListArgs { cursor: Some("opaque".into()), ..args.clone() },
+            ShellListArgs { execution_ids: Some(vec!["old".into(); 2]), ..args },
+        ] {
+            let error = ipc::call(&data, Command::ShellList(invalid), None, None).await.unwrap_err();
+            assert_eq!(error.code, ErrorCode::InvalidArgument);
+        }
+        server.shutdown().await.unwrap();
+        serving.await.unwrap();
+        owner.shutdown().await.unwrap();
+    }).await.unwrap();
+}

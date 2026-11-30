@@ -175,6 +175,7 @@ pub(super) async fn read(
     }
     let page: Page = owner
         .call(Command::ShellList(crate::protocol::ShellListArgs {
+            execution_ids: None,
             thread_id: Some(thread.to_owned()),
             since: None,
             until: None,

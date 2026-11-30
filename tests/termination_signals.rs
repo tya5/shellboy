@@ -562,6 +562,7 @@ async fn tui_quit_and_terminal_loss_leave_existing_serve_instance_running() {
             let response = ipc::call(
                 &data,
                 Command::ShellList(ShellListArgs {
+                    execution_ids: None,
                     thread_id: None,
                     since: None,
                     until: None,

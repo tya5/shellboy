@@ -965,6 +965,7 @@ mod tests {
         let listed = read(
             &control,
             Command::ShellList(ShellListArgs {
+                execution_ids: None,
                 thread_id: Some("a".into()),
                 since: None,
                 until: None,

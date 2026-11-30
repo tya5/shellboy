@@ -21,3 +21,12 @@ Available nodes can return `excerpt` and `excerpt_truncated`. The existing
 payloads. If a budget omits an available node's text, its `excerpt` is absent and
 `excerpt_truncated` is true. Unavailable nodes retain their availability and
 omit both fields. The response retains the request's order and has no cursor.
+
+## Exact Shell execution readback
+
+`shell.list` accepts optional `execution_ids`: 1–200 distinct nonempty IDs of
+at most 256 bytes each. Exact selection returns existing executions in request
+order using the existing Shell item and live owner projection. Missing IDs
+are omitted. Discovery filters, nondefault limits, and cursors cannot be
+combined with exact selection; exact results have no continuation. Requests
+without `execution_ids` keep the discovery behavior.

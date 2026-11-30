@@ -62,6 +62,31 @@ impl CompactListArgs {
 impl ShellListArgs {
     pub(crate) fn validate(&self) -> Result<(), ApiError> {
         limit(self.limit)?;
+        if let Some(ids) = &self.execution_ids {
+            if self.thread_id.is_some()
+                || self.since.is_some()
+                || self.until.is_some()
+                || self.command_contains.is_some()
+                || self.state.is_some()
+                || self.exit_code.is_some()
+                || self.cursor.is_some()
+                || self.limit != crate::protocol::DEFAULT_LIST_LIMIT
+            {
+                return Err(invalid(
+                    "Exact execution IDs cannot be combined with shell discovery options",
+                ));
+            }
+            if ids.is_empty()
+                || ids.len() > crate::protocol::MAX_LIST_LIMIT as usize
+                || ids.iter().any(|id| id.trim().is_empty() || id.len() > 256)
+                || ids.iter().collect::<std::collections::HashSet<_>>().len() != ids.len()
+            {
+                return Err(invalid(
+                    "Expected 1 to 200 distinct execution IDs of at most 256 bytes each",
+                ));
+            }
+            return Ok(());
+        }
         Window::new(self.since.as_deref(), self.until.as_deref())?;
         if self
             .thread_id
