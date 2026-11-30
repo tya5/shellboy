@@ -56,6 +56,7 @@ struct RawRow {
     output_at: Option<String>,
     wait: Option<ShellWait>,
     wait_target: Option<WaitTarget>,
+    target_read_failed: bool,
 }
 
 fn started(at: Option<&str>) -> Option<chrono::DateTime<chrono::FixedOffset>> {
@@ -97,6 +98,7 @@ pub(super) fn assemble(
                     output_at: None,
                     wait: Some(wait.clone()),
                     wait_target: None,
+                    target_read_failed: false,
                 });
             }
             _ => rows.push(RawRow {
@@ -111,6 +113,7 @@ pub(super) fn assemble(
                 output_at: None,
                 wait: None,
                 wait_target: None,
+                target_read_failed: false,
             }),
         }
     }
@@ -193,23 +196,46 @@ pub(super) async fn read(
             _ => None,
         })
         .collect();
-    let mut run_threads = std::collections::BTreeMap::new();
-    if !run_ids.is_empty()
-        && let Ok(result) = owner
-            .call::<crate::protocol::RunListResult>(Command::RunList(
-                crate::protocol::RunListArgs {
-                    run_ids: run_ids.into_iter().collect(),
-                },
-            ))
-            .await
-    {
-        run_threads.extend(
-            result
-                .items
+    let run_threads = async {
+        use crate::protocol::{RunListArgs, RunListResult, ThreadListArgs, ThreadListPage};
+        use std::collections::{BTreeMap, BTreeSet};
+        if run_ids.is_empty() {
+            return Ok::<_, ApiError>((
+                BTreeMap::<String, String>::new(),
+                Ok(BTreeMap::<String, String>::new()),
+            ));
+        }
+        let runs: RunListResult = owner
+            .call(Command::RunList(RunListArgs {
+                run_ids: run_ids.into_iter().collect(),
+            }))
+            .await?;
+        let threads: BTreeSet<_> = runs.items.iter().map(|run| run.thread_id.clone()).collect();
+        let titles = if threads.is_empty() {
+            Ok(BTreeMap::new())
+        } else {
+            owner
+                .call::<ThreadListPage>(Command::ThreadList(ThreadListArgs {
+                    thread_ids: Some(threads.into_iter().collect()),
+                    ..Default::default()
+                }))
+                .await
+                .map(|page| {
+                    page.items
+                        .into_iter()
+                        .map(|row| (row.thread_id, row.title))
+                        .collect()
+                })
+        };
+        Ok((
+            runs.items
                 .into_iter()
-                .map(|run| (run.run_id, run.thread_id)),
-        );
+                .map(|run| (run.run_id, run.thread_id))
+                .collect(),
+            titles,
+        ))
     }
+    .await;
     let shell =
         |id: String| Command::ShellGet(crate::protocol::ExecutionTarget { execution_id: id });
     for row in &mut raw.rows {
@@ -227,12 +253,18 @@ pub(super) async fn read(
                     absent(owner.call(shell(execution_id.clone())).await)?;
                 row.label = target.and_then(|target| target.command);
             }
-            WaitCondition::RunEnded { run_id } => {
-                if let Some(target) = run_threads.get(run_id) {
-                    row.label = thread_title(owner, target, language).await?;
-                    row.wait_target = row.label.is_some().then(|| WaitTarget::Run(run_id.clone()));
-                }
-            }
+            WaitCondition::RunEnded { run_id } => match &run_threads {
+                Err(_) => row.target_read_failed = true,
+                Ok((runs, titles)) if runs.contains_key(run_id) => match titles {
+                    Err(_) => row.target_read_failed = true,
+                    Ok(titles) => {
+                        row.label = titles.get(&runs[run_id]).cloned();
+                        row.wait_target =
+                            row.label.is_some().then(|| WaitTarget::Run(run_id.clone()));
+                    }
+                },
+                Ok(_) => {}
+            },
             WaitCondition::TurnCompleted { .. } | WaitCondition::ThreadSettled { .. } => {
                 if let Some(target) = &wait.target_thread_id {
                     row.label = thread_title(owner, target, language).await?;
@@ -351,7 +383,15 @@ pub(super) fn prepare_in(
                         };
                         let name = label(
                             row.label.as_deref(),
-                            crate::ui::i18n::local!(language, "対象不明", "Unknown target"),
+                            if row.target_read_failed {
+                                crate::ui::i18n::local!(
+                                    language,
+                                    "対象を取得できません",
+                                    "Target read unavailable"
+                                )
+                            } else {
+                                crate::ui::i18n::local!(language, "対象不明", "Unknown target")
+                            },
                         );
                         let others = row
                             .wait

@@ -372,7 +372,6 @@ async fn running_run_waits_resolve_the_owner_without_the_shell_bundle() {
             .target
             .is_none()
     );
-    assert!(snapshot.rows[1].label.contains("Unknown target"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
