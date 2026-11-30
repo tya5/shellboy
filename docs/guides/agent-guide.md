@@ -1476,7 +1476,7 @@ accept `--timezone UTC` or `--timezone +09:00`; default is the owner's local tim
 Follow `more`/`next_cursor` with the same flags, including on an empty filtered
 page. Attempt groups use at most 10,000 candidates per window and return as many
 groups as fit in a frame unless you pass `--limit` (1..168). `shell-exit` keeps
-its 168-group default. The interval is at most 31 days (last 24 hours by default).
+its 168-group default. The default interval is the last 24 hours; longer periods may require more pages.
 `scan_truncated` discloses partial-window
 statistics; do not combine percentiles across pages or mistake them for complete
 period usage. Unknown is not zero, and these measurements are not a bill or a
