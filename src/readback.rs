@@ -63,7 +63,9 @@ impl ShellListArgs {
     pub(crate) fn validate(&self) -> Result<(), ApiError> {
         limit(self.limit)?;
         if self.execution_ids.is_some() && self.active_run_ids.is_some() {
-            return Err(invalid("Execution IDs and active Run IDs cannot be combined"));
+            return Err(invalid(
+                "Execution IDs and active Run IDs cannot be combined",
+            ));
         }
         if let Some(ids) = self.execution_ids.as_ref().or(self.active_run_ids.as_ref()) {
             if self.thread_id.is_some()
