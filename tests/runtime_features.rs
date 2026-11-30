@@ -557,8 +557,8 @@ async fn history_observation_reports_only_ended_turns_in_its_cut() {
             .any(|row| row.kind == "assistant_response")
     );
     assert_eq!(
-        question_only.observation.unwrap().ended_turn_ids,
-        [second_turn.clone()]
+        question_only.observation.unwrap().ended_turn_ids.as_slice(),
+        std::slice::from_ref(&second_turn)
     );
 
     let tail = read_cut(Some(second.message_id), 0, 16).await;
