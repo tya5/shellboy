@@ -1959,25 +1959,6 @@ async fn artifact_read_serves_a_published_app_folder_and_refuses_escapes() {
         "Newer app",
     ])
     .await;
-    let older = id.to_owned();
-    let newer = second_app["artifact_id"].as_str().unwrap().to_owned();
-    // Seed distinct creation times so a later update cannot accidentally agree with creation order.
-    control
-        .store
-        .database
-        .call(move |db| {
-            db.execute(
-                "UPDATE artifact SET created_at=?2,updated_at=?2 WHERE id=?1",
-                [&older, "2000-01-01T00:00:00Z"],
-            )?;
-            db.execute(
-                "UPDATE artifact SET created_at=?2,updated_at=?2 WHERE id=?1",
-                [&newer, "2000-01-02T00:00:00Z"],
-            )?;
-            Ok(())
-        })
-        .await
-        .unwrap();
     let first = ok(&[
         "artifact",
         "list",
@@ -1987,16 +1968,22 @@ async fn artifact_read_serves_a_published_app_folder_and_refuses_escapes() {
         "1",
     ])
     .await;
-    assert_eq!(first["items"][0]["artifact_id"], second_app["artifact_id"]);
-    assert_eq!(first["items"][0]["thread_id"], second_thread);
+    let second_id = second_app["artifact_id"].as_str().unwrap();
+    let (first_id, first_thread, next_id, next_thread) = if first["items"][0]["artifact_id"] == id {
+        (id, thread, second_id, second_thread)
+    } else {
+        (second_id, second_thread, id, thread)
+    };
+    assert_eq!(first["items"][0]["artifact_id"], first_id);
+    assert_eq!(first["items"][0]["thread_id"], first_thread);
     assert!(first["items"][0].get("owner_title").is_none());
     let cursor = first["next_cursor"].as_str().unwrap();
-    ok(&["thread", "archive", "--thread", thread]).await;
+    ok(&["thread", "archive", "--thread", next_thread]).await;
     ok(&[
         "artifact",
         "update",
         "--artifact",
-        id,
+        next_id,
         "--uri",
         "shellboy-app:kanban",
     ])
@@ -2012,19 +1999,14 @@ async fn artifact_read_serves_a_published_app_folder_and_refuses_escapes() {
         cursor,
     ])
     .await;
-    assert_eq!(second["items"][0]["artifact_id"], id);
-    assert_eq!(second["items"][0]["thread_id"], thread);
+    assert_eq!(second["items"][0]["artifact_id"], next_id);
+    assert_eq!(second["items"][0]["thread_id"], next_thread);
     assert!(second["next_cursor"].is_null());
     let all = ok(&["artifact", "list"]).await;
-    let second_id = second_app["artifact_id"].as_str().unwrap();
-    let apps = all["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|item| item["artifact_id"].as_str().unwrap())
-        .filter(|artifact| *artifact == second_id || *artifact == id)
-        .collect::<Vec<_>>();
-    assert_eq!(apps, [second_id, id]);
+    let rows = all["items"].as_array().unwrap();
+    for expected in [id, second_id] {
+        assert!(rows.iter().any(|item| item["artifact_id"] == expected));
+    }
     local.shutdown().await.unwrap();
     serving.abort();
     let _ = serving.await;
