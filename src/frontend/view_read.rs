@@ -183,19 +183,34 @@ pub(super) async fn complete(
                     .await;
                 }
                 if browser.details_current(&ticket)
-                    && let Some(details) = observation.details
+                    && let Some(result) = observation.details
                 {
-                    browser.accept_details(&ticket, &details.details);
-                    super::update(
-                        updates,
-                        crate::ui::UiUpdate::WatchDetails {
-                            generation: ticket.generation,
-                            read_sequence: sequence,
-                            details: details.details,
-                            missing_ids: details.missing_ids,
-                        },
-                    )
-                    .await;
+                    match result {
+                        Ok(details) => {
+                            browser.accept_details(&ticket, &details.details);
+                            super::update(
+                                updates,
+                                crate::ui::UiUpdate::WatchDetails {
+                                    generation: ticket.generation,
+                                    read_sequence: sequence,
+                                    details: details.details,
+                                    missing_ids: details.missing_ids,
+                                },
+                            )
+                            .await;
+                        }
+                        Err(error) => {
+                            browser.retry_details(&ticket);
+                            super::update(
+                                updates,
+                                crate::ui::UiUpdate::BrowserPatchFailed {
+                                    generation: ticket.generation,
+                                    error: error.to_string(),
+                                },
+                            )
+                            .await;
+                        }
+                    }
                 }
             }
             Some(Err(error)) if browser.complete(&ticket) => {
@@ -218,14 +233,14 @@ fn prepare(
     raw: RawBatch,
     sequence: u64,
     tickets: &Tickets,
-    language: crate::config::UiLanguage,
+    _language: crate::config::UiLanguage,
 ) -> Prepared {
     Prepared {
         cold_lineage: raw.cold_lineage,
         descendant_sequence: None,
         browser: raw.browser.map(|result| {
             result.map(|raw| {
-                browser::prepare_localized(
+                browser::prepare(
                     raw,
                     sequence,
                     tickets
@@ -233,7 +248,6 @@ fn prepare(
                         .as_ref()
                         .expect("browser raw owns ticket")
                         .generation,
-                    language,
                 )
             })
         }),

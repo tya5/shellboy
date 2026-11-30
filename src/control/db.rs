@@ -8,8 +8,6 @@ mod reparent;
 mod run_action;
 mod tags;
 pub(crate) mod thread_activity;
-#[cfg(test)]
-pub(crate) mod thread_evidence;
 pub(crate) mod thread_lineage;
 mod thread_list;
 pub(crate) mod thread_summary;

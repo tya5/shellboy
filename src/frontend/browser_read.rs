@@ -78,14 +78,6 @@ pub(super) fn read_tx(
         selected_excerpt,
     })
 }
-impl RawPatch {
-    pub(super) fn rows(&self) -> &[thread_summary::RawSummary] {
-        &self.rows
-    }
-    pub(super) fn title_ids(&self) -> std::collections::BTreeSet<String> {
-        self.rows.iter().map(|row| row.thread_id.clone()).collect()
-    }
-}
 pub(super) fn read_shared_tx(
     db: &Connection,
     rows: Vec<thread_summary::RawSummary>,
