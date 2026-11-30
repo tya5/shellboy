@@ -66,6 +66,19 @@ impl OwnerLock {
 
     /// Blocking file I/O: call from startup's file worker, never the UI thread.
     pub fn acquire(data_dir: &Path) -> Result<Arc<Self>, ApiError> {
+        let lock = Self::acquire_file(data_dir)?;
+        prepare_owner_directories(lock.resolved_directory(data_dir))?;
+        Ok(lock)
+    }
+
+    fn resolved_directory<'a>(&'a self, _requested: &'a Path) -> &'a Path {
+        #[cfg(windows)]
+        return &self.directory;
+        #[cfg(not(windows))]
+        _requested
+    }
+
+    fn acquire_file(data_dir: &Path) -> Result<Arc<Self>, ApiError> {
         #[cfg(unix)]
         {
             use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
@@ -134,11 +147,15 @@ impl OwnerLock {
             #[cfg(windows)]
             directory: resolved.clone(),
         });
-        for relative in ["managed/clipboard", "tmp", "logs"] {
-            std::fs::create_dir_all(data_dir.join(relative)).map_err(io_error)?;
-        }
         Ok(owner)
     }
+}
+
+fn prepare_owner_directories(data_dir: &Path) -> Result<(), ApiError> {
+    for relative in ["managed/clipboard", "tmp", "logs"] {
+        std::fs::create_dir_all(data_dir.join(relative)).map_err(io_error)?;
+    }
+    Ok(())
 }
 
 #[cfg(not(windows))]
@@ -516,12 +533,10 @@ impl DataOwner {
         progress(StartupStage::OwnerLock, language, motion);
         let directory = loaded.data_dir.clone();
         let (lock, clean) = tokio::task::spawn_blocking(move || {
-            let lock = OwnerLock::acquire(&directory)?;
+            let lock = OwnerLock::acquire_file(&directory)?;
             let clean = lock.begin_session()?;
-            #[cfg(windows)]
-            let directory = lock.directory.as_path();
-            #[cfg(not(windows))]
-            let directory = directory.as_path();
+            let directory = lock.resolved_directory(&directory);
+            prepare_owner_directories(directory)?;
             startup_stage::publish(directory, StartupStage::Database);
             Ok::<_, ApiError>((lock, clean))
         })

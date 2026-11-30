@@ -209,9 +209,6 @@ async fn wait_for_owner(
                     .push_str(&format!("\nThe started owner exited ({status})."));
                 add_exit_status(&mut error, status);
             }
-            if holder.is_some() {
-                return Err(error);
-            }
             Err(error.hint("If no other Shellboy window is open, use your system process viewer (Task Manager on Windows) to identify the Shellboy process for this data directory before ending it and trying again."))
         }
         Err(_) => Err(match detached_exit(&mut child)?.or(exit) {
@@ -259,17 +256,13 @@ pub(crate) fn owner_lock_refused(
         Some(holder) => format!("{message}: {}", holder.description()),
         None => message.into(),
     };
-    let error = startup_diagnostic(
+    startup_diagnostic(
         data,
         code,
         "owner_lock_held",
         message,
         "Use a different data directory to start a separate owner.",
-    );
-    match holder {
-        Some(holder) => error.hint(holder.hint()),
-        None => error,
-    }
+    )
 }
 
 fn owner_exited(data: &std::path::Path, status: ExitStatus) -> ApiError {
