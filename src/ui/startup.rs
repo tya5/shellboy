@@ -283,6 +283,32 @@ fn render(
     };
 }
 
+type FailureSource<'a> = (&'a Receiver<std::path::PathBuf>, &'a tokio::runtime::Handle);
+
+struct FailureSample(tokio::sync::oneshot::Receiver<Option<crate::app::startup_stage::Record>>);
+
+impl FailureSample {
+    fn start(directory: std::path::PathBuf, runtime: &tokio::runtime::Handle) -> Self {
+        let (send, record) = tokio::sync::oneshot::channel();
+        runtime.spawn(async move {
+            let _ = send.send(crate::app::startup_stage::read(&directory).await);
+        });
+        Self(record)
+    }
+
+    fn adopt(&mut self, error: &mut ApiError) -> Option<bool> {
+        use tokio::sync::oneshot::error::TryRecvError;
+        match self.0.try_recv() {
+            Ok(Some(record)) => {
+                crate::app::startup_stage::present_last_record(error, record);
+                Some(true)
+            }
+            Err(TryRecvError::Empty) => None,
+            _ => Some(false),
+        }
+    }
+}
+
 /// Poll only bounded observations; completion and cleanup stay on async workers.
 pub fn wait<T>(
     session: &mut TerminalSession,
@@ -296,7 +322,7 @@ pub fn wait_with_termination<T>(
     session: &mut TerminalSession,
     stages: &watch::Receiver<crate::app::StartupProgress>,
     result: &Receiver<Result<Option<T>, ApiError>>,
-    record: &Receiver<crate::app::startup_stage::Record>,
+    failure_source: FailureSource<'_>,
     cancel: &CancellationToken,
     termination: &super::termination::Termination,
     start: Instant,
@@ -305,7 +331,7 @@ pub fn wait_with_termination<T>(
         session,
         stages,
         result,
-        Some(record),
+        Some(failure_source),
         cancel,
         Some(termination),
         start,
@@ -315,7 +341,7 @@ fn wait_inner<T>(
     session: &mut TerminalSession,
     stages: &watch::Receiver<crate::app::StartupProgress>,
     result: &Receiver<Result<Option<T>, ApiError>>,
-    record: Option<&Receiver<crate::app::startup_stage::Record>>,
+    failure_source: Option<FailureSource<'_>>,
     cancel: &CancellationToken,
     termination: Option<&super::termination::Termination>,
     start: Instant,
@@ -328,6 +354,7 @@ fn wait_inner<T>(
     let mut drawn = None;
     let mut animation = super::activity::Animation::new(start);
     let mut ready = None;
+    let mut sample = None;
     loop {
         if let Some(termination) = termination {
             if termination.forced() {
@@ -344,7 +371,14 @@ fn wait_inner<T>(
         if screen.error.is_none() && ready.is_none() {
             match result.try_recv() {
                 Ok(Ok(value)) => ready = Some(value),
-                Ok(Err(error)) => screen.error = Some(error),
+                Ok(Err(error)) => {
+                    screen.error = Some(error);
+                    if let Some((dir, runtime)) = failure_source
+                        && let Ok(dir) = dir.try_recv()
+                    {
+                        sample = Some(FailureSample::start(dir, runtime));
+                    }
+                }
                 Err(TryRecvError::Disconnected) => {
                     screen.error = Some(ApiError::new(
                         ErrorCode::IoFailed,
@@ -354,11 +388,13 @@ fn wait_inner<T>(
                 Err(TryRecvError::Empty) => {}
             }
         }
-        if let Some(error) = screen.error.as_mut()
-            && let Some(record) = record.and_then(|record| record.try_recv().ok())
+        if let (Some(error), Some(pending)) = (screen.error.as_mut(), sample.as_mut())
+            && let Some(updated) = pending.adopt(error)
         {
-            crate::app::startup_stage::present_last_record(error, record);
-            drawn = None;
+            sample = None;
+            if updated {
+                drawn = None;
+            }
         }
         // Owner readiness is independent of capability-response arrival.
         if ready.is_some() {

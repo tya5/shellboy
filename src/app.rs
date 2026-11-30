@@ -666,9 +666,7 @@ impl DataOwner {
         trace(Stage::Diagnostics, Edge::Begin);
         let _ = tokio::time::timeout(
             std::time::Duration::from_millis(self.loaded.config.io.shutdown_grace_ms),
-            async {
-                tokio::join!(self.diagnostics.shutdown(), self.stages.clear());
-            },
+            self.diagnostics.shutdown(),
         )
         .await;
         let metadata_result = metadata_result?;

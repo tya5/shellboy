@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{
     fs::OpenOptions,
-    io::{self, Read, Seek, SeekFrom, Write},
+    io::{self, Read, Write},
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, OnceLock,
@@ -133,13 +133,8 @@ pub(crate) struct DbProgress {
 
 #[derive(Clone)]
 pub(crate) struct Writer {
-    pending: Arc<Mutex<Option<Update>>>,
+    pending: Arc<Mutex<Option<StartupStage>>>,
     wake: mpsc::SyncSender<()>,
-}
-
-enum Update {
-    Stage(StartupStage),
-    Clear(tokio::sync::oneshot::Sender<()>),
 }
 
 impl Writer {
@@ -151,24 +146,16 @@ impl Writer {
             .name("shellboy-startup-stage".into())
             .spawn(move || {
                 while receive.recv().is_ok() {
-                    let update = slot.lock().expect("stage slot is available").take();
-                    match update {
-                        Some(Update::Stage(stage)) => {
-                            let _ = commit(&directory, instance, &active, Some(stage));
-                        }
-                        Some(Update::Clear(done)) => {
-                            let _ = commit(&directory, instance, &active, None);
-                            let _ = done.send(());
-                            break;
-                        }
-                        None => {}
+                    let stage = slot.lock().expect("stage slot is available").take();
+                    if let Some(stage) = stage {
+                        let _ = publish(&directory, instance, &active, stage);
                     }
                 }
             });
         Self { pending, wake }
     }
 
-    fn submit(&self, update: Update) {
+    pub(crate) fn record(&self, stage: StartupStage) {
         let mut pending = self.pending.lock().expect("stage slot is available");
         if matches!(
             self.wake.try_send(()),
@@ -176,73 +163,67 @@ impl Writer {
         ) {
             return;
         }
-        *pending = Some(update);
-    }
-
-    pub(crate) fn record(&self, stage: StartupStage) {
-        self.submit(Update::Stage(stage));
-    }
-
-    pub(super) async fn clear(&self) {
-        let (done, cleared) = tokio::sync::oneshot::channel();
-        self.submit(Update::Clear(done));
-        let _ = cleared.await;
+        *pending = Some(stage);
     }
 }
 
-// Keep the snapshot inode stable. All participants serialize on this file,
-// never on the owner lock. A crash mid-write can leave an unreadable record.
-fn commit(
+fn publish(
     directory: &Path,
     instance: uuid::Uuid,
     active: &AtomicBool,
-    stage: Option<StartupStage>,
+    stage: StartupStage,
 ) -> io::Result<()> {
-    let mut file = open_record(directory, true)?;
-    fs2::FileExt::lock_exclusive(&file)?;
-    commit_locked(&mut file, instance, active, stage)
+    if !active.load(Ordering::Acquire) {
+        return Ok(());
+    }
+    let Some(started_at) = mark_start() else {
+        return Ok(());
+    };
+    let previous = read_snapshot(directory).map(|record| record.instance);
+    let record = Record {
+        instance,
+        stage,
+        pid: std::process::id(),
+        started_at: started_at.to_owned(),
+    };
+    let output = prepare(directory, &record)?;
+    publish_prepared(directory, instance, active, previous, output)
 }
 
-fn commit_locked(
-    file: &mut std::fs::File,
+fn prepare(directory: &Path, record: &Record) -> io::Result<crate::atomic_file::AtomicFile> {
+    let mut output = crate::atomic_file::AtomicFile::new(
+        directory.join(format!("startup-stage-{}.tmp", record.instance)),
+        true,
+    )?;
+    output.file().write_all(&serde_json::to_vec(record)?)?;
+    Ok(output)
+}
+
+fn publish_prepared(
+    directory: &Path,
     instance: uuid::Uuid,
     active: &AtomicBool,
-    stage: Option<StartupStage>,
+    previous: Option<uuid::Uuid>,
+    output: crate::atomic_file::AtomicFile,
 ) -> io::Result<()> {
-    if let Some(stage) = stage {
-        // OwnerLock revokes this flag before unlocking. If we are already past
-        // the check, a successor still cannot publish until this commit ends.
-        if active.load(Ordering::Acquire)
-            && let Some(started_at) = mark_start()
-        {
-            let bytes = serde_json::to_vec(&Record {
-                instance,
-                stage,
-                pid: std::process::id(),
-                started_at: started_at.to_owned(),
-            })?;
-            file.set_len(0)?;
-            file.write_all(&bytes)?;
-        }
-    } else if decode(file).is_some_and(|record| record.instance == instance) {
-        file.set_len(0)?;
+    let current = read_snapshot(directory).map(|record| record.instance);
+    if current != previous && current.is_some_and(|other| other != instance) {
+        return Ok(());
+    }
+    // Authorization is best effort: rename is atomic but is not a conditional rename.
+    if active.load(Ordering::Acquire) {
+        output.publish_snapshot(&directory.join(FILE))?;
     }
     Ok(())
 }
 
-fn open_record(directory: &Path, write: bool) -> io::Result<std::fs::File> {
+fn open_record(directory: &Path) -> io::Result<std::fs::File> {
     let mut options = OpenOptions::new();
-    options
-        .read(true)
-        .write(write)
-        .create(write)
-        .truncate(false);
+    options.read(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options
-            .mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
     #[cfg(windows)]
     {
@@ -267,8 +248,8 @@ fn open_record(directory: &Path, write: bool) -> io::Result<std::fs::File> {
     Ok(file)
 }
 
-fn decode(file: &mut std::fs::File) -> Option<Record> {
-    file.seek(SeekFrom::Start(0)).ok()?;
+fn read_snapshot(directory: &Path) -> Option<Record> {
+    let file = open_record(directory).ok()?;
     let mut bytes = Vec::new();
     file.take(MAX_RECORD_BYTES + 1)
         .read_to_end(&mut bytes)
@@ -290,13 +271,9 @@ fn decode(file: &mut std::fs::File) -> Option<Record> {
 /// Read the last completed startup record without contacting the owner.
 pub async fn read(directory: &Path) -> Option<Record> {
     let directory = directory.to_owned();
-    tokio::task::spawn_blocking(move || {
-        let mut file = open_record(&directory, false).ok()?;
-        fs2::FileExt::try_lock_shared(&file).ok()?;
-        decode(&mut file)
-    })
-    .await
-    .ok()?
+    tokio::task::spawn_blocking(move || read_snapshot(&directory))
+        .await
+        .ok()?
 }
 
 #[cfg(test)]
@@ -304,51 +281,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn delayed_stage_write_and_cleanup_cannot_exclude_or_replace_a_successor() {
+    fn prepared_snapshot_neither_hides_the_published_record_nor_blocks_a_successor() {
         let directory = tempfile::tempdir().unwrap();
         let dir = directory.path();
         let old = super::super::OwnerLock::acquire(dir).unwrap();
         let old_active = old.stage_active.clone();
         let old_instance = uuid::Uuid::new_v4();
-        let mut blocked = open_record(dir, true).unwrap();
-        fs2::FileExt::lock_exclusive(&blocked).unwrap();
-        std::thread::scope(|scope| {
-            let (started, waiting) = mpsc::channel();
-            let delayed = scope.spawn(move || {
-                let mut file = open_record(dir, true).unwrap();
-                started.send(()).unwrap();
-                fs2::FileExt::lock_exclusive(&file).unwrap();
-                commit_locked(
-                    &mut file,
-                    old_instance,
-                    &old_active,
-                    Some(StartupStage::Database),
-                )
-                .unwrap();
-                commit_locked(&mut file, old_instance, &old_active, None).unwrap();
-            });
-            waiting.recv().unwrap();
-            drop(old);
-            // Acquire exclusion and publish a successor while the old writer
-            // is still unable to commit. Release the fixture lock before asserting.
-            let next = super::super::OwnerLock::acquire(dir);
-            let successor = uuid::Uuid::new_v4();
-            let write = next.as_ref().ok().map(|next| {
-                commit_locked(
-                    &mut blocked,
-                    successor,
-                    &next.stage_active,
-                    Some(StartupStage::Endpoint),
-                )
-            });
-            drop(blocked);
-            delayed.join().unwrap();
-            write
-                .expect("diagnostics must not hold owner exclusion")
-                .unwrap();
-            let mut file = open_record(dir, false).unwrap();
-            assert_eq!(decode(&mut file).unwrap().instance, successor);
-        });
+        publish(dir, old_instance, &old_active, StartupStage::Database).unwrap();
+        let late = prepare(
+            dir,
+            &Record {
+                instance: old_instance,
+                stage: StartupStage::DatabaseMigration,
+                pid: std::process::id(),
+                started_at: mark_start().unwrap().into(),
+            },
+        )
+        .unwrap();
+        assert!(matches!(
+            read_snapshot(dir).unwrap().stage,
+            StartupStage::Database
+        ));
+        drop(old);
+        let next = super::super::OwnerLock::acquire(dir).unwrap();
+        let successor = uuid::Uuid::new_v4();
+        publish(dir, successor, &next.stage_active, StartupStage::Endpoint).unwrap();
+        publish_prepared(dir, old_instance, &old_active, Some(old_instance), late).unwrap();
+        assert_eq!(read_snapshot(dir).unwrap().instance, successor);
     }
 
     #[test]
@@ -358,11 +317,11 @@ mod tests {
         };
         let directory = PathBuf::from(directory);
         let _owner = super::super::OwnerLock::acquire(&directory).unwrap();
-        commit(
+        publish(
             &directory,
             uuid::Uuid::new_v4(),
             &_owner.stage_active,
-            Some(StartupStage::DatabaseMigration),
+            StartupStage::DatabaseMigration,
         )
         .unwrap();
         // Abrupt process exit bypasses lock and snapshot cleanup.

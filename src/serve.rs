@@ -529,7 +529,7 @@ mod detached_tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn startup_timeout_reports_live_child_and_independent_startup_record() {
+    async fn startup_timeout_reports_live_child() {
         let root = tempfile::tempdir().unwrap();
         let process = tokio::process::Command::new("/bin/cat")
             .stdin(Stdio::piped())
@@ -539,30 +539,16 @@ mod detached_tests {
             .unwrap();
         let pid = process.id().unwrap();
         let mut child = Some(super::DetachedChild(process));
-        let error = {
-            let wait = super::wait_for_owner(root.path(), &mut child);
-            tokio::pin!(wait);
-            assert!(futures_util::poll!(&mut wait).is_pending());
-            std::fs::write(
-                root.path().join("startup-stage.json"),
-                br#"{"instance":"025cf138-d963-428f-8b27-d3ab5888445a","stage":"database_migration","pid":42,"started_at":"2026-11-30T09:50:00Z"}"#,
-            ).unwrap();
-            wait.await.err().expect("owner should not be ready")
-        };
+        let error = super::wait_for_owner(root.path(), &mut child)
+            .await
+            .err()
+            .expect("owner should not be ready");
         if let Some(mut child) = child {
             child.0.kill().await.unwrap();
         }
-        let mut error = error;
-        let record = crate::app::startup_stage::read(root.path()).await.unwrap();
-        crate::app::startup_stage::present_last_record(&mut error, record);
         let details = error.details.unwrap();
         assert_eq!(details["reason"], "owner_still_starting");
         assert_eq!(details["detached_pid"], pid);
-        assert_eq!(details["last_startup_record"]["pid"], 42);
-        assert_eq!(
-            details["last_startup_record"]["stage"],
-            "database_migration"
-        );
     }
 
     #[test]

@@ -608,20 +608,11 @@ async fn headless_ready_accepts_cli_after_stdin_eof_and_rejects_duplicate_owner(
             &shellboy::config::PathEnvironment::current(),
         )
         .unwrap();
-        let record = std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(data.join("startup-stage.json"))
-            .unwrap();
-        fs2::FileExt::lock_exclusive(&record).unwrap();
         let attached =
             shellboy::serve::attach_or_start(&profile, &tokio_util::sync::CancellationToken::new())
                 .await
                 .unwrap()
                 .unwrap();
-        drop(record);
         assert_eq!(attached.instance_id, ready["instance_id"].as_str().unwrap());
         for _ in 0..2 {
             let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_shellboy"))

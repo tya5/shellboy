@@ -538,6 +538,59 @@ impl Fixture {
     }
 }
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn tui_failure_adopts_a_record_published_during_the_readiness_probe() {
+    use std::io::Write;
+
+    crate::test_watchdog::watchdog("startup failure screen adopts the late record", async {
+        let root = tempfile::tempdir_in("/tmp").unwrap();
+        let config = root.path().join("config.toml");
+        std::fs::write(&config, "").unwrap();
+        let data = root.path().join("data");
+        let _lock = shellboy::app::OwnerLock::acquire(&data).unwrap();
+        let socket = root.path().join("selected.sock");
+        let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+        let instance = uuid::Uuid::new_v4().to_string();
+        let endpoint = shellboy::app::Endpoint {
+            protocol_version: PROTOCOL_VERSION,
+            owner_version: None,
+            instance_id: instance.clone(),
+            transport: "unix".into(),
+            address: socket.to_str().unwrap().into(),
+        };
+        std::fs::write(
+            data.join("endpoint.json"),
+            serde_json::to_vec(&endpoint).unwrap(),
+        )
+        .unwrap();
+
+        let mut tui = pty_process(root.path(), root.path(), &config, None, true, false);
+        let (mut handshake, _) = listener.accept().await.unwrap();
+        // Starting the handshake proves the probe is in flight before publication.
+        let mut header = [0; 4];
+        handshake.read_exact(&mut header).await.unwrap();
+        let temporary = data.join("startup-stage-fixture.tmp");
+        std::fs::write(
+            &temporary,
+            serde_json::to_vec(&json!({
+                "instance": instance, "stage": "database_migration", "pid": 4242,
+                "started_at": "2026-11-30T09:50:00Z"
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        std::fs::rename(temporary, data.join("startup-stage.json")).unwrap();
+        drop(handshake);
+
+        tui.wait_for_display("Last startup record: PID 4242").await;
+        tui.wait_for_display("stage database_migration").await;
+        tui.terminal.as_mut().unwrap().write_all(b"\r").unwrap();
+        assert!(!tui.exited().await.success());
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn tui_quit_and_terminal_loss_leave_existing_serve_instance_running() {
     use std::io::Write;
     crate::test_watchdog::watchdog("attached TUI quit and terminal loss", async {

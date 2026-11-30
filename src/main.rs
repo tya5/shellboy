@@ -576,11 +576,10 @@ fn run_tui(cli: Cli, runtime: tokio::runtime::Runtime) -> ExitCode {
         ..Default::default()
     });
     let (send, pending) = std::sync::mpsc::sync_channel(1);
-    let (send_record, startup_record) = std::sync::mpsc::sync_channel(1);
+    let (send_failed_dir, failed_dir) = std::sync::mpsc::sync_channel(1);
     let token = cancel.clone();
     let startup_started = std::time::Instant::now();
     let initializer = runtime.spawn(async move {
-        let mut sample_dir = None;
         let result = async {
             let configuration = tokio::task::spawn_blocking(move || {
                 let cwd = std::env::current_dir().map_err(|error| {
@@ -613,24 +612,19 @@ fn run_tui(cli: Cli, runtime: tokio::runtime::Runtime) -> ExitCode {
             match shellboy::serve::attach_or_start(&loaded, &token).await {
                 Ok(welcome) => Ok(welcome.map(|welcome| (cwd, loaded, welcome))),
                 Err(error) => {
-                    sample_dir = Some(loaded.data_dir);
+                    let _ = send_failed_dir.try_send(loaded.data_dir);
                     Err(error)
                 }
             }
         }
         .await;
         let _ = send.try_send(result);
-        if let Some(dir) = sample_dir
-            && let Some(record) = shellboy::app::startup_stage::read(&dir).await
-        {
-            let _ = send_record.try_send(record);
-        }
     });
     let ready = shellboy::ui::startup::wait_with_termination(
         &mut session,
         &stages,
         &pending,
-        &startup_record,
+        (&failed_dir, runtime.handle()),
         &cancel,
         &termination,
         startup_started,

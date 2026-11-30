@@ -538,15 +538,14 @@ introduced and no completion duration is promised.
 
 After lock acquisition, one diagnostics writer per owner process records startup
 stages in the existing `startup-stage.json`. Producers submit without file I/O;
-the writer keeps one pending value and never retains owner exclusion. Writers
-serialize on the snapshot file itself, which remains in place. The owner
-revokes its writer before releasing exclusion. A revoked writer cannot commit
-behind a successor; cleanup can clear only its own instance's record. Readers
-skip a snapshot under write or an incomplete record left by an abrupt exit.
-The record identifies the writer, not the lock holder, and does not establish
-readiness or liveness. Explicit `serve` returns lock refusal without reading it.
-On an unsuccessful owner call `status` reads it locally. The TUI presents the
-readiness failure first and independently adds one sample taken after failure.
+the writer keeps one pending value and never retains owner exclusion. It writes
+an instance-specific temporary file and atomically renames it, so readers can
+continue using the last complete record while a write is pending. The writer
+checks for supersession before rename; this is best effort, not a filesystem
+compare-and-swap. The last record can survive either clean or abrupt exit and
+identifies its writer, not the lock holder. Explicit `serve` refuses without a
+record read. After an unsuccessful owner call `status` reads it locally. The TUI
+failure view owns one optional sample and never waits for it on exit.
 
 ## Attempt admission observation
 
