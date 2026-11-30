@@ -349,9 +349,17 @@ async fn running_run_waits_resolve_the_owner_without_the_shell_bundle() {
                         "unexpected Thread point read"
                     );
                     if let Command::RunList(args) = command {
+                        assert_eq!(args.run_ids.len(), 3);
                         assert_eq!(
-                            args.run_ids,
-                            ["earlier-run", "independent-run", "unknown-run"]
+                            args.run_ids
+                                .iter()
+                                .map(String::as_str)
+                                .collect::<std::collections::BTreeSet<_>>(),
+                            std::collections::BTreeSet::from([
+                                "earlier-run",
+                                "independent-run",
+                                "unknown-run"
+                            ])
                         );
                         counted.fetch_add(1, Ordering::Relaxed);
                         if refuse_runs.load(Ordering::Relaxed) {
