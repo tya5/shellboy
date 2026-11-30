@@ -30,3 +30,16 @@ order using the existing Shell item and live owner projection. Missing IDs
 are omitted. Discovery filters, nondefault limits, and cursors cannot be
 combined with exact selection; exact results have no continuation. Requests
 without `execution_ids` keep the discovery behavior.
+
+## Exact pending delivery counts
+
+`message.pending` takes 1–200 distinct, nonempty `thread_ids` of at most
+256 bytes each. It returns `thread_id`, `total`, and `total_exact` for each
+available Thread in request order. Missing and deleted Threads are omitted.
+The reader counts accepted or held messages not yet admitted to the Thread
+path. It checks at most 129 saved receipts per status and Thread; when the
+lookahead finds more than 128 raw receipts in either status, `total` is a
+lower bound and `total_exact` is false. This does not read message previews
+or count reply duties. There is no discovery cursor.
+
+CLI: `message pending --thread THREAD [--thread THREAD ...]`.

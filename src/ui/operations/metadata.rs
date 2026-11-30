@@ -658,6 +658,11 @@ fn operation_label_for(id: OperationId, language: crate::config::UiLanguage) -> 
         OperationId::ThreadSet => local!(language, "会話 · 設定", "Conversation · Settings"),
         OperationId::MessageReply => local!(language, "依頼 · 返信", "Message · Reply"),
         OperationId::MessageSend => local!(language, "依頼 · 送信", "Message · Send"),
+        OperationId::MessagePending => local!(
+            language,
+            "メッセージ · 配信待ち件数",
+            "Message · Pending delivery"
+        ),
         OperationId::MessageRecipients => local!(
             language,
             "依頼 · 名前付き宛先",
@@ -1007,6 +1012,11 @@ fn operation_meaning_for(id: OperationId, language: crate::config::UiLanguage) -
             "指定Threadへ入力を保存します。受付、Run・Turnへの採用、回答完了は個別に追跡します。",
             "Save input to the specified Thread. Receipt, Run and Turn assignment, and response completion are tracked separately."
         ),
+        OperationId::MessagePending => local!(
+            language,
+            "指定した会話への配信待ちの件数を表示します。",
+            "Count messages awaiting delivery to the specified Threads."
+        ),
         OperationId::MessageRecipients => local!(
             language,
             "回答待ちの依頼がある名前付き宛先と件数を一覧します。",
@@ -1294,6 +1304,7 @@ fn field_label_for(id: FieldId, language: crate::config::UiLanguage) -> &'static
         FieldId::Memory => local!(language, "メモリ状態", "Memory status"),
         FieldId::CommandContains => local!(language, "コマンドを含む", "Command contains"),
         FieldId::ExitCode => local!(language, "終了コード", "Exit code"),
+        FieldId::PendingThreadIds => local!(language, "宛先の会話ID一覧", "Target Thread IDs"),
         FieldId::Thread => local!(language, "会話ID", "Thread ID"),
         FieldId::RunIds => local!(language, "作業IDの一覧", "Run IDs"),
         FieldId::Run => local!(language, "作業ID（Run）", "Run ID"),
@@ -1556,6 +1567,11 @@ fn field_help_for(id: FieldId, language: crate::config::UiLanguage) -> &'static 
             language,
             "保存された終了コードで絞ります。負数も指定できます。",
             "Filter by saved exit code; negative values are allowed."
+        ),
+        FieldId::PendingThreadIds => local!(
+            language,
+            "配信待ちを確認する宛先の完全な会話IDを指定します。",
+            "Specify the full IDs of the target Threads."
         ),
         FieldId::Thread => local!(
             language,

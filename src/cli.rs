@@ -546,6 +546,11 @@ pub enum MessageCommand {
     Ask(MessageAskOptions),
     /// List pending replies without marking them read.
     List(MessageListOptions),
+    /// Count messages awaiting delivery to exact target Threads.
+    Pending {
+        #[arg(long = "thread", required = true)]
+        thread_ids: Vec<String>,
+    },
     /// List named recipients with pending asks and their bounded counts.
     Recipients {
         #[arg(long, default_value_t = wire::DEFAULT_LIST_LIMIT)]
@@ -2403,6 +2408,9 @@ impl Cli {
                     text: read_text(a.text, stdin).await?,
                     deliver: a.deliver.unwrap_or_default(),
                 }),
+                MessageCommand::Pending { thread_ids } => {
+                    C::MessagePending(wire::MessagePendingArgs { thread_ids })
+                }
                 MessageCommand::Recipients { limit, cursor } => {
                     C::MessageRecipients(wire::MessageRecipientsArgs { limit, cursor })
                 }
