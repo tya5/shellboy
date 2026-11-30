@@ -30,8 +30,9 @@ StartupStageは観測通知で、DatabaseはDB workerの受付前に通知され
 The OS lock remains the only ownership authority. Unix retains `flock`. Windows
 locks one byte at offset `0x40000000` on `owner.lock`, beyond the record and
 inside the old full-file range, so both lock versions still exclude each other.
-The owner startup writes a bounded active line with its PID, UTC start time,
-command basename and Core version before readiness. Clean shutdown still writes
+Owner startup writes a bounded active line with its PID, UTC start time,
+command basename and Core version before directory setup. The line describes
+the last publication, not necessarily the process that now holds the lock. Clean shutdown still writes
 the existing durable clean marker. A contender reads only for the diagnostic;
 missing, partial, invalid or unreadable content leaves the existing message.
 The record is not a process identity or liveness proof. No other file, retry,

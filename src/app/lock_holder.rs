@@ -55,15 +55,8 @@ impl Holder {
 
     pub(crate) fn description(&self) -> String {
         format!(
-            "held by process {} ({}, Core {}, started {})",
+            "last recorded owner: process {} ({}, Core {}, started {})",
             self.pid, self.command, self.version, self.started_at
-        )
-    }
-
-    pub(crate) fn hint(&self) -> String {
-        format!(
-            "If this owner is not responding, verify that PID {} still belongs to this Shellboy owner in your system process viewer (Task Manager on Windows) before ending it. On Unix, use kill {} only after confirming the process.",
-            self.pid, self.pid
         )
     }
 }
