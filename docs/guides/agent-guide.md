@@ -870,11 +870,13 @@ CLI `ok:true` means the requested command reached its own success boundary, not 
 | CLI parse/local failure, handshake before sending, or typed owner refusal (`phase: admission`, `request_may_have_been_applied: false`) | Correct the input or inspect the reported condition. A known ID does not imply admission, and `false` alone does not prove non-delivery. |
 | Response lost after sending; `read_only: true`, `request_may_have_been_applied: false` | The read may have run. Explicitly read again only for fresh state; data and cost can differ (for example, query embedding). No receipt lookup is offered. |
 | Response lost after sending a receipt-backed mutation; `details.next_operation.command` is `operation.get` | Follow the supplied lookup ID against the same owner data directory. `shellboy operation get --operation ID` observes the original receipt; it does not execute the mutation. |
+| `storage_limit` with `details.reason: operation_epoch_rolled` | This request was not applied. For an explicit new attempt, get the current `operation_epoch` from `shellboy status` and use a fresh ID. |
+| `operation_expired` with `details.reason: operation_epoch_stale` | This submission did not execute, but an earlier submission may have. Inspect saved state and History; do not automatically retry. |
 | Receipt is saved, pending (including an old-owner pending row), expired, or missing | Use the saved outcome and exact targets if present. Pending, expiry, and `operation_not_found` are not evidence of no effects; inspect target state. Do not start a new mutation just because the observation failed. |
 | Uncertain non-receipted write; no `next_operation` | Do not invent a lookup or replay the write. For draft images, use the explicit replacement flow if needed. |
 | Structured `exec` fails or loses output | Keep validated stdout separate from stderr diagnostics and exit status. Inspect typed diagnostics and reported IDs; no output is not proof the action never ran. |
 
-For example, if a reply to `message ask --thread` is lost, copy `error.details.next_operation.args.operation_id` only after confirming its `command` is `operation.get`. Run `shellboy operation get --operation ID` against the same owner data directory. `OperationReceiptDetails` has a saved `state`, a nullable `outcome` (the original result as `result` or a failure as `error`, with no `ok` field), sparse `targets`, and optional typed `downstream`. If it proves acceptance and names a message, inspect that message with `message get` before acting. `return_saved_outcome` is receipt evidence, `do_not_reexecute` prohibits replay, and `operation_expired` means the saved result is no longer available. A missing receipt is not permission to open a second duty.
+For example, if a reply to `message ask --thread` is lost, copy `error.details.next_operation.args.operation_id` only after confirming its `command` is `operation.get`. Run `shellboy operation get --operation ID` against the same owner data directory. `OperationReceiptDetails` has a saved `state`, a nullable `outcome` (the original result as `result` or a failure as `error`, with no `ok` field), sparse `targets`, and optional typed `downstream`. If it proves acceptance and names a message, inspect that message with `message get` before acting. `return_saved_outcome` is receipt evidence, `do_not_reexecute` prohibits replay, and an expired retained outcome is distinct from `operation_epoch_stale`, which refuses an earlier-epoch ID without a matching retained receipt. A missing receipt is not permission to open a second duty.
 
 Retain original mutation and wait operation IDs for correlation. See [Recovery](recovery-and-storage.md) and [CLI reference](cli-reference.md).
 
@@ -918,7 +920,9 @@ usage is not attributed to a model and remains explicitly unknown.
 Summary groups are assigned by the first summary-request timestamp; unavailable
 values remain unknown. The owner seeks the selected period; follow `next_cursor`
 while `more` is true even on an empty page. If the cursor expires, restart the
-read without it. Attempt groups do not report counts of unrelated history.
+read without it. Attempt groups omit `excluded_time_count` and
+`outside_period_count`; summary groups omit `unknown_time_compaction_records`.
+These fields are absent, not zero; `shell-exit` keeps its existing counters.
 This reports provider usage, not cost. `--group-by shell-exit` groups saved shell executions by Thread and exit code instead.
 Use `compact list --thread THREAD_ID --limit 20` for retained compaction facts
 and `thread get` for the latest observation found in the bounded recent window.

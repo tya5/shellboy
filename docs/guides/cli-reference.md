@@ -79,11 +79,11 @@ Ordinary JSON commands write one JSON line to stdout; help/version use ordinary 
 If a reply is lost, `details.read_only=true` identifies a nonmutating operation. Get/list/search/preview/status create no receipt and recompute current values even with the same operation ID. After disconnect, reissue the same command/filters, but semantic query embedding may charge again. `wait` is not read-only because it may save the caller's waiting state.
 
 ```json
-{"protocol_version":N,"operation_id":"INSTANCE:NONCE","ok":true,"result":{"accepted":true}}
+{"protocol_version":N,"operation_id":"OPERATION_EPOCH:NONCE","ok":true,"result":{"accepted":true}}
 ```
 
 ```json
-{"protocol_version":N,"operation_id":"INSTANCE:NONCE","ok":false,"error":{"code":"invalid_state","message":"...","hint":"...","details":{}}}
+{"protocol_version":N,"operation_id":"OPERATION_EPOCH:NONCE","ok":false,"error":{"code":"invalid_state","message":"...","hint":"...","details":{}}}
 ```
 
 `hint` / `details` are optional; success has no error and failure has no result. Errors before communication can have an empty operation_id. The whole protocol frame is limited to 8MiB. Owner and CLI must use the current protocol version (the current version is stated in the handshake section below); `Welcome` advertises capabilities after the version check; there is no older-owner fallback.
@@ -96,9 +96,9 @@ If a reply is lost, `details.read_only=true` identifies a nonmutating operation.
 
 The local owner handshake exposes `protocol_version` (use `shellboy protocol schema` to check the version for your build); clients in another repository must compare it before use. The TUI requires an exact protocol version match when attaching. The optional `Welcome.owner_version` identifies the owner build for diagnostics; it is not a compatibility check. Clients check the protocol version first and use only advertised capabilities. Open result records and `Welcome`/`Endpoint` ignore additive fields, but closed result records, request args, and unknown operation names remain strict. A version mismatch is terminal; there is no downgrade to an older protocol. A wire change that either peer cannot safely ignore requires a protocol version bump and coordinated owner/client release. Rely only on the documented operations, arguments, result fields, errors, cursor rules, and bounds—not internal tables, logs, or undocumented error details. Treat cursors as opaque. For ambiguous mutations, query the saved receipt with the same operation ID; never retry under a fresh ID merely because a transport ended.
 
-`--operation-id` is accepted by every command. Standalone commands ignore it, and multi-RPC clients such as `exec` and `chat` use their own per-step IDs. Without an explicit ID, a single owner RPC gets an instance-specific operation ID. For mutations/wait, resending `--operation-id` with the same ID, content, and caller retrieves retained results; changed content yields `operation_conflict`. Reads reobserve under the same ID and create no receipt for themselves. Message acceptance and receipt share one transaction. An accepted side-effect intent with unknown outcome may return pending: **this does not justify reissuing it under another ID**. Inspect `operation get --operation ID` `state` / `outcome` and target state. Old-instance IDs query saved receipts, never execute as new operations. Mutation replay of an unsaved old ID or expired outcome yields `operation_expired`; querying a missing receipt yields `operation_not_found`. Current-instance terminal outcomes may be collected after 24 hours during maintenance or under pressure, retaining expiry metadata to prevent reexecution. Pending and unapplied references remain protected. Check `result_expired` / `replay_policy`; do not blindly repeat a mutation under a new ID after its result disappears.
+`--operation-id` is accepted by every command. Standalone commands ignore it, and multi-RPC clients such as `exec` and `chat` use their own per-step IDs. Without an explicit ID, a single owner RPC gets an ID in the current operation epoch. For mutations/wait, resending `--operation-id` with the same ID, content, and caller retrieves retained results; changed content yields `operation_conflict`. Reads reobserve under the same ID and create no receipt for themselves. Message acceptance and receipt share one transaction. An accepted side-effect intent with unknown outcome may return pending: **this does not justify reissuing it under another ID**. Inspect `operation get --operation ID` `state` / `outcome` and target state. For mutation replay, the owner checks the retained receipt before rejecting an earlier-epoch ID. A matching retained outcome can still be returned; an unknown earlier-epoch ID is refused as `operation_expired` with `operation_epoch_stale`. A collected outcome on a retained receipt is also `operation_expired`, but is not an epoch refusal. Looking up a missing receipt yields `operation_not_found`. Current-instance terminal outcomes may be collected after 24 hours during maintenance or under pressure, retaining expiry metadata to prevent reexecution. Pending and unapplied references remain protected. Check `result_expired` / `replay_policy`; do not blindly repeat a mutation under a new ID after its result disappears.
 
-For important changes, explicitly retain an ID in the already known same-instance form `INSTANCE:YOUR_UNIQUE_NONCE` so acceptance can be investigated after disconnection. The instance component matches an operation_id returned by that owner. Do not reuse Run/Turn/message/node IDs as operation IDs.
+For important changes, explicitly retain an ID as `OPERATION_EPOCH:YOUR_UNIQUE_NONCE` so acceptance can be investigated after disconnection. Read `operation_epoch` from `shellboy status` before assigning an ID to new work. Keep the full original ID for lookup and replay; do not replace its prefix. Do not reuse Run/Turn/message/node IDs as operation IDs.
 
 `message send` `delivery_status=accepted|held|applied|cancelled` describes acceptance/application. `assignment=new_run|new_turn|existing_turn` includes both run_id and turn_id; saved assignment never changes. `assignment=pending` has neither; query `message get` later for initial assignment. A successful send does not mean the recipient has replied. For reply-expected messages inspect `reply.state` and retrieve `reply.node_id` when replied; acceptance is not a reply. For non-reply completion observations, `end_message_node_id` remains available for source retrieval when present.
 
@@ -644,6 +644,13 @@ Use the ID from `details.next_operation.args.operation_id` only when the typed
 command is `operation.get`. Treat hints and saved error prose as explanations,
 not commands to execute or permission to retry.
 
+## Operation epoch refusals
+
+| Code and `details.reason` | What happened and what to do |
+| --- | --- |
+| `storage_limit` / `operation_epoch_rolled` | This request caused the epoch to roll and was not applied (`request_may_have_been_applied: false`). If you still want to make the change, get the current `operation_epoch` from `shellboy status` and submit a new ID. An immediate replay of the refused ID is stale, not another roll. |
+| `operation_expired` / `operation_epoch_stale` | The owner did not execute this submission. With no matching retained receipt, it cannot rule out earlier application (`request_may_have_been_applied: true`). Inspect the original operation, target state, and History before deciding whether to issue a new ID. Do not retry automatically. |
+
 ## Error codes
 
 | Code | Meaning / next action |
@@ -655,7 +662,7 @@ not commands to execute or permission to retry.
 | `thread_not_found` | Check ID/deletion state |
 | `target_unavailable` | Missing/unavailable Run/Turn/shell; requery original state |
 | `operation_conflict` | ID reused for different content; inspect original receipt |
-| `operation_expired` | Mutation replay with an unsaved old-instance ID or an expired outcome, including a collected current-instance result; inspect retained operation metadata and target state before deciding on duplicate execution |
+| `operation_expired` | An unknown earlier-epoch ID (`details.reason=operation_epoch_stale`) or a collected outcome on a retained receipt. See [operation epoch refusals](#operation-epoch-refusals) before attempting the mutation again |
 | `operation_not_found` | Receipt missing; after disconnect also inspect target state |
 | `invalid_state` | Current state/ownership disallows it; inspect details/hint/get |
 | `cursor_expired` | Restart paging the same target from the beginning |
@@ -663,7 +670,7 @@ not commands to execute or permission to retry.
 | `output_expired` | For rotation, read without the cursor to resume at the retained boundary; use saved excerpts/history for raw bytes no longer retained |
 | `input_limit` | Body/attachment/stdin/frame limit; split or revise selection |
 | `reply_limit` | Target Thread already has 16 pending reply duties (`details.limit`, `details.current_count`); your own unanswered human questions count toward your Thread's limit. Withdraw requests you sent with `message cancel`, or wait for a reply; never reply to your own question |
-| `storage_limit` | Logical capacity limit (`details.reason=logical_limit`) or low free disk space on the data volume (`disk_free_low`, with `filesystem_free_bytes` and `disk_free_min_bytes`); inspect storage status/collect, consider unnecessary Thread deletion, explicitly retry |
+| `storage_limit` | Logical capacity limit (`details.reason=logical_limit`) or low free disk space on the data volume (`disk_free_low`, with `filesystem_free_bytes` and `disk_free_min_bytes`); inspect storage status/collect, consider unnecessary Thread deletion, explicitly retry. `operation_epoch_rolled` instead means the request was not applied; see [operation epoch refusals](#operation-epoch-refusals) |
 | `save_failed` | Canonical persistence failed; do not assume success, inspect acceptance/operation/storage |
 | `io_failed` | Communication/file/shell I/O failure; decide recovery from hint/details/target state |
 | `model_auth` | Missing local credentials or provider/gateway authorization refusal. Check the selected connection with `shellboy connection test --connection NAME`. |
@@ -1296,9 +1303,11 @@ group key can recur in later windows: sum additive facts by key, but do not
 average page percentiles or cache ratios into whole-period estimates. Cursors
 bind filters/limit/owner instance and exclude later inserts, but separate calls
 are not one persistent snapshot. If a cursor expires (including after the
-period-seek upgrade), restart without it. Attempt reads do not count unrelated
-history; only `shell-exit` reports `excluded_time_count` and
-`outside_period_count`. `elapsed_ms` is an observation, not a pass/fail threshold.
+period-seek upgrade), restart without it. Attempt groups omit
+`excluded_time_count` and `outside_period_count`; summary groups omit
+`unknown_time_compaction_records`. Do not interpret these absent fields as zero.
+`--group-by shell-exit` keeps its existing cursor and counters. `elapsed_ms` is
+an observation, not a pass/fail threshold.
 Summary records use first-request time, not completion time. Missing or invalid
 starts are not assigned to any period. Malformed metadata encountered in the
 selected summary window is excluded, not counted as zero usage.

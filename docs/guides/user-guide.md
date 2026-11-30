@@ -13,7 +13,10 @@ input, cached, cache-creation and output tokens. Period buckets use the time the
 first summary request was sent. Missing measurements stay unknown, not zero;
 the read starts in the selected period and may still span several pages. Follow
 `next_cursor` while `more` is true. After upgrading, restart a read if its old
-cursor expires. These are usage facts, not a cost estimate.
+cursor expires. Attempt groups no longer count rows outside the period, and
+summaries without a usable start time are not assigned to a period. See the
+[CLI reference](cli-reference.md#bounded-usage-breakdowns-101-272) for the fields returned. These
+are usage facts, not a cost estimate.
 
 
 ## Jump to a task
@@ -619,6 +622,12 @@ See [recovery](recovery-and-storage.md#terminal-closure-and-operating-system-exi
 Next, explore [Attachments](attachments.md), [History and search](history-and-search.md), and the [CLI reference](cli-reference.md).
 
 Before deleting, use F8's “会話 | 削除影響” (deletion impact) to inspect live Runs, descendants, sharing, provenance, and attachment references. Preview does not delete anything or estimate reclaimed capacity. Actual deletion clears saved drafts and views together with the Thread; if saving fails, none of those changes is applied. If you lose an acceptance or compaction result, query its operation using F8's “操作 | 受付結果” (operation receipt), then check downstream state. See [Recovery and storage](recovery-and-storage.md).
+
+For CLI writes, `operation_epoch_rolled` means this request was not applied;
+if you still want the change, make a new attempt with a current-epoch ID.
+`operation_epoch_stale` means this submission did not run, but an earlier one
+may have. Check the receipt and saved state instead of retrying automatically.
+See [operation epoch refusals](cli-reference.md#operation-epoch-refusals).
 
 ### Recovery without token guesses
 
