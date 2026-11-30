@@ -85,8 +85,8 @@ provide the multi-conversation alternative; model groups key saved attempts by
 `model_attempt.model_id`. One explicit Thread/Run/Turn filter and bounded
 existing descendant selection remain available.
 
-The saved-start interval is half-open and defaults to the last 24 hours.
-Grouped attempt reads seek the requested period independently
+The saved-start interval is half-open, defaults to the last 24 hours, and cannot
+exceed 31 days. Grouped attempt reads seek the requested period independently
 for conversation attempts and summary first-request timestamps. Each stream
 selects at most 10,000 candidates plus one lookahead, ordered by indexed UTC
 instant then insertion rowid. The indexed key validates the saved time and

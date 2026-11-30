@@ -80,7 +80,11 @@ fn window(a: &UsageGetArgs, saved: Option<&Scan>) -> Result<crate::readback::Win
                 .map(|t| t.to_rfc3339().into_boxed_str())
                 .ok_or_else(|| invalid("invalid default period"))
         })?;
-    crate::readback::Window::new(Some(&since), Some(&until))
+    let w = crate::readback::Window::new(Some(&since), Some(&until))?;
+    if w.until.unwrap() - w.since.unwrap() > Duration::days(31) {
+        return Err(invalid("grouped usage period must not exceed 31 days"));
+    }
+    Ok(w)
 }
 #[derive(Clone, Serialize, Deserialize)]
 struct Scan {
