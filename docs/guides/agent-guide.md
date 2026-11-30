@@ -1477,7 +1477,10 @@ After interruption, inspect status/run get and saved tool outputs before explici
 retry/new input/stop; do not repeat a possibly executed command blindly.
 
 Without a TUI there is no interactive draft/restore, Turn interrupt or slash-only
-UI operation, and no late UI attach/reconnect. Existing CLI compact is available.
+UI operation. A newly opened TUI can attach to an already-ready `serve` using
+the same data directory and a matching protocol version. This is a fresh
+attachment, not an existing TUI reconnecting after owner loss. Existing CLI
+compact is available.
 Owner binary replacement does not inherit live tools or automatically resume work.
 
 ## Compare saved request sizes
