@@ -80,7 +80,7 @@ pub(crate) fn list(db: &Connection, a: &ShellListArgs, instance: &str) -> Result
         let raw: String = db
             .query_row(
                 &format!(
-                    "SELECT json_group_array({projection} ORDER BY requested.key) {EXACT_ROWS}"
+                    "SELECT json_group_array(json_set({projection},'$.last_output_at',(SELECT received_at FROM output_chunk WHERE execution_id=s.id ORDER BY sequence DESC LIMIT 1)) ORDER BY requested.key) {EXACT_ROWS}"
                 ),
                 [json!(ids).to_string()],
                 |row| row.get(0),

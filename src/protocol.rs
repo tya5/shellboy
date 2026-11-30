@@ -2989,10 +2989,7 @@ record!(ShellWait {
     accepted_at: String,
     timeout_ms: u64,
     condition_count: u32,
-    first_condition: WaitCondition,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(description = "The saved Thread of the first condition's Run, Turn or first Thread target.")]
-    target_thread_id: Option<String>
+    first_condition: WaitCondition
 });
 record!(ShellDetails {
     #[serde(default, skip_serializing_if = "Option::is_none")] settlement_detail: Option<ShellSettlementDetail>,

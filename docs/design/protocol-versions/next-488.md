@@ -13,3 +13,10 @@ Each Run examines at most 129 active candidates. If it has more than 128,
 its ID appears in `limited_run_ids` and no Shell is guessed for that Run.
 Other Runs still get their own complete selection. Runs without an active
 Shell have no item and are not marked limited. No discovery cursor is issued.
+
+## Running wait targets
+
+`ShellWait` no longer carries `target_thread_id`. The client's typed wait
+condition identifies the target. Running uses exact owner batches to resolve
+it and retains the base row if a target is absent or a read is refused.
+Exact Shell reads now include the last saved output timestamp when known.

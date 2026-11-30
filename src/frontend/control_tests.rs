@@ -301,7 +301,7 @@ async fn fixture_at(
 }
 
 #[tokio::test]
-async fn running_run_waits_resolve_the_owner_without_the_shell_bundle() {
+async fn running_composes_typed_wait_targets_without_the_shell_bundle() {
     use crate::{
         ipc::{Invocation, LocalServer},
         protocol::Command,
@@ -332,12 +332,35 @@ async fn running_run_waits_resolve_the_owner_without_the_shell_bundle() {
     let relay = tokio::spawn(async move {
         while let Some(invocation) = incoming.recv().await {
             match &invocation.request.command {
+                Command::ShellList(args) if args.execution_ids.is_some() => {
+                    assert_eq!(
+                        args.execution_ids.as_ref().unwrap(),
+                        &["shown".to_owned(), "target-shell".to_owned()]
+                    );
+                    let _ = invocation.reply.send(crate::protocol::Response::success(
+                        invocation.request.operation_id,
+                        serde_json::json!({"items":[
+                            {"execution_id":"shown","last_output_at":"2026-11-24T00:00:01Z"},
+                            {"execution_id":"target-shell","command_excerpt":"echo fixture"}
+                        ]}),
+                    ));
+                }
                 Command::ShellList(_) => {
-                    let items: Vec<_> = ["independent-run", "unknown-run", "earlier-run"].into_iter().enumerate().map(|(n, target)| {
-                        serde_json::json!({"execution_id":format!("exec-{n}"), "run_id":"target-run", "state":"running",
+                    use serde_json::json;
+                    let conditions = [
+                        json!({"type":"run_ended","run_id":"independent-run"}),
+                        json!({"type":"run_ended","run_id":"unknown-run"}),
+                        json!({"type":"run_ended","run_id":"earlier-run"}),
+                        json!({"type":"turn_completed","turn_id":"independent-run"}),
+                        json!({"type":"thread_settled","thread_ids":["independent","thread"],"states":["completed"]}),
+                        json!({"type":"shell_ended","execution_id":"target-shell"}),
+                    ];
+                    let mut items: Vec<_> = conditions.into_iter().enumerate().map(|(n, condition)| {
+                        json!({"execution_id":format!("exec-{n}"), "run_id":"target-run", "state":"running",
                             "wait":{"operation_id":format!("wait-{n}"), "accepted_at":"2026-11-24T00:00:00Z", "timeout_ms":30000, "condition_count":1,
-                                "first_condition":{"type":"run_ended", "run_id":target}, "target_thread_id":"thread"}})
+                                "first_condition":condition}})
                     }).collect();
+                    items.push(json!({"execution_id":"shown","run_id":"target-run","state":"running","started_at":"2026-11-24T00:00:02Z"}));
                     let _ = invocation.reply.send(crate::protocol::Response::success(
                         invocation.request.operation_id,
                         serde_json::json!({"items":items}),
@@ -402,7 +425,7 @@ async fn running_run_waits_resolve_the_owner_without_the_shell_bundle() {
         instance: &control.store.instance_id,
     };
     let read = || async {
-        let raw = super::live_work::read(&client, "thread", "target-run", 3, 3, Ja)
+        let raw = super::live_work::read(&client, "thread", "target-run", 7, 7)
             .await
             .unwrap();
         super::live_work::prepare_in(raw, Ja)
@@ -419,6 +442,19 @@ async fn running_run_waits_resolve_the_owner_without_the_shell_bundle() {
             Some(WaitTarget::Run(run)) if run == id
         ));
     }
+    assert_eq!(snapshot.rows.len(), 7);
+    for row in &snapshot.rows[3..5] {
+        assert!(
+            matches!(&row.wait_info.as_ref().unwrap().target, Some(WaitTarget::Thread(id)) if id == "independent")
+        );
+    }
+    assert!(
+        matches!(&snapshot.rows[5].wait_info.as_ref().unwrap().target, Some(WaitTarget::Shell(id)) if id == "target-shell")
+    );
+    assert_eq!(
+        snapshot.rows[6].last_output_at.as_deref(),
+        Some("2026-11-24T00:00:01Z")
+    );
     assert!(
         snapshot.rows[1]
             .wait_info
@@ -451,8 +487,8 @@ async fn running_run_waits_resolve_the_owner_without_the_shell_bundle() {
     assert_eq!(batches.load(Ordering::Relaxed), 4);
     assert_eq!(thread_batches.load(Ordering::Relaxed), 3);
     for page in [&refused_titles, &omitted_titles, &refused_runs] {
-        assert_eq!(page.rows.len(), 3);
-        for (position, row) in page.rows.iter().enumerate() {
+        assert_eq!(page.rows.len(), 7);
+        for (position, row) in page.rows[..3].iter().enumerate() {
             assert!(
                 matches!(&row.target, LiveWorkTarget::Wait { operation_id, .. }
                 if operation_id == &format!("wait-{position}"))

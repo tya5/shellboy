@@ -1,10 +1,17 @@
 //! Bounded observations of work owned by the selected saved Run, from the
 //! owner's `shell.list` running rows and their waits.
 use crate::{
-    protocol::{ApiError, Command, ErrorCode, ShellWait, ThreadTitleFallback, WaitCondition},
+    protocol::{
+        ApiError, Command, DEFAULT_LIST_LIMIT, ErrorCode, RunListArgs, RunListResult,
+        ShellListArgs, ShellWait, ThreadListArgs, ThreadListPage, ThreadTitleFallback,
+        TurnListArgs, TurnListResult, WaitCondition,
+    },
     ui::live_work::{LiveWorkRow, LiveWorkSnapshot, LiveWorkTarget, WaitInfo, WaitTarget},
 };
-use std::time::{Duration, Instant};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::{Duration, Instant},
+};
 
 const MAX_SHELLS: u32 = 128;
 
@@ -141,32 +148,59 @@ pub(super) fn assemble(
     })
 }
 
-/// A missing target is an unknown label, not a failed observation.
-fn absent<T>(result: Result<T, ApiError>) -> Result<Option<T>, ApiError> {
-    match result {
-        Ok(value) => Ok(Some(value)),
-        Err(error)
-            if matches!(
-                error.code,
-                ErrorCode::TargetUnavailable | ErrorCode::ThreadNotFound | ErrorCode::NotFound
-            ) =>
-        {
-            Ok(None)
-        }
-        Err(error) => Err(error),
+async fn batch<T: serde::de::DeserializeOwned, V>(
+    owner: &super::native_history::Owner<'_>,
+    ids: BTreeSet<String>,
+    command: impl FnOnce(Vec<String>) -> Command,
+    project: impl FnOnce(T) -> BTreeMap<String, V>,
+) -> Result<BTreeMap<String, V>, ApiError> {
+    if ids.is_empty() {
+        Ok(BTreeMap::new())
+    } else {
+        owner
+            .call(command(ids.into_iter().collect()))
+            .await
+            .map(project)
     }
 }
 
-/// The selected Run's live work: one `shell.list` page of the Thread's running
-/// shells, one exact Run batch for visible Run-ended waits, and point reads
-/// for last output or labels on the kept rows (at most 10 rows).
+fn lookup<'a, V>(
+    batch: &'a Result<BTreeMap<String, V>, ApiError>,
+    id: &str,
+) -> Result<Option<&'a V>, &'a ApiError> {
+    batch.as_ref().map(|items| items.get(id))
+}
+
+fn shell_target(condition: &WaitCondition) -> Option<&str> {
+    match condition {
+        WaitCondition::ShellEnded { execution_id }
+        | WaitCondition::ShellOutput { execution_id, .. } => Some(execution_id),
+        _ => None,
+    }
+}
+
+fn shell_list_args() -> ShellListArgs {
+    ShellListArgs {
+        execution_ids: None,
+        active_run_ids: None,
+        thread_id: None,
+        since: None,
+        until: None,
+        command_contains: None,
+        state: None,
+        exit_code: None,
+        limit: DEFAULT_LIST_LIMIT,
+        cursor: None,
+    }
+}
+
+/// Keep the base page and read exact facts only for its visible rows.
 pub(super) async fn read(
     owner: &super::native_history::Owner<'_>,
     thread: &str,
     run_id: &str,
     owned_shells: u64,
     limit: usize,
-    language: crate::config::UiLanguage,
 ) -> Result<RawLiveWork, ApiError> {
     #[derive(serde::Deserialize)]
     struct Page {
@@ -174,17 +208,11 @@ pub(super) async fn read(
         next_cursor: Option<String>,
     }
     let page: Page = owner
-        .call(Command::ShellList(crate::protocol::ShellListArgs {
-            execution_ids: None,
-            active_run_ids: None,
+        .call(Command::ShellList(ShellListArgs {
             thread_id: Some(thread.to_owned()),
-            since: None,
-            until: None,
-            command_contains: None,
             state: Some("running".into()),
-            exit_code: None,
             limit: MAX_SHELLS,
-            cursor: None,
+            ..shell_list_args()
         }))
         .await?;
     let page = RunningPage {
@@ -192,110 +220,150 @@ pub(super) async fn read(
         shells: page.items,
     };
     let mut raw = assemble(run_id, owned_shells, &page, limit)?;
-    // Only the visible rows can need labels; their count is bounded by assemble.
-    let run_ids: std::collections::BTreeSet<_> = raw
-        .rows
-        .iter()
-        .filter_map(|row| match &row.wait.as_ref()?.first_condition {
-            WaitCondition::RunEnded { run_id } => Some(run_id.clone()),
-            _ => None,
-        })
-        .collect();
-    let run_threads = async {
-        use crate::protocol::{RunListArgs, RunListResult, ThreadListArgs, ThreadListPage};
-        use std::collections::{BTreeMap, BTreeSet};
-        if run_ids.is_empty() {
-            return Ok::<_, ApiError>((BTreeMap::<String, String>::new(), Ok(BTreeMap::new())));
-        }
-        let runs: RunListResult = owner
-            .call(Command::RunList(RunListArgs {
-                run_ids: run_ids.into_iter().collect(),
-            }))
-            .await?;
-        let threads: BTreeSet<_> = runs.items.iter().map(|run| run.thread_id.clone()).collect();
-        let titles = if threads.is_empty() {
-            Ok(BTreeMap::new())
-        } else {
-            owner
-                .call::<ThreadListPage>(Command::ThreadList(ThreadListArgs {
-                    thread_ids: Some(threads.into_iter().collect()),
-                    ..Default::default()
-                }))
-                .await
-                .map(|page| {
-                    page.items
-                        .into_iter()
-                        .map(|row| (row.thread_id, (row.title, row.title_fallback)))
-                        .collect()
-                })
+    let mut shell_ids = BTreeSet::new();
+    let mut run_ids = BTreeSet::new();
+    let mut turn_ids = BTreeSet::new();
+    let mut thread_ids = BTreeSet::new();
+    for row in &raw.rows {
+        let Some(wait) = &row.wait else {
+            shell_ids.insert(row.id.clone());
+            continue;
         };
-        Ok((
-            runs.items
-                .into_iter()
-                .map(|run| (run.run_id, run.thread_id))
-                .collect(),
-            titles,
-        ))
+        match &wait.first_condition {
+            WaitCondition::RunEnded { run_id } => {
+                run_ids.insert(run_id.clone());
+            }
+            WaitCondition::TurnCompleted { turn_id } => {
+                turn_ids.insert(turn_id.clone());
+            }
+            WaitCondition::ThreadSettled {
+                thread_ids: targets,
+                ..
+            } => {
+                thread_ids.extend(targets.first().cloned());
+            }
+            condition => shell_ids.extend(shell_target(condition).map(str::to_owned)),
+        }
     }
+    #[derive(serde::Deserialize)]
+    struct ShellFact {
+        execution_id: String,
+        command_excerpt: Option<String>,
+        last_output_at: Option<String>,
+    }
+    #[derive(serde::Deserialize)]
+    struct ShellFacts {
+        items: Vec<ShellFact>,
+    }
+    let shells = batch(
+        owner,
+        shell_ids,
+        |ids| {
+            Command::ShellList(ShellListArgs {
+                execution_ids: Some(ids),
+                ..shell_list_args()
+            })
+        },
+        |page: ShellFacts| {
+            page.items
+                .into_iter()
+                .map(|row| (row.execution_id.clone(), row))
+                .collect()
+        },
+    )
     .await;
-    let shell =
-        |id: String| Command::ShellGet(crate::protocol::ExecutionTarget { execution_id: id });
+    let runs = batch(
+        owner,
+        run_ids,
+        |run_ids| Command::RunList(RunListArgs { run_ids }),
+        |page: RunListResult| {
+            page.items
+                .into_iter()
+                .map(|row| (row.run_id, row.thread_id))
+                .collect()
+        },
+    )
+    .await;
+    let turns = batch(
+        owner,
+        turn_ids,
+        |turn_ids| Command::TurnList(TurnListArgs { turn_ids }),
+        |page: TurnListResult| {
+            page.items
+                .into_iter()
+                .map(|row| (row.turn_id, row.thread_id))
+                .collect()
+        },
+    )
+    .await;
+    for owners in [&runs, &turns]
+        .into_iter()
+        .filter_map(|read| read.as_ref().ok())
+    {
+        thread_ids.extend(owners.values().cloned());
+    }
+    let titles = batch(
+        owner,
+        thread_ids,
+        |ids| {
+            Command::ThreadList(ThreadListArgs {
+                thread_ids: Some(ids),
+                ..Default::default()
+            })
+        },
+        |page: ThreadListPage| {
+            page.items
+                .into_iter()
+                .map(|row| (row.thread_id, (row.title, row.title_fallback)))
+                .collect()
+        },
+    )
+    .await;
     for row in &mut raw.rows {
-        if row.kind == "shell" {
-            let details: crate::protocol::ShellDetails = owner.call(shell(row.id.clone())).await?;
-            row.output_at = details.last_output_at;
+        let Some(wait) = &row.wait else {
+            if let Ok(Some(shell)) = lookup(&shells, &row.id) {
+                row.output_at.clone_from(&shell.last_output_at);
+            }
+            continue;
+        };
+        let condition = &wait.first_condition;
+        if let Some(id) = shell_target(condition) {
+            match lookup(&shells, id) {
+                Ok(Some(shell)) => {
+                    row.label.clone_from(&shell.command_excerpt);
+                    row.wait_target = Some(WaitTarget::Shell(id.to_owned()));
+                }
+                Ok(None) => {}
+                Err(_) => row.target_read_failed = true,
+            }
             continue;
         }
-        let Some(wait) = &row.wait else { continue };
-        match &wait.first_condition {
-            WaitCondition::ShellEnded { execution_id }
-            | WaitCondition::ShellOutput { execution_id, .. } => {
-                row.wait_target = Some(WaitTarget::Shell(execution_id.clone()));
-                let target: Option<crate::protocol::ShellDetails> =
-                    absent(owner.call(shell(execution_id.clone())).await)?;
-                row.label = target.and_then(|target| target.command);
+        let thread = match condition {
+            WaitCondition::RunEnded { run_id } => lookup(&runs, run_id),
+            WaitCondition::TurnCompleted { turn_id } => lookup(&turns, turn_id),
+            WaitCondition::ThreadSettled { thread_ids, .. } => Ok(thread_ids.first()),
+            _ => Ok(None),
+        };
+        let resolved = thread.and_then(|id| match id {
+            Some(id) => lookup(&titles, id).map(|title| title.map(|title| (id, title))),
+            None => Ok(None),
+        });
+        match resolved {
+            Ok(Some((id, (title, fallback)))) => {
+                row.title_fallback = *fallback;
+                row.label = Some(title.clone());
+                row.wait_target = Some(match condition {
+                    WaitCondition::RunEnded { run_id } => WaitTarget::Run(run_id.clone()),
+                    _ => WaitTarget::Thread(id.clone()),
+                });
             }
-            WaitCondition::RunEnded { run_id } => match &run_threads {
-                Err(_) => row.target_read_failed = true,
-                Ok((runs, titles)) if runs.contains_key(run_id) => match titles {
-                    Err(_) => row.target_read_failed = true,
-                    Ok(titles) => {
-                        if let Some((title, fallback)) = titles.get(&runs[run_id]) {
-                            row.label = Some(title.clone());
-                            row.title_fallback = *fallback;
-                            row.wait_target = Some(WaitTarget::Run(run_id.clone()));
-                        }
-                    }
-                },
-                Ok(_) => {}
-            },
-            WaitCondition::TurnCompleted { .. } | WaitCondition::ThreadSettled { .. } => {
-                if let Some(target) = &wait.target_thread_id {
-                    row.label = thread_title(owner, target, language).await?;
-                    row.wait_target = row
-                        .label
-                        .is_some()
-                        .then(|| WaitTarget::Thread(target.clone()));
-                }
-            }
-            WaitCondition::MessageDelivered { .. } | WaitCondition::ReplyReceived { .. } => {}
+            Ok(None) => {}
+            Err(_) => row.target_read_failed = true,
         }
     }
     raw.observed_at = Instant::now();
     raw.wall_at = chrono::Utc::now();
     Ok(raw)
-}
-
-/// The target Thread's display title from its `thread.get` header.
-async fn thread_title(
-    owner: &super::native_history::Owner<'_>,
-    thread: &str,
-    language: crate::config::UiLanguage,
-) -> Result<Option<String>, ApiError> {
-    Ok(
-        absent(super::native_header(owner.data_dir, owner.instance, thread).await)?
-            .map(|header| header.prepare_for_ui(language).title),
-    )
 }
 
 pub(super) fn age(saved: Option<&str>, now: chrono::DateTime<chrono::Utc>) -> Option<Duration> {
@@ -516,7 +584,6 @@ mod tests {
             timeout_ms,
             condition_count: conditions.len() as u32,
             first_condition: serde_json::from_value(conditions[0].clone()).unwrap(),
-            target_thread_id: None,
         }
     }
     fn waiting(page: &mut RunningPage, execution: &str, wait: ShellWait) {
