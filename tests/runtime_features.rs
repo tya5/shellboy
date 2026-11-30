@@ -542,6 +542,25 @@ async fn history_observation_reports_only_ended_turns_in_its_cut() {
         wait_ended(second.run_id.unwrap()).await["status"],
         "satisfied"
     );
+    let question_only = read_cut(Some(second.message_id.clone()), 0, 0).await;
+    assert!(
+        question_only
+            .items
+            .iter()
+            .any(|row| row.node_id == second.message_id
+                && row.provenance.turn_id.as_ref() == Some(&second_turn))
+    );
+    assert!(
+        !question_only
+            .items
+            .iter()
+            .any(|row| row.kind == "assistant_response")
+    );
+    assert_eq!(
+        question_only.observation.unwrap().ended_turn_ids,
+        [second_turn.clone()]
+    );
+
     let tail = read_cut(Some(second.message_id), 0, 16).await;
     assert!(tail.items.iter().any(|row| row.kind == "assistant_response"
         && row.excerpt.contains("second answer")
