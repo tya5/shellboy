@@ -605,7 +605,7 @@ displays unknown until that read succeeds. Conversation and sidebar reads do not
 
 `message.get` and `message get --message ID` return `named_recipient` when
 that message was admitted as a named ask. See the [exact message contract](reply-expected-messages.md#message-get) and
-the [pending protocol allocation](protocol-versions/next-514.md).
+the [pending protocol allocation](protocol-versions/71.md).
 
 `message.get` と `message get --message ID` は、指定メッセージが名前宛ての
 依頼として受理された場合に `named_recipient` を返します。
