@@ -174,6 +174,10 @@ async fn exact_history_excerpts_preserve_order_availability_and_limits() {
         for (id, text) in [("short", "a".to_owned()), ("long", "a\u{754c}b".to_owned()), ("oversize", "x".repeat(1024 * 1024))] {
             shellboy::history::append_node(&tx, "thread", id, None, "message", &serde_json::json!({"content":text}), "now")?;
         }
+        let chunk = serde_json::json!({"content":"x".repeat(900 * 1024)});
+        for id in ["budget-1", "budget-2", "budget-3", "budget-4", "budget-5"] {
+            shellboy::history::append_node(&tx, "thread", id, None, "message", &chunk, "now")?;
+        }
         tx.commit()?;
         Ok(())
     }).await.unwrap();
@@ -181,9 +185,12 @@ async fn exact_history_excerpts_preserve_order_availability_and_limits() {
         Command::HistoryRead(HistoryReadArgs {
             excerpt_chars,
             node_ids: Some(
-                ["long", "missing", "short", "oversize"]
-                    .map(str::to_owned)
-                    .to_vec(),
+                [
+                    "long", "missing", "short", "oversize", "budget-1", "budget-2", "budget-3",
+                    "budget-4", "budget-5",
+                ]
+                .map(str::to_owned)
+                .to_vec(),
             ),
             display: None,
             end_message_only: false,
@@ -209,7 +216,10 @@ async fn exact_history_excerpts_preserve_order_availability_and_limits() {
             .iter()
             .map(|item| item["node_id"].as_str().unwrap())
             .collect::<Vec<_>>(),
-        ["long", "missing", "short", "oversize"]
+        [
+            "long", "missing", "short", "oversize", "budget-1", "budget-2", "budget-3", "budget-4",
+            "budget-5"
+        ]
     );
     assert_eq!(items[0]["excerpt"], "a\u{754c}");
     assert_eq!(items[0]["excerpt_truncated"], true);
@@ -220,6 +230,13 @@ async fn exact_history_excerpts_preserve_order_availability_and_limits() {
     assert_eq!(items[3]["availability"], "available");
     assert!(items[3].get("excerpt").is_none());
     assert_eq!(items[3]["excerpt_truncated"], true);
+    for item in &items[4..8] {
+        assert_eq!(item["availability"], "available");
+        assert_eq!(item["excerpt"], "xx");
+    }
+    assert_eq!(items[8]["availability"], "available");
+    assert_eq!(items[8]["excerpt_truncated"], true);
+    assert!(items[8].get("excerpt").is_none());
     assert!(result.get("next_cursor").is_none());
 }
 
