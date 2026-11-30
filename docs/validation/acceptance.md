@@ -3,13 +3,12 @@
 ## Core v0.20.0 release readiness
 
 The release preparation branch `task/core-v020-prepare` is based on Core `main`
-at `cf47660562f15a06cb2306fa0530a6ce66775f0a`. Resolve and record its exact tip before running
-checks. This review revision does not contain #512 and is not a release candidate.
-Earlier releases or task-branch results are not candidate evidence. Dates are UTC.
+at `089cfc80a120efb8e478f5c47c2b5ed4e3057edd`. Resolve and record its exact tip before running
+checks. Earlier releases or task-branch results are not candidate evidence. Dates are UTC.
 
 | Check | Status | Where | Command or method | Result | Date (UTC) |
 | --- | --- | --- | --- | --- | --- |
-| Source candidate SHA | Review only, untagged | `task/core-v020-prepare` | Resolve and record the exact branch tip | IPC 71, schema 80. | 2026-11-30 |
+| Source candidate SHA | Candidate, untagged | `task/core-v020-prepare` | Resolve and record the exact branch tip | IPC 71, schema 80. | 2026-11-30 |
 | Hosted CI: Linux, Windows, macOS | Pending | GitHub Actions | On the exact candidate SHA, require `Tests` to pass on Ubuntu and Windows and `Run macOS test shard with timing records` to pass on both macOS shards; build-only success does not qualify | No candidate result. | - |
 | Published packages and installed binaries | Not run | Hosted runners and physical devices | Verify published checksums and install the matching package; record runners and devices separately | No v0.20.0 archive or installation verified. | - |
 | Real-host upgrade and recovery | Not run | Real owner host | Verify backup, upgrade and rollback on a clone before any authorized real-data swap | No v0.20.0 swap verified. | - |

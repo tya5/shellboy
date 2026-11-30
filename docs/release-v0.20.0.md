@@ -1,6 +1,6 @@
 # Shellboy Core v0.20.0
 
-The changes below describe the intended Core release. This review revision is untagged and does not yet contain #512.
+The changes below are included in the untagged Core v0.20.0 release candidate.
 
 ## Terminal UI
 
@@ -58,7 +58,7 @@ See the [release readiness table](validation/acceptance.md#core-v0200-release-re
 
 ## 日本語
 
-以下は Shellboy Core のリリース予定の変更です。このレビュー用のリビジョンにはまだ #512 が含まれておらず、タグも作成していません。
+以下は Shellboy Core v0.20.0 のリリース候補に含まれる変更です。タグはまだ作成していません。
 
 ### ターミナルUIとインターフェース
 
