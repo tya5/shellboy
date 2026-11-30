@@ -119,6 +119,13 @@ impl Connection {
         self.extra_body.contains_key(key).then_some(key)
     }
     fn validate(&self, name: &str) -> Result<(), ConfigError> {
+        let max = crate::protocol::MAX_CONNECTION_NAME_BYTES;
+        if name.len() > max {
+            return Err(invalid(
+                "connections",
+                format!("connection names must be at most {max} UTF-8 bytes"),
+            ));
+        }
         nonempty(&format!("connections.{name}"), name)?;
         self.models.validate(name)?;
         if self.prompt_cache_diagnostics && (self.api != Api::Responses || !self.prompt_caching) {

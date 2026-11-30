@@ -817,6 +817,15 @@ per field. They do not include the error's `details`. `reason` selects the saved
 `kind`, then `code`, then `reason` (e.g. `previous_instance_interrupted`). Missing
 text is omitted. Observation remains read-only; the text does not imply a retry.
 
+### Configured connection names (#504)
+
+Connection names in `[connections]` are limited to 256 UTF-8 bytes, excluding
+TOML quoting and JSON escaping. This is the existing connection identifier
+limit used by credential operations. Loading an oversized name fails with
+`config_invalid`; `config.set` rejects it with `config_invalid` and
+`details.written: false`. Neither path truncates or renames a connection.
+This is a bound on configured names, not a rewrite of historical records.
+
 ### Delivery, credential, startup, and storage actions (#400)
 
 `message.send` and `message.get` can include a `hint` for held input, derived

@@ -14,7 +14,7 @@
 //! pool; `read_key` is the request-time lookup on the async runtime.
 use crate::{
     config_edit::{read_state, replace_atomically, replace_file},
-    protocol::{ApiError, ErrorCode},
+    protocol::{ApiError, ErrorCode, MAX_CONNECTION_NAME_BYTES},
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -203,10 +203,13 @@ pub fn check_key(value: &str) -> Result<(), ApiError> {
 }
 
 pub fn check_connection_name(name: &str) -> Result<(), ApiError> {
-    if name.is_empty() || name.len() > 256 || name.chars().any(char::is_control) {
+    if name.is_empty()
+        || name.len() > MAX_CONNECTION_NAME_BYTES
+        || name.chars().any(char::is_control)
+    {
         return Err(ApiError::new(
             ErrorCode::InvalidArgument,
-            "connection must be a non-empty name of at most 256 bytes without control characters",
+            format!("connection must be a non-empty name of at most {MAX_CONNECTION_NAME_BYTES} bytes without control characters"),
         )
         .hint("Check the connection name with shellboy config get."));
     }

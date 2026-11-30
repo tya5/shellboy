@@ -94,6 +94,43 @@ fn loaded(path: &Path) -> Config {
     .unwrap()
     .config
 }
+#[test]
+fn connection_name_limit_applies_at_config_load_and_set() {
+    let at_limit = "\u{e9}".repeat(128);
+    let over_limit = format!("{at_limit}x");
+    let base_url = "https://fixture.invalid/v1";
+    let (root, path, hash) = fixture("");
+    let data = root.path().join("data");
+    let set_connection = |name: &str| {
+        change(
+            &format!("connections.\"{name}\""),
+            json!({"base_url": base_url}),
+        )
+    };
+    let error = apply(&path, &hash, &[set_connection(&over_limit)]).unwrap_err();
+    assert_eq!(error.code, ErrorCode::ConfigInvalid);
+    assert!(error.message.contains("256 UTF-8 bytes"), "{error:?}");
+    assert_eq!(error.details.unwrap()["written"], false);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "");
+
+    apply(&path, &hash, &[set_connection(&at_limit)]).unwrap();
+    assert_eq!(loaded(&path).connections[&at_limit].base_url, base_url);
+
+    let invalid = format!("[connections.\"{over_limit}\"]\nbase_url = \"{base_url}\"\n");
+    std::fs::write(&path, &invalid).unwrap();
+    let Err(shellboy::config::ConfigError::Invalid { key, message }) = Config::load_with_overrides(
+        Some(&path),
+        Some(&data),
+        root.path(),
+        &shellboy::config::PathEnvironment::current(),
+    ) else {
+        panic!("config load must reject the over-limit connection name");
+    };
+    assert_eq!(key, "connections");
+    assert!(message.contains("256 UTF-8 bytes"), "{message}");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), invalid);
+}
+
 fn assert_no_secret(text: &str) {
     for secret in SECRETS {
         assert!(!text.contains(secret), "leaked {secret}: {text}");

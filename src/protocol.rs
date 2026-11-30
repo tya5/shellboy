@@ -20,6 +20,8 @@ pub const PROTOCOL_CAPABILITIES: &[&str] = &[
     "docs.source.registry",
 ];
 pub const MAX_FRAME_BYTES: usize = 8 * 1024 * 1024;
+/// Maximum UTF-8 byte length of a configured connection name.
+pub const MAX_CONNECTION_NAME_BYTES: usize = 256;
 pub const MAX_PENDING_REPLY_DUTIES: u64 = 16;
 pub const MAX_SYNC_DELETION_REPLY_DUTIES: u64 = 16;
 pub const MAX_HUMAN_REPLY_SUMMARY_DUTIES: u64 = 16;
