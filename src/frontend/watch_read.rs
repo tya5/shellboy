@@ -268,7 +268,7 @@ pub(super) fn prepare_native(
             rows,
             shells: r.owned_shells,
             waits: None,
-            counts_capped: false,
+            counts_capped: r.owned_shells >= 128,
             observed_at,
         }
     });
