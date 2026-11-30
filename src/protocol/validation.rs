@@ -1086,7 +1086,7 @@ impl Command {
                 if let Some(id) = &a.thread_id {
                     nonempty(id, "thread_id")?;
                 }
-                crate::artifacts::validate_list_scope(a).map(|_| ())
+                crate::artifacts::validate_list_scheme(a).map(|_| ())
             }
             Self::ArtifactGet(a) => nonempty(&a.artifact_id, "artifact_id"),
             Self::ArtifactRemove(a) => nonempty(&a.artifact_id, "artifact_id"),
