@@ -1110,6 +1110,8 @@ writing, show the current and new values of each field. Pass `result.file.conten
 Afterwards, distinguish the returned `changes`, `restart_required`, and
 `applied_to_running_owner`; the last can be true even if the file did not change.
 When `restart_required` is true, `hint` identifies the owner whose restart applies the saved changes.
+Configured connection names are limited to 256 UTF-8 bytes. Oversized names
+fail with `config_invalid`; `config set` leaves the file unchanged.
 Use `--data-dir DIR` to select the owner, not `--config`. For a connection name
 with a dot, quote the TOML path component, for example:
 

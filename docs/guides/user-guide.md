@@ -401,6 +401,9 @@ Replace `CONNECTION` and `MODEL_ID` with configured values. The list comes from 
 
 Changes apply to subsequent requests, without rewriting communication already sent. Changing connection or model also changes the reasoning-send epoch; returning to the original model does not automatically revive old opaque reasoning. Conversation source text remains saved.
 
+Configured connection names are limited to 256 UTF-8 bytes. If an older config
+is rejected, see [how to rename the connection](configuration.md#connection-names).
+
 ### Filter a shared proxy's model list
 
 When two connections point to one LiteLLM proxy but use different APIs, filter each connection's list so its picker shows the intended model family:
