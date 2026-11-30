@@ -4,6 +4,8 @@
 
 `Config` は公開TOML全節の型。各節で `deny_unknown_fields` を適用し、未指定は節単位・フィールド単位とも既定値にする。`compaction.concurrency` は公開設定ではないため受理しない。内部の要約同時実行数1は実行制御側の責務。接続なし、modelなし、embeddingなしを有効な既定状態とし、架空の接続を作らない。モデル/effortの固定カタログを設けない。
 
+`[connections]` の名前は UTF-8 で最大 256 バイト。既存の資格情報操作と同じ上限を使い、設定の読み込み・更新で超過を拒否する。名前を切り詰めたり、設定を書き換えたりしない。[プロトコル契約](protocol.md#configured-connection-names-504)も参照。
+
 数値は1024基数のbaselineを採用。正整数/非負整数、file <= request、warning < max、batch <= buffer、retry遅延個数と正値を検証する。UIキーは修飾子Ctrl/Alt/Shift＋文字または端末キー名を受理し、send/newlineの衝突を拒否する。Enter送信、Ctrl+JとShift+Enter改行が既定。
 
 `Config::parse` は純粋な解析・検証。`Config::load` / `load_with_env` / `load_with_overrides` はblocking I/Oを含み、UI開始前または有限file worker上で呼ぶ。明示ファイルのNotFoundはエラー、既定ファイルのNotFoundだけ組込み値に戻す。存在する不正ファイル・読取り失敗を黙って無視しない。`LoadedConfig` は解決したdata-dirと実際の設定ファイル位置（既定ファイル不存在ならNone）を保持。

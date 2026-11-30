@@ -280,6 +280,15 @@ Owner data-directory precedence is `--data-dir` > `SHELLBOY_DATA_DIR` > TOML `da
 
 Subcommand connection resolution uses **`--data-dir` > `SHELLBOY_DATA_DIR` > OS default**. The CLI does not read the owner's TOML. `--config` alone cannot connect to an owner using another data directory; supply the same `--data-dir`. Storage is independent of conversation cwd, and only one owner may use a data directory.
 
+## Connection names
+
+Each name under `[connections]` can be at most 256 UTF-8 bytes, not counting
+TOML quotes or escaping. Shellboy rejects oversized names on load and on
+`config set`; it does not shorten them or change the file. Before upgrading,
+rename any oversized key in the TOML and update references to it, such as
+`default_connection` or `embedding.connection`. If the connection uses a stored
+credential, set it for the new name using the normal credential command.
+
 ## Minimal connection example
 
 This is a generic example. Set the URL, model IDs, and credentials for your Responses-compatible proxy. The example model strings are neither guaranteed executable models nor a built-in catalog.

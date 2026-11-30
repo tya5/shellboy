@@ -123,7 +123,10 @@ impl Connection {
         if name.len() > max {
             return Err(invalid(
                 "connections",
-                format!("connection names must be at most {max} UTF-8 bytes"),
+                format!(
+                    "connection name is {} bytes; connection names must be at most {max} UTF-8 bytes",
+                    name.len()
+                ),
             ));
         }
         nonempty(&format!("connections.{name}"), name)?;
