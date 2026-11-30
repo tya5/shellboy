@@ -15877,49 +15877,6 @@
       ],
       "type": "object"
     },
-    "ThreadActivityShell": {
-      "properties": {
-        "command_excerpt": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "command_limited": {
-          "type": "boolean"
-        },
-        "execution_id": {
-          "type": "string"
-        },
-        "last_output_at": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "started_at": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "state": {
-          "type": "string"
-        },
-        "turn_id": {
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "required": [
-        "execution_id",
-        "command_limited",
-        "state"
-      ],
-      "type": "object"
-    },
     "ThreadActivityTools": {
       "properties": {
         "cancelled": {
@@ -16586,9 +16543,6 @@
         "include_descendant_count": {
           "type": "boolean"
         },
-        "include_detail": {
-          "type": "boolean"
-        },
         "limit": {
           "default": 50,
           "format": "uint32",
@@ -16639,63 +16593,6 @@
       },
       "type": "object"
     },
-    "ThreadListDetail": {
-      "properties": {
-        "answer_excerpt": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "answer_truncated": {
-          "type": "boolean"
-        },
-        "parent_deleted": {
-          "type": "boolean"
-        },
-        "parent_title": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "pending_messages": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "recovery_error": {
-          "anyOf": [
-            {
-              "$ref": "#/definitions/ApiError"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "recovery_limited": {
-          "type": "boolean"
-        },
-        "shell": {
-          "anyOf": [
-            {
-              "$ref": "#/definitions/ThreadActivityShell"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "required": [
-        "parent_deleted",
-        "pending_messages",
-        "recovery_limited",
-        "answer_truncated"
-      ],
-      "type": "object"
-    },
     "ThreadListFilters": {
       "properties": {
         "archived": {
@@ -16718,9 +16615,6 @@
           "type": "boolean"
         },
         "include_descendant_count": {
-          "type": "boolean"
-        },
-        "include_detail": {
           "type": "boolean"
         },
         "order": {
@@ -17025,16 +16919,6 @@
           "anyOf": [
             {
               "$ref": "#/definitions/ThreadDescendants"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "detail": {
-          "anyOf": [
-            {
-              "$ref": "#/definitions/ThreadListDetail"
             },
             {
               "type": "null"

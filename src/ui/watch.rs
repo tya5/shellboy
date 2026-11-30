@@ -365,7 +365,7 @@ pub struct WatchDetail {
     pub work: Option<LiveWorkSnapshot>,
     pub recovery_reason: Option<String>,
     pub answer_preview: Option<String>,
-    pub pending_messages: u64,
+    pub pending_messages: Option<(u64, bool)>,
     pub revisit: Option<RevisitSummary>,
 }
 #[derive(Clone, Debug)]
@@ -484,12 +484,30 @@ impl WatchDetail {
                 .map(|row| row.label.clone())
                 .unwrap_or_else(|| phase_label(self.phase, language, true).into()),
         };
-        if self.pending_messages > 0 {
-            secondary = WatchMessage::Pending {
-                summary: &secondary,
-                count: self.pending_messages,
+        match self.pending_messages {
+            Some((count, true)) if count > 0 => {
+                secondary = WatchMessage::Pending {
+                    summary: &secondary,
+                    count,
+                }
+                .render(language);
             }
-            .render(language);
+            Some((count, false)) => {
+                let pending = match language {
+                    UiLanguage::Ja => format!("待ち {count} 件以上（概数）"),
+                    UiLanguage::En => format!("at least {count} pending (bounded count)"),
+                };
+                secondary.push_str(crate::ui::text_width::glyphs::separator());
+                secondary.push_str(&pending);
+            }
+            None => {
+                secondary.push_str(crate::ui::text_width::glyphs::separator());
+                secondary.push_str(match language {
+                    UiLanguage::Ja => "待ち件数は未取得",
+                    UiLanguage::En => "pending count unavailable",
+                });
+            }
+            Some((_, true)) => {}
         }
         if let Some(label) = self
             .revisit
@@ -1395,7 +1413,7 @@ mod tests {
             work: None,
             recovery_reason: None,
             answer_preview: Some("**first answer**\nsecond line".into()),
-            pending_messages: 0,
+            pending_messages: Some((0, true)),
             revisit: None,
         }
     }
@@ -1854,7 +1872,7 @@ mod tests {
         let mut raw = detail("t", "r", Some("a"), ActivityPhase::Completed);
         raw.answer_preview = Some("**原文の回答** / model-code".into());
         raw.work = output_detail("r", 5).facts().work.clone();
-        raw.pending_messages = 2;
+        raw.pending_messages = Some((2, true));
         let prepared = raw.prepare_in(UiLanguage::En);
         let source = prepared.facts().answer_preview.clone();
         assert!(state.apply_detail(7, 11, prepared));

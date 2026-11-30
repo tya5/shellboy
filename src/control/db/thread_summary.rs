@@ -313,7 +313,6 @@ pub(crate) fn prepare(raw: RawSummary, mut title: String, excerpt: String) -> Th
     ThreadSummary {
         title_fallback: None,
         descendants: None,
-        detail: None,
         title_truncated,
         activity_detail: None,
         latest_completion: None,

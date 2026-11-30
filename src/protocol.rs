@@ -1488,14 +1488,13 @@ impl ThreadListState {
         }
     }
 }
-args!(ThreadListArgs { #[serde(default, skip_serializing_if = "Option::is_none")] root: Option<String>, #[serde(default, skip_serializing_if = "std::ops::Not::not")] include_descendant_count: bool, #[serde(default, skip_serializing_if = "std::ops::Not::not")] include_activity: bool, #[serde(default, skip_serializing_if = "std::ops::Not::not")] include_detail: bool, #[serde(default, skip_serializing_if = "std::ops::Not::not")] include_availability: bool, #[serde(default, skip_serializing_if = "Option::is_none")] state: Option<ThreadListState>, #[serde(default, skip_serializing_if = "Option::is_none")] thread_ids: Option<Vec<String>>, #[serde(default, skip_serializing_if = "ThreadListOrder::is_created")] order: ThreadListOrder, #[serde(default = "list_limit")] limit: u32, #[serde(default)] cursor: Option<String>, #[serde(default)] query: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] awaiting: Option<String>, #[serde(default, skip_serializing_if = "ArchivedFilter::is_exclude")] archived: ArchivedFilter, #[serde(default, skip_serializing_if = "Vec::is_empty")] tags: Vec<String>, #[serde(default, skip_serializing_if = "Option::is_none")] cwd: Option<String> });
+args!(ThreadListArgs { #[serde(default, skip_serializing_if = "Option::is_none")] root: Option<String>, #[serde(default, skip_serializing_if = "std::ops::Not::not")] include_descendant_count: bool, #[serde(default, skip_serializing_if = "std::ops::Not::not")] include_activity: bool, #[serde(default, skip_serializing_if = "std::ops::Not::not")] include_availability: bool, #[serde(default, skip_serializing_if = "Option::is_none")] state: Option<ThreadListState>, #[serde(default, skip_serializing_if = "Option::is_none")] thread_ids: Option<Vec<String>>, #[serde(default, skip_serializing_if = "ThreadListOrder::is_created")] order: ThreadListOrder, #[serde(default = "list_limit")] limit: u32, #[serde(default)] cursor: Option<String>, #[serde(default)] query: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] awaiting: Option<String>, #[serde(default, skip_serializing_if = "ArchivedFilter::is_exclude")] archived: ArchivedFilter, #[serde(default, skip_serializing_if = "Vec::is_empty")] tags: Vec<String>, #[serde(default, skip_serializing_if = "Option::is_none")] cwd: Option<String> });
 impl Default for ThreadListArgs {
     fn default() -> Self {
         Self {
             root: None,
             include_descendant_count: false,
             include_activity: false,
-            include_detail: false,
             include_availability: false,
             thread_ids: None,
             state: None,
@@ -2532,7 +2531,6 @@ record!(ThreadListFilters {
     #[serde(default, skip_serializing_if = "Option::is_none")] root: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")] include_descendant_count: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")] include_activity: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")] include_detail: bool,
     #[serde(skip_serializing_if = "Option::is_none")] order: Option<ThreadListOrder>,
     #[serde(skip_serializing_if = "Option::is_none")] archived: Option<ArchivedFilter>,
     #[serde(skip_serializing_if = "Option::is_none")] state: Option<ThreadListState>,
@@ -2556,25 +2554,6 @@ record!(ThreadListPage {
     read_sequence: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")] root_count: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")] root_count_exact: Option<bool>,
-});
-record!(ThreadListDetail {
-    parent_title: Option<String>,
-    parent_deleted: bool,
-    shell: Option<ThreadActivityShell>,
-    pending_messages: u64,
-    recovery_error: Option<ApiError>,
-    recovery_limited: bool,
-    answer_excerpt: Option<String>,
-    answer_truncated: bool,
-});
-record!(ThreadActivityShell {
-    execution_id: String,
-    turn_id: Option<String>,
-    started_at: Option<String>,
-    last_output_at: Option<String>,
-    command_excerpt: Option<String>,
-    command_limited: bool,
-    state: String,
 });
 record!(ThreadCompletion {
     run_id: String,
@@ -2783,8 +2762,6 @@ record!(ThreadSummary {
     title_fallback: Option<ThreadTitleFallback>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     title_truncated: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    detail: Option<ThreadListDetail>,
     #[serde(default, skip_serializing_if = "Option::is_none")] descendants: Option<ThreadDescendants>,
     #[serde(default, skip_serializing_if = "Option::is_none")] activity_detail: Option<ThreadActivity>,
     #[serde(default, skip_serializing_if = "Option::is_none")] latest_completion: Option<ThreadCompletion>, #[serde(default)] awaiting_reply: u64, #[serde(default)] awaiting_thread_replies: u64, awaiting_replies: u64, awaiting_replies_count_exact: bool, awaiting_thread_count_exact: bool, awaiting_named_count_exact: bool, #[schemars(description = "Pending replies for the selected name (human by default): exact through 16; 17 with exact=false means 17 or more.")] awaiting_named_count: u64, #[serde(default, skip_serializing_if = "Option::is_none")] awaiting_named_oldest_at: Option<String>, awaiting_thread_count: u64, #[serde(default)] last_end_message: Option<Value>, #[serde(default)] last_input: Option<Value>, activity: crate::activity::ActivityPhase, thread_id: String, title: String, cwd: String, #[serde(default, skip_serializing_if = "Option::is_none")] parent_thread_id: Option<String>, state: String, latest_run_stop_reason: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] revisit: Option<RevisitSummary>, updated_at: String, created_at: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] archived_at: Option<String>, #[serde(default, skip_serializing_if = "Vec::is_empty")] tags: Vec<String>, excerpt: String, #[serde(default = "default_true", skip_serializing_if = "is_true")] #[schemars(description = "False if the excerpt scan ended before reaching older selected history.")] excerpt_complete: bool });

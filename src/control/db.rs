@@ -8,6 +8,7 @@ mod reparent;
 mod run_action;
 mod tags;
 pub(crate) mod thread_activity;
+#[cfg(test)]
 pub(crate) mod thread_evidence;
 pub(crate) mod thread_lineage;
 mod thread_list;
@@ -3980,7 +3981,6 @@ mod thread_list_plan_tests {
                 root: None,
                 include_descendant_count: false,
                 include_activity: false,
-                include_detail: false,
                 include_availability: false,
                 thread_ids: None,
                 state: None,
@@ -4024,7 +4024,6 @@ mod thread_list_plan_tests {
             root: None,
             include_descendant_count: false,
             include_activity: false,
-            include_detail: false,
             include_availability: false,
             thread_ids: None,
             state: None,
@@ -4071,7 +4070,6 @@ mod thread_list_plan_tests {
                     root: None,
                     include_descendant_count: false,
                     include_activity: false,
-                    include_detail: false,
                     include_availability: false,
                     thread_ids: None,
                     state: None,
@@ -4249,7 +4247,6 @@ mod activity_list_tests {
                     root: None,
                     include_descendant_count: false,
                     include_activity: false,
-                    include_detail: false,
                     include_availability: false,
                     thread_ids: None,
                     state: None,

@@ -3,7 +3,6 @@ use crate::ui::{
     live_work::{LiveWorkRow, LiveWorkSnapshot, LiveWorkTarget},
     watch::{PreparedWatchDetail, WatchAge, WatchAgeOrigin, WatchDetail},
 };
-#[cfg(test)]
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 #[cfg(test)]
@@ -307,7 +306,7 @@ pub(super) fn prepare_with_language(
                 work,
                 recovery_reason,
                 answer_preview,
-                pending_messages: extra.pending,
+                pending_messages: Some((extra.pending, true)),
                 revisit: thread_summary::prepare(summary, String::new(), String::new()).revisit,
             };
             Some(detail.prepare())
@@ -452,13 +451,6 @@ mod tests {
                 .count(),
             12 - admitted.len()
         );
-        for row in raw.extras.into_values() {
-            let shell = row.detail().shell.unwrap();
-            if let Some(command) = shell.command_excerpt {
-                assert_eq!(command, "🚀".repeat(512));
-            }
-            assert!(shell.command_limited);
-        }
     }
     #[test]
     fn saved_work_queue_and_identities_share_two_batches_without_raw_output() {
@@ -642,9 +634,162 @@ mod shared_consumer_tests {
     }
 }
 
+use crate::protocol::{
+    Command, HistoryNodeObservation, HistoryNodeSelection, HistoryReadArgs, MessagePendingArgs,
+    MessagePendingItem, MessagePendingResult, ShellListArgs, ShellListItem, ShellListResult,
+    ThreadAvailability, ThreadListArgs, ThreadListPage, ThreadSummary, TurnListArgs,
+    TurnListResult, TurnSummary,
+};
+
+#[derive(Default)]
+pub(super) struct WatchFacts {
+    parents: BTreeMap<String, Parent>,
+    shells: BTreeMap<String, ShellListItem>,
+    pending: BTreeMap<String, MessagePendingItem>,
+    turns: BTreeMap<String, TurnSummary>,
+    answers: BTreeMap<String, HistoryNodeObservation>,
+}
+
+enum Parent {
+    Available(String),
+    Deleted,
+}
+
+fn distinct<'a>(ids: impl Iterator<Item = &'a String>) -> Vec<String> {
+    ids.cloned().collect::<BTreeSet<_>>().into_iter().collect()
+}
+
+pub(super) async fn read_native(
+    owner: &super::native_history::Owner<'_>,
+    rows: &[ThreadSummary],
+    language: crate::config::UiLanguage,
+) -> Result<WatchFacts, crate::protocol::ApiError> {
+    let parent_ids = distinct(rows.iter().filter_map(|row| row.parent_thread_id.as_ref()));
+    let runs = distinct(rows.iter().filter_map(|row| {
+        let run = &row.activity_detail.as_ref()?.run;
+        (run.owned_shells > 0).then_some(&run.run_id)
+    }));
+    let thread_ids = distinct(rows.iter().map(|row| &row.thread_id));
+    let turns = distinct(
+        rows.iter()
+            .filter_map(|row| Some(&row.activity_detail.as_ref()?.turn.as_ref()?.turn_id)),
+    );
+    let (parents, shells, pending, turns) = tokio::try_join!(
+        async {
+            let mut facts = BTreeMap::new();
+            if !parent_ids.is_empty() {
+                let page: ThreadListPage = owner
+                    .call(Command::ThreadList(ThreadListArgs {
+                        thread_ids: Some(parent_ids),
+                        include_availability: true,
+                        ..Default::default()
+                    }))
+                    .await?;
+                for row in page.items {
+                    let title = row.title_fallback.map_or(row.title, |fallback| {
+                        crate::thread_header::title_fallback(fallback, language)
+                    });
+                    facts.insert(row.thread_id, Parent::Available(title));
+                }
+                for entry in page.availability.unwrap_or_default() {
+                    if entry.availability == ThreadAvailability::Deleted {
+                        facts.insert(entry.thread_id, Parent::Deleted);
+                    }
+                }
+            }
+            Ok(facts)
+        },
+        async {
+            if runs.is_empty() {
+                return Ok(BTreeMap::new());
+            }
+            let page: ShellListResult = owner
+                .call(Command::ShellList(ShellListArgs {
+                    execution_ids: None,
+                    active_run_ids: Some(runs),
+                    thread_id: None,
+                    since: None,
+                    until: None,
+                    command_contains: None,
+                    state: None,
+                    exit_code: None,
+                    limit: crate::protocol::DEFAULT_LIST_LIMIT,
+                    cursor: None,
+                }))
+                .await?;
+            Ok(page
+                .page
+                .items
+                .into_iter()
+                .filter_map(|row| Some((row.run_id.clone()?, row)))
+                .collect())
+        },
+        async {
+            if thread_ids.is_empty() {
+                return Ok(BTreeMap::new());
+            }
+            let page: MessagePendingResult = owner
+                .call(Command::MessagePending(MessagePendingArgs { thread_ids }))
+                .await?;
+            Ok(page
+                .items
+                .into_iter()
+                .map(|row| (row.thread_id.clone(), row))
+                .collect())
+        },
+        async {
+            if turns.is_empty() {
+                return Ok(BTreeMap::new());
+            }
+            let page: TurnListResult = owner
+                .call(Command::TurnList(TurnListArgs { turn_ids: turns }))
+                .await?;
+            Ok::<BTreeMap<String, TurnSummary>, crate::protocol::ApiError>(
+                page.items
+                    .into_iter()
+                    .map(|row| (row.turn_id.clone(), row))
+                    .collect(),
+            )
+        },
+    )?;
+    let node_ids = distinct(
+        turns
+            .values()
+            .filter_map(|turn| turn.end_message_node_id.as_ref()),
+    );
+    let answers = if node_ids.is_empty() {
+        BTreeMap::new()
+    } else {
+        let page: HistoryNodeSelection = owner
+            .call(Command::HistoryRead(HistoryReadArgs {
+                excerpt_chars: Some(512),
+                display: None,
+                end_message_only: false,
+                parts: false,
+                node_id: String::new(),
+                node_ids: Some(node_ids),
+                limit_bytes: crate::protocol::MAX_BODY_BYTES,
+                cursor: None,
+                encoding: crate::protocol::DEFAULT_ENCODING.to_owned(),
+            }))
+            .await?;
+        page.items
+            .into_iter()
+            .map(|row| (row.node_id.clone(), row))
+            .collect()
+    };
+    Ok(WatchFacts {
+        parents,
+        shells,
+        pending,
+        turns,
+        answers,
+    })
+}
+
 pub(super) fn prepare_native(
     row: &crate::protocol::ThreadSummary,
-    evidence: crate::protocol::ThreadListDetail,
+    evidence: &WatchFacts,
     language: crate::config::UiLanguage,
 ) -> PreparedWatchDetail {
     use crate::activity::ActivityPhase;
@@ -664,6 +809,9 @@ pub(super) fn prepare_native(
     let activity = row.activity_detail.as_ref();
     let turn = activity.and_then(|a| a.turn.as_ref());
     let run = activity.map(|a| &a.run);
+    let saved_turn = turn
+        .and_then(|t| evidence.turns.get(&t.turn_id))
+        .filter(|t| t.thread_id == row.thread_id && run.is_some_and(|r| t.run_id == r.run_id));
     let completed = matches!(
         row.activity,
         ActivityPhase::Completed | ActivityPhase::Stopped | ActivityPhase::Failed
@@ -671,9 +819,8 @@ pub(super) fn prepare_native(
     let state_at = if completed {
         run.and_then(|r| r.ended_at.as_deref())
     } else if row.activity == ActivityPhase::Recovery {
-        evidence
-            .recovery_error
-            .as_ref()
+        saved_turn
+            .and_then(|turn| turn.recovery_error.as_ref())
             .and_then(|e| e.details.as_ref())
             .and_then(|d| d.get("last_failure_at"))
             .and_then(serde_json::Value::as_str)
@@ -692,17 +839,19 @@ pub(super) fn prepare_native(
     .flatten();
     let work = run.filter(|r| r.owned_shells > 0).map(|r| {
         let rows: Vec<_> = evidence
-            .shell
+            .shells
+            .get(&r.run_id)
+            .filter(|shell| shell.thread_id == row.thread_id)
             .into_iter()
             .map(|s| LiveWorkRow {
                 description: None,
                 target: LiveWorkTarget::Shell {
-                    execution_id: s.execution_id,
-                    turn_id: s.turn_id,
+                    execution_id: s.execution_id.clone(),
+                    turn_id: s.turn_id.clone(),
                 },
                 label: super::live_work::label(
                     s.command_excerpt.as_deref(),
-                    if s.command_limited {
+                    if s.command_excerpt_truncated {
                         local!(
                             language,
                             "shell（コマンドは取得範囲外・詳細で確認）",
@@ -716,11 +865,11 @@ pub(super) fn prepare_native(
                         )
                     },
                 ),
-                state: s.state,
+                state: s.state.clone(),
                 elapsed_base: super::live_work::age(s.started_at.as_deref(), now),
-                started_at: s.started_at,
+                started_at: s.started_at.clone(),
                 output_age_base: super::live_work::age(s.last_output_at.as_deref(), now),
-                last_output_at: s.last_output_at,
+                last_output_at: s.last_output_at.clone(),
                 wait_info: None,
             })
             .collect();
@@ -734,28 +883,29 @@ pub(super) fn prepare_native(
             observed_at,
         }
     });
-    let parent_title = row.parent_thread_id.as_ref().map(|_| {
-        if evidence.parent_deleted {
-            local!(language, "削除済みの親", "Deleted parent").into()
-        } else {
-            evidence.parent_title.unwrap_or_else(|| {
-                local!(
-                    language,
-                    "親の名称は取得範囲外",
-                    "Parent title outside retrieval limit"
-                )
-                .into()
-            })
-        }
-    });
-    let answer_id = turn.and_then(|t| t.answer_node_id.clone());
-    let answer_preview = if let Some(excerpt) = evidence.answer_excerpt {
-        Some(if evidence.answer_truncated {
+    let parent_title = row
+        .parent_thread_id
+        .as_ref()
+        .map(|id| match evidence.parents.get(id) {
+            Some(Parent::Deleted) => local!(language, "削除済みの親", "Deleted parent").into(),
+            Some(Parent::Available(title)) => title.clone(),
+            None => local!(
+                language,
+                "親の名称は取得範囲外",
+                "Parent title outside retrieval limit"
+            )
+            .into(),
+        });
+    let answer_id = saved_turn.and_then(|t| t.end_message_node_id.clone());
+    let answer = answer_id.as_ref().and_then(|id| evidence.answers.get(id));
+    let answer_truncated = answer.and_then(|a| a.excerpt_truncated).unwrap_or(false);
+    let answer_preview = if let Some(excerpt) = answer.and_then(|a| a.excerpt.clone()) {
+        Some(if answer_truncated {
             format!("{excerpt}…")
         } else {
             excerpt
         })
-    } else if evidence.answer_truncated {
+    } else if answer_truncated {
         Some(
             local!(
                 language,
@@ -775,7 +925,7 @@ pub(super) fn prepare_native(
         })
     };
     let state_age = age(state_at);
-    let recovery_reason = if evidence.recovery_limited {
+    let recovery_reason = if saved_turn.is_some_and(|t| t.recovery_limited) {
         Some(
             local!(
                 language,
@@ -785,10 +935,12 @@ pub(super) fn prepare_native(
             .into(),
         )
     } else {
-        evidence.recovery_error.map(|error| match language {
-            crate::config::UiLanguage::Ja => crate::config_setup::tui_error(&error),
-            crate::config::UiLanguage::En => error.message,
-        })
+        saved_turn
+            .and_then(|t| t.recovery_error.as_ref())
+            .map(|error| match language {
+                crate::config::UiLanguage::Ja => crate::config_setup::tui_error(error),
+                crate::config::UiLanguage::En => error.message.clone(),
+            })
     };
     WatchDetail {
         thread_id: row.thread_id.clone(),
@@ -803,7 +955,10 @@ pub(super) fn prepare_native(
         work,
         recovery_reason,
         answer_preview,
-        pending_messages: evidence.pending_messages,
+        pending_messages: evidence
+            .pending
+            .get(&row.thread_id)
+            .map(|item| (item.total, item.total_exact)),
         revisit: row.revisit.clone(),
     }
     .prepare()

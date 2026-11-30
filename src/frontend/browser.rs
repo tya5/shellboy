@@ -769,7 +769,6 @@ pub(super) async fn observe_native(
                     root: ticket.descendant_root.clone(),
                     thread_ids: Some(ticket.detail_ids.clone()),
                     include_activity: true,
-                    include_detail: true,
                     ..Default::default()
                 },
                 &ticket.detail_stop,
@@ -781,14 +780,15 @@ pub(super) async fn observe_native(
             Ok(page) => {
                 let requested = ticket.detail_ids.clone();
                 let sequence = page.read_sequence;
+                let evidence = tokio::select! { biased;
+                    _ = ticket.detail_stop.cancelled() => return Ok((Observation { patch, details: None }, 0)),
+                    result = super::watch_read::read_native(owner, &page.items, language) => result?,
+                };
                 let details = presentation_work(move || {
                     let details = page
                         .items
-                        .into_iter()
-                        .filter_map(|mut row| {
-                            let evidence = row.detail.take()?;
-                            Some(super::watch_read::prepare_native(&row, evidence, language))
-                        })
+                        .iter()
+                        .map(|row| super::watch_read::prepare_native(row, &evidence, language))
                         .collect::<Vec<_>>();
                     let found: BTreeSet<_> = details
                         .iter()
@@ -1366,7 +1366,7 @@ mod watch_tests {
             model_request_age: None,
             recovery_reason: None,
             answer_preview: None,
-            pending_messages: 0,
+            pending_messages: Some((0, true)),
             revisit: None,
             work: Some(LiveWorkSnapshot {
                 run_id: format!("run-{thread}"),

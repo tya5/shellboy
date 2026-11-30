@@ -3024,7 +3024,6 @@ fn dense_thread_rows_and_selected_preview_stay_compact() {
             .map(|i| shellboy::protocol::ThreadSummary {
                 title_fallback: None,
                 descendants: None,
-                detail: None,
                 title_truncated: false,
                 activity_detail: None,
                 latest_completion: None,

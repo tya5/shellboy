@@ -238,18 +238,6 @@ fn observation(
             ).optional().map_err(sql_error)?;
         }
     }
-    if args.include_detail {
-        let ids = items
-            .iter()
-            .map(|item| item.thread_id.clone())
-            .collect::<Vec<_>>();
-        let mut details = super::thread_evidence::read(connection, &ids).map_err(sql_error)?;
-        for item in &mut items {
-            item.detail = details
-                .remove(&item.thread_id)
-                .map(super::thread_evidence::Extra::detail);
-        }
-    }
     Ok(ThreadListPage {
         availability: None,
         items,
@@ -267,7 +255,6 @@ fn list_filters(args: &ThreadListArgs, has_query: bool) -> ThreadListFilters {
     ThreadListFilters {
         root: args.root.clone(),
         include_activity: args.include_activity,
-        include_detail: args.include_detail,
         include_descendant_count: args.include_descendant_count,
         order: discovery.then(|| effective_order(args)),
         archived: discovery.then_some(args.archived),

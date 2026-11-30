@@ -331,12 +331,13 @@ including when scoped to a root. Active work, failed or recovering work, pending
 replies and unread completion change row marks, not position. Unread completion
 identities remain in the client.
 
-Exact-ID `thread.list` accepts `include_detail`. The same owner transaction
-returns row facts, parent title and deletion state, pending count, recovery
-reason, bounded answer and current shell evidence. The client uses the typed
-answer truncation fact and each row's `title_truncated` flag; it never infers
-truncation from length or opens SQLite. Detail, row refresh, and descendant
-reads retain their own owner read sequences.
+Watch detail starts with an exact `thread.list` for visible rows and activity
+identities. It batches parents with `include_availability`, active Shells by Run,
+pending deliveries by Thread, and Turn summaries, then reads bounded History
+excerpts for the answer IDs returned by the Turn reader. Empty batches are
+skipped. Pending counts distinguish unavailable, exact, and lower-bound results.
+These reads are not one transaction; details retain the base Thread read sequence
+and use exact owner IDs. Discovery and row-only refreshes are unchanged.
 
 Detached-owner startup uses a 30-second client readiness deadline. While the
 single spawned owner initializes, a 50 ms probe interval bounds local socket
