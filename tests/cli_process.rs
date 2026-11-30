@@ -2022,6 +2022,13 @@ async fn artifact_read_serves_a_published_app_folder_and_refuses_escapes() {
         "shellboy-app:kanban",
     ])
     .await;
+    ok(&[
+        "artifact",
+        "remove",
+        "--artifact",
+        undotted["artifact_id"].as_str().unwrap(),
+    ])
+    .await;
     let second_thread = ok(&["thread", "create"]).await;
     let second_thread = second_thread["thread_id"].as_str().unwrap();
     let second_app = ok(&[
@@ -2035,6 +2042,25 @@ async fn artifact_read_serves_a_published_app_folder_and_refuses_escapes() {
         "Newer app",
     ])
     .await;
+    let older = id.to_owned();
+    let newer = second_app["artifact_id"].as_str().unwrap().to_owned();
+    // Seed distinct creation times so a later update cannot accidentally agree with creation order.
+    control
+        .store
+        .database
+        .call(move |db| {
+            db.execute(
+                "UPDATE artifact SET created_at=?2,updated_at=?2 WHERE id=?1",
+                [&older, "2000-01-01T00:00:00Z"],
+            )?;
+            db.execute(
+                "UPDATE artifact SET created_at=?2,updated_at=?2 WHERE id=?1",
+                [&newer, "2000-01-02T00:00:00Z"],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
     let first = ok(&[
         "artifact",
         "list",
@@ -2073,8 +2099,14 @@ async fn artifact_read_serves_a_published_app_folder_and_refuses_escapes() {
     assert_eq!(second["items"][0]["thread_id"], thread);
     assert!(second["next_cursor"].is_null());
     let all = ok(&["artifact", "list"]).await;
-    assert_eq!(all["items"][0]["artifact_id"], second_app["artifact_id"]);
-    assert_eq!(all["items"][1]["artifact_id"], id);
+    let apps = all["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| &item["artifact_id"])
+        .filter(|artifact| **artifact == second_app["artifact_id"] || **artifact == id)
+        .collect::<Vec<_>>();
+    assert_eq!(apps, vec![&second_app["artifact_id"], &json!(id)]);
     local.shutdown().await.unwrap();
     serving.abort();
     let _ = serving.await;
