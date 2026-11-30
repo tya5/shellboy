@@ -340,6 +340,16 @@ Removes `answer_node_id`. Adds, only when relevant:
 
 Reading the reply body is `history read --node REPLY_NODE_ID`, as for any node.
 
+For a named ask, `named_recipient` is the exact saved name (including `human`
+for the human inbox). It is read from the same receipt as `reply.state` and
+is omitted for Thread asks, ordinary sends, and reply messages. The recipient
+does not change once admitted; no reply-side recipient parameter is needed.
+
+名前宛ての依頼では、`named_recipient` に保存済みの名前をそのまま返します。
+人間の受信箱は `human` です。名前は `reply.state` と同じ受理記録から取得します。
+Thread 宛ての依頼、通常メッセージ、返信では省略します。宛先は受理後に変更
+されないため、返信の指定項目は増えません。
+
 ### `message cancel`
 
 Unchanged for ordinary messages. For a reply-expected message with

@@ -8275,6 +8275,12 @@
         "message_id": {
           "type": "string"
         },
+        "named_recipient": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "reply": true,
         "reply_to": {
           "type": [

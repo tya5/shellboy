@@ -3120,6 +3120,7 @@ pub fn message_details(connection: &Connection, id: &str) -> Result<MessageDetai
     Ok(MessageDetails {
         held_by: None,
         to_human: metadata["to_human"] == true,
+        named_recipient: metadata["ask_name"].as_str().map(str::to_owned),
         sender: MessageSender::from_saved(Some(&row.6)),
         context,
         hint,

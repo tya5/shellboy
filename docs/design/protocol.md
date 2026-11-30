@@ -601,6 +601,15 @@ qualified with the Protocol 9 IPC client pairing, after Protocols 7 and 8. A
 client view that shows the exact aggregate pulls `usage.get` when shown and
 displays unknown until that read succeeds. Conversation and sidebar reads do not fetch exact totals.
 
+## Exact named recipient (#514)
+
+`message.get` and `message get --message ID` return `named_recipient` when
+that message was admitted as a named ask. See the [exact message contract](reply-expected-messages.md#message-get) and
+the [pending protocol allocation](protocol-versions/next-514.md).
+
+`message.get` と `message get --message ID` は、指定メッセージが名前宛ての
+依頼として受理された場合に `named_recipient` を返します。
+
 ## Message sender inspection (#59)
 
 `message.get.sender` and user-node `NodeProvenance.sender` expose saved sender
