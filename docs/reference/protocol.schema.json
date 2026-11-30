@@ -14262,6 +14262,15 @@
             "null"
           ]
         },
+        "execution_ids": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "exit_code": {
           "default": null,
           "format": "int32",
@@ -14311,6 +14320,15 @@
       "properties": {
         "command_contains_omitted": {
           "type": "boolean"
+        },
+        "execution_ids": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "exit_code": {
           "format": "int32",

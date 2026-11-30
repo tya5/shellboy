@@ -5,6 +5,13 @@ pub(super) const SCAN_LIMIT: usize = 2000;
 fn command_sql() -> &'static str {
     "COALESCE(json_extract(s.shell_json,'$.command'),json_extract(s.shell_json,'$.request.command'))"
 }
+fn projection(sec: &str, nano: &str) -> String {
+    let command = command_sql();
+    format!(
+        "json_object('execution_id',s.id,'run_id',s.owner_run_id,'thread_id',COALESCE(r.thread_id,q.thread_id,s.detached_thread_id),'schedule_id',s.schedule_id,'turn_id',s.turn_id,'started_at',s.started_at,'ended_at',s.ended_at,'state',s.state,'exit_code',s.exit_code,'sec',{sec},'nano',{nano},'description',substr(COALESCE(json_extract(s.shell_json,'$.description'),json_extract(s.shell_json,'$.request.description')),1,80),'raw_command',readback_prefix({command}),'command_characters',readback_chars({command}))"
+    )
+}
+
 pub(super) fn query(thread: bool, active: bool) -> String {
     let sec = time::seconds("s.started_at");
     let nano = time::nanos("s.started_at");
@@ -58,14 +65,49 @@ pub(super) fn query(thread: bool, active: bool) -> String {
     } else {
         run
     };
+    let projection = projection("m.sec", "m.nano");
     format!(
-        "WITH candidates AS MATERIALIZED ({candidates}), window AS MATERIALIZED (SELECT * FROM candidates ORDER BY sec DESC,nano DESC,id DESC LIMIT {SCAN_LIMIT}), matched AS MATERIALIZED (SELECT w.* FROM window w JOIN shell_execution s ON s.id=w.id WHERE (?10 IS NULL OR s.state=?10) AND (?11 IS NULL OR s.exit_code=?11) AND (?12 IS NULL OR instr({command},?12)>0) ORDER BY w.sec DESC,w.nano DESC,w.id DESC LIMIT ?13+1) SELECT json_object('scanned',(SELECT count(*) FROM window),'candidate_more',(SELECT count(*) FROM candidates)>{SCAN_LIMIT},'tail',(SELECT json_array(sec,nano,id) FROM window ORDER BY sec,nano,id LIMIT 1),'items',json((SELECT json_group_array(json_object('execution_id',s.id,'run_id',s.owner_run_id,'thread_id',COALESCE(r.thread_id,q.thread_id,s.detached_thread_id),'schedule_id',s.schedule_id,'turn_id',s.turn_id,'started_at',s.started_at,'ended_at',s.ended_at,'state',s.state,'exit_code',s.exit_code,'sec',m.sec,'nano',m.nano,'description',substr(COALESCE(json_extract(s.shell_json,'$.description'),json_extract(s.shell_json,'$.request.description')),1,80),'raw_command',readback_prefix({command}),'command_characters',readback_chars({command})) ORDER BY m.sec DESC,m.nano DESC,m.id DESC) FROM matched m JOIN shell_execution s ON s.id=m.id LEFT JOIN run r ON r.id=s.owner_run_id LEFT JOIN schedule q ON q.id=s.schedule_id)))"
+        "WITH candidates AS MATERIALIZED ({candidates}), window AS MATERIALIZED (SELECT * FROM candidates ORDER BY sec DESC,nano DESC,id DESC LIMIT {SCAN_LIMIT}), matched AS MATERIALIZED (SELECT w.* FROM window w JOIN shell_execution s ON s.id=w.id WHERE (?10 IS NULL OR s.state=?10) AND (?11 IS NULL OR s.exit_code=?11) AND (?12 IS NULL OR instr({command},?12)>0) ORDER BY w.sec DESC,w.nano DESC,w.id DESC LIMIT ?13+1) SELECT json_object('scanned',(SELECT count(*) FROM window),'candidate_more',(SELECT count(*) FROM candidates)>{SCAN_LIMIT},'tail',(SELECT json_array(sec,nano,id) FROM window ORDER BY sec,nano,id LIMIT 1),'items',json((SELECT json_group_array({projection} ORDER BY m.sec DESC,m.nano DESC,m.id DESC) FROM matched m JOIN shell_execution s ON s.id=m.id LEFT JOIN run r ON r.id=s.owner_run_id LEFT JOIN schedule q ON q.id=s.schedule_id)))"
     )
 }
 pub(crate) fn list(db: &Connection, a: &ShellListArgs, instance: &str) -> Result<Value, ApiError> {
     a.validate()?;
     super::register(db)?;
     let window = Window::new(a.since.as_deref(), a.until.as_deref())?;
+    if let Some(ids) = &a.execution_ids {
+        const EXACT_ROWS: &str = "FROM json_each(?1) requested CROSS JOIN shell_execution s ON s.id=requested.value LEFT JOIN run r ON r.id=s.owner_run_id LEFT JOIN schedule q ON q.id=s.schedule_id";
+        let projection = projection(&time::seconds("s.started_at"), "0");
+        let raw: String = db
+            .query_row(
+                &format!(
+                    "SELECT json_group_array({projection} ORDER BY requested.key) {EXACT_ROWS}"
+                ),
+                [json!(ids).to_string()],
+                |row| row.get(0),
+            )
+            .map_err(error)?;
+        let rows: Vec<Value> =
+            serde_json::from_str(&raw).map_err(|_| invalid("invalid saved shell rows"))?;
+        let scanned = rows.len();
+        let items = project_rows(db, rows)?;
+        let filters = ShellListFilters {
+            execution_ids: Some(ids.clone()),
+            thread_id: None,
+            since: None,
+            until: None,
+            state: None,
+            exit_code: None,
+            command_contains_omitted: false,
+        };
+        return Ok(result_page(
+            RecordPage::new(ids.len() as u32, filters, items, None),
+            json!(scanned),
+            crate::protocol::MAX_LIST_LIMIT as usize,
+            false,
+            &window,
+            "request order",
+        ));
+    }
     let digest = Sha256::digest(
         serde_json::to_vec(&(
             instance,
@@ -144,8 +186,70 @@ pub(crate) fn list(db: &Connection, a: &ShellListArgs, instance: &str) -> Result
     let last = all
         .last()
         .map(|v| json!([v["sec"], v["nano"], v["execution_id"]]));
-    let mut items = Vec::with_capacity(all.len());
-    for mut value in std::mem::take(all) {
+    let items = project_rows(db, std::mem::take(all))?;
+    let candidate_more = page["candidate_more"].as_i64() == Some(1);
+    let next = if more_matches {
+        last
+    } else if candidate_more {
+        Some(page["tail"].clone())
+    } else {
+        None
+    };
+    let next_cursor = next
+        .map(|k| {
+            PageCursor {
+                version: 1,
+                scope: "shell.list".into(),
+                filter,
+                last_sort_key: k.to_string(),
+                watermark: watermark.max(0) as u64,
+                revision: 0,
+                encoding: None,
+            }
+            .encode()
+        })
+        .transpose()?;
+    let filters = ShellListFilters {
+        execution_ids: None,
+        thread_id: a.thread_id.clone(),
+        since: window.since.map(|t| t.to_rfc3339()),
+        until: window.until.map(|t| t.to_rfc3339()),
+        state: a.state.clone(),
+        exit_code: a.exit_code,
+        command_contains_omitted: a.command_contains.is_some(),
+    };
+    Ok(result_page(
+        RecordPage::new(a.limit, filters, items, next_cursor),
+        page["scanned"].clone(),
+        SCAN_LIMIT,
+        candidate_more && !more_matches,
+        &window,
+        "saved start instant descending, then execution ID; unknown starts last",
+    ))
+}
+
+fn result_page(
+    page: RecordPage<Value, ShellListFilters>,
+    scanned: Value,
+    scan_limit: usize,
+    scan_budget_reached: bool,
+    window: &Window,
+    ordering: &str,
+) -> Value {
+    let mut result = json!(page);
+    result["scanned"] = scanned;
+    result["scan_limit"] = json!(scan_limit);
+    result["scan_budget_reached"] = json!(scan_budget_reached);
+    result["period"] = window.json();
+    result["ordering"] = json!(ordering);
+    result["redaction"] =
+        json!("conservative obvious credential shapes only; not a security boundary");
+    result
+}
+
+fn project_rows(db: &Connection, rows: Vec<Value>) -> Result<Vec<Value>, ApiError> {
+    let mut items = Vec::with_capacity(rows.len());
+    for mut value in rows {
         let raw = value["raw_command"].as_str();
         let (excerpt, redacted) = raw
             .map(snippet)
@@ -183,46 +287,7 @@ pub(crate) fn list(db: &Connection, a: &ShellListArgs, instance: &str) -> Result
         obj.insert("started_at_known".into(), json!(valid));
         items.push(value);
     }
-    let candidate_more = page["candidate_more"].as_i64() == Some(1);
-    let next = if more_matches {
-        last
-    } else if candidate_more {
-        Some(page["tail"].clone())
-    } else {
-        None
-    };
-    let next_cursor = next
-        .map(|k| {
-            PageCursor {
-                version: 1,
-                scope: "shell.list".into(),
-                filter,
-                last_sort_key: k.to_string(),
-                watermark: watermark.max(0) as u64,
-                revision: 0,
-                encoding: None,
-            }
-            .encode()
-        })
-        .transpose()?;
-    let filters = ShellListFilters {
-        thread_id: a.thread_id.clone(),
-        since: window.since.map(|t| t.to_rfc3339()),
-        until: window.until.map(|t| t.to_rfc3339()),
-        state: a.state.clone(),
-        exit_code: a.exit_code,
-        command_contains_omitted: a.command_contains.is_some(),
-    };
-    let mut result = json!(RecordPage::new(a.limit, filters, items, next_cursor));
-    result["scanned"] = page["scanned"].clone();
-    result["scan_limit"] = json!(SCAN_LIMIT);
-    result["scan_budget_reached"] = json!(candidate_more && !more_matches);
-    result["period"] = window.json();
-    result["ordering"] =
-        json!("saved start instant descending, then execution ID; unknown starts last");
-    result["redaction"] =
-        json!("conservative obvious credential shapes only; not a security boundary");
-    Ok(result)
+    Ok(items)
 }
 
 pub(super) fn snippet(raw: &str) -> (String, bool) {

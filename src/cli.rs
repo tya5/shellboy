@@ -2622,6 +2622,7 @@ impl Cli {
             CliCommand::Schedule { command } => command.into(),
             CliCommand::Shell { command } => match command {
                 ShellCommand::List(a) => C::ShellList(wire::ShellListArgs {
+                    execution_ids: None,
                     thread_id: a.thread_id,
                     since: a.since,
                     until: a.until,
