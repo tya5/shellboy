@@ -1,4 +1,6 @@
-# Configured connection name limit (#504)
+# Protocol next (#504)
+
+## Configured connection name limit
 
 Configured connection names now use the existing credential-operation limit of
 256 UTF-8 bytes, measured on the decoded name. An oversized name is rejected
