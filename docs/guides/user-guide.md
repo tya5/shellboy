@@ -40,8 +40,9 @@ language = "en" # English; use "ja" for Japanese
 ```
 
 Only `en` and `ja` are accepted. Startup uses English until the existing
-configuration worker has loaded the configured language; it then uses that
-language for the remaining startup stages, cancellation, and failure screen.
+configuration worker loads the configured language. Startup headings then use
+that language, including the failure heading. Owner startup diagnostics such as
+the reason, path labels, and suggested next step are shown in English.
 Before configuration is available, terminal-adapter failures also use English.
 
 For startup diagnostics without connecting to the owner, see [recorded startup timings](cli-reference.md#standalone-commands).
@@ -170,10 +171,11 @@ shellboy --data-dir /path/to/shellboy-data --config /path/to/config.toml serve
 shellboy --data-dir /path/to/shellboy-data --config /path/to/config.toml
 ```
 
-You can also start the TUI on its own: it tries to attach first. Only if it
-confirms that no owner is running does it start its own detached `serve` using
-the same executable. A refusal, including a version mismatch, does not start
-another owner. Esc, Ctrl+C, or Ctrl+Q during startup ends the client's wait;
+You can also start the TUI on its own: it tries to attach first. If it finds no
+reachable owner endpoint and the owner lock is free, it tries to start a detached
+`serve` using the same executable. The lock check does not verify that no owner
+process exists. An attach refusal, such as a version mismatch, does not launch `serve`.
+Esc, Ctrl+C, or Ctrl+Q during startup ends the client's wait;
 it does not stop the owner or roll back work. Explicit `serve` runs in its own
 terminal; closing that terminal is not the same as closing an attached TUI.
 
