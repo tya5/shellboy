@@ -497,11 +497,6 @@ impl Browser {
             self.detail_dirty.extend(ticket.detail_ids.iter().cloned());
         }
     }
-    pub fn retry_details(&mut self, ticket: &Ticket) {
-        if self.details_current(ticket) {
-            self.detail_dirty.extend(ticket.detail_ids.iter().cloned());
-        }
-    }
 }
 
 pub(super) struct WatchDetailsBatch {
@@ -722,8 +717,7 @@ pub(super) async fn observe_native(
             .await;
         match result {
             _ if ticket.detail_stop.is_cancelled() => (None, 0),
-            Err(error) if patch.is_some() => (Some(Err(error)), 0),
-            Err(error) => return Err(error),
+            Err(error) => (Some(Err(error)), 0),
             Ok(page) => {
                 let requested = ticket.detail_ids.clone();
                 let sequence = page.read_sequence;

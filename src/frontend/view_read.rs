@@ -183,34 +183,19 @@ pub(super) async fn complete(
                     .await;
                 }
                 if browser.details_current(&ticket)
-                    && let Some(result) = observation.details
+                    && let Some(Ok(details)) = observation.details
                 {
-                    match result {
-                        Ok(details) => {
-                            browser.accept_details(&ticket, &details.details);
-                            super::update(
-                                updates,
-                                crate::ui::UiUpdate::WatchDetails {
-                                    generation: ticket.generation,
-                                    read_sequence: sequence,
-                                    details: details.details,
-                                    missing_ids: details.missing_ids,
-                                },
-                            )
-                            .await;
-                        }
-                        Err(error) => {
-                            browser.retry_details(&ticket);
-                            super::update(
-                                updates,
-                                crate::ui::UiUpdate::BrowserPatchFailed {
-                                    generation: ticket.generation,
-                                    error: error.to_string(),
-                                },
-                            )
-                            .await;
-                        }
-                    }
+                    browser.accept_details(&ticket, &details.details);
+                    super::update(
+                        updates,
+                        crate::ui::UiUpdate::WatchDetails {
+                            generation: ticket.generation,
+                            read_sequence: sequence,
+                            details: details.details,
+                            missing_ids: details.missing_ids,
+                        },
+                    )
+                    .await;
                 }
             }
             Some(Err(error)) if browser.complete(&ticket) => {
