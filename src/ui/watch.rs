@@ -351,6 +351,31 @@ pub struct WatchAge {
     /// Saved wall-clock transition time; absent for observed-only ages.
     pub saved_at: Option<chrono::DateTime<chrono::Utc>>,
 }
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WatchReader {
+    Parent,
+    Shell,
+    Pending,
+    Turn,
+    History,
+}
+impl WatchReader {
+    fn refusal_label(self, language: UiLanguage) -> &'static str {
+        match (language, self) {
+            (UiLanguage::En, Self::Parent) => "parent read refused",
+            (UiLanguage::En, Self::Shell) => "active Shell read refused",
+            (UiLanguage::En, Self::Pending) => "pending count read refused",
+            (UiLanguage::En, Self::Turn) => "Turn read refused",
+            (UiLanguage::En, Self::History) => "answer read refused",
+            (UiLanguage::Ja, Self::Parent) => "親の読み取りが拒否されました",
+            (UiLanguage::Ja, Self::Shell) => "稼働中のシェルの読み取りが拒否されました",
+            (UiLanguage::Ja, Self::Pending) => "待ち件数の読み取りが拒否されました",
+            (UiLanguage::Ja, Self::Turn) => "ターンの読み取りが拒否されました",
+            (UiLanguage::Ja, Self::History) => "回答の読み取りが拒否されました",
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct WatchDetail {
     pub thread_id: String,
@@ -366,6 +391,8 @@ pub struct WatchDetail {
     pub recovery_reason: Option<String>,
     pub answer_preview: Option<String>,
     pub pending_messages: Option<(u64, bool)>,
+    pub refused_readers: Vec<WatchReader>,
+    pub shell_selection_limited: bool,
     pub revisit: Option<RevisitSummary>,
 }
 #[derive(Clone, Debug)]
@@ -396,7 +423,7 @@ impl WatchDetail {
     pub fn prepare(self) -> PreparedWatchDetail {
         self.prepare_in(UiLanguage::En)
     }
-    fn prepare_in(mut self, language: UiLanguage) -> PreparedWatchDetail {
+    pub(crate) fn prepare_in(mut self, language: UiLanguage) -> PreparedWatchDetail {
         self.parent_title = self.parent_title.map(|text| safe(&text, 160));
         self.recovery_reason = self.recovery_reason.map(|text| safe(&text, 512));
         self.answer_preview = self.answer_preview.map(|text| {
@@ -500,14 +527,25 @@ impl WatchDetail {
                 secondary.push_str(crate::ui::text_width::glyphs::separator());
                 secondary.push_str(&pending);
             }
-            None => {
+            None if !self.refused_readers.contains(&WatchReader::Pending) => {
                 secondary.push_str(crate::ui::text_width::glyphs::separator());
                 secondary.push_str(match language {
                     UiLanguage::Ja => "待ち件数は未取得",
                     UiLanguage::En => "pending count unavailable",
                 });
             }
-            Some((_, true)) => {}
+            Some((_, true)) | None => {}
+        }
+        if self.shell_selection_limited {
+            secondary.push_str(crate::ui::text_width::glyphs::separator());
+            secondary.push_str(match language {
+                UiLanguage::En => "active Shell selection exceeded its limit",
+                UiLanguage::Ja => "稼働中のシェルの選択が上限を超えました",
+            });
+        }
+        for reader in &self.refused_readers {
+            secondary.push_str(crate::ui::text_width::glyphs::separator());
+            secondary.push_str(reader.refusal_label(language));
         }
         if let Some(label) = self
             .revisit
@@ -1414,6 +1452,8 @@ mod tests {
             recovery_reason: None,
             answer_preview: Some("**first answer**\nsecond line".into()),
             pending_messages: Some((0, true)),
+            refused_readers: Vec::new(),
+            shell_selection_limited: false,
             revisit: None,
         }
     }

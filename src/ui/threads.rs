@@ -4086,6 +4086,8 @@ mod tests {
                         recovery_reason: None,
                         answer_preview: Some("answer".into()),
                         pending_messages: Some((0, true)),
+                        refused_readers: Vec::new(),
+                        shell_selection_limited: false,
                         revisit: revisit.clone(),
                     };
                     assert!(state.apply_detail(1, 1, detail.prepare()));
@@ -6222,6 +6224,8 @@ mod watch_integration_tests {
             recovery_reason: Some("saved recovery reason".into()),
             answer_preview: Some("saved final answer".into()),
             pending_messages: Some((0, true)),
+            refused_readers: Vec::new(),
+            shell_selection_limited: false,
             revisit: None,
         }
         .prepare()
@@ -7072,6 +7076,8 @@ mod language_tests {
                         recovery_reason: None,
                         answer_preview: None,
                         pending_messages: Some((0, true)),
+                        refused_readers: Vec::new(),
+                        shell_selection_limited: false,
                         revisit: None,
                     }
                     .prepare()

@@ -303,8 +303,9 @@ async fn fixture_at(
 #[tokio::test]
 async fn watch_detail_composes_saved_owner_facts_over_ipc() {
     use crate::{
-        ipc::LocalServer,
-        protocol::{Command, ThreadListArgs, ThreadListPage},
+        ipc::{Invocation, LocalServer},
+        protocol::{ApiError, Command, ErrorCode, Response},
+        ui::watch::WatchReader,
     };
     let (_root, owner, control) = unbound_fixture("en").await;
     owner.db.call(|db| {
@@ -322,28 +323,52 @@ async fn watch_detail_composes_saved_owner_facts_over_ipc() {
         "#)?;
         Ok(())
     }).await.unwrap();
-    let (send, receive) = tokio::sync::mpsc::channel(8);
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let refuse_pending = std::sync::Arc::new(AtomicBool::new(false));
+    let should_refuse = refuse_pending.clone();
+    let (send, mut incoming) = tokio::sync::mpsc::channel::<Invocation>(8);
+    let (dispatch, receive) = tokio::sync::mpsc::channel(8);
     let server = LocalServer::bind(&owner, send).await.unwrap();
     let serving = tokio::spawn(control.clone().serve(receive));
+    let relay = tokio::spawn(async move {
+        while let Some(invocation) = incoming.recv().await {
+            if matches!(&invocation.request.command, Command::MessagePending(_))
+                && should_refuse.load(Ordering::Relaxed)
+            {
+                let _ = invocation.reply.send(Response::failure(
+                    invocation.request.operation_id,
+                    ApiError::new(ErrorCode::InvalidState, "fixture refusal"),
+                ));
+            } else if dispatch.send(invocation).await.is_err() {
+                break;
+            }
+        }
+    });
     let client = super::native_history::Owner {
         data_dir: &owner.loaded.data_dir,
         instance: &control.store.instance_id,
     };
-    let page: ThreadListPage = client
-        .call(Command::ThreadList(ThreadListArgs {
-            thread_ids: Some(vec!["thread".into()]),
-            include_activity: true,
-            ..Default::default()
-        }))
-        .await
-        .unwrap();
-    assert_eq!(page.items.len(), 1);
     let language = crate::config::UiLanguage::En;
-    let evidence = super::watch_read::read_native(&client, &page.items, language)
-        .await
+    let mut browser = super::browser::Browser::default();
+    browser
+        .observe_view(
+            1,
+            String::new(),
+            Some("thread".into()),
+            true,
+            crate::ui::watch::BrowserMode::Watch,
+            None,
+            vec!["thread".into()],
+            vec!["independent".into()],
+        )
         .unwrap();
-    let detail = super::watch_read::prepare_native(&page.items[0], &evidence, language);
-    let facts = detail.facts();
+    browser.changed("thread");
+    let ticket = browser.take(tokio::time::Instant::now()).unwrap();
+    let observe = || super::browser::observe_native(&client, &ticket, language);
+    let (observation, _) = observe().await.unwrap();
+    let details = observation.details.unwrap().unwrap();
+    assert_eq!(details.details.len(), 1);
+    let facts = details.details[0].facts();
     assert_eq!(facts.parent_title.as_deref(), Some("Deleted parent"));
     assert_eq!(facts.answer_id.as_deref(), Some("watch-answer"));
     assert_eq!(
@@ -355,7 +380,42 @@ async fn watch_detail_composes_saved_owner_facts_over_ipc() {
     assert_eq!(work.rows.len(), 1);
     assert_eq!(work.rows[0].state, "stopping");
     assert!(work.rows[0].label.contains("echo watch"));
+    assert!(facts.refused_readers.is_empty());
+    assert!(!facts.shell_selection_limited);
+
+    refuse_pending.store(true, Ordering::Relaxed);
+    owner.db.call(|db| {
+        db.execute_batch(r#"
+            WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<128)
+            INSERT INTO shell_execution(id,owner_run_id,turn_id,operation_id,state,cwd,shell_json,input_encoding,output_encoding,stdin_state,started_at)
+            SELECT 'watch-extra-'||i,'target-run','target-run','watch-extra-op-'||i,'stopping','/','{}','UTF-8','UTF-8','closed','2026-11-24T00:00:02Z' FROM n;
+        "#)?;
+        Ok(())
+    }).await.unwrap();
+    let (observation, _) = observe().await.unwrap();
+    let patch = observation.patch.unwrap();
+    assert_eq!(
+        patch
+            .rows
+            .iter()
+            .map(|row| row.thread_id.as_str())
+            .collect::<Vec<_>>(),
+        ["thread"]
+    );
+    let details = observation.details.unwrap().unwrap();
+    let facts = details.details[0].facts();
+    assert!(details.missing_ids.is_empty());
+    assert_eq!(facts.pending_messages, None);
+    assert_eq!(facts.refused_readers, [WatchReader::Pending]);
+    assert_eq!(facts.parent_title.as_deref(), Some("Deleted parent"));
+    assert_eq!(
+        facts.answer_preview.as_deref(),
+        Some("visible saved answer")
+    );
+    assert!(facts.shell_selection_limited);
+    assert!(facts.work.as_ref().unwrap().rows.is_empty());
     server.shutdown().await.unwrap();
+    relay.await.unwrap();
     serving.await.unwrap();
     control.shutdown().await.unwrap();
     owner.shutdown().await.unwrap();

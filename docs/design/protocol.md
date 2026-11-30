@@ -191,22 +191,21 @@ that opens artifact content; the version URI's scheme decides what it may read.
 a Thread alone). Scheme lists include only live, non-archived Threads and
 return the owning `thread_id` and `owner_title` with each artifact. The title is projected in the same owner query/read as the bounded membership and ordering selection; ordinary per-Thread lists omit it. See [Thread artifacts](thread-artifacts.md) and the [protocol change note](protocol-versions/51.md).
 
-## Composing object reads (planned, #488)
+## Composing object reads (#488)
 
-The current joins read each fact from its single stored source; they are not
-storage defects. When these interfaces are next touched, or during the pre-1.0
-API cleanup, let each list return its own object's facts and let clients join by
-ID. Running uses this composition now. The Watch and artifact entries describe
-separate cutovers. No migration, stored copy, or screen-specific endpoint is
-required.
+Watch reads each object's facts from its owner and joins them by exact IDs.
+`thread.list` no longer accepts `include_detail` or returns `ThreadListDetail`.
+The independent reads are not a single snapshot and do not create stored copies.
+Running uses the same exact-ID composition for wait targets.
+The artifact entry describes a separate cutover.
 
-| Bundle | Replacement and minimum generic read change |
+| Consumer | Object reads |
 | --- | --- |
-| `artifact.list.owner_title` | Resolve distinct `thread_id`s with `thread.list(thread_ids)`. `thread.get(thread_id)` already reads one; the exact list already supports one or many (up to 200, no discovery cursor). No new reader or field for titles. |
-| `ThreadListDetail` parent title and deletion | Use the child's `parent_thread_id` and the same exact Thread list for parent titles. Opt into `include_availability` to distinguish a retained tombstone from a missing ID without exposing a deleted title. |
-| `ThreadListDetail.shell` | `shell.get(execution_id)` reads one execution; `shell.list` has neither exact execution IDs nor a batched Run scope. Add an exact `execution_ids` selector with bounded Shell facts for known IDs. Watch knows the latest Run IDs, not necessarily the first active execution IDs: batch the `shell.list` active selection by exact Run scopes, with a per-Run bound and the existing first-shell ordering, not a global limit that can starve a Run. Return bounded command text, state, start and last-output facts from the Shell reader. |
-| `ThreadListDetail.pending_messages` | `message.get(message_id)` reads one saved message; `message.list` is a reply-duty query, not the queue of not-yet-admitted messages. The count needs a message-owned pending summary keyed by exact target Thread IDs (same form for one or many), using the existing pending-delivery predicate. A list of message IDs does not discover these counts; do not add that batch until a consumer already has message IDs. Report completeness if a count is bounded; unavailable is not zero. |
-| `ThreadListDetail` recovery and answer | Keep latest Run/Turn identities from Thread activity. `run.get(run_id)` and `turn.get(turn_id)` are singular. Add bounded exact-ID summary forms, without the full-detail usage walks; Watch needs only the Turn batch here. The Turn reader owns the typed recovery error and its limit flag (today `turn.get` exposes a hint) and already provides the answer node ID as `end_message_node_id`. Follow that ID with `history.read`: `node_id` reads one body, and `node_ids` already batches observations but does not return excerpts. Add a bounded excerpt projection to the exact-node form, retaining per-node availability and explicit truncation. |
+| `artifact.list.owner_title` (planned removal) | Resolve distinct `thread_id`s with `thread.list(thread_ids)`, up to 200 per batch without a discovery cursor. |
+| Watch parent | Take `parent_thread_id` from the child and read exact Thread summaries with `include_availability`. Deleted and missing remain distinct; deleted titles are not returned. |
+| Watch active Shell | Use `shell.list(active_run_ids)` for the first active Shell in each Run. The owner returns bounded command, state, start and last-output facts, and explicitly lists Runs over budget in `limited_run_ids` without guessing a Shell. `shell.list(execution_ids)` separately selects known executions; discovery omits both selectors. |
+| Watch pending deliveries | Use `message.pending(thread_ids)` for counts and completeness, not message previews or reply duties. An unavailable count is not zero. |
+| Watch recovery and answer | Take the latest Turn identity from Thread activity and use `turn.list(turn_ids)` for recovery and `end_message_node_id`. Request a bounded `history.read(node_ids, excerpt_chars)` for those answers, preserving availability and truncation. |
 | Running wait targets | `ShellWait` no longer exposes `target_thread_id`. Running resolves `RunEnded` and `TurnCompleted` through `run.list(run_ids)` and `turn.list(turn_ids)`, then batches Thread titles. `ThreadSettled` uses the first Thread named by the condition. Shell conditions resolve through `shell.list(execution_ids)`, which also returns the most recent saved output timestamp for shown executions. |
 
 Calls per refresh for one page or visible row set, **when each nonempty
@@ -219,8 +218,9 @@ exact-ID batch fits in one request** (skip empty batches):
   then up to four independent batches (parents, Shells by Run, pending counts,
   Turns), then one History batch for the returned answer IDs: at most six
   calls for detail refresh. Existing discovery pages or a separate row-only
-  refresh are additional and unchanged. Studio does not request `include_detail`;
-  it adds no Watch reads and continues its existing panel reads.
+  refresh are additional and unchanged. Refused enrichment is distinct from an
+  omitted result and does not discard the base rows or successful independent
+  reads. Studio adds no Watch reads and continues its existing panel reads.
 - **TUI Running:** one `shell.list` page, at most one exact Shell batch for
   shown executions and shell-condition targets, at most one Run and one Turn
   batch for wait targets, then at most one exact Thread batch for labels: at
