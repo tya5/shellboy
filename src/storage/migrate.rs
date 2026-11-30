@@ -423,6 +423,11 @@ pub(super) const MIGRATIONS: &[Migration] = &[
         sql: include_str!("../../migrations/0080_usage_period_seek.sql"),
         foreign_keys: Some(Impact::IndexOnly),
     },
+    Migration {
+        version: 81,
+        sql: include_str!("../../migrations/next_artifact_creation_page.sql"),
+        foreign_keys: Some(Impact::IndexOnly),
+    },
 ];
 
 pub(super) fn run(

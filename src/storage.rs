@@ -103,6 +103,7 @@ pub(crate) const MIGRATION_NAMES: &[(i64, &str)] = &[
     (78, "0078_context_command"),
     (79, "0079_raw_markers_column"),
     (80, "0080_usage_period_seek"),
+    (81, "next_artifact_creation_page"),
 ];
 pub const SCHEMA_VERSION: i64 = MIGRATION_NAMES.len() as i64;
 pub const DEFAULT_QUEUE_CAPACITY: usize = 128;

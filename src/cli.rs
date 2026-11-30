@@ -645,7 +645,7 @@ pub enum ArtifactCommand {
     },
     /// List artifact metadata.
     List {
-        #[arg(long = "thread", required_unless_present = "scheme")]
+        #[arg(long = "thread")]
         thread_id: Option<String>,
         #[arg(long)]
         scheme: Option<String>,

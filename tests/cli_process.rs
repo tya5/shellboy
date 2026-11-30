@@ -1871,21 +1871,18 @@ async fn artifact_read_serves_a_published_app_folder_and_refuses_escapes() {
         })
         .await
         .unwrap();
-    for args in [
-        vec!["artifact", "list", "--scheme", "shellboy-app"],
-        vec![
-            "artifact",
-            "list",
-            "--scheme",
-            "shellboy-app",
-            "--thread",
-            thread,
-        ],
-    ] {
-        let page = ok(&args).await;
-        assert_eq!(page["items"][0]["artifact_id"], id);
-        assert_eq!(page["items"][0]["owner_title"], "App owner");
-    }
+    let scoped = ok(&[
+        "artifact",
+        "list",
+        "--scheme",
+        "shellboy-app",
+        "--thread",
+        thread,
+    ])
+    .await;
+    assert_eq!(scoped["items"][0]["artifact_id"], id);
+    assert_eq!(scoped["items"][0]["owner_title"], "App owner");
+
     let actual_cwd = std::path::Path::new(folder).parent().unwrap();
     let undotted = ok(&[
         "artifact",
@@ -2016,6 +2013,68 @@ async fn artifact_read_serves_a_published_app_folder_and_refuses_escapes() {
     let (success, missing) = read("3", None).await;
     assert!(!success);
     assert_eq!(missing["error"]["code"], "target_unavailable");
+    ok(&[
+        "artifact",
+        "update",
+        "--artifact",
+        id,
+        "--uri",
+        "shellboy-app:kanban",
+    ])
+    .await;
+    let second_thread = ok(&["thread", "create"]).await;
+    let second_thread = second_thread["thread_id"].as_str().unwrap();
+    let second_app = ok(&[
+        "artifact",
+        "add",
+        "--thread",
+        second_thread,
+        "--uri",
+        "shellboy-app:kanban",
+        "--title",
+        "Newer app",
+    ])
+    .await;
+    let first = ok(&[
+        "artifact",
+        "list",
+        "--scheme",
+        "shellboy-app",
+        "--limit",
+        "1",
+    ])
+    .await;
+    assert_eq!(first["items"][0]["artifact_id"], second_app["artifact_id"]);
+    assert_eq!(first["items"][0]["thread_id"], second_thread);
+    assert!(first["items"][0].get("owner_title").is_none());
+    let cursor = first["next_cursor"].as_str().unwrap();
+    ok(&["thread", "archive", "--thread", thread]).await;
+    ok(&[
+        "artifact",
+        "update",
+        "--artifact",
+        id,
+        "--uri",
+        "shellboy-app:kanban",
+    ])
+    .await;
+    let second = ok(&[
+        "artifact",
+        "list",
+        "--scheme",
+        "shellboy-app",
+        "--limit",
+        "1",
+        "--cursor",
+        cursor,
+    ])
+    .await;
+    assert_eq!(second["items"][0]["artifact_id"], id);
+    assert_eq!(second["items"][0]["thread_id"], thread);
+    assert!(second["next_cursor"].is_null());
+    let all = ok(&["artifact", "list"]).await;
+    assert_eq!(all["items"][0]["artifact_id"], second_app["artifact_id"]);
+    assert_eq!(all["items"][1]["artifact_id"], id);
     local.shutdown().await.unwrap();
     serving.abort();
     let _ = serving.await;

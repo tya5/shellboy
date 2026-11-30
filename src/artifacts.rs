@@ -11,6 +11,7 @@ use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 
 type Result<T> = std::result::Result<T, ApiError>;
 const LIST: &str = "artifact.list.updated_at_desc.id_asc";
+const OWNER_LIST: &str = "artifact.list.owner.created_at_desc.id_asc";
 const SCHEME_LIST: &str = "artifact.list.scheme.updated_at_desc.id_asc";
 const VERSIONS: &str = "artifact.versions";
 
@@ -210,14 +211,13 @@ fn page<T, F>(
     };
     Ok(RecordPage::new(limit as u32, filters, items, next_cursor))
 }
-pub(crate) fn validate_list_scope(a: &ArtifactListArgs) -> Result<Option<String>> {
+pub(crate) fn validate_list_scheme(a: &ArtifactListArgs) -> Result<Option<String>> {
     match a.scheme.as_deref() {
         Some(s) if s.len() < 2048 && content::valid_scheme(s) => Ok(Some(s.to_ascii_lowercase())),
         Some(_) => Err(invalid(
             "artifact scheme must be a URI scheme name without a colon",
         )),
-        None if a.thread_id.is_some() => Ok(None),
-        None => Err(invalid("artifact list requires thread_id or scheme")),
+        None => Ok(None),
     }
 }
 pub(crate) fn list(
@@ -225,12 +225,14 @@ pub(crate) fn list(
     a: &ArtifactListArgs,
 ) -> Result<RecordPage<ArtifactSummary, ArtifactListFilter>> {
     let limit = page_limit(a.limit)?;
-    let scheme = validate_list_scope(a)?;
+    let scheme = validate_list_scheme(a)?;
     let thread = a.thread_id.as_deref();
     let (scope, target) = match (&scheme, thread) {
-        (Some(scheme), _) => (SCHEME_LIST, serde_json::json!([scheme, thread]).to_string()),
+        (_, None) => (OWNER_LIST, serde_json::json!(scheme).to_string()),
+        (Some(scheme), Some(thread)) => {
+            (SCHEME_LIST, serde_json::json!([scheme, thread]).to_string())
+        }
         (None, Some(thread)) => (LIST, thread.to_owned()),
-        (None, None) => unreachable!("validated artifact list scope"),
     };
     let after = seek(a.cursor.as_deref(), scope, &target)?
         .map(|key| {
@@ -239,13 +241,37 @@ pub(crate) fn list(
             })
         })
         .transpose()?;
-    if let Some(t) = thread {
-        check_thread(tx, t)?;
+    if let Some(thread) = thread {
+        check_thread(tx, thread)?;
+        if let Some(scheme) = scheme {
+            return list_thread_scheme(tx, thread, scheme, &target, after, limit);
+        }
     }
-    if let Some(scheme) = scheme {
-        return list_scheme(tx, thread, scheme, &target, after, limit);
-    }
-    let thread = thread.expect("validated artifact list scope");
+    // Deleted Threads have their artifacts removed in the deletion transaction.
+    let (index, filter, primary, order, creation_order) = match (thread, scheme.as_deref()) {
+        (Some(thread), None) => (
+            "artifact_thread_page",
+            "a.thread_id=?1",
+            Some(thread),
+            "updated_at",
+            false,
+        ),
+        (None, Some(scheme)) => (
+            "artifact_scheme_creation_page",
+            "a.current_scheme=?1",
+            Some(scheme),
+            "created_at",
+            true,
+        ),
+        (None, None) => (
+            "artifact_creation_page",
+            "?1 IS NULL",
+            None,
+            "created_at",
+            true,
+        ),
+        (Some(_), Some(_)) => unreachable!("scoped scheme handled above"),
+    };
     let mut items = Vec::new();
     let mut read = |range: &str, updated: Option<&str>, id: Option<&str>| -> Result<()> {
         let remaining = (limit + 1 - items.len()) as i64;
@@ -253,11 +279,11 @@ pub(crate) fn list(
             return Ok(());
         }
         let query = format!(
-            "SELECT {FIELDS} FROM artifact a INDEXED BY artifact_thread_page {LATEST_JOIN} WHERE a.thread_id=?1 {range}
-             ORDER BY a.updated_at DESC, a.id LIMIT ?2"
+            "SELECT {FIELDS} FROM artifact a INDEXED BY {index} {LATEST_JOIN} WHERE {filter} {range}
+             ORDER BY a.{order} DESC, a.id LIMIT ?2"
         );
         let mut stmt = tx.prepare(&query).map_err(sql)?;
-        let values: [&dyn rusqlite::ToSql; 4] = [&thread, &remaining, &updated, &id];
+        let values: [&dyn rusqlite::ToSql; 4] = [&primary, &remaining, &updated, &id];
         let binds = &values[..stmt.parameter_count()];
         for row in stmt.query_map(binds, summary).map_err(sql)? {
             items.push(row.map_err(sql)?);
@@ -266,8 +292,12 @@ pub(crate) fn list(
     };
     if let Some((updated, id)) = after {
         // Mixed sort directions need two index ranges: the remaining tie, then older rows.
-        read("AND a.updated_at=?3 AND a.id>?4", Some(&updated), Some(&id))?;
-        read("AND a.updated_at<?3", Some(&updated), None)?;
+        read(
+            &format!("AND a.{order}=?3 AND a.id>?4"),
+            Some(&updated),
+            Some(&id),
+        )?;
+        read(&format!("AND a.{order}<?3"), Some(&updated), None)?;
     } else {
         read("", None, None)?;
     }
@@ -277,27 +307,30 @@ pub(crate) fn list(
         scope,
         &target,
         ArtifactListFilter {
-            thread_id: Some(thread.to_owned()),
-            scheme: None,
+            thread_id: thread.map(str::to_owned),
+            scheme,
         },
-        |a| serde_json::json!([a.updated_at, a.artifact_id]).to_string(),
+        |a| {
+            let timestamp = if creation_order {
+                &a.created_at
+            } else {
+                &a.updated_at
+            };
+            serde_json::json!([timestamp, a.artifact_id]).to_string()
+        },
     )
 }
 // Bound owner work independently of how many rows the eligibility check rejects.
 const SCHEME_CANDIDATE_LIMIT: usize = 128;
 
-fn list_scheme(
+fn list_thread_scheme(
     tx: &Transaction<'_>,
-    thread: Option<&str>,
+    thread: &str,
     scheme: String,
     target: &str,
     after: Option<(String, String)>,
     limit: usize,
 ) -> Result<RecordPage<ArtifactSummary, ArtifactListFilter>> {
-    let (index, field, primary) = match thread {
-        Some(thread) => ("artifact_thread_page", "thread_id", thread),
-        None => ("artifact_scheme_page", "current_scheme", scheme.as_str()),
-    };
     let mut candidates = Vec::new();
     let mut read = |range: &str, updated: Option<&str>, id: Option<&str>| -> Result<()> {
         let remaining = (SCHEME_CANDIDATE_LIMIT + 1 - candidates.len()) as i64;
@@ -306,13 +339,13 @@ fn list_scheme(
         }
         let query = format!(
             "SELECT {FIELDS},a.current_scheme,t.title,t.archived_at IS NULL AND t.deleted_at IS NULL
-             FROM artifact a INDEXED BY {index} {LATEST_JOIN}
+             FROM artifact a INDEXED BY artifact_thread_page {LATEST_JOIN}
              JOIN thread t ON t.id=a.thread_id
-             WHERE a.{field}=?1 {range}
+             WHERE a.thread_id=?1 {range}
              ORDER BY a.updated_at DESC,a.id LIMIT ?2"
         );
         let mut stmt = tx.prepare(&query).map_err(sql)?;
-        let values: [&dyn rusqlite::ToSql; 4] = [&primary, &remaining, &updated, &id];
+        let values: [&dyn rusqlite::ToSql; 4] = [&thread, &remaining, &updated, &id];
         for row in stmt
             .query_map(&values[..stmt.parameter_count()], |r| {
                 let mut item = summary(r)?;
@@ -354,7 +387,7 @@ fn list_scheme(
     Ok(RecordPage::new(
         limit as u32,
         ArtifactListFilter {
-            thread_id: thread.map(str::to_owned),
+            thread_id: Some(thread.to_owned()),
             scheme: Some(scheme),
         },
         items,
