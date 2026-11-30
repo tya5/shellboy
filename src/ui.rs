@@ -4410,6 +4410,7 @@ impl UiState {
                         || !view.pending.is_empty())
             })
             .map(|(key, view)| ThreadSummary {
+                title_fallback: None,
                 descendants: None,
                 detail: None,
                 title_truncated: false,

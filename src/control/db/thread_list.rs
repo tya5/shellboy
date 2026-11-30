@@ -1,6 +1,6 @@
 use super::{
     Result, StorageError, error, normalize, sql_error, tags, thread_display_title, thread_summary,
-    title_text,
+    thread_title_projection, title_text,
 };
 use crate::digest::sha256_hex as hash;
 use crate::protocol::{
@@ -548,8 +548,11 @@ fn complete_summaries(
 ) -> Result<Vec<ThreadSummary>> {
     let mut items = Vec::with_capacity(raw.len());
     for raw in raw {
-        let title = thread_display_title(connection, &raw.thread_id, &raw.stored_title)?;
-        items.push(complete_summary(connection, raw, title)?);
+        let (title, fallback) =
+            thread_title_projection(connection, &raw.thread_id, &raw.stored_title)?;
+        let mut item = complete_summary(connection, raw, title)?;
+        item.title_fallback = fallback;
+        items.push(item);
     }
     attach_tags(connection, &mut items)?;
     Ok(items)

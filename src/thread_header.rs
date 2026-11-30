@@ -374,7 +374,10 @@ fn recovery_coverage_notice(language: crate::config::UiLanguage) -> String {
     }
 }
 
-fn title_fallback(fallback: TitleFallback, language: crate::config::UiLanguage) -> String {
+pub(crate) fn title_fallback(
+    fallback: TitleFallback,
+    language: crate::config::UiLanguage,
+) -> String {
     use crate::config::UiLanguage::{En, Ja};
     match (language, fallback) {
         (En, TitleFallback::Limited) => "Untitled (original text is outside the captured range)",

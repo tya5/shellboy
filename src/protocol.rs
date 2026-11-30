@@ -2767,6 +2767,8 @@ record!(ThreadDescendants {
     cycle: bool,
 });
 record!(ThreadSummary {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    title_fallback: Option<ThreadTitleFallback>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     title_truncated: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]

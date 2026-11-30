@@ -311,6 +311,7 @@ pub(crate) fn prepare(raw: RawSummary, mut title: String, excerpt: String) -> Th
         title.truncate(title.floor_char_boundary(crate::thread_header::TITLE_BYTES));
     }
     ThreadSummary {
+        title_fallback: None,
         descendants: None,
         detail: None,
         title_truncated,
