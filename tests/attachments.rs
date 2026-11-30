@@ -827,6 +827,98 @@ async fn explicit_reload_detects_an_attribute_preserving_rewrite() {
     f.db.shutdown().await.unwrap();
 }
 #[tokio::test]
+async fn attachment_reload_reports_updated_hash_without_sending_or_changing_selection() {
+    use crate::runtime_features::{owner, request, thread};
+    use shellboy::{control::Control, protocol::*};
+
+    let root = tempfile::tempdir().unwrap();
+    let owner = owner(root.path(), "http://127.0.0.1:9/v1").await;
+    let control = Control::new(&owner, root.path().into());
+    let thread = thread(&control).await;
+    let path = root.path().join("reload.txt");
+    std::fs::write(&path, b"before").unwrap();
+    let added: Vec<AttachmentDetails> = serde_json::from_value(
+        request(
+            &control,
+            Command::AttachmentAdd(AttachmentAddArgs {
+                thread_id: Some(thread.clone()),
+                path: path.to_str().unwrap().into(),
+                kind: AttachmentKind::File,
+            }),
+        )
+        .await,
+    )
+    .unwrap();
+    let id = &added[0].attachment_id;
+    let reload = || async {
+        serde_json::from_value::<AttachmentReloadResult>(
+            request(
+                &control,
+                Command::AttachmentReload(AttachmentReloadArgs {
+                    thread_id: thread.clone(),
+                }),
+            )
+            .await,
+        )
+        .unwrap()
+    };
+    let before = reload().await;
+    std::fs::write(&path, b"updated bytes").unwrap();
+    let updated = reload().await;
+    assert_eq!(updated.thread_id, thread);
+    assert!(!updated.sent);
+    assert_eq!(updated.selection_revision, before.selection_revision);
+    let hash = |result: &AttachmentReloadResult| {
+        result
+            .attachments
+            .iter()
+            .find(|item| &item.attachment_id == id)
+            .and_then(|item| item.content_hash.clone())
+            .expect("selected attachment hash")
+    };
+    assert_ne!(hash(&before), hash(&updated));
+    assert_eq!(
+        hash(&updated),
+        "5a43698eb2299352da0bed276ed1891b5afbd00f44f7b072f02abc16b2c3b1be"
+    );
+
+    let page: Page<AttachmentDetails> = serde_json::from_value(
+        request(
+            &control,
+            Command::AttachmentList(AttachmentListArgs {
+                thread_id: Some(thread.clone()),
+                attachment_ids: Some(vec![id.clone()]),
+                limit: 1,
+                cursor: None,
+            }),
+        )
+        .await,
+    )
+    .unwrap();
+    let saved = page
+        .items
+        .iter()
+        .find(|item| &item.attachment_id == id)
+        .expect("original attachment still listed");
+    assert!(saved.selected);
+    assert_eq!(saved.source_node_id, added[0].source_node_id);
+    let details: ThreadDetails = serde_json::from_value(
+        request(
+            &control,
+            Command::ThreadGet(ThreadGetArgs {
+                thread_id: Some(thread),
+                display: false,
+            }),
+        )
+        .await,
+    )
+    .unwrap();
+    assert!(details.run_id.is_none());
+    control.shutdown().await.unwrap();
+    owner.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn byte_lru_evicts_retention_but_observes_pinned_encoded_memory() {
     let mut config = Config::default();
     config.cache.attachment_base64_bytes = 128;
