@@ -18,6 +18,10 @@ Draft, not tagged. The landed changes below are on the reviewed Core `main` base
 - **Read Shells by execution ID (#488, unit 6):** `shell.list(execution_ids)` returns found executions in request order without a cursor. Missing IDs are omitted. Do not combine exact selection with discovery filters, a cursor, or a nondefault limit.
 - **Count pending deliveries (#488, unit 7):** `message.pending(thread_ids)` or repeated `message pending --thread ID` counts accepted or held deliveries that have not entered the saved Thread path, not reply duties. Missing and deleted Threads are omitted. When `total_exact` is false, `total` is a lower bound, even when it is zero.
 - **Bound configured connection names (#504):** The decoded name must be at most 256 UTF-8 bytes. Core rejects oversized names on load and on `config.set`; a rejected edit returns `config_invalid` with `details.written: false`. Rename oversized keys explicitly. Core does not truncate names or rewrite saved history.
+- **Find the first active Shell per Run (#488, unit 8):** `shell.list(active_run_ids)` returns at most one starting, running, or stopping Shell per Run, with its last saved output time when known. If a Run has more than 128 active candidates, it appears in `limited_run_ids` instead of returning a guessed Shell. Do not combine this selector with `execution_ids` or discovery options.
+- **Resolve Running wait targets with exact reads (#488, unit 9):** Running uses exact Shell, Run, Turn, and Thread reads instead of `ShellWait.target_thread_id`, which is removed. Running keeps the base row if a target is absent or a read is refused. Exact Shell reads include the last saved output timestamp when known.
+- **Compose Watch detail from exact reads (#488, unit 10):** Watch reads Thread, active Shell, pending delivery, Turn, and History facts separately. `thread.list` no longer accepts `include_detail` or returns `detail` (`ThreadListDetail`). The reads do not form a single snapshot. Discovery and row-only refresh are unchanged.
+- **Bind a Rust IPC call to a selected owner (#510):** The existing `ipc::call_selected` is now public. It refuses before sending if the owner instance no longer matches the selection. If `operation_id` is `None`, it mints an ID from that connection's `Welcome` epoch. No retries or wire changes.
 
 Core's artifact `owner_title` is unchanged.
 
@@ -29,22 +33,18 @@ Core's artifact `owner_title` is unchanged.
 
 - **Keep grouped-usage tests independent of the calendar (#503 / #502):** The test still starts its read at a saved node, but now ends it within the fixture's fixed period instead of at the current date. The existing 31-day grouped-period limit did not change.
 - **Check that proactive compaction completed before counting requests:** The regression test now identifies the current request by its user message and waits for its saved compaction report. This is a test correction, not a change to when Core compacts.
-- **Test-only reliability changes:** The external Thread-list test first observes the rendered baseline, then checks that CLI create/delete appear without manual refresh (#505). A focused owner-command test covers explicit attachment reload without sending or changing the selection (#507). Compact-preview tests no longer depend on unrelated database metadata counts, and frozen-submission failures report the draft selector and returned state (#508). The auto-compaction test verifies the threshold change at the next Run and Turn boundary without relying on provider arrival order; redundant timing- and fixture-dependent assertions were removed (#509). None of these changes alters product behavior.
+- **Test-only reliability changes:** The external Thread-list test waits for the initial Threads page and its baseline row before recording page and generation counters and checking external CLI create/delete (#505). A focused owner-command test covers explicit attachment reload without sending or changing the selection (#507). Compact-preview tests no longer depend on unrelated database metadata counts, and frozen-submission failures report the draft selector and returned state (#508). The auto-compaction test verifies the threshold change at the next Run and Turn boundary without relying on provider arrival order; redundant timing- and fixture-dependent assertions were removed (#509). None of these changes alters product behavior.
 
 ## Freeze checklist
 
-Move each item that lands by the cut into the release notes; drop the rest. IPC and migration numbers are assigned at landing.
+Move this item into the release notes if it lands by the cut; otherwise drop it. IPC and migration numbers are assigned at landing.
 
-- Pending — #488 unit 8: Find the first active Shell per Run with `shell.list(active_run_ids)`; report Runs above the candidate limit in `limited_run_ids`.
-- Pending — #488 unit 9: Switch Running wait targets to exact reads and remove `ShellWait.target_thread_id` together.
-- Pending — #488 unit 10: Switch Watch to exact reads and remove `thread.list`'s `include_detail` and `ThreadListDetail` together.
-- Pending — #510: Expose `ipc::call_selected` so a client can bind a request to the selected owner instance.
 - Pending — #511: Return saved Turn terminal facts from the same snapshot as the History cut.
 
 ## Upgrade notes
 
 - **Backup and pairing:** Back up the full data directory before starting a new owner. Request shutdown with `shellboy shutdown --data-dir DIR`, then confirm the old owner process has exited before upgrading. The command reply only confirms acceptance; see [how to verify shutdown](guides/cli-reference.md#terminal-free-owner-startup-5). Upgrade the owner and its IPC clients together, verify the owner's protocol in `Welcome`, and regenerate typed clients with `shellboy protocol schema` from the selected release. Do not replay saved work or reuse cursors against a replacement owner.
-- **Landed IPC and schema:** Core `main` at `876058b` is at IPC 68 (up from 61 in v0.19.0) and owner database schema 80 (up from 79). [Protocol 62](design/protocol-versions/62.md) changes the default Thread order; [protocol 63](design/protocol-versions/63.md) adds opt-in exact Thread availability; [protocol 64](design/protocol-versions/64.md) distinguishes the two operation-epoch refusals; [protocol 65](design/protocol-versions/65.md) updates grouped usage; [protocol 66](design/protocol-versions/66.md) adds exact Turn summaries; [protocol 67](design/protocol-versions/67.md) adds exact Run summaries, History excerpts, Shell execution reads, and pending delivery counts; [protocol 68](design/protocol-versions/68.md) bounds configured connection names. The final versions may change if pending work lands.
+- **Landed IPC and schema:** Core `main` at `8167069` is at IPC 69 (up from 61 in v0.19.0) and owner database schema 80 (up from 79). [Protocol 62](design/protocol-versions/62.md) changes the default Thread order; [protocol 63](design/protocol-versions/63.md) adds opt-in exact Thread availability; [protocol 64](design/protocol-versions/64.md) distinguishes the two operation-epoch refusals; [protocol 65](design/protocol-versions/65.md) updates grouped usage; [protocol 66](design/protocol-versions/66.md) adds exact Turn summaries; [protocol 67](design/protocol-versions/67.md) adds exact Run summaries, History excerpts, Shell execution reads, and pending delivery counts; [protocol 68](design/protocol-versions/68.md) bounds configured connection names; [protocol 69](design/protocol-versions/69.md) adds active Shell selection and removes the bundled Running and Watch fields as their consumers switch to exact reads. The final versions may change if pending work lands.
 
 | Surface | Before | After |
 | --- | --- | --- |
@@ -75,26 +75,26 @@ See the [release readiness table](validation/acceptance.md#core-v0200-release-re
 - **実行 ID 指定で Shell を取得 (#488、ユニット6):** `shell.list(execution_ids)` は見つかった実行を指定順に返します。カーソルはなく、見つからない ID は省略します。検索用のフィルター、カーソル、既定値以外の件数上限とは併用できません。
 - **保留中の配信を集計 (#488、ユニット7):** `message.pending(thread_ids)` または繰り返し指定できる `message pending --thread ID` で、受理済みまたは保留中で、まだ Thread の保存経路に入っていない配信を数えます。返信義務は含まず、削除済みまたは見つからない Thread は省略します。`total_exact: false` の場合、`total` は 0 でも下限値です。
 - **設定の接続名に上限を適用 (#504):** デコード後の名前は UTF-8 で最大 256 バイトです。上限を超えると設定の読み込みと `config.set` で拒否され、更新時は `config_invalid` と `details.written: false` を返します。該当するキーは明示的に改名してください。自動切り詰めや保存済み履歴の書き換えは行いません。
+- **Run ごとの最初の稼働中 Shell を取得 (#488、ユニット8):** `shell.list(active_run_ids)` は、起動中・実行中・停止処理中の Shell を Run ごとに最大 1 件返します。保存済みの最終出力時刻があれば含めます。稼働中の候補が 128 件を超える Run は、Shell を推測で返さず `limited_run_ids` に含めます。`execution_ids` や検索用のオプションとは併用できません。
+- **Running の待機先を ID 指定で解決 (#488、ユニット9):** 廃止された `ShellWait.target_thread_id` の代わりに、Shell、Run、Turn、Thread を ID 指定で読み取ります。待機先が見つからないか、読み取りが拒否されても、一覧の元の行は残ります。Shell の ID 指定の読み取りでは、保存済みの最終出力時刻があれば返します。
+- **Watch の詳細を ID 指定の読み取りから構成 (#488、ユニット10):** Thread、稼働中の Shell、保留中の配信、Turn、履歴の情報を個別に読み取ります。`thread.list` の `include_detail` と、応答の `detail`（`ThreadListDetail`）は廃止しました。読み取りは単一のスナップショットを共有しません。検索と行だけの更新は変わりません。
+- **Rust の IPC 呼び出しを選択済みオーナーに限定 (#510):** 既存の `ipc::call_selected` を公開しました。オーナーインスタンスが選択時と異なる場合は、要求を送る前に拒否します。`operation_id` が `None` なら、その接続の `Welcome` のエポックから ID を作ります。再試行や IPC プロトコルの変更はありません。
 - **ナレッジの共有と検索 (#475):** 移動可能なソースと閉じた `rag.db` を一緒に配布し、`rag search --shared NAME=PATH` で個人用ストアと合わせて読み取り専用で検索できます。検索範囲が不完全な場合はストアごとに表示します。埋め込みの互換性がない場合、ハイブリッド検索は `keyword_only`、セマンティック検索は `rebuild_needed` を返します。ストレージの更新が必要な場合は配布元が `rag init` を実行して再配布します。索引化した本文や以前の版が残る場合があるため、配布前に DB とソースの両方を確認し、認証情報、会話履歴、個人データ、SQLite の補助ファイルは含めないでください。
 
 成果物の `owner_title` は変更していません。
 
 ### 信頼性
 
-- **テストのみの変更:** 外部 CLI で作成・削除した Thread が手動更新なしで一覧に反映されることを、既存行の表示を確認してから検証します (#505)。明示的な添付の再読み込みでは、送信や選択の変更が起きないことをオーナーコマンドで検証します (#507)。コンパクションのプレビューは無関係な DB メタデータの件数に依存せず、確定済み送信の検証に失敗した場合は下書きの指定値と応答状態を示します (#508)。自動コンパクションのしきい値変更は、プロバイダーへの要求の到着順ではなく、次の Run と Turn の境界で検証します。タイミングやフィクスチャに依存する重複した検証は削除しました (#509)。製品の動作は変わりません。
+- **テストのみの変更:** Thread 一覧のテストでは、初回ページの受信と既存行が一覧にあることを確認してから、ページ数と一覧の世代番号を記録し、外部 CLI による作成・削除を検証します (#505)。明示的な添付の再読み込みでは、送信や選択の変更が起きないことをオーナーコマンドで検証します (#507)。コンパクションのプレビューは無関係な DB メタデータの件数に依存せず、確定済み送信の検証に失敗した場合は下書きの指定値と応答状態を示します (#508)。自動コンパクションのしきい値変更は、プロバイダーへの要求の到着順ではなく、次の Run と Turn の境界で検証します。タイミングやフィクスチャに依存する重複した検証は削除しました (#509)。製品の動作は変わりません。
 
 ### リリース確定時の確認項目
 
 確定までに取り込まれた項目だけを本文に移し、残りは削除します。IPC とマイグレーションの番号は取り込み時に決まります。
 
-- 保留 — #488 ユニット8: `shell.list(active_run_ids)` で Run ごとの最初の稼働中 Shell を取得し、候補数の上限を超えた Run を `limited_run_ids` で示します。
-- 保留 — #488 ユニット9: Running の待機先を ID 指定の読み取りに切り替え、同時に `ShellWait.target_thread_id` を廃止します。
-- 保留 — #488 ユニット10: Watch を ID 指定の読み取りに切り替え、同時に `thread.list` の `include_detail` と `ThreadListDetail` を廃止します。
-- 保留 — #510: 選択したオーナーインスタンスに要求を送る `ipc::call_selected` を公開します。
 - 保留 — #511: 履歴の読み取りと同じスナップショットから、Turn の保存済み終了情報を返します。
 
 ### アップグレードと検証
 
-データディレクトリ全体をバックアップしてください。`shellboy shutdown --data-dir DIR` で終了を要求し、旧オーナーのプロセスが終了したことを確認してから、オーナーと IPC クライアントを一緒に更新してください。コマンドの応答は要求の受理を示すだけです。[終了の確認方法](guides/cli-reference.md#terminal-free-owner-startup-5)を参照してください。`876058b` 時点の Core `main` は IPC 68、オーナー DB スキーマ 80 です。IPC 62 は Thread の既定順、63 は ID 指定時の存在状態、64 は操作エポックによる拒否理由、65 は使用量集計の変更、66 は ID 指定の Turn 読み取り、67 は ID 指定の Run、履歴の抜粋、Shell 実行、配信件数の読み取り、68 は接続名の上限です。保留中の変更の番号は取り込み時に決まります。クライアントの型は対象リリースの `shellboy protocol schema` で再生成してください。
+データディレクトリ全体をバックアップしてください。`shellboy shutdown --data-dir DIR` で終了を要求し、旧オーナーのプロセスが終了したことを確認してから、オーナーと IPC クライアントを一緒に更新してください。コマンドの応答は要求の受理を示すだけです。[終了の確認方法](guides/cli-reference.md#terminal-free-owner-startup-5)を参照してください。`8167069` 時点の Core `main` は IPC 69、オーナー DB スキーマ 80 です。IPC 62 は Thread の既定順、63 は ID 指定時の存在状態、64 は操作エポックによる拒否理由、65 は使用量集計の変更、66 は ID 指定の Turn 読み取り、67 は ID 指定の Run、履歴の抜粋、Shell 実行、配信件数の読み取り、68 は接続名の上限、69 は稼働中 Shell の指定読み取りと、Running および Watch の個別読み取りへの切り替えです。保留中の変更の番号は取り込み時に決まります。クライアントの型は対象リリースの `shellboy protocol schema` で再生成してください。
 
 [リリース準備の検証表](validation/acceptance.md#core-v0200-release-readiness)を参照してください。候補コミットでのホスト CI、インストール、実データの更新、実プロバイダー、実端末はこのドラフトでは未検証です。
