@@ -2099,14 +2099,15 @@ async fn artifact_read_serves_a_published_app_folder_and_refuses_escapes() {
     assert_eq!(second["items"][0]["thread_id"], thread);
     assert!(second["next_cursor"].is_null());
     let all = ok(&["artifact", "list"]).await;
+    let second_id = second_app["artifact_id"].as_str().unwrap();
     let apps = all["items"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|item| &item["artifact_id"])
-        .filter(|artifact| **artifact == second_app["artifact_id"] || **artifact == id)
+        .map(|item| item["artifact_id"].as_str().unwrap())
+        .filter(|artifact| *artifact == second_id || *artifact == id)
         .collect::<Vec<_>>();
-    assert_eq!(apps, vec![&second_app["artifact_id"], &json!(id)]);
+    assert_eq!(apps, [second_id, id]);
     local.shutdown().await.unwrap();
     serving.abort();
     let _ = serving.await;
