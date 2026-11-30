@@ -132,8 +132,6 @@ pub async fn attach_or_start(
     profile: &crate::config::LoadedConfig,
     cancel: &CancellationToken,
 ) -> Result<Option<crate::ipc::Welcome>, ApiError> {
-    use tokio::time::{Duration, Instant};
-
     let data = &profile.data_dir;
     let result = async {
         if let Some(welcome) = crate::ipc::probe_selected(data).await? {
@@ -143,7 +141,7 @@ pub async fn attach_or_start(
         let free = tokio::task::spawn_blocking(move || profile_is_unowned(&lock_path))
             .await
             .map_err(|_| attach_error("Owner lock inspection failed"))??;
-        let mut child = if free {
+        let child = if free {
             if cancel.is_cancelled() {
                 return Ok(None);
             }
@@ -151,50 +149,70 @@ pub async fn attach_or_start(
         } else {
             None
         };
-        let mut lock_held = !free;
-        let mut exit = None;
-        let readiness = async {
-            loop {
-                if let Some(welcome) = crate::ipc::probe_selected(data).await? {
-                    return Ok(Some(welcome));
-                }
-                if let Some(status) = detached_exit(&mut child)? {
-                    exit = Some(status);
-                    child = None;
-                    let lock_path = data.clone();
-                    lock_held =
-                        !tokio::task::spawn_blocking(move || profile_is_unowned(&lock_path))
-                            .await
-                            .map_err(|_| attach_error("Owner lock inspection failed"))??;
-                    if !lock_held {
-                        // A concurrent launcher can publish readiness after the last probe.
-                        return crate::ipc::probe_selected(data)
-                            .await?
-                            .map(Some)
-                            .ok_or_else(|| owner_exited(data, status));
-                    }
-                }
-                tokio::time::sleep(Duration::from_millis(50)).await;
-            }
-        };
-        match tokio::time::timeout_at(Instant::now() + Duration::from_secs(30), readiness).await {
-            Ok(result) => result,
-            Err(_) if lock_held => Err(owner_lock_refused(data, ErrorCode::IoFailed)),
-            Err(_) => Err(match detached_exit(&mut child)?.or(exit) {
-                Some(status) => owner_exited(data, status),
-                None => startup_diagnostic(
-                    data,
-                    ErrorCode::IoFailed,
-                    "owner_still_starting",
-                    "The started owner is still running but has not answered the startup probe",
-                    "Check the owner log for the latest startup activity.",
-                ),
-            }),
-        }
+        wait_for_owner(data, child, !free).await
     };
     tokio::select! { biased;
         _ = cancel.cancelled() => Ok(None),
         result = result => result,
+    }
+}
+
+async fn wait_for_owner(
+    data: &std::path::Path,
+    mut child: Option<DetachedChild>,
+    mut lock_held: bool,
+) -> Result<Option<crate::ipc::Welcome>, ApiError> {
+    use tokio::time::{Duration, Instant};
+
+    let mut exit = None;
+    let readiness = async {
+        loop {
+            if let Some(welcome) = crate::ipc::probe_selected(data).await? {
+                return Ok(Some(welcome));
+            }
+            if let Some(status) = detached_exit(&mut child)? {
+                exit = Some(status);
+                child = None;
+                let lock_path = data.to_path_buf();
+                lock_held = !tokio::task::spawn_blocking(move || profile_is_unowned(&lock_path))
+                    .await
+                    .map_err(|_| attach_error("Owner lock inspection failed"))??;
+                if !lock_held {
+                    // A concurrent launcher can publish readiness after the last probe.
+                    return crate::ipc::probe_selected(data)
+                        .await?
+                        .map(Some)
+                        .ok_or_else(|| owner_exited(data, status));
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    match tokio::time::timeout_at(Instant::now() + Duration::from_secs(30), readiness).await {
+        Ok(result) => result,
+        Err(_) if lock_held => {
+            let mut error = owner_lock_refused(data, ErrorCode::IoFailed);
+            error
+                .message
+                .insert_str(0, "No owner answered before the startup deadline. ");
+            if let Some(status) = exit {
+                error
+                    .message
+                    .push_str(&format!("\nThe started owner exited ({status})."));
+                add_exit_status(&mut error, status);
+            }
+            Err(error)
+        }
+        Err(_) => Err(match detached_exit(&mut child)?.or(exit) {
+            Some(status) => owner_exited(data, status),
+            None => startup_diagnostic(
+                data,
+                ErrorCode::IoFailed,
+                "owner_still_starting",
+                "The started owner is still running but has not answered the startup probe",
+                "Check the owner log for the latest startup activity.",
+            ),
+        }),
     }
 }
 
@@ -238,11 +256,15 @@ fn owner_exited(data: &std::path::Path, status: ExitStatus) -> ApiError {
         format_args!("The started owner exited before answering the startup probe ({status})"),
         "Open the owner log and check its last startup error.",
     );
+    add_exit_status(&mut error, status);
+    error
+}
+
+fn add_exit_status(error: &mut ApiError, status: ExitStatus) {
     if let Some(details) = error.details.as_mut() {
         details["exit_status"] = json!(status.to_string());
         details["exit_code"] = json!(status.code());
     }
-    error
 }
 
 fn attach_error(message: &'static str) -> ApiError {
@@ -488,6 +510,48 @@ mod detached_tests {
         fn drop(&mut self) {
             let _ = self.0.kill();
             let _ = self.0.wait();
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn attach_wait_distinguishes_live_child_from_exit_and_keeps_exit_on_contention() {
+        use super::{DetachedChild, wait_for_owner};
+        let root = tempfile::tempdir().unwrap();
+        let data = root.path();
+        let child = tokio::process::Command::new("/bin/cat")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let error = wait_for_owner(data, Some(DetachedChild(child)), false)
+            .await
+            .err()
+            .expect("a running child without a listener is not ready");
+        assert_eq!(error.details.unwrap()["reason"], "owner_still_starting");
+
+        for contention in [false, true] {
+            let mut child = tokio::process::Command::new("/bin/sh")
+                .args(["-c", "exit 23"])
+                .kill_on_drop(true)
+                .spawn()
+                .unwrap();
+            child.wait().await.unwrap();
+            let _competitor = contention.then(|| crate::app::OwnerLock::acquire(data).unwrap());
+            let error = wait_for_owner(data, Some(DetachedChild(child)), false)
+                .await
+                .err()
+                .expect("the exited child never listened");
+            let details = error.details.unwrap();
+            assert_eq!(
+                details["reason"],
+                if contention {
+                    "owner_lock_held"
+                } else {
+                    "owner_exited"
+                }
+            );
+            assert_eq!(details["exit_code"], 23);
         }
     }
 
