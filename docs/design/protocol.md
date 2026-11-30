@@ -57,7 +57,7 @@ read the epoch at each handshake. See
 [operation observability](operation-observability.md) and
 [the original version note](protocol-versions/50.md). For the distinction
 between the request that rolled the epoch and an unknown old ID, see
-[operation epoch refusals](protocol-versions/next-503.md#operation-epoch-refusals).
+[operation epoch refusals](protocol-versions/64.md#operation-epoch-refusals).
 
 Core #294 adds `Welcome.owner_version` as optional metadata and does not bump
 protocol 7: existing Welcome decoders ignore additive fields, and older owners
