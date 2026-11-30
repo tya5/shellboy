@@ -66,6 +66,13 @@ impl OwnerLock {
 
     /// Blocking file I/O: call from startup's file worker, never the UI thread.
     pub fn acquire(data_dir: &Path) -> Result<Arc<Self>, ApiError> {
+        Self::acquire_reporting(data_dir, |_, _| ()).map(|(lock, ())| lock)
+    }
+
+    fn acquire_reporting<T>(
+        data_dir: &Path,
+        locked: impl FnOnce(&Path, &Arc<Self>) -> T,
+    ) -> Result<(Arc<Self>, T), ApiError> {
         #[cfg(unix)]
         {
             use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
@@ -115,9 +122,9 @@ impl OwnerLock {
                 ErrorCode::InvalidState,
                 "This data directory already has an owner, or its lock is unavailable",
             )
-            .hint("Connect to the running instance or use another --data-dir")
+            .hint("Run shellboy status for the selected data directory to see the last recorded startup process, if available.")
             .details(
-                serde_json::json!({"reason": if error.kind() == fs2::lock_contended_error().kind() {
+                serde_json::json!({"reason": if error.raw_os_error() == fs2::lock_contended_error().raw_os_error() {
                     "owner_lock_held"
                 } else {
                     "owner_lock_unavailable"
@@ -131,11 +138,11 @@ impl OwnerLock {
             #[cfg(windows)]
             directory: resolved.clone(),
         });
-        startup_stage::publish(data_dir, StartupStage::OwnerLock);
+        let report = locked(data_dir, &owner);
         for relative in ["managed/clipboard", "tmp", "logs"] {
             std::fs::create_dir_all(data_dir.join(relative)).map_err(io_error)?;
         }
-        Ok(owner)
+        Ok((owner, report))
     }
 }
 
@@ -387,6 +394,7 @@ pub struct DataOwner {
     pub diagnostics: crate::diagnostics::Diagnostics,
     pub(crate) endpoint: Arc<RwLock<Option<Endpoint>>>,
     pub(crate) ipc_refusals: Arc<crate::ipc::AdmissionRefusals>,
+    stages: startup_stage::Writer,
     _lock: Arc<OwnerLock>,
 }
 impl DataOwner {
@@ -446,24 +454,19 @@ impl DataOwner {
         let lock_started = std::time::Instant::now();
         progress(StartupStage::OwnerLock, language, motion);
         let directory = loaded.data_dir.clone();
-        let acquire = tokio::task::spawn_blocking(move || OwnerLock::acquire(&directory));
-        let (acquired, record) = startup_stage::observe_while(&loaded.data_dir, acquire).await;
-        let lock = acquired
-            .map_err(|_| ApiError::new(ErrorCode::IoFailed, "Owner lock worker failed"))
-            .and_then(|result| result)
-            .map_err(|error| {
-                let mut error = StartupStage::OwnerLock.failure(error);
-                if error
-                    .details
-                    .as_ref()
-                    .and_then(|details| details["reason"].as_str())
-                    == Some("owner_lock_held")
-                    && let Some(record) = record
-                {
-                    error = startup_stage::add_last_record(error, record);
-                }
-                startup_stage::startup_context(&loaded, error)
-            })?;
+        let (lock, stages) = tokio::task::spawn_blocking(move || {
+            OwnerLock::acquire_reporting(&directory, |directory, lock| {
+                let writer = startup_stage::Writer::start(directory.to_owned(), lock.clone());
+                writer.record(StartupStage::OwnerLock);
+                writer
+            })
+        })
+        .await
+        .map_err(|_| ApiError::new(ErrorCode::IoFailed, "Owner lock worker failed"))
+        .and_then(|result| result)
+        .map_err(|error| {
+            startup_stage::startup_context(&loaded, StartupStage::OwnerLock.failure(error))
+        })?;
         // Keep database and endpoint I/O on the same resolved directory as the lock.
         #[cfg(windows)]
         let loaded = LoadedConfig {
@@ -471,28 +474,24 @@ impl DataOwner {
             ..loaded
         };
         let marker_lock = lock.clone();
-        let directory = loaded.data_dir.clone();
-        let clean = tokio::task::spawn_blocking(move || {
-            let clean = marker_lock.begin_session()?;
-            startup_stage::publish(&directory, StartupStage::Database);
-            Ok::<_, ApiError>(clean)
-        })
-        .await
-        .map_err(|_| ApiError::new(ErrorCode::IoFailed, "Owner marker worker failed"))
-        .and_then(|result| result)
-        .map_err(|error| StartupStage::OwnerLock.failure(error))?;
+        let clean = tokio::task::spawn_blocking(move || marker_lock.begin_session())
+            .await
+            .map_err(|_| ApiError::new(ErrorCode::IoFailed, "Owner marker worker failed"))
+            .and_then(|result| result)
+            .map_err(|error| StartupStage::OwnerLock.failure(error))?;
         let diagnostics = crate::diagnostics::Diagnostics::start(
             loaded.data_dir.join("logs"),
             loaded.config.logging.clone(),
         );
         diagnostics.record_startup_stage(StartupStage::Configuration, configuration_elapsed, None);
         diagnostics.record_startup_stage(StartupStage::OwnerLock, lock_started.elapsed(), None);
+        stages.record(StartupStage::Database);
         progress(StartupStage::Database, language, motion);
         let db = DbWorker::open_owned_reporting(
             loaded.data_dir.join("shellboy.db"),
             lock.clone(),
             startup_stage::DbProgress {
-                directory: loaded.data_dir.clone(),
+                stages: stages.clone(),
                 watch: migration_progress,
             },
             diagnostics.clone(),
@@ -509,10 +508,10 @@ impl DataOwner {
         let recovery_started = std::time::Instant::now();
         let directory = loaded.data_dir.clone();
         let stage_lock = lock.clone();
+        stages.record(StartupStage::InterruptedWork);
         let cleanup = crate::attachments::BlockingFiles::new(loaded.config.workers.attachment)
             .execute_owned(move || {
                 let _owner = stage_lock;
-                startup_stage::publish(&directory, StartupStage::InterruptedWork);
                 crate::control::service_endpoint::recover(&directory).map_err(|_| {
                     ApiError::new(
                         ErrorCode::IoFailed,
@@ -577,18 +576,13 @@ impl DataOwner {
             diagnostics,
             endpoint: Arc::new(RwLock::new(None)),
             ipc_refusals: Arc::default(),
+            stages,
             _lock: lock,
         })
     }
 
-    pub(crate) async fn publish_startup_stage(&self, stage: StartupStage) {
-        let directory = self.loaded.data_dir.clone();
-        let lock = self._lock.clone();
-        let _ = tokio::task::spawn_blocking(move || {
-            let _owner = lock;
-            startup_stage::publish(&directory, stage);
-        })
-        .await;
+    pub(crate) fn publish_startup_stage(&self, stage: StartupStage) {
+        self.stages.record(stage);
     }
 
     pub async fn publish_endpoint(&self, mut endpoint: Endpoint) -> Result<(), ApiError> {
@@ -659,20 +653,17 @@ impl DataOwner {
         trace(Stage::Diagnostics, Edge::Begin);
         let _ = tokio::time::timeout(
             std::time::Duration::from_millis(self.loaded.config.io.shutdown_grace_ms),
-            self.diagnostics.shutdown(),
+            async {
+                tokio::join!(self.diagnostics.shutdown(), self.stages.clear());
+            },
         )
         .await;
         let metadata_result = metadata_result?;
         database_result.and(metadata_result)?;
         let lock = self._lock.clone();
-        let directory = self.loaded.data_dir.clone();
-        tokio::task::spawn_blocking(move || {
-            lock.finish_session()?;
-            let _ = startup_stage::clear(&directory);
-            Ok(())
-        })
-        .await
-        .map_err(|_| ApiError::new(ErrorCode::IoFailed, "Owner marker worker failed"))?
+        tokio::task::spawn_blocking(move || lock.finish_session())
+            .await
+            .map_err(|_| ApiError::new(ErrorCode::IoFailed, "Owner marker worker failed"))?
     }
 }
 

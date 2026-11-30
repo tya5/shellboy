@@ -2010,7 +2010,7 @@ impl StartupDbTrace<'_> {
         if let Some(progress) = self.progress
             && stage != self.stage
         {
-            crate::app::startup_stage::publish(&progress.directory, stage);
+            progress.stages.record(stage);
         }
         self.stage = stage;
         self.version = version;
@@ -2028,38 +2028,6 @@ impl Drop for StartupDbTrace<'_> {
         if let Some(diagnostics) = self.diagnostics {
             diagnostics.record_startup_stage(self.stage, self.start.elapsed(), self.version);
         }
-    }
-}
-
-#[cfg(test)]
-#[tokio::test]
-async fn startup_stage_database_transitions_remain_readable_before_ready() {
-    use crate::app::{OwnerLock, StartupStage::*, startup_stage};
-    let directory = tempfile::tempdir().unwrap();
-    let _owner = OwnerLock::acquire(directory.path()).unwrap();
-    let progress = startup_stage::DbProgress {
-        directory: directory.path().to_owned(),
-        watch: None,
-    };
-    let mut trace = StartupDbTrace {
-        stage: Database,
-        start: Instant::now(),
-        version: None,
-        diagnostics: None,
-        progress: Some(&progress),
-    };
-    startup_stage::publish(directory.path(), Database);
-    assert_eq!(startup_stage::read(directory.path()).await, Some(Database));
-    for stage in [
-        DatabasePragmas,
-        DatabaseMigration,
-        DatabaseValidate,
-        DatabaseForeignKeys,
-        DatabaseQuickCheck,
-    ] {
-        trace.next(stage, None, None);
-        assert_eq!(startup_stage::read(directory.path()).await, Some(stage));
-        assert!(!directory.path().join("endpoint.json").exists());
     }
 }
 

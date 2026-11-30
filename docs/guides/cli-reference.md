@@ -727,7 +727,7 @@ and `first_condition`; it disappears when the wait ends.
 
 Status timing does not affect activity_at, sorting, cursor or fingerprint.
 
-When the owner is not reachable, `shellboy status` still exits unsuccessfully. If startup recorded a stage, the JSON error includes `error.details.last_startup_stage` (for example, `database_migration`). This is the last observed stage, not a liveness check or a time estimate. An owner that exits without a clean close can leave the stage behind even if it had reached readiness. A successful owner response takes precedence.
+When the owner is not reachable, `shellboy status` still exits unsuccessfully. If startup recorded a stage, the JSON error includes `error.details.last_startup_record.stage` (for example, `database_migration`). The same record contains the writer’s `pid` and `started_at`. It does not verify lock ownership or liveness, or estimate time remaining. An owner that exits without a clean close can leave the stage behind even if it had reached readiness. A successful owner response takes precedence.
 
 ### Instruction reference selection
 

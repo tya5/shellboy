@@ -489,7 +489,7 @@ fn startup_stage_status_keeps_unavailable_exit_and_prints_last_stage() {
         assert!(!output.status.success(), "{output:?}");
         let envelope: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
         assert_eq!(envelope["error"]["code"], "app_not_running");
-        envelope["error"]["details"]["last_startup_stage"].clone()
+        envelope["error"]["details"]["last_startup_record"].clone()
     };
     assert!(status().is_null());
     std::fs::write(
@@ -497,7 +497,10 @@ fn startup_stage_status_keeps_unavailable_exit_and_prints_last_stage() {
         br#"{"stage":"database_migration","pid":42,"started_at":"2026-11-30T09:50:00Z"}"#,
     )
     .unwrap();
-    assert_eq!(status(), "database_migration");
+    let record = status();
+    assert_eq!(record["stage"], "database_migration");
+    assert_eq!(record["pid"], 42);
+    assert!(chrono::DateTime::parse_from_rfc3339(record["started_at"].as_str().unwrap()).is_ok());
     std::fs::write(root.path().join("startup-stage.json"), b"\"unknown\"").unwrap();
     assert!(status().is_null());
 }

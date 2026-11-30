@@ -534,6 +534,19 @@ SQLite transactions and existing startup repair preserve committed facts; no
 shutdown intent is replayed at next startup. No handover or automatic resume is
 introduced and no completion duration is promised.
 
+## Startup stage observation
+
+After lock acquisition, one diagnostics writer per owner process records startup
+stages in the existing `startup-stage.json`. Producers submit without file I/O;
+the writer serializes atomic replacements with a single pending value, so a
+newer stage can replace a pending one. The writer retains exclusion during any
+in-flight write and uses the existing bounded diagnostic shutdown wait for a
+clean close. An abrupt exit can leave a stale record. The record identifies the
+writer, not the lock holder, and does not establish readiness or liveness.
+Explicit `serve` returns lock refusal without reading the record. `status`
+reads it locally on an unsuccessful owner call; the TUI can include a completed
+sample without postponing the readiness outcome.
+
 ## Attempt admission observation
 
 Attempt admission publishes the existing Changed observation only after the

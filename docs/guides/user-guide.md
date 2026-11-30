@@ -181,7 +181,8 @@ terminal; closing that terminal is not the same as closing an attached TUI.
 which data directory and configuration it selected. If the detached owner is
 still running, it may still be preparing the database; the TUI ending its wait
 does not stop it. If it exited, the error includes the process status. If another
-owner held the lock, the last startup record may name its writer’s PID, start time,
+owner held the lock, run `shellboy --data-dir DIR status` for the selected
+directory. The last startup record may name its writer’s PID, start time,
 and stage, but does not identify the current lock holder. Confirm that the PID
 and start time match an unresponsive Shellboy process before ending it and
 reopening Shellboy. Do not end a process based on the record alone. Open the

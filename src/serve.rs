@@ -538,7 +538,11 @@ mod detached_tests {
     #[tokio::test(start_paused = true)]
     async fn startup_timeout_reports_live_child_and_independent_startup_record() {
         let root = tempfile::tempdir().unwrap();
-        let _lock = crate::app::OwnerLock::acquire(root.path()).unwrap();
+        std::fs::write(
+            root.path().join("startup-stage.json"),
+            br#"{"stage":"owner_lock","pid":42,"started_at":"2026-11-30T09:50:00Z"}"#,
+        )
+        .unwrap();
         let process = tokio::process::Command::new("/bin/cat")
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
@@ -558,7 +562,7 @@ mod detached_tests {
             .unwrap();
         assert_eq!(details["reason"], "owner_still_starting");
         assert_eq!(details["detached_pid"], pid);
-        assert_eq!(details["last_startup_record"]["pid"], std::process::id());
+        assert_eq!(details["last_startup_record"]["pid"], 42);
         assert_eq!(details["last_startup_record"]["stage"], "owner_lock");
     }
 

@@ -192,10 +192,7 @@ fn main() -> ExitCode {
                     "serve requires an explicit --data-dir DIR",
                 ));
             };
-            let result = runtime.block_on(shellboy::serve::run(cli.config, data));
-            // An optional file observation must not delay a known startup refusal.
-            runtime.shutdown_background();
-            match result {
+            match runtime.block_on(shellboy::serve::run(cli.config, data)) {
                 Ok(true) => ExitCode::SUCCESS,
                 Ok(false) => ExitCode::FAILURE,
                 Err(error) => shellboy::serve::startup_error(error),
@@ -511,10 +508,12 @@ async fn run_owner(cli: Cli, cwd: &Path) -> ExitCode {
         .await;
         if let Err(mut error) = result {
             if matches!(cli.command, Some(CliCommand::Status(_)))
-                && error.code == ErrorCode::AppNotRunning
-                && let Some(stage) = shellboy::app::startup_stage::read(&data_dir).await
+                && let Some(record) = shellboy::app::startup_stage::read(&data_dir).await
             {
-                error.details = Some(serde_json::json!({"last_startup_stage": stage}));
+                let details = error.details.get_or_insert_with(|| serde_json::json!({}));
+                if details.is_object() {
+                    details["last_startup_record"] = serde_json::json!(record);
+                }
             }
             Err(error)
         } else {

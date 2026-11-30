@@ -2296,7 +2296,23 @@ async fn tui_owner_startup_reports_a_held_lock_and_selected_paths() {
         &shellboy::config::PathEnvironment::current(),
     )
     .unwrap();
-    let held = shellboy::app::OwnerLock::acquire(&profile.data_dir).unwrap();
+    let owner = DataOwner::start(Some(config.clone()), Some(data), root.path().into())
+        .await
+        .unwrap();
+    // Synchronize the fixture on the diagnostic snapshot, not on IPC readiness.
+    crate::test_watchdog::watchdog(
+        "owner recorded its startup before publishing an endpoint",
+        async {
+            while shellboy::app::startup_stage::read(&profile.data_dir)
+                .await
+                .is_none()
+            {
+                tokio::task::yield_now().await;
+            }
+        },
+    )
+    .await
+    .unwrap();
     let error =
         shellboy::serve::attach_or_start(&profile, &tokio_util::sync::CancellationToken::new())
             .await
@@ -2322,7 +2338,7 @@ async fn tui_owner_startup_reports_a_held_lock_and_selected_paths() {
             .as_ref()
     );
     assert_eq!(details["last_startup_record"]["pid"], std::process::id());
-    assert_eq!(details["last_startup_record"]["stage"], "owner_lock");
+    assert!(details["last_startup_record"]["stage"].is_string());
     assert!(
         chrono::DateTime::parse_from_rfc3339(
             details["last_startup_record"]["started_at"]
@@ -2342,9 +2358,36 @@ async fn tui_owner_startup_reports_a_held_lock_and_selected_paths() {
         .unwrap();
     assert!(!output.status.success());
     let response: Value = serde_json::from_slice(&output.stderr).unwrap();
-    let cli = &response["error"]["details"];
-    assert_eq!(cli["reason"], "owner_lock_held");
-    assert_eq!(cli["startup_stage"], "owner_lock");
-    assert_eq!(cli["startup_log"], details["startup_log"]);
-    drop(held);
+    let details_cli = &response["error"]["details"];
+    assert_eq!(details_cli["reason"], "owner_lock_held");
+    assert_eq!(details_cli["startup_stage"], "owner_lock");
+    assert_eq!(details_cli["startup_log"], details["startup_log"]);
+    assert!(
+        response["error"]["hint"]
+            .as_str()
+            .unwrap()
+            .contains("shellboy status")
+    );
+    let output = Command::new(env!("CARGO_BIN_EXE_shellboy"))
+        .arg("--data-dir")
+        .arg(&profile.data_dir)
+        .env_remove("SHELLBOY_ENDPOINT")
+        .env_remove("SHELLBOY_SOCKET")
+        .env_remove("SHELLBOY_INSTANCE_ID")
+        .arg("status")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let status: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(status["error"]["code"], "app_not_running");
+    assert_eq!(
+        status["error"]["details"]["last_startup_record"]["pid"],
+        std::process::id()
+    );
+    assert_eq!(
+        status["error"]["details"]["last_startup_record"]["started_at"],
+        details["last_startup_record"]["started_at"]
+    );
+    assert!(status["error"]["details"]["last_startup_record"]["stage"].is_string());
+    owner.shutdown().await.unwrap();
 }

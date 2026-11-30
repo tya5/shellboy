@@ -7,7 +7,7 @@ use std::{
     fs::OpenOptions,
     io::{self, Read, Write},
     path::{Path, PathBuf},
-    sync::OnceLock,
+    sync::{Arc, Mutex, OnceLock, mpsc},
 };
 
 const FILE: &str = "startup-stage.json";
@@ -55,7 +55,7 @@ fn writer_started_at() -> Option<String> {
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Record {
+pub struct Record {
     stage: StartupStage,
     pid: u32,
     started_at: String,
@@ -113,13 +113,71 @@ pub(crate) fn startup_context(
 }
 
 pub(crate) struct DbProgress {
-    pub directory: PathBuf,
+    pub stages: Writer,
     pub watch: Option<tokio::sync::watch::Sender<StartupProgress>>,
 }
 
-// Only the lock holder calls this, including on the DB writer thread. A
-// snapshot failure must not change whether opening or migrating SQLite works.
-pub(crate) fn publish(directory: &Path, stage: StartupStage) {
+#[derive(Clone)]
+pub(crate) struct Writer {
+    pending: Arc<Mutex<Option<Update>>>,
+    wake: mpsc::SyncSender<()>,
+}
+
+enum Update {
+    Stage(StartupStage),
+    Clear(tokio::sync::oneshot::Sender<()>),
+}
+
+impl Writer {
+    pub(super) fn start(directory: PathBuf, lock: Arc<super::OwnerLock>) -> Self {
+        let (wake, receive) = mpsc::sync_channel(1);
+        let pending = Arc::new(Mutex::new(None));
+        let slot = pending.clone();
+        let _ = std::thread::Builder::new()
+            .name("shellboy-startup-stage".into())
+            .spawn(move || {
+                // Serialize with the next owner's writer, including during cleanup.
+                let _lock = lock;
+                while receive.recv().is_ok() {
+                    let update = slot.lock().expect("stage slot is available").take();
+                    match update {
+                        Some(Update::Stage(stage)) => publish(&directory, stage),
+                        Some(Update::Clear(done)) => {
+                            let _ = remove_if_present(&directory.join(FILE));
+                            drop(_lock);
+                            let _ = done.send(());
+                            break;
+                        }
+                        None => {}
+                    }
+                }
+            });
+        Self { pending, wake }
+    }
+
+    fn submit(&self, update: Update) {
+        let mut pending = self.pending.lock().expect("stage slot is available");
+        if matches!(
+            self.wake.try_send(()),
+            Err(mpsc::TrySendError::Disconnected(()))
+        ) {
+            return;
+        }
+        *pending = Some(update);
+    }
+
+    pub(crate) fn record(&self, stage: StartupStage) {
+        self.submit(Update::Stage(stage));
+    }
+
+    pub(super) async fn clear(&self) {
+        let (done, cleared) = tokio::sync::oneshot::channel();
+        self.submit(Update::Clear(done));
+        let _ = cleared.await;
+    }
+}
+
+fn publish(directory: &Path, stage: StartupStage) {
     let Some(started_at) = mark_start() else {
         return;
     };
@@ -137,10 +195,6 @@ pub(crate) fn publish(directory: &Path, stage: StartupStage) {
     })();
 }
 
-pub(super) fn clear(directory: &Path) -> io::Result<()> {
-    remove_if_present(&directory.join(FILE))
-}
-
 fn remove_if_present(path: &Path) -> io::Result<()> {
     match std::fs::remove_file(path) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
@@ -148,32 +202,20 @@ fn remove_if_present(path: &Path) -> io::Result<()> {
     }
 }
 
-/// Read the last stage only. Never opens the database or connects to the owner.
-pub async fn read(directory: &Path) -> Option<StartupStage> {
-    read_record(directory).await.map(|record| record.stage)
-}
-
-/// Observe at most one bounded snapshot read at a time. The primary operation
-/// never waits for a sample, including at its own deadline.
+/// Sample once without postponing the outcome of the readiness probe.
 pub(crate) async fn observe_while<T>(
     directory: &Path,
     work: impl std::future::Future<Output = T>,
 ) -> (T, Option<Record>) {
     tokio::pin!(work);
-    let mut record = None;
-    loop {
-        tokio::select! { biased;
-            result = &mut work => return (result, record),
-            sample = read_record(directory) => record = sample,
-        }
-        tokio::select! { biased;
-            result = &mut work => return (result, record),
-            _ = tokio::time::sleep(std::time::Duration::from_millis(250)) => {},
-        }
+    tokio::select! { biased;
+        result = &mut work => (result, None),
+        record = read(directory) => (work.await, record),
     }
 }
 
-async fn read_record(directory: &Path) -> Option<Record> {
+/// Read the last startup record without connecting or opening the database.
+pub async fn read(directory: &Path) -> Option<Record> {
     let path = directory.join(FILE);
     tokio::task::spawn_blocking(move || {
         let mut options = OpenOptions::new();
@@ -258,7 +300,7 @@ mod tests {
             .unwrap();
         assert_eq!(output.status.code(), Some(42), "{output:?}");
         assert_eq!(
-            read(directory.path()).await,
+            read(directory.path()).await.map(|record| record.stage),
             Some(StartupStage::DatabaseMigration)
         );
         assert!(!directory.path().join("endpoint.json").exists());
