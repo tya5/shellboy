@@ -1279,7 +1279,7 @@ nodes; an attempt ID is not a history node ID. Input statistics use terminal
 completed/failed/incomplete attempts. Missing usage is not zero; a zero cache
 ratio denominator is null. Provider inconsistencies are not clamped or repaired.
 
-The default period is the last 24 hours; the maximum is 31 days. Time buckets use
+The default period is the last 24 hours. Longer periods may require more pages. Time buckets use
 owner `local` time by default, or `UTC`/an explicit fixed offset (`+HH:MM` or
 `-HH:MM`; use `--timezone=-05:00` for a leading minus). IANA zone names are not
 accepted. Repeated local DST hours have distinct offset-bearing keys.
