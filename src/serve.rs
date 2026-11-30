@@ -201,7 +201,7 @@ async fn wait_for_owner(
                     .push_str(&format!("\nThe started owner exited ({status})."));
                 add_exit_status(&mut error, status);
             }
-            Err(error)
+            Err(error.hint("If no other Shellboy window is open, use your system process viewer (Task Manager on Windows) to identify the Shellboy process for this data directory before ending it and trying again."))
         }
         Err(_) => Err(match detached_exit(&mut child)?.or(exit) {
             Some(status) => owner_exited(data, status),
@@ -244,7 +244,7 @@ pub(crate) fn owner_lock_refused(data: &std::path::Path, code: ErrorCode) -> Api
         code,
         "owner_lock_held",
         "The selected data directory did not allow startup: its Shellboy owner lock was already held",
-        "If no other Shellboy window is open, use your system process viewer (Task Manager on Windows) to identify the unresponsive Shellboy owner for this data directory before ending it and trying again.",
+        "Use a different data directory to start a separate owner.",
     )
 }
 
