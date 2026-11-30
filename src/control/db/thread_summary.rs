@@ -284,7 +284,7 @@ pub(crate) fn decode(row: &Row<'_>) -> rusqlite::Result<RawSummary> {
             turn_id: row.get(16)?,
             answer_id: row.get(17)?,
             turn_generation: row
-                .get::<_, Option<i64>>(20)?
+                .get::<_, Option<i64>>(18)?
                 .and_then(|value| u64::try_from(value).ok()),
         },
         revisit_pending: row.get(14)?,
