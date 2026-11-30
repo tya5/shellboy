@@ -106,3 +106,59 @@ fn artifact_scheme_pages_resume_after_bounded_filtered_candidates() {
     assert_eq!(continued.items[0].artifact_id, expected);
     assert!(continued.next_cursor.is_none());
 }
+
+#[test]
+fn owner_artifact_pages_keep_creation_order_when_an_older_artifact_is_updated() {
+    let mut db = Connection::open_in_memory().unwrap();
+    db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+    let tx = db.transaction().unwrap();
+    tx.execute_batch(
+        "INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)
+         VALUES ('older','/','','p','m','now'), ('newer','/','','p','m','now');",
+    )
+    .unwrap();
+    let add_app = |thread: &str, created: &str| {
+        add(
+            &tx,
+            &ArtifactAddArgs {
+                thread_id: thread.into(),
+                uri: "shellboy-app:/app".into(),
+                title: "App".into(),
+                mime: None,
+            },
+            created,
+        )
+        .unwrap()
+        .artifact_id
+    };
+    let older = add_app("older", "2026-11-01T00:00:00Z");
+    let newer = add_app("newer", "2026-11-02T00:00:00Z");
+    let mut args = ArtifactListArgs {
+        thread_id: None,
+        scheme: Some("shellboy-app".into()),
+        limit: 1,
+        cursor: None,
+    };
+    let first = list(&tx, &args).unwrap();
+    assert_eq!(first.items[0].artifact_id, newer);
+    args.cursor = first.next_cursor;
+    assert!(args.cursor.is_some());
+    update(
+        &tx,
+        &ArtifactUpdateArgs {
+            artifact_id: older.clone(),
+            uri: "shellboy-app:/updated".into(),
+            title: None,
+            mime: None,
+        },
+        "2026-11-03T00:00:00Z",
+    )
+    .unwrap();
+    let continued = list(&tx, &args).unwrap();
+    assert_eq!(continued.items[0].artifact_id, older);
+    assert!(continued.next_cursor.is_none());
+    args.cursor = None;
+    assert_eq!(list(&tx, &args).unwrap().items[0].artifact_id, newer);
+    args.scheme = None;
+    assert_eq!(list(&tx, &args).unwrap().items[0].artifact_id, newer);
+}
