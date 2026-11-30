@@ -1683,6 +1683,7 @@ async fn selected_header_and_open_browser_observe_one_change_independently_witho
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn foreign_cli_creates_and_deletes_unloaded_browser_rows_without_input_or_reload() {
     let mut fixture = Fixture::new("http://127.0.0.1:9/v1").await;
+    let prior_pages = fixture.browser_pages;
     for action in fixture.ui.event(crossterm::event::Event::Key(
         crossterm::event::KeyEvent::new(
             crossterm::event::KeyCode::Char('t'),
@@ -1692,8 +1693,11 @@ async fn foreign_cli_creates_and_deletes_unloaded_browser_rows_without_input_or_
         fixture.actions.send(action).await.unwrap();
     }
     fixture
-        .until("initial browser", |ui, _| {
-            ui.threads_visible() && ui.threads().iter().any(|row| row.thread_id == "reactive")
+        .observed_until("initial browser page", |f, _| {
+            // Row patches can make the browser visible before its initial page arrives.
+            f.browser_pages > prior_pages
+                && f.ui.threads_visible()
+                && f.ui.threads().iter().any(|row| row.thread_id == "reactive")
         })
         .await;
     let generation = fixture.ui.list_generation();
