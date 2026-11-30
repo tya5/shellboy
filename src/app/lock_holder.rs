@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use std::io::Read;
 
@@ -8,7 +8,7 @@ const LIMIT: usize = 1024;
 #[serde(deny_unknown_fields)]
 pub(crate) struct Holder {
     pid: u32,
-    started_at: DateTime<Utc>,
+    started_at: String,
     command: String,
     version: String,
 }
@@ -28,7 +28,7 @@ impl Holder {
             .unwrap_or_else(|| "shellboy".into());
         let holder = Self {
             pid: std::process::id(),
-            started_at: Utc::now(),
+            started_at: Utc::now().format("%Y-%m-%d %H:%M UTC").to_string(),
             command: format!("{program} serve"),
             version: env!("CARGO_PKG_VERSION").into(),
         };
@@ -45,17 +45,18 @@ impl Holder {
             return None;
         }
         let holder: Self = serde_json::from_slice(body).ok()?;
-        (holder.pid != 0 && valid_text(&holder.command, 134) && valid_text(&holder.version, 64))
-            .then_some(holder)
+        (holder.pid != 0
+            && chrono::NaiveDateTime::parse_from_str(&holder.started_at, "%Y-%m-%d %H:%M UTC")
+                .is_ok()
+            && valid_text(&holder.command, 134)
+            && valid_text(&holder.version, 64))
+        .then_some(holder)
     }
 
     pub(crate) fn description(&self) -> String {
         format!(
             "held by process {} ({}, Core {}, started {})",
-            self.pid,
-            self.command,
-            self.version,
-            self.started_at.format("%Y-%m-%d %H:%M UTC")
+            self.pid, self.command, self.version, self.started_at
         )
     }
 
