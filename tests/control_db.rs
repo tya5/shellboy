@@ -3246,6 +3246,8 @@ async fn thread_get_omits_totals_and_usage_get_remains_exact_without_writes() {
             request(Command::UsageGet(UsageGetArgs {
                 thread_id: Some(parent.thread_id.clone().into_boxed_str()),
                 since_node_id: Some(Box::from("usage-marker")),
+                // Keep this fixture's node-relative period independent of the wall clock.
+                until: Some("2026-10-31T00:00:00Z".into()),
                 group_by: Some("thread".into()),
                 ..Default::default()
             })),
