@@ -94,7 +94,7 @@ determines period membership; bucket labels decode that same instant.
 Scope and deletion filters still apply. Summary candidates also retain the
 existing byte budget and group attribution/member semantics.
 
-Migration `next_usage_period_seek` adds one partial time index for each stream:
+Migration `0080_usage_period_seek` adds one partial time index for each stream:
 one on saved conversation starts and one on summary attribution times. Existing
 kind and Thread-first indexes cannot seek these global time ranges. SQLite's
 implicit rowid tie-breaker supplies the second cursor key without another index

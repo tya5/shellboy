@@ -764,7 +764,7 @@ The response exposes `items`, `more`, `next_cursor`, `requested_period`,
 `scanned_candidates`, `matched_attempts`, `scan_truncated`, `scope_complete`,
 `statistics_scope`, coverage and observed `elapsed_ms`. Only `shell-exit`
 reports `excluded_time_count` and `outside_period_count`. See the
-[grouped usage wire change](protocol-versions/next-502.md#grouped-usage-seeks-the-requested-period)
+[grouped usage wire change](protocol-versions/65.md#grouped-usage-seeks-the-requested-period)
 for cursor expiry and removed fields. No receipt or new lifecycle state is created. Existing ungrouped response shape is unchanged.
 
 ## Optional Deletion Target Marker (#122)

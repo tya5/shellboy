@@ -420,7 +420,7 @@ pub(super) const MIGRATIONS: &[Migration] = &[
     },
     Migration {
         version: 80,
-        sql: include_str!("../../migrations/next_usage_period_seek.sql"),
+        sql: include_str!("../../migrations/0080_usage_period_seek.sql"),
         foreign_keys: Some(Impact::IndexOnly),
     },
 ];
