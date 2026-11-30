@@ -5536,30 +5536,46 @@ async fn auto_compact_override_changed_in_flight_applies_at_next_boundary() {
         .reply
         .send((200, answer_with_usage("finish the held request", 150)))
         .unwrap();
+    let held_run = held.run_id.expect("accepted Run");
+    let held_turn = held.turn_id.expect("accepted Turn");
     let ended = request(
         &control,
         Command::Wait(WaitArgs {
             settlement_cursor: None,
             conditions: vec![WaitCondition::RunEnded {
-                run_id: held.run_id.expect("accepted Run"),
+                run_id: held_run.clone(),
             }],
             timeout_ms: 5_000,
         }),
-    );
-    tokio::select! {
-        biased;
-        premature = receive.recv() => panic!("next provider request arrived before a new boundary: {:?}", premature.map(|request| request.kind())),
-        ended = ended => assert_eq!(ended["status"], "satisfied", "{ended}"),
-    }
-
-    // Both HTTP arrival orders are valid once a new request is admitted.
-    send(&control, &thread, "start the next request boundary").await;
+    )
+    .await;
+    assert_eq!(ended["status"], "satisfied", "{ended}");
+    // Keep both provider replies gated so the owner's active admission can be read
+    // for the exact next Run and Turn. Neither HTTP arrival order is required.
+    let next = send_accepted(&control, &thread, "start the next request boundary").await;
+    let next_run = next.run_id.expect("accepted next Run");
+    let next_turn = next.turn_id.expect("accepted next Turn");
+    assert_ne!(held_run, next_run);
+    assert_ne!(held_turn, next_turn);
     let ordinary = incoming_ordinary(&control, &mut receive).await;
+    let summary = incoming_summary(&control, &mut receive).await;
+    let details = request(
+        &control,
+        Command::ThreadGet(shellboy::protocol::ThreadGetArgs {
+            thread_id: Some(thread.clone()),
+            display: false,
+        }),
+    )
+    .await;
+    let activity = &details["activity"];
+    assert_eq!(activity["run"]["run_id"], next_run);
+    assert_eq!(activity["turn"]["turn_id"], next_turn);
+    assert_eq!(activity["automatic_compaction"]["input_tokens"], 150);
+    assert_eq!(activity["automatic_compaction"]["threshold"], 100);
     ordinary
         .reply
         .send((200, answer_with_usage("done", 10)))
         .unwrap();
-    let summary = incoming_summary(&control, &mut receive).await;
     summary
         .reply
         .send((200, answer("## Objective\nSummarized")))
