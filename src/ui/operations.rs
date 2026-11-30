@@ -1218,6 +1218,7 @@ impl Form {
                 |form, _| {
                     Ok(Command::ShellList(ShellListArgs {
                         execution_ids: None,
+                        active_run_ids: None,
                         thread_id: form.optional("thread")?,
                         since: form.optional("since")?,
                         until: form.optional("until")?,

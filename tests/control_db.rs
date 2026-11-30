@@ -4470,6 +4470,67 @@ async fn long_public_model_selection_round_trips_without_normalization() {
 }
 
 #[tokio::test]
+async fn shell_list_selects_first_active_per_run_over_ipc() {
+    use shellboy::{control::Control, ipc};
+
+    crate::test_watchdog::watchdog("first active Shell per Run over IPC", async {
+        let root = tempfile::tempdir().unwrap();
+        let owner = crate::runtime_features::owner(root.path(), "http://127.0.0.1:1/v1").await;
+        let control = Control::new(&owner, root.path().into());
+        control.start().await.unwrap();
+        owner.db.call(|db| {
+            db.execute_batch(r#"
+              INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('thread','/','','p','m','now');
+              INSERT INTO run(id,thread_id,state,created_at)
+              VALUES ('busy','thread','completed','now'), ('a','thread','completed','now'), ('z','thread','completed','now');
+              INSERT INTO turn(id,thread_id,run_id,state,created_at) SELECT id,thread_id,id,'completed','now' FROM run;
+              WITH samples(id,run,state,started) AS (VALUES
+                ('unknown','z','running','unknown'), ('z-later','z','running','2026-11-29T00:00:00Z'),
+                ('z-b','z','running','2026-11-28T00:00:00Z'), ('z-a','z','starting','2026-11-28T00:00:00Z'),
+                ('z-terminal','z','exited','2026-11-27T00:00:00Z'), ('a-only','a','stopping','unknown'))
+              INSERT INTO shell_execution(id,owner_run_id,turn_id,operation_id,state,cwd,shell_json,input_encoding,output_encoding,stdin_state,started_at)
+              SELECT id,run,run,id,state,'/','{"command":"echo fixture"}','utf-8','utf-8','closed',started FROM samples;
+              WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<129)
+              INSERT INTO shell_execution(id,owner_run_id,turn_id,operation_id,state,cwd,shell_json,input_encoding,output_encoding,stdin_state,started_at)
+              SELECT 'busy-'||n,'busy','busy','busy-'||n,'running','/','{}','utf-8','utf-8','closed','2026-11-26T00:00:00Z' FROM seq;
+              INSERT INTO output_chunk(execution_id,sequence,stream,stream_offset,bytes,received_at)
+              VALUES('z-a',1,'stdout',0,X'61','2026-11-28T00:00:01Z'),('z-a',2,'stdout',1,X'62','2026-11-28T00:00:02Z');
+            "#)?;
+            Ok(())
+        }).await.unwrap();
+        let (tx, rx) = tokio::sync::mpsc::channel(8);
+        let server = ipc::LocalServer::bind(&owner, tx).await.unwrap();
+        let serving = tokio::spawn(control.serve(rx));
+        let data = root.path().join("data");
+        let args = ShellListArgs {
+            execution_ids: None,
+            active_run_ids: Some(["busy", "z", "missing", "a"].map(str::to_owned).to_vec()),
+            thread_id: None, since: None, until: None, command_contains: None, state: None,
+            exit_code: None, limit: DEFAULT_LIST_LIMIT, cursor: None,
+        };
+        let reply = ipc::call(&data, Command::ShellList(args.clone()), None, None).await.unwrap();
+        assert!(reply.ok, "{:?}", reply.error);
+        let result = reply.result.unwrap();
+        crate::operation_result_schema::assert_result("shell.list", &result);
+        assert_eq!(result["limited_run_ids"], serde_json::json!(["busy"]));
+        let items = result["items"].as_array().unwrap();
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0]["execution_id"], "z-a");
+        assert_eq!(items[0]["last_output_at"], "2026-11-28T00:00:02Z");
+        assert_eq!(items[0]["command_excerpt"], "echo fixture");
+        assert_eq!(items[1]["execution_id"], "a-only");
+        assert!(result.get("next_cursor").is_none());
+        let bad = ShellListArgs { state: Some("running".into()), ..args };
+        let error = ipc::call(&data, Command::ShellList(bad), None, None).await.unwrap_err();
+        assert_eq!(error.code, ErrorCode::InvalidArgument);
+        server.shutdown().await.unwrap();
+        serving.await.unwrap();
+        owner.shutdown().await.unwrap();
+    }).await.unwrap();
+}
+
+
+#[tokio::test]
 async fn exact_shell_execution_readback_over_ipc() {
     use shellboy::{control::Control, ipc};
 
@@ -4495,6 +4556,7 @@ async fn exact_shell_execution_readback_over_ipc() {
         let data = root.path().join("data");
         let args = ShellListArgs {
             execution_ids: Some(vec!["old".into(), "missing".into(), "new".into()]),
+            active_run_ids: None,
             thread_id: None, since: None, until: None, command_contains: None,
             state: None, exit_code: None, limit: DEFAULT_LIST_LIMIT, cursor: None,
         };

@@ -92,6 +92,7 @@ pub(crate) fn list(db: &Connection, a: &ShellListArgs, instance: &str) -> Result
         let items = project_rows(db, rows)?;
         let filters = ShellListFilters {
             execution_ids: Some(ids.clone()),
+            active_run_ids: None,
             thread_id: None,
             since: None,
             until: None,
@@ -107,6 +108,9 @@ pub(crate) fn list(db: &Connection, a: &ShellListArgs, instance: &str) -> Result
             &window,
             "request order",
         ));
+    }
+    if let Some(ids) = &a.active_run_ids {
+        return active_by_run(db, ids, &window);
     }
     let digest = Sha256::digest(
         serde_json::to_vec(&(
@@ -211,6 +215,7 @@ pub(crate) fn list(db: &Connection, a: &ShellListArgs, instance: &str) -> Result
         .transpose()?;
     let filters = ShellListFilters {
         execution_ids: None,
+        active_run_ids: None,
         thread_id: a.thread_id.clone(),
         since: window.since.map(|t| t.to_rfc3339()),
         until: window.until.map(|t| t.to_rfc3339()),
@@ -245,6 +250,66 @@ fn result_page(
     result["redaction"] =
         json!("conservative obvious credential shapes only; not a security boundary");
     result
+}
+
+const ACTIVE_LIMIT: usize = 128;
+// The partial index excludes terminal history before taking the raw prefix.
+// Only sort a complete prefix, using the existing first-shell order.
+const ACTIVE_FIRST: &str = "WITH candidates AS MATERIALIZED (
+    SELECT id, started_at FROM shell_execution INDEXED BY shell_active_owner
+    WHERE owner_run_id=?1 AND state IN ('starting','running','stopping') LIMIT ?2
+), size AS (SELECT count(*) AS n FROM candidates)
+SELECT n, CASE WHEN n<?2 THEN (
+    SELECT id FROM candidates ORDER BY julianday(started_at) IS NULL,julianday(started_at),id LIMIT 1
+) END FROM size";
+
+fn active_by_run(db: &Connection, ids: &[String], window: &Window) -> Result<Value, ApiError> {
+    let mut first = db.prepare_cached(ACTIVE_FIRST).map_err(error)?;
+    let projection = projection(&time::seconds("s.started_at"), "0");
+    let mut read = db.prepare_cached(&format!(
+        "SELECT json_set({projection},'$.last_output_at', (SELECT received_at FROM output_chunk WHERE execution_id=s.id ORDER BY sequence DESC LIMIT 1))
+         FROM shell_execution s JOIN run r ON r.id=s.owner_run_id LEFT JOIN schedule q ON q.id=s.schedule_id WHERE s.id=?1"
+    )).map_err(error)?;
+    let mut rows = Vec::with_capacity(ids.len());
+    let mut limited = Vec::new();
+    let mut scanned = 0;
+    for id in ids {
+        let (count, execution): (u32, Option<String>) = first
+            .query_row(params![id, (ACTIVE_LIMIT + 1) as u32], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .map_err(error)?;
+        scanned += count;
+        if count > ACTIVE_LIMIT as u32 {
+            limited.push(id);
+        } else if let Some(execution) = execution {
+            let raw: String = read.query_row([execution], |r| r.get(0)).map_err(error)?;
+            rows.push(serde_json::from_str(&raw).map_err(|_| invalid("invalid saved shell rows"))?);
+        }
+    }
+    let items = project_rows(db, rows)?;
+    let filters = ShellListFilters {
+        execution_ids: None,
+        active_run_ids: Some(ids.to_vec()),
+        thread_id: None,
+        since: None,
+        until: None,
+        state: None,
+        exit_code: None,
+        command_contains_omitted: false,
+    };
+    let mut result = json!(RecordPage::new(ids.len() as u32, filters, items, None));
+    result["scanned"] = json!(scanned);
+    result["scan_limit"] = json!(ids.len() * (ACTIVE_LIMIT + 1));
+    result["scan_budget_reached"] = json!(!limited.is_empty());
+    result["limited_run_ids"] = json!(limited);
+    result["period"] = window.json();
+    result["ordering"] = json!(
+        "Run request order; first active Shell by saved start, unknown starts last, then execution ID"
+    );
+    result["redaction"] =
+        json!("conservative obvious credential shapes only; not a security boundary");
+    Ok(result)
 }
 
 fn project_rows(db: &Connection, rows: Vec<Value>) -> Result<Vec<Value>, ApiError> {

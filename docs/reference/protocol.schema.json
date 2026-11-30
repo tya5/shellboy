@@ -14329,6 +14329,15 @@
     "ShellListArgs": {
       "additionalProperties": false,
       "properties": {
+        "active_run_ids": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "command_contains": {
           "default": null,
           "type": [
@@ -14399,6 +14408,15 @@
     },
     "ShellListFilters": {
       "properties": {
+        "active_run_ids": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "command_contains_omitted": {
           "type": "boolean"
         },
@@ -14494,6 +14512,12 @@
         "foreground": {
           "type": [
             "boolean",
+            "null"
+          ]
+        },
+        "last_output_at": {
+          "type": [
+            "string",
             "null"
           ]
         },
@@ -20983,6 +21007,15 @@
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
+        },
+        "limited_run_ids": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "next_cursor": {
           "type": [

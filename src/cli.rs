@@ -2631,6 +2631,7 @@ impl Cli {
             CliCommand::Shell { command } => match command {
                 ShellCommand::List(a) => C::ShellList(wire::ShellListArgs {
                     execution_ids: None,
+                    active_run_ids: None,
                     thread_id: a.thread_id,
                     since: a.since,
                     until: a.until,
