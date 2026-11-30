@@ -1,4 +1,6 @@
-# Pending protocol allocation (#514)
+# Protocol next (#514)
+
+## Named recipient on an exact message read
 
 `message.get` and `message get --message ID` include an optional string
 `named_recipient`. For a named ask it is the exact admitted name, including
