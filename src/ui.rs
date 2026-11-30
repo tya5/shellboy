@@ -4412,7 +4412,6 @@ impl UiState {
             .map(|(key, view)| ThreadSummary {
                 title_fallback: None,
                 descendants: None,
-                detail: None,
                 title_truncated: false,
                 activity_detail: None,
                 latest_completion: None,

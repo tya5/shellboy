@@ -1,5 +1,4 @@
 //! Bounded evidence around the latest saved Thread activity.
-use crate::protocol::{ThreadActivityShell, ThreadListDetail};
 use rusqlite::Connection;
 use std::collections::BTreeMap;
 
@@ -99,49 +98,4 @@ pub(crate) fn read(db: &Connection, ids: &[String]) -> rusqlite::Result<BTreeMap
             ))
         })?
         .collect::<rusqlite::Result<BTreeMap<_, _>>>()
-}
-
-impl Extra {
-    pub(crate) fn detail(self) -> ThreadListDetail {
-        let mut answer_excerpt = self
-            .answer
-            .as_deref()
-            .and_then(|body| serde_json::from_str(body).ok())
-            .map(|value| crate::history::conversation_excerpt(&value, 513));
-        let answer_truncated = self.answer_limited | trim_excerpt(&mut answer_excerpt);
-        let mut command = self.command;
-        let command_limited = self.command_limited | trim_excerpt(&mut command);
-        ThreadListDetail {
-            parent_title: self.parent_title,
-            parent_deleted: self.parent_deleted,
-            shell: self.execution.map(|execution_id| ThreadActivityShell {
-                execution_id,
-                turn_id: self.shell_turn,
-                started_at: self.shell_started,
-                last_output_at: self.output_at,
-                command_excerpt: command,
-                command_limited,
-                state: self.shell_state.unwrap_or_default(),
-            }),
-            pending_messages: self.pending,
-            recovery_error: self
-                .recovery
-                .as_deref()
-                .and_then(|body| serde_json::from_str(body).ok()),
-            recovery_limited: self.recovery_limited,
-            answer_excerpt,
-            answer_truncated,
-        }
-    }
-}
-
-fn trim_excerpt(value: &mut Option<String>) -> bool {
-    if let Some(text) = value
-        && let Some((boundary, _)) = text.char_indices().nth(512)
-    {
-        text.truncate(boundary);
-        true
-    } else {
-        false
-    }
 }

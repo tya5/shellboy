@@ -4388,7 +4388,6 @@ mod stream_tests {
             ThreadSummary {
                 title_fallback: None,
                 descendants: None,
-                detail: None,
                 title_truncated: false,
                 activity_detail: None,
                 latest_completion: None,
@@ -4421,7 +4420,6 @@ mod stream_tests {
             ThreadSummary {
                 title_fallback: None,
                 descendants: None,
-                detail: None,
                 title_truncated: false,
                 activity_detail: None,
                 latest_completion: None,

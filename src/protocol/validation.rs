@@ -88,9 +88,6 @@ impl ThreadListArgs {
         if self.root.as_ref().is_some_and(|root| root.len() > 256) {
             return Err(invalid("root exceeds the Thread identity bound"));
         }
-        if self.include_detail && self.thread_ids.is_none() {
-            return Err(invalid("include_detail requires exact Thread IDs"));
-        }
         if self.include_availability
             && (self.thread_ids.as_ref().is_none_or(Vec::is_empty)
                 || self.root.is_some()

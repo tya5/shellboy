@@ -20,3 +20,11 @@ Shell have no item and are not marked limited. No discovery cursor is issued.
 condition identifies the target. Running uses exact owner batches to resolve
 it and retains the base row if a target is absent or a read is refused.
 Exact Shell reads now include the last saved output timestamp when known.
+
+## Watch detail composition
+
+`thread.list` no longer accepts `include_detail` or returns the bundled `detail`
+field. Watch composes exact Thread availability and titles, active Shell by Run,
+pending delivery counts, Turn recovery and answer identity, and History excerpts.
+The detail calls are independent reads, not a single snapshot. Discovery and
+row-only refresh are unchanged.

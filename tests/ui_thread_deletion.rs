@@ -28,7 +28,6 @@ fn list(ui: &mut UiState, ids: &[&str]) {
             .map(|(position, id)| ThreadSummary {
                 title_fallback: None,
                 descendants: None,
-                detail: None,
                 title_truncated: false,
                 activity_detail: None,
                 latest_completion: None,
@@ -210,7 +209,6 @@ fn background_success_updates_the_list_and_invalidates_old_pages_without_switchi
         threads: vec![ThreadSummary {
             title_fallback: None,
             descendants: None,
-            detail: None,
             title_truncated: false,
             activity_detail: None,
             latest_completion: None,

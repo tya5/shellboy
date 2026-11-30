@@ -3759,7 +3759,6 @@ mod tests {
         ThreadSummary {
             title_fallback: None,
             descendants: None,
-            detail: None,
             title_truncated: false,
             activity_detail: None,
             latest_completion: None,
@@ -4086,7 +4085,7 @@ mod tests {
                         work: None,
                         recovery_reason: None,
                         answer_preview: Some("answer".into()),
-                        pending_messages: 0,
+                        pending_messages: Some((0, true)),
                         revisit: revisit.clone(),
                     };
                     assert!(state.apply_detail(1, 1, detail.prepare()));
@@ -4702,7 +4701,6 @@ mod tests {
         let mut thread = ThreadSummary {
             title_fallback: None,
             descendants: None,
-            detail: None,
             title_truncated: false,
             activity_detail: None,
             latest_completion: None,
@@ -4964,7 +4962,6 @@ mod patch_tests {
         ThreadSummary {
             title_fallback: None,
             descendants: None,
-            detail: None,
             title_truncated: false,
             activity_detail: None,
             latest_completion: None,
@@ -5712,7 +5709,6 @@ mod archive_tests {
         ThreadSummary {
             title_fallback: None,
             descendants: None,
-            detail: None,
             title_truncated: false,
             activity_detail: None,
             latest_completion: None,
@@ -6175,7 +6171,6 @@ mod watch_integration_tests {
         ThreadSummary {
             title_fallback: None,
             descendants: None,
-            detail: None,
             title_truncated: false,
             activity_detail: None,
             latest_completion: None,
@@ -6226,7 +6221,7 @@ mod watch_integration_tests {
             work: None,
             recovery_reason: Some("saved recovery reason".into()),
             answer_preview: Some("saved final answer".into()),
-            pending_messages: 0,
+            pending_messages: Some((0, true)),
             revisit: None,
         }
         .prepare()
@@ -6994,7 +6989,6 @@ mod language_tests {
         ThreadSummary {
             title_fallback: None,
             descendants: None,
-            detail: None,
             title_truncated: false,
             activity_detail: None,
             latest_completion: None,
@@ -7077,7 +7071,7 @@ mod language_tests {
                         work: None,
                         recovery_reason: None,
                         answer_preview: None,
-                        pending_messages: 0,
+                        pending_messages: Some((0, true)),
                         revisit: None,
                     }
                     .prepare()

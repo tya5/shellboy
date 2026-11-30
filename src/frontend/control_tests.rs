@@ -301,6 +301,67 @@ async fn fixture_at(
 }
 
 #[tokio::test]
+async fn watch_detail_composes_saved_owner_facts_over_ipc() {
+    use crate::{
+        ipc::LocalServer,
+        protocol::{Command, ThreadListArgs, ThreadListPage},
+    };
+    let (_root, owner, control) = unbound_fixture("en").await;
+    owner.db.call(|db| {
+        db.execute_batch(r#"
+            UPDATE thread SET parent_thread_id='independent' WHERE id='thread';
+            UPDATE thread SET deleted_at='2026-11-24T00:00:03Z' WHERE id='independent';
+            INSERT INTO node(id,kind,created_at,payload_json) VALUES
+                ('watch-answer','message','2026-11-24T00:00:01Z','{"content":[{"type":"output_text","text":"visible saved answer"}]}'),
+                ('watch-pending','user','2026-11-24T00:00:02Z','{}');
+            UPDATE turn SET answer_node_id='watch-answer' WHERE id='target-run';
+            INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,state,created_at)
+                VALUES('watch-receipt','watch-op','{}','thread','watch-pending','accepted','2026-11-24T00:00:02Z');
+            INSERT INTO shell_execution(id,owner_run_id,turn_id,operation_id,state,cwd,shell_json,input_encoding,output_encoding,stdin_state,started_at)
+                VALUES('watch-shell','target-run','target-run','watch-shell-op','stopping','/','{"command":"echo watch"}','UTF-8','UTF-8','closed','2026-11-24T00:00:02Z');
+        "#)?;
+        Ok(())
+    }).await.unwrap();
+    let (send, receive) = tokio::sync::mpsc::channel(8);
+    let server = LocalServer::bind(&owner, send).await.unwrap();
+    let serving = tokio::spawn(control.clone().serve(receive));
+    let client = super::native_history::Owner {
+        data_dir: &owner.loaded.data_dir,
+        instance: &control.store.instance_id,
+    };
+    let page: ThreadListPage = client
+        .call(Command::ThreadList(ThreadListArgs {
+            thread_ids: Some(vec!["thread".into()]),
+            include_activity: true,
+            ..Default::default()
+        }))
+        .await
+        .unwrap();
+    assert_eq!(page.items.len(), 1);
+    let language = crate::config::UiLanguage::En;
+    let evidence = super::watch_read::read_native(&client, &page.items, language)
+        .await
+        .unwrap();
+    let detail = super::watch_read::prepare_native(&page.items[0], &evidence, language);
+    let facts = detail.facts();
+    assert_eq!(facts.parent_title.as_deref(), Some("Deleted parent"));
+    assert_eq!(facts.answer_id.as_deref(), Some("watch-answer"));
+    assert_eq!(
+        facts.answer_preview.as_deref(),
+        Some("visible saved answer")
+    );
+    assert_eq!(facts.pending_messages, Some((1, true)));
+    let work = facts.work.as_ref().unwrap();
+    assert_eq!(work.rows.len(), 1);
+    assert_eq!(work.rows[0].state, "stopping");
+    assert!(work.rows[0].label.contains("echo watch"));
+    server.shutdown().await.unwrap();
+    serving.await.unwrap();
+    control.shutdown().await.unwrap();
+    owner.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn running_composes_typed_wait_targets_without_the_shell_bundle() {
     use crate::{
         ipc::{Invocation, LocalServer},
