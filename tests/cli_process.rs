@@ -752,10 +752,16 @@ async fn headless_ready_accepts_cli_after_stdin_eof_and_rejects_duplicate_owner(
         assert!(duplicate.stdout.is_empty());
         let refusal: Value = serde_json::from_slice(&duplicate.stderr).unwrap();
         assert_eq!(refusal["error"]["details"]["reason"], "owner_lock_held");
-        assert_eq!(refusal["error"]["details"]["data_dir"], ready["data_dir"]);
+        let refusal_data =
+            std::path::Path::new(refusal["error"]["details"]["data_dir"].as_str().unwrap());
+        assert!(refusal_data.is_absolute());
+        assert_eq!(
+            refusal_data.canonicalize().unwrap(),
+            reported_data.canonicalize().unwrap(),
+        );
         assert_eq!(
             std::path::Path::new(refusal["error"]["details"]["startup_log"].as_str().unwrap()),
-            reported_data.join("logs/shellboy.log"),
+            refusal_data.join("logs/shellboy.log"),
         );
         child.kill().await.unwrap();
         child.wait().await.unwrap();
