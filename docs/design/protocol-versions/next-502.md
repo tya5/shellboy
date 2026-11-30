@@ -5,8 +5,7 @@
 `usage.get` hour, day, Thread, and model reads seek the requested period. A
 cursor issued before this change is rejected with `cursor_expired`; start the
 read again without it. Continue with the same filters and cursor until `more`
-is false. One group can still span multiple pages. The 31-day maximum is
-removed for grouped periods; page and group limits are unchanged.
+is false. One group can still span multiple pages.
 
 Attempt groups no longer return `excluded_time_count` or `outside_period_count`:
 they do not examine unrelated history to count it. Summary usage no longer
