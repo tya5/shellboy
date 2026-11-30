@@ -1013,13 +1013,17 @@ async fn frozen_submission_survives_precommit_failure_and_accepts_atomically_wit
     async fn read_draft(store: &Store, args: DraftGetArgs) -> DraftState {
         let result = store
             .execute(
-                Request::new("fixture:draft-readback", Command::DraftGet(args)),
+                Request::new("fixture:draft-readback", Command::DraftGet(args.clone())),
                 None,
             )
             .await
-            .unwrap()
+            .unwrap_or_else(|error| {
+                panic!("read draft {args:?} after frozen acceptance: {error:?}")
+            })
             .result;
-        serde_json::from_value(result).unwrap()
+        serde_json::from_value(result.clone()).unwrap_or_else(|error| {
+            panic!("decode draft {args:?} after frozen acceptance: {error}; result={result}")
+        })
     }
     let submitted = DraftGetArgs {
         thread_id: None,
@@ -1036,9 +1040,13 @@ async fn frozen_submission_survives_precommit_failure_and_accepts_atomically_wit
             operation_id: None,
         },
     )
-    .await
-    .draft
-    .unwrap();
+    .await;
+    let editable = editable.draft.unwrap_or_else(|| {
+        panic!(
+            "expected editable draft revision 8 after sending revision 7; submitted record: {:?}",
+            editable.record
+        )
+    });
     assert_eq!(editable.draft_id, "editable");
     assert_eq!(editable.revision, 8);
     assert_eq!(editable.text, "newer unsent edit");

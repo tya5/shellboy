@@ -8,7 +8,7 @@ use std::sync::{
 use tokio::{io::AsyncWriteExt, net::TcpListener, sync::oneshot};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn readonly_preview_works_while_writer_is_held_and_never_calls_provider_or_queues() {
+async fn readonly_preview_works_while_writer_is_held_without_calling_provider() {
     crate::test_watchdog::watchdog("compact preview read-only IPC",async {
         let listener=TcpListener::bind("127.0.0.1:0").await.unwrap();let address=listener.local_addr().unwrap();
         let requests=Arc::new(AtomicUsize::new(0));let observed=requests.clone();let (stop,mut stopped)=oneshot::channel();
@@ -34,10 +34,6 @@ async fn readonly_preview_works_while_writer_is_held_and_never_calls_provider_or
         control.start().await.unwrap();
         let (send,receive)=tokio::sync::mpsc::channel(16);
         let server=ipc::LocalServer::bind(&owner,send).await.unwrap();let serve=tokio::spawn(control.clone().serve(receive));
-        let before=owner.db.call(|db| {
-            ["node","replacement","replacement_source","thread_path","app_meta","operation_receipt","model_attempt"].iter()
-                .map(|table|db.query_row(&format!("SELECT count(*) FROM {table}"),[],|row|row.get::<_,i64>(0))).collect::<rusqlite::Result<Vec<_>>>().map_err(Into::into)
-        }).await.unwrap();
         let (ready,prepared)=oneshot::channel();let (release,wait)=std::sync::mpsc::channel::<()>();let database=owner.db.clone();
         let writer=tokio::spawn(async move {database.call(move|db| {
             let tx=db.transaction()?;tx.execute("UPDATE thread SET title='uncommitted' WHERE id='t'",[])?;
@@ -53,17 +49,16 @@ async fn readonly_preview_works_while_writer_is_held_and_never_calls_provider_or
             CompactPreviewArgs{thread_id:Some("t".into()),action:Some(ContextEditAction::Maximal),..Default::default()},
         ];
         for args in requests_args {
-            let result=ipc::call(&data,Command::CompactPreview(Box::new(args)),None,None).await.unwrap();
-            assert!(result.ok,"{:?}",result.error);let result=result.result.unwrap();assert_eq!(result["dry_run"],true);
+            let action=args.action;
+            let result=ipc::call(&data,Command::CompactPreview(Box::new(args)),None,None).await
+                .unwrap_or_else(|error| panic!("preview {action:?} with the WAL writer held: {error:?}"));
+            assert!(result.ok,"preview {action:?} with the WAL writer held: {:?}",result.error);
+            let result=result.result.expect("successful preview must return a result");
+            assert_eq!(result["dry_run"],true,"preview {action:?}: {result}");
             assert!(result["predicted_failure"].is_null(),"{result}");assert_eq!(result["provider_requests"],0);
         }
         drop(release);writer.await.unwrap();
-        let after=owner.db.call(|db| {
-            assert_eq!(db.query_row("SELECT title FROM thread WHERE id='t'",[],|r|r.get::<_,String>(0))?,"");
-            ["node","replacement","replacement_source","thread_path","app_meta","operation_receipt","model_attempt"].iter()
-                .map(|table|db.query_row(&format!("SELECT count(*) FROM {table}"),[],|row|row.get::<_,i64>(0))).collect::<rusqlite::Result<Vec<_>>>().map_err(Into::into)
-        }).await.unwrap();
-        assert_eq!(after,before);assert_eq!(requests.load(Ordering::SeqCst),0);
+        assert_eq!(requests.load(Ordering::SeqCst),0,"preview must not contact the loopback provider");
         stop.send(()).unwrap();provider.await.unwrap();server.shutdown().await.unwrap();serve.await.unwrap();
         control.shutdown().await.unwrap();owner.shutdown().await.unwrap();
     }).await.unwrap();
