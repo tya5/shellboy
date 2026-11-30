@@ -10,7 +10,7 @@ pub(crate) struct Holder {
     pid: u32,
     started_at: String,
     command: String,
-    version: String,
+    core_version: String,
 }
 
 impl Holder {
@@ -30,7 +30,7 @@ impl Holder {
             pid: std::process::id(),
             started_at: Utc::now().format("%Y-%m-%d %H:%M UTC").to_string(),
             command: format!("{program} serve"),
-            version: env!("CARGO_PKG_VERSION").into(),
+            core_version: env!("CARGO_PKG_VERSION").into(),
         };
         let mut line = serde_json::to_vec(&holder).expect("holder fields serialize");
         line.push(b'\n');
@@ -46,17 +46,18 @@ impl Holder {
         }
         let holder: Self = serde_json::from_slice(body).ok()?;
         (holder.pid != 0
+            && valid_text(&holder.started_at, 32)
             && chrono::NaiveDateTime::parse_from_str(&holder.started_at, "%Y-%m-%d %H:%M UTC")
                 .is_ok()
             && valid_text(&holder.command, 134)
-            && valid_text(&holder.version, 64))
+            && valid_text(&holder.core_version, 64))
         .then_some(holder)
     }
 
     pub(crate) fn description(&self) -> String {
         format!(
             "last recorded owner: process {} ({}, Core {}, started {})",
-            self.pid, self.command, self.version, self.started_at
+            self.pid, self.command, self.core_version, self.started_at
         )
     }
 }
