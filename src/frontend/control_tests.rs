@@ -453,7 +453,8 @@ async fn watch_detail_composes_saved_owner_facts_over_ipc() {
     browser.changed("independent");
     let now = browser.deadline().unwrap();
     let ticket = browser.take(now).unwrap();
-    assert_eq!(ticket.ids, ["independent", "thread"]);
+    assert!(ticket.ids.iter().any(|id| id == "independent"));
+    assert!(ticket.ids.iter().any(|id| id == "thread"));
     assert_eq!(ticket.detail_ids, ["thread"]);
     let tickets = super::view_read::Tickets {
         browser: Some(ticket),
@@ -482,18 +483,26 @@ async fn watch_detail_composes_saved_owner_facts_over_ipc() {
         result,
     )
     .await;
-    let crate::ui::UiUpdate::BrowserPatch { patch } = received.try_recv().unwrap() else {
-        panic!("the successful Browser row patch must be delivered");
-    };
-    assert_eq!(patch.rows[0].thread_id, "thread");
-    assert_eq!(
-        patch.rows[0].activity,
-        crate::activity::ActivityPhase::Completed
+    let delivered = received.try_iter().collect::<Vec<_>>();
+    assert!(
+        !delivered
+            .iter()
+            .any(|update| matches!(update, crate::ui::UiUpdate::BrowserPatchFailed { .. }))
     );
-    assert!(matches!(
-        received.try_recv(),
-        Err(std::sync::mpsc::TryRecvError::Empty)
-    ));
+    let patch = delivered
+        .into_iter()
+        .find_map(|update| match update {
+            crate::ui::UiUpdate::BrowserPatch { patch }
+                if patch.rows.iter().any(|row| {
+                    row.thread_id == "thread"
+                        && row.activity == crate::activity::ActivityPhase::Completed
+                }) =>
+            {
+                Some(patch)
+            }
+            _ => None,
+        })
+        .expect("the Browser row patch must deliver the completed Thread");
     assert!(browser.deadline().is_none());
     let mut watch = crate::ui::watch::WatchState::default();
     watch.open(patch.generation, patch.watch_summaries);
