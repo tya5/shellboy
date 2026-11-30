@@ -7,7 +7,7 @@ Draft as of 2026-11-30 UTC. Source review for the [draft release notes](../relea
 | Check | Status | Where | Command or method | Result | Date (UTC) |
 | --- | --- | --- | --- | --- | --- |
 | Source candidate SHA | Pending | Core repository | Resolve the final release commit and record IPC and database schema | No candidate selected. | - |
-| Hosted CI: Linux, Windows, macOS | Pending | GitHub Actions | Run `Rust checks` on the exact candidate, including both macOS shards | No candidate result. | - |
+| Hosted CI: Linux, Windows, macOS | Pending | GitHub Actions | On the exact candidate SHA, require `Tests` to pass on Ubuntu and Windows and `Run macOS test shard with timing records` to pass on both macOS shards; build-only success does not qualify | No candidate result. | - |
 | Published packages and installed binaries | Not run | Hosted runners and physical devices | Verify published checksums and install the matching package; record runners and devices separately | No v0.20.0 archive or installation verified. | - |
 | Real-host upgrade and recovery | Not run | Real owner host | Verify backup, upgrade and rollback on a clone before any authorized real-data swap | No v0.20.0 swap verified. | - |
 | Live provider and interactive terminal | Not run | Real host and macOS, Linux, and Windows terminals | Record live request and terminal attach, quit, reopen, and draft/view restoration separately | No v0.20.0 live or real-terminal evidence. | - |
