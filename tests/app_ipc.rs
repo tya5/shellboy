@@ -84,6 +84,72 @@ async fn restart_records_uncertainty_without_reexecuting_or_killing_pids() {
 }
 
 #[tokio::test]
+async fn call_selected_refuses_replacement_and_mints_id_for_selected_owner() {
+    crate::test_watchdog::watchdog("selected owner IPC call", async {
+        let root = tempfile::tempdir().unwrap();
+        let first = owner(root.path()).await;
+        let previous = first.instance_id.clone();
+        first.shutdown().await.unwrap();
+
+        let replacement = owner(root.path()).await;
+        let data = &replacement.loaded.data_dir;
+        let (send, mut receive) = mpsc::channel(1);
+        let server = LocalServer::bind(&replacement, send).await.unwrap();
+        let command = || Command::ThreadList(ThreadListArgs::default());
+        let mut announced = None;
+        let error = ipc::call_selected(
+            data,
+            &previous,
+            command(),
+            None,
+            Some(&mut |id| {
+                announced = Some(id.to_owned());
+            }),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.code, ErrorCode::ProtocolMismatch);
+        assert!(announced.is_none());
+        assert!(matches!(
+            receive.try_recv(),
+            Err(mpsc::error::TryRecvError::Empty)
+        ));
+
+        let mut announce = |id: &str| announced = Some(id.to_owned());
+        let (response, sent_id) = tokio::join!(
+            ipc::call_selected(
+                data,
+                &replacement.instance_id,
+                command(),
+                None,
+                Some(&mut announce)
+            ),
+            async {
+                let invocation = receive.recv().await.unwrap();
+                let id = invocation.request.operation_id;
+                invocation
+                    .reply
+                    .send(Response::success(id.clone(), json!({"items": []})))
+                    .unwrap();
+                id
+            },
+        );
+        let response = response.unwrap();
+        assert!(response.ok);
+        assert_eq!(response.operation_id, sent_id);
+        assert_eq!(
+            sent_id.split_once(':').map(|(epoch, _)| epoch),
+            Some(replacement.operation_epoch.current().as_str())
+        );
+        assert_eq!(announced.as_deref(), Some(sent_id.as_str()));
+        server.shutdown().await.unwrap();
+        replacement.shutdown().await.unwrap();
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
 async fn local_handshake_reply_and_cancelled_observation() {
     let root = tempfile::tempdir().unwrap();
     let owner = owner(root.path()).await;

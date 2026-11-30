@@ -386,7 +386,14 @@ pub(crate) async fn call_selected_operation(
     call_selected(data_dir, instance, command, operation_id, None).await
 }
 
-pub(crate) async fn call_selected(
+/// Send one request to the selected owner instance of `data_dir`.
+///
+/// If the published endpoint or the connection's Welcome does not match the
+/// selected `instance`, return `ProtocolMismatch` before sending the request.
+/// With no `operation_id`, mint one from this connection's Welcome epoch.
+/// If supplied, `announce` receives the chosen ID before the request is sent.
+/// This call does not retry.
+pub async fn call_selected(
     data_dir: &Path,
     instance: &str,
     command: Command,
