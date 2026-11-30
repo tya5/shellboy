@@ -568,6 +568,7 @@ impl<W: Write> Chat<'_, W> {
         let page: Value = self
             .call(Command::ShellList(ShellListArgs {
                 execution_ids: None,
+                active_run_ids: None,
                 thread_id: self.thread.clone(),
                 since: None,
                 until: None,

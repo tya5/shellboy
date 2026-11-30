@@ -966,6 +966,7 @@ mod tests {
             &control,
             Command::ShellList(ShellListArgs {
                 execution_ids: None,
+                active_run_ids: None,
                 thread_id: Some("a".into()),
                 since: None,
                 until: None,

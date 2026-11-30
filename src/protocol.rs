@@ -991,7 +991,7 @@ args!(ThreadTarget { #[serde(default)] thread_id: Option<String> });
 args!(AttachmentListArgs { #[serde(default, skip_serializing_if = "Option::is_none")] attachment_ids: Option<Vec<String>>, #[serde(default)] thread_id: Option<String>, #[serde(default = "list_limit")] limit: u32, #[serde(default)] cursor: Option<String> });
 args!(#[derive(Default)] UsageGetArgs { #[serde(default)] attempt_id: Option<Box<str>>, #[serde(default)] since: Option<Box<str>>, #[serde(default)] since_node_id: Option<Box<str>>, #[serde(default)] until: Option<String>, #[serde(default)] thread_id: Option<Box<str>>, #[serde(default)] run_id: Option<String>, #[serde(default)] turn_id: Option<String>, #[serde(default)] include_children: bool, #[serde(default)] group_by: Option<Box<str>>, #[serde(default)] timezone: Option<Box<str>>, #[serde(default)] limit: Option<u32>, #[serde(default)] cursor: Option<Box<str>> });
 args!(CompactListArgs { #[serde(default)] thread_id:Option<String>, #[serde(default)] since:Option<String>, #[serde(default)] until:Option<String>, #[serde(default="list_limit")] limit:u32 });
-args!(ShellListArgs { #[serde(default, skip_serializing_if = "Option::is_none")] execution_ids: Option<Vec<String>>, #[serde(default)] thread_id:Option<String>, #[serde(default)] since:Option<String>, #[serde(default)] until:Option<String>, #[serde(default)] command_contains:Option<String>, #[serde(default)] state:Option<String>, #[serde(default)] exit_code:Option<i32>, #[serde(default="list_limit")] limit:u32, #[serde(default)] cursor:Option<String> });
+args!(ShellListArgs { #[serde(default, skip_serializing_if = "Option::is_none")] execution_ids: Option<Vec<String>>, #[serde(default, skip_serializing_if = "Option::is_none")] active_run_ids: Option<Vec<String>>, #[serde(default)] thread_id:Option<String>, #[serde(default)] since:Option<String>, #[serde(default)] until:Option<String>, #[serde(default)] command_contains:Option<String>, #[serde(default)] state:Option<String>, #[serde(default)] exit_code:Option<i32>, #[serde(default="list_limit")] limit:u32, #[serde(default)] cursor:Option<String> });
 states!(ContextEditAction {
     Spill,
     Summary,
@@ -3463,6 +3463,7 @@ record!(StorageAdvisory {
 });
 record!(StorageStatus { #[serde(default, skip_serializing_if = "Vec::is_empty")] advisories: Vec<StorageAdvisory>, logical_live_bytes: u64, reclaimable_bytes: u64, db_bytes: u64, wal_bytes: u64, managed_bytes: u64, log_bytes: u64, #[serde(default, skip_serializing_if = "Option::is_none")] filesystem_free_bytes: Option<u64>, warning_bytes: u64, limit_bytes: u64 });
 record!(ShellListItem {
+    #[serde(default, skip_serializing_if = "Option::is_none")] last_output_at: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")] foreground: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")] wait: Option<ShellWait>,
     execution_id: String,
@@ -3493,6 +3494,7 @@ record!(TimeWindowResult {
 });
 record!(ShellListFilters {
     #[serde(skip_serializing_if = "Option::is_none")] execution_ids: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")] active_run_ids: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")] thread_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")] since: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")] until: Option<String>,
@@ -3514,6 +3516,7 @@ record!(CompactListResult {
     coverage: Value,
 });
 record!(ShellListResult {
+    #[serde(default, skip_serializing_if = "Option::is_none")] limited_run_ids: Option<Vec<String>>,
     #[serde(flatten)] page: RecordPage<ShellListItem, ShellListFilters>,
     scanned: u64,
     scan_limit: u64,

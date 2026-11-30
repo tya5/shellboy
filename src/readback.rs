@@ -62,7 +62,10 @@ impl CompactListArgs {
 impl ShellListArgs {
     pub(crate) fn validate(&self) -> Result<(), ApiError> {
         limit(self.limit)?;
-        if let Some(ids) = &self.execution_ids {
+        if self.execution_ids.is_some() && self.active_run_ids.is_some() {
+            return Err(invalid("Execution IDs and active Run IDs cannot be combined"));
+        }
+        if let Some(ids) = self.execution_ids.as_ref().or(self.active_run_ids.as_ref()) {
             if self.thread_id.is_some()
                 || self.since.is_some()
                 || self.until.is_some()
@@ -73,7 +76,7 @@ impl ShellListArgs {
                 || self.limit != crate::protocol::DEFAULT_LIST_LIMIT
             {
                 return Err(invalid(
-                    "Exact execution IDs cannot be combined with shell discovery options",
+                    "Exact execution or active Run IDs cannot be combined with shell discovery options",
                 ));
             }
             if ids.is_empty()
@@ -82,7 +85,7 @@ impl ShellListArgs {
                 || ids.iter().collect::<std::collections::HashSet<_>>().len() != ids.len()
             {
                 return Err(invalid(
-                    "Expected 1 to 200 distinct execution IDs of at most 256 bytes each",
+                    "Expected 1 to 200 distinct execution or Run IDs of at most 256 bytes each",
                 ));
             }
             return Ok(());

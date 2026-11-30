@@ -563,6 +563,7 @@ async fn tui_quit_and_terminal_loss_leave_existing_serve_instance_running() {
                 &data,
                 Command::ShellList(ShellListArgs {
                     execution_ids: None,
+                    active_run_ids: None,
                     thread_id: None,
                     since: None,
                     until: None,
