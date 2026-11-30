@@ -84,7 +84,7 @@ pub(super) async fn read_native(
             let page: ShellListResult = owner
                 .call(Command::ShellList(ShellListArgs {
                     execution_ids: None,
-                    active_run_ids: Some(runs),
+                    active_run_ids: Some(runs.into_boxed_slice()),
                     thread_id: None,
                     since: None,
                     until: None,
