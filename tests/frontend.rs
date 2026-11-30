@@ -961,6 +961,54 @@ async fn completed_shutdown_after_wait_reports_normal_completion() {
     task.await.unwrap().unwrap();
 }
 
+#[derive(Default)]
+struct EditAdapterObservations {
+    last_status: Option<String>,
+    shutdown: Option<String>,
+}
+
+impl EditAdapterObservations {
+    fn next<T>(
+        &mut self,
+        phase: &'static str,
+        incoming: &std::sync::mpsc::Receiver<UiUpdate>,
+        exit: &std::sync::OnceLock<Result<(), shellboy::protocol::ApiError>>,
+        mut select: impl FnMut(UiUpdate) -> Option<T>,
+    ) -> T {
+        let deadline = crate::test_watchdog::Deadline::new(phase);
+        let mut observed = 0;
+        let mut last = None;
+        loop {
+            let update = tokio::task::block_in_place(|| deadline.receive(incoming))
+                .unwrap_or_else(|error| panic!(
+                    "{phase}: {error} after {observed} updates; last update: {last:?}; last status: {:?}; shutdown: {:?}; adapter result: {:?}",
+                    self.last_status, self.shutdown, exit.get(),
+                ));
+            observed += 1;
+            match &update {
+                UiUpdate::Status { text, .. } => self.last_status = Some(text.clone()),
+                UiUpdate::ShutdownProgress {
+                    detail,
+                    force_available,
+                    ..
+                } => {
+                    self.shutdown = Some(format!(
+                        "in progress (force available: {force_available}): {detail}"
+                    ));
+                }
+                UiUpdate::ForceShutdown => self.shutdown = Some("forced".into()),
+                UiUpdate::Shutdown => self.shutdown = Some("finished".into()),
+                _ => {}
+            }
+            // Keep only the latest update for this phase; the fixture can carry large bodies.
+            last = Some(format!("{update:?}").chars().take(256).collect::<String>());
+            if let Some(value) = select_frontend_update(update, &mut select) {
+                return value;
+            }
+        }
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn edit_adapter_loads_full_original_then_forks_before_first_request_and_displays_management_results()
  {
@@ -996,16 +1044,30 @@ async fn edit_adapter_loads_full_original_then_forks_before_first_request_and_di
     let server = LocalServer::bind(&owner, rpc_send).await.unwrap();
     tokio::spawn(control.clone().serve(rpc_receive));
     let (send, receive) = tokio::sync::mpsc::channel(16);
-    let (updates, mut incoming) = std::sync::mpsc::sync_channel(128);
-    let bridge = tokio::spawn(frontend::run_with_clipboard(
-        control,
-        receive,
-        updates,
-        root.path().into(),
-        owner,
-        server,
-        Arc::new(FixtureClipboard),
-    ));
+    let (updates, incoming) = std::sync::mpsc::sync_channel(128);
+    let exit = std::sync::Arc::new(std::sync::OnceLock::new());
+    let bridge = {
+        let exit = exit.clone();
+        let cwd = root.path().into();
+        let channel_lifetime = updates.clone();
+        tokio::spawn(async move {
+            let result = frontend::run_with_clipboard(
+                control,
+                receive,
+                updates,
+                cwd,
+                owner,
+                server,
+                Arc::new(FixtureClipboard),
+            )
+            .await;
+            // Publish the task result before receiver disconnection can hide it.
+            let _ = exit.set(result.clone());
+            drop(channel_lifetime);
+            result
+        })
+    };
+    let mut observations = EditAdapterObservations::default();
     let file = root.path().join("reload.txt");
     std::fs::write(&file, "alpha").unwrap();
     let original_mtime = std::fs::metadata(&file).unwrap().modified().unwrap();
@@ -1018,23 +1080,28 @@ async fn edit_adapter_loads_full_original_then_forks_before_first_request_and_di
     )))
     .await
     .unwrap();
-    next_state_update(&mut incoming, |u| {
+    observations.next("attachment add", &incoming, &exit, |u| {
         matches!(u,UiUpdate::StructuredManagement{ref title,..}if title.contains("添付 | 追加"))
             .then_some(())
-    })
-    .await;
+    });
     send.send(UiAction::ReloadAttachments {
         thread_id: "source".into(),
     })
     .await
     .unwrap();
-    let before = next_state_update(&mut incoming, |u| match u {
-        UiUpdate::StructuredManagement { title, fields, .. } if title.contains("明示再読込み") => {
-            Some(fields)
-        }
-        _ => None,
-    })
-    .await;
+    let before = observations.next(
+        "attachment reload before file change",
+        &incoming,
+        &exit,
+        |u| match u {
+            UiUpdate::StructuredManagement { title, fields, .. }
+                if title.contains("明示再読込み") =>
+            {
+                Some(fields)
+            }
+            _ => None,
+        },
+    );
     assert_eq!(field(&before, "/sent"), "false");
     let before_hash = field(&before, "/attachments/0/content_hash");
     assert!(!before_hash.is_empty());
@@ -1064,13 +1131,19 @@ async fn edit_adapter_loads_full_original_then_forks_before_first_request_and_di
     })
     .await
     .unwrap();
-    let after = next_state_update(&mut incoming, |u| match u {
-        UiUpdate::StructuredManagement { title, fields, .. } if title.contains("明示再読込み") => {
-            Some(fields)
-        }
-        _ => None,
-    })
-    .await;
+    let after = observations.next(
+        "attachment reload after file change",
+        &incoming,
+        &exit,
+        |u| match u {
+            UiUpdate::StructuredManagement { title, fields, .. }
+                if title.contains("明示再読込み") =>
+            {
+                Some(fields)
+            }
+            _ => None,
+        },
+    );
     assert_ne!(field(&after, "/attachments/0/content_hash"), before_hash);
     assert_eq!(field(&after, "/sent"), "false");
     let after_owner: AttachmentReloadResult =
@@ -1120,28 +1193,32 @@ async fn edit_adapter_loads_full_original_then_forks_before_first_request_and_di
     })
     .await
     .unwrap();
-    let loaded = next_state_update(&mut incoming, |u| match u {
-        UiUpdate::EditRequestLoaded {
-            thread_id,
-            node_id,
-            generation,
-            draft_revision,
-            text,
-            attachments,
-            run_id,
-            ..
-        } => Some((
-            thread_id,
-            node_id,
-            generation,
-            draft_revision,
-            text,
-            attachments,
-            run_id,
-        )),
-        _ => None,
-    })
-    .await;
+    let loaded = observations.next(
+        "load original edit request",
+        &incoming,
+        &exit,
+        |u| match u {
+            UiUpdate::EditRequestLoaded {
+                thread_id,
+                node_id,
+                generation,
+                draft_revision,
+                text,
+                attachments,
+                run_id,
+                ..
+            } => Some((
+                thread_id,
+                node_id,
+                generation,
+                draft_revision,
+                text,
+                attachments,
+                run_id,
+            )),
+            _ => None,
+        },
+    );
     assert_eq!(loaded.0, "source");
     assert_eq!(loaded.1, "original");
     assert_eq!((loaded.2, loaded.3), (7, 3));
@@ -1161,15 +1238,14 @@ async fn edit_adapter_loads_full_original_then_forks_before_first_request_and_di
     })
     .await
     .unwrap();
-    let preview = next_state_update(&mut incoming, |u| match u {
+    let preview = observations.next("index preview", &incoming, &exit, |u| match u {
         UiUpdate::IndexPreviewReady {
             args,
             text,
             attempt: 7,
         } => Some((args, text)),
         _ => None,
-    })
-    .await;
+    });
     assert_eq!(preview.0, scope);
     assert!(preview.1.contains("資料数: 2"));
     let characters = preview
@@ -1193,16 +1269,20 @@ async fn edit_adapter_loads_full_original_then_forks_before_first_request_and_di
     })
     .await
     .unwrap();
-    next_update(&mut incoming, |update| match update {
-        UiUpdate::ThreadDeletion {
-            request_id: 30,
-            execute: false,
-            result: Ok(_),
-            ..
-        } => Some(()),
-        _ => None,
-    })
-    .await;
+    observations.next(
+        "Thread deletion preview",
+        &incoming,
+        &exit,
+        |update| match update {
+            UiUpdate::ThreadDeletion {
+                request_id: 30,
+                execute: false,
+                result: Ok(_),
+                ..
+            } => Some(()),
+            _ => None,
+        },
+    );
     // Another Thread changes after the preview (#257): the reviewed Y must still work.
     let changed = observer
         .request(Request::new(
@@ -1232,22 +1312,28 @@ async fn edit_adapter_loads_full_original_then_forks_before_first_request_and_di
     })
     .await
     .unwrap();
-    next_update(&mut incoming, |update| match update {
-        UiUpdate::ThreadDeletion {
-            request_id: 31,
-            execute: true,
-            result: Ok(_),
-            ..
-        } => Some(()),
-        UiUpdate::ThreadDeletion {
-            request_id: 31,
-            execute: true,
-            result: Err(error),
-            ..
-        } => panic!("a change in another Thread must not refuse a reviewed deletion: {error:?}"),
-        _ => None,
-    })
-    .await;
+    observations.next(
+        "apply reviewed Thread deletion",
+        &incoming,
+        &exit,
+        |update| match update {
+            UiUpdate::ThreadDeletion {
+                request_id: 31,
+                execute: true,
+                result: Ok(_),
+                ..
+            } => Some(()),
+            UiUpdate::ThreadDeletion {
+                request_id: 31,
+                execute: true,
+                result: Err(error),
+                ..
+            } => {
+                panic!("a change in another Thread must not refuse a reviewed deletion: {error:?}")
+            }
+            _ => None,
+        },
+    );
     observer
         .store
         .database
@@ -1294,17 +1380,21 @@ async fn edit_adapter_loads_full_original_then_forks_before_first_request_and_di
     })
     .await
     .unwrap();
-    next_state_update(&mut incoming, |u| {
-        matches!(
-            u,
-            UiUpdate::Receipt {
-                status: ReceiptStatus::Failed,
-                ..
-            }
-        )
-        .then_some(())
-    })
-    .await;
+    observations.next(
+        "refuse edit while source Run is active",
+        &incoming,
+        &exit,
+        |u| {
+            matches!(
+                u,
+                UiUpdate::Receipt {
+                    status: ReceiptStatus::Failed,
+                    ..
+                }
+            )
+            .then_some(())
+        },
+    );
     observer
         .store
         .database
@@ -1353,7 +1443,7 @@ async fn edit_adapter_loads_full_original_then_forks_before_first_request_and_di
     })
     .await
     .unwrap();
-    let fork = next_state_update(&mut incoming, |u| match u {
+    let fork = observations.next("accept edit on fork", &incoming, &exit, |u| match u {
         UiUpdate::Receipt {
             draft_id,
             thread_id: Some(id),
@@ -1366,8 +1456,7 @@ async fn edit_adapter_loads_full_original_then_forks_before_first_request_and_di
             ..
         } => panic!("{message:?}"),
         _ => None,
-    })
-    .await;
+    });
     assert_ne!(fork, "source");
     let forkid = fork.clone();
     let original = observer
@@ -1397,13 +1486,12 @@ async fn edit_adapter_loads_full_original_then_forks_before_first_request_and_di
     })))
     .await
     .unwrap();
-    let shown = next_state_update(&mut incoming, |u| match u {
+    let shown = observations.next("storage status", &incoming, &exit, |u| match u {
         UiUpdate::StructuredManagement { title, fields, .. } if title.contains("保存 | 状態") => {
             Some(fields)
         }
         _ => None,
-    })
-    .await;
+    });
     assert!(
         field(&shown, "/logical_live_bytes")
             .parse::<u64>()
@@ -1416,13 +1504,12 @@ async fn edit_adapter_loads_full_original_then_forks_before_first_request_and_di
     })))
     .await
     .unwrap();
-    let managed = next_state_update(&mut incoming, |u| match u {
+    let managed = observations.next("index status", &incoming, &exit, |u| match u {
         UiUpdate::StructuredManagement { title, fields, .. } if title.contains("索引 | 状態") => {
             Some(fields)
         }
         _ => None,
-    })
-    .await;
+    });
     assert!(
         managed
             .iter()
@@ -1442,20 +1529,19 @@ async fn edit_adapter_loads_full_original_then_forks_before_first_request_and_di
     )))
     .await
     .unwrap();
-    next_state_update(&mut incoming, |u| match u {
+    observations.next("fork Thread details", &incoming, &exit, |u| match u {
         UiUpdate::StructuredManagement { title, fields, .. } if title.contains("会話 | 詳細") =>
         {
             assert_eq!(field(&fields, "/model"), "fixture-model");
             Some(())
         }
         _ => None,
-    })
-    .await;
+    });
     send.send(UiAction::Quit).await.unwrap();
     crate::test_watchdog::drain_to_completion(bridge, &incoming, crate::test_watchdog::WATCHDOG)
         .await
-        .unwrap()
-        .unwrap();
+        .expect("join edit adapter after Quit")
+        .expect("edit adapter shutdown after Quit");
 }
 
 #[tokio::test]
