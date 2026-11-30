@@ -177,6 +177,19 @@ another owner. Esc, Ctrl+C, or Ctrl+Q during startup ends the client's wait;
 it does not stop the owner or roll back work. Explicit `serve` runs in its own
 terminal; closing that terminal is not the same as closing an attached TUI.
 
+**Troubleshoot owner startup:** If the TUI cannot connect during startup, check
+which data directory and configuration it selected. If the detached owner is
+still running, it may still be preparing the database; the TUI ending its wait
+does not stop it. If it exited, the error includes the process status. If another
+owner held the lock, the last startup record may name its writer’s PID, start time,
+and stage, but does not identify the current lock holder. Confirm that the PID
+and start time match an unresponsive Shellboy process before ending it and
+reopening Shellboy. Do not end a process based on the record alone. Open the
+reported startup log (`logs/shellboy.log` under the selected data directory) and
+check the latest entries. The file may not exist if startup ended before logging
+began. If the selection is wrong, specify the intended `--data-dir` and `--config`
+when opening the TUI.
+
 The startup migration markers count schema upgrade steps, not the fraction of startup time or work completed. A long step can remain on the same marker; no remaining time is estimated. When there is not enough room for the markers, only the step count is shown.
 
 When upgrading, stop the old owner and back up the whole data directory before

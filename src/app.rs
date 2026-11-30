@@ -110,12 +110,19 @@ impl OwnerLock {
         #[cfg(not(any(unix, windows)))]
         std::fs::create_dir_all(data_dir).map_err(io_error)?;
         let file = open_owner_lock(data_dir, true).map_err(io_error)?;
-        file.try_lock_exclusive().map_err(|_| {
+        file.try_lock_exclusive().map_err(|error| {
             ApiError::new(
                 ErrorCode::InvalidState,
                 "This data directory already has an owner, or its lock is unavailable",
             )
             .hint("Connect to the running instance or use another --data-dir")
+            .details(
+                serde_json::json!({"reason": if error.kind() == fs2::lock_contended_error().kind() {
+                    "owner_lock_held"
+                } else {
+                    "owner_lock_unavailable"
+                }}),
+            )
         })?;
         // Establish RAII ownership immediately after acquiring exclusion, so
         // a subsequent directory-setup failure also explicitly unlocks it.
@@ -124,6 +131,7 @@ impl OwnerLock {
             #[cfg(windows)]
             directory: resolved.clone(),
         });
+        startup_stage::publish(data_dir, StartupStage::OwnerLock);
         for relative in ["managed/clipboard", "tmp", "logs"] {
             std::fs::create_dir_all(data_dir.join(relative)).map_err(io_error)?;
         }
@@ -411,6 +419,7 @@ impl DataOwner {
         migration_progress: Option<tokio::sync::watch::Sender<StartupProgress>>,
         progress: impl Fn(StartupStage, crate::config::UiLanguage, crate::config::MotionMode) + Send,
     ) -> Result<Self, ApiError> {
+        let _ = startup_stage::mark_start();
         let configuration_started = std::time::Instant::now();
         progress(
             StartupStage::Configuration,
@@ -437,11 +446,26 @@ impl DataOwner {
         let lock_started = std::time::Instant::now();
         progress(StartupStage::OwnerLock, language, motion);
         let directory = loaded.data_dir.clone();
-        let lock = tokio::task::spawn_blocking(move || OwnerLock::acquire(&directory))
+        let lock = match tokio::task::spawn_blocking(move || OwnerLock::acquire(&directory))
             .await
             .map_err(|_| ApiError::new(ErrorCode::IoFailed, "Owner lock worker failed"))
             .and_then(|result| result)
-            .map_err(|error| StartupStage::OwnerLock.failure(error))?;
+        {
+            Ok(lock) => lock,
+            Err(error) => {
+                let mut error = StartupStage::OwnerLock.failure(error);
+                if error
+                    .details
+                    .as_ref()
+                    .and_then(|details| details["reason"].as_str())
+                    == Some("owner_lock_held")
+                    && let Some(record) = startup_stage::read_record(&loaded.data_dir).await
+                {
+                    error = startup_stage::add_last_record(error, record);
+                }
+                return Err(startup_stage::startup_context(&loaded, error));
+            }
+        };
         // Keep database and endpoint I/O on the same resolved directory as the lock.
         #[cfg(windows)]
         let loaded = LoadedConfig {

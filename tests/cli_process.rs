@@ -2282,3 +2282,69 @@ async fn wait_cursor_families_are_distinct_over_public_cli() {
     owner.shutdown().await.unwrap();
     serving.await.unwrap();
 }
+
+#[tokio::test(start_paused = true)]
+async fn tui_owner_startup_reports_a_held_lock_and_selected_paths() {
+    let root = tempfile::tempdir().unwrap();
+    let data = root.path().join("chosen-data");
+    let config = root.path().join("chosen.toml");
+    std::fs::write(&config, "").unwrap();
+    let profile = shellboy::config::Config::load_with_overrides(
+        Some(&config),
+        Some(&data),
+        root.path(),
+        &shellboy::config::PathEnvironment::current(),
+    )
+    .unwrap();
+    let held = shellboy::app::OwnerLock::acquire(&profile.data_dir).unwrap();
+    let error =
+        shellboy::serve::attach_or_start(&profile, &tokio_util::sync::CancellationToken::new())
+            .await
+            .err()
+            .expect("owner should not be ready");
+    let details = error.details.unwrap();
+    assert_eq!(error.code, shellboy::protocol::ErrorCode::IoFailed);
+    assert_eq!(details["reason"], "owner_lock_held");
+    assert_eq!(
+        details["data_dir"],
+        profile.data_dir.to_string_lossy().as_ref()
+    );
+    assert_eq!(
+        details["config_path"],
+        profile.config_path.unwrap().to_string_lossy().as_ref()
+    );
+    assert_eq!(
+        details["startup_log"],
+        profile
+            .data_dir
+            .join("logs/shellboy.log")
+            .to_string_lossy()
+            .as_ref()
+    );
+    assert_eq!(details["last_startup_record"]["pid"], std::process::id());
+    assert_eq!(details["last_startup_record"]["stage"], "owner_lock");
+    assert!(
+        chrono::DateTime::parse_from_rfc3339(
+            details["last_startup_record"]["started_at"]
+                .as_str()
+                .unwrap()
+        )
+        .is_ok()
+    );
+    assert!(error.hint.is_some());
+    let output = Command::new(env!("CARGO_BIN_EXE_shellboy"))
+        .arg("--data-dir")
+        .arg(&profile.data_dir)
+        .arg("--config")
+        .arg(config)
+        .arg("serve")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let response: Value = serde_json::from_slice(&output.stderr).unwrap();
+    let cli = &response["error"]["details"];
+    assert_eq!(cli["reason"], "owner_lock_held");
+    assert_eq!(cli["last_startup_record"], details["last_startup_record"]);
+    assert_eq!(cli["startup_log"], details["startup_log"]);
+    drop(held);
+}

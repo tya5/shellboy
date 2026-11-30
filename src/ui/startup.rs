@@ -178,7 +178,7 @@ fn draw(frame: &mut Frame<'_>, screen: &Screen, stage: StartupStage, tick: usize
         };
         format!("{spinner} {}  {time}", stage_text(stage, language))
     };
-    let mut lines = vec![Line::from(text)];
+    let mut lines: Vec<_> = text.lines().map(Line::from).collect();
     if screen.error.is_none()
         && let Some((current, total)) = screen.migration
         && current > 0
