@@ -323,7 +323,7 @@ async fn watch_detail_composes_saved_owner_facts_over_ipc() {
                 VALUES('watch-shell','target-run','target-run','watch-shell-op','stopping','/','{"command":"echo watch"}','UTF-8','UTF-8','closed','2026-11-24T00:00:01Z');
             WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<127)
             INSERT INTO shell_execution(id,owner_run_id,turn_id,operation_id,state,cwd,shell_json,input_encoding,output_encoding,stdin_state,started_at)
-            VALUES ('watch-extra-128','target-run','target-run','watch-extra-op-128','stopping','/','{}','UTF-8','UTF-8','closed','2026-11-24T00:00:02Z');
+            SELECT 'watch-extra-'||i,'target-run','target-run','watch-extra-op-'||i,'stopping','/','{}','UTF-8','UTF-8','closed','2026-11-24T00:00:02Z' FROM n;
         "#)?;
         Ok(())
     }).await.unwrap();
