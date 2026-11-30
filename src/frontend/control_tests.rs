@@ -337,8 +337,6 @@ async fn watch_detail_composes_saved_owner_facts_over_ipc() {
     }
     let refusal = std::sync::Arc::new(AtomicUsize::new(Refusal::None as usize));
     let mode = refusal.clone();
-    let detail_reads = std::sync::Arc::new(AtomicUsize::new(0));
-    let counted = detail_reads.clone();
     let (send, mut incoming) = tokio::sync::mpsc::channel::<Invocation>(8);
     let (dispatch, receive) = tokio::sync::mpsc::channel(8);
     let server = LocalServer::bind(&owner, send).await.unwrap();
@@ -350,13 +348,8 @@ async fn watch_detail_composes_saved_owner_facts_over_ipc() {
                 Command::MessagePending(_) => mode == Refusal::Pending as usize,
                 Command::TurnList(_) => mode == Refusal::Turn as usize,
                 Command::ThreadList(args) if mode == Refusal::Detail as usize => {
-                    assert!(args.include_activity);
-                    assert_eq!(
-                        args.thread_ids.as_deref(),
-                        Some(["thread".to_owned()].as_slice())
-                    );
-                    // The observation reads the base patch before the exact detail rows.
-                    counted.fetch_add(1, Ordering::Relaxed) == 1
+                    args.include_activity
+                        && args.thread_ids.as_deref() == Some(["thread".to_owned()].as_slice())
                 }
                 _ => false,
             };
@@ -444,24 +437,69 @@ async fn watch_detail_composes_saved_owner_facts_over_ipc() {
     assert!(work.rows.is_empty());
     refusal.store(Refusal::Turn as usize, Ordering::Relaxed);
     let (observation, _) = observe().await.unwrap();
-    let patch = observation.patch.unwrap();
-    assert_eq!(
-        patch.watch_summaries[0].answer_id.as_deref(),
-        Some("watch-answer")
-    );
+    assert_eq!(observation.patch.unwrap().rows[0].thread_id, "thread");
     let details = observation.details.unwrap().unwrap();
     let facts = details.details[0].facts();
     assert_eq!(facts.refused_readers, [WatchReader::Turn]);
     assert_eq!(facts.pending_messages, Some((1, true)));
     assert!(facts.answer_id.is_none() && facts.answer_preview.is_none());
 
+    owner.db.call(|db| {
+        db.execute_batch("UPDATE run SET state='completed' WHERE id='target-run'; UPDATE turn SET state='completed' WHERE id='target-run';")?;
+        Ok(())
+    }).await.unwrap();
+    assert!(browser.complete(&ticket));
+    browser.changed("thread");
+    browser.changed("independent");
+    let now = browser.deadline().unwrap();
+    let ticket = browser.take(now).unwrap();
+    assert_eq!(ticket.ids, ["independent", "thread"]);
+    assert_eq!(ticket.detail_ids, ["thread"]);
+    let tickets = super::view_read::Tickets {
+        browser: Some(ticket),
+        descendants: None,
+    };
     refusal.store(Refusal::Detail as usize, Ordering::Relaxed);
-    let (observation, _) = observe().await.unwrap();
-    assert_eq!(observation.patch.unwrap().rows[0].thread_id, "thread");
+    let result = super::view_read::read(
+        &client,
+        &tickets,
+        language,
+        std::sync::Arc::new(tokio::sync::Semaphore::new(1)),
+        tokio_util::sync::CancellationToken::new(),
+    )
+    .await;
     assert!(
-        matches!(observation.details, Some(Err(error)) if error.code == ErrorCode::InvalidState)
+        matches!(&result.as_ref().unwrap().0.browser.as_ref().unwrap().as_ref().unwrap().details,
+        Some(Err(error)) if error.code == ErrorCode::InvalidState)
     );
-    assert_eq!(detail_reads.load(Ordering::Relaxed), 2);
+    let (updates, received) = std::sync::mpsc::sync_channel(8);
+    super::view_read::complete(
+        control.diagnostics(),
+        &mut browser,
+        &mut super::lineage_observer::Observer::default(),
+        &updates,
+        tickets,
+        result,
+    )
+    .await;
+    let crate::ui::UiUpdate::BrowserPatch { patch } = received.try_recv().unwrap() else {
+        panic!("the successful Browser row patch must be delivered");
+    };
+    assert_eq!(patch.rows[0].thread_id, "thread");
+    assert_eq!(
+        patch.rows[0].activity,
+        crate::activity::ActivityPhase::Completed
+    );
+    assert!(matches!(
+        received.try_recv(),
+        Err(std::sync::mpsc::TryRecvError::Empty)
+    ));
+    assert!(browser.deadline().is_none());
+    let mut watch = crate::ui::watch::WatchState::default();
+    watch.open(patch.generation, patch.watch_summaries);
+    assert!(watch.row("thread").is_some());
+    assert!(watch.mark_opened("thread").is_none());
+    assert!(watch.seen_completions().is_empty());
     server.shutdown().await.unwrap();
     relay.await.unwrap();
     serving.await.unwrap();

@@ -4067,7 +4067,6 @@ mod tests {
                             phase: crate::activity::ActivityPhase::Completed,
                             updated_at: "saved".into(),
                             latest_run_id: Some("run".into()),
-                            answer_id: Some("answer".into()),
                             created_at: None,
                             interrupted: false,
                         }]
@@ -6241,12 +6240,7 @@ mod watch_integration_tests {
         ];
         let summaries = rows
             .iter()
-            .map(|row| {
-                WatchSummary::prepare(row).with_identity(
-                    Some(format!("run-{}", row.thread_id)),
-                    (row.activity == Completed).then(|| format!("answer-{}", row.thread_id)),
-                )
-            })
+            .map(|row| WatchSummary::prepare(row).with_run(Some(format!("run-{}", row.thread_id))))
             .collect();
         browser.apply(
             browser.generation,
@@ -6358,7 +6352,7 @@ mod watch_integration_tests {
         assert!(painted_row(&before, "task b") < old_position);
         older.activity = Tools;
         older.updated_at = "2026-11-28T12:00:00Z".into();
-        let active = WatchSummary::prepare(&older).with_identity(Some("run-a".into()), None);
+        let active = WatchSummary::prepare(&older).with_run(Some("run-a".into()));
         ui.apply(UiUpdate::BrowserPatch {
             patch: Box::new(BrowserPatch {
                 generation,
@@ -6726,8 +6720,7 @@ mod watch_integration_tests {
         paint(&ui.thread_browser, 120, 28);
         let generation = ui.thread_browser.generation;
         let changed = row("active", Recovery);
-        let summary =
-            WatchSummary::prepare(&changed).with_identity(Some("new-recovery-run".into()), None);
+        let summary = WatchSummary::prepare(&changed).with_run(Some("new-recovery-run".into()));
         ui.apply(UiUpdate::BrowserPatch {
             patch: Box::new(BrowserPatch {
                 generation,
@@ -6824,8 +6817,7 @@ mod watch_integration_tests {
                 } else {
                     "Short title".into()
                 };
-                let summary =
-                    WatchSummary::prepare(&item).with_identity(Some("run-probe".into()), None);
+                let summary = WatchSummary::prepare(&item).with_run(Some("run-probe".into()));
                 let generation = browser.generation;
                 assert!(browser.apply(
                     generation,
@@ -6909,8 +6901,7 @@ mod watch_integration_tests {
         let summaries = rows
             .iter()
             .map(|item| {
-                WatchSummary::prepare(item)
-                    .with_identity(Some(format!("run-{}", item.thread_id)), None)
+                WatchSummary::prepare(item).with_run(Some(format!("run-{}", item.thread_id)))
             })
             .collect();
         let generation = browser.generation;
@@ -6944,8 +6935,7 @@ mod watch_integration_tests {
             let summaries = rows
                 .iter()
                 .map(|item| {
-                    WatchSummary::prepare(item)
-                        .with_identity(Some(format!("run-{}", item.thread_id)), None)
+                    WatchSummary::prepare(item).with_run(Some(format!("run-{}", item.thread_id)))
                 })
                 .collect();
             let generation = browser.generation;

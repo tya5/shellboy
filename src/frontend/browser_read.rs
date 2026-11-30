@@ -161,13 +161,11 @@ pub(super) fn prepare_with_watch(raw: RawPatch, include_watch: bool) -> Prepared
             let title = titles
                 .remove(&row.thread_id)
                 .expect("saved summary title witness");
-            let identity = (row.identity.run_id.clone(), row.identity.answer_id.clone());
+            let run_id = row.identity.run_id.clone();
             let prepared = thread_summary::prepare(row, title, String::new());
             if include_watch {
-                watch_summaries.push(
-                    crate::ui::watch::WatchSummary::prepare(&prepared)
-                        .with_identity(identity.0, identity.1),
-                );
+                watch_summaries
+                    .push(crate::ui::watch::WatchSummary::prepare(&prepared).with_run(run_id));
             }
             prepared
         })

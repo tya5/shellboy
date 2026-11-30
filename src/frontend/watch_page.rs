@@ -19,12 +19,7 @@ pub(super) struct PreparedPage {
 
 pub(super) fn summary(row: &ThreadSummary) -> WatchSummary {
     let activity = row.activity_detail.as_ref();
-    WatchSummary::prepare(row).with_identity(
-        activity.map(|activity| activity.run.run_id.clone()),
-        activity
-            .and_then(|activity| activity.turn.as_ref())
-            .and_then(|turn| turn.answer_node_id.clone()),
-    )
+    WatchSummary::prepare(row).with_run(activity.map(|activity| activity.run.run_id.clone()))
 }
 
 pub(super) async fn read(
