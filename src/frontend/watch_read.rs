@@ -289,10 +289,7 @@ pub(super) fn prepare_native(
             .into(),
         }
     });
-    let answer_id = match &evidence.turns {
-        Ok(_) => saved_turn.and_then(|t| t.end_message_node_id.clone()),
-        Err(_) => turn.and_then(|t| t.answer_node_id.clone()),
-    };
+    let answer_id = saved_turn.and_then(|t| t.end_message_node_id.clone());
     let answer = answer_id
         .as_ref()
         .and_then(|id| evidence.answers.as_ref().ok()?.get(id));

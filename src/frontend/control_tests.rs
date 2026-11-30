@@ -327,18 +327,40 @@ async fn watch_detail_composes_saved_owner_facts_over_ipc() {
         "#)?;
         Ok(())
     }).await.unwrap();
-    use std::sync::atomic::{AtomicBool, Ordering};
-    let refuse_pending = std::sync::Arc::new(AtomicBool::new(false));
-    let should_refuse = refuse_pending.clone();
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    #[derive(Copy, Clone)]
+    enum Refusal {
+        None,
+        Pending,
+        Turn,
+        Detail,
+    }
+    let refusal = std::sync::Arc::new(AtomicUsize::new(Refusal::None as usize));
+    let mode = refusal.clone();
+    let detail_reads = std::sync::Arc::new(AtomicUsize::new(0));
+    let counted = detail_reads.clone();
     let (send, mut incoming) = tokio::sync::mpsc::channel::<Invocation>(8);
     let (dispatch, receive) = tokio::sync::mpsc::channel(8);
     let server = LocalServer::bind(&owner, send).await.unwrap();
     let serving = tokio::spawn(control.clone().serve(receive));
     let relay = tokio::spawn(async move {
         while let Some(invocation) = incoming.recv().await {
-            if matches!(&invocation.request.command, Command::MessagePending(_))
-                && should_refuse.load(Ordering::Relaxed)
-            {
+            let mode = mode.load(Ordering::Relaxed);
+            let refuse = match &invocation.request.command {
+                Command::MessagePending(_) => mode == Refusal::Pending as usize,
+                Command::TurnList(_) => mode == Refusal::Turn as usize,
+                Command::ThreadList(args) if mode == Refusal::Detail as usize => {
+                    assert!(args.include_activity);
+                    assert_eq!(
+                        args.thread_ids.as_deref(),
+                        Some(["thread".to_owned()].as_slice())
+                    );
+                    // The observation reads the base patch before the exact detail rows.
+                    counted.fetch_add(1, Ordering::Relaxed) == 1
+                }
+                _ => false,
+            };
+            if refuse {
                 let _ = invocation.reply.send(Response::failure(
                     invocation.request.operation_id,
                     ApiError::new(ErrorCode::InvalidState, "fixture refusal"),
@@ -388,7 +410,7 @@ async fn watch_detail_composes_saved_owner_facts_over_ipc() {
     assert!(facts.refused_readers.is_empty());
     assert!(!facts.shell_selection_limited);
 
-    refuse_pending.store(true, Ordering::Relaxed);
+    refusal.store(Refusal::Pending as usize, Ordering::Relaxed);
     owner.db.call(|db| {
         db.execute_batch(r#"
             INSERT INTO shell_execution(id,owner_run_id,turn_id,operation_id,state,cwd,shell_json,input_encoding,output_encoding,stdin_state,started_at)
@@ -420,6 +442,26 @@ async fn watch_detail_composes_saved_owner_facts_over_ipc() {
     let work = facts.work.as_ref().unwrap();
     assert_eq!(work.shells, 128);
     assert!(work.rows.is_empty());
+    refusal.store(Refusal::Turn as usize, Ordering::Relaxed);
+    let (observation, _) = observe().await.unwrap();
+    let patch = observation.patch.unwrap();
+    assert_eq!(
+        patch.watch_summaries[0].answer_id.as_deref(),
+        Some("watch-answer")
+    );
+    let details = observation.details.unwrap().unwrap();
+    let facts = details.details[0].facts();
+    assert_eq!(facts.refused_readers, [WatchReader::Turn]);
+    assert_eq!(facts.pending_messages, Some((1, true)));
+    assert!(facts.answer_id.is_none() && facts.answer_preview.is_none());
+
+    refusal.store(Refusal::Detail as usize, Ordering::Relaxed);
+    let (observation, _) = observe().await.unwrap();
+    assert_eq!(observation.patch.unwrap().rows[0].thread_id, "thread");
+    assert!(
+        matches!(observation.details, Some(Err(error)) if error.code == ErrorCode::InvalidState)
+    );
+    assert_eq!(detail_reads.load(Ordering::Relaxed), 2);
     server.shutdown().await.unwrap();
     relay.await.unwrap();
     serving.await.unwrap();
