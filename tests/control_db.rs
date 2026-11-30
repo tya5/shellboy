@@ -4522,15 +4522,18 @@ async fn shell_list_selects_first_active_per_run_over_ipc() {
         assert_eq!(items[0]["command_excerpt"], "echo fixture");
         assert_eq!(items[1]["execution_id"], "a-only");
         assert!(result.get("next_cursor").is_none());
-        let bad = ShellListArgs { state: Some("running".into()), ..args };
-        let error = ipc::call(&data, Command::ShellList(bad), None, None).await.unwrap_err();
-        assert_eq!(error.code, ErrorCode::InvalidArgument);
+        for bad in [
+            ShellListArgs { state: Some("running".into()), ..args.clone() },
+            ShellListArgs { execution_ids: Some(vec!["z-a".into()]), ..args },
+        ] {
+            let error = ipc::call(&data, Command::ShellList(bad), None, None).await.unwrap_err();
+            assert_eq!(error.code, ErrorCode::InvalidArgument);
+        }
         server.shutdown().await.unwrap();
         serving.await.unwrap();
         owner.shutdown().await.unwrap();
     }).await.unwrap();
 }
-
 
 #[tokio::test]
 async fn exact_shell_execution_readback_over_ipc() {
