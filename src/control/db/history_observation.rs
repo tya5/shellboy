@@ -210,6 +210,7 @@ fn observe(
         observed_at: chrono::Utc::now().to_rfc3339(),
         pending: pending(db, &window.thread_id, holds).map_err(sql_error)?,
         committed_attempts,
+        ended_turn_ids: ended_turn_ids(db, window).map_err(sql_error)?,
         activity: activity(db, &window.thread_id)?,
         tools: facts.tools,
         recovery: facts.recovery,
@@ -225,6 +226,24 @@ fn observe(
         )
         .map_err(StorageError::into_api_error)?,
     })
+}
+
+// Only Turns represented in the returned cut qualify, not activity or extra nodes.
+fn ended_turn_ids(db: &Connection, window: &HistoryWindow) -> rusqlite::Result<Vec<String>> {
+    let ids: std::collections::BTreeSet<_> = window
+        .items
+        .iter()
+        .filter_map(|item| item.provenance.turn_id.as_deref())
+        .collect();
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    db.prepare_cached(
+        "SELECT id FROM turn WHERE id IN (SELECT value FROM json_each(?1))
+         AND state IN ('completed','stopped','failed') ORDER BY id",
+    )?
+    .query_map([json!(ids).to_string()], |row| row.get(0))?
+    .collect()
 }
 
 // Read bounded raw prefixes before checking path admission. The accepted and
