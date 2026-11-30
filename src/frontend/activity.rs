@@ -351,7 +351,6 @@ pub(super) async fn project_native(
                 &activity.run.run_id,
                 activity.run.owned_shells,
                 ui.live_work_rows,
-                ui.language,
             )
             .await?,
         ),

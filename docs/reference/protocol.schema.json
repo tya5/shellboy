@@ -14852,13 +14852,6 @@
         "operation_id": {
           "type": "string"
         },
-        "target_thread_id": {
-          "description": "The saved Thread of the first condition's Run, Turn or first Thread target.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
         "timeout_ms": {
           "format": "uint64",
           "minimum": 0,

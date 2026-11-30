@@ -306,11 +306,11 @@ automatic compaction) is the header's `thread.get` `activity`, so the
 current view reads it with the header and no usage aggregation; a selection
 or progress refresh reads the display `thread.get` itself. Live work keeps
 the owner's counts and lists the Run's running shells from one `shell.list`
-page, with `shell.get` for each kept shell row's last output and for a
-shell wait target's command. A Run, Turn or Thread wait target is labelled
-from the display `thread.get` of the wait's `target_thread_id`. At most ten
-rows are kept, so at most ten of these reads. Starting and stopping shells
-are counted but not listed. No activity read uses a private snapshot.
+page. It batches exact Shell reads for visible commands and output times, exact
+Run and Turn reads for the owning Threads named by visible waits, and one exact
+Thread read for labels. A Thread condition already names its first target.
+Omitted targets and refused reads are distinct and neither drops a base row.
+Starting and stopping shells are counted but not listed. No activity read uses a private snapshot.
 
 ### Draft save and selected view
 
