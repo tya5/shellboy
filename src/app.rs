@@ -1,4 +1,5 @@
 //! Data-directory ownership and asynchronous startup/shutdown.
+pub(crate) mod lock_holder;
 pub mod startup_stage;
 
 use crate::{
@@ -6,7 +7,6 @@ use crate::{
     protocol::{ApiError, ErrorCode, PROTOCOL_VERSION},
     storage::{DbWorker, StorageError},
 };
-use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{File, OpenOptions},
@@ -33,7 +33,7 @@ impl Drop for OwnerLock {
         // Closing only our descriptor can leave flock held by a fork/dup of
         // the same open-file description. The last legitimate owner releases
         // exclusion explicitly, after the DB writer has dropped its Arc too.
-        let _ = FileExt::unlock(&self._file);
+        let _ = unlock_owner_file(&self._file);
     }
 }
 impl OwnerLock {
@@ -48,7 +48,7 @@ impl OwnerLock {
         let clean = previous == b"shellboy-owner-clean-v1\n";
         file.seek(SeekFrom::Start(0)).map_err(io_error)?;
         file.set_len(0).map_err(io_error)?;
-        file.write_all(b"shellboy-owner-active-v1\n")
+        file.write_all(&lock_holder::Holder::record())
             .map_err(io_error)?;
         file.sync_all().map_err(io_error)?;
         Ok(clean)
@@ -110,9 +110,13 @@ impl OwnerLock {
         #[cfg(not(any(unix, windows)))]
         std::fs::create_dir_all(data_dir).map_err(io_error)?;
         let file = open_owner_lock(data_dir, true).map_err(io_error)?;
-        file.try_lock_exclusive().map_err(|error| {
+        try_lock_owner_file(&file).map_err(|error| {
             if is_owner_lock_contended(&error) {
-                crate::serve::owner_lock_refused(data_dir, ErrorCode::InvalidState)
+                crate::serve::owner_lock_refused(
+                    data_dir,
+                    ErrorCode::InvalidState,
+                    lock_holder::Holder::read(&file).as_ref(),
+                )
             } else {
                 crate::serve::startup_diagnostic(
                     data_dir,
@@ -134,6 +138,70 @@ impl OwnerLock {
             std::fs::create_dir_all(data_dir.join(relative)).map_err(io_error)?;
         }
         Ok(owner)
+    }
+}
+
+#[cfg(not(windows))]
+pub(crate) fn try_lock_owner_file(file: &File) -> std::io::Result<()> {
+    fs2::FileExt::try_lock_exclusive(file)
+}
+
+#[cfg(not(windows))]
+pub(crate) fn unlock_owner_file(file: &File) -> std::io::Result<()> {
+    fs2::FileExt::unlock(file)
+}
+
+#[cfg(windows)]
+fn owner_lock_range() -> windows_sys::Win32::System::IO::OVERLAPPED {
+    use windows_sys::Win32::System::IO::{OVERLAPPED, OVERLAPPED_0, OVERLAPPED_0_0};
+    // Leave the content readable, but overlap the previous full-file fs2 lock.
+    OVERLAPPED {
+        Anonymous: OVERLAPPED_0 {
+            Anonymous: OVERLAPPED_0_0 {
+                Offset: 0x40000000,
+                OffsetHigh: 0,
+            },
+        },
+        ..Default::default()
+    }
+}
+
+#[cfg(windows)]
+pub(crate) fn try_lock_owner_file(file: &File) -> std::io::Result<()> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY, LockFileEx,
+    };
+    let mut range = owner_lock_range();
+    // The handle and synchronous OVERLAPPED remain valid for the call.
+    let ok = unsafe {
+        LockFileEx(
+            file.as_raw_handle(),
+            LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY,
+            0,
+            1,
+            0,
+            &mut range,
+        )
+    };
+    if ok == 0 {
+        Err(std::io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
+}
+
+#[cfg(windows)]
+pub(crate) fn unlock_owner_file(file: &File) -> std::io::Result<()> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::UnlockFileEx;
+    let mut range = owner_lock_range();
+    // Release the same byte on the same handle that acquired it.
+    let ok = unsafe { UnlockFileEx(file.as_raw_handle(), 0, 1, 0, &mut range) };
+    if ok == 0 {
+        Err(std::io::Error::last_os_error())
+    } else {
+        Ok(())
     }
 }
 
@@ -447,28 +515,26 @@ impl DataOwner {
         let lock_started = std::time::Instant::now();
         progress(StartupStage::OwnerLock, language, motion);
         let directory = loaded.data_dir.clone();
-        let lock = tokio::task::spawn_blocking(move || OwnerLock::acquire(&directory))
-            .await
-            .map_err(|_| ApiError::new(ErrorCode::IoFailed, "Owner lock worker failed"))
-            .and_then(|result| result)
-            .map_err(|error| StartupStage::OwnerLock.failure(error))?;
+        let (lock, clean) = tokio::task::spawn_blocking(move || {
+            let lock = OwnerLock::acquire(&directory)?;
+            let clean = lock.begin_session()?;
+            #[cfg(windows)]
+            let directory = lock.directory.as_path();
+            #[cfg(not(windows))]
+            let directory = directory.as_path();
+            startup_stage::publish(directory, StartupStage::Database);
+            Ok::<_, ApiError>((lock, clean))
+        })
+        .await
+        .map_err(|_| ApiError::new(ErrorCode::IoFailed, "Owner lock worker failed"))
+        .and_then(|result| result)
+        .map_err(|error| StartupStage::OwnerLock.failure(error))?;
         // Keep database and endpoint I/O on the same resolved directory as the lock.
         #[cfg(windows)]
         let loaded = LoadedConfig {
             data_dir: lock.directory.clone(),
             ..loaded
         };
-        let marker_lock = lock.clone();
-        let directory = loaded.data_dir.clone();
-        let clean = tokio::task::spawn_blocking(move || {
-            let clean = marker_lock.begin_session()?;
-            startup_stage::publish(&directory, StartupStage::Database);
-            Ok::<_, ApiError>(clean)
-        })
-        .await
-        .map_err(|_| ApiError::new(ErrorCode::IoFailed, "Owner marker worker failed"))
-        .and_then(|result| result)
-        .map_err(|error| StartupStage::OwnerLock.failure(error))?;
         let diagnostics = crate::diagnostics::Diagnostics::start(
             loaded.data_dir.join("logs"),
             loaded.config.logging.clone(),

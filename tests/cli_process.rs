@@ -752,6 +752,77 @@ async fn headless_ready_accepts_cli_after_stdin_eof_and_rejects_duplicate_owner(
         assert!(duplicate.stdout.is_empty());
         let refusal: Value = serde_json::from_slice(&duplicate.stderr).unwrap();
         assert_eq!(refusal["error"]["details"]["reason"], "owner_lock_held");
+        let pid = child.id().unwrap();
+        let command = std::path::Path::new(env!("CARGO_BIN_EXE_shellboy"))
+            .file_name()
+            .unwrap()
+            .to_str()
+            .unwrap();
+        let message = refusal["error"]["message"].as_str().unwrap();
+        assert!(
+            message.contains(&format!("held by process {pid} ({command} serve,")),
+            "{message}"
+        );
+        assert!(
+            refusal["error"]["hint"]
+                .as_str()
+                .unwrap()
+                .contains(&format!("PID {pid}"))
+        );
+        #[cfg(windows)]
+        {
+            let legacy = std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(data.join("owner.lock"))
+                .unwrap();
+            assert_eq!(
+                fs2::FileExt::try_lock_exclusive(&legacy)
+                    .unwrap_err()
+                    .raw_os_error(),
+                fs2::lock_contended_error().raw_os_error()
+            );
+        }
+        let empty_data = root.path().join("empty");
+        let _holder = shellboy::app::OwnerLock::acquire(&empty_data).unwrap();
+        let empty = tokio::process::Command::new(env!("CARGO_BIN_EXE_shellboy"))
+            .args(["serve", "--data-dir"])
+            .arg(&empty_data)
+            .arg("--config")
+            .arg(&config)
+            .output()
+            .await
+            .unwrap();
+        assert!(!empty.status.success());
+        let empty: Value = serde_json::from_slice(&empty.stderr).unwrap();
+        assert_eq!(empty["error"]["details"]["reason"], "owner_lock_held");
+        assert!(
+            !empty["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("held by process")
+        );
+        #[cfg(windows)]
+        {
+            drop(_holder);
+            let legacy = std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(empty_data.join("owner.lock"))
+                .unwrap();
+            fs2::FileExt::try_lock_exclusive(&legacy).unwrap();
+            let refusal = tokio::process::Command::new(env!("CARGO_BIN_EXE_shellboy"))
+                .args(["serve", "--data-dir"])
+                .arg(&empty_data)
+                .arg("--config")
+                .arg(&config)
+                .output()
+                .await
+                .unwrap();
+            assert!(!refusal.status.success());
+            let refusal: Value = serde_json::from_slice(&refusal.stderr).unwrap();
+            assert_eq!(refusal["error"]["details"]["reason"], "owner_lock_held");
+        }
         let refusal_data =
             std::path::Path::new(refusal["error"]["details"]["data_dir"].as_str().unwrap());
         assert!(refusal_data.is_absolute());

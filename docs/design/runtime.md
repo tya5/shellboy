@@ -24,3 +24,15 @@ The startup path is the sole writer of `startup-stage.json` in the locked data d
 StartupStageは観測通知で、DatabaseはDB workerの受付前に通知される。watchは中間値をまとめ得るため、通知の受信をmigration途中の同期barrierとして扱わない。起動取消しはDataOwner初期化を途中dropせず、移行・回復の終了後に実DB closeを待って返す。外部SQLite writerとの競合は既存の有限busy timeoutで失敗し得る。
 
 試験では既存の進捗callbackを通すprivate helperを使い、Database通知の同じ呼出し内で取消す。移行完了、返却後のowner lock解放、endpoint未公開を確認する。受付済みDB処理が全呼出し元のdrop後もlockを保つことは、storageのchannel同期付き所有試験で別に確認する。時計・scheduler・外部writer待機に依存した2秒以内の操作順序は要求しない。新しい公開API・状態・global test hookは追加しない。
+
+## Owner lock holder diagnostic (#513)
+
+The OS lock remains the only ownership authority. Unix retains `flock`. Windows
+locks one byte at offset `0x40000000` on `owner.lock`, beyond the record and
+inside the old full-file range, so both lock versions still exclude each other.
+The owner startup writes a bounded active line with its PID, UTC start time,
+command basename and Core version before readiness. Clean shutdown still writes
+the existing durable clean marker. A contender reads only for the diagnostic;
+missing, partial, invalid or unreadable content leaves the existing message.
+The record is not a process identity or liveness proof. No other file, retry,
+process lookup or ownership decision depends on it.
