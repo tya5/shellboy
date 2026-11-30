@@ -1111,16 +1111,6 @@ mod watch_tests {
                 "parent", "child", "failed", "idle", "stopped", "noanswer", "answered"
             ])
         );
-        assert_eq!(
-            patch
-                .watch_summaries
-                .iter()
-                .find(|row| row.thread_id == "answered")
-                .unwrap()
-                .answer_id
-                .as_deref(),
-            Some("answer")
-        );
         browser.adopt_patch(1, 1, &patch.rows, None);
         assert!(browser.scope.as_ref().unwrap().known.contains_key("parent"));
         browser.complete(&ticket);

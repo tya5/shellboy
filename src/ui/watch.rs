@@ -587,7 +587,6 @@ pub struct WatchSummary {
     pub phase: ActivityPhase,
     pub updated_at: String,
     pub latest_run_id: Option<String>,
-    pub answer_id: Option<String>,
     pub created_at: Option<String>,
     /// The saved stop reason names an app exit/owner restart (never inferred).
     pub interrupted: bool,
@@ -597,7 +596,6 @@ impl WatchSummary {
         [&self.thread_id, &self.title, &self.updated_at]
             .into_iter()
             .chain(self.latest_run_id.iter())
-            .chain(self.answer_id.iter())
             .chain(self.created_at.iter())
             .map(String::capacity)
             .sum()
@@ -610,7 +608,6 @@ impl WatchSummary {
             phase: summary.activity,
             updated_at: summary.updated_at.clone(),
             latest_run_id: None,
-            answer_id: None,
             created_at: summary.created_at.clone(),
             interrupted: matches!(
                 summary.latest_run_stop_reason.as_deref(),
@@ -618,9 +615,8 @@ impl WatchSummary {
             ),
         }
     }
-    pub fn with_identity(mut self, run: Option<String>, answer: Option<String>) -> Self {
+    pub fn with_run(mut self, run: Option<String>) -> Self {
         self.latest_run_id = run;
-        self.answer_id = answer;
         self
     }
 }
@@ -659,9 +655,10 @@ struct Entry {
 }
 impl Entry {
     fn identity(&self) -> Option<CompletionIdentity> {
+        let detail = self.detail.as_ref()?.facts();
         Some(CompletionIdentity {
-            run_id: self.summary.latest_run_id.clone()?,
-            answer_id: self.summary.answer_id.clone()?,
+            run_id: detail.latest_run_id.clone()?,
+            answer_id: detail.answer_id.clone()?,
         })
     }
 }
@@ -858,21 +855,9 @@ impl WatchState {
                     entry.secondary_clock.clear();
                 } else if summary.latest_run_id.is_none() {
                     summary.latest_run_id = entry.summary.latest_run_id.clone();
-                    summary.answer_id = entry.summary.answer_id.clone();
                 }
                 entry.summary = summary;
                 entry.read_sequence = sequence;
-                if self.open
-                    && entry.observed_in_session
-                    && entry.summary.phase == ActivityPhase::Completed
-                    && entry.identity().is_some()
-                    && (previous
-                        .as_ref()
-                        .is_some_and(|old| Some(old) != entry.identity().as_ref())
-                        || (previous_phase != ActivityPhase::Completed && previous_run.is_some()))
-                {
-                    entry.known_new_completion = true;
-                }
                 changed = true;
             } else {
                 self.clock = self.clock.wrapping_add(1);
@@ -945,25 +930,23 @@ impl WatchState {
                     .as_ref()
                     .and_then(|(identity, _, _)| identity.clone())
             });
-            let previous_phase = if entry.summary.latest_run_id.is_some() {
-                entry.summary.phase
-            } else {
-                entry
-                    .previous_observed
-                    .as_ref()
-                    .map_or(entry.summary.phase, |(_, _, phase)| *phase)
-            };
-            let previous_run = entry.summary.latest_run_id.clone().or_else(|| {
-                entry
-                    .previous_observed
-                    .as_ref()
-                    .and_then(|(_, run, _)| run.clone())
-            });
+            let previous_phase = entry
+                .previous_observed
+                .as_ref()
+                .map_or(entry.summary.phase, |(_, _, phase)| *phase);
+            let previous_run = entry
+                .previous_observed
+                .as_ref()
+                .and_then(|(_, run, _)| run.clone())
+                .or_else(|| entry.summary.latest_run_id.clone());
             let observed = entry.observed_in_session;
             entry.summary.phase = detail.facts.phase;
             entry.summary.latest_run_id = detail.facts.latest_run_id.clone();
-            entry.summary.answer_id = detail.facts.answer_id.clone();
             entry.read_sequence = sequence;
+            let detail = detail.facts.project(self.language);
+            entry.state_clock = detail.initial_state_clock.clone();
+            entry.secondary_clock = detail.initial_secondary_clock.clone();
+            entry.detail = Some(detail);
             if self.open
                 && observed
                 && entry.summary.phase == ActivityPhase::Completed
@@ -977,10 +960,6 @@ impl WatchState {
             }
             entry.observed_in_session = self.open;
             entry.previous_observed = None;
-            let detail = detail.facts.project(self.language);
-            entry.state_clock = detail.initial_state_clock.clone();
-            entry.secondary_clock = detail.initial_secondary_clock.clone();
-            entry.detail = Some(detail);
             changed = true;
         }
         if changed {
@@ -998,7 +977,13 @@ impl WatchState {
                         WatchCategory::Unread
                     }
                     // A finished Run without a saved answer has nothing to confirm.
-                    None if entry.summary.latest_run_id.is_some() => WatchCategory::Idle,
+                    None if entry.detail.as_ref().is_some_and(|detail| {
+                        detail.facts().latest_run_id.is_some()
+                            && !detail.facts().refused_readers.contains(&WatchReader::Turn)
+                    }) =>
+                    {
+                        WatchCategory::Idle
+                    }
                     _ => WatchCategory::Confirming,
                 }
             } else {
@@ -1432,7 +1417,6 @@ mod tests {
             phase,
             updated_at: "saved".into(),
             latest_run_id: None,
-            answer_id: None,
             created_at: None,
             interrupted: false,
         }
