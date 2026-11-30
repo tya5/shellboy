@@ -394,6 +394,107 @@ fn parser_errors_identify_known_arguments_without_echoing_rejected_values() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cli_message_get_reports_exact_named_recipient_with_reply_state() {
+    use shellboy::protocol::{Command, Deliver, MessageAskArgs, Origin, Request};
+
+    let root = tempfile::tempdir().unwrap();
+    let config = root.path().join("config.toml");
+    std::fs::write(&config, "default_connection='fixture'\ndefault_model='synthetic'\n[connections.fixture]\nbase_url='http://127.0.0.1:1/v1'\n").unwrap();
+    let owner = DataOwner::start(
+        Some(config),
+        Some(root.path().join("data")),
+        root.path().into(),
+    )
+    .await
+    .unwrap();
+    let control = Control::new(&owner, root.path().into());
+    let (send, receive) = tokio::sync::mpsc::channel(4);
+    let server = LocalServer::bind(&owner, send).await.unwrap();
+    let task = tokio::spawn(control.clone().serve(receive));
+
+    async fn cli(owner: &DataOwner, args: &[&str]) -> Value {
+        let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_shellboy"))
+            .arg("--data-dir")
+            .arg(&owner.loaded.data_dir)
+            .args(args)
+            .output()
+            .await
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+        let mut response: Value = serde_json::from_slice(&output.stdout).unwrap();
+        response["result"].take()
+    }
+
+    let thread = cli(&owner, &["thread", "create"]).await;
+    let thread_id = thread["thread_id"].as_str().unwrap();
+    // Admit through the real Store with a synthetic model origin. Only the
+    // observation is under test; no model request or live shell is needed.
+    let origin = Origin {
+        instance_id: owner.instance_id.clone(),
+        thread_id: thread_id.into(),
+        run_id: "fixture-run".into(),
+        turn_id: "fixture-turn".into(),
+        execution_id: "fixture-shell".into(),
+        token: "synthetic".into(),
+    };
+    for (to, name) in [(Some("bridge-bob"), "bridge-bob"), (None, "human")] {
+        let accepted = control
+            .store
+            .execute(
+                Request::new(
+                    format!(
+                        "{}:{}",
+                        owner.operation_epoch.current(),
+                        uuid::Uuid::new_v4()
+                    ),
+                    Command::MessageAsk(MessageAskArgs {
+                        thread_id: None,
+                        to: to.map(str::to_owned),
+                        text: "synthetic named ask".into(),
+                        deliver: Deliver::Next,
+                        human: false,
+                        sender_label: None,
+                    }),
+                ),
+                Some(origin.clone()),
+            )
+            .await
+            .unwrap()
+            .result;
+        let id = accepted["message_id"].as_str().unwrap();
+        let detail = cli(&owner, &["message", "get", "--message", id]).await;
+        assert_eq!(detail["message_id"], id);
+        assert_eq!(detail["named_recipient"], name);
+        assert_eq!(detail["reply"]["state"], "pending");
+    }
+    let directed = cli(
+        &owner,
+        &[
+            "message",
+            "ask",
+            "--thread",
+            thread_id,
+            "--text",
+            "Thread request",
+        ],
+    )
+    .await;
+    let directed_id = directed["message_id"].as_str().unwrap();
+    let detail = cli(&owner, &["message", "get", "--message", directed_id]).await;
+    assert_eq!(detail["message_id"], directed_id);
+    assert!(detail.get("named_recipient").is_none());
+
+    server.shutdown().await.unwrap();
+    control.shutdown().await.unwrap();
+    owner.shutdown().await.unwrap();
+    task.await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn cross_data_directory_sender_label_survives_but_model_origin_is_stripped() {
     cross_data_directory_sender_label("send").await;
 }
