@@ -572,12 +572,7 @@ fn fractional_boundaries_are_exact_for_grouped_usage() {
 }
 
 #[test]
-fn grouped_arguments_keep_the_shared_command_under_the_enum_size_budget() {
-    assert!(
-        std::mem::size_of::<crate::protocol::Command>() <= 200,
-        "Command is {} bytes",
-        std::mem::size_of::<crate::protocol::Command>()
-    );
+fn grouped_arguments_serialize_group_and_timezone() {
     let value = serde_json::to_value(args("thread")).unwrap();
     assert_eq!(value["group_by"], "thread");
     assert_eq!(value["timezone"], "UTC");

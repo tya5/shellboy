@@ -67,11 +67,7 @@ impl ShellListArgs {
                 "Execution IDs and active Run IDs cannot be combined",
             ));
         }
-        if let Some(ids) = self
-            .execution_ids
-            .as_deref()
-            .or(self.active_run_ids.as_deref())
-        {
+        if let Some(ids) = self.execution_ids.as_ref().or(self.active_run_ids.as_ref()) {
             if self.thread_id.is_some()
                 || self.since.is_some()
                 || self.until.is_some()
