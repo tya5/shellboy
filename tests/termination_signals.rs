@@ -549,11 +549,10 @@ async fn tui_failure_adopts_a_record_published_during_the_readiness_probe() {
         let _lock = shellboy::app::OwnerLock::acquire(&data).unwrap();
         let socket = root.path().join("selected.sock");
         let listener = tokio::net::UnixListener::bind(&socket).unwrap();
-        let instance = uuid::Uuid::new_v4().to_string();
         let endpoint = shellboy::app::Endpoint {
             protocol_version: PROTOCOL_VERSION,
             owner_version: None,
-            instance_id: instance.clone(),
+            instance_id: uuid::Uuid::new_v4().to_string(),
             transport: "unix".into(),
             address: socket.to_str().unwrap().into(),
         };
@@ -572,7 +571,7 @@ async fn tui_failure_adopts_a_record_published_during_the_readiness_probe() {
         std::fs::write(
             &temporary,
             serde_json::to_vec(&json!({
-                "instance": instance, "stage": "database_migration", "pid": 4242,
+                "stage": "database_migration", "pid": 4242,
                 "started_at": "2026-11-30T09:50:00Z"
             }))
             .unwrap(),

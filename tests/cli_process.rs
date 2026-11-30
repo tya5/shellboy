@@ -2374,6 +2374,10 @@ async fn tui_owner_startup_reports_a_held_lock_and_selected_paths() {
         )
         .is_ok()
     );
+    assert_eq!(
+        status["error"]["details"]["last_startup_record"]["process_running"],
+        true
+    );
     assert!(status["error"]["details"]["last_startup_record"]["stage"].is_string());
     owner.shutdown().await.unwrap();
 }

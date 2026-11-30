@@ -285,30 +285,6 @@ fn render(
 
 type FailureSource<'a> = (&'a Receiver<std::path::PathBuf>, &'a tokio::runtime::Handle);
 
-struct FailureSample(tokio::sync::oneshot::Receiver<Option<crate::app::startup_stage::Record>>);
-
-impl FailureSample {
-    fn start(directory: std::path::PathBuf, runtime: &tokio::runtime::Handle) -> Self {
-        let (send, record) = tokio::sync::oneshot::channel();
-        runtime.spawn(async move {
-            let _ = send.send(crate::app::startup_stage::read(&directory).await);
-        });
-        Self(record)
-    }
-
-    fn adopt(&mut self, error: &mut ApiError) -> Option<bool> {
-        use tokio::sync::oneshot::error::TryRecvError;
-        match self.0.try_recv() {
-            Ok(Some(record)) => {
-                crate::app::startup_stage::present_last_record(error, record);
-                Some(true)
-            }
-            Err(TryRecvError::Empty) => None,
-            _ => Some(false),
-        }
-    }
-}
-
 /// Poll only bounded observations; completion and cleanup stay on async workers.
 pub fn wait<T>(
     session: &mut TerminalSession,
@@ -376,7 +352,13 @@ fn wait_inner<T>(
                     if let Some((dir, runtime)) = failure_source
                         && let Ok(dir) = dir.try_recv()
                     {
-                        sample = Some(FailureSample::start(dir, runtime));
+                        let (send, read) = std::sync::mpsc::sync_channel(1);
+                        runtime.spawn(async move {
+                            if let Some(record) = crate::app::startup_stage::read(&dir).await {
+                                let _ = send.try_send(record);
+                            }
+                        });
+                        sample = Some(read);
                     }
                 }
                 Err(TryRecvError::Disconnected) => {
@@ -388,13 +370,12 @@ fn wait_inner<T>(
                 Err(TryRecvError::Empty) => {}
             }
         }
-        if let (Some(error), Some(pending)) = (screen.error.as_mut(), sample.as_mut())
-            && let Some(updated) = pending.adopt(error)
+        if let (Some(error), Some(read)) = (screen.error.as_mut(), sample.as_ref())
+            && let Ok(record) = read.try_recv()
         {
+            crate::app::startup_stage::present_last_record(error, record);
             sample = None;
-            if updated {
-                drawn = None;
-            }
+            drawn = None;
         }
         // Owner readiness is independent of capability-response arrival.
         if ready.is_some() {

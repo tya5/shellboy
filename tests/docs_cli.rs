@@ -492,15 +492,22 @@ fn startup_stage_status_keeps_unavailable_exit_and_prints_last_stage() {
         envelope["error"]["details"]["last_startup_record"].clone()
     };
     assert!(status().is_null());
+    let pid = std::process::id();
+    let started_at = "2000-01-01T00:00:00Z";
     std::fs::write(
         root.path().join("startup-stage.json"),
-        br#"{"instance":"025cf138-d963-428f-8b27-d3ab5888445a","stage":"database_migration","pid":42,"started_at":"2026-11-30T09:50:00Z"}"#,
+        serde_json::json!({
+            "stage": "database_migration", "pid": pid, "started_at": started_at,
+        })
+        .to_string(),
     )
     .unwrap();
     let record = status();
     assert_eq!(record["stage"], "database_migration");
-    assert_eq!(record["pid"], 42);
-    assert!(chrono::DateTime::parse_from_rfc3339(record["started_at"].as_str().unwrap()).is_ok());
+    assert_eq!(record["pid"], pid);
+    assert_eq!(record["started_at"], started_at);
+    // A live PID without the recorded start time is not the recorded process.
+    assert_eq!(record["process_running"], false);
     std::fs::write(root.path().join("startup-stage.json"), b"\"unknown\"").unwrap();
     assert!(status().is_null());
 }

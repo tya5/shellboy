@@ -1408,7 +1408,7 @@ ownership. Recheck exact saved IDs/state before acting on a reported target.
 
 ## When the owner is not reachable
 
-If `shellboy status` cannot reach the owner, check `error.details.last_startup_record.stage` before deciding what happened. `database_migration` means migration was the last observed stage, not that the owner is still running. Do not restart an owner or repeat a mutation based only on that field.
+If `shellboy status` cannot reach the owner, check `error.details.last_startup_record.stage` before deciding what happened. `database_migration` is the last observed stage. `process_running` checks PID and start time, not lock ownership or responsiveness. Do not restart an owner or repeat a mutation based only on that field.
 
 ## Owner memory observation
 

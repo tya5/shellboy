@@ -25,7 +25,6 @@ fn io_error(error: std::io::Error) -> ApiError {
 /// actual writer have released it; cancelling an observer does not release early.
 pub struct OwnerLock {
     _file: File,
-    stage_active: Arc<std::sync::atomic::AtomicBool>,
     #[cfg(windows)]
     directory: PathBuf,
 }
@@ -34,8 +33,6 @@ impl Drop for OwnerLock {
         // Closing only our descriptor can leave flock held by a fork/dup of
         // the same open-file description. The last legitimate owner releases
         // exclusion explicitly, after the DB writer has dropped its Arc too.
-        self.stage_active
-            .store(false, std::sync::atomic::Ordering::Release);
         let _ = FileExt::unlock(&self._file);
     }
 }
@@ -69,12 +66,12 @@ impl OwnerLock {
 
     /// Blocking file I/O: call from startup's file worker, never the UI thread.
     pub fn acquire(data_dir: &Path) -> Result<Arc<Self>, ApiError> {
-        Self::acquire_reporting(data_dir, |_, _| ()).map(|(lock, ())| lock)
+        Self::acquire_reporting(data_dir, |_| ()).map(|(lock, ())| lock)
     }
 
     fn acquire_reporting<T>(
         data_dir: &Path,
-        locked: impl FnOnce(&Path, &Arc<Self>) -> T,
+        locked: impl FnOnce(&Path) -> T,
     ) -> Result<(Arc<Self>, T), ApiError> {
         #[cfg(unix)]
         {
@@ -138,11 +135,10 @@ impl OwnerLock {
         // a subsequent directory-setup failure also explicitly unlocks it.
         let owner = Arc::new(Self {
             _file: file,
-            stage_active: Arc::new(std::sync::atomic::AtomicBool::new(true)),
             #[cfg(windows)]
             directory: resolved.clone(),
         });
-        let report = locked(data_dir, &owner);
+        let report = locked(data_dir);
         for relative in ["managed/clipboard", "tmp", "logs"] {
             std::fs::create_dir_all(data_dir.join(relative)).map_err(io_error)?;
         }
@@ -435,7 +431,6 @@ impl DataOwner {
         migration_progress: Option<tokio::sync::watch::Sender<StartupProgress>>,
         progress: impl Fn(StartupStage, crate::config::UiLanguage, crate::config::MotionMode) + Send,
     ) -> Result<Self, ApiError> {
-        let _ = startup_stage::mark_start();
         let configuration_started = std::time::Instant::now();
         progress(
             StartupStage::Configuration,
@@ -464,12 +459,8 @@ impl DataOwner {
         let directory = loaded.data_dir.clone();
         let instance = uuid::Uuid::new_v4();
         let (lock, stages) = tokio::task::spawn_blocking(move || {
-            OwnerLock::acquire_reporting(&directory, |directory, lock| {
-                let writer = startup_stage::Writer::start(
-                    directory.to_owned(),
-                    instance,
-                    lock.stage_active.clone(),
-                );
+            OwnerLock::acquire_reporting(&directory, |directory| {
+                let writer = startup_stage::Writer::start(directory.to_owned(), instance);
                 writer.record(StartupStage::OwnerLock);
                 writer
             })

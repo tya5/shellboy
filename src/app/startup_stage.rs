@@ -1,4 +1,4 @@
-//! Local owner-startup observation, not an endpoint or liveness signal.
+//! Local owner-startup observation, not proof of ownership or responsiveness.
 use super::{StartupProgress, StartupStage};
 use crate::protocol::ApiError;
 use serde::{Deserialize, Serialize};
@@ -7,39 +7,113 @@ use std::{
     fs::OpenOptions,
     io::{self, Read, Write},
     path::{Path, PathBuf},
-    sync::{
-        Arc, Mutex, OnceLock,
-        atomic::{AtomicBool, Ordering},
-        mpsc,
-    },
+    sync::{Arc, Mutex, mpsc},
 };
 
 const FILE: &str = "startup-stage.json";
 const MAX_RECORD_BYTES: u64 = 512;
-static STARTED_AT: OnceLock<Option<String>> = OnceLock::new();
+type StartTime = chrono::DateTime<chrono::Utc>;
 
-pub(super) fn mark_start() -> Option<&'static str> {
-    STARTED_AT.get_or_init(writer_started_at).as_deref()
+// None means the PID is gone or its process has exited. An error means the
+// system did not let us establish a start time; this is not proof of exit.
+#[cfg(target_os = "linux")]
+fn process_start(pid: u32) -> io::Result<Option<StartTime>> {
+    let stat = match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+        Ok(stat) => stat,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let invalid = || io::Error::from(io::ErrorKind::InvalidData);
+    let mut fields = stat
+        .rsplit_once(") ")
+        .ok_or_else(invalid)?
+        .1
+        .split_whitespace();
+    if matches!(fields.next(), Some("Z" | "X")) {
+        return Ok(None);
+    }
+    let ticks: u64 = fields
+        .nth(18)
+        .and_then(|value| value.parse().ok())
+        .ok_or_else(invalid)?;
+    let hz = u64::try_from(unsafe { libc::sysconf(libc::_SC_CLK_TCK) })
+        .ok()
+        .filter(|&n| n != 0)
+        .ok_or_else(invalid)?;
+    let boot: i64 = std::fs::read_to_string("/proc/stat")?
+        .lines()
+        .find_map(|line| line.strip_prefix("btime ")?.parse().ok())
+        .ok_or_else(invalid)?;
+    let seconds = boot
+        .checked_add(i64::try_from(ticks / hz).map_err(|_| invalid())?)
+        .ok_or_else(invalid)?;
+    let nanos = (ticks % hz * 1_000_000_000 / hz) as u32;
+    StartTime::from_timestamp(seconds, nanos)
+        .map(Some)
+        .ok_or_else(invalid)
 }
 
-#[cfg(not(windows))]
-fn writer_started_at() -> Option<String> {
-    Some(chrono::Utc::now().to_rfc3339())
+#[cfg(target_os = "macos")]
+fn process_start(pid: u32) -> io::Result<Option<StartTime>> {
+    let pid = i32::try_from(pid).map_err(|_| io::ErrorKind::InvalidInput)?;
+    let mut info = std::mem::MaybeUninit::<libc::proc_bsdinfo>::zeroed();
+    let size = std::mem::size_of::<libc::proc_bsdinfo>() as i32;
+    let read = unsafe {
+        libc::proc_pidinfo(
+            pid,
+            libc::PROC_PIDTBSDINFO,
+            0,
+            info.as_mut_ptr().cast(),
+            size,
+        )
+    };
+    if read != size {
+        let error = io::Error::last_os_error();
+        return if error.raw_os_error() == Some(libc::ESRCH) {
+            Ok(None)
+        } else {
+            Err(error)
+        };
+    }
+    let info = unsafe { info.assume_init() };
+    if info.pbi_status == libc::SZOMB {
+        return Ok(None);
+    }
+    StartTime::from_timestamp(
+        info.pbi_start_tvsec as i64,
+        info.pbi_start_tvusec as u32 * 1000,
+    )
+    .map(Some)
+    .ok_or_else(|| io::ErrorKind::InvalidData.into())
 }
 
 #[cfg(windows)]
-fn writer_started_at() -> Option<String> {
+fn process_start(pid: u32) -> io::Result<Option<StartTime>> {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
     use windows_sys::Win32::{
-        Foundation::FILETIME,
-        System::Threading::{GetCurrentProcess, GetProcessTimes},
+        Foundation::{ERROR_INVALID_PARAMETER, FILETIME, WAIT_OBJECT_0, WAIT_TIMEOUT},
+        Storage::FileSystem::SYNCHRONIZE,
+        System::Threading::{
+            GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, WaitForSingleObject,
+        },
     };
+    let raw = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, 0, pid) };
+    if raw.is_null() {
+        let error = io::Error::last_os_error();
+        return if error.raw_os_error() == Some(ERROR_INVALID_PARAMETER as i32) {
+            Ok(None)
+        } else {
+            Err(error)
+        };
+    }
+    let handle = unsafe { OwnedHandle::from_raw_handle(raw) };
     let mut creation = FILETIME::default();
     let mut exit = FILETIME::default();
     let mut kernel = FILETIME::default();
     let mut user = FILETIME::default();
     if unsafe {
         GetProcessTimes(
-            GetCurrentProcess(),
+            handle.as_raw_handle(),
             &mut creation,
             &mut exit,
             &mut kernel,
@@ -47,26 +121,47 @@ fn writer_started_at() -> Option<String> {
         )
     } == 0
     {
-        return None;
+        return Err(io::Error::last_os_error());
+    }
+    match unsafe { WaitForSingleObject(handle.as_raw_handle(), 0) } {
+        WAIT_OBJECT_0 => return Ok(None),
+        WAIT_TIMEOUT => {}
+        _ => return Err(io::Error::last_os_error()),
     }
     // FILETIME counts 100 ns ticks since 1601-01-01 UTC.
     let ticks = (u64::from(creation.dwHighDateTime) << 32) | u64::from(creation.dwLowDateTime);
-    let unix_ticks = ticks.checked_sub(116_444_736_000_000_000)?;
-    let seconds = i64::try_from(unix_ticks / 10_000_000).ok()?;
-    let nanos = (unix_ticks % 10_000_000) as u32 * 100;
-    chrono::DateTime::from_timestamp(seconds, nanos).map(|time| time.to_rfc3339())
+    let ticks = ticks
+        .checked_sub(116_444_736_000_000_000)
+        .ok_or(io::ErrorKind::InvalidData)?;
+    StartTime::from_timestamp(
+        (ticks / 10_000_000) as i64,
+        (ticks % 10_000_000) as u32 * 100,
+    )
+    .map(Some)
+    .ok_or_else(|| io::ErrorKind::InvalidData.into())
+}
+
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+fn process_start(_: u32) -> io::Result<Option<StartTime>> {
+    Err(io::ErrorKind::Unsupported.into())
 }
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Record {
-    instance: uuid::Uuid,
     stage: StartupStage,
     pid: u32,
-    started_at: String,
+    started_at: StartTime,
 }
 
-impl Record {
+#[derive(Serialize)]
+pub struct Observation {
+    #[serde(flatten)]
+    record: Record,
+    process_running: Option<bool>,
+}
+
+impl Observation {
     pub fn attach_to(&self, error: &mut ApiError) {
         let details = error.details.get_or_insert_with(|| json!({}));
         if !details.is_object() {
@@ -76,19 +171,26 @@ impl Record {
     }
 }
 
-pub(crate) fn present_last_record(error: &mut ApiError, record: Record) {
+pub(crate) fn present_last_record(error: &mut ApiError, observation: Observation) {
+    let record = &observation.record;
     let stage = json!(record.stage);
     let stage = stage.as_str().unwrap_or_default();
+    let process = match observation.process_running {
+        Some(true) => "PID and start time match a running process",
+        Some(false) => "the recorded process is no longer running",
+        None => "could not verify whether the recorded process is running",
+    };
     error.message.push_str(&format!(
-        "\nLast startup record: PID {}, started at {}, stage {stage}. This record does not verify who holds the lock.",
+        "\nLast startup record: PID {}, started at {}, stage {stage}; {process}. This does not identify the lock holder.",
         record.pid, record.started_at
     ));
-    record.attach_to(error);
-    if error
-        .details
-        .as_ref()
-        .and_then(|details| details["reason"].as_str())
-        == Some("owner_lock_held")
+    observation.attach_to(error);
+    if observation.process_running == Some(true)
+        && error
+            .details
+            .as_ref()
+            .and_then(|details| details["reason"].as_str())
+            == Some("owner_lock_held")
     {
         error.hint = Some("In Task Manager or your system process viewer, confirm that the recorded PID and start time match an unresponsive Shellboy process before ending it and reopening Shellboy.".into());
     }
@@ -138,17 +240,29 @@ pub(crate) struct Writer {
 }
 
 impl Writer {
-    pub(super) fn start(directory: PathBuf, instance: uuid::Uuid, active: Arc<AtomicBool>) -> Self {
+    pub(super) fn start(directory: PathBuf, instance: uuid::Uuid) -> Self {
         let (wake, receive) = mpsc::sync_channel(1);
         let pending = Arc::new(Mutex::new(None));
         let slot = pending.clone();
         let _ = std::thread::Builder::new()
             .name("shellboy-startup-stage".into())
             .spawn(move || {
+                let pid = std::process::id();
+                let Ok(Some(started_at)) = process_start(pid) else {
+                    return;
+                };
                 while receive.recv().is_ok() {
                     let stage = slot.lock().expect("stage slot is available").take();
                     if let Some(stage) = stage {
-                        let _ = publish(&directory, instance, &active, stage);
+                        let _ = publish(
+                            &directory,
+                            instance,
+                            Record {
+                                stage,
+                                pid,
+                                started_at,
+                            },
+                        );
                     }
                 }
             });
@@ -167,54 +281,13 @@ impl Writer {
     }
 }
 
-fn publish(
-    directory: &Path,
-    instance: uuid::Uuid,
-    active: &AtomicBool,
-    stage: StartupStage,
-) -> io::Result<()> {
-    if !active.load(Ordering::Acquire) {
-        return Ok(());
-    }
-    let Some(started_at) = mark_start() else {
-        return Ok(());
-    };
-    let previous = read_snapshot(directory).map(|record| record.instance);
-    let record = Record {
-        instance,
-        stage,
-        pid: std::process::id(),
-        started_at: started_at.to_owned(),
-    };
-    let output = prepare(directory, &record)?;
-    publish_prepared(directory, instance, active, previous, output)
-}
-
-fn prepare(directory: &Path, record: &Record) -> io::Result<crate::atomic_file::AtomicFile> {
+fn publish(directory: &Path, instance: uuid::Uuid, record: Record) -> io::Result<()> {
     let mut output = crate::atomic_file::AtomicFile::new(
-        directory.join(format!("startup-stage-{}.tmp", record.instance)),
+        directory.join(format!("startup-stage-{instance}.tmp")),
         true,
     )?;
-    output.file().write_all(&serde_json::to_vec(record)?)?;
-    Ok(output)
-}
-
-fn publish_prepared(
-    directory: &Path,
-    instance: uuid::Uuid,
-    active: &AtomicBool,
-    previous: Option<uuid::Uuid>,
-    output: crate::atomic_file::AtomicFile,
-) -> io::Result<()> {
-    let current = read_snapshot(directory).map(|record| record.instance);
-    if current != previous && current.is_some_and(|other| other != instance) {
-        return Ok(());
-    }
-    // Authorization is best effort: rename is atomic but is not a conditional rename.
-    if active.load(Ordering::Acquire) {
-        output.publish_snapshot(&directory.join(FILE))?;
-    }
-    Ok(())
+    output.file().write_all(&serde_json::to_vec(&record)?)?;
+    output.publish_snapshot(&directory.join(FILE))
 }
 
 fn open_record(directory: &Path) -> io::Result<std::fs::File> {
@@ -257,93 +330,23 @@ fn read_snapshot(directory: &Path) -> Option<Record> {
     if bytes.len() as u64 > MAX_RECORD_BYTES {
         return None;
     }
-    let mut record: Record = serde_json::from_slice(&bytes).ok()?;
-    if record.pid == 0 {
-        return None;
-    }
-    record.started_at = chrono::DateTime::parse_from_rfc3339(&record.started_at)
-        .ok()?
-        .to_utc()
-        .to_rfc3339();
-    Some(record)
+    let record: Record = serde_json::from_slice(&bytes).ok()?;
+    (record.pid != 0).then_some(record)
 }
 
 /// Read the last completed startup record without contacting the owner.
-pub async fn read(directory: &Path) -> Option<Record> {
+pub async fn read(directory: &Path) -> Option<Observation> {
     let directory = directory.to_owned();
-    tokio::task::spawn_blocking(move || read_snapshot(&directory))
-        .await
-        .ok()?
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn prepared_snapshot_neither_hides_the_published_record_nor_blocks_a_successor() {
-        let directory = tempfile::tempdir().unwrap();
-        let dir = directory.path();
-        let old = super::super::OwnerLock::acquire(dir).unwrap();
-        let old_active = old.stage_active.clone();
-        let old_instance = uuid::Uuid::new_v4();
-        publish(dir, old_instance, &old_active, StartupStage::Database).unwrap();
-        let late = prepare(
-            dir,
-            &Record {
-                instance: old_instance,
-                stage: StartupStage::DatabaseMigration,
-                pid: std::process::id(),
-                started_at: mark_start().unwrap().into(),
-            },
-        )
-        .unwrap();
-        assert!(matches!(
-            read_snapshot(dir).unwrap().stage,
-            StartupStage::Database
-        ));
-        drop(old);
-        let next = super::super::OwnerLock::acquire(dir).unwrap();
-        let successor = uuid::Uuid::new_v4();
-        publish(dir, successor, &next.stage_active, StartupStage::Endpoint).unwrap();
-        publish_prepared(dir, old_instance, &old_active, Some(old_instance), late).unwrap();
-        assert_eq!(read_snapshot(dir).unwrap().instance, successor);
-    }
-
-    #[test]
-    fn startup_stage_migration_crash_child() {
-        let Some(directory) = std::env::var_os("SB_STARTUP_STAGE_CRASH_FIXTURE") else {
-            return;
-        };
-        let directory = PathBuf::from(directory);
-        let _owner = super::super::OwnerLock::acquire(&directory).unwrap();
-        publish(
-            &directory,
-            uuid::Uuid::new_v4(),
-            &_owner.stage_active,
-            StartupStage::DatabaseMigration,
-        )
-        .unwrap();
-        // Abrupt process exit bypasses lock and snapshot cleanup.
-        std::process::exit(42);
-    }
-
-    #[tokio::test]
-    async fn startup_stage_is_readable_after_mid_migration_exit() {
-        let directory = tempfile::tempdir().unwrap();
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "app::startup_stage::tests::startup_stage_migration_crash_child",
-            ])
-            .env("SB_STARTUP_STAGE_CRASH_FIXTURE", directory.path())
-            .output()
-            .unwrap();
-        assert_eq!(output.status.code(), Some(42), "{output:?}");
-        assert_eq!(
-            read(directory.path()).await.map(|record| record.stage),
-            Some(StartupStage::DatabaseMigration)
-        );
-        assert!(!directory.path().join("endpoint.json").exists());
-    }
+    tokio::task::spawn_blocking(move || {
+        let record = read_snapshot(&directory)?;
+        let process_running = process_start(record.pid)
+            .ok()
+            .map(|start| start == Some(record.started_at));
+        Some(Observation {
+            record,
+            process_running,
+        })
+    })
+    .await
+    .ok()?
 }

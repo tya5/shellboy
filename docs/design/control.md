@@ -536,16 +536,12 @@ introduced and no completion duration is promised.
 
 ## Startup stage observation
 
-After lock acquisition, one diagnostics writer per owner process records startup
-stages in the existing `startup-stage.json`. Producers submit without file I/O;
-the writer keeps one pending value and never retains owner exclusion. It writes
-an instance-specific temporary file and atomically renames it, so readers can
-continue using the last complete record while a write is pending. The writer
-checks for supersession before rename; this is best effort, not a filesystem
-compare-and-swap. The last record can survive either clean or abrupt exit and
-identifies its writer, not the lock holder. Explicit `serve` refuses without a
-record read. After an unsuccessful owner call `status` reads it locally. The TUI
-failure view owns one optional sample and never waits for it on exit.
+One asynchronous writer records PID, process start time and stage in
+`startup-stage.json`. Its atomic rename is last-writer-wins, never holds the
+owner lock, and leaves the last complete record readable after exit. Readers
+check whether the PID and start time still match a running process, not whether
+it owns the lock or responds. `serve` refuses without a read; failed `status`
+reads locally; the TUI failure view samples once without joining on exit.
 
 ## Attempt admission observation
 

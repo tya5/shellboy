@@ -183,9 +183,9 @@ still running, it may still be preparing the database; the TUI ending its wait
 does not stop it. If it exited, the error includes the process status. If another
 owner held the lock, run `shellboy --data-dir DIR status` for the selected
 directory. The last startup record may name its writer’s PID, start time,
-and stage, but does not identify the current lock holder. Confirm that the PID
-and start time match an unresponsive Shellboy process before ending it and
-reopening Shellboy. Do not end a process based on the record alone. Open the
+stage, and whether the process still matches that PID and start time. It does
+not identify the current lock holder. If the process still matches, separately
+confirm it is Shellboy and unresponsive before ending it and reopening Shellboy. Do not end a process based on the record alone. Open the
 reported startup log (`logs/shellboy.log` under the selected data directory) and
 check the latest entries. The file may not exist if startup ended before logging
 began. If the selection is wrong, specify the intended `--data-dir` and `--config`
