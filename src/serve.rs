@@ -165,6 +165,8 @@ async fn wait_for_owner(
 ) -> Result<Option<crate::ipc::Welcome>, ApiError> {
     use tokio::time::{Duration, Instant};
 
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut observation = lock_held.then(|| observe_last_owner(data));
     let mut exit = None;
     let readiness = async {
         loop {
@@ -185,20 +187,16 @@ async fn wait_for_owner(
                         .map(Some)
                         .ok_or_else(|| owner_exited(data, status));
                 }
+                observation = Some(observe_last_owner(data));
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
     };
-    match tokio::time::timeout_at(Instant::now() + Duration::from_secs(30), readiness).await {
+    match tokio::time::timeout_at(deadline, readiness).await {
         Ok(result) => result,
         Err(_) if lock_held => {
-            let path = data.to_path_buf();
-            let holder = tokio::task::spawn_blocking(move || {
-                Holder::read(&crate::app::open_owner_lock(&path, false).ok()?)
-            })
-            .await
-            .ok()
-            .flatten();
+            // The deadline owns the refusal; a stalled diagnostic read cannot extend it.
+            let holder = observation.and_then(|mut read| read.try_recv().ok().flatten());
             let mut error = owner_lock_refused(data, ErrorCode::IoFailed, holder.as_ref());
             error
                 .message
@@ -233,6 +231,20 @@ fn detached_exit(child: &mut Option<DetachedChild>) -> Result<Option<ExitStatus>
         .map_err(|_| attach_error("Cannot observe owner process"))
 }
 
+fn observe_last_owner(data: &std::path::Path) -> tokio::sync::oneshot::Receiver<Option<Holder>> {
+    let (send, receive) = tokio::sync::oneshot::channel();
+    let path = data.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        if !send.is_closed() {
+            let holder = crate::app::open_owner_lock(&path, false)
+                .ok()
+                .and_then(|file| Holder::read(&file));
+            let _ = send.send(holder);
+        }
+    });
+    receive
+}
+
 pub(crate) fn startup_diagnostic(
     data: &std::path::Path,
     code: ErrorCode,
@@ -253,16 +265,20 @@ pub(crate) fn owner_lock_refused(
 ) -> ApiError {
     let message = "The selected data directory did not allow startup: its Shellboy owner lock was already held";
     let message = match holder {
-        Some(holder) => format!("{message}: {}", holder.description()),
+        Some(holder) => format!("{message}\n{}", holder.description()),
         None => message.into(),
     };
-    startup_diagnostic(
+    let mut error = startup_diagnostic(
         data,
         code,
         "owner_lock_held",
         message,
         "Use a different data directory to start a separate owner.",
-    )
+    );
+    if let (Some(holder), Some(details)) = (holder, &mut error.details) {
+        details["last_recorded_owner"] = json!(holder);
+    }
+    error
 }
 
 fn owner_exited(data: &std::path::Path, status: ExitStatus) -> ApiError {

@@ -758,16 +758,14 @@ async fn headless_ready_accepts_cli_after_stdin_eof_and_rejects_duplicate_owner(
             .unwrap()
             .to_str()
             .unwrap();
-        let message = refusal["error"]["message"].as_str().unwrap();
+        let recorded = &refusal["error"]["details"]["last_recorded_owner"];
+        assert_eq!(recorded["pid"], pid);
+        assert_eq!(recorded["command"], format!("{command} serve"));
+        assert_eq!(recorded["core_version"], env!("CARGO_PKG_VERSION"));
         assert!(
-            message.contains(&format!("held by process {pid} ({command} serve,")),
-            "{message}"
-        );
-        assert!(
-            refusal["error"]["hint"]
+            recorded["started_at"]
                 .as_str()
-                .unwrap()
-                .contains(&format!("PID {pid}"))
+                .is_some_and(|ts| !ts.is_empty())
         );
         #[cfg(windows)]
         {
@@ -797,10 +795,9 @@ async fn headless_ready_accepts_cli_after_stdin_eof_and_rejects_duplicate_owner(
         let empty: Value = serde_json::from_slice(&empty.stderr).unwrap();
         assert_eq!(empty["error"]["details"]["reason"], "owner_lock_held");
         assert!(
-            !empty["error"]["message"]
-                .as_str()
-                .unwrap()
-                .contains("held by process")
+            empty["error"]["details"]
+                .get("last_recorded_owner")
+                .is_none()
         );
         #[cfg(windows)]
         {
@@ -836,6 +833,21 @@ async fn headless_ready_accepts_cli_after_stdin_eof_and_rejects_duplicate_owner(
         );
         child.kill().await.unwrap();
         child.wait().await.unwrap();
+        // Acquire exclusion without starting a session: the previous observation survives.
+        let _successor = shellboy::app::OwnerLock::acquire(&data).unwrap();
+        let stale = tokio::process::Command::new(env!("CARGO_BIN_EXE_shellboy"))
+            .args(["serve", "--data-dir"])
+            .arg(&data)
+            .arg("--config")
+            .arg(&config)
+            .output()
+            .await
+            .unwrap();
+        assert!(!stale.status.success());
+        let stale: Value = serde_json::from_slice(&stale.stderr).unwrap();
+        let details = &stale["error"]["details"];
+        assert_eq!(details["reason"], "owner_lock_held");
+        assert_eq!(&details["last_recorded_owner"], recorded);
         let mut tail = String::new();
         stdout.read_to_string(&mut tail).await.unwrap();
         assert!(tail.is_empty(), "no unsolicited stdout after ready: {tail}");

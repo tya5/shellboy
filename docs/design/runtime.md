@@ -33,7 +33,9 @@ inside the old full-file range, so both lock versions still exclude each other.
 Owner startup writes a bounded active line with its PID, UTC start time,
 command basename and Core version before directory setup. The line describes
 the last publication, not necessarily the process that now holds the lock. Clean shutdown still writes
-the existing durable clean marker. A contender reads only for the diagnostic;
+the existing durable clean marker. A contender reads only for the diagnostic (`details.last_recorded_owner`);
 missing, partial, invalid or unreadable content leaves the existing message.
+Explicit `serve` reads it once on the blocking startup path. TUI attach uses
+only the observation already available at its existing readiness deadline.
 The record is not a process identity or liveness proof. No other file, retry,
 process lookup or ownership decision depends on it.
