@@ -2,13 +2,14 @@
 
 ## Core v0.20.0 release readiness
 
-The candidate is the commit that updates this table and sets the Core version to
-0.20.0, on base `1f81dd6cf0482495c99b67a5264beeecc32f15b9`. Resolve it on `task/core-v020-prepare` before running
-checks. Earlier releases or task-branch results are not candidate evidence. Dates are UTC.
+The release preparation branch `task/core-v020-prepare` is based on Core `main`
+at `cf47660562f15a06cb2306fa0530a6ce66775f0a`. Resolve and record its exact tip before running
+checks. This review revision does not contain #512 and is not a release candidate.
+Earlier releases or task-branch results are not candidate evidence. Dates are UTC.
 
 | Check | Status | Where | Command or method | Result | Date (UTC) |
 | --- | --- | --- | --- | --- | --- |
-| Source candidate SHA | Identified, untagged | `task/core-v020-prepare` | Resolve the commit containing this release preparation | This commit; IPC 71, schema 80. | 2026-11-30 |
+| Source candidate SHA | Review only, untagged | `task/core-v020-prepare` | Resolve and record the exact branch tip | IPC 71, schema 80. | 2026-11-30 |
 | Hosted CI: Linux, Windows, macOS | Pending | GitHub Actions | On the exact candidate SHA, require `Tests` to pass on Ubuntu and Windows and `Run macOS test shard with timing records` to pass on both macOS shards; build-only success does not qualify | No candidate result. | - |
 | Published packages and installed binaries | Not run | Hosted runners and physical devices | Verify published checksums and install the matching package; record runners and devices separately | No v0.20.0 archive or installation verified. | - |
 | Real-host upgrade and recovery | Not run | Real owner host | Verify backup, upgrade and rollback on a clone before any authorized real-data swap | No v0.20.0 swap verified. | - |
