@@ -110,12 +110,18 @@ impl OwnerLock {
         #[cfg(not(any(unix, windows)))]
         std::fs::create_dir_all(data_dir).map_err(io_error)?;
         let file = open_owner_lock(data_dir, true).map_err(io_error)?;
-        file.try_lock_exclusive().map_err(|_| {
-            ApiError::new(
-                ErrorCode::InvalidState,
-                "This data directory already has an owner, or its lock is unavailable",
-            )
-            .hint("Connect to the running instance or use another --data-dir")
+        file.try_lock_exclusive().map_err(|error| {
+            if is_owner_lock_contended(&error) {
+                crate::serve::owner_lock_refused(data_dir, ErrorCode::InvalidState)
+            } else {
+                crate::serve::startup_diagnostic(
+                    data_dir,
+                    ErrorCode::InvalidState,
+                    "owner_lock_unavailable",
+                    "The selected owner lock could not be acquired",
+                    "Check the selected data directory and its permissions.",
+                )
+            }
         })?;
         // Establish RAII ownership immediately after acquiring exclusion, so
         // a subsequent directory-setup failure also explicitly unlocks it.
@@ -129,6 +135,10 @@ impl OwnerLock {
         }
         Ok(owner)
     }
+}
+
+pub(crate) fn is_owner_lock_contended(error: &std::io::Error) -> bool {
+    error.raw_os_error() == fs2::lock_contended_error().raw_os_error()
 }
 
 /// Open the authority file without following a replaced lock path. When

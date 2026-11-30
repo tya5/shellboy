@@ -4,7 +4,11 @@ use crate::{
     protocol::{ApiError, ErrorCode, PROTOCOL_VERSION},
 };
 use serde_json::{Value, json};
-use std::{io::Write, path::PathBuf, process::ExitCode};
+use std::{
+    io::Write,
+    path::PathBuf,
+    process::{ExitCode, ExitStatus},
+};
 use tokio_util::sync::CancellationToken;
 
 pub fn startup_error(error: ApiError) -> ExitCode {
@@ -147,45 +151,98 @@ pub async fn attach_or_start(
         } else {
             None
         };
+        let mut lock_held = !free;
+        let mut exit = None;
         let readiness = async {
             loop {
                 if let Some(welcome) = crate::ipc::probe_selected(data).await? {
                     return Ok(Some(welcome));
                 }
-                let exited = child
-                    .as_mut()
-                    .map(DetachedChild::exited)
-                    .transpose()
-                    .map_err(|_| attach_error("Cannot observe owner process"))?
-                    .unwrap_or(false);
-                if exited {
+                if let Some(status) = detached_exit(&mut child)? {
+                    exit = Some(status);
                     child = None;
                     let lock_path = data.clone();
-                    let free = tokio::task::spawn_blocking(move || profile_is_unowned(&lock_path))
-                        .await
-                        .map_err(|_| attach_error("Owner lock inspection failed"))??;
-                    if free {
-                        // A successful concurrent launcher may have published readiness
-                        // between the last probe and the losing child's exit.
+                    lock_held =
+                        !tokio::task::spawn_blocking(move || profile_is_unowned(&lock_path))
+                            .await
+                            .map_err(|_| attach_error("Owner lock inspection failed"))??;
+                    if !lock_held {
+                        // A concurrent launcher can publish readiness after the last probe.
                         return crate::ipc::probe_selected(data)
                             .await?
                             .map(Some)
-                            .ok_or_else(|| {
-                                attach_error("The detached owner exited before becoming ready")
-                            });
+                            .ok_or_else(|| owner_exited(data, status));
                     }
                 }
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
         };
-        tokio::time::timeout_at(Instant::now() + Duration::from_secs(30), readiness)
-            .await
-            .map_err(|_| attach_error("The selected owner did not become ready in time"))?
+        match tokio::time::timeout_at(Instant::now() + Duration::from_secs(30), readiness).await {
+            Ok(result) => result,
+            Err(_) if lock_held => Err(owner_lock_refused(data, ErrorCode::IoFailed)),
+            Err(_) => Err(match detached_exit(&mut child)?.or(exit) {
+                Some(status) => owner_exited(data, status),
+                None => startup_diagnostic(
+                    data,
+                    ErrorCode::IoFailed,
+                    "owner_still_starting",
+                    "The started owner is still running but has not answered the startup probe",
+                    "Check the owner log for the latest startup activity.",
+                ),
+            }),
+        }
     };
     tokio::select! { biased;
         _ = cancel.cancelled() => Ok(None),
         result = result => result,
     }
+}
+
+fn detached_exit(child: &mut Option<DetachedChild>) -> Result<Option<ExitStatus>, ApiError> {
+    child
+        .as_mut()
+        .map(DetachedChild::exit_status)
+        .transpose()
+        .map(Option::flatten)
+        .map_err(|_| attach_error("Cannot observe owner process"))
+}
+
+pub(crate) fn startup_diagnostic(
+    data: &std::path::Path,
+    code: ErrorCode,
+    reason: &str,
+    message: impl std::fmt::Display,
+    hint: &str,
+) -> ApiError {
+    let log = data.join("logs/shellboy.log");
+    ApiError::new(code, format!("{message}\nData directory: {}\nOwner log: {}", data.display(), log.display()))
+        .details(json!({"reason": reason, "data_dir": data.to_string_lossy(), "startup_log": log.to_string_lossy()}))
+        .hint(hint)
+}
+
+pub(crate) fn owner_lock_refused(data: &std::path::Path, code: ErrorCode) -> ApiError {
+    startup_diagnostic(
+        data,
+        code,
+        "owner_lock_held",
+        "The selected data directory did not allow startup: its Shellboy owner lock was already held",
+        "If no other Shellboy window is open, use your system process viewer (Task Manager on Windows) to identify the unresponsive Shellboy owner for this data directory before ending it and trying again.",
+    )
+}
+
+fn owner_exited(data: &std::path::Path, status: ExitStatus) -> ApiError {
+    let mut error = startup_diagnostic(
+        data,
+        ErrorCode::IoFailed,
+        "owner_exited",
+        format_args!("The started owner exited before answering the startup probe ({status})"),
+        "Open the owner log and check its last startup error.",
+    );
+    if let Some(details) = error.details.as_mut() {
+        details["exit_status"] = json!(status.to_string());
+        details["exit_code"] = json!(status.code());
+    }
+    error
 }
 
 fn attach_error(message: &'static str) -> ApiError {
@@ -229,7 +286,7 @@ fn profile_is_unowned(data: &std::path::Path) -> Result<bool, ApiError> {
                 .map_err(|_| attach_error("Cannot release owner lock inspection"))?;
             Ok(true)
         }
-        Err(error) if error.kind() == fs2::lock_contended_error().kind() => Ok(false),
+        Err(error) if crate::app::is_owner_lock_contended(&error) => Ok(false),
         Err(_) => Err(attach_error(
             "The selected owner lock state cannot be verified",
         )),
@@ -243,19 +300,25 @@ struct DetachedChild(tokio::process::Child);
 struct DetachedChild(std::os::windows::io::OwnedHandle);
 
 impl DetachedChild {
-    fn exited(&mut self) -> std::io::Result<bool> {
+    fn exit_status(&mut self) -> std::io::Result<Option<ExitStatus>> {
         #[cfg(unix)]
-        return self.0.try_wait().map(|status| status.is_some());
+        return self.0.try_wait();
         #[cfg(windows)]
         {
-            use std::os::windows::io::AsRawHandle;
+            use std::os::windows::{io::AsRawHandle, process::ExitStatusExt};
             use windows_sys::Win32::{
                 Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT},
-                System::Threading::WaitForSingleObject,
+                System::Threading::{GetExitCodeProcess, WaitForSingleObject},
             };
             match unsafe { WaitForSingleObject(self.0.as_raw_handle(), 0) } {
-                WAIT_OBJECT_0 => Ok(true),
-                WAIT_TIMEOUT => Ok(false),
+                WAIT_OBJECT_0 => {
+                    let mut code = 0;
+                    if unsafe { GetExitCodeProcess(self.0.as_raw_handle(), &mut code) } == 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    Ok(Some(ExitStatus::from_raw(code)))
+                }
+                WAIT_TIMEOUT => Ok(None),
                 _ => Err(std::io::Error::last_os_error()),
             }
         }

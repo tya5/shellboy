@@ -649,9 +649,12 @@ async fn headless_ready_accepts_cli_after_stdin_eof_and_rejects_duplicate_owner(
             .unwrap();
         assert!(!duplicate.status.success());
         assert!(duplicate.stdout.is_empty());
+        let refusal: Value = serde_json::from_slice(&duplicate.stderr).unwrap();
+        assert_eq!(refusal["error"]["details"]["reason"], "owner_lock_held");
+        assert_eq!(refusal["error"]["details"]["data_dir"], ready["data_dir"]);
         assert_eq!(
-            String::from_utf8(duplicate.stderr).unwrap().lines().count(),
-            1
+            std::path::Path::new(refusal["error"]["details"]["startup_log"].as_str().unwrap()),
+            reported_data.join("logs/shellboy.log"),
         );
         child.kill().await.unwrap();
         child.wait().await.unwrap();
@@ -683,7 +686,27 @@ async fn headless_ready_accepts_cli_after_stdin_eof_and_rejects_duplicate_owner(
     .unwrap();
 }
 
-#[cfg(unix)]
+#[tokio::test(start_paused = true)]
+async fn attach_reports_lock_contention_when_the_selected_owner_never_answers() {
+    let root = tempfile::tempdir().unwrap();
+    let config = root.path().join("config.toml");
+    std::fs::write(&config, "").unwrap();
+    let profile = shellboy::config::Config::load_with_overrides(
+        Some(&config),
+        Some(&root.path().join("data")),
+        root.path(),
+        &shellboy::config::PathEnvironment::current(),
+    )
+    .unwrap();
+    let _lock = shellboy::app::OwnerLock::acquire(&profile.data_dir).unwrap();
+    let error =
+        shellboy::serve::attach_or_start(&profile, &tokio_util::sync::CancellationToken::new())
+            .await
+            .err()
+            .expect("the selected lock has no listening owner");
+    assert_eq!(error.details.unwrap()["reason"], "owner_lock_held");
+}
+
 #[tokio::test]
 async fn headless_non_utf8_data_directory_is_a_startup_error_not_a_json_panic() {
     use std::os::unix::ffi::OsStringExt;
