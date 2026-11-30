@@ -333,9 +333,13 @@ async fn running_composes_typed_wait_targets_without_the_shell_bundle() {
         while let Some(invocation) = incoming.recv().await {
             match &invocation.request.command {
                 Command::ShellList(args) if args.execution_ids.is_some() => {
+                    let ids = args.execution_ids.as_deref().unwrap();
+                    assert_eq!(ids.len(), 2);
                     assert_eq!(
-                        args.execution_ids.as_ref().unwrap(),
-                        &["shown".to_owned(), "target-shell".to_owned()]
+                        ids.iter()
+                            .map(String::as_str)
+                            .collect::<std::collections::BTreeSet<_>>(),
+                        std::collections::BTreeSet::from(["shown", "target-shell"]),
                     );
                     let _ = invocation.reply.send(crate::protocol::Response::success(
                         invocation.request.operation_id,
@@ -425,13 +429,14 @@ async fn running_composes_typed_wait_targets_without_the_shell_bundle() {
         instance: &control.store.instance_id,
     };
     let read = || async {
+        thread_batches.store(0, Ordering::Relaxed);
         let raw = super::live_work::read(&client, "thread", "target-run", 7, 7)
             .await
             .unwrap();
+        assert_eq!(thread_batches.load(Ordering::Relaxed), 1);
         super::live_work::prepare_in(raw, Ja)
     };
     let snapshot = read().await;
-    assert_eq!(thread_batches.load(Ordering::Relaxed), 1);
     let localized =
         crate::thread_header::title_fallback(crate::protocol::ThreadTitleFallback::NotSent, Ja);
     for (position, id) in [(0, "independent-run"), (2, "earlier-run")] {
@@ -467,6 +472,26 @@ async fn running_composes_typed_wait_targets_without_the_shell_bundle() {
     refuse_titles.store(true, Ordering::Relaxed);
     let refused_titles = read().await;
     refuse_titles.store(false, Ordering::Relaxed);
+    refuse.store(true, Ordering::Relaxed);
+    let refused_runs = read().await;
+    refuse.store(false, Ordering::Relaxed);
+    for (position, target) in [
+        (4, WaitTarget::Thread("independent".into())),
+        (5, WaitTarget::Shell("target-shell".into())),
+    ] {
+        let actual = &refused_runs.rows[position]
+            .wait_info
+            .as_ref()
+            .unwrap()
+            .target;
+        match (actual, target) {
+            (Some(WaitTarget::Thread(actual)), WaitTarget::Thread(expected))
+            | (Some(WaitTarget::Shell(actual)), WaitTarget::Shell(expected)) => {
+                assert_eq!(*actual, expected)
+            }
+            _ => panic!("unaffected wait target did not resolve"),
+        }
+    }
     owner
         .db
         .call(|db| {
@@ -479,13 +504,10 @@ async fn running_composes_typed_wait_targets_without_the_shell_bundle() {
         .await
         .unwrap();
     let omitted_titles = read().await;
-    refuse.store(true, Ordering::Relaxed);
-    let refused_runs = read().await;
     relay.abort();
     owner_task.abort();
 
     assert_eq!(batches.load(Ordering::Relaxed), 4);
-    assert_eq!(thread_batches.load(Ordering::Relaxed), 3);
     for page in [&refused_titles, &omitted_titles, &refused_runs] {
         assert_eq!(page.rows.len(), 7);
         for (position, row) in page.rows[..3].iter().enumerate() {

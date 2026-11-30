@@ -196,9 +196,9 @@ return the owning `thread_id` and `owner_title` with each artifact. The title is
 The current joins read each fact from its single stored source; they are not
 storage defects. When these interfaces are next touched, or during the pre-1.0
 API cleanup, let each list return its own object's facts and let clients join by
-ID. This section is a plan, not the current wire contract: no release dependency,
-migration, stored copy, or screen-specific endpoint. The exact Thread availability
-reader below is implemented; client composition is still planned.
+ID. Running uses this composition now. The Watch and artifact entries describe
+separate cutovers. No migration, stored copy, or screen-specific endpoint is
+required.
 
 | Bundle | Replacement and minimum generic read change |
 | --- | --- |
@@ -207,7 +207,7 @@ reader below is implemented; client composition is still planned.
 | `ThreadListDetail.shell` | `shell.get(execution_id)` reads one execution; `shell.list` has neither exact execution IDs nor a batched Run scope. Add an exact `execution_ids` selector with bounded Shell facts for known IDs. Watch knows the latest Run IDs, not necessarily the first active execution IDs: batch the `shell.list` active selection by exact Run scopes, with a per-Run bound and the existing first-shell ordering, not a global limit that can starve a Run. Return bounded command text, state, start and last-output facts from the Shell reader. |
 | `ThreadListDetail.pending_messages` | `message.get(message_id)` reads one saved message; `message.list` is a reply-duty query, not the queue of not-yet-admitted messages. The count needs a message-owned pending summary keyed by exact target Thread IDs (same form for one or many), using the existing pending-delivery predicate. A list of message IDs does not discover these counts; do not add that batch until a consumer already has message IDs. Report completeness if a count is bounded; unavailable is not zero. |
 | `ThreadListDetail` recovery and answer | Keep latest Run/Turn identities from Thread activity. `run.get(run_id)` and `turn.get(turn_id)` are singular. Add bounded exact-ID summary forms, without the full-detail usage walks; Watch needs only the Turn batch here. The Turn reader owns the typed recovery error and its limit flag (today `turn.get` exposes a hint) and already provides the answer node ID as `end_message_node_id`. Follow that ID with `history.read`: `node_id` reads one body, and `node_ids` already batches observations but does not return excerpts. Add a bounded excerpt projection to the exact-node form, retaining per-node availability and explicit truncation. |
-| `ShellWait.target_thread_id` | Resolve `RunEnded` via `run.get` and `TurnCompleted` via `turn.get`; both already return `thread_id`, so only the exact-ID summary forms above are missing for batches. `ThreadSettled` already names its Threads; use the first target named by the condition for the existing label, without a Run/Turn read. Shell conditions already name the execution; resolve with the Shell reader, not the waiting shell's Thread. |
+| Running wait targets | `ShellWait` no longer exposes `target_thread_id`. Running resolves `RunEnded` and `TurnCompleted` through `run.list(run_ids)` and `turn.list(turn_ids)`, then batches Thread titles. `ThreadSettled` uses the first Thread named by the condition. Shell conditions resolve through `shell.list(execution_ids)`, which also returns the most recent saved output timestamp for shown executions. |
 
 Calls per refresh for one page or visible row set, **when each nonempty
 exact-ID batch fits in one request** (skip empty batches):
@@ -224,9 +224,9 @@ exact-ID batch fits in one request** (skip empty batches):
 - **TUI Running:** one `shell.list` page, at most one exact Shell batch for
   shown executions and shell-condition targets, at most one Run and one Turn
   batch for wait targets, then at most one exact Thread batch for labels: at
-  most five calls. Studio has no `target_thread_id` label consumer today; its
-  ordinary Shell reads are unchanged. A single wait detail can use one point
-  Run or Turn read instead of a batch, then one Thread read if it needs a title.
+  most five calls. Refused batches leave the base rows and independent targets
+  intact; a refused or omitted target is not actionable. Studio has no
+  `target_thread_id` label consumer; its ordinary Shell reads are unchanged.
 
 Deduplicate IDs, bound both request cardinality and response bytes, and use
 indexed exact lookups. If a derived batch exceeds its reader's request bound,
