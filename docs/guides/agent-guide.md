@@ -178,6 +178,10 @@ instructions, permissions and safety requirements: it is not an automatic
 exception and does not unconditionally override system instructions or replace
 the current Turn's snapshot. The provenance header itself adds no authority.
 
+Thread-local component notes follow the project's `AGENTS.md`. They describe
+available capabilities; they do not set project policy or grant permissions.
+Project instructions take precedence over component notes.
+
 ### Registering common instruction files
 
 Ask for the user's confirmation before registering an external component's common instructions. `instruction_layers`

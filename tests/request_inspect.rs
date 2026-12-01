@@ -359,18 +359,29 @@ async fn rebuilt_attempts_match_sent_bytes_and_consecutive_requests_share_the_co
     assert_eq!(next["compare"]["common_prefix_items"], last_attempt_items);
     assert!(next["items"].as_array().unwrap().len() > last_attempt_items);
 
-    // Simulate a snapshot from before the preamble was captured. Its actual
-    // preamble is not recoverable, so comparison must not use today's text.
-    let saved_attempt = attempts[0].clone();
+    let target = thread.clone();
     control.store.database.call(move |db| {
-        db.execute("UPDATE instruction_snapshot SET body='shellboy-saved-instruction-bundle-v1'||char(10)||json_remove(substr(body,38),'$.preamble') WHERE id=(SELECT t.instruction_snapshot_id FROM turn t JOIN model_attempt a ON a.turn_id=t.id WHERE a.id=?1)", [saved_attempt])?;
+        let tx = db.transaction()?;
+        let project = "Historical project instructions";
+        tx.execute("INSERT INTO instruction_snapshot(id,source_path,content_hash,body,observed_size,created_at) VALUES('historical-head','/AGENTS.md',?1,?2,?3,'then')", rusqlite::params![sha256(project.as_bytes()), project, project.len() as i64])?;
+        tx.execute("INSERT INTO run(id,thread_id,state,created_at) VALUES('historical-run',?1,'completed','then')", [&target])?;
+        tx.execute("INSERT INTO turn(id,thread_id,run_id,state,created_at,instruction_snapshot_id) VALUES('historical-turn',?1,'historical-run','completed','then','historical-head')", [&target])?;
+        let manifest = json!({"replay":{"nodes":0,"sha256":sha256(b"")}}).to_string();
+        tx.execute("INSERT INTO model_attempt(kind,thread_id,id,turn_id,generation,selection_revision,profile_id,model_id,reasoning_epoch,state,input_manifest_json,started_at) VALUES('conversation',?1,'historical-attempt','historical-turn',0,0,'fixture','fixture',0,'completed',?2,'then')", rusqlite::params![target,manifest])?;
+        tx.commit()?;
         Ok(())
     }).await.unwrap();
     let old = inspect(
         &loaded,
-        &options(&thread, Some(&attempts[0]), Some(&attempts[1]), true),
+        &options(
+            &thread,
+            Some("historical-attempt"),
+            Some(&attempts[1]),
+            true,
+        ),
     )
     .unwrap();
+    assert!(old["items"][0]["unknown"].is_string());
     assert!(old["total"].is_null());
     assert!(old["items"][0]["sha256"].is_null());
     assert_eq!(old["compare"]["common_prefix_items"], 0);

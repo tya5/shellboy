@@ -622,16 +622,17 @@ async fn component_registration_is_exact_thread_and_owner_scoped() {
         .await
     }
     const NOTE: &str = "Synthetic component hint";
-    fn includes_note(body: &Value) -> bool {
+    const PROJECT: &str = "Synthetic project instruction";
+    fn position(body: &Value, marker: &str) -> Option<usize> {
         body["input"]
             .as_array()
             .unwrap()
             .iter()
             .take_while(|item| matches!(item["role"].as_str(), Some("system" | "developer")))
-            .any(|item| {
+            .position(|item| {
                 item["content"][0]["text"]
                     .as_str()
-                    .is_some_and(|text| text == NOTE)
+                    .is_some_and(|text| text.contains(marker))
             })
     }
     crate::test_watchdog::watchdog("component layer on fresh Turns", async {
@@ -639,7 +640,12 @@ async fn component_registration_is_exact_thread_and_owner_scoped() {
         let (url, mut receive, server) = proxy().await;
         let owner = owner(root.path(), &url).await;
         let control = Control::new(&owner, root.path().into());
-        let target = thread(&control).await;
+        let agents = root.path().join("AGENTS.md");
+        std::fs::write(&agents, PROJECT).unwrap();
+        let target = request(&control, Command::ThreadCreate(ThreadCreateArgs {
+            agents: Some(agents.to_str().unwrap().into()),
+            cwd: None, parent_thread_id: None, connection: None, model: None, effort: None,
+        })).await["thread_id"].as_str().unwrap().to_owned();
         let other = thread(&control).await;
         let first = component(&control, &target, "fixture", None).await;
         let replacement = component(&control, &target, "fixture", None).await;
@@ -666,21 +672,24 @@ async fn component_registration_is_exact_thread_and_owner_scoped() {
         );
         send(&control, &other, "ordinary prompt on other Thread").await;
         let call = incoming(&control, &mut receive).await;
-        assert!(!includes_note(&call.body));
+        assert!(position(&call.body, NOTE).is_none());
         call.reply.send((200, answer("done"))).unwrap();
         completed_run(&control, &other).await;
         send(&control, &target, "ordinary prompt on associated Thread").await;
         let call = incoming(&control, &mut receive).await;
-        assert!(includes_note(&call.body));
+        assert!(position(&call.body, PROJECT).unwrap() < position(&call.body, NOTE).unwrap());
         assert_eq!(
             component(&control, &target, "fixture", Some(replacement_id)).await["removed"],
             true
         );
-        call.reply.send((200, answer("done"))).unwrap();
+        call.reply.send((200, json!({"id":"tool-response","status":"completed","output":[{"type":"function_call","call_id":"component-check","name":"shell","arguments":json!({"command":"echo component-check"}).to_string()}]}))).unwrap();
+        let continuation = incoming(&control, &mut receive).await;
+        assert!(position(&continuation.body, PROJECT).unwrap() < position(&continuation.body, NOTE).unwrap());
+        continuation.reply.send((200, answer("done"))).unwrap();
         completed_run(&control, &target).await;
         send(&control, &target, "ordinary prompt after Close").await;
         let call = incoming(&control, &mut receive).await;
-        assert!(!includes_note(&call.body));
+        assert!(position(&call.body, NOTE).is_none());
         call.reply.send((200, answer("done"))).unwrap();
         completed_run(&control, &target).await;
         control.shutdown().await.unwrap();
