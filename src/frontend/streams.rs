@@ -490,8 +490,12 @@ mod tests {
     /// The native install path for saved nodes, then the preview seal.
     async fn enrich(control: &Control, nodes: &mut [UiNode], width: u16) -> Result<(), ApiError> {
         let _ = width;
-        crate::frontend::window_facts::apply_saved(control, nodes, crate::config::UiLanguage::Ja)
-            .await?;
+        crate::frontend::window_facts::apply_saved(
+            control,
+            nodes,
+            crate::shared::startup::UiLanguage::Ja,
+        )
+        .await?;
         seal_nodes(nodes).await
     }
     use crate::{
@@ -626,7 +630,7 @@ mod tests {
         crate::frontend::window_facts::apply_saved(
             &control,
             &mut nodes,
-            crate::config::UiLanguage::Ja,
+            crate::shared::startup::UiLanguage::Ja,
         )
         .await
         .unwrap();

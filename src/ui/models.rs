@@ -1,8 +1,8 @@
 //! A live model picker; no built-in model/capability catalog.
 use super::i18n::local;
 use super::*;
-use crate::config::UiLanguage;
 use crate::protocol::ThreadSetArgs;
+use crate::shared::startup::UiLanguage;
 
 pub(super) struct ModelPicker {
     language: UiLanguage,
@@ -610,7 +610,7 @@ mod wheel_tests {
 #[cfg(test)]
 mod language_rendering_tests {
     use super::*;
-    use crate::config::UiLanguage;
+    use crate::shared::startup::UiLanguage;
 
     #[tokio::test]
     async fn live_connections_tui_reads_the_registry_without_recreating_its_state() {

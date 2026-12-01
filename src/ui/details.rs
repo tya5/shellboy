@@ -4,7 +4,7 @@ use super::key_hints::Action;
 use super::popup::Item as ListItem;
 use super::theme;
 use super::{ThreadView, UiAction, UiNode, popup};
-use crate::config::UiLanguage;
+use crate::shared::startup::UiLanguage;
 use crate::{
     presentation::{PresentationField, PresentationKind},
     protocol::HistoryBody,
@@ -1461,7 +1461,7 @@ impl Details {
         frame: &mut Frame<'_>,
         area: Rect,
         view: &ThreadView,
-        language: crate::config::UiLanguage,
+        language: crate::shared::startup::UiLanguage,
         budget: usize,
     ) -> Vec<crate::terminal_links::LinkRegion> {
         if !matches!(self.mode, Mode::Original) || self.copy_choices.is_some() {
@@ -2192,8 +2192,8 @@ mod tests {
     #[test]
     fn detail_footer_uses_configured_language_in_the_actual_ui() {
         for (language, expected) in [
-            (crate::config::UiLanguage::En, "Esc Back"),
-            (crate::config::UiLanguage::Ja, "Esc 戻る"),
+            (crate::shared::startup::UiLanguage::En, "Esc Back"),
+            (crate::shared::startup::UiLanguage::Ja, "Esc 戻る"),
         ] {
             let mut ui = state();
             ui.config.ui.language = language;
@@ -2849,7 +2849,7 @@ mod tests {
                     frame,
                     frame.area(),
                     ui.view(),
-                    crate::config::UiLanguage::Ja,
+                    crate::shared::startup::UiLanguage::Ja,
                     0,
                 );
             })
@@ -2962,7 +2962,7 @@ mod tests {
                         frame,
                         frame.area(),
                         ui.view(),
-                        crate::config::UiLanguage::Ja,
+                        crate::shared::startup::UiLanguage::Ja,
                         0,
                     );
                 })
@@ -3000,7 +3000,7 @@ mod tests {
                         frame,
                         frame.area(),
                         ui.view(),
-                        crate::config::UiLanguage::Ja,
+                        crate::shared::startup::UiLanguage::Ja,
                         0,
                     );
                 })
@@ -3021,7 +3021,7 @@ mod tests {
                         frame,
                         frame.area(),
                         ui.view(),
-                        crate::config::UiLanguage::Ja,
+                        crate::shared::startup::UiLanguage::Ja,
                         0,
                     );
                 })
@@ -3031,7 +3031,7 @@ mod tests {
     }
     #[test]
     fn details_draws_typed_deep_omission_under_language_and_glyph_policy() {
-        use crate::config::UiLanguage::{En, Ja};
+        use crate::shared::startup::UiLanguage::{En, Ja};
         use crate::ui::text_width::{clear_terminal_width, set_terminal_width};
         let deep = (0..10).fold(
             serde_json::json!("hidden"),
@@ -3121,7 +3121,7 @@ mod tests {
                     frame,
                     frame.area(),
                     ui.view(),
-                    crate::config::UiLanguage::Ja,
+                    crate::shared::startup::UiLanguage::Ja,
                     0,
                 );
             })
@@ -3170,7 +3170,7 @@ mod tests {
                     frame,
                     frame.area(),
                     ui.view(),
-                    crate::config::UiLanguage::Ja,
+                    crate::shared::startup::UiLanguage::Ja,
                     0,
                 );
             })
@@ -3226,7 +3226,7 @@ mod tests {
                     frame,
                     frame.area(),
                     ui.view(),
-                    crate::config::UiLanguage::Ja,
+                    crate::shared::startup::UiLanguage::Ja,
                     0,
                 );
             })
@@ -3303,7 +3303,7 @@ mod tests {
                         frame,
                         frame.area(),
                         ui.view(),
-                        crate::config::UiLanguage::Ja,
+                        crate::shared::startup::UiLanguage::Ja,
                         0,
                     )
                 })
@@ -3361,7 +3361,7 @@ mod tests {
                     frame,
                     frame.area(),
                     ui.view(),
-                    crate::config::UiLanguage::Ja,
+                    crate::shared::startup::UiLanguage::Ja,
                     0,
                 );
             })
@@ -3419,7 +3419,7 @@ mod tests {
                     frame,
                     frame.area(),
                     ui.view(),
-                    crate::config::UiLanguage::Ja,
+                    crate::shared::startup::UiLanguage::Ja,
                     0,
                 );
             })
@@ -3487,7 +3487,7 @@ mod tests {
                         frame,
                         frame.area(),
                         ui.view(),
-                        crate::config::UiLanguage::Ja,
+                        crate::shared::startup::UiLanguage::Ja,
                         0,
                     );
                 })
@@ -3648,7 +3648,7 @@ mod tests {
                             frame,
                             frame.area(),
                             ui.view(),
-                            crate::config::UiLanguage::Ja,
+                            crate::shared::startup::UiLanguage::Ja,
                             0,
                         );
                     })
@@ -3757,7 +3757,7 @@ mod tests {
                     frame,
                     frame.area(),
                     ui.view(),
-                    crate::config::UiLanguage::Ja,
+                    crate::shared::startup::UiLanguage::Ja,
                     0,
                 );
             })

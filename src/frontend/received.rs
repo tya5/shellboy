@@ -4,8 +4,8 @@ use super::*;
 use crate::history::display_source::received_body as body;
 mod list;
 use crate::{
-    config::UiLanguage,
     presentation::{EventClass, PresentationKind},
+    shared::startup::UiLanguage,
 };
 
 pub(super) const ROLE: &str = "received_response";
@@ -393,7 +393,7 @@ mod tests {
                 message,
                 crate::presentation::messages::Message::Text(expected)
             );
-            let english = message.render(crate::config::UiLanguage::En);
+            let english = message.render(crate::shared::startup::UiLanguage::En);
             assert!(english.is_ascii(), "{english}");
             assert!(english.contains("/received list"));
             assert_eq!(node.text, "RAW_RESPONSE");

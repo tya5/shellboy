@@ -2,7 +2,7 @@ use serde_json::json;
 use shellboy::{history::text_of_payload, presentation::*};
 
 fn japanese_tool_heading(tool: &ToolPresentation) -> String {
-    messages::tool_heading(tool, false, shellboy::config::UiLanguage::Ja)
+    messages::tool_heading(tool, false, shellboy::shared::startup::UiLanguage::Ja)
 }
 
 #[test]
@@ -54,7 +54,7 @@ fn saved_removed_child_events_fall_back_to_generic_event_display() {
         assert_eq!(projected.kind, PresentationKind::Event, "{kind}");
         assert_eq!(projected.title, "その他の状態変更", "{kind}");
         assert_eq!(
-            messages::event_title(kind, shellboy::config::UiLanguage::En),
+            messages::event_title(kind, shellboy::shared::startup::UiLanguage::En),
             "Other state change",
             "{kind}"
         );
@@ -269,12 +269,12 @@ fn generated_tool_heading_keeps_english_and_japanese_renderers_distinct() {
         exit_code: Some(7),
         ..Default::default()
     };
-    let english = messages::tool_heading(&tool, false, shellboy::config::UiLanguage::En);
-    let japanese = messages::tool_heading(&tool, false, shellboy::config::UiLanguage::Ja);
+    let english = messages::tool_heading(&tool, false, shellboy::shared::startup::UiLanguage::En);
+    let japanese = messages::tool_heading(&tool, false, shellboy::shared::startup::UiLanguage::Ja);
     assert_eq!(tool.heading(), english);
     assert_eq!(
         tool.call_heading(),
-        messages::tool_heading(&tool, true, shellboy::config::UiLanguage::En)
+        messages::tool_heading(&tool, true, shellboy::shared::startup::UiLanguage::En)
     );
     assert!(english.contains("Exit 7"), "{english}");
     assert!(!english.contains("終了"), "{english}");
@@ -289,8 +289,10 @@ fn safe_detail_depth_fallback_uses_the_selected_ui_language() {
         source = json!({"nested":source});
     }
     let before = source.clone();
-    let english = safe_detail_value_for_language(source.clone(), shellboy::config::UiLanguage::En);
-    let japanese = safe_detail_value_for_language(source.clone(), shellboy::config::UiLanguage::Ja);
+    let english =
+        safe_detail_value_for_language(source.clone(), shellboy::shared::startup::UiLanguage::En);
+    let japanese =
+        safe_detail_value_for_language(source.clone(), shellboy::shared::startup::UiLanguage::Ja);
     assert!(
         english
             .to_string()
@@ -305,10 +307,12 @@ fn safe_detail_depth_fallback_uses_the_selected_ui_language() {
     for _ in 0..34 {
         array_source = json!([array_source]);
     }
-    let english_array =
-        safe_detail_value_for_language(array_source.clone(), shellboy::config::UiLanguage::En);
+    let english_array = safe_detail_value_for_language(
+        array_source.clone(),
+        shellboy::shared::startup::UiLanguage::En,
+    );
     let japanese_array =
-        safe_detail_value_for_language(array_source, shellboy::config::UiLanguage::Ja);
+        safe_detail_value_for_language(array_source, shellboy::shared::startup::UiLanguage::Ja);
     assert!(
         english_array
             .to_string()
@@ -1320,7 +1324,7 @@ fn auto_unarchive_event_has_a_title_and_is_a_visible_change_not_unknown() {
     assert_eq!(
         shellboy::presentation::messages::event_title(
             "thread_unarchived",
-            shellboy::config::UiLanguage::En
+            shellboy::shared::startup::UiLanguage::En
         ),
         "Unarchived"
     );
@@ -1543,7 +1547,7 @@ fn markdown_table_borders_are_invariant_without_rewriting_user_glyphs() {
 
 #[test]
 fn a_parent_move_shows_before_and_after_in_both_languages_and_detach_reads_as_unset() {
-    use shellboy::config::UiLanguage;
+    use shellboy::shared::startup::UiLanguage;
     for (before, after, ja, en) in [
         (
             json!({"parent_id":"a"}),

@@ -476,7 +476,7 @@ mod tests {
 
     #[test]
     fn tui_outline_renders_typed_facts_without_rewriting_literal_ellipsis() {
-        use crate::config::UiLanguage;
+        use crate::shared::startup::UiLanguage;
         use crate::ui::text_width::{clear_terminal_width, set_terminal_width};
         let mut deep = serde_json::json!("hidden");
         for _ in 0..10 {

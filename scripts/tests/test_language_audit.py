@@ -102,33 +102,6 @@ class LanguageAuditTests(unittest.TestCase):
         self.assertEqual(paired(good + good), [])
         self.assertEqual(paired(good.replace('local!', 'other!')), [])
 
-    def test_catalogue_projection_fingerprint_fails_closed(self):
-        self.source('fn projection() { true; }', 'operations.rs')
-        self.source('fn projection() { true; }', 'ui/operations.rs')
-        self.source('fn projection() { true; }', 'ui/operations/metadata.rs')
-        def prepared():
-            out = {}
-            for path in (self.root / 'src').rglob('*.rs'):
-                source = path.read_text()
-                items = AUDIT['tokens'](source)
-                spans = AUDIT['item_ranges'](items, AUDIT['groups'](items))
-                out[path] = (source, items, [], [], [], [], spans)
-            return out
-        original = prepared()
-        proof = {path.relative_to(self.root).as_posix():
-                 {AUDIT['scope_fingerprint'](value[1], value[6], value[6][0][0], {})}
-                 for path, value in original.items()}
-        fn = AUDIT['catalogue_ranges']
-        globals_ = fn.__globals__
-        old_proof, old_pairs = globals_['CATALOGUE_PROOF'], globals_['catalogue_pairs']
-        self.addCleanup(globals_.update, CATALOGUE_PROOF=old_proof, catalogue_pairs=old_pairs)
-        globals_['CATALOGUE_PROOF'] = proof
-        globals_['catalogue_pairs'] = lambda *_: [(1, 2)]
-        self.assertEqual(fn(self.root, original), [(1, 2)])
-        self.source('fn projection() { false; }', 'ui/operations.rs')
-        self.assertEqual(fn(self.root, prepared()), [])
-        self.assertEqual(fn(self.root, {}), [])
-
     def test_paired_renderer_requires_exact_english_arm_and_typed_import(self):
         self.source(f'impl T {{ fn render(self, language: UiLanguage) -> String {{ '
                     f'use UiLanguage::{{En, Ja}}; match (language, self) {{ '

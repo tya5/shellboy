@@ -566,7 +566,7 @@ enum RebaseFailure {
     DifferentReasoning,
 }
 impl RebaseFailure {
-    fn message(self, language: crate::config::UiLanguage) -> &'static str {
+    fn message(self, language: crate::shared::startup::UiLanguage) -> &'static str {
         use crate::ui::i18n::local;
         match self {
             Self::Unavailable => local!(
@@ -661,7 +661,7 @@ fn corresponding_offset(
 }
 pub(super) async fn rebase(
     owner: super::native_history::Owner<'_>,
-    language: crate::config::UiLanguage,
+    language: crate::shared::startup::UiLanguage,
     updates: &dyn super::UpdateTarget,
     request: crate::ui::StreamRebase,
     width: u16,
@@ -693,10 +693,10 @@ pub(super) async fn rebase(
         Err(reason) => (
             0,
             match language {
-                crate::config::UiLanguage::Ja => {
+                crate::shared::startup::UiLanguage::Ja => {
                     format!("{}。確定本文の先頭を表示しました", reason.message(language))
                 }
-                crate::config::UiLanguage::En => format!(
+                crate::shared::startup::UiLanguage::En => format!(
                     "{}. Showing the beginning of the saved body",
                     reason.message(language)
                 ),
@@ -745,7 +745,7 @@ mod anchor_tests {
     }
     #[test]
     fn rebase_failures_are_localized_without_inspecting_user_text() {
-        use crate::config::UiLanguage;
+        use crate::shared::startup::UiLanguage;
         assert_eq!(
             RebaseFailure::DifferentBody.message(UiLanguage::Ja),
             "生成途中と確定本文が異なる"

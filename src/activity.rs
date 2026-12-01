@@ -55,8 +55,8 @@ impl ActivityPhase {
         }
     }
 
-    pub fn column_label_for(self, language: crate::config::UiLanguage) -> &'static str {
-        if language == crate::config::UiLanguage::Ja {
+    pub fn column_label_for(self, language: crate::shared::startup::UiLanguage) -> &'static str {
+        if language == crate::shared::startup::UiLanguage::Ja {
             return self.column_label();
         }
         match self {
@@ -102,8 +102,8 @@ impl ActivityPhase {
         }
     }
 
-    pub fn label_for(self, language: crate::config::UiLanguage) -> &'static str {
-        if language == crate::config::UiLanguage::Ja {
+    pub fn label_for(self, language: crate::shared::startup::UiLanguage) -> &'static str {
+        if language == crate::shared::startup::UiLanguage::Ja {
             return self.label();
         }
         match self {
@@ -197,17 +197,20 @@ mod tests {
             Running
         );
         assert_eq!(serde_json::to_value(Background).unwrap(), "background");
-        assert_eq!(Idle.column_label_for(crate::config::UiLanguage::En), "Idle");
         assert_eq!(
-            Idle.label_for(crate::config::UiLanguage::En),
+            Idle.column_label_for(crate::shared::startup::UiLanguage::En),
+            "Idle"
+        );
+        assert_eq!(
+            Idle.label_for(crate::shared::startup::UiLanguage::En),
             "Ready for input"
         );
         assert_eq!(
-            Idle.column_label_for(crate::config::UiLanguage::Ja),
+            Idle.column_label_for(crate::shared::startup::UiLanguage::Ja),
             "未実行"
         );
         assert_eq!(
-            Idle.label_for(crate::config::UiLanguage::Ja),
+            Idle.label_for(crate::shared::startup::UiLanguage::Ja),
             "入力できます"
         );
     }

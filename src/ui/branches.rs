@@ -7,8 +7,8 @@
 use super::i18n::local;
 use super::popup;
 use super::text_width::{UnicodeWidthStr, glyphs};
-use crate::config::UiLanguage;
 use crate::presentation::branch_marker::BranchState;
+use crate::shared::startup::UiLanguage;
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::{Frame, layout::Rect, text::Line};
 use serde_json::Value;

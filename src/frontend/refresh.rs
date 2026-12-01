@@ -594,8 +594,8 @@ mod tests {
         };
         // Page projection follows the owner's configured UI language.
         let resumed = match control.store.config.ui.language {
-            crate::config::UiLanguage::Ja => "復旧再開",
-            crate::config::UiLanguage::En => "Resume",
+            crate::shared::startup::UiLanguage::Ja => "復旧再開",
+            crate::shared::startup::UiLanguage::En => "Resume",
         };
         let event = nodes
             .iter()

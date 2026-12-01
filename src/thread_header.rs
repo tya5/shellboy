@@ -275,7 +275,7 @@ impl RawHeader {
             let (value, _, outcome) = title.prepare_outcome();
             fallback = outcome;
             details.title = outcome.map_or(value, |kind| {
-                title_fallback(kind, crate::config::UiLanguage::En)
+                title_fallback(kind, crate::shared::startup::UiLanguage::En)
             });
         }
         details.context = Some(ExecutionContext {
@@ -314,16 +314,19 @@ impl RawHeader {
     pub(crate) fn prepare(&self) -> ThreadDetails {
         self.prepare_inspection().0
     }
-    pub(crate) fn prepare_for_ui(&self, language: crate::config::UiLanguage) -> ThreadDetails {
+    pub(crate) fn prepare_for_ui(
+        &self,
+        language: crate::shared::startup::UiLanguage,
+    ) -> ThreadDetails {
         self.prepare_inspection_in(language).0
     }
     #[cfg(test)]
     pub(crate) fn prepare_inspection(&self) -> (ThreadDetails, Vec<String>) {
-        self.prepare_inspection_in(crate::config::UiLanguage::Ja)
+        self.prepare_inspection_in(crate::shared::startup::UiLanguage::Ja)
     }
     pub(crate) fn prepare_inspection_in(
         &self,
-        language: crate::config::UiLanguage,
+        language: crate::shared::startup::UiLanguage,
     ) -> (ThreadDetails, Vec<String>) {
         let mut details = self.details.clone();
         if let Some(coverage) = details.display_coverage.take() {
@@ -362,13 +365,13 @@ impl RawHeader {
         (details, limited)
     }
 }
-fn recovery_coverage_notice(language: crate::config::UiLanguage) -> String {
+fn recovery_coverage_notice(language: crate::shared::startup::UiLanguage) -> String {
     match language {
-        crate::config::UiLanguage::Ja => {
+        crate::shared::startup::UiLanguage::Ja => {
             "取得範囲外: 保存された復旧理由は64KiBを超えています。Turn原文で確認してください。"
                 .into()
         }
-        crate::config::UiLanguage::En => {
+        crate::shared::startup::UiLanguage::En => {
             "Saved recovery reason exceeds 64 KiB; inspect the original Turn.".into()
         }
     }
@@ -376,9 +379,9 @@ fn recovery_coverage_notice(language: crate::config::UiLanguage) -> String {
 
 pub(crate) fn title_fallback(
     fallback: TitleFallback,
-    language: crate::config::UiLanguage,
+    language: crate::shared::startup::UiLanguage,
 ) -> String {
-    use crate::config::UiLanguage::{En, Ja};
+    use crate::shared::startup::UiLanguage::{En, Ja};
     match (language, fallback) {
         (En, TitleFallback::Limited) => "Untitled (original text is outside the captured range)",
         (En, TitleFallback::Untitled) => "Untitled",
@@ -391,14 +394,18 @@ pub(crate) fn title_fallback(
 }
 
 impl TitleWitness {
-    fn prepare_for_ui(&self, language: crate::config::UiLanguage) -> String {
+    fn prepare_for_ui(&self, language: crate::shared::startup::UiLanguage) -> String {
         let (value, _, fallback) = self.prepare_outcome();
         match (language, fallback) {
-            (crate::config::UiLanguage::En, Some(TitleFallback::Limited)) => {
+            (crate::shared::startup::UiLanguage::En, Some(TitleFallback::Limited)) => {
                 "Untitled (original text is outside the captured range)".into()
             }
-            (crate::config::UiLanguage::En, Some(TitleFallback::Untitled)) => "Untitled".into(),
-            (crate::config::UiLanguage::En, Some(TitleFallback::NotSent)) => "Not sent".into(),
+            (crate::shared::startup::UiLanguage::En, Some(TitleFallback::Untitled)) => {
+                "Untitled".into()
+            }
+            (crate::shared::startup::UiLanguage::En, Some(TitleFallback::NotSent)) => {
+                "Not sent".into()
+            }
             _ => value,
         }
     }
@@ -462,7 +469,7 @@ mod tests {
     }
     #[test]
     fn synthetic_title_fallbacks_localize_only_in_the_ui_projection() {
-        use crate::config::UiLanguage::{En, Ja};
+        use crate::shared::startup::UiLanguage::{En, Ja};
         let unsent = TitleWitness::default();
         assert_eq!(unsent.prepare_outcome().0, "未送信");
         assert_eq!(unsent.prepare_for_ui(Ja), "未送信");

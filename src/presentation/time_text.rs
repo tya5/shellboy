@@ -26,9 +26,9 @@ pub fn elapsed_text(ms: u64, tenths: bool) -> String {
 pub fn elapsed_text_localized(
     ms: u64,
     tenths: bool,
-    language: crate::config::UiLanguage,
+    language: crate::shared::startup::UiLanguage,
 ) -> String {
-    if language == crate::config::UiLanguage::Ja {
+    if language == crate::shared::startup::UiLanguage::Ja {
         return elapsed_text(ms, tenths);
     }
     let seconds = ms / 1000;
@@ -50,9 +50,9 @@ pub fn ended_text_localized(
     at: Option<&chrono::DateTime<chrono::FixedOffset>>,
     now: chrono::DateTime<chrono::Utc>,
     offset: chrono::FixedOffset,
-    language: crate::config::UiLanguage,
+    language: crate::shared::startup::UiLanguage,
 ) -> String {
-    if at.is_none() && language == crate::config::UiLanguage::En {
+    if at.is_none() && language == crate::shared::startup::UiLanguage::En {
         "End time unavailable".into()
     } else {
         ended_text(at, now, offset)
@@ -107,7 +107,7 @@ mod tests {
     }
     #[test]
     fn localized_elapsed_preserves_japanese_and_uses_ascii_english() {
-        use crate::config::UiLanguage::{En, Ja};
+        use crate::shared::startup::UiLanguage::{En, Ja};
         for (ms, tenths, english) in [
             (0, false, "0s"),
             (400, true, "0.4s"),
@@ -127,7 +127,7 @@ mod tests {
     }
     #[test]
     fn localized_end_does_not_rewrite_timestamps() {
-        use crate::config::UiLanguage::{En, Ja};
+        use crate::shared::startup::UiLanguage::{En, Ja};
         let at = chrono::DateTime::parse_from_rfc3339("2026-10-31T12:16:00Z").unwrap();
         let now = at.with_timezone(&chrono::Utc);
         let offset = chrono::FixedOffset::east_opt(9 * 3600).unwrap();

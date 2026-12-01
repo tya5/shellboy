@@ -1,6 +1,6 @@
 use serde_json::Value;
-use shellboy::config::UiLanguage;
 use shellboy::config_setup::{MINIMAL, TEMPLATE, report};
+use shellboy::shared::startup::UiLanguage;
 use std::{path::Path, process::Command};
 
 fn command(home: &Path) -> Command {
@@ -328,7 +328,7 @@ fn setup_report_is_pure_and_minimal_template_matches_bundled_defaults() {
     assert!(Config::parse("[indexing]\nauto_history='off'").is_err());
     let config = Config::parse(MINIMAL).unwrap();
     let full = Config::parse(TEMPLATE).unwrap();
-    assert_eq!(full.ui.language, shellboy::config::UiLanguage::En);
+    assert_eq!(full.ui.language, shellboy::shared::startup::UiLanguage::En);
     assert_eq!(config.default_connection, full.default_connection);
     assert_eq!(config.default_model, full.default_model);
     assert_eq!(
@@ -398,9 +398,10 @@ fn init_never_follows_existing_or_dangling_symlinks() {
 #[tokio::test]
 async fn first_send_failure_has_source_and_missing_details_and_localized_next_actions() {
     use shellboy::{
-        config::{Config, ConfigSource, UiLanguage},
+        config::{Config, ConfigSource},
         control::db::Store,
         protocol::ThreadCreateArgs,
+        shared::startup::UiLanguage,
         storage::DbWorker,
     };
     use std::sync::Arc;

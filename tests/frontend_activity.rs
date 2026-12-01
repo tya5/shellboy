@@ -19,7 +19,7 @@ async fn thread_get_projection(store: &Store, thread: &str) -> Projection {
     };
     let details: ThreadDetails =
         serde_json::from_value(store.execute(request, None).await.unwrap().result).unwrap();
-    activity::from_thread_activity(details.activity, shellboy::config::UiLanguage::Ja)
+    activity::from_thread_activity(details.activity, shellboy::shared::startup::UiLanguage::Ja)
 }
 
 async fn projection(db: &DbWorker) -> Projection {
@@ -61,7 +61,7 @@ async fn automatic_reduction_summary_survives_later_failures_without_crossing_ge
     }).await.unwrap();
     let observed = projection(&db).await;
     let summary = observed.snapshot.context_reduction.unwrap();
-    let summary_ja = summary.localized(shellboy::config::UiLanguage::Ja);
+    let summary_ja = summary.localized(shellboy::shared::startup::UiLanguage::Ja);
     assert!(summary_ja.contains("spill 3組"));
     assert!(summary_ja.contains("省略 7件"));
     assert!(summary_ja.contains("90000>40000"));
@@ -99,7 +99,7 @@ async fn automatic_reduction_summary_survives_later_failures_without_crossing_ge
         shown.push('\n');
     }
     assert!(
-        shown.contains(&summary.localized(shellboy::config::UiLanguage::En)),
+        shown.contains(&summary.localized(shellboy::shared::startup::UiLanguage::En)),
         "{shown}"
     );
     // The current attempt has no automatic_trim; earlier evidence remains in
@@ -112,7 +112,7 @@ async fn automatic_reduction_summary_survives_later_failures_without_crossing_ge
             .snapshot
             .context_reduction
             .unwrap()
-            .localized(shellboy::config::UiLanguage::Ja),
+            .localized(shellboy::shared::startup::UiLanguage::Ja),
         summary_ja
     );
     change(&db, "UPDATE turn SET generation=3;").await;
@@ -392,7 +392,7 @@ async fn wall_clock_changes_do_not_change_ui_observation_time_or_saved_shell_mea
         Ok(())
     }).await.unwrap();
     let mut config = Config::default();
-    config.ui.language = shellboy::config::UiLanguage::Ja;
+    config.ui.language = shellboy::shared::startup::UiLanguage::Ja;
     let mut state = UiState::new(&config, root.path().into());
     state.select_thread("t".into());
     let generation = state.view().generation;
@@ -613,7 +613,7 @@ async fn human_model_failure_message_keeps_saved_error_and_does_not_guess_prefix
     assert_eq!(recovery.stage, "モデル要求");
     assert_eq!(recovery.message, model.message);
     let mut config = shellboy::config::Config::default();
-    config.ui.language = shellboy::config::UiLanguage::Ja;
+    config.ui.language = shellboy::shared::startup::UiLanguage::Ja;
     let mut ui = shellboy::ui::UiState::new(&config, root.path().into());
     ui.select_thread("t".into());
     let snapshot = projection(&db).await.snapshot;

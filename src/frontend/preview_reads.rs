@@ -1,5 +1,5 @@
 //! Untimed, bounded preview preparation in the existing frontend read workers.
-use crate::{config::UiLanguage, protocol::*};
+use crate::{protocol::*, shared::startup::UiLanguage};
 
 pub(super) struct Source<'a> {
     pub thread: &'a str,
@@ -172,7 +172,7 @@ mod terminal_refresh_tests {
             crate::frontend::window_facts::apply_saved(
                 &control,
                 &mut nodes,
-                crate::config::UiLanguage::Ja,
+                crate::shared::startup::UiLanguage::Ja,
             )
             .await
             .unwrap();

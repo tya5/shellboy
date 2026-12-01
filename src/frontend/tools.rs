@@ -203,8 +203,12 @@ mod identity_tests {
     use serde_json::json;
 
     async fn enrich(control: &Control, nodes: &mut [UiNode]) -> Result<(), ApiError> {
-        crate::frontend::window_facts::apply_saved(control, nodes, crate::config::UiLanguage::Ja)
-            .await
+        crate::frontend::window_facts::apply_saved(
+            control,
+            nodes,
+            crate::shared::startup::UiLanguage::Ja,
+        )
+        .await
     }
     #[tokio::test]
     async fn saved_group_and_node_relations_resolve_repeated_calls_without_global_fallback() {

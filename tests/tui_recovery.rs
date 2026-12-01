@@ -187,7 +187,7 @@ async fn recovery_retry_new_instruction_and_stop_keep_current_targets_and_saved_
         .unwrap();
         let control = Control::new(&owner, root.path().into());
         let mut ui_config = control.store.config.as_ref().clone();
-        ui_config.ui.language = shellboy::config::UiLanguage::Ja;
+        ui_config.ui.language = shellboy::shared::startup::UiLanguage::Ja;
         let mut ui = UiState::new(&ui_config, root.path().into());
         let (rpc, receive) = mpsc::channel(16);
         let server = LocalServer::bind(&owner, rpc).await.unwrap();
@@ -281,20 +281,20 @@ async fn recovery_retry_new_instruction_and_stop_keep_current_targets_and_saved_
                     deliver(&sender, actions);
                     next = request_with_ui(&mut requests, &incoming, &mut ui, &sender).await;
                     match ui_config.ui.language {
-                        shellboy::config::UiLanguage::Ja => {
+                        shellboy::shared::startup::UiLanguage::Ja => {
                             ("記録したモデル失敗2件", "second recovery failure")
                         }
-                        shellboy::config::UiLanguage::En => (
+                        shellboy::shared::startup::UiLanguage::En => (
                             "2 model failures recorded before resume",
                             "second recovery failure",
                         ),
                     }
                 } else {
                     match ui_config.ui.language {
-                        shellboy::config::UiLanguage::Ja => {
+                        shellboy::shared::startup::UiLanguage::Ja => {
                             ("記録したモデル失敗1件", "fixture recovery failure")
                         }
-                        shellboy::config::UiLanguage::En => (
+                        shellboy::shared::startup::UiLanguage::En => (
                             "1 model failure recorded before resume",
                             "fixture recovery failure",
                         ),
@@ -438,7 +438,7 @@ async fn multiple_calls_keep_source_order_numbers_commands_background_and_cancel
     .unwrap();
     let control = Control::new(&owner, root.path().into());
     let mut ui_config = control.store.config.as_ref().clone();
-    ui_config.ui.language = shellboy::config::UiLanguage::Ja;
+    ui_config.ui.language = shellboy::shared::startup::UiLanguage::Ja;
     let mut ui = UiState::new(&ui_config, root.path().into());
     let (rpc, receive) = mpsc::channel(16);
     let server = LocalServer::bind(&owner, rpc).await.unwrap();

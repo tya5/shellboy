@@ -33,7 +33,7 @@ pub struct ThreadDisplayTime {
     pub time: String,
 }
 
-use crate::config::UiLanguage;
+use crate::shared::startup::UiLanguage;
 #[derive(Clone, Copy)]
 enum BrowserText {
     ResyncHistory,
@@ -1239,7 +1239,7 @@ impl ThreadBrowser {
     }
 
     fn notice_for_language(&self) -> Option<&str> {
-        if self.language == crate::config::UiLanguage::En {
+        if self.language == crate::shared::startup::UiLanguage::En {
             self.notice_en.as_deref().or(self.notice.as_deref())
         } else {
             self.notice.as_deref()
@@ -5503,13 +5503,13 @@ mod patch_tests {
         let mut browser = ThreadBrowser::default();
         let generation = browser.generation;
         assert!(browser.resync_with_translation(generation, japanese.into(), Some(english.into())));
-        browser.language = crate::config::UiLanguage::En;
+        browser.language = crate::shared::startup::UiLanguage::En;
         assert_eq!(browser.notice_for_language(), Some(english));
         assert!(browser.notice_for_language().unwrap().is_ascii());
-        browser.language = crate::config::UiLanguage::Ja;
+        browser.language = crate::shared::startup::UiLanguage::Ja;
         assert_eq!(browser.notice_for_language(), Some(japanese));
         browser.notice("Provider response: 原文維持".into());
-        browser.language = crate::config::UiLanguage::En;
+        browser.language = crate::shared::startup::UiLanguage::En;
         assert_eq!(
             browser.notice_for_language(),
             Some("Provider response: 原文維持")

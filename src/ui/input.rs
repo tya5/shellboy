@@ -1,6 +1,6 @@
 //! Pure composer display and cursor projection; canonical input stays unchanged.
 use super::{DraftSnapshot, draft, theme};
-use crate::config::UiLanguage;
+use crate::shared::startup::UiLanguage;
 use crate::ui::text_width::UnicodeWidthStr;
 use ratatui::{
     style::{Modifier, Style},

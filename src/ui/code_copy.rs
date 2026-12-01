@@ -1,6 +1,6 @@
 //! A transient canonical-code chooser hosted by the existing Details overlay.
 use super::*;
-use crate::config::UiLanguage;
+use crate::shared::startup::UiLanguage;
 
 pub(crate) fn caption(index: usize, syntax: &str) -> String {
     caption_in(index, syntax, UiLanguage::En)

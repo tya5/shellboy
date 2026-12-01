@@ -2,10 +2,10 @@
 use super::history_items::{ItemKey, ItemRegion};
 use super::theme;
 use super::{ThreadView, UiNode, rendered_node_text};
-use crate::config::UiLanguage;
 use crate::presentation::messages::{Message, Text, row_label};
 use crate::presentation::rows::{RowGroup, RowKind, blank_between};
 use crate::presentation::{BlockKind, OutputStream, PresentationKind};
+use crate::shared::startup::UiLanguage;
 use ratatui::{
     layout::Rect,
     style::{Color, Modifier, Style},

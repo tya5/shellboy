@@ -70,20 +70,20 @@ fn has_live_work(activity: &ThreadActivity) -> bool {
 /// live work rows.
 pub fn from_thread_activity(
     activity: Option<ThreadActivity>,
-    language: crate::config::UiLanguage,
+    language: crate::shared::startup::UiLanguage,
 ) -> Projection {
     prepare_in(activity, None, language)
 }
 
 #[cfg(test)]
 pub(super) fn prepare(activity: Option<ThreadActivity>) -> Projection {
-    from_thread_activity(activity, crate::config::UiLanguage::Ja)
+    from_thread_activity(activity, crate::shared::startup::UiLanguage::Ja)
 }
 
 pub(super) fn prepare_in(
     activity: Option<ThreadActivity>,
     live_work: Option<super::live_work::RawLiveWork>,
-    language: crate::config::UiLanguage,
+    language: crate::shared::startup::UiLanguage,
 ) -> Projection {
     let Some(ThreadActivity {
         run,
@@ -162,7 +162,7 @@ pub(super) fn prepare_in(
                 .map(crate::config_setup::tui_error)
                 .unwrap_or_else(|| {
                     crate::ui::activity::saved_recovery_reason_unavailable(
-                        crate::config::UiLanguage::Ja,
+                        crate::shared::startup::UiLanguage::Ja,
                     )
                     .into()
                 });
@@ -236,16 +236,18 @@ pub(super) fn prepare_in(
                     let separator = crate::ui::text_width::glyphs::separator();
                     format!(
                         "{}{separator}retry {retries}/{retry_limit}{separator}request {request_bytes}B{separator}tool {tool_bytes}B",
-                        stage.localized(crate::config::UiLanguage::Ja)
+                        stage.localized(crate::shared::startup::UiLanguage::Ja)
                     )
                 } else {
-                    stage.localized(crate::config::UiLanguage::Ja).into()
+                    stage
+                        .localized(crate::shared::startup::UiLanguage::Ja)
+                        .into()
                 },
                 stage_kind: Some(stage),
                 stage_details,
                 message: if message_is_fallback {
                     crate::ui::activity::saved_recovery_reason_unavailable(
-                        crate::config::UiLanguage::Ja,
+                        crate::shared::startup::UiLanguage::Ja,
                     )
                     .into()
                 } else {
@@ -467,12 +469,12 @@ mod tests {
         assert_eq!(projection.snapshot.revisit.as_deref(), Some("↻3"));
         let reduction = projection.snapshot.context_reduction.unwrap();
         assert_eq!(
-            reduction.localized(crate::config::UiLanguage::Ja),
+            reduction.localized(crate::shared::startup::UiLanguage::Ja),
             "自動縮小済み | spill 3組 | 省略 7件 | 90000>40000 chars"
         );
         assert!(
             reduction
-                .localized(crate::config::UiLanguage::En)
+                .localized(crate::shared::startup::UiLanguage::En)
                 .is_ascii()
         );
         let recovery = projection.snapshot.recovery.unwrap();

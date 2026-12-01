@@ -1,6 +1,6 @@
 //! Typed, display-only sentences. None of this provenance is serialized.
 use super::rows::RowKind;
-use crate::config::UiLanguage;
+use crate::shared::startup::UiLanguage;
 
 // Language-independent provenance tokens; copy uses the one shared UI macro.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1469,11 +1469,11 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            super::tool_reason(&tool, crate::config::UiLanguage::En),
+            super::tool_reason(&tool, crate::shared::startup::UiLanguage::En),
             "Provider code | F6 details"
         );
         assert_eq!(
-            super::tool_reason(&tool, crate::config::UiLanguage::Ja),
+            super::tool_reason(&tool, crate::shared::startup::UiLanguage::Ja),
             "Provider code | 詳細はF6"
         );
     }

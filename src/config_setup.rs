@@ -1,8 +1,9 @@
 //! Standalone setup and shared, credential-free first-run diagnostics.
 use crate::{
-    config::{Config, PathEnvironment, UiLanguage},
+    config::{Config, PathEnvironment},
     model::http::HttpModelClient,
     protocol::{ApiError, ErrorCode},
+    shared::startup::UiLanguage,
 };
 use clap::Subcommand;
 use serde::{Deserialize, Serialize};

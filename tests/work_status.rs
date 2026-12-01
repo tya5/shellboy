@@ -71,7 +71,7 @@ impl Fixture {
                 .unwrap();
         shellboy::frontend::activity::from_thread_activity(
             details.activity,
-            shellboy::config::UiLanguage::Ja,
+            shellboy::shared::startup::UiLanguage::Ja,
         )
     }
     async fn close(self) {

@@ -15,7 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::config::UiLanguage;
+use crate::shared::startup::UiLanguage;
 
 pub(super) fn phase_label(phase: ActivityPhase, language: UiLanguage, full: bool) -> &'static str {
     if language == UiLanguage::Ja {

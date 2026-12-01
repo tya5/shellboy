@@ -1,6 +1,6 @@
 //! Completed UI diagnostics; never rewrite command payloads or raw errors.
 use super::i18n;
-use crate::config::UiLanguage;
+use crate::shared::startup::UiLanguage;
 use std::fmt::Display;
 
 pub(super) fn model_settings(

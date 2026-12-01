@@ -1,7 +1,7 @@
 //! Request-scoped deletion review on the existing confirmation overlay.
 use super::i18n::local;
 use super::*;
-use crate::config::UiLanguage;
+use crate::shared::startup::UiLanguage;
 use serde_json::Value;
 fn failure_text(error: &crate::protocol::ApiError, language: UiLanguage) -> String {
     let uncertain = error
@@ -614,7 +614,7 @@ mod marker_entry_tests {
 #[cfg(test)]
 mod language_rendering_tests {
     use super::*;
-    use crate::config::UiLanguage;
+    use crate::shared::startup::UiLanguage;
 
     fn show_ready(ui: &mut UiState) {
         let action = ui

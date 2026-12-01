@@ -1,8 +1,8 @@
 //! Display facts and a local animation clock. No lifecycle writes, I/O or tasks.
 mod timing;
 use super::theme;
-use crate::config::UiLanguage;
 use crate::presentation::messages::{Message, phase_label};
+use crate::shared::startup::UiLanguage;
 use ratatui::{style::Style, text::Span};
 use std::time::{Duration, Instant};
 use timing::PhaseClock;

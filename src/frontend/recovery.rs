@@ -28,7 +28,7 @@ struct Saved {
 pub(super) fn apply_window(
     nodes: &mut [UiNode],
     recovery: &[crate::protocol::HistoryWindowRecovery],
-    language: crate::config::UiLanguage,
+    language: crate::shared::startup::UiLanguage,
 ) {
     for saved in recovery {
         let Some(node) = nodes.iter_mut().find(|node| node.node_id == saved.node_id) else {
@@ -60,19 +60,19 @@ pub(super) fn apply_window(
 fn present(
     presentation: &mut crate::presentation::NodePresentation,
     saved: Saved,
-    language: crate::config::UiLanguage,
+    language: crate::shared::startup::UiLanguage,
 ) {
     let note = match language {
-        crate::config::UiLanguage::Ja => {
+        crate::shared::startup::UiLanguage::Ja => {
             format!("再開前にこの応答処理で記録したモデル失敗{}件", saved.count)
         }
-        crate::config::UiLanguage::En => {
+        crate::shared::startup::UiLanguage::En => {
             format!("{} model failures recorded before resume", saved.count)
         }
     };
     presentation.title = match language {
-        crate::config::UiLanguage::Ja => format!("復旧再開 · {note}"),
-        crate::config::UiLanguage::En => format!("Resume · {note}"),
+        crate::shared::startup::UiLanguage::Ja => format!("復旧再開 · {note}"),
+        crate::shared::startup::UiLanguage::En => format!("Resume · {note}"),
     };
     if let Some(block) = presentation
         .blocks
@@ -90,24 +90,28 @@ fn present(
                     (false, _) => "",
                     (true, false) => "…",
                     (true, true) => match language {
-                        crate::config::UiLanguage::Ja => "… · 全文はF6 詳細の直近の失敗原文",
-                        crate::config::UiLanguage::En => {
+                        crate::shared::startup::UiLanguage::Ja => {
+                            "… · 全文はF6 詳細の直近の失敗原文"
+                        }
+                        crate::shared::startup::UiLanguage::En => {
                             "… · Full text: F6 Details, source node for latest failure"
                         }
                     },
                 };
                 match language {
-                    crate::config::UiLanguage::Ja => {
+                    crate::shared::startup::UiLanguage::Ja => {
                         format!("直近の保存理由: {excerpt}{suffix}")
                     }
-                    crate::config::UiLanguage::En => {
+                    crate::shared::startup::UiLanguage::En => {
                         format!("Most recent saved reason: {excerpt}{suffix}")
                     }
                 }
             })
             .unwrap_or_else(|| match language {
-                crate::config::UiLanguage::Ja => "直近の理由は保存記録で確認してください".into(),
-                crate::config::UiLanguage::En => {
+                crate::shared::startup::UiLanguage::Ja => {
+                    "直近の理由は保存記録で確認してください".into()
+                }
+                crate::shared::startup::UiLanguage::En => {
                     "See the saved record for the most recent reason".into()
                 }
             });
@@ -126,13 +130,13 @@ fn present(
         })
     };
     let (count_label, attempt_label, reason_label, source_label) = match language {
-        crate::config::UiLanguage::Ja => (
+        crate::shared::startup::UiLanguage::Ja => (
             "再開前の保存済みモデル失敗",
             "直近の失敗のAttempt ID",
             "直近の保存理由",
             "直近の失敗原文",
         ),
-        crate::config::UiLanguage::En => (
+        crate::shared::startup::UiLanguage::En => (
             "Saved model failures before resume",
             "Latest failed attempt ID",
             "Latest saved reason",
@@ -168,7 +172,11 @@ mod tests {
     }
 
     /// Saved evidence as the window observation carries it, then applied.
-    fn apply(nodes: &mut [UiNode], evidence: Vec<Evidence>, language: crate::config::UiLanguage) {
+    fn apply(
+        nodes: &mut [UiNode],
+        evidence: Vec<Evidence>,
+        language: crate::shared::startup::UiLanguage,
+    ) {
         let items = nodes
             .iter()
             .map(|node| (node.node_id.clone(), "event".to_owned()))
@@ -183,7 +191,7 @@ mod tests {
     async fn enrich_language(
         control: &Control,
         nodes: &mut [UiNode],
-        language: crate::config::UiLanguage,
+        language: crate::shared::startup::UiLanguage,
     ) -> Result<(), crate::protocol::ApiError> {
         crate::frontend::window_facts::apply_saved(control, nodes, language).await
     }
@@ -248,7 +256,7 @@ mod tests {
         apply(
             &mut english_nodes,
             evidence.clone(),
-            crate::config::UiLanguage::En,
+            crate::shared::startup::UiLanguage::En,
         );
         let english = &english_nodes[0].presentation;
         assert_eq!(
@@ -271,7 +279,7 @@ mod tests {
         apply(
             &mut english_nodes,
             long_evidence.clone(),
-            crate::config::UiLanguage::En,
+            crate::shared::startup::UiLanguage::En,
         );
         assert!(
             english_nodes[0].presentation.blocks[0]
@@ -281,10 +289,14 @@ mod tests {
         // Without a source node the screen claims nothing beyond the excerpt.
         long_evidence[0].source = None;
         let mut unsourced = nodes.clone();
-        apply(&mut unsourced, long_evidence, crate::config::UiLanguage::En);
+        apply(
+            &mut unsourced,
+            long_evidence,
+            crate::shared::startup::UiLanguage::En,
+        );
         let shown = &unsourced[0].presentation.blocks[0].text;
         assert!(shown.ends_with('…') && !shown.contains("F6"), "{shown}");
-        apply(&mut nodes, evidence, crate::config::UiLanguage::Ja);
+        apply(&mut nodes, evidence, crate::shared::startup::UiLanguage::Ja);
         assert_eq!(nodes[0].text, text);
         let p = &nodes[0].presentation;
         assert_eq!(
@@ -359,9 +371,13 @@ mod tests {
                     && field.value == "provider: provider: literal saved reason")
         );
         let mut english_nodes = nodes.clone();
-        enrich_language(&control, &mut english_nodes, crate::config::UiLanguage::En)
-            .await
-            .unwrap();
+        enrich_language(
+            &control,
+            &mut english_nodes,
+            crate::shared::startup::UiLanguage::En,
+        )
+        .await
+        .unwrap();
         assert_eq!(
             english_nodes[0].presentation.blocks[0].text,
             "Most recent saved reason: provider: literal saved reason"

@@ -1,11 +1,11 @@
 //! Complete UI messages; dynamic values belong to the message, not fragments.
-use crate::config::UiLanguage;
+use crate::shared::startup::UiLanguage;
 
 macro_rules! local {
     ($language:expr, $ja:literal, $en:literal) => {
         match $language {
-            $crate::config::UiLanguage::Ja => $ja,
-            $crate::config::UiLanguage::En => $en,
+            $crate::shared::startup::UiLanguage::Ja => $ja,
+            $crate::shared::startup::UiLanguage::En => $en,
         }
     };
 }

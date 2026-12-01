@@ -1,7 +1,7 @@
 //! Passive bounded labels and request witnesses. No reads, dispatch or clocks.
 //! Existing UI owners retain the result and supply captured times and identities.
 use super::i18n;
-use crate::config::UiLanguage;
+use crate::shared::startup::UiLanguage;
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde_json::Value;
 use std::mem::size_of;

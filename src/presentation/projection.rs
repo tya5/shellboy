@@ -450,7 +450,7 @@ fn fallback_window(
 #[cfg(test)]
 mod language_audit_tests {
     use super::*;
-    use crate::config::UiLanguage::{En, Ja};
+    use crate::shared::startup::UiLanguage::{En, Ja};
 
     #[test]
     fn generated_titles_pair_japanese_with_english_without_changing_source_values() {

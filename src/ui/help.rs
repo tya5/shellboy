@@ -1,6 +1,6 @@
 //! Task-oriented help and contextual readouts, rendered by the shared popup reader.
 use super::theme;
-use crate::config::{Config, UiLanguage};
+use crate::{config::Config, shared::startup::UiLanguage};
 
 use super::i18n::local;
 use ratatui::{
@@ -109,10 +109,10 @@ impl Page {
         page.entry(
             "F8",
             &match language {
-                crate::config::UiLanguage::Ja => {
+                crate::shared::startup::UiLanguage::Ja => {
                     format!("操作を選ぶ（例: {details}）")
                 }
-                crate::config::UiLanguage::En => {
+                crate::shared::startup::UiLanguage::En => {
                     format!("Choose an action, e.g. {details}")
                 }
             },

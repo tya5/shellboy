@@ -382,12 +382,12 @@ pub(super) fn label(value: Option<&str>, fallback: &str) -> String {
 
 #[cfg(test)]
 pub(super) fn prepare(raw: RawLiveWork) -> LiveWorkSnapshot {
-    prepare_in(raw, crate::config::UiLanguage::Ja)
+    prepare_in(raw, crate::shared::startup::UiLanguage::Ja)
 }
 
 pub(super) fn prepare_in(
     raw: RawLiveWork,
-    language: crate::config::UiLanguage,
+    language: crate::shared::startup::UiLanguage,
 ) -> LiveWorkSnapshot {
     let observed_at = raw.observed_at;
     let now = raw.wall_at;
@@ -481,13 +481,13 @@ pub(super) fn prepare_in(
                         };
                         let thread_summary = if other_threads > 0 {
                             match language {
-                                crate::config::UiLanguage::Ja => {
+                                crate::shared::startup::UiLanguage::Ja => {
                                     crate::ui::text_width::glyphs::formatted!(
                                         " · 他{other_threads}会話",
                                         " | 他{other_threads}会話"
                                     )
                                 }
-                                crate::config::UiLanguage::En => {
+                                crate::shared::startup::UiLanguage::En => {
                                     crate::ui::text_width::glyphs::formatted!(
                                         " · {other_threads} other threads",
                                         " | {other_threads} other threads"
@@ -502,13 +502,13 @@ pub(super) fn prepare_in(
                             "{kind} | {name}{thread_summary}{}",
                             if others > 0 {
                                 match language {
-                                    crate::config::UiLanguage::Ja => {
+                                    crate::shared::startup::UiLanguage::Ja => {
                                         crate::ui::text_width::glyphs::formatted!(
                                             " · 他{others}件",
                                             " | 他{others}件"
                                         )
                                     }
-                                    crate::config::UiLanguage::En => {
+                                    crate::shared::startup::UiLanguage::En => {
                                         crate::ui::text_width::glyphs::formatted!(
                                             " · {others} more",
                                             " | {others} more"
@@ -667,7 +667,7 @@ mod tests {
                 timeout: Some(Duration::from_secs(300))
             })
         );
-        let english = prepare_in(raw(), crate::config::UiLanguage::En);
+        let english = prepare_in(raw(), crate::shared::startup::UiLanguage::En);
         let english_wait = english
             .rows
             .iter()

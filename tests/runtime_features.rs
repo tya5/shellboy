@@ -246,7 +246,7 @@ async fn thread_get_projection(
     .unwrap();
     shellboy::frontend::activity::from_thread_activity(
         details.activity,
-        shellboy::config::UiLanguage::Ja,
+        shellboy::shared::startup::UiLanguage::Ja,
     )
 }
 pub(crate) fn answer(text: &str) -> Value {
@@ -6785,7 +6785,7 @@ async fn content_filter_terminal_preserves_facts_without_automatic_retry() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn content_filter_recovery_readback_and_real_ui_are_bilingual_and_keep_unknowns() {
     use ratatui::{Terminal, backend::TestBackend};
-    use shellboy::config::UiLanguage;
+    use shellboy::shared::startup::UiLanguage;
     use shellboy::ui::UiState;
     for (language, name) in [(UiLanguage::En, "en"), (UiLanguage::Ja, "ja")] {
         for streaming in [false, true] {

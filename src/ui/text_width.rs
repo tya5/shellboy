@@ -111,10 +111,10 @@ pub(crate) mod glyphs {
     macro_rules! localized {
         ($language:expr, $ja_narrow:literal, $ja_fallback:literal, $en_narrow:literal, $en_fallback:literal) => {{
             match $language {
-                $crate::config::UiLanguage::Ja => {
+                $crate::shared::startup::UiLanguage::Ja => {
                     $crate::ui::text_width::glyphs::select($ja_narrow, $ja_fallback)
                 }
-                $crate::config::UiLanguage::En => {
+                $crate::shared::startup::UiLanguage::En => {
                     $crate::ui::text_width::glyphs::select($en_narrow, $en_fallback)
                 }
             }

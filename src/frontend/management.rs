@@ -1,9 +1,9 @@
 //! One active management response; bounded immutable detail pages, never JSON dumps.
-use crate::{config::UiLanguage, ui::i18n};
 use crate::{
     presentation::{self, PresentationField},
     protocol::*,
 };
+use crate::{shared::startup::UiLanguage, ui::i18n};
 use serde_json::Value;
 use std::mem::size_of;
 
@@ -1094,7 +1094,7 @@ mod tests {
             &json!({"other":true}),
             "/missing",
             crate::ui::ManagementFollow::Inspect,
-            crate::config::UiLanguage::En,
+            crate::shared::startup::UiLanguage::En,
         )
         .unwrap_err();
         assert!(english.message.contains("No reference target"), "{english}");
@@ -1354,7 +1354,7 @@ mod content_filter_tests {
     use super::*;
     #[test]
     fn turn_and_run_recovery_details_keep_raw_hint_and_localize_only_generated_advice() {
-        use crate::{config::UiLanguage, shared::content_filter::ContentFilterFacts};
+        use crate::{shared::content_filter::ContentFilterFacts, shared::startup::UiLanguage};
         let facts = ContentFilterFacts::from_response(&serde_json::json!({
             "incomplete_details":{"reason":"content_filter"},
             "content_filter_results":{"protected_material_code":{"filtered":true,"detected":true}}
@@ -1413,7 +1413,10 @@ mod opaque_filter_string_tests {
         .unwrap();
         let source = serde_json::json!({"recovery_hint":hint});
         let expected = format!("/diagnostic={}", serde_json::json!(raw));
-        for language in [crate::config::UiLanguage::En, crate::config::UiLanguage::Ja] {
+        for language in [
+            crate::shared::startup::UiLanguage::En,
+            crate::shared::startup::UiLanguage::Ja,
+        ] {
             let report = report_in(language, source.clone(), 1024 * 1024);
             assert!(
                 report

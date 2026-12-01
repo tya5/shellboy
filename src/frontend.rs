@@ -60,7 +60,7 @@ mod watch_page;
 mod watch_read;
 mod window_facts;
 
-use crate::config::UiLanguage;
+use crate::shared::startup::UiLanguage;
 use crate::ui::i18n;
 mod ui_diagnostics;
 use crate::{
@@ -440,7 +440,7 @@ struct EditableRequest {
 fn catalogue_title(label: &str) -> String {
     label.replace(" · ", crate::ui::text_width::glyphs::separator())
 }
-fn command_title(command: &Command, language: crate::config::UiLanguage) -> String {
+fn command_title(command: &Command, language: crate::shared::startup::UiLanguage) -> String {
     let label = crate::shared::operations::OperationId::from_owner_command(command)
         .map(|id| crate::ui::operation_catalogue_label(id, language))
         .unwrap_or_else(|| "Owner shutdown".to_owned());
@@ -4297,12 +4297,15 @@ fn node_role(kind: &str) -> &'static str {
         _ => "assistant",
     }
 }
-fn image_acquisition_error(mut error: ApiError, language: crate::config::UiLanguage) -> ApiError {
+fn image_acquisition_error(
+    mut error: ApiError,
+    language: crate::shared::startup::UiLanguage,
+) -> ApiError {
     error.message.push_str(match language {
-        crate::config::UiLanguage::Ja => {
+        crate::shared::startup::UiLanguage::Ja => {
             "。画像ファイルがあれば /attach パス で下書きに添付できます"
         }
-        crate::config::UiLanguage::En => {
+        crate::shared::startup::UiLanguage::En => {
             ". If you have an image file, use /attach PATH to attach it to the draft"
         }
     });
@@ -4545,8 +4548,10 @@ mod catalogue_glyph_tests {
         for (observed, separator) in [(Some(1), " · "), (Some(2), " | "), (None, " | ")] {
             text_width::set_terminal_width(observed);
             let id = crate::shared::operations::OperationId::ShellList;
-            let en = crate::ui::operation_catalogue_label(id, crate::config::UiLanguage::En);
-            let ja = crate::ui::operation_catalogue_label(id, crate::config::UiLanguage::Ja);
+            let en =
+                crate::ui::operation_catalogue_label(id, crate::shared::startup::UiLanguage::En);
+            let ja =
+                crate::ui::operation_catalogue_label(id, crate::shared::startup::UiLanguage::Ja);
             assert_eq!(catalogue_title(&en), format!("Shell{separator}List"));
             assert_eq!(catalogue_title(&ja), format!("shell{separator}一覧"));
             assert_eq!(catalogue_title("Owner shutdown"), "Owner shutdown");

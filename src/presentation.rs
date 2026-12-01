@@ -61,7 +61,7 @@ fn outline_text(value: &crate::protocol::HistoryDisplayText) -> String {
 }
 
 impl PresentationField {
-    pub(crate) fn localized_value(&self, language: crate::config::UiLanguage) -> String {
+    pub(crate) fn localized_value(&self, language: crate::shared::startup::UiLanguage) -> String {
         use crate::protocol::HistoryDisplayOmission::DeepStructure;
         match self.omission {
             Some(DeepStructure) => crate::ui::text_width::glyphs::localized!(
@@ -268,7 +268,11 @@ pub struct ToolPresentation {
 impl ToolPresentation {
     /// Render with the English default; use `messages::tool_heading` for an explicit locale.
     pub fn heading(&self) -> String {
-        crate::presentation::messages::tool_heading(self, false, crate::config::UiLanguage::En)
+        crate::presentation::messages::tool_heading(
+            self,
+            false,
+            crate::shared::startup::UiLanguage::En,
+        )
     }
     pub(crate) fn heading_ja(&self) -> String {
         let current = self
@@ -359,7 +363,11 @@ impl ToolPresentation {
     }
     /// A call shows the request; exit facts belong to its result card.
     pub fn call_heading(&self) -> String {
-        crate::presentation::messages::tool_heading(self, true, crate::config::UiLanguage::En)
+        crate::presentation::messages::tool_heading(
+            self,
+            true,
+            crate::shared::startup::UiLanguage::En,
+        )
     }
     pub(crate) fn call_heading_ja(&self) -> String {
         let live = self.current_state.as_deref().filter(|state| {
@@ -890,7 +898,7 @@ pub enum ReplyState {
     RecipientDeleted,
 }
 impl ReplyState {
-    pub fn label(self, language: crate::config::UiLanguage) -> &'static str {
+    pub fn label(self, language: crate::shared::startup::UiLanguage) -> &'static str {
         use crate::ui::i18n::local;
         match self {
             Self::Pending => local!(language, "返事待ち", "awaiting reply"),
@@ -1082,11 +1090,14 @@ impl NodePresentation {
 
 /// Remove opaque/credential fields for explicit diagnostic pages as well as summaries.
 pub fn safe_detail_value(value: Value) -> Value {
-    safe_detail_value_for_language(value, crate::config::UiLanguage::En)
+    safe_detail_value_for_language(value, crate::shared::startup::UiLanguage::En)
 }
 
-pub fn safe_detail_value_for_language(value: Value, language: crate::config::UiLanguage) -> Value {
-    fn safe(value: Value, depth: usize, language: crate::config::UiLanguage) -> Value {
+pub fn safe_detail_value_for_language(
+    value: Value,
+    language: crate::shared::startup::UiLanguage,
+) -> Value {
+    fn safe(value: Value, depth: usize, language: crate::shared::startup::UiLanguage) -> Value {
         if depth > 32 {
             return Value::String(
                 crate::ui::i18n::local!(

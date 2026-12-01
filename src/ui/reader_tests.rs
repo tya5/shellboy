@@ -79,7 +79,7 @@ fn reader_page_is_owned_by_current_popup_not_the_last_drawn_popup() {
 fn confirmation_measures_the_actual_wide_popup_and_keeps_footer_fixed_when_small() {
     for (width, height) in [(120, 40), (200, 45), (35, 18), (8, 5)] {
         let mut config = Config::default();
-        config.ui.language = crate::config::UiLanguage::Ja;
+        config.ui.language = crate::shared::startup::UiLanguage::Ja;
         let mut ui = UiState::new(&config, PathBuf::new());
         let source = format!("{}a", "日".repeat(53));
         ui.set_confirmation(Confirmation::Operation {
@@ -96,8 +96,8 @@ fn confirmation_measures_the_actual_wide_popup_and_keeps_footer_fixed_when_small
         let confirmation = ui.confirmation.as_ref().unwrap();
         let body = popup::body_area(
             area,
-            &confirmation.context(crate::config::UiLanguage::Ja),
-            &confirmation.footer(crate::config::UiLanguage::Ja),
+            &confirmation.context(crate::shared::startup::UiLanguage::Ja),
+            &confirmation.footer(crate::shared::startup::UiLanguage::Ja),
             Some(requested_height),
         );
         assert!(body.right() <= width && body.bottom() <= height);
@@ -140,15 +140,15 @@ fn confirmation_line_measurement_includes_the_reserved_scrollbar_column() {
         detail: source,
     };
     let area = Rect::new(0, 0, 120, 40);
-    let (_, height) = confirmation.layout(area, crate::config::UiLanguage::Ja);
+    let (_, height) = confirmation.layout(area, crate::shared::startup::UiLanguage::Ja);
     assert_eq!(
         height, 10,
         "three actual reader rows plus seven framing rows"
     );
     let body = popup::body_area(
         area,
-        &confirmation.context(crate::config::UiLanguage::Ja),
-        &confirmation.footer(crate::config::UiLanguage::Ja),
+        &confirmation.context(crate::shared::startup::UiLanguage::Ja),
+        &confirmation.footer(crate::shared::startup::UiLanguage::Ja),
         Some(height),
     );
     assert_eq!(body.width, 108);

@@ -21,7 +21,12 @@ fn requests(nodes: &[UiNode]) -> Vec<(usize, String)> {
 
 /// The native install path: the owner's window readers, then client apply.
 async fn enrich(control: &Control, nodes: &mut [UiNode]) -> Result<(), crate::protocol::ApiError> {
-    crate::frontend::window_facts::apply_saved(control, nodes, crate::config::UiLanguage::Ja).await
+    crate::frontend::window_facts::apply_saved(
+        control,
+        nodes,
+        crate::shared::startup::UiLanguage::Ja,
+    )
+    .await
 }
 
 #[test]
@@ -132,7 +137,7 @@ async fn history_usage_is_bound_to_exact_adopted_attempt_and_keeps_saved_json_un
     assert_eq!(field(&nodes[1], FIELD), Some("0"));
     assert_eq!(field(&nodes[2], FIELD), Some("未報告"));
     assert_eq!(field(&nodes[3], FIELD), Some("未報告"));
-    use crate::config::UiLanguage::En;
+    use crate::shared::startup::UiLanguage::En;
     assert_eq!(
         crate::presentation::fields::attempt_label(FIELD, En),
         Some("Cached input tokens (provider-reported)")
@@ -298,7 +303,7 @@ async fn details_show_request_bytes_beside_reported_tokens_in_both_languages() {
     let other = bytes.get(Category::Other);
     for (language, expected) in [
         (
-            crate::config::UiLanguage::Ja,
+            crate::shared::startup::UiLanguage::Ja,
             vec![
                 format!(
                     "入力のバイト数（UTF-8）: 合計 {} / 利用者 {user} / ツール結果 {tool} / その他 {other}",
@@ -309,7 +314,7 @@ async fn details_show_request_bytes_beside_reported_tokens_in_both_languages() {
             ],
         ),
         (
-            crate::config::UiLanguage::En,
+            crate::shared::startup::UiLanguage::En,
             vec![
                 format!(
                     "Input bytes (UTF-8): Total {} / User {user} / Tool results {tool} / Other {other}",
@@ -335,8 +340,8 @@ async fn details_show_request_bytes_beside_reported_tokens_in_both_languages() {
         let mut ui = UiState::new(&config, root.path().into());
         let screen = render_details(&mut ui, vec![nodes[1].clone()]);
         let unknown = match language {
-            crate::config::UiLanguage::Ja => "入力のバイト数（UTF-8）: 未記録",
-            crate::config::UiLanguage::En => "Input bytes (UTF-8): Not recorded",
+            crate::shared::startup::UiLanguage::Ja => "入力のバイト数（UTF-8）: 未記録",
+            crate::shared::startup::UiLanguage::En => "Input bytes (UTF-8): Not recorded",
         };
         assert!(compact(&screen).contains(&compact(unknown)), "{screen}");
     }
