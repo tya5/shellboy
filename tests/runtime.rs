@@ -525,6 +525,73 @@ async fn background_read_keeps_target_raw_separate_from_message_send_and_observe
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn omitted_shell_output_resumes_exactly_after_the_shown_head() {
+    let (url, mut requests, server) = proxy().await;
+    let (dir, owner, control) = runtime(&url).await;
+    let text = (0..2200)
+        .map(|n| format!("row-{n:04}: \u{65e5}\u{672c}\u{8a9e}\n"))
+        .collect::<String>();
+    let path = dir.path().join("output.txt");
+    std::fs::write(&path, &text).unwrap();
+    let accepted = start(&control).await;
+    incoming(&mut requests)
+        .await
+        .reply
+        .send(tool(&format!("cat '{}'", path.display()), false))
+        .ok()
+        .unwrap();
+    let continuation = incoming(&mut requests).await;
+    let result: Value = continuation.body["input"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["type"] == "function_call_output")
+        .map(|item| serde_json::from_str(item["output"].as_str().unwrap()).unwrap())
+        .unwrap();
+    let execution = result["execution_id"].as_str().unwrap();
+    let read = result["output_read"].as_str().unwrap();
+    let cursor = read
+        .strip_prefix(&format!(
+            "shellboy shell read --execution {execution} --cursor "
+        ))
+        .unwrap();
+    let output = result["output"].as_str().unwrap();
+    let (head, tail) = output
+        .split_once("\n[output omitted; see output_read]\n")
+        .unwrap();
+    assert!(!head.is_empty() && !tail.is_empty());
+    assert!(output.len() <= control.store.config.limits.tool_excerpt_bytes as usize);
+    assert!(text.ends_with(tail));
+    let read = command(
+        &control,
+        Command::ShellRead(ShellReadArgs {
+            execution_id: execution.into(),
+            expected_owner: None,
+            tail: false,
+            segments: false,
+            cursor: Some(cursor.into()),
+            encoding: None,
+            limit_bytes: 65536,
+        }),
+    )
+    .await;
+    assert_eq!(format!("{head}{}", read["text"].as_str().unwrap()), text);
+    continuation
+        .reply
+        .send(final_answer("read retained output"))
+        .ok()
+        .unwrap();
+    state(
+        &control,
+        "run",
+        accepted.run_id.as_deref().unwrap(),
+        "completed",
+    )
+    .await;
+    close(control, owner, server).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn accepted_message_proxy_shell_final_and_reopen_preserve_original() {
     let (url, mut requests, server) = proxy().await;
     let (directory, owner, control) = runtime(&url).await;

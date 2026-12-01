@@ -1446,7 +1446,7 @@ async fn shell_result(
         control.store.database.clone(),
         control.store.instance_id.clone(),
     );
-    let text = reader
+    let excerpt = reader
         .excerpt(
             execution,
             control.store.config.limits.tool_excerpt_bytes as usize,
@@ -1454,9 +1454,11 @@ async fn shell_result(
         .await?;
     let execution_id = execution.to_owned();
     let (wait_release,started_at,ended_at):(Option<String>,String,Option<String>)=control.store.database.call(move|db|Ok(db.query_row("SELECT json_extract(shell_json,'$.wait_release_outcome'),started_at,ended_at FROM shell_execution WHERE id=?1",[execution_id],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?)))?)).await.map_err(storage_error)?;
-    Ok(
-        json!({"status":completion.state,"execution_id":completion.execution_id,"exit_code":completion.exit_code,"forced":completion.forced,"exit_signal":completion.exit_signal,"group_cleanup_confirmed":completion.group_cleanup_confirmed,"reason":completion.reason,"output_complete":completion.output_complete,"output":text,"wait_release_outcome":wait_release,"started_at":started_at,"ended_at":ended_at,"elapsed_ms":completion.elapsed_ms}),
-    )
+    let mut result = json!({"status":completion.state,"execution_id":completion.execution_id,"exit_code":completion.exit_code,"forced":completion.forced,"exit_signal":completion.exit_signal,"group_cleanup_confirmed":completion.group_cleanup_confirmed,"reason":completion.reason,"output_complete":completion.output_complete,"output":excerpt.text,"wait_release_outcome":wait_release,"started_at":started_at,"ended_at":ended_at,"elapsed_ms":completion.elapsed_ms});
+    if let Some(command) = excerpt.read_command {
+        result["output_read"] = json!(command);
+    }
+    Ok(result)
 }
 
 #[cfg(test)]

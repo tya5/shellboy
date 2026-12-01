@@ -232,6 +232,12 @@ Write results include `bytes_written`, `status`, `stdin_open`, and an optional `
 
 Stdout and stderr are stored as separate raw byte streams and decoded independently for display. Pages support partial byte sequences and output without newlines. Changing the encoding does not overwrite raw bytes. Stored output and display excerpts differ; do not mistake a tool result excerpt for the entire output.
 
+A size-limited foreground tool result keeps a head and tail within the
+configured excerpt limit. Its `output_read` points to an ordinary raw cursor
+at the exact end of the shown head. Compacted shell results with an execution
+ID instead name the cursorless read; they do not add an excerpt to the reduced
+context. Neither read re-executes the command or extends retention.
+
 ```bash
 shellboy shell read --execution EXECUTION_ID --encoding CP932 --limit-bytes 65536
 # Continue using result.cursor with the same encoding

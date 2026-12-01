@@ -71,6 +71,25 @@ impl OutputCursor {
         Ok(value)
     }
 }
+pub(super) struct ModelExcerpt {
+    pub text: String,
+    pub read_command: Option<String>,
+}
+
+pub(crate) fn shell_read_command(execution_id: &str, cursor: Option<&str>) -> Option<String> {
+    // Model history can be imported. Only owner-shaped IDs belong in a command.
+    let id = uuid::Uuid::parse_str(execution_id).ok()?;
+    if id.hyphenated().to_string() != execution_id {
+        return None;
+    }
+    let mut command = format!("shellboy shell read --execution {execution_id}");
+    if let Some(cursor) = cursor {
+        command.push_str(" --cursor ");
+        command.push_str(cursor);
+    }
+    Some(command)
+}
+
 #[derive(Clone)]
 pub struct ShellOutputReader {
     database: DbWorker,
@@ -566,10 +585,11 @@ impl ShellOutputReader {
     }
     /// One forward pass for model excerpts: bounded head/tail text and decoder
     /// state, with short raw-page DB jobs and scheduler yields between them.
-    pub async fn excerpt(&self, execution_id: &str, limit_bytes: usize) -> Result<String> {
-        if limit_bytes == 0 {
-            return Ok(String::new());
-        }
+    pub(super) async fn excerpt(
+        &self,
+        execution_id: &str,
+        limit_bytes: usize,
+    ) -> Result<ModelExcerpt> {
         let pin = ReadPin::new(&self.database, self.instance.to_string());
         let execution = execution_id.to_owned();
         let (pin_id, lease) = (pin.id.clone(), pin.lease.clone());
@@ -599,11 +619,16 @@ impl ShellOutputReader {
                     .and_then(|details| details.get("reason"))
                     .and_then(serde_json::Value::as_str)
                     .unwrap_or("raw_retention");
-                Ok(prefix(
-                    &format!("[original shell output expired: {reason}; use shell get for state]"),
-                    limit_bytes,
-                )
-                .to_owned())
+                Ok(ModelExcerpt {
+                    text: prefix(
+                        &format!(
+                            "[original shell output expired: {reason}; use shell get for state]"
+                        ),
+                        limit_bytes,
+                    )
+                    .to_owned(),
+                    read_command: None,
+                })
             }
             Err(error) => Err(error),
         }
@@ -613,20 +638,36 @@ impl ShellOutputReader {
         execution: &str,
         state: Snapshot,
         limit: usize,
-    ) -> Result<String> {
+    ) -> Result<ModelExcerpt> {
         let mut decoders = Decoders::new(canonical_encoding(&state.encoding)?);
         let mut position = Position {
             sequence: state.oldest,
             offset: 0,
         };
+        let mut resume = position;
+        let mut resume_head_len = 0;
+        let marker = prefix("\n[output omitted; see output_read]\n", limit);
+        let available = limit - marker.len();
+        let head_budget = available / 2;
         let mut head = String::new();
         let mut tail = String::new();
         let mut total = 0usize;
         while position.sequence < state.saved {
-            let page = self.page(execution, &state, position, RAW_PAGE).await?;
+            // Keep a real decoder boundary, not a UTF-8 text offset used as raw bytes.
+            let room = head_budget.saturating_sub(total);
+            let max = if room >= 8 {
+                (room / 4).min(RAW_PAGE)
+            } else {
+                RAW_PAGE
+            };
+            let page = self.page(execution, &state, position, max).await?;
             let (text, _) = decoders.decode(&page.stream, &page.bytes, false);
             keep_excerpt(&text, limit, &mut head, &mut tail, &mut total);
             position = page.next;
+            if total <= head_budget {
+                resume = position;
+                resume_head_len = total;
+            }
             tokio::task::yield_now().await;
         }
         if state.terminal() {
@@ -634,21 +675,30 @@ impl ShellOutputReader {
             keep_excerpt(&text, limit, &mut head, &mut tail, &mut total);
         }
         if total <= limit {
-            return Ok(head);
+            return Ok(ModelExcerpt {
+                text: head,
+                read_command: None,
+            });
         }
-        let marker = "\n[output omitted; retrieve original by execution ID]\n";
-        if limit < marker.len() {
-            return Ok(prefix(&head, limit).to_owned());
+        let cursor = OutputCursor {
+            version: 1,
+            execution_id: execution.into(),
+            sequence: resume.sequence,
+            byte_offset: resume.offset,
+            retention_generation: state.generation,
+            encoding: state.encoding,
+            streams: StreamSelection::Both,
+            eof_flushed: false,
         }
-        let available = limit - marker.len();
-        let head_bytes = available / 2;
-        let tail_bytes = available - head_bytes;
-        Ok(format!(
-            "{}{}{}",
-            prefix(&head, head_bytes),
-            marker,
-            suffix(&tail, tail_bytes)
-        ))
+        .encode()?;
+        Ok(ModelExcerpt {
+            text: format!(
+                "{}{marker}{}",
+                &head[..resume_head_len],
+                suffix(&tail, available - resume_head_len)
+            ),
+            read_command: shell_read_command(execution, Some(&cursor)),
+        })
     }
 }
 fn keep_excerpt(text: &str, limit: usize, head: &mut String, tail: &mut String, total: &mut usize) {

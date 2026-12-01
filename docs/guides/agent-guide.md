@@ -323,6 +323,18 @@ signal or details, and `shell read` for more output. When an observed target
 is still live, its snapshot says `wait ended, target still running`. A wait
 that never reached the owner cannot report target state.
 
+### Omitted output: read it, do not re-run
+
+When a shell result abbreviates its output to a head and tail, run its
+`output_read` command to continue from just after the shown head. A compacted
+shell result with `omitted: true` has no excerpt: its `output_read` starts
+at the beginning of the retained output. Keep following `result.cursor` as
+needed. For a text match, pipe the decoded result into `grep` (for example,
+`... | jq -r '.result.text' | grep -F -- 'pattern'`); the reader has no match
+filter. If retention has expired, report that the output is unavailable
+and inspect `shell get` for state. Do not re-run the original command just
+to recover its output.
+
 ### Start at the end of a long shell log
 
 For a build that was already running before you began observing, use its exact
