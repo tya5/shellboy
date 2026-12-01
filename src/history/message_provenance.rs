@@ -1,5 +1,5 @@
 //! Fail-closed saved-fact validation; emission additionally requires response budgeting.
-use crate::protocol::{MessageAccepted, MessageProvenance, MessageReplyState};
+use crate::protocol::{MessageAccepted, MessageProvenance};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -12,7 +12,7 @@ fn id(value: &str, source: &str) -> bool {
     !value.trim().is_empty() && value.len() <= 256 && value != source
 }
 
-pub(super) fn saved_relation(raw: &str, body: &str, thread: &str) -> Option<MessageProvenance> {
+fn saved_acceptance(raw: &str, body: &str, thread: &str) -> Option<(MessageAccepted, Value)> {
     if raw.len() > MAX_RECEIPT_BYTES {
         return None;
     }
@@ -25,42 +25,27 @@ pub(super) fn saved_relation(raw: &str, body: &str, thread: &str) -> Option<Mess
     if accepted.message_id != body || accepted.thread_id != thread {
         return None;
     }
-    let mut relation = MessageProvenance {
-        expect_reply: accepted.expect_reply,
-        reply_to: None,
-        reply_state: None,
-        reply_node_id: None,
-    };
-    if let Some(reply_to) = value.get("reply_to") {
+    Some((accepted, value))
+}
+
+fn saved_relation(raw: &str, body: &str, thread: &str) -> Option<MessageProvenance> {
+    let (accepted, value) = saved_acceptance(raw, body, thread)?;
+    let reply_to = if let Some(reply_to) = value.get("reply_to") {
         let target = reply_to.as_str()?;
         if accepted.expect_reply || value.get("reply").is_some() || !id(target, body) {
             return None;
         }
-        relation.reply_to = Some(target.into());
-    } else if accepted.expect_reply {
-        let reply = value.get("reply")?.as_object()?;
-        let state = reply.get("state")?.as_str()?;
-        relation.reply_state = Some(match state {
-            "pending" => MessageReplyState::Pending,
-            "awaiting_own_ask" => MessageReplyState::AwaitingOwnAsk,
-            "replied" => MessageReplyState::Replied,
-            "ignored" => MessageReplyState::Ignored,
-            "cancelled" => MessageReplyState::Cancelled,
-            _ => return None,
-        });
-        if state == "replied" {
-            let target = reply.get("node_id")?.as_str()?;
-            if !id(target, body) {
-                return None;
-            }
-            relation.reply_node_id = Some(target.into());
-        } else if reply.contains_key("node_id") {
+        Some(target.into())
+    } else {
+        if !accepted.expect_reply && value.get("reply").is_some() {
             return None;
         }
-    } else if value.get("reply").is_some() {
-        return None;
-    }
-    (serde_json::to_vec(&relation).ok()?.len() <= 4096).then_some(relation)
+        None
+    };
+    Some(MessageProvenance {
+        expect_reply: accepted.expect_reply,
+        reply_to,
+    })
 }
 
 /// Check the byte length in SQLite before returning any owned result string.
@@ -131,10 +116,7 @@ pub(super) fn project(
         None
     };
     if let Some(relation) = own_relation.as_ref()
-        && let Some(target) = relation
-            .reply_to
-            .as_deref()
-            .or(relation.reply_node_id.as_deref())
+        && let Some(target) = relation.reply_to.as_deref()
     {
         let exists:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM node n JOIN turn t ON t.id=n.turn_id WHERE n.id=?1 AND t.thread_id=?2)",[target,thread],|r|r.get(0))?;
         if !exists {
@@ -157,13 +139,16 @@ pub(super) fn project(
     if !id(&request, node) {
         return Ok(None);
     }
-    let Some(original) = saved_relation(&raw, &request, thread) else {
+    let Some((original, value)) = saved_acceptance(&raw, &request, thread) else {
         return Ok(None);
     };
-    if !original.expect_reply || original.reply_node_id.as_deref() != Some(node) {
+    if !original.expect_reply
+        || value.get("reply_to").is_some()
+        || value.pointer("/reply/state").and_then(Value::as_str) != Some("replied")
+        || value.pointer("/reply/node_id").and_then(Value::as_str) != Some(node)
+    {
         return Ok(None);
     }
-    let value: Value = serde_json::from_str(&raw).expect("already bounded and parsed");
     let valid_sender = value
         .get("reply")
         .and_then(|r| r.get("by"))
@@ -189,8 +174,6 @@ pub(super) fn project(
     Ok(Some(MessageProvenance {
         expect_reply: false,
         reply_to: Some(request),
-        reply_state: None,
-        reply_node_id: None,
     }))
 }
 
@@ -238,19 +221,12 @@ mod tests {
         }
     }
     #[test]
-    fn strict_states_conflicts_and_depth_are_fail_closed() {
+    fn acceptance_conflicts_and_depth_are_fail_closed() {
         let accepted = serde_json::json!({"message_id":"body","thread_id":"thread","delivery_status":"accepted","assignment":"pending","expect_reply":true,"reply":{"state":"pending"}});
         assert!(saved_relation(&accepted.to_string(), "body", "thread").is_some());
-        for reply in [
-            serde_json::json!({"state":"unknown"}),
-            serde_json::json!({"state":"pending","node_id":null}),
-            serde_json::json!({"state":"replied","node_id":"body"}),
-            serde_json::json!({"state":"replied","node_id":"x".repeat(257)}),
-        ] {
-            let mut bad = accepted.clone();
-            bad["reply"] = reply;
-            assert!(saved_relation(&bad.to_string(), "body", "thread").is_none());
-        }
+        let mut conflicting = accepted.clone();
+        conflicting["reply_to"] = serde_json::json!("another-body");
+        assert!(saved_relation(&conflicting.to_string(), "body", "thread").is_none());
         assert!(saved_relation(&accepted.to_string(), "foreign", "thread").is_none());
         assert!(saved_relation(&accepted.to_string(), "body", "foreign").is_none());
         assert!(

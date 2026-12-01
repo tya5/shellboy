@@ -96,48 +96,20 @@ pub(crate) fn fits_complete<T: serde::Serialize>(
 }
 
 fn valid(value: &Value, relation: &MessageProvenance) -> bool {
-    use crate::protocol::MessageReplyState;
     let Some(object) = value.as_object() else {
         return false;
     };
-    if object.keys().any(|k| {
-        !matches!(
-            k.as_str(),
-            "expect_reply" | "reply_to" | "reply_state" | "reply_node_id"
-        )
-    }) {
-        return false;
-    }
-    if object.values().any(Value::is_null) {
-        return false;
-    }
-    let id = |s: &str| !s.trim().is_empty() && s.len() <= 256;
-    if !relation.reply_to.as_deref().is_none_or(id)
-        || !relation.reply_node_id.as_deref().is_none_or(id)
+    if object
+        .keys()
+        .any(|k| !matches!(k.as_str(), "expect_reply" | "reply_to"))
+        || object.values().any(Value::is_null)
     {
         return false;
     }
-    if relation.reply_to.is_some() {
-        return !relation.expect_reply
-            && relation.reply_state.is_none()
-            && relation.reply_node_id.is_none();
-    }
-    if !relation.expect_reply {
-        return relation.reply_state.is_none() && relation.reply_node_id.is_none();
-    }
-    matches!(
-        (&relation.reply_state, &relation.reply_node_id),
-        (Some(MessageReplyState::Replied), Some(_))
-            | (
-                Some(
-                    MessageReplyState::Pending
-                        | MessageReplyState::AwaitingOwnAsk
-                        | MessageReplyState::Ignored
-                        | MessageReplyState::Cancelled
-                ),
-                None
-            )
-    )
+    relation
+        .reply_to
+        .as_deref()
+        .is_none_or(|id| !relation.expect_reply && !id.trim().is_empty() && id.len() <= 256)
 }
 
 #[cfg(test)]
@@ -174,10 +146,10 @@ mod tests {
         );
     }
     #[test]
-    fn relation_states_exclusive_targets_and_utf8_ids_are_strict() {
+    fn relation_identity_fields_and_utf8_ids_are_strict() {
         for message in [
             json!({"expect_reply":false,"reply_to":"a","reply_node_id":"b"}),
-            json!({"expect_reply":true,"reply_to":"a","reply_state":"replied","reply_node_id":"b"}),
+            json!({"expect_reply":true,"reply_to":"a"}),
             json!({"expect_reply":true,"reply_state":"pending","reply_node_id":"b"}),
             json!({"expect_reply":false,"reply_to":null}),
             json!({"expect_reply":false,"reply_to":"\u{e9}".repeat(129)}),

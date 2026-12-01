@@ -55,7 +55,6 @@ async fn saved_request_relation_survives_replay_and_window_read() {
     .unwrap();
     let body = store.execute(request(command), None).await.unwrap().result;
     assert_eq!(body["provenance"]["message"]["expect_reply"], true);
-    assert_eq!(body["provenance"]["message"]["reply_state"], "pending");
     assert!(body["text"].as_str().unwrap().contains("synthetic request"));
     // Store has no owner admission loop: select the saved body explicitly in this fixture.
     let selected = node.to_owned();
