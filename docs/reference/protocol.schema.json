@@ -8594,22 +8594,6 @@
         "expect_reply": {
           "type": "boolean"
         },
-        "reply_node_id": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "reply_state": {
-          "anyOf": [
-            {
-              "$ref": "#/definitions/MessageReplyState"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
         "reply_to": {
           "type": [
             "string",
@@ -8663,16 +8647,6 @@
         "text"
       ],
       "type": "object"
-    },
-    "MessageReplyState": {
-      "enum": [
-        "pending",
-        "awaiting_own_ask",
-        "replied",
-        "ignored",
-        "cancelled"
-      ],
-      "type": "string"
     },
     "MessageSendArgs": {
       "additionalProperties": false,

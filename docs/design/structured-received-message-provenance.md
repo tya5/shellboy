@@ -1,5 +1,13 @@
 # Structured received-message provenance (#297)
 
+**Current contract (#522):** History carries immutable message provenance only:
+`expect_reply`, optional `reply_to`, and the row's `node_id` as message ID.
+A received ask keeps its provenance regardless of reply state or where the
+reply was delivered. `message.get` owns reply state and the reply node ID.
+Same-Thread reverse evidence is still used to identify reply rows. The
+original #271 design below is historical where it describes reply state in
+History.
+
 Status: SOURCE/DESIGN proposal for independent S6 review. Not adopted for payload,
 protocol, schema or runtime implementation. One implementation author may be
 assigned only after leader adoption. Does not block

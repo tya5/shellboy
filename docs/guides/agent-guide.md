@@ -63,6 +63,8 @@ The JSON's `result.text` contains the text; use `next_cursor` to continue. The f
 | The recent end (or a position) of a long Thread | `shellboy history window --thread THREAD_ID --before 20` | `--ordinal N --expect-node NODE_ID` to read around a position you saw; `cursor_expired` means the path changed, re-read from the end |
 | Search across guides, documents, and history | `shellboy rag search --scope ... --query ...` | follow the `owner_read` path or command for the current original or `rag get --ref` with the saved `reference` for indexed text; explicitly include the history scope |
 
+For a received ask, History's `provenance.message.expect_reply: true` identifies the ask, and its `node_id` is the message ID even after a reply. Read current reply state with `shellboy message get --message MESSAGE_ID`; History does not report reply state or the reply node for the ask.
+
 History provenance may include `client_operation_id` on a user node when its original receipt uniquely proves the ID. A client uses it only to reconcile its own plain-send pending row; it is not a general command-kind marker and is absent when evidence is ambiguous or unavailable.
 
 Zero search hits or reading only one page is not proof of absence; check the command list in `shellboy --help`.
