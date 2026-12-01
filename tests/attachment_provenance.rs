@@ -696,24 +696,30 @@ async fn ordered_draft(
 async fn attachment_add_refuses_the_whole_batch_when_a_file_exceeds_the_limit() {
     let root = tempfile::tempdir().unwrap();
     let (url, _receive, server) = proxy().await;
-    let owner = owner(root.path(), &url).await;
+    let config = root.path().join("config.toml");
+    std::fs::write(&config, format!("default_connection=\"fixture\"\ndefault_model=\"fixture\"\n[connections.fixture]\nbase_url={url:?}\n[limits]\nattachment_file_bytes=10\nattachment_request_bytes=17\n")).unwrap();
+    let owner = DataOwner::start(
+        Some(config),
+        Some(root.path().join("data")),
+        root.path().into(),
+    )
+    .await
+    .unwrap();
     let control = Control::new(&owner, root.path().into());
     let created = request(&control, Command::ThreadCreate(defaults())).await;
     let thread = created["thread_id"].as_str().unwrap();
     let path = root.path().join("image.png");
     let smaller = root.path().join("smaller.png");
-    std::fs::write(&smaller, b"fixture").unwrap();
-    let limit = shellboy::config::Config::default()
-        .limits
-        .attachment_file_bytes;
+    let other = root.path().join("other.png");
+    let limit = 10;
     let file = std::fs::File::create(&path).unwrap();
-    let add = || {
+    let add = |paths: &[&std::path::Path]| {
         Command::AttachmentAdd(AttachmentAddArgs {
             thread_id: Some(thread.into()),
-            paths: vec![
-                smaller.to_str().unwrap().into(),
-                path.to_str().unwrap().into(),
-            ],
+            paths: paths
+                .iter()
+                .map(|path| path.to_str().unwrap().into())
+                .collect(),
             kind: AttachmentKind::Image,
         })
     };
@@ -727,8 +733,15 @@ async fn attachment_add_refuses_the_whole_batch_when_a_file_exceeds_the_limit() 
     };
 
     file.set_len(limit + 1).unwrap();
+    // Even though the first two paths exceed the aggregate cap together, the
+    // oversized third path controls the refusal.
+    std::fs::write(&other, b"1234567890").unwrap();
+    std::fs::write(&smaller, b"12345678").unwrap();
     let refused = control
-        .request(Request::new(operation(&control), add()))
+        .request(Request::new(
+            operation(&control),
+            add(&[&smaller, &other, &path]),
+        ))
         .await;
     let error = refused.error.expect("oversized attachment is refused");
     assert_eq!(error.code, ErrorCode::InputLimit);
@@ -744,7 +757,23 @@ async fn attachment_add_refuses_the_whole_batch_when_a_file_exceeds_the_limit() 
 
     file.set_len(limit).unwrap();
     drop(file);
-    let added = request(&control, add()).await;
+    let aggregate = control
+        .request(Request::new(operation(&control), add(&[&smaller, &other])))
+        .await;
+    let error = aggregate
+        .error
+        .expect("aggregate limit still applies to eligible files");
+    assert_eq!(error.code, ErrorCode::InputLimit);
+    assert_eq!(error.details.unwrap()["protected_bytes"], 18);
+    assert!(
+        request(&control, list()).await["items"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+
+    std::fs::write(&smaller, b"fixture").unwrap();
+    let added = request(&control, add(&[&smaller, &path])).await;
     let added = added.as_array().unwrap();
     assert_eq!(added.len(), 2);
     assert_eq!(added[0]["source_node_id"], added[1]["source_node_id"]);
