@@ -381,12 +381,12 @@ fn project_window<'a>(
         envelopes: vec![],
         omitted_chars: 0,
     };
-    crate::history::payload::visit(payload, |leaf| {
+    crate::shared::payload::visit(payload, |leaf| {
         let kind = match leaf.context.kind {
-            crate::history::payload::LeafKind::Natural => block_kind.clone(),
-            crate::history::payload::LeafKind::Reasoning => BlockKind::Reasoning,
-            crate::history::payload::LeafKind::ToolCall => BlockKind::ToolCall,
-            crate::history::payload::LeafKind::ToolResult => BlockKind::ToolResult,
+            crate::shared::payload::LeafKind::Natural => block_kind.clone(),
+            crate::shared::payload::LeafKind::Reasoning => BlockKind::Reasoning,
+            crate::shared::payload::LeafKind::ToolCall => BlockKind::ToolCall,
+            crate::shared::payload::LeafKind::ToolResult => BlockKind::ToolResult,
         };
         if let Some(summary) = decoded_summary.filter(|summary| summary.body == leaf.text) {
             for part in &summary.parts {

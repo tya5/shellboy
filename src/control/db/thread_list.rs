@@ -1,12 +1,13 @@
 use super::{
     Result, StorageError, error, normalize, sql_error, tags, thread_display_title, thread_summary,
-    thread_title_projection, title_text,
+    thread_title_projection,
 };
 use crate::digest::sha256_hex as hash;
 use crate::protocol::{
     ArchivedFilter, ErrorCode, MAX_LIST_LIMIT, PageCursor, ThreadCompletion, ThreadListArgs,
     ThreadListFilters, ThreadListOrder, ThreadListPage, ThreadSummary,
 };
+use crate::shared::thread_filter::{matches_filter, title_text};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::json;
 use std::path::Path;
@@ -453,12 +454,7 @@ fn scan_page(
             let cwd: String = row.get(3).map_err(sql_error)?;
             let stored: String = row.get(2).map_err(sql_error)?;
             let title = thread_display_title(connection, &id, &stored)?;
-            if !thread_summary::matches_filter(
-                &id,
-                &title,
-                &cwd,
-                args.query.as_deref().unwrap_or_default(),
-            ) {
+            if !matches_filter(&id, &title, &cwd, args.query.as_deref().unwrap_or_default()) {
                 continue;
             }
             titles.insert(id.clone(), title);

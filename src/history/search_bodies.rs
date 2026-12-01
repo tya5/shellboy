@@ -98,7 +98,7 @@ mod tests {
         );
         let item = &payload["output"][0];
         let mut leaves = Vec::new();
-        crate::history::payload::visit(item, |leaf| {
+        crate::shared::payload::visit(item, |leaf| {
             leaves.push((
                 leaf.start,
                 leaf.end,

@@ -42,7 +42,7 @@ pub(crate) fn decode(payload: &Value) -> Option<Decoded<'_>> {
     let body = content[0].get("text")?.as_str()?;
     let mut leaves = 0;
     let mut same = true;
-    crate::history::payload::visit(payload, |leaf| {
+    crate::shared::payload::visit(payload, |leaf| {
         leaves += 1;
         same &= leaf.text == body;
     });

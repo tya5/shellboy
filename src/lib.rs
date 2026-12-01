@@ -104,3 +104,6 @@ pub(crate) mod stdin_facts;
 
 #[cfg(test)]
 mod stdin_contract;
+
+/// Pure types and helpers shared by the owner and terminal client.
+pub mod shared;

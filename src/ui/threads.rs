@@ -1434,7 +1434,7 @@ impl ThreadBrowser {
                     || self.reconfirming_row.as_deref() == Some(row.thread_id.as_str())
                     || (!exhaustive
                         && self.watch.borrow().retains(&row.thread_id)
-                        && crate::control::db::thread_summary::matches_filter(
+                        && crate::shared::thread_filter::matches_filter(
                             &row.thread_id,
                             &row.title,
                             &row.cwd,
@@ -1718,19 +1718,10 @@ impl ThreadBrowser {
             }
             accepted = true;
             let known_match = if limited.contains(&id) {
-                crate::control::db::thread_summary::matches_filter(
-                    &row.thread_id,
-                    "",
-                    "",
-                    &self.filter,
-                ) || crate::control::db::thread_summary::matches_filter(
-                    "",
-                    "",
-                    &row.cwd,
-                    &self.filter,
-                )
+                crate::shared::thread_filter::matches_filter(&row.thread_id, "", "", &self.filter)
+                    || crate::shared::thread_filter::matches_filter("", "", &row.cwd, &self.filter)
             } else {
-                crate::control::db::thread_summary::matches_filter(
+                crate::shared::thread_filter::matches_filter(
                     &row.thread_id,
                     &row.title,
                     &row.cwd,

@@ -2805,16 +2805,8 @@ fn read_thread_details(
     Ok(details)
 }
 
-fn title_text(text: &str) -> String {
-    crate::plain_text::sanitize_plain(&text.replace('\r', "\n"), 0)
-        .0
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
 fn bounded_thread_title(text: &str) -> String {
-    let normalized = title_text(text);
+    let normalized = crate::shared::thread_filter::title_text(text);
     if normalized.graphemes(true).count() <= 80 && normalized.chars().count() <= 160 {
         return normalized;
     }
