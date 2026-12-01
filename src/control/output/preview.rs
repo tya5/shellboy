@@ -143,7 +143,7 @@ fn tail_budgets(ends: [usize; 2], budget: usize) -> [usize; 2] {
     [stdout, ends[1].min(budget - stdout)]
 }
 
-const MAX_TAIL_BYTES: usize = 16 * 1024;
+pub(in crate::control) const MAX_TAIL_BYTES: usize = 16 * 1024;
 
 pub(super) fn read_tail(
     db: &Connection,

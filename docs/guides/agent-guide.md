@@ -311,15 +311,17 @@ would also stop correct long commands.
 
 ```sh
 shellboy wait --conditions-json '[{"type":"shell_ended","execution_id":"WORK_EXECUTION_ID"}]' --timeout-ms 30000
-shellboy shell get --execution WORK_EXECUTION_ID
-shellboy shell read --execution WORK_EXECUTION_ID --encoding UTF-8 --limit-bytes 65536
 ```
 
-The wait process exiting successfully is not the work process succeeding. Check
-its outcome, then the target execution's exit code or signal and output
-completeness separately. Keep each read cursor with its execution; follow the
-[shell output guide](shell.md#raw-output-encoding-and-cursors) if raw bytes
-are unavailable.
+The wait process exiting successfully is not the work process succeeding.
+Find the exact `execution_id` in `result.snapshot.conditions`. For a matched
+`shell_ended`, inspect `state`, `exit_code`, and `output_complete`; the
+`output_tail` is a bounded `shell read --tail` result, not the full output.
+`output_tail_unavailable` means the output expired or the shared 16 KiB raw
+byte budget was exhausted by earlier conditions. Use `shell get` for exit
+signal or details, and `shell read` for more output. When an observed target
+is still live, its snapshot says `wait ended, target still running`. A wait
+that never reached the owner cannot report target state.
 
 ### Start at the end of a long shell log
 

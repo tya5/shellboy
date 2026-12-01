@@ -1128,6 +1128,14 @@ saved matching change. For `thread_settled`, keep the cursor on timeout too and 
 | `settlement_cursor` | `wait` with `thread_settled` → `wait --settlement-cursor` with unchanged conditions | On `cursor_expired`, start a fresh settlement observation. |
 | Shell byte `cursor` | `shell read` → `shell read --cursor` or `shell_output` condition for the same execution | Reread the retained range only when recoverable; otherwise report raw output unavailable. |
 
+For `shell_ended`, a matched condition snapshot includes the terminal state,
+exit code, and `output_tail` (a bounded `shell read --tail` result). The 16 KiB
+raw byte budget is shared in request order; `output_tail_unavailable` reports
+expired output or an exhausted budget. If a target was observed live when
+the wait ended, its condition snapshot includes the execution ID and
+`notice: "wait ended, target still running"`. The CLI exit code is not the
+wait target's exit code.
+
 Cursor families are not interchangeable. If CLI admission exhausts the budget, the timeout has no owner observation (`matched` and `snapshot.conditions` are empty) and only echoes the unchanged input `settlement_cursor`, if supplied. A later admitted wait can also show nonzero refusal counters, so use the observation evidence, not the counters alone.
 
 `thread list/get` keep `excerpt` and add `last_end_message` and `last_input` objects

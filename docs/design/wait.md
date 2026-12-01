@@ -80,3 +80,15 @@ waiting. A delivered explicit reply resumes the sender's ordinary conversation. 
 The graph remains removed, but a model cannot wait on its own Run, Turn or invoking shell, or include its own Thread in a `thread_settled` condition. Compare the supplied IDs with authenticated Origin and return typed `self_wait` immediately, even when the condition also lists other Threads. No ancestor, sibling, Thread-organization or
 reachability check is restored. Other resources remain ordinary observations. This supersedes the earlier proposal
 to accept self-waits; external observers without an invoking model resource retain explicit observation access.
+
+## Shell completion evidence (#518)
+
+A `shell_ended` condition uses the existing per-condition snapshot. A matched
+shell includes its terminal state, exit code, output completeness, and
+`output_tail` from the same DB transaction via the `shell read --tail` reader.
+One existing 16 KiB raw tail budget is shared across matched conditions in
+request order. `output_tail_unavailable` distinguishes `output_expired`
+from `wait_budget_exhausted` without turning settlement into failure. A live
+observed shell has `notice: "wait ended, target still running"` beside its
+execution ID. Unavailable and unobserved targets do not get that notice.
+Any-of matching, wait status and reason, cancellation and admission are unchanged.
