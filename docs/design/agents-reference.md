@@ -97,3 +97,6 @@ Snapshot representation is determined by the persisted digest-kind namespace, ne
 text for a JSON marker. Raw/legacy SHA-256 snapshots are escaped as literal local text on replay. Generated common
 bundles have a tagged digest; their body framing is internal and is not a user-file directive. See the configuration
 guide's broken-file recovery procedure; model-independent `config get/set` remains available when preparation fails.
+
+The Core preamble states that project instructions (AGENTS.md) take precedence
+over component notes, which describe what is available and do not set policy.
