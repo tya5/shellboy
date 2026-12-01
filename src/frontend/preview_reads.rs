@@ -137,8 +137,8 @@ mod cancelled_reader_tests {
 #[cfg(test)]
 mod terminal_refresh_tests {
     use crate::{
-        shared::startup::UiLanguage,
         frontend::{history_reader, selected_owner},
+        shared::startup::UiLanguage,
     };
     #[tokio::test]
     async fn native_failed_metadata_refreshes_do_not_mint_observation_notices() {

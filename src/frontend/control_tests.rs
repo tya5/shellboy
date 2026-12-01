@@ -2795,7 +2795,8 @@ async fn native_display_header_keeps_typed_title_omission_and_default_contract()
         .await
         .unwrap();
     assert_eq!(
-        super::display_header::project(bounded.clone(), crate::shared::startup::UiLanguage::En).title,
+        super::display_header::project(bounded.clone(), crate::shared::startup::UiLanguage::En)
+            .title,
         "Untitled (original text is outside the captured range)"
     );
     assert_eq!(
