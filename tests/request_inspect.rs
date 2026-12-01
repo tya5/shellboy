@@ -359,6 +359,22 @@ async fn rebuilt_attempts_match_sent_bytes_and_consecutive_requests_share_the_co
     assert_eq!(next["compare"]["common_prefix_items"], last_attempt_items);
     assert!(next["items"].as_array().unwrap().len() > last_attempt_items);
 
+    // Simulate a snapshot from before the preamble was captured. Its actual
+    // preamble is not recoverable, so comparison must not use today's text.
+    let saved_attempt = attempts[0].clone();
+    control.store.database.call(move |db| {
+        db.execute("UPDATE instruction_snapshot SET body='shellboy-saved-instruction-bundle-v1'||char(10)||json_remove(substr(body,38),'$.preamble') WHERE id=(SELECT t.instruction_snapshot_id FROM turn t JOIN model_attempt a ON a.turn_id=t.id WHERE a.id=?1)", [saved_attempt])?;
+        Ok(())
+    }).await.unwrap();
+    let old = inspect(
+        &loaded,
+        &options(&thread, Some(&attempts[0]), Some(&attempts[1]), true),
+    )
+    .unwrap();
+    assert!(old["total"].is_null());
+    assert!(old["items"][0]["sha256"].is_null());
+    assert_eq!(old["compare"]["common_prefix_items"], 0);
+
     control.shutdown().await.unwrap();
     owner.shutdown().await.unwrap();
     server.abort();

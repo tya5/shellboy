@@ -1069,9 +1069,19 @@ impl Command {
             }
             Self::ModelList(a) => a.validate(),
             Self::ThreadList(a) => a.validate(),
-            Self::AcpEditor(a) => {
+            Self::ThreadLayer(a) => {
                 nonempty(&a.thread_id, "thread_id")?;
-                optional_nonempty(a.registration_id.as_deref(), "registration_id")
+                nonempty(&a.component_id, "component_id")?;
+                if a.component_id.len() > 256 {
+                    return Err(invalid("component_id must be at most 256 bytes"));
+                }
+                match (&a.text, &a.registration_id) {
+                    (Some(text), None) if !text.trim().is_empty() && text.len() <= 4096 => Ok(()),
+                    (None, Some(id)) => nonempty(id, "registration_id"),
+                    _ => Err(invalid(
+                        "Supply either nonempty component text of at most 4096 bytes or a registration ID to remove",
+                    )),
+                }
             }
             Self::ThreadGet(a) => optional_nonempty(a.thread_id.as_deref(), "thread_id"),
             Self::Compact(a) => optional_nonempty(a.thread_id.as_deref(), "thread_id"),

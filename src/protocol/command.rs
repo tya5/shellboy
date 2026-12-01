@@ -29,7 +29,7 @@ impl Command {
             Self::ModelList(_) => ("model.list", CommandRoute::Runtime),
             Self::ThreadList(_) => ("thread.list", CommandRoute::Database),
             Self::ThreadGet(_) => ("thread.get", CommandRoute::Database),
-            Self::AcpEditor(_) => ("thread.acp_editor", CommandRoute::Database),
+            Self::ThreadLayer(_) => ("thread.layer", CommandRoute::Database),
             Self::ThreadBranches(_) => ("thread.branches", CommandRoute::Database),
             Self::UsageGet(_) => ("usage.get", CommandRoute::Database),
             Self::CompactList(_) => ("compact.list", CommandRoute::Database),
@@ -231,7 +231,7 @@ impl Command {
             | Self::ThreadTag(_)
             | Self::ThreadUnarchive(_)
             | Self::ThreadSet(_)
-            | Self::AcpEditor(_)
+            | Self::ThreadLayer(_)
             | Self::MessageReply(_)
             | Self::MessageSend(_)
             | Self::MessageAsk(_)
@@ -334,7 +334,7 @@ impl Command {
             | Self::ThreadTag(_)
             | Self::ThreadUnarchive(_)
             | Self::ThreadSet(_)
-            | Self::AcpEditor(_)
+            | Self::ThreadLayer(_)
             | Self::MessageReply(_)
             | Self::MessageSend(_)
             | Self::MessageAsk(_)
@@ -422,7 +422,7 @@ impl Command {
             | Self::ThreadDelete(_)
             | Self::ThreadDeleteSet(_)
             | Self::ThreadSet(_)
-            | Self::AcpEditor(_)
+            | Self::ThreadLayer(_)
             | Self::MessageReply(_)
             | Self::MessageSend(_)
             | Self::MessageAsk(_)
@@ -596,7 +596,7 @@ impl Command {
             | Self::ThreadTag(_)
             | Self::ThreadUnarchive(_)
             | Self::ThreadSet(_)
-            | Self::AcpEditor(_)
+            | Self::ThreadLayer(_)
             | Self::MessageReply(_)
             | Self::MessageSend(_)
             | Self::MessageAsk(_)
