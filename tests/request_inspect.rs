@@ -361,16 +361,8 @@ async fn rebuilt_attempts_match_sent_bytes_and_consecutive_requests_share_the_co
 
     control.shutdown().await.unwrap();
     owner.shutdown().await.unwrap();
-    let legacy_id = attempt_manifest::provision_markerless_shell_attempt(&data, &attempts[1]);
-    let legacy = inspect(&loaded, &options(&thread, Some(&legacy_id), None, true)).unwrap();
-    let mut expected_full_item = captured_item;
-    expected_full_item["output"] = json!(full_output);
-    assert_eq!(shell_item(&legacy["body"], "first"), expected_full_item);
     server.abort();
 }
-
-#[path = "fixtures/attempt_manifest.rs"]
-mod attempt_manifest;
 
 #[path = "request_inspect/history_faults.rs"]
 mod history_faults;

@@ -3,7 +3,6 @@
 //! database read-only, never starts an owner, never calls a provider, and never
 //! prints headers or credentials. Parts that saved state cannot determine are
 //! reported as unknown rather than guessed.
-use crate::control::replay::ShellResultProjection;
 use crate::{
     config::{Config, LoadedConfig, PathEnvironment},
     control::replay::{PathWitness, load_for_inspection},
@@ -78,6 +77,37 @@ impl From<crate::protocol::ApiError> for Failure {
             hint: error.hint,
             details: error.details,
         }
+    }
+}
+
+fn cannot_reconstruct(reason: &'static str) -> Failure {
+    let mut failure = fail(
+        "cannot_reconstruct_exactly",
+        "Cannot reconstruct this request exactly",
+    );
+    failure.details = Some(json!({"reason": reason}));
+    failure
+}
+
+fn verify_history_characters(saved: Option<u64>, current: u64) -> Result<()> {
+    match saved {
+        Some(count) if count == current => Ok(()),
+        Some(_) => Err(cannot_reconstruct("history_characters_mismatch")),
+        None => Err(cannot_reconstruct("history_characters_unavailable")),
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn exact_attempt_verifies_current_history_size_without_a_fallback() {
+    assert!(verify_history_characters(Some(120), 120).is_ok());
+    for (saved, reason) in [
+        (Some(180), "history_characters_mismatch"),
+        (None, "history_characters_unavailable"),
+    ] {
+        let error = verify_history_characters(saved, 120).unwrap_err();
+        assert_eq!(error.code, "cannot_reconstruct_exactly");
+        assert_eq!(error.details.unwrap()["reason"], reason);
     }
 }
 
@@ -174,7 +204,7 @@ struct Plan {
     instructions: Option<Option<String>>,
     /// Some(nodes) when the replayed path is known; None reads the whole path.
     history: History,
-    shell_results: Option<ShellResultProjection>,
+    saved_history_characters: Option<u64>,
     attachments_known_empty: bool,
     context_tail: Option<Value>,
     context_pending: bool,
@@ -256,7 +286,7 @@ fn attempt_plan(tx: &Connection, thread: &str, attempt: &str) -> Result<Plan> {
     let (run, agents, instructions) = turn_row(tx, thread, &turn)?;
     let history = match serde_json::from_value::<PathWitness>(manifest["replay"].clone()) {
         Ok(witness) => History::Prefix(witness),
-        Err(_) => History::Unknown("this attempt's manifest does not record its replayed path"),
+        Err(_) => History::Unknown("replay_path_unavailable"),
     };
     let usage = usage
         .and_then(|usage| serde_json::from_str::<Value>(&usage).ok())
@@ -284,7 +314,7 @@ fn attempt_plan(tx: &Connection, thread: &str, attempt: &str) -> Result<Plan> {
         agents,
         instructions,
         history,
-        shell_results: ShellResultProjection::from_attempt(manifest.get("shell_result_projection")),
+        saved_history_characters: manifest["history_characters"].as_u64(),
         attachments_known_empty: manifest["attachments"]
             .as_array()
             .is_some_and(Vec::is_empty),
@@ -366,7 +396,7 @@ fn next_plan(tx: &Connection, thread: &str, config: &Config) -> Result<Plan> {
         agents,
         instructions,
         history: History::Current,
-        shell_results: Some(ShellResultProjection::CURRENT),
+        saved_history_characters: None,
         attachments_known_empty: !attachments,
         context_tail: None,
         context_pending: tx.query_row(
@@ -414,39 +444,29 @@ fn assemble(config: &Config, tx: &Connection, plan: Plan) -> Result<Assembled> {
             );
         }
     }
-    let lease = match (&plan.history, plan.shell_results) {
-        (History::Current, Some(projection)) => {
-            load_for_inspection(tx, &plan.thread, None, plan.epoch, projection)?
+    let replay = match &plan.history {
+        History::Current => load_for_inspection(tx, &plan.thread, None, plan.epoch)?,
+        History::Prefix(witness) => {
+            let replay = load_for_inspection(tx, &plan.thread, Some(witness), plan.epoch)?
+                .ok_or_else(|| cannot_reconstruct("replay_path_mismatch"))?;
+            verify_history_characters(plan.saved_history_characters, replay.history_characters())?;
+            Some(replay)
         }
-        (History::Prefix(witness), Some(projection)) => {
-            load_for_inspection(tx, &plan.thread, Some(witness), plan.epoch, projection)?
-        }
-        _ => None,
+        History::Unknown(reason) => return Err(cannot_reconstruct(reason)),
     };
-    match (&plan.history, lease) {
-        (_, Some(lease)) => {
-            for item in lease.items() {
-                if has_attachment_ref(item) {
-                    note(
-                        &mut parts,
-                        "attachment slot: live bytes or a fixed omission fact were selected at send time; historical bytes are not reconstructed".into(),
-                    );
-                } else {
-                    let mut item = item.clone();
-                    strip_local(&mut item);
-                    parts.push(Part::Known(item));
-                }
+    if let Some(replay) = replay {
+        for item in replay.items() {
+            if has_attachment_ref(item) {
+                note(
+                    &mut parts,
+                    "attachment slot: live bytes or a fixed omission fact were selected at send time; historical bytes are not reconstructed".into(),
+                );
+            } else {
+                let mut item = item.clone();
+                strip_local(&mut item);
+                parts.push(Part::Known(item));
             }
         }
-        (History::Unknown(reason), None) => note(&mut parts, format!("history: {reason}")),
-        (_, None) if plan.shell_results.is_none() => note(
-            &mut parts,
-            "history: the recorded shell result projection is not supported".into(),
-        ),
-        (_, None) => note(
-            &mut parts,
-            "history: the saved path no longer begins with the nodes this attempt replayed".into(),
-        ),
     }
     if !plan.attachments_known_empty {
         note(

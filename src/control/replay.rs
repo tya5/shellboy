@@ -26,32 +26,6 @@ mod metadata_tests;
 mod shell_result;
 mod tool_order;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ShellResultProjection {
-    Full,
-    LeanV1,
-}
-
-impl ShellResultProjection {
-    pub(crate) const CURRENT: Self = Self::LeanV1;
-
-    pub(crate) fn name(self) -> &'static str {
-        match self {
-            Self::Full => "full",
-            Self::LeanV1 => "lean_v1",
-        }
-    }
-
-    pub(crate) fn from_attempt(value: Option<&Value>) -> Option<Self> {
-        match value {
-            None => Some(Self::Full),
-            Some(value) if value == "full" => Some(Self::Full),
-            Some(value) if value == "lean_v1" => Some(Self::LeanV1),
-            _ => None,
-        }
-    }
-}
-
 const ADAPTER_VERSION: u32 = 4;
 const TOOL_SCHEMA_VERSION: u32 = 1;
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -454,7 +428,7 @@ impl ReplayLease {
             })
         })
     }
-    pub(super) fn history_characters(&self) -> u64 {
+    pub(crate) fn history_characters(&self) -> u64 {
         // Brackets plus separators; count JSON's UTF-8 scalars without cloning
         // the items or allocating a serialized array.
         let mut remaining = usize::MAX;
@@ -860,16 +834,7 @@ fn decode_frame(
     kept: bool,
     ledger: &Arc<Ledger>,
 ) -> Result<Frame, StorageError> {
-    decode_frame_checked(
-        ordinal,
-        stamp,
-        body,
-        epoch,
-        kept,
-        ledger,
-        ShellResultProjection::CURRENT,
-    )
-    .map_err(StorageError::from)
+    decode_frame_checked(ordinal, stamp, body, epoch, kept, ledger).map_err(StorageError::from)
 }
 fn decode_frame_checked(
     ordinal: usize,
@@ -878,7 +843,6 @@ fn decode_frame_checked(
     epoch: i64,
     kept: bool,
     ledger: &Arc<Ledger>,
-    shell_results: ShellResultProjection,
 ) -> Result<Frame, FrameError> {
     #[cfg(test)]
     let mut proof = (true, false);
@@ -919,10 +883,7 @@ fn decode_frame_checked(
                 && value.get("role").is_none()
                 && value.get("item").is_some();
             let mut items = convert_source(value, epoch, kept, stamp.imported);
-            if shell_results == ShellResultProjection::LeanV1
-                && native_shell
-                && let [item] = items.as_mut_slice()
-            {
+            if native_shell && let [item] = items.as_mut_slice() {
                 shell_result::project(item);
             }
             (
@@ -983,21 +944,13 @@ pub(crate) fn load_uncached(
     nodes: Option<usize>,
     epoch: i64,
 ) -> Result<ReplayLease, StorageError> {
-    load_uncached_mode(
-        db,
-        thread,
-        nodes,
-        epoch,
-        false,
-        ShellResultProjection::CURRENT,
-    )
+    load_uncached_mode(db, thread, nodes, epoch, false)
 }
 pub(crate) fn load_for_inspection(
     db: &Connection,
     thread: &str,
     expected: Option<&PathWitness>,
     epoch: i64,
-    shell_results: ShellResultProjection,
 ) -> Result<Option<ReplayLease>, StorageError> {
     if let Some(expected) = expected {
         // Check association before interpreting a different path as this attempt.
@@ -1022,15 +975,7 @@ pub(crate) fn load_for_inspection(
             return Ok(None);
         }
     }
-    load_uncached_mode(
-        db,
-        thread,
-        expected.map(|w| w.nodes),
-        epoch,
-        true,
-        shell_results,
-    )
-    .map(Some)
+    load_uncached_mode(db, thread, expected.map(|w| w.nodes), epoch, true).map(Some)
 }
 fn load_uncached_mode(
     db: &Connection,
@@ -1038,7 +983,6 @@ fn load_uncached_mode(
     nodes: Option<usize>,
     epoch: i64,
     inspect: bool,
-    shell_results: ShellResultProjection,
 ) -> Result<ReplayLease, StorageError> {
     let limit = nodes.map_or(-1, |n| i64::try_from(n).unwrap_or(i64::MAX));
     let ledger = Arc::new(Ledger::default());
@@ -1062,15 +1006,7 @@ fn load_uncached_mode(
             Some(row_text(row, 3)?)
         };
         let kept = body.is_some() && crate::history::keeps_reasoning(db, thread, epoch, &stamp.id)?;
-        match decode_frame_checked(
-            frames.len(),
-            stamp,
-            body,
-            epoch,
-            kept,
-            &ledger,
-            shell_results,
-        ) {
+        match decode_frame_checked(frames.len(), stamp, body, epoch, kept, &ledger) {
             Ok(frame) => frames.push(Arc::new(frame)),
             Err(FrameError::Tool(_)) if inspect => decode_fault = true,
             Err(error) => return Err(error.into()),

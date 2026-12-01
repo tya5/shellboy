@@ -41,7 +41,7 @@ fn inspection_prefix_uses_saved_numeric_tombstones_and_rejects_rewrites() {
             ))
         );
         assert_eq!(saved.nodes, 1);
-        let inspected = load_for_inspection(&tx, "t", Some(saved), 0, ShellResultProjection::Full)
+        let inspected = load_for_inspection(&tx, "t", Some(saved), 0)
             .unwrap()
             .expect("unchanged nonempty prefix");
         assert_eq!(inspected.witness(), saved);
@@ -51,7 +51,7 @@ fn inspection_prefix_uses_saved_numeric_tombstones_and_rejects_rewrites() {
         )
         .unwrap();
         assert!(
-            load_for_inspection(&tx, "t", Some(saved), 0, ShellResultProjection::Full)
+            load_for_inspection(&tx, "t", Some(saved), 0)
                 .unwrap()
                 .is_none(),
             "rewritten prefix must remain unknown"
