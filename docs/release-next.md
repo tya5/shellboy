@@ -14,10 +14,10 @@ Draft. The main sections describe changes on Core main since v0.20.0. The pendin
 - **Read the target outcome from a Shell completion wait (#518, IPC 74):** A `shell_ended` match includes the target's `state`, `exit_code` (when available), and `output_complete` in `result.snapshot.conditions`. It also carries `output_tail` or `output_tail_unavailable` (`output_expired` or `wait_budget_exhausted`). If the target was observed still live, the snapshot carries `notice: "wait ended, target still running"`. The wait command's exit is not the target's exit, and ending the wait does not stop the target.
 - **Filter received asks by reply state (#520, IPC 75):** `message list --reply-state` selects received asks by reply state and returns the saved state and reply node ID, when present, as `message get` does. `--awaiting` keeps its existing behavior.
 - **Identify received asks after a reply (#522, IPC 76; breaking):** Fresh History reads identify received asks even when the reply is in another Thread. History no longer returns `provenance.message.reply_state` or `provenance.message.reply_node_id`. To read the current reply state and reply node, run `shellboy message get --message ID` using the History row’s `node_id` as `ID`.
+- **Read retained output when a Shell result is omitted (#519):** Fresh model-facing Shell results omitted for size show a bounded head and tail and give the exact `shellboy shell read` command with a continuation cursor. Newly compacted placeholders show no excerpt and give a read command without a cursor. Read the saved output instead of rerunning the command.
 
 ## Pending
 
-- **Pending (#519):** Fresh model-facing Shell results omitted for size show a bounded head and tail and give the exact `shellboy shell read` command with a continuation cursor. Newly compacted placeholders show no excerpt and give a read command without a cursor. Read the saved output instead of rerunning the command.
 - **Pending (#524), guides only:** Clarify how the target Shell ID in get/read/wait results differs from the ID of the shell that ran the observation command. No wire change.
 
 ## Upgrade notes
@@ -44,10 +44,10 @@ See the [acceptance record](validation/acceptance.md). Exact release-candidate v
 - **Shell 完了待機の結果で対象の実行結果を読む（#518、IPC 74）：** `shell_ended` が成立すると、`result.snapshot.conditions` に対象の `state`、取得できる場合は `exit_code`、および `output_complete` が含まれます。さらに `output_tail`、または `output_tail_unavailable`（`output_expired` か `wait_budget_exhausted`）を返します。対象がまだ動作中だと確認できた場合は `notice: "wait ended, target still running"` を返します。待機コマンドの終了は対象の終了を示さず、待機の終了で対象を停止しません。
 - **受信した依頼を返信状態で絞る（#520、IPC 75）：** `message list --reply-state` で受信した依頼を返信状態で絞り、`message get` と同じ保存済みの状態と、該当する場合は返信ノード ID を返します。`--awaiting` の動作は変わりません。
 - **返信後も受信した依頼を識別する（#522、IPC 76、互換性に影響する変更）：** 返信が別の Thread に保存されていても、履歴を新しく読み込んだときに受信した依頼を識別できます。履歴から `provenance.message.reply_state` と `provenance.message.reply_node_id` が削除されます。現在の返信状態と返信ノードを読み取るには、履歴行の `node_id` を `ID` として `shellboy message get --message ID` を実行してください。
+- **省略された Shell 結果の保存済み出力を読む（#519）：** 新しい Shell 結果がサイズ上限で省略された場合、モデルには上限付きの出力の先頭と末尾、および続きのカーソルを指定した `shellboy shell read` コマンドが表示されます。新たに圧縮された履歴の代替表示には抜粋がなく、カーソルなしの読み取りコマンドが表示されます。コマンドを再実行せず、保存済みの出力を読み取ってください。
 
 ### 保留
 
-- **保留（#519）：** 新しい Shell 結果がサイズ上限で省略された場合、モデルには上限付きの出力の先頭と末尾、および続きのカーソルを指定した `shellboy shell read` コマンドが表示されます。新たに圧縮された履歴の代替表示には抜粋がなく、カーソルなしの読み取りコマンドが表示されます。コマンドを再実行せず、保存済みの出力を読み取ってください。
 - **保留（#524）、ガイドのみ：** get/read/wait の結果が示す対象 Shell の ID と、観測コマンドを実行した Shell の ID の違いを明記します。通信形式は変更しません。
 
 ### アップグレードと検証
