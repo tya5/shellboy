@@ -648,6 +648,23 @@ mod detached_tests {
 
     #[test]
     fn detached_exec_does_not_retain_a_caller_lock_and_the_guard_reaps_the_child() {
+        const HELPER: &str = "SHELLBOY_DETACHED_LOCK_FIXTURE";
+        if std::env::var_os(HELPER).is_none() {
+            // Keep this lock descriptor out of the parallel test process, where
+            // an unrelated fork can transiently inherit it before exec.
+            let status = Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "serve::detached_tests::detached_exec_does_not_retain_a_caller_lock_and_the_guard_reaps_the_child",
+                    "--nocapture",
+                ])
+                .env(HELPER, "1")
+                .status()
+                .unwrap();
+            assert!(status.success(), "isolated lock fixture failed: {status}");
+            return;
+        }
+
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("caller.lock");
         let locked = File::create(&path).unwrap();
