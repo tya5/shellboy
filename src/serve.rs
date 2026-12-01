@@ -660,10 +660,8 @@ mod detached_tests {
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-        // Unix runs `pre_exec` callbacks in reverse registration order. Keep
-        // descriptor isolation last in execution order, after simulating the
-        // caller-inherited lock in the spawned child.
-        configure_detached_child(&mut command).unwrap();
+        // Simulate the caller making its lock inheritable, then run the
+        // detached-child descriptor isolation after that setup in the child.
         let fd = locked.as_raw_fd();
         unsafe {
             command.pre_exec(move || {
@@ -673,6 +671,7 @@ mod detached_tests {
                 Ok(())
             });
         }
+        configure_detached_child(&mut command).unwrap();
         let mut child = StopAndWait(command.spawn().unwrap());
         let pid = child.0.id() as libc::pid_t;
         assert!(child.0.try_wait().unwrap().is_none());
