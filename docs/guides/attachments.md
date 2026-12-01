@@ -33,9 +33,11 @@ shellboy attachment list --thread THREAD_ID --limit 50 --cursor NEXT_CURSOR
 
 `attach PATH --kind KIND` aliases `attachment add --path PATH --kind KIND`. Kind is required: use `image` or `file`. CLI relative paths resolve against the CLI invocation's cwd; a separate human terminal may have a different cwd from the Thread.
 
-An explicit `attachment add` refuses a file already over
+Repeat `--path` to register several files of the same kind as one batch. Core
+checks every path under the existing attachment rules before registering any of
+them. An explicit `attachment add` refuses a file already over
 `limits.attachment_file_bytes` with `input_limit` (`actual_bytes` and
-`limit_bytes` in the error details). It does not add the reference. Send-time
+`limit_bytes` in the error details). It does not add any references from that batch. Send-time
 preparation still handles oversized draft attachments and files that grew after
 registration as unavailable.
 

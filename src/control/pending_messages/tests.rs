@@ -297,7 +297,7 @@ async fn human_question_reply_cancel_and_attachment_frontier_preserve_fifo() {
                 attachment_operation,
                 Command::AttachmentAdd(AttachmentAddArgs {
                     thread_id: Some("t".into()),
-                    path: attachment_path.to_string_lossy().into_owned(),
+                    paths: vec![attachment_path.to_string_lossy().into_owned()],
                     kind: AttachmentKind::File,
                 }),
             ),
@@ -502,7 +502,7 @@ async fn held_frontier_defers_the_replied_question_and_later_attachment() {
                 "fixture.0:held-frontier-attachment",
                 Command::AttachmentAdd(AttachmentAddArgs {
                     thread_id: Some("t".into()),
-                    path: path.to_string_lossy().into_owned(),
+                    paths: vec![path.to_string_lossy().into_owned()],
                     kind: AttachmentKind::File,
                 }),
             ),

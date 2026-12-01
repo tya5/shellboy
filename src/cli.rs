@@ -1771,8 +1771,9 @@ impl ValueEnum for wire::AttachmentKind {
 pub struct AttachmentAddOptions {
     #[arg(long = "thread")]
     pub thread_id: Option<String>,
-    #[arg(long)]
-    pub path: PathBuf,
+    /// Paths to register together; repeat --path for each file.
+    #[arg(long = "path", required = true)]
+    pub paths: Vec<PathBuf>,
     #[arg(long, value_enum)]
     pub kind: AttachmentType,
 }
@@ -2686,7 +2687,11 @@ impl Cli {
             CliCommand::Attachment { command } => match command {
                 AttachmentCommand::Add(a) => C::AttachmentAdd(wire::AttachmentAddArgs {
                     thread_id: a.thread_id,
-                    path: absolute_attachment(a.path, startup_cwd)?,
+                    paths: a
+                        .paths
+                        .into_iter()
+                        .map(|path| absolute_attachment(path, startup_cwd))
+                        .collect::<Result<_, _>>()?,
                     kind: a.kind,
                 }),
                 AttachmentCommand::List(a) => C::AttachmentList(wire::AttachmentListArgs {
@@ -2705,7 +2710,7 @@ impl Cli {
             },
             CliCommand::Attach(a) => C::AttachmentAdd(wire::AttachmentAddArgs {
                 thread_id: a.thread_id,
-                path: absolute_attachment(a.path, startup_cwd)?,
+                paths: vec![absolute_attachment(a.path, startup_cwd)?],
                 kind: a.kind,
             }),
             CliCommand::Compact(a) => {

@@ -381,7 +381,7 @@ async fn attachment_replay_precedes_deleted_target_preflight_and_checks_content_
         &owner.operation_epoch.current(),
         Command::AttachmentAdd(AttachmentAddArgs {
             thread_id: Some(thread.clone()),
-            path: file.to_string_lossy().into(),
+            paths: vec![file.to_string_lossy().into()],
             kind: AttachmentKind::File,
         }),
     );

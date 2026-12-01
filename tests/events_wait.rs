@@ -695,7 +695,7 @@ async fn attachment_add_and_remove_advance_the_clock() {
         &control,
         Command::AttachmentAdd(AttachmentAddArgs {
             thread_id: Some(t.clone()),
-            path: file.to_string_lossy().into_owned(),
+            paths: vec![file.to_string_lossy().into_owned()],
             kind: AttachmentKind::File,
         }),
     )
