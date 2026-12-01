@@ -2,7 +2,7 @@
 
 Source-only snapshot: [Core main c9e7e8a](https://github.com/tya5/shellboy/tree/c9e7e8a8827d72a490bf60f7680a51f40bfd589e) and [Studio main 476be3a](https://github.com/tya5/shellboy-studio/tree/476be3abe7dd64651bccf334eb78e25d5c984bc1). No runtime or installed verification. Rows name user-facing kinds, not every backing table; derived state is identified separately. Proposed #531 layers are not existing storage.
 
-**TOML timing shorthand.** **Start**: edit by hand or `config set`; running owner does not pick up either until restart, because startup consumers retain loaded config. Standalone consumers read their own config per invocation. **Connection**: hand edit or `config set`; no watcher. Owner adoption publishes a generation for the next Run (continuations/retries keep the current generation); independent catalogue/check work can use the current generation. **Every Connection row has an exception:** if the name is the owner's startup embedding connection, its whole definition remains pinned until restart even when used for conversation. **All live TOML rows:** a later accepted `config set` can adopt live differences from a prior hand edit, even without rewriting file bytes; `config get` observes but does not adopt. Evidence: [configuration guide](https://github.com/tya5/shellboy/blob/c9e7e8a8827d72a490bf60f7680a51f40bfd589e/docs/guides/configuration.md), [config loader](https://github.com/tya5/shellboy/blob/c9e7e8a8827d72a490bf60f7680a51f40bfd589e/src/app.rs), [field classification and adoption](https://github.com/tya5/shellboy/blob/c9e7e8a8827d72a490bf60f7680a51f40bfd589e/src/config_edit.rs), [generation and embedding pin](https://github.com/tya5/shellboy/blob/c9e7e8a8827d72a490bf60f7680a51f40bfd589e/src/model/http/clients.rs). Changes via `config set` use the selected owner's file, not a caller-supplied path.
+**TOML timing shorthand.** **Owner Start**: edit by hand or `config set`; owner fields take effect only when the owner restarts and loads the file. **TUI Start**: edit by hand or `config set`; reopen the TUI using the edited file, without restarting an existing owner. The TUI loads TOML [before attach](https://github.com/tya5/shellboy/blob/c9e7e8a8827d72a490bf60f7680a51f40bfd589e/src/main.rs#L591); a running TUI does not reload it. Standalone consumers read their own config per invocation. **Connection**: hand edit or `config set`; no watcher. Owner adoption publishes a generation for the next Run (continuations/retries keep the current generation); independent catalogue/check work can use the current generation. **Every Connection row has an exception:** if the name is the owner's startup embedding connection, its whole definition remains pinned until restart even when used for conversation. **All live TOML rows:** a later accepted `config set` can adopt live differences from a prior hand edit, even without rewriting file bytes; `config get` observes but does not adopt. Evidence: [configuration guide](https://github.com/tya5/shellboy/blob/c9e7e8a8827d72a490bf60f7680a51f40bfd589e/docs/guides/configuration.md), [config loader](https://github.com/tya5/shellboy/blob/c9e7e8a8827d72a490bf60f7680a51f40bfd589e/src/app.rs), [field classification and adoption](https://github.com/tya5/shellboy/blob/c9e7e8a8827d72a490bf60f7680a51f40bfd589e/src/config_edit.rs), [generation and embedding pin](https://github.com/tya5/shellboy/blob/c9e7e8a8827d72a490bf60f7680a51f40bfd589e/src/model/http/clients.rs). Changes via `config set` use the selected owner's file, not a caller-supplied path.
 
 | ID / state | Store and writer | First effect / divergence |
 |---|---|---|
@@ -39,68 +39,68 @@ Source-only snapshot: [Core main c9e7e8a](https://github.com/tya5/shellboy/tree/
 | C `auto_compact_target_percent` | `connections.<name>.auto_compact_target_percent` in TOML | Connection |
 | C `summary_max_chars` | `connections.<name>.summary_max_chars` in TOML | Connection |
 | C `spill` | `connections.<name>.spill` in TOML | Connection; Thread override wins |
-| S `embedding.connection` | TOML | Start. Startup index identity/policy, unlike ordinary conversation generations |
-| S `embedding.model` | TOML | Start. Startup index identity/policy, unlike ordinary conversation generations |
-| S `embedding.batch_max_inputs` | TOML | Start. Startup index identity/policy, unlike ordinary conversation generations |
-| S `embedding.batch_max_chars` | TOML | Start. Startup index identity/policy, unlike ordinary conversation generations |
-| S `shell.kind` | TOML | Start. Subsequent launches use the loaded shell policy, not a per-launch file read |
-| S `shell.executable` | TOML | Start. Subsequent launches use the loaded shell policy, not a per-launch file read |
-| S `shell.env` | TOML | Start. Subsequent launches use the loaded shell policy, not a per-launch file read |
-| S `shell.describe_calls` | TOML | Start. Subsequent launches use the loaded shell policy, not a per-launch file read |
-| S `retention.tool_raw_days` | TOML | Start. Collection runs under loaded policy; not expiry of conversation history |
-| S `retention.tool_raw_bytes` | TOML | Start. Collection runs under loaded policy; not expiry of conversation history |
-| S `retention.clipboard_days` | TOML | Start. Collection runs under loaded policy; not expiry of conversation history |
-| S `retention.clipboard_bytes` | TOML | Start. Collection runs under loaded policy; not expiry of conversation history |
-| S `limits.attachment_file_bytes` | TOML | Start. Admission/read/conversion gates use loaded limits, not a mutation of quota counters |
-| S `limits.attachment_request_bytes` | TOML | Start. Admission/read/conversion gates use loaded limits, not a mutation of quota counters |
-| S `limits.shell_raw_bytes` | TOML | Start. Admission/read/conversion gates use loaded limits, not a mutation of quota counters |
-| S `limits.tool_excerpt_bytes` | TOML | Start. Admission/read/conversion gates use loaded limits, not a mutation of quota counters |
-| S `limits.shell_stdin_bytes` | TOML | Start. Admission/read/conversion gates use loaded limits, not a mutation of quota counters |
-| S `limits.draft_bytes` | TOML | Start. Admission/read/conversion gates use loaded limits, not a mutation of quota counters |
-| S `limits.data_warning_bytes` | TOML | Start. Admission/read/conversion gates use loaded limits, not a mutation of quota counters |
-| S `limits.data_max_bytes` | TOML | Start. Admission/read/conversion gates use loaded limits, not a mutation of quota counters |
-| S `limits.disk_free_min_bytes` | TOML | Start. Admission/read/conversion gates use loaded limits, not a mutation of quota counters |
-| S `cache.body_bytes` | TOML | Start. Budgets for retained data, not saved state or total process memory |
-| S `cache.layout_bytes` | TOML | Start. Budgets for retained data, not saved state or total process memory |
-| S `cache.history_bytes` | TOML | Start. Budgets for retained data, not saved state or total process memory |
-| S `cache.attachment_base64_bytes` | TOML | Start. Budgets for retained data, not saved state or total process memory |
-| S `io.file_prepare_timeout_ms` | TOML | Start. Timers and collection budgets use loaded policy |
-| S `io.shell_write_timeout_ms` | TOML | Start. Timers and collection budgets use loaded policy |
-| S `io.term_grace_ms` | TOML | Start. Timers and collection budgets use loaded policy |
-| S `io.drain_timeout_ms` | TOML | Start. Timers and collection budgets use loaded policy |
-| S `io.self_reply_grace_ms` | TOML | Start. Timers and collection budgets use loaded policy |
-| S `io.shutdown_grace_ms` | TOML | Start. Timers and collection budgets use loaded policy |
-| S `io.output_buffer_bytes` | TOML | Start. Timers and collection budgets use loaded policy |
-| S `io.output_batch_bytes` | TOML | Start. Timers and collection budgets use loaded policy |
-| S `io.output_batch_ms` | TOML | Start. Timers and collection budgets use loaded policy |
-| S `workers.attachment` | TOML | Start. Worker pools are built from loaded counts |
-| S `workers.control_file` | TOML | Start. Worker pools are built from loaded counts |
-| S `indexing.auto_history` | TOML | Start. Owner index scheduler uses loaded policy; manual index commands do not edit it |
-| S `indexing.auto_kinds` | TOML | Start. Owner index scheduler uses loaded policy; manual index commands do not edit it |
-| S `indexing.concurrency` | TOML | Start. Owner index scheduler uses loaded policy; manual index commands do not edit it |
-| S `indexing.split_chars` | TOML | Start. Owner index scheduler uses loaded policy; manual index commands do not edit it |
-| S `indexing.retries` | TOML | Start. Owner index scheduler uses loaded policy; manual index commands do not edit it |
-| S `indexing.common_failure_pause_count` | TOML | Start. Owner index scheduler uses loaded policy; manual index commands do not edit it |
-| S `indexing.retry_delays_ms` | TOML | Start. Owner index scheduler uses loaded policy; manual index commands do not edit it |
-| S `ui.language` | TOML | Start. TUI uses launch inputs; no in-place update of a running TUI |
-| S `ui.max_fps` | TOML | Start. TUI uses launch inputs; no in-place update of a running TUI |
-| S `ui.live_work_rows` | TOML | Start. TUI uses launch inputs; no in-place update of a running TUI |
-| S `ui.held_input_rows` | TOML | Start. TUI uses launch inputs; no in-place update of a running TUI |
-| S `ui.awaiting_human_rows` | TOML | Start. TUI uses launch inputs; no in-place update of a running TUI |
-| S `ui.paste_fold_chars` | TOML | Start. TUI uses launch inputs; no in-place update of a running TUI |
-| S `ui.paste_fold_lines` | TOML | Start. TUI uses launch inputs; no in-place update of a running TUI |
-| S `ui.send_key` | TOML | Start. TUI uses launch inputs; no in-place update of a running TUI |
-| S `ui.newline_keys` | TOML | Start. TUI uses launch inputs; no in-place update of a running TUI |
-| S `ui.copy_backend` | TOML | Start. TUI uses launch inputs; no in-place update of a running TUI |
-| S `ui.palette` | TOML | Start. TUI uses launch inputs; no in-place update of a running TUI |
-| S `ui.bell` | TOML | Start. TUI uses launch inputs; no in-place update of a running TUI |
-| S `ui.program_status` | TOML | Start. TUI uses launch inputs; no in-place update of a running TUI |
-| S `ui.motion` | TOML | Start. TUI uses launch inputs; no in-place update of a running TUI |
-| S `logging.file_bytes` | TOML | Start. Log writer uses startup rotation policy |
-| S `logging.files` | TOML | Start. Log writer uses startup rotation policy |
-| S `compaction.auto_at_tokens` | TOML | Start. Global fallback retained at startup unlike per-connection and per-Thread settings |
-| S `compaction.summary_max_chars` | TOML | Start. Global fallback retained at startup unlike per-connection and per-Thread settings |
-| S `recovery.auto_retry_usage_limit` | TOML | Start. Owner uses loaded recovery policy, distinct from per-Run transport retries |
+| S `embedding.connection` | TOML | Owner Start. Startup index identity/policy, unlike ordinary conversation generations |
+| S `embedding.model` | TOML | Owner Start. Startup index identity/policy, unlike ordinary conversation generations |
+| S `embedding.batch_max_inputs` | TOML | Owner Start. Startup index identity/policy, unlike ordinary conversation generations |
+| S `embedding.batch_max_chars` | TOML | Owner Start. Startup index identity/policy, unlike ordinary conversation generations |
+| S `shell.kind` | TOML | Owner Start. Subsequent launches use the loaded shell policy, not a per-launch file read |
+| S `shell.executable` | TOML | Owner Start. Subsequent launches use the loaded shell policy, not a per-launch file read |
+| S `shell.env` | TOML | Owner Start. Subsequent launches use the loaded shell policy, not a per-launch file read |
+| S `shell.describe_calls` | TOML | Owner Start. Subsequent launches use the loaded shell policy, not a per-launch file read |
+| S `retention.tool_raw_days` | TOML | Owner Start. Collection runs under loaded policy; not expiry of conversation history |
+| S `retention.tool_raw_bytes` | TOML | Owner Start. Collection runs under loaded policy; not expiry of conversation history |
+| S `retention.clipboard_days` | TOML | Owner Start. Collection runs under loaded policy; not expiry of conversation history |
+| S `retention.clipboard_bytes` | TOML | Owner Start. Collection runs under loaded policy; not expiry of conversation history |
+| S `limits.attachment_file_bytes` | TOML | Owner Start. Admission/read/conversion gates use loaded limits, not a mutation of quota counters |
+| S `limits.attachment_request_bytes` | TOML | Owner Start. Admission/read/conversion gates use loaded limits, not a mutation of quota counters |
+| S `limits.shell_raw_bytes` | TOML | Owner Start. Admission/read/conversion gates use loaded limits, not a mutation of quota counters |
+| S `limits.tool_excerpt_bytes` | TOML | Owner Start. Admission/read/conversion gates use loaded limits, not a mutation of quota counters |
+| S `limits.shell_stdin_bytes` | TOML | Owner Start. Admission/read/conversion gates use loaded limits, not a mutation of quota counters |
+| S `limits.draft_bytes` | TOML | Owner Start. Admission/read/conversion gates use loaded limits, not a mutation of quota counters |
+| S `limits.data_warning_bytes` | TOML | Owner Start. Admission/read/conversion gates use loaded limits, not a mutation of quota counters |
+| S `limits.data_max_bytes` | TOML | Owner Start. Admission/read/conversion gates use loaded limits, not a mutation of quota counters |
+| S `limits.disk_free_min_bytes` | TOML | Owner Start. Admission/read/conversion gates use loaded limits, not a mutation of quota counters |
+| S `cache.body_bytes` | TOML | TUI Start. Client budget, not owner storage or total process memory |
+| S `cache.layout_bytes` | TOML | TUI Start. Client budget, not owner storage or total process memory |
+| S `cache.history_bytes` | TOML | Owner Start. Budgets for retained data, not saved state or total process memory |
+| S `cache.attachment_base64_bytes` | TOML | Owner Start. Budgets for retained data, not saved state or total process memory |
+| S `io.file_prepare_timeout_ms` | TOML | Owner Start. Timers and collection budgets use loaded policy |
+| S `io.shell_write_timeout_ms` | TOML | Owner Start. Timers and collection budgets use loaded policy |
+| S `io.term_grace_ms` | TOML | Owner Start. Timers and collection budgets use loaded policy |
+| S `io.drain_timeout_ms` | TOML | Owner Start. Timers and collection budgets use loaded policy |
+| S `io.self_reply_grace_ms` | TOML | Owner Start. Timers and collection budgets use loaded policy |
+| S `io.shutdown_grace_ms` | TOML | Owner Start. Timers and collection budgets use loaded policy |
+| S `io.output_buffer_bytes` | TOML | Owner Start. Timers and collection budgets use loaded policy |
+| S `io.output_batch_bytes` | TOML | Owner Start. Timers and collection budgets use loaded policy |
+| S `io.output_batch_ms` | TOML | Owner Start. Timers and collection budgets use loaded policy |
+| S `workers.attachment` | TOML | Owner Start. Worker pools are built from loaded counts |
+| S `workers.control_file` | TOML | Owner Start. Worker pools are built from loaded counts |
+| S `indexing.auto_history` | TOML | Owner Start. Owner index scheduler uses loaded policy; manual index commands do not edit it |
+| S `indexing.auto_kinds` | TOML | Owner Start. Owner index scheduler uses loaded policy; manual index commands do not edit it |
+| S `indexing.concurrency` | TOML | Owner Start. Owner index scheduler uses loaded policy; manual index commands do not edit it |
+| S `indexing.split_chars` | TOML | Owner Start. Owner index scheduler uses loaded policy; manual index commands do not edit it |
+| S `indexing.retries` | TOML | Owner Start. Owner index scheduler uses loaded policy; manual index commands do not edit it |
+| S `indexing.common_failure_pause_count` | TOML | Owner Start. Owner index scheduler uses loaded policy; manual index commands do not edit it |
+| S `indexing.retry_delays_ms` | TOML | Owner Start. Owner index scheduler uses loaded policy; manual index commands do not edit it |
+| S `ui.language` | TOML | TUI Start. TUI uses launch inputs; no in-place update of a running TUI |
+| S `ui.max_fps` | TOML | TUI Start. TUI uses launch inputs; no in-place update of a running TUI |
+| S `ui.live_work_rows` | TOML | TUI Start. TUI uses launch inputs; no in-place update of a running TUI |
+| S `ui.held_input_rows` | TOML | TUI Start. TUI uses launch inputs; no in-place update of a running TUI |
+| S `ui.awaiting_human_rows` | TOML | TUI Start. TUI uses launch inputs; no in-place update of a running TUI |
+| S `ui.paste_fold_chars` | TOML | TUI Start. TUI uses launch inputs; no in-place update of a running TUI |
+| S `ui.paste_fold_lines` | TOML | TUI Start. TUI uses launch inputs; no in-place update of a running TUI |
+| S `ui.send_key` | TOML | TUI Start. TUI uses launch inputs; no in-place update of a running TUI |
+| S `ui.newline_keys` | TOML | TUI Start. TUI uses launch inputs; no in-place update of a running TUI |
+| S `ui.copy_backend` | TOML | TUI Start. TUI uses launch inputs; no in-place update of a running TUI |
+| S `ui.palette` | TOML | TUI Start. TUI uses launch inputs; no in-place update of a running TUI |
+| S `ui.bell` | TOML | TUI Start. TUI uses launch inputs; no in-place update of a running TUI |
+| S `ui.program_status` | TOML | TUI Start. TUI uses launch inputs; no in-place update of a running TUI |
+| S `ui.motion` | TOML | TUI Start. TUI uses launch inputs; no in-place update of a running TUI |
+| S `logging.file_bytes` | TOML | Owner Start. Log writer uses startup rotation policy |
+| S `logging.files` | TOML | Owner Start. Log writer uses startup rotation policy |
+| S `compaction.auto_at_tokens` | TOML | Owner Start. Global fallback retained at startup unlike per-connection and per-Thread settings |
+| S `compaction.summary_max_chars` | TOML | Owner Start. Global fallback retained at startup unlike per-connection and per-Thread settings |
+| S `recovery.auto_retry_usage_limit` | TOML | Owner Start. Owner uses loaded recovery policy, distinct from per-Run transport retries |
 | D01 `[[docs.sources]]` name/path | TOML hand edit; standalone `docs source add/update/remove`; selected owner `docs.source.add/remove` hash-checked, no IPC update | Standalone Docs reads file on next invocation; owner registry list reads the selected file. Disk-backed registry, not adopted as conversation config and not RAG registration |
 | T01 Thread creation / fork / rewind | Conversation DB; `thread create/fork/rewind` | At commit; root takes live defaults, descendants copy settings on creation, not by continuous inheritance; rewind keeps original settings |
 | T02 Thread title | DB; `thread set --title` | Committed readback now; empty clears explicit title, uses derived display |
@@ -125,7 +125,9 @@ Source-only snapshot: [Core main c9e7e8a](https://github.com/tya5/shellboy/tree/
 | R05 Attachment registration and selection | DB; `attachment add/remove/reload` and accepted input | Selection commits now; next preparation/adoption determines what is actually sent. Saved delivery evidence is not changed by selection |
 | R06 Messages and reply duties | DB receipts and History; `message send/ask/reply/cancel` and reply-duty disposition | Acceptance/duty transition committed now; queue/admission decides when recipient/model sees input. An accepted send is not necessarily applied to a Turn |
 | R07 Drafts and submitted snapshots | DB; `draft.save`, `draft.submit` and owner retention | Save/submit at commit; deferred admission/delivery separate; saved identity may survive body collection |
-| R08 History and context replacements | DB; accepted input/output, `compact`, explicit replacement/collection controls | Saved history and active selection are distinct; later requests use selected path, not rewritten old provider requests |
+| R08 Selected history path and replacements | DB; accepted Turns append; `compact` adopts summaries/spills; `thread rewind` cuts the selected path and preserves the former path in a child | At successful commit, subsequent model requests use the changed path; this does not reclaim originals or rewrite historical provider requests |
+| R08a Hold on replaced originals | DB; `thread prune --before NODE` (preview is read-only) | At commit, releases that Thread's hold and signals history GC; it does not rewrite the active path or delete bytes itself |
+| R08b Collection of eligible originals | DB; owner history GC or explicit `storage collect --category history` | On collection, eligible originals are tombstoned and their pages freed for reuse; other live holds/pins can keep them. Does not change the active path or shrink the DB file |
 | R09 Run/Turn and ordinary shell state | DB plus owner processes; run stop/restart, Turn interruption and shell actions | Accepted control is not exit; observed execution/Turn completion is separate; raw chunks have retention independent of saved conversation |
 | R10 History index | Conversation DB; automatic worker, `index backfill/rebuild/retry/shrink/remove` | Search coverage changes as jobs commit or active space switches, not on command acceptance; configuration policy is S, index state is not |
 | R11 Quota and operation receipts | Conversation DB; owner mutations/SQLite triggers and retention; no counter setter | Counters update with charged writes, receipts expose saved acceptance/terminal outcomes; change limits in S, reclaim via supported storage controls |
