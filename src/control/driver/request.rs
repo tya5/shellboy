@@ -401,8 +401,6 @@ impl Snapshot {
             return Err(ApiError::new(ErrorCode::OperationConflict,"Turn changed before attempt admission").into());
         }
         let mut manifest = json!({"receipts":self.receipts,"events":self.events,"attachments":attempt_attachments.manifest,"input_characters":input_characters,"history_characters":history_characters});
-        manifest["shell_result_projection"] =
-            json!(crate::control::replay::ShellResultProjection::CURRENT.name());
         // Enough to rebuild this request later from saved state (#137): which
         // path nodes were replayed, and the cwd its context line named.
         if let Some(replay) = &self.input {

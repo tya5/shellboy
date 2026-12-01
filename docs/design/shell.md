@@ -327,7 +327,8 @@ hint, and the call pairing. Never parse or filter the output text as another
 result: nested `shell get`/`shell read`/`wait` JSON still refers to the selected
 work, while the outer execution ID identifies the CLI process.
 
-New attempts record `shell_result_projection: lean_v1` in their existing
-input manifest. Request inspection uses that selection to reconstruct the
-model input. Older attempts without the marker used the full form. The
-marker is not a saved tool-item, model, or public protocol field.
+Attempt inspection uses only the current projection. It checks the saved replay
+path witness and `history_characters` before showing reconstructed history.
+Missing or different replay evidence returns `cannot_reconstruct_exactly`;
+inspection does not try an older projection. Older attempts whose shell metadata
+would now be omitted will fail the saved size check.

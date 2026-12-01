@@ -90,16 +90,6 @@ mod tests {
     }
 
     #[test]
-    fn shell_projection_attempt_marker_requires_an_exact_supported_mode() {
-        use crate::control::replay::ShellResultProjection as Mode;
-        assert!(Mode::from_attempt(None) == Some(Mode::Full));
-        assert!(Mode::from_attempt(Some(&json!("full"))) == Some(Mode::Full));
-        assert!(Mode::from_attempt(Some(&json!(Mode::CURRENT.name()))) == Some(Mode::LeanV1));
-        assert!(Mode::from_attempt(Some(&json!("lean_v2"))).is_none());
-        assert!(Mode::from_attempt(Some(&Value::Null)).is_none());
-    }
-
-    #[test]
     fn shell_projection_removes_only_launch_and_timing_fields() {
         let full = ordinary();
         let mut projected = item(&full);

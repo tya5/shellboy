@@ -111,7 +111,8 @@ async fn diagnosis_284_active_incomplete_and_settled_corrupt_groups() {
         )
         .unwrap();
         tx.execute("INSERT INTO turn(id,thread_id,run_id,state,created_at)VALUES('turn','fixture','run',?1,'now')", [turn_state]).unwrap();
-        let manifest = json!({"replay":{"nodes":0,"sha256":sha256(b"")}}).to_string();
+        let manifest =
+            json!({"replay":{"nodes":0,"sha256":sha256(b"")},"history_characters":2}).to_string();
         tx.execute("INSERT INTO model_attempt(kind,thread_id,id,turn_id,generation,selection_revision,profile_id,model_id,reasoning_epoch,state,input_manifest_json,started_at)VALUES('conversation',(SELECT thread_id FROM turn WHERE id='turn'),'attempt','turn',0,0,'fixture','synthetic',0,'completed',?1,'now')", [&manifest]).unwrap();
         tx.execute(
             "INSERT INTO tool_group VALUES('group','attempt','turn',?1,'now')",
@@ -223,8 +224,16 @@ async fn diagnosis_284_active_incomplete_and_settled_corrupt_groups() {
                 |r| r.get(0),
             )
             .unwrap();
-        let full_manifest =
-            json!({"replay":{"nodes":count,"sha256":sha256(framed.as_bytes())}}).to_string();
+        let mut full_manifest =
+            json!({"replay":{"nodes":count,"sha256":sha256(framed.as_bytes())}});
+        if case == "settled_complete" {
+            let mut input = calls["output"].as_array().unwrap().clone();
+            for call in ["a", "b"] {
+                input.push(json!({"type":"function_call_output","call_id":call,"output":"synthetic saved result"}));
+            }
+            full_manifest["history_characters"] = json!(json!(input).to_string().chars().count());
+        }
+        let full_manifest = full_manifest.to_string();
         tx.execute("INSERT INTO model_attempt(kind,thread_id,id,turn_id,generation,selection_revision,profile_id,model_id,reasoning_epoch,state,input_manifest_json,started_at)VALUES('conversation',(SELECT thread_id FROM turn WHERE id='turn'),'full-attempt','turn',0,0,'fixture','synthetic',0,'completed',?1,'later')",[full_manifest]).unwrap();
         let stale_manifest =
             json!({"replay":{"nodes":count,"sha256":"not-the-selected-prefix"}}).to_string();
@@ -288,8 +297,9 @@ async fn diagnosis_284_active_incomplete_and_settled_corrupt_groups() {
             "{case}: saved pre-group attempt must remain inspectable"
         );
         options.compare_attempt_id = Some("stale-attempt".into());
-        let stale = inspect(&loaded, &options).unwrap();
-        assert!(stale["compare"].is_object());
+        let stale = inspect(&loaded, &options).unwrap_err();
+        assert_eq!(stale.code, "cannot_reconstruct_exactly");
+        assert_eq!(stale.details.unwrap()["reason"], "replay_path_mismatch");
         options.compare_attempt_id = Some("attempt".into());
         assert!(
             inspect(&loaded, &options).is_ok(),
