@@ -35,6 +35,12 @@ pub(super) fn project(item: &mut Value) {
             .and_then(Value::as_str)
             .is_some_and(|id| !id.is_empty())
         || !body.get("output").is_some_and(Value::is_string)
+        || ON_DEMAND.iter().any(|key| {
+            body.get(*key).is_some_and(|value| match *key {
+                "elapsed_ms" => !value.is_null() && !value.is_u64(),
+                _ => !value.is_string(),
+            })
+        })
         || !body.keys().all(|key| {
             ON_DEMAND.contains(&key.as_str())
                 || matches!(
@@ -137,6 +143,13 @@ mod tests {
             let mut projected = item(&abnormal);
             project(&mut projected);
             assert_eq!(projected, item(&abnormal), "{key}");
+        }
+        for key in ON_DEMAND {
+            let mut malformed = full.clone();
+            malformed[key] = json!({"unexpected": "shape"});
+            let mut projected = item(&malformed);
+            project(&mut projected);
+            assert_eq!(projected, item(&malformed), "malformed {key}");
         }
         for key in [
             "status",

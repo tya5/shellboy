@@ -107,6 +107,62 @@ pub(super) async fn request(control: &Arc<Control>, command: Command) -> Value {
     assert!(response.ok, "{:?}", response.error);
     response.result.unwrap()
 }
+pub(super) async fn saved_shell_output(
+    control: &Arc<Control>,
+    thread: &str,
+    call_id: &str,
+) -> String {
+    let window: HistoryWindow = serde_json::from_value(
+        request(
+            control,
+            Command::HistoryWindow(
+                serde_json::from_value(
+                    json!({"thread_id":thread,"before":40,"after":0,"include_observation":true}),
+                )
+                .unwrap(),
+            ),
+        )
+        .await,
+    )
+    .unwrap();
+    let observation = window.observation.unwrap();
+    let result = observation
+        .tools
+        .calls
+        .iter()
+        .find_map(|call| {
+            (call.call_id == call_id)
+                .then_some(call.result_node_id.as_deref())
+                .flatten()
+        })
+        .expect("History publishes the exact saved result node for the call");
+    let body: HistoryBody = serde_json::from_value(
+        request(
+            control,
+            Command::HistoryRead(serde_json::from_value(json!({"node_id":result})).unwrap()),
+        )
+        .await,
+    )
+    .unwrap();
+    assert_eq!(body.node_id, result);
+    assert_eq!(body.kind, "tool_result");
+    assert!(
+        body.next_cursor.is_none(),
+        "the short fixture fits one read"
+    );
+    body.text
+}
+
+fn shell_item(body: &Value, call_id: &str) -> Value {
+    body["input"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["type"] == "function_call_output" && item["call_id"] == call_id)
+        .expect("tool result paired with the requested call")
+        .clone()
+}
+
 pub(super) async fn incoming(receive: &mut mpsc::Receiver<Incoming>) -> Incoming {
     crate::test_watchdog::watchdog("tests/request_inspect.rs: incoming", receive.recv())
         .await
@@ -251,6 +307,23 @@ async fn rebuilt_attempts_match_sent_bytes_and_consecutive_requests_share_the_co
         assert!(result.get("body").is_none(), "body only on request");
         rebuilt.push(result);
     }
+    let captured: Value = serde_json::from_slice(&sent[1]).unwrap();
+    let captured_item = shell_item(&captured, "first");
+    let captured_shell: Value =
+        serde_json::from_str(captured_item["output"].as_str().unwrap()).unwrap();
+    assert_eq!(captured_shell["exit_code"], 0);
+    assert!(
+        captured_shell.get("command").is_none(),
+        "the model received the lean result"
+    );
+    let reconstructed =
+        inspect(&loaded, &options(&thread, Some(&attempts[1]), None, true)).unwrap();
+    assert_eq!(shell_item(&reconstructed["body"], "first"), captured_item);
+    let full_output = saved_shell_output(&control, &thread, "first").await;
+    let full_shell: Value = serde_json::from_str(&full_output).unwrap();
+    assert_eq!(full_shell["execution_id"], captured_shell["execution_id"]);
+    assert_eq!(full_shell["command"], "echo one");
+
     // In one tool loop, each request is a strict append of the previous one:
     // the context line is saved history, not a per-request tail (#183).
     for pair in attempts.windows(2) {
@@ -288,6 +361,17 @@ async fn rebuilt_attempts_match_sent_bytes_and_consecutive_requests_share_the_co
 
     control.shutdown().await.unwrap();
     owner.shutdown().await.unwrap();
+    // Model the pre-marker manifest for this exact existing replay prefix in
+    // the disposable fixture, only after verifying the live attempt above.
+    let db = rusqlite::Connection::open(data.join("shellboy.db")).unwrap();
+    assert_eq!(db.execute(
+        "UPDATE model_attempt SET input_manifest_json=json_remove(input_manifest_json,'$.shell_result_projection') WHERE id=?1 AND json_extract(input_manifest_json,'$.shell_result_projection')='lean_v1'",
+        [&attempts[1]],
+    ).unwrap(), 1, "production attempt admission saved the mode");
+    let legacy = inspect(&loaded, &options(&thread, Some(&attempts[1]), None, true)).unwrap();
+    let mut expected_full_item = captured_item;
+    expected_full_item["output"] = json!(full_output);
+    assert_eq!(shell_item(&legacy["body"], "first"), expected_full_item);
     server.abort();
 }
 
