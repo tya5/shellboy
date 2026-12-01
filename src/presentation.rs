@@ -35,8 +35,8 @@ pub use projection::project;
 pub(crate) use projection::project_display;
 pub mod branch_marker;
 pub mod compaction_marker;
-use crate::terminal_links::valid_link_target as http;
 use events::{attention, event_description};
+use shellboy_protocol::valid_link_target as http;
 
 use crate::shared::input_source::InputSource;
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag};

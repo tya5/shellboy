@@ -38,7 +38,7 @@ pub mod omitted_content;
 #[cfg(unix)]
 mod os_signals;
 pub mod owner_session;
-pub mod plain_text;
+pub use shellboy_protocol::plain_text;
 pub mod presentation;
 pub mod program_status;
 pub mod protocol;

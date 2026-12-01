@@ -1,4 +1,4 @@
-pub(crate) fn title_text(text: &str) -> String {
+pub fn title_text(text: &str) -> String {
     crate::plain_text::sanitize_plain(&text.replace('\r', "\n"), 0)
         .0
         .split_whitespace()
@@ -7,7 +7,7 @@ pub(crate) fn title_text(text: &str) -> String {
 }
 
 /// Same normalization policy for CLI filtering and browser patch membership.
-pub(crate) fn matches_filter(thread_id: &str, title: &str, cwd: &str, query: &str) -> bool {
+pub fn matches_filter(thread_id: &str, title: &str, cwd: &str, query: &str) -> bool {
     let needle = title_text(query).to_lowercase();
     needle.is_empty()
         || title_text(&format!("{thread_id} {title} {cwd}"))

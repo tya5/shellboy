@@ -2,7 +2,7 @@
 use serde_json::Value;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum LeafKind {
+pub enum LeafKind {
     #[default]
     Natural,
     Reasoning,
@@ -10,14 +10,14 @@ pub(crate) enum LeafKind {
     ToolResult,
 }
 #[derive(Clone, Copy, Default)]
-pub(crate) struct Context<'a> {
+pub struct Context<'a> {
     pub kind: LeafKind,
     pub reasoning: bool,
     pub role: Option<&'a str>,
     pub call: Option<&'a Value>,
     pub call_ordinal: Option<u32>,
 }
-pub(crate) struct Leaf<'a> {
+pub struct Leaf<'a> {
     pub text: &'a str,
     pub start: usize,
     pub end: usize,
@@ -25,7 +25,7 @@ pub(crate) struct Leaf<'a> {
 }
 /// Visit known text fields without cloning payloads or using recursive Rust frames.
 /// Opaque/unknown types are excluded. Empty leaves still own their newline separator.
-pub(crate) fn visit(payload: &Value, mut leaf: impl FnMut(Leaf<'_>)) {
+pub fn visit(payload: &Value, mut leaf: impl FnMut(Leaf<'_>)) {
     enum Task<'a> {
         Value(&'a Value, Context<'a>),
         Text(&'a str, Context<'a>),

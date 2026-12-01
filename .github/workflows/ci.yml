@@ -171,7 +171,7 @@ jobs:
       - name: Format
         run: cargo fmt --all -- --check
       - name: Clippy
-        run: cargo clippy --locked --all-targets --keep-going -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets --keep-going -- -D warnings
   check:
     needs: quality
     strategy:
@@ -244,6 +244,9 @@ jobs:
       - name: Tests
         if: runner.os != 'macOS'
         run: python scripts/test-timings.py --output .local/ci-timings
+      - name: Protocol leaf tests (macOS)
+        if: runner.os == 'macOS' && matrix.shard == '1'
+        run: cargo test --locked -p shellboy-protocol
       - name: Build macOS test shard
         if: runner.os == 'macOS'
         shell: bash

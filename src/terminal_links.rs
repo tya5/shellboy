@@ -6,6 +6,7 @@ use ratatui::{
     layout::{Position, Rect, Size},
     style::Color,
 };
+use shellboy_protocol::valid_link_target;
 use std::{
     cell::RefCell,
     collections::{BTreeMap, BTreeSet},
@@ -59,12 +60,6 @@ impl<W: Write> HyperlinkBackend<W> {
     pub fn snapshot(&self) -> SharedLinkSnapshot {
         Rc::clone(&self.snapshot)
     }
-}
-pub fn valid_link_target(url: &str) -> bool {
-    !url.chars().any(char::is_control)
-        && url::Url::parse(url).is_ok_and(|parsed| {
-            matches!(parsed.scheme(), "http" | "https") && parsed.host_str().is_some()
-        })
 }
 pub(crate) fn marker_color(index: usize) -> Color {
     let marker = (index + 1) as u32;

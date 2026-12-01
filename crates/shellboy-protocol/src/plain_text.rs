@@ -1,10 +1,10 @@
 //! Terminal-control stripping and bare/OSC 8 link recognition for plain text.
 //! Owner-neutral: control and presentation both import from here.
-use crate::terminal_links::valid_link_target as http;
+use crate::valid_link_target as http;
 use serde::{Deserialize, Serialize};
 
 pub const MAX_METADATA_BYTES: usize = 64 * 1024;
-pub(crate) const MAX_LINKS: usize = 128;
+pub const MAX_LINKS: usize = 128;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PresentationLink {
@@ -13,13 +13,7 @@ pub struct PresentationLink {
     pub source_start: usize,
     pub source_end: usize,
 }
-pub(crate) fn add_link(
-    out: &mut Vec<PresentationLink>,
-    label: &str,
-    url: &str,
-    start: usize,
-    end: usize,
-) {
+pub fn add_link(out: &mut Vec<PresentationLink>, label: &str, url: &str, start: usize, end: usize) {
     if http(url)
         && out.len() < MAX_LINKS
         && !out.iter().any(|l| l.url == url && l.source_start == start)

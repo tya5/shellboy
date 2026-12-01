@@ -77,7 +77,7 @@ def main():
         ).stdout.strip()
         artifacts = args.artifacts or args.output / 'cargo-artifacts.jsonl'
         if args.artifacts is None:
-            command = ['cargo', 'test', '--locked', '--all-targets', '--no-run', '--message-format=json']
+            command = ['cargo', 'test', '--locked', '--workspace', '--all-targets', '--no-run', '--message-format=json']
             started = time.monotonic()
             with artifacts.open('w', encoding='utf-8') as output, (args.output / 'build.log').open('w', encoding='utf-8') as errors:
                 code = subprocess.run(command, stdout=output, stderr=errors, check=False).returncode

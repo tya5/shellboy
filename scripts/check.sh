@@ -4,6 +4,6 @@ cd "$(dirname "$0")/.."
 python3 scripts/check-test-layout.py
 python3 -m unittest discover -s scripts/tests
 cargo fmt --all -- --check
-cargo clippy --locked --all-targets -- -D warnings
-cargo test --locked --all-targets
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace --all-targets
 cargo test --locked --features test-db-observation --test db_observation_feature
