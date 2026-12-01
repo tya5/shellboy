@@ -6963,17 +6963,14 @@ pub fn draw(frame: &mut Frame<'_>, state: &mut UiState) {
             Constraint::Length(popup::STATUS_ROWS),
         ])
         .split(area);
-    let recovery_height = if state
+    let recovery_height = state
         .view()
         .activity
         .snapshot
         .as_ref()
-        .is_some_and(|snapshot| snapshot.recovery.is_some())
-    {
-        6.min(layout[1].height.saturating_sub(3))
-    } else {
-        0
-    };
+        .map_or(0, |snapshot| {
+            presentation::recovery_height(snapshot, layout[1])
+        });
     let remaining = layout[1].height.saturating_sub(recovery_height);
     let human_height = awaiting_human::height(
         remaining,

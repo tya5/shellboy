@@ -3207,10 +3207,10 @@ async fn external_refresh_failure_keeps_exact_accepted_result_and_reports_failur
 
 mod db_stall;
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn recovery_enter_with_new_instructions_resumes_the_same_turn() {
-    use crate::protocol::{Command, Deliver, DraftSubmitArgs, ThreadCreateArgs};
-    use crate::ui::UiState;
+    use crate::protocol::{Command, OperationTarget};
+    use crate::ui::{UiState, UiUpdate};
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
     let (root, owner, control, server) = fixture().await;
     let mut ui = UiState::new(&owner.loaded.config, root.path().into());
@@ -3220,7 +3220,7 @@ async fn recovery_enter_with_new_instructions_resumes_the_same_turn() {
         activity.snapshot.phase,
         crate::activity::ActivityPhase::Recovery
     );
-    ui.apply(crate::ui::UiUpdate::Activity {
+    ui.apply(UiUpdate::Activity {
         thread_id: "thread".into(),
         generation: ui.view().generation,
         epoch: 1,
@@ -3228,47 +3228,62 @@ async fn recovery_enter_with_new_instructions_resumes_the_same_turn() {
         snapshot: activity.snapshot,
     });
     ui.insert("new instructions", false);
+    let (sender, receiver) = actions::channel(4);
+    let (updates, incoming) = std::sync::mpsc::sync_channel(128);
+    let bridge = tokio::spawn(super::run_with_clipboard(
+        control.clone(),
+        receiver,
+        updates,
+        root.path().into(),
+        owner,
+        server,
+        std::sync::Arc::new(UnusedClipboard),
+    ));
     let actions = ui.event(Event::Key(KeyEvent::new(
         KeyCode::Enter,
         KeyModifiers::NONE,
     )));
     let UiAction::Send {
-        thread_id,
-        selection_revision,
-        snapshot: Some(draft),
-        ..
+        draft_id, revision, ..
     } = &actions[0]
     else {
         panic!("Enter must submit the conversation draft");
     };
-    assert_eq!(draft.text, "new instructions");
-    let accepted = super::compose_call::<serde_json::Value>(
-        &super::selected_owner(&control),
-        Command::DraftSubmit(Box::new(DraftSubmitArgs {
-            thread_id: thread_id.clone(),
-            expected_thread_revision: Some(*selection_revision),
-            expected_source_message: None,
-            create: ThreadCreateArgs {
-                agents: None,
-                connection: None,
-                cwd: None,
-                model: None,
-                effort: None,
-                parent_thread_id: None,
-            },
-            draft: draft.clone(),
-            deliver: Deliver::Next,
-        })),
-        None,
+    let (draft_id, revision) = (draft_id.clone(), *revision);
+    assert!(sender.try_send_batch(actions).is_empty());
+    let (operation_id, message_id) = crate::test_watchdog::watchdog("native recovery send accepted", async {
+        let (mut operation, mut source) = (None, None);
+        loop {
+            while let Ok(update) = incoming.try_recv() {
+                match update {
+                    UiUpdate::SendOperation { draft_id: id, revision: rev, operation_id }
+                        if id == draft_id && rev == revision => operation = Some(operation_id),
+                    UiUpdate::ReceiptSource { draft_id: id, revision: rev, node_id }
+                        if id == draft_id && rev == revision => source = Some(node_id),
+                    UiUpdate::Receipt { draft_id: id, revision: rev, status: crate::ui::ReceiptStatus::Failed | crate::ui::ReceiptStatus::Unknown, message, .. }
+                        if id == draft_id && rev == revision => panic!("native recovery send failed: {message:?}"),
+                    _ => {}
+                }
+            }
+            if let (Some(operation), Some(source)) = (&operation, &source) {
+                return (operation.clone(), source.clone());
+            }
+            tokio::task::yield_now().await;
+        }
+    }).await.unwrap();
+    let receipt = super::request(
+        &control,
+        Command::OperationGet(OperationTarget { operation_id }),
     )
     .await
     .unwrap();
+    let accepted = &receipt["outcome"]["result"];
+    assert_eq!(accepted["message_id"], message_id);
     assert_eq!(accepted["delivery_status"], "accepted");
     assert_eq!(accepted["assignment"], "existing_turn");
     assert_eq!(accepted["turn_id"], "target-run");
-    server.shutdown().await.unwrap();
-    control.shutdown().await.unwrap();
-    owner.shutdown().await.unwrap();
+    sender.try_send(UiAction::Quit).unwrap();
+    finish_bridge(bridge, &incoming).await;
 }
 
 #[tokio::test]
