@@ -422,15 +422,6 @@ fn ids_summary_sql() -> String {
     format!("{sql}WHERE t.deleted_at IS NULL")
 }
 
-/// Same normalization policy for CLI filtering and browser patch membership.
-pub(crate) fn matches_filter(thread_id: &str, title: &str, cwd: &str, query: &str) -> bool {
-    let needle = super::title_text(query).to_lowercase();
-    needle.is_empty()
-        || super::title_text(&format!("{thread_id} {title} {cwd}"))
-            .to_lowercase()
-            .contains(&needle)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -634,16 +625,5 @@ mod tests {
             )
             .is_err()
         );
-    }
-    #[test]
-    fn pure_filter_matches_existing_normalization() {
-        assert!(matches_filter(
-            "id",
-            "HELLO\n world",
-            "/work",
-            "hello world"
-        ));
-        assert!(matches_filter("id", "title", "/Mixed/Path", "mixed/path"));
-        assert!(!matches_filter("id", "title", "/work", "absent"));
     }
 }

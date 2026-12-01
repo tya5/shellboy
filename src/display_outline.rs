@@ -185,13 +185,13 @@ pub(crate) fn fields_of_value(value: &Value) -> Vec<FieldFact> {
     fields
 }
 
-use crate::history::payload::{LeafKind, visit};
 use crate::protocol::{
     HistoryDisplayBlock as Block, HistoryDisplayField as Field, HistoryDisplayLink as Link,
     HistoryDisplayNode as Node, HistoryDisplayOmission as Omission,
     HistoryDisplayOutline as Outline, HistoryDisplayRange as Range, HistoryDisplayRole as Role,
     HistoryDisplayText as Text, HistoryDisplayTool as Tool,
 };
+use crate::shared::payload::{LeafKind, visit};
 
 pub(crate) fn display_outline(
     id: &str,

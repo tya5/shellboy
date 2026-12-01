@@ -13,7 +13,7 @@ pub fn display_payload(payload: &Value) -> (String, Vec<(usize, usize)>) {
     let mut rendered = String::new();
     let mut seen = false;
     let mut ranges: Vec<(usize, usize)> = Vec::new();
-    crate::history::payload::visit(payload, |leaf| {
+    crate::shared::payload::visit(payload, |leaf| {
         if seen {
             rendered.push('\n');
         }
