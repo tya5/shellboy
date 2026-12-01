@@ -6,7 +6,7 @@ use ratatui::{
     layout::{Position, Rect, Size},
     style::Color,
 };
-use shellboy_protocol::valid_link_target;
+pub use shellboy_protocol::valid_link_target;
 use std::{
     cell::RefCell,
     collections::{BTreeMap, BTreeSet},
