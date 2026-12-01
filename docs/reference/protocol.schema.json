@@ -496,8 +496,11 @@
         "kind": {
           "$ref": "#/definitions/AttachmentKind"
         },
-        "path": {
-          "type": "string"
+        "paths": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "thread_id": {
           "default": null,
@@ -508,7 +511,7 @@
         }
       },
       "required": [
-        "path",
+        "paths",
         "kind"
       ],
       "type": "object"

@@ -2691,7 +2691,7 @@ async fn missing_attachment_and_deleted_draft_targets_leave_other_work_alive() {
             ),
             Command::AttachmentAdd(AttachmentAddArgs {
                 thread_id: Some("typo-thread".into()),
-                path: "fixture.txt".into(),
+                paths: vec!["fixture.txt".into()],
                 kind: AttachmentKind::File,
             }),
         ))

@@ -1884,7 +1884,7 @@ impl Form {
                 |form, cwd| {
                     Ok(Command::AttachmentAdd(AttachmentAddArgs {
                         thread_id: form.optional("thread")?,
-                        path: form.path("path", cwd)?.unwrap_or_default(),
+                        paths: vec![form.path("path", cwd)?.unwrap_or_default()],
                         kind: AttachmentKind::parse(form.value("kind")?).ok_or(local!(
                             form.language,
                             "添付kindを選択してください",
@@ -3186,7 +3186,7 @@ mod tests {
             let command = form.command(&cwd).unwrap();
             match command {
                 Command::ThreadSet(args) => assert_eq!(args.cwd.as_deref(), valid.to_str()),
-                Command::AttachmentAdd(args) => assert_eq!(args.path, valid.to_str().unwrap()),
+                Command::AttachmentAdd(args) => assert_eq!(args.paths, [valid.to_str().unwrap()]),
                 _ => panic!("wrong operation"),
             }
         }

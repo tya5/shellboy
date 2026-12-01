@@ -41,7 +41,7 @@ async fn accept(store: &Store, op: &str, revision: i64) -> Value {
                 format!("instance.0:{op}"),
                 Command::AttachmentAdd(AttachmentAddArgs {
                     thread_id: Some("thread".into()),
-                    path: attachment_path().to_str().unwrap().into(),
+                    paths: vec![attachment_path().to_str().unwrap().into()],
                     kind: AttachmentKind::File,
                 }),
             ),
@@ -295,7 +295,7 @@ async fn foreign_shell_origin_waits_for_its_own_group_even_when_target_is_idle()
                 "instance.0:cross",
                 Command::AttachmentAdd(AttachmentAddArgs {
                     thread_id: Some("thread".into()),
-                    path: attachment_path().to_str().unwrap().into(),
+                    paths: vec![attachment_path().to_str().unwrap().into()],
                     kind: AttachmentKind::File,
                 }),
             ),
@@ -563,7 +563,7 @@ async fn terminated_foreign_origin_incomplete_group_does_not_block_live_target()
                 "instance.0:foreign-will-stop",
                 Command::AttachmentAdd(AttachmentAddArgs {
                     thread_id: Some("thread".into()),
-                    path: attachment_path().to_str().unwrap().into(),
+                    paths: vec![attachment_path().to_str().unwrap().into()],
                     kind: AttachmentKind::File,
                 }),
             ),

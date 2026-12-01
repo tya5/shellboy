@@ -395,9 +395,29 @@ async fn attachment_alias_and_add_resolve_against_cli_cwd_without_accessing_file
     .await;
     assert_eq!(canonical, alias);
     match canonical {
-        Command::AttachmentAdd(a) => assert_eq!(Path::new(&a.path), cwd().join("日本語.png")),
+        Command::AttachmentAdd(a) => {
+            assert_eq!(a.paths, [cwd().join("日本語.png").to_str().unwrap()])
+        }
         _ => panic!(),
     }
+    let batch = convert(&[
+        "attachment",
+        "add",
+        "--path",
+        "one.png",
+        "--path",
+        "two.png",
+        "--kind",
+        "image",
+    ])
+    .await;
+    let Command::AttachmentAdd(batch) = batch else {
+        panic!("expected attachment add")
+    };
+    assert_eq!(
+        batch.paths.iter().map(Path::new).collect::<Vec<_>>(),
+        [cwd().join("one.png"), cwd().join("two.png")]
+    );
     let command = convert(&["thread", "create", "--cwd", "relative/../project"]).await;
     assert!(
         matches!(command,Command::ThreadCreate(a) if a.cwd.as_deref()==Some("relative/../project"))

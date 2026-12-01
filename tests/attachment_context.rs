@@ -27,7 +27,7 @@ fn request() -> Request {
         "instance.0:attach",
         Command::AttachmentAdd(AttachmentAddArgs {
             thread_id: Some("thread".into()),
-            path: attachment_path().to_str().unwrap().into(),
+            paths: vec![attachment_path().to_str().unwrap().into()],
             kind: AttachmentKind::File,
         }),
     )

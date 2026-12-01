@@ -439,7 +439,7 @@ async fn ordered_draft(
 }
 
 #[tokio::test]
-async fn attachment_add_refuses_an_oversized_file_without_registering_it() {
+async fn attachment_add_refuses_the_whole_batch_when_a_file_exceeds_the_limit() {
     let root = tempfile::tempdir().unwrap();
     let (url, _receive, server) = proxy().await;
     let owner = owner(root.path(), &url).await;
@@ -447,6 +447,8 @@ async fn attachment_add_refuses_an_oversized_file_without_registering_it() {
     let created = request(&control, Command::ThreadCreate(defaults())).await;
     let thread = created["thread_id"].as_str().unwrap();
     let path = root.path().join("image.png");
+    let smaller = root.path().join("smaller.png");
+    std::fs::write(&smaller, b"fixture").unwrap();
     let limit = shellboy::config::Config::default()
         .limits
         .attachment_file_bytes;
@@ -454,7 +456,10 @@ async fn attachment_add_refuses_an_oversized_file_without_registering_it() {
     let add = || {
         Command::AttachmentAdd(AttachmentAddArgs {
             thread_id: Some(thread.into()),
-            path: path.to_str().unwrap().into(),
+            paths: vec![
+                smaller.to_str().unwrap().into(),
+                path.to_str().unwrap().into(),
+            ],
             kind: AttachmentKind::Image,
         })
     };
@@ -486,15 +491,17 @@ async fn attachment_add_refuses_an_oversized_file_without_registering_it() {
     file.set_len(limit).unwrap();
     drop(file);
     let added = request(&control, add()).await;
-    let id = added[0]["attachment_id"].as_str().unwrap();
+    let added = added.as_array().unwrap();
+    assert_eq!(added.len(), 2);
+    assert_eq!(added[0]["source_node_id"], added[1]["source_node_id"]);
     let listed = request(&control, list()).await;
-    assert!(
-        listed["items"]
-            .as_array()
-            .unwrap()
+    let ids = |items: &[Value]| {
+        items
             .iter()
-            .any(|item| item["attachment_id"] == id)
-    );
+            .map(|item| item["attachment_id"].to_string())
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    assert_eq!(ids(listed["items"].as_array().unwrap()), ids(added));
     owner.shutdown().await.unwrap();
     server.abort();
 }

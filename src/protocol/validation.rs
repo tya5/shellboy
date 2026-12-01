@@ -866,7 +866,13 @@ impl ShellWriteArgs {
 impl AttachmentAddArgs {
     fn validate(&self) -> Result<(), ApiError> {
         optional_nonempty(self.thread_id.as_deref(), "thread_id")?;
-        nonempty(&self.path, "path")
+        if self.paths.is_empty() {
+            return Err(invalid("paths must contain at least one path"));
+        }
+        for path in &self.paths {
+            nonempty(path, "path")?;
+        }
+        Ok(())
     }
 }
 

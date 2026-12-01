@@ -843,7 +843,7 @@ async fn attachment_reload_reports_updated_hash_without_sending_or_changing_sele
             &control,
             Command::AttachmentAdd(AttachmentAddArgs {
                 thread_id: Some(thread.clone()),
-                path: path.to_str().unwrap().into(),
+                paths: vec![path.to_str().unwrap().into()],
                 kind: AttachmentKind::File,
             }),
         )

@@ -1253,10 +1253,13 @@ impl Control {
                             .attachments
                             .plan_add(
                                 &thread,
-                                vec![crate::attachments::AttachmentInput {
-                                    path: PathBuf::from(&args.path),
-                                    kind: args.kind,
-                                }],
+                                args.paths
+                                    .iter()
+                                    .map(|path| crate::attachments::AttachmentInput {
+                                        path: PathBuf::from(path),
+                                        kind: args.kind,
+                                    })
+                                    .collect(),
                                 self.stop.child_token(),
                             )
                             .await?;
