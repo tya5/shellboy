@@ -7,6 +7,7 @@ mod atomic_file;
 pub mod attachments;
 pub mod chat_client;
 pub mod cli;
+mod cli_catalogue;
 pub mod client_operation;
 pub mod compaction;
 pub mod config;
@@ -34,7 +35,6 @@ pub mod maintenance;
 pub mod memory;
 pub mod model;
 pub mod omitted_content;
-mod operations;
 #[cfg(unix)]
 mod os_signals;
 pub mod owner_session;

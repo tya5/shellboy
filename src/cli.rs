@@ -23,7 +23,7 @@ pub fn command_with_stability() -> clap::Command {
     }
     let mut command = Cli::command();
     let mut groups = std::collections::BTreeSet::new();
-    for id in crate::operations::EXPERIMENTAL {
+    for id in crate::shared::operations::EXPERIMENTAL {
         let [group, leaf] = id.primary_cli().path else {
             continue;
         };

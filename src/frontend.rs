@@ -441,7 +441,7 @@ fn catalogue_title(label: &str) -> String {
     label.replace(" · ", crate::ui::text_width::glyphs::separator())
 }
 fn command_title(command: &Command, language: crate::config::UiLanguage) -> String {
-    let label = crate::operations::OperationId::from_owner_command(command)
+    let label = crate::shared::operations::OperationId::from_owner_command(command)
         .map(|id| crate::ui::operation_catalogue_label(id, language))
         .unwrap_or_else(|| "Owner shutdown".to_owned());
     catalogue_title(&label)
@@ -1684,7 +1684,7 @@ async fn run_client(
                     }
                     UiAction::ClientOperation(operation) => {
                         let title = catalogue_title(&crate::ui::operation_catalogue_label(operation.catalogue(), language));
-                        let mutation = operation.effect() != crate::operations::Effect::Inspect;
+                        let mutation = operation.effect() != crate::shared::operations::Effect::Inspect;
                         let notice_owner = management::NoticeOwner::capture(
                             context.as_ref(), submission.as_ref(),
                             selection.active_thread.as_deref(), selection.active_draft.as_deref(),
@@ -4544,7 +4544,7 @@ mod catalogue_glyph_tests {
     fn operation_catalogue_titles_follow_selected_language_and_terminal_width() {
         for (observed, separator) in [(Some(1), " · "), (Some(2), " | "), (None, " | ")] {
             text_width::set_terminal_width(observed);
-            let id = crate::operations::OperationId::ShellList;
+            let id = crate::shared::operations::OperationId::ShellList;
             let en = crate::ui::operation_catalogue_label(id, crate::config::UiLanguage::En);
             let ja = crate::ui::operation_catalogue_label(id, crate::config::UiLanguage::Ja);
             assert_eq!(catalogue_title(&en), format!("Shell{separator}List"));

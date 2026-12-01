@@ -12,12 +12,12 @@ pub enum ClientOperation {
 }
 
 impl ClientOperation {
-    pub(crate) fn catalogue(&self) -> crate::operations::OperationId {
+    pub(crate) fn catalogue(&self) -> crate::shared::operations::OperationId {
         use crate::{
             config_setup::ConfigCommand,
             docs::DocsRead,
-            operations::OperationId as Id,
             rag::{RagCommand, SourceCommand},
+            shared::operations::OperationId as Id,
         };
         match self {
             Self::Docs(DocsRead::List { .. }) => Id::DocsList,
@@ -47,7 +47,7 @@ impl ClientOperation {
         }
     }
 
-    pub(crate) fn effect(&self) -> crate::operations::Effect {
+    pub(crate) fn effect(&self) -> crate::shared::operations::Effect {
         if let Self::Rag {
             options:
                 crate::rag::RagOptions {
@@ -57,7 +57,7 @@ impl ClientOperation {
             ..
         } = self
         {
-            crate::operations::rag_index_effect(*dry_run)
+            crate::shared::operations::rag_index_effect(*dry_run)
         } else {
             self.catalogue().spec().effect
         }

@@ -1,6 +1,6 @@
 //! Operation-specific help; typed builders and actual field values stay local.
 use super::*;
-use crate::operations::{Discovery, FieldType, Term, Text};
+use crate::shared::operations::{Discovery, FieldType, Term, Text};
 
 #[cfg(test)]
 pub(super) fn text(value: Text) -> &'static str {
@@ -10,7 +10,9 @@ pub(super) fn text(value: Text) -> &'static str {
 impl Form {
     pub(super) fn effect(&self) -> Effect {
         if self.operation == OpKind::RagIndex {
-            return crate::operations::rag_index_effect(self.boolean("dry_run").unwrap_or(false));
+            return crate::shared::operations::rag_index_effect(
+                self.boolean("dry_run").unwrap_or(false),
+            );
         }
         if self.operation != OpKind::Compact {
             return self.operation.catalogue().spec().effect;
@@ -24,7 +26,7 @@ impl Form {
             "restore" => CompactMode::Restore,
             _ => CompactMode::Deferred,
         };
-        crate::operations::compact_effect(mode)
+        crate::shared::operations::compact_effect(mode)
     }
     #[cfg(test)]
     pub(super) fn verb(&self) -> &'static str {
@@ -151,7 +153,7 @@ impl Form {
             _ => return None,
         })
     }
-    pub(super) fn selected_metadata(&self) -> Option<crate::operations::OperationField> {
+    pub(super) fn selected_metadata(&self) -> Option<crate::shared::operations::OperationField> {
         let field = self.fields.get(self.selected)?;
         self.operation
             .catalogue()
@@ -309,7 +311,7 @@ impl Form {
 
     pub(super) fn help_lines(&self) -> Vec<Line<'static>> {
         use crate::config::UiLanguage;
-        use crate::operations::{Confirmation, IdKind, RequestIdPolicy, Route};
+        use crate::shared::operations::{Confirmation, IdKind, RequestIdPolicy, Route};
         let language = self.language;
         let sep = crate::ui::text_width::glyphs::separator();
         let id = self.operation.catalogue();
@@ -325,7 +327,7 @@ impl Form {
             .get(self.selected)
             .is_some_and(|field| field.name == "db")
         {
-            let argument = crate::operations::RAG_DB_ARGUMENT;
+            let argument = crate::shared::operations::RAG_DB_ARGUMENT;
             lines.push(Line::from(match language {
                 UiLanguage::Ja => format!("{}{sep}{}", argument.label, argument.meaning),
                 UiLanguage::En => crate::ui::text_width::glyphs::decorate("Independent RAG database | An explicit path, or resolved DATA_DIR/rag.db when omitted. This is separate from the owner's conversation database."),
@@ -520,12 +522,12 @@ impl Form {
             "所有者・設定のパスは、このTUIを起動したときの選択に固定されています。",
             "Owner and configuration paths are fixed to the selection used to start this TUI."
         )));
-        for argument in crate::operations::GLOBAL_ARGUMENTS {
+        for argument in crate::shared::operations::GLOBAL_ARGUMENTS {
             lines.push(Line::from(global_argument_text(argument, language)));
         }
         if spec.route == Route::Rag {
             lines.push(Line::from(global_argument_text(
-                &crate::operations::RAG_DB_ARGUMENT,
+                &crate::shared::operations::RAG_DB_ARGUMENT,
                 language,
             )));
         }
@@ -555,7 +557,7 @@ impl Form {
             Confirmation::StorageCollect => local!(language, "指定した保存データの種類について回収を要求します。保護された参照は既存の回収規則に従います。", "Request collection of the specified saved data. Existing rules protect referenced data."),
             Confirmation::ContextEditPreview => local!(language, "編集する保存範囲と保護された作業を確認します。", "Review the saved range to edit and protected work before continuing."),
         }));
-        for binding in crate::operations::CLI_BINDINGS
+        for binding in crate::cli_catalogue::CLI_BINDINGS
             .iter()
             .filter(|binding| binding.operation == id && binding.alias_of.is_some())
         {
@@ -1756,7 +1758,7 @@ fn field_help_for(id: FieldId, language: crate::config::UiLanguage) -> &'static 
         ),
         FieldId::SpillPolicy => match language {
             crate::config::UiLanguage::Ja => {
-                crate::operations::OperationId::ThreadSet
+                crate::shared::operations::OperationId::ThreadSet
                     .spec()
                     .field(id)
                     .expect("ThreadSet exposes the automatic spill policy")
@@ -1769,7 +1771,7 @@ fn field_help_for(id: FieldId, language: crate::config::UiLanguage) -> &'static 
         },
         FieldId::AutoCompactTargetPercent => match language {
             crate::config::UiLanguage::Ja => {
-                crate::operations::OperationId::ThreadSet
+                crate::shared::operations::OperationId::ThreadSet
                     .spec()
                     .field(id)
                     .expect("ThreadSet exposes the proactive target percentage")
@@ -1868,11 +1870,11 @@ fn field_help_for(id: FieldId, language: crate::config::UiLanguage) -> &'static 
             "Include descendant Threads in deletion, its impact preview, or archiving."
         ),
         FieldId::ThreadListState => match language {
-            crate::config::UiLanguage::Ja => crate::operations::THREAD_LIST_STATE_HELP_JA,
+            crate::config::UiLanguage::Ja => crate::shared::operations::THREAD_LIST_STATE_HELP_JA,
             crate::config::UiLanguage::En => "Filter by the current state shown in list rows.",
         },
         FieldId::ThreadListOrder => match language {
-            crate::config::UiLanguage::Ja => crate::operations::THREAD_LIST_ORDER_HELP_JA,
+            crate::config::UiLanguage::Ja => crate::shared::operations::THREAD_LIST_ORDER_HELP_JA,
             crate::config::UiLanguage::En => {
                 "Choose created (default, newest first) or updated. Awaiting lists always use creation order."
             }
@@ -2353,7 +2355,7 @@ fn term_for(id: Term, language: crate::config::UiLanguage) -> &'static str {
 }
 
 pub(super) fn text_for(value: Text, language: crate::config::UiLanguage) -> &'static str {
-    use crate::operations::{EnterVerb, TextKey};
+    use crate::shared::operations::{EnterVerb, TextKey};
     let rendered = match value.key {
         TextKey::Label(id) => operation_label_for(id, language),
         TextKey::Meaning(id) => operation_meaning_for(id, language),
@@ -2388,7 +2390,7 @@ pub(super) fn text_for(value: Text, language: crate::config::UiLanguage) -> &'st
 }
 
 fn global_argument_text(
-    argument: &crate::operations::GlobalArgument,
+    argument: &crate::shared::operations::GlobalArgument,
     language: crate::config::UiLanguage,
 ) -> String {
     let rendered = match argument.spelling {
@@ -2453,9 +2455,9 @@ mod paired_message_tests {
 
     #[test]
     fn global_argument_messages_preserve_cli_spelling_and_japanese_metadata() {
-        for argument in crate::operations::GLOBAL_ARGUMENTS
+        for argument in crate::shared::operations::GLOBAL_ARGUMENTS
             .iter()
-            .chain(std::iter::once(&crate::operations::RAG_DB_ARGUMENT))
+            .chain(std::iter::once(&crate::shared::operations::RAG_DB_ARGUMENT))
         {
             assert_eq!(
                 global_argument_text(argument, UiLanguage::Ja),
@@ -2472,7 +2474,7 @@ mod paired_message_tests {
 
     #[test]
     fn proactive_target_help_shares_cli_canonical_japanese_and_explains_token_threshold() {
-        let field = crate::operations::OperationId::ThreadSet
+        let field = crate::shared::operations::OperationId::ThreadSet
             .spec()
             .field(FieldId::AutoCompactTargetPercent)
             .expect("thread set proactive target metadata");
@@ -2499,7 +2501,8 @@ mod paired_message_tests {
             let en = text_for(text, UiLanguage::En);
             assert!(
                 en.chars().all(|ch| ch.is_ascii()
-                    || (matches!(text.key, crate::operations::TextKey::Label(_)) && ch == '·')),
+                    || (matches!(text.key, crate::shared::operations::TextKey::Label(_))
+                        && ch == '·')),
                 "{:?}: {en}",
                 text.key
             );
