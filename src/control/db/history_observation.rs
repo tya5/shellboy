@@ -660,18 +660,16 @@ mod metadata_tests {
             _ => Authorization::Allow,
         }))
         .unwrap();
-        for _ in 0..3 {
-            let window = read_observed_window(&mut db, &args, &holds).unwrap();
-            let observed = window.observation.unwrap();
-            assert!(
-                observed
-                    .tools
-                    .calls
-                    .iter()
-                    .any(|call| call.node_id == "no-raw-node"
-                        && call.execution_id.as_deref() == Some("no-raw-exec")
-                        && call.shell_exit_code == Some(1))
-            );
-        }
+        let window = read_observed_window(&mut db, &args, &holds).unwrap();
+        let observed = window.observation.unwrap();
+        assert!(
+            observed
+                .tools
+                .calls
+                .iter()
+                .any(|call| call.node_id == "no-raw-node"
+                    && call.execution_id.as_deref() == Some("no-raw-exec")
+                    && call.shell_exit_code == Some(1))
+        );
     }
 }

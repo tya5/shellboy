@@ -3,8 +3,6 @@
 #[cfg(test)]
 use super::Control;
 use super::{ApiError, browser, lineage_observer};
-#[cfg(test)]
-use {crate::storage::StorageError, rusqlite::Connection};
 
 #[derive(Clone, Default)]
 pub(super) struct Tickets {
@@ -27,96 +25,11 @@ impl Tickets {
         );
     }
 }
-#[cfg(test)]
-pub(super) struct RawBatch {
-    browser: Option<Result<browser::RawObservation, ApiError>>,
-    #[cfg(test)]
-    descendants: Option<Result<lineage_observer::RawBatch, ApiError>>,
-    cold_lineage: Option<(std::time::Duration, usize, bool)>,
-}
 pub(super) struct Prepared {
     pub browser: Option<Result<browser::Observation, ApiError>>,
     pub descendants: Option<Result<lineage_observer::Prepared, ApiError>>,
-    cold_lineage: Option<(std::time::Duration, usize, bool)>,
     descendant_sequence: Option<u64>,
 }
-#[cfg(test)]
-fn observed<T>(result: Result<T, StorageError>) -> Result<Result<T, ApiError>, StorageError> {
-    match result {
-        Ok(value) => Ok(Ok(value)),
-        Err(StorageError::Operation(error))
-            if error.code != crate::protocol::ErrorCode::SaveFailed =>
-        {
-            Ok(Err(*error))
-        }
-        Err(error) => Err(error),
-    }
-}
-#[cfg(test)]
-fn read_tx(db: &Connection, tickets: &Tickets) -> Result<RawBatch, StorageError> {
-    collect_tx(db, tickets, None)
-}
-
-#[cfg(test)]
-fn collect_tx(
-    db: &Connection,
-    tickets: &Tickets,
-    membership: Option<(bool, Vec<String>)>,
-) -> Result<RawBatch, StorageError> {
-    #[cfg(test)]
-    let mut cold_lineage = None;
-    #[cfg(not(test))]
-    let cold_lineage = None;
-    #[cfg(test)]
-    let descendants = tickets
-        .descendants
-        .as_ref()
-        .filter(|ticket| !ticket.stop.is_cancelled())
-        .map(|ticket| observed(lineage_observer::read_tx(db, ticket)))
-        .transpose()?;
-    let browser = tickets
-        .browser
-        .as_ref()
-        .filter(|ticket| !ticket.stop.is_cancelled())
-        .map(|ticket| {
-            let scope = membership.clone();
-            #[cfg(test)]
-            let scope = scope.or_else(|| {
-                ticket.descendant_root.as_deref().and_then(|root| {
-                    descendants
-                        .as_ref()
-                        .and_then(|result| result.as_ref().ok())
-                        .and_then(|raw| raw.scope(root))
-                })
-            });
-            #[cfg(test)]
-            let scope = if scope.is_none() && ticket.cached_scope.is_none() {
-                if let Some(root) = &ticket.descendant_root {
-                    let began = std::time::Instant::now();
-                    let rows = super::lineage::read_roots_tx(db, std::slice::from_ref(root))?;
-                    cold_lineage = Some((
-                        began.elapsed(),
-                        rows.iter().map(super::lineage::RawLineage::witnesses).sum(),
-                        rows.iter().any(super::lineage::RawLineage::truncated),
-                    ));
-                    rows.first().map(super::lineage::membership)
-                } else {
-                    None
-                }
-            } else {
-                scope
-            };
-            observed(browser::read_tx(db, ticket, scope))
-        })
-        .transpose()?;
-    Ok(RawBatch {
-        browser,
-        #[cfg(test)]
-        descendants,
-        cold_lineage,
-    })
-}
-
 pub(super) async fn complete(
     diagnostics: &crate::diagnostics::Diagnostics,
     browser: &mut browser::Browser,
@@ -129,7 +42,6 @@ pub(super) async fn complete(
         Ok(value) => value,
         Err(error) => (
             Prepared {
-                cold_lineage: None,
                 descendant_sequence: None,
                 browser: tickets.browser.as_ref().map(|_| Err(error.clone())),
                 descendants: tickets.descendants.as_ref().map(|_| Err(error)),
@@ -137,15 +49,6 @@ pub(super) async fn complete(
             super::message_queue::read_revision(),
         ),
     };
-    if let Some((elapsed, discovered, truncated)) = prepared.cold_lineage {
-        diagnostics.record_lineage_query(
-            crate::diagnostics::DiagnosticIds::default(),
-            elapsed,
-            1,
-            discovered,
-            truncated,
-        );
-    }
     if let Some(ticket) = tickets.descendants {
         let result = prepared.descendants.take().unwrap_or_else(|| {
             Err(ApiError::new(
@@ -213,34 +116,6 @@ pub(super) async fn complete(
         }
     }
 }
-#[cfg(test)]
-fn prepare(
-    raw: RawBatch,
-    sequence: u64,
-    tickets: &Tickets,
-    _language: crate::shared::startup::UiLanguage,
-) -> Prepared {
-    Prepared {
-        cold_lineage: raw.cold_lineage,
-        descendant_sequence: None,
-        browser: raw.browser.map(|result| {
-            result.map(|raw| {
-                browser::prepare(
-                    raw,
-                    sequence,
-                    tickets
-                        .browser
-                        .as_ref()
-                        .expect("browser raw owns ticket")
-                        .generation,
-                )
-            })
-        }),
-        descendants: raw
-            .descendants
-            .map(|result| result.map(lineage_observer::RawBatch::prepare)),
-    }
-}
 pub(super) async fn read(
     owner: &super::native_history::Owner<'_>,
     tickets: &Tickets,
@@ -279,7 +154,7 @@ pub(super) async fn read(
                 Some(Err(error)) => (Some(Err(error)), 0),
                 None => (None, 0),
             };
-            Ok((Prepared { browser, descendants, cold_lineage: None, descendant_sequence }, sequence))
+            Ok((Prepared { browser, descendants, descendant_sequence }, sequence))
         } => result,
     }
 }
@@ -329,38 +204,66 @@ mod cancellation_tests {
             assert!(all_closed_ready,"closing all consumers must retire a slot waiter immediately");
         }).await.unwrap();
     }
-    #[test]
-    fn closed_watch_does_not_discard_a_visible_descendant_count() {
-        let db = Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
-        db.execute_batch("INSERT INTO thread(id,title,cwd,agents_path,profile_id,model_id,updated_at)VALUES('root','parent','/','','p','m','now'); INSERT INTO thread(id,parent_thread_id,title,cwd,agents_path,profile_id,model_id,updated_at)VALUES('child','root','child','/','','p','m','now'); INSERT INTO run(id,thread_id,state,created_at)VALUES('r','child','live','now');").unwrap();
+    #[tokio::test]
+    async fn closed_watch_does_not_discard_a_visible_descendant_count() {
+        let (_root, owner, control, server) = super::super::control_tests::fixture().await;
+        owner
+            .db
+            .call(|db| {
+                db.execute(
+                    "UPDATE thread SET parent_thread_id='thread' WHERE id='independent'",
+                    [],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
         let mut browser = browser::Browser::default();
         browser
             .observe_view(
                 1,
                 "".into(),
-                Some("child".into()),
+                Some("independent".into()),
                 true,
                 crate::ui::watch::BrowserMode::Watch,
-                Some("root".into()),
-                vec!["child".into()],
-                vec!["root".into()],
+                Some("thread".into()),
+                vec!["independent".into()],
+                vec!["thread".into()],
             )
             .unwrap();
         let mut descendants = lineage_observer::Observer::default();
-        descendants.observe(1, vec!["root".into()]).unwrap();
+        descendants.observe(1, vec!["thread".into()]).unwrap();
         let tickets = Tickets {
             browser: Some(browser.take(tokio::time::Instant::now()).unwrap()),
             descendants: Some(descendants.take(tokio::time::Instant::now()).unwrap()),
         };
         tickets.browser.as_ref().unwrap().stop.cancel();
-        let raw = read_tx(&db, &tickets).unwrap();
-        assert!(raw.browser.is_none());
-        let prepared = prepare(raw, 7, &tickets, crate::shared::startup::UiLanguage::Ja);
-        assert!(prepared.browser.is_none());
-        let counts = prepared.descendants.unwrap().unwrap();
-        assert_eq!(counts.queried_roots, 1);
-        assert_eq!(counts.snapshots[0].threads, ["child"]);
-        assert_eq!(counts.snapshots[0].display.active, 1);
+        let selected = super::super::selected_owner(&control);
+        let result = read(
+            &selected,
+            &tickets,
+            crate::shared::startup::UiLanguage::Ja,
+            std::sync::Arc::new(Semaphore::new(1)),
+            CancellationToken::new(),
+        )
+        .await;
+        let (updates, received) = std::sync::mpsc::sync_channel(8);
+        complete(
+            control.diagnostics(),
+            &mut browser,
+            &mut descendants,
+            &updates,
+            tickets,
+            result,
+        )
+        .await;
+        let updates: Vec<_> = received.try_iter().collect();
+        assert!(
+            matches!(updates.as_slice(), [crate::ui::UiUpdate::Descendants { generation: 1, counts, error: None, .. }]
+            if matches!(counts.as_slice(), [count] if count.root == "thread" && count.available && count.active == 1))
+        );
+        server.shutdown().await.unwrap();
+        control.shutdown().await.unwrap();
+        owner.shutdown().await.unwrap();
     }
 }

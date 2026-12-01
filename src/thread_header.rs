@@ -289,38 +289,6 @@ impl RawHeader {
         });
         details
     }
-
-    #[cfg(test)]
-    pub(crate) fn prepare(&self) -> ThreadDetails {
-        self.prepare_inspection().0
-    }
-    #[cfg(test)]
-    pub(crate) fn prepare_inspection(&self) -> (ThreadDetails, Vec<String>) {
-        let mut details = self.details.clone();
-        let mut limited = Vec::new();
-        if let Some(title) = &self.title {
-            let (value, is_limited, _) = title.prepare_outcome();
-            details.title = value;
-            if is_limited {
-                limited.push("title".into());
-            }
-        }
-        if self.recovery_limited {
-            details.recovery_reason = Some(
-                "取得範囲外: 保存された復旧理由は64KiBを超えています。Turn原文で確認してください。"
-                    .into(),
-            );
-            limited.push("recovery_reason".into());
-        }
-        details.context = Some(ExecutionContext {
-            state: "active".into(),
-            parent_thread_id: details.parent_thread_id.clone(),
-            updated_at: Some(self.updated_at.clone()),
-            thread_id: Some(details.thread_id.clone()),
-            ..Default::default()
-        });
-        (details, limited)
-    }
 }
 impl TitleWitness {
     fn prepare_outcome(&self) -> (String, bool, Option<TitleFallback>) {
@@ -423,7 +391,9 @@ mod tests {
             Ok((raw,expected))
         }).await.unwrap();
         owner.shutdown().await.unwrap();
-        let actual = raw.prepare();
+        let mut actual = raw.into_native();
+        let coverage = actual.display_coverage.take().unwrap();
+        assert!(coverage.title.is_none() && !coverage.recovery_limited);
         // The bounded header intentionally does not fetch optional CLI message bodies.
         // Keep its three-query budget and compare every shared header fact unchanged.
         assert!(actual.last_input.is_none() && actual.last_end_message.is_none());
@@ -445,31 +415,31 @@ mod tests {
     async fn explicit_titles_pending_order_and_empty_evidence_keep_their_distinct_meanings() {
         let (_root, owner) = fixture().await;
         owner.db.call(|db| {
-            assert_eq!(read_tx(db,"t")?.prepare().title,"未送信");
+            assert_eq!(read_tx(db,"t")?.into_native().display_coverage.unwrap().title,Some(TitleFallback::NotSent));
             input(db,"excluded","unselected applied history",false,"000","applied")?;
             input(db,"held-first","held first",false,"001","held")?;
             input(db,"accepted-later","accepted later",false,"002","accepted")?;
-            assert_eq!(read_tx(db,"t")?.prepare().title,"held first");
+            assert_eq!(read_tx(db,"t")?.into_native().title,"held first");
             // Equal saved time uses node-rowid, not receipt state ordering.
             db.execute("UPDATE receipt SET created_at='001' WHERE id='accepted-later'",[])?;
-            assert_eq!(read_tx(db,"t")?.prepare().title,"held first");
+            assert_eq!(read_tx(db,"t")?.into_native().title,"held first");
             // Reverse receipt insertion while keeping the original node order.
             db.execute("DELETE FROM receipt WHERE id IN ('held-first','accepted-later')",[])?;
             for id in ["accepted-later","held-first"] {
                 db.execute("INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,state,created_at)VALUES(?1,?1,'null','t',?1,'accepted','001')",[id])?;
             }
-            assert_eq!(read_tx(db,"t")?.prepare().title,"held first","node order wins the timestamp tie within a complete prefix");
+            assert_eq!(read_tx(db,"t")?.into_native().title,"held first","node order wins the timestamp tie within a complete prefix");
             db.execute("UPDATE thread SET title='  explicit\u{1b}[31m title  ' WHERE id='t'",[])?;
             let raw=read_tx(db,"t")?;
             assert!(raw.title.is_none(),"explicit title requires no body witness");
-            assert_eq!(raw.prepare().title,"  explicit\u{1b}[31m title  ");
+            assert_eq!(raw.into_native().title,"  explicit\u{1b}[31m title  ");
             db.execute("UPDATE thread SET title='' WHERE id='t'",[])?;
             db.execute("DELETE FROM receipt",[])?;
             db.execute("INSERT INTO node(id,kind,created_at,payload_json)VALUES('missing','user','now',NULL)",[])?;
             db.execute("INSERT INTO thread_path(thread_id,ordinal,node_id)VALUES('t',0,'missing')",[])?;
-            assert_eq!(read_tx(db,"t")?.prepare().title,"名称未設定");
+            assert_eq!(read_tx(db,"t")?.into_native().display_coverage.unwrap().title,Some(TitleFallback::Untitled));
             input(db,"pending-after-null","pending after absent payload",false,"003","held")?;
-            assert_eq!(read_tx(db,"t")?.prepare().title,"pending after absent payload");
+            assert_eq!(read_tx(db,"t")?.into_native().title,"pending after absent payload");
             db.execute("UPDATE thread SET deleted_at='now' WHERE id='t'",[])?;
             assert_eq!(read_tx(db,"t").err().unwrap().into_api_error().code,ErrorCode::ThreadNotFound);
             Ok(())
@@ -493,13 +463,13 @@ mod tests {
             assert_eq!(witness.path.rows.len(),1,"one empty status witness instead of128 non-user rows");
             assert!(witness.path.truncated);
             assert_eq!(witness.path.copied,0);
-            assert_eq!(raw.prepare().title,LIMITED);
+            assert_eq!(raw.into_native().display_coverage.unwrap().title,Some(TitleFallback::Limited));
             tx.execute("DELETE FROM thread_path WHERE thread_id='t'",[])?;
             input(&tx,"too-big",&"x".repeat(SOURCE_BYTES),true,"now","applied")?;
             input(&tx,"after-big","later text is not first",true,"now","applied")?;
             let raw=read_tx(&tx,"t")?;
             assert!(raw.title.as_ref().unwrap().path.rows[0].body.is_none());
-            assert_eq!(raw.prepare().title,LIMITED);
+            assert_eq!(raw.into_native().display_coverage.unwrap().title,Some(TitleFallback::Limited));
             tx.execute("DELETE FROM thread_path WHERE thread_id='t'",[])?;
             for n in 0..5 {
                 input(&tx,&format!("blank-{n}"),&" ".repeat(120*1024),true,"now","applied")?;
@@ -509,7 +479,7 @@ mod tests {
             let witness=raw.title.as_ref().unwrap();
             assert!(witness.path.copied+witness.pending.copied<=WITNESS_BYTES);
             assert!(witness.path.rows[4].omitted);
-            assert_eq!(raw.prepare().title,LIMITED);
+            assert_eq!(raw.into_native().display_coverage.unwrap().title,Some(TitleFallback::Limited));
             tx.execute("DELETE FROM thread_path WHERE thread_id='t'", [])?;
             for n in 0..4 {
                 input(&tx,&format!("shared-budget-{n}"),&" ".repeat(120*1024),true,"now","applied")?;
@@ -520,7 +490,7 @@ mod tests {
             let witness=raw.title.as_ref().unwrap();
             assert!(witness.path.copied>0 && witness.path.copied+witness.pending.copied<=WITNESS_BYTES);
             assert!(witness.pending.rows[0].omitted,"path and pending share one byte allowance");
-            assert_eq!(raw.prepare().title,LIMITED);
+            assert_eq!(raw.into_native().display_coverage.unwrap().title,Some(TitleFallback::Limited));
             tx.commit()?;Ok(())
         }).await.unwrap();
         owner.shutdown().await.unwrap();
@@ -532,9 +502,9 @@ mod tests {
         owner.db.call(|db| {
             let tx=db.transaction()?;
             for n in 0..129 {input(&tx,&format!("queued-{n}"),"pending",false,"same","held")?;}
-            assert_eq!(read_tx(&tx,"t")?.prepare().title,LIMITED);
+            assert_eq!(read_tx(&tx,"t")?.into_native().display_coverage.unwrap().title,Some(TitleFallback::Limited));
             input(&tx,"selected","proven earlier selected request",true,"now","applied")?;
-            assert_eq!(read_tx(&tx,"t")?.prepare().title,"proven earlier selected request");
+            assert_eq!(read_tx(&tx,"t")?.into_native().title,"proven earlier selected request");
             tx.execute("DELETE FROM receipt",[])?;
             tx.execute("DELETE FROM thread_path",[])?;
             for n in 0..129 {
@@ -546,7 +516,7 @@ mod tests {
             let raw=read_tx(&tx,"t")?;
             let pending=&raw.title.as_ref().unwrap().pending;
             assert!(pending.truncated && pending.rows.len()==1 && pending.copied==0);
-            assert_eq!(raw.prepare().title,LIMITED);
+            assert_eq!(raw.into_native().display_coverage.unwrap().title,Some(TitleFallback::Limited));
             tx.commit()?;Ok(())
         }).await.unwrap();
         owner.shutdown().await.unwrap();
@@ -887,14 +857,24 @@ mod header_scalar_bound_tests {
         let mut expected = crate::control::db::thread_details(&db, "t").unwrap();
         expected.effective_spill =
             crate::config::SpillPolicy::resolve(expected.spill, None).effective;
-        let raw = read_tx(&db, "t").unwrap();
-        let (actual, limited) = raw.prepare_inspection();
-        assert!(limited.is_empty());
+        let mut actual = read_tx(&db, "t").unwrap().into_native();
+        let coverage = actual.display_coverage.take().unwrap();
+        assert!(!coverage.recovery_limited);
+        assert!(coverage.title.is_none());
         assert_eq!(actual.shells_count, 1);
         assert_eq!(
             serde_json::to_value(actual).unwrap(),
             serde_json::to_value(expected).unwrap()
         );
+        let oversized = serde_json::json!({"message": "x".repeat(RECOVERY_BYTES)}).to_string();
+        db.execute(
+            "UPDATE turn SET recovery_reason_json=?1 WHERE id=?2",
+            params![oversized, turn],
+        )
+        .unwrap();
+        let actual = read_tx(&db, "t").unwrap().into_native();
+        assert!(actual.display_coverage.unwrap().recovery_limited);
+        assert!(actual.recovery_reason.is_none());
     }
     #[test]
     fn header_overflow_fails_before_copying_or_title_discovery_and_never_changes_canonical_values()

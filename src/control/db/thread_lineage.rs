@@ -49,14 +49,6 @@ pub(crate) struct RawLineage {
     cycle: bool,
 }
 impl RawLineage {
-    #[cfg(test)]
-    pub(crate) fn root(&self) -> &str {
-        &self.root
-    }
-    #[cfg(test)]
-    pub(crate) fn witnesses(&self) -> usize {
-        self.rows.len()
-    }
     pub(crate) fn truncated(&self) -> bool {
         self.truncated
     }
