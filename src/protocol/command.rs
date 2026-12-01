@@ -29,7 +29,11 @@ impl Command {
             Self::ModelList(_) => ("model.list", CommandRoute::Runtime),
             Self::ThreadList(_) => ("thread.list", CommandRoute::Database),
             Self::ThreadGet(_) => ("thread.get", CommandRoute::Database),
-            Self::ThreadLayer(_) => ("thread.layer", CommandRoute::Database),
+            Self::LayerAdd(_) => ("layer.add", CommandRoute::Runtime),
+            Self::LayerList(_) => ("layer.list", CommandRoute::Runtime),
+            Self::LayerGet(_) => ("layer.get", CommandRoute::Runtime),
+            Self::LayerUpdate(_) => ("layer.update", CommandRoute::Runtime),
+            Self::LayerRemove(_) => ("layer.remove", CommandRoute::Runtime),
             Self::ThreadBranches(_) => ("thread.branches", CommandRoute::Database),
             Self::UsageGet(_) => ("usage.get", CommandRoute::Database),
             Self::CompactList(_) => ("compact.list", CommandRoute::Database),
@@ -157,6 +161,8 @@ impl Command {
     /// May owner shutdown drop the runtime action before receipt finalization?
     pub(crate) fn runtime_cancellable(&self) -> bool {
         match self {
+            Self::LayerList(_) | Self::LayerGet(_) => true,
+            Self::LayerAdd(_) | Self::LayerUpdate(_) | Self::LayerRemove(_) => false,
             Self::DraftSave(_)
             | Self::DraftGet(_)
             | Self::DraftList(_)
@@ -231,7 +237,6 @@ impl Command {
             | Self::ThreadTag(_)
             | Self::ThreadUnarchive(_)
             | Self::ThreadSet(_)
-            | Self::ThreadLayer(_)
             | Self::MessageReply(_)
             | Self::MessageSend(_)
             | Self::MessageAsk(_)
@@ -276,6 +281,8 @@ impl Command {
     /// Late runtime cleanup allowed after cancellation; not the IPC reserved lane.
     pub(crate) fn runtime_allowed_while_stopping(&self) -> bool {
         match self {
+            Self::LayerList(_) | Self::LayerGet(_) => true,
+            Self::LayerAdd(_) | Self::LayerUpdate(_) | Self::LayerRemove(_) => false,
             Self::DraftSave(_)
             | Self::DraftGet(_)
             | Self::DraftList(_)
@@ -334,7 +341,6 @@ impl Command {
             | Self::ThreadTag(_)
             | Self::ThreadUnarchive(_)
             | Self::ThreadSet(_)
-            | Self::ThreadLayer(_)
             | Self::MessageReply(_)
             | Self::MessageSend(_)
             | Self::MessageAsk(_)
@@ -394,6 +400,8 @@ impl Command {
     /// Must finish admission before the graceful-shutdown context capture?
     pub(crate) fn changes_context(&self) -> bool {
         match self {
+            Self::LayerList(_) | Self::LayerGet(_) => false,
+            Self::LayerAdd(_) | Self::LayerUpdate(_) | Self::LayerRemove(_) => true,
             Self::DraftSave(_) | Self::DraftGet(_) | Self::DraftList(_) | Self::DraftRestore(_) => {
                 false
             }
@@ -422,7 +430,6 @@ impl Command {
             | Self::ThreadDelete(_)
             | Self::ThreadDeleteSet(_)
             | Self::ThreadSet(_)
-            | Self::ThreadLayer(_)
             | Self::MessageReply(_)
             | Self::MessageSend(_)
             | Self::MessageAsk(_)
@@ -512,6 +519,8 @@ impl Command {
     /// Observes targets without changing their state; receipt metadata and API cost are separate.
     pub fn is_read_only(&self) -> bool {
         match self {
+            Self::LayerList(_) | Self::LayerGet(_) => true,
+            Self::LayerAdd(_) | Self::LayerUpdate(_) | Self::LayerRemove(_) => false,
             Self::OperationCancel(_) => false,
             Self::TurnInterrupt(_) | Self::ShellBackground(_) => false,
             Self::DraftGet(_) | Self::DraftList(_) | Self::DraftRestore(_) => true,
@@ -596,7 +605,6 @@ impl Command {
             | Self::ThreadTag(_)
             | Self::ThreadUnarchive(_)
             | Self::ThreadSet(_)
-            | Self::ThreadLayer(_)
             | Self::MessageReply(_)
             | Self::MessageSend(_)
             | Self::MessageAsk(_)

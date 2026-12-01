@@ -1122,12 +1122,15 @@ CREATE INDEX thread_child_page ON thread(parent_thread_id,(archived_at IS NOT NU
 INSERT INTO schema_migration(version,name) VALUES(83,'0083_thread_child_page');
 PRAGMA user_version=83;
 
-CREATE TABLE thread_instruction_layer (
-    thread_id TEXT NOT NULL REFERENCES thread(id) ON DELETE CASCADE,
-    component_id TEXT NOT NULL,
+CREATE TABLE instruction_layer (
+    thread_id TEXT REFERENCES thread(id) ON DELETE CASCADE,
+    owner TEXT NOT NULL,
+    id TEXT NOT NULL,
     registration_id TEXT NOT NULL,
-    body TEXT NOT NULL,
-    PRIMARY KEY (thread_id, component_id)
+    layer_order INTEGER NOT NULL,
+    source_json TEXT NOT NULL,
+    UNIQUE (thread_id, owner, id)
 ) STRICT;
+CREATE UNIQUE INDEX instruction_layer_global ON instruction_layer(owner, id) WHERE thread_id IS NULL;
 INSERT INTO schema_migration(version,name) VALUES(84,'next_thread_instruction_layers');
 PRAGMA user_version=84;

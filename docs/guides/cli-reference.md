@@ -41,7 +41,7 @@ shellboy <group> <operation> --help
 shellboy --version
 ```
 
-Global flags may also follow subcommands. `--data-dir` selects owner storage, not work cwd; `--config` selects TUI startup settings, standalone config init/check/migrate-instructions, or standalone RAG embedding connection settings. CLI connection resolution is `--data-dir` > `SHELLBOY_DATA_DIR` > OS default; it does not read TOML. See [OS paths](configuration.md#locations-and-precedence).
+Global flags may also follow subcommands. `--data-dir` selects owner storage, not work cwd; `--config` selects TUI startup settings, standalone config init/check, or standalone RAG embedding connection settings. CLI connection resolution is `--data-dir` > `SHELLBOY_DATA_DIR` > OS default; it does not read TOML. See [OS paths](configuration.md#locations-and-precedence).
 
 The CLI automatically uses `SHELLBOY_*` context injected into the model shell. Do not display, copy, or manually generate origin tokens. Choosing another data directory does not inherit this context. Even when `--thread` is optional, external terminals have no current Thread: specify it. Omission resolves to the authenticated caller's Thread, never silently to the TUI's selected Thread.
 
@@ -51,7 +51,7 @@ The CLI automatically uses `SHELLBOY_*` context injected into the model shell. D
 |---|---|
 | Owner RPCs such as `status`, `thread list`, `thread export`, `message send`, `wait`, and `shutdown`; also `exec` and `chat` | An owner must already be running. These commands do not start one. |
 | `config get/set`, `credentials set/clear`, `connection test` | A running owner must be present. These operate through that owner and reject `--config` rather than selecting another file. |
-| `docs list/get/search`, `docs index`, `startup`, `rag`, `protocol schema`, `config init/check/migrate-instructions`, `thread request` | Standalone; no running owner needed. `thread request` inspects the saved database directly. |
+| `docs list/get/search`, `docs index`, `startup`, `rag`, `protocol schema`, `config init/check`, `thread request` | Standalone; no running owner needed. `thread request` inspects the saved database directly. |
 | `docs source list/get/add/update/remove` | Standalone CLI; reads or edits the selected configuration file. The separate `docs.source.*` protocol operations require an owner and use its configuration file. |
 | `storage check`, `storage vacuum` | Standalone maintenance; the owner must be stopped so the command can acquire the data-directory lock. Vacuum also refuses invocation from inside Shellboy. |
 | `serve`, `shellboy` with no subcommand | `serve` starts an owner and requires an explicit `--data-dir`; it cannot claim one already locked. The native TUI attaches to an existing owner or starts detached `serve` only on confirmed absence. |
@@ -214,7 +214,6 @@ text in `credentials.toml`: see [configuration](configuration.md#store-a-key-and
 |---|---|
 | `config init` | Create the bundled commented template at `--config PATH` or the OS default; existing files/symlinks are never overwritten. `result.created=false` means an existing path was left intact |
 | `config check` | Strictly read that file, resolve defaults, check key-variable presence and GET the model catalog once. No owner or conversation/embedding request. A missing required setting, HTTP/network error or invalid TOML exits 1 with path/facts in `error.details` |
-| `config migrate-instructions` | With the owner stopped, atomically replace `extra_instructions` in `--config PATH` or the OS default. It preserves source order and repeats, uses the file hash to check for concurrent changes, and makes no owner or network request. A second invocation does not write |
 
 An unadvertised model produces `result.warnings` but still exits 0 (proxy aliases
 and wildcards may work). Failed template writes remove the newly created file;
@@ -301,8 +300,19 @@ Archive means finished work can stay out of the default Thread list. New work ma
 | `thread tags [--limit N] [--cursor C]` | Distinct tag names in use on live Threads, in byte order (`items` is a list of strings, optional `next_cursor`; default 50, range 1–200). Names only: member counts are not computed. Each name costs one index seek |
 | `thread cwds [--limit N] [--cursor C]` | Distinct saved working directories of Threads, in byte order (`items` is a list of strings, optional `next_cursor`; default 50, range 1–200). Paths only: no counts, no grouping. Every non-deleted Thread counts, archived ones included, so a directory used only by archived Threads is listed (the listing is one index seek per path and cannot skip archived entries cheaply). Use a path with `thread list --cwd PATH [--archived include\|only]` |
 | `thread set [--thread THREAD] [--title TEXT] [--cwd PATH] [--connection NAME] [--model ID] [--effort VALUE] [--max-tokens N] [--auto-compact-at TOKENS] [--auto-compact-target-percent N] [--summary-max-chars N] [--spill on|off|''] [--parent-thread ID]` | Updated Thread; at least one change required. Does not change in-flight HTTP settings. `--effort ''` clears. `--max-tokens N` (positive integer, no Shellboy upper bound) replaces the connection's limit for this Thread's conversation requests; `''` restores the connection value. `--auto-compact-at N` sets this Thread's proactive threshold, `0` turns it off, and `''` inherits the connection / `[compaction]` value; it applies at the next request-boundary check and survives connection changes. `--spill on|off` sets this Thread's nullable automatic-spill override; `--spill ''` clears it. Omission leaves it unchanged; JSON null is Option no-change, not clear. Effective precedence is Thread, connection `spill`, built-in on; `thread get` exposes raw `spill` and boolean `effective_spill`. Children, forks and rewinds copy the raw nullable value. Off is intended to keep summary while skipping automatic spill, and the effective value drives the automatic route. `--parent-thread ID` moves the Thread under another live Thread; `--parent-thread ''` detaches. Parent changes organization only and copy no settings. Combined changes remain transactional; failure rolls them back. |
-| `thread layer --thread ID --component-id ID (--text TEXT \| --remove REGISTRATION_ID)` | Same-user owner clients only, not model shells. `--text` registers or replaces the component's note on that exact Thread and returns an opaque registration ID; text must be nonempty and at most 4096 UTF-8 bytes. `--remove` reports `removed: true` only when the Thread, component ID and registration ID match. Global and user layers are not addressable here. Changes apply only to newly prepared Turns, not retries or continuations of a prepared Turn. |
 | `thread request --thread THREAD [--attempt ATTEMPT] [--compare-attempt ATTEMPT] [--body]` | Debugging, standalone (no owner, no model call, read-only database). Without `--attempt`: the next request of the Thread's latest Turn from the saved path, excluding undelivered events/messages. `--attempt`: reconstructs a saved request using current replay rules. Both attempt selectors return `cannot_reconstruct_exactly` if saved replay evidence is missing or differs; invalid tool history still returns `invalid_state`. `items` (index/type/role/chars/short sha256), `total` (sha256/bytes/chars of the exact body, or null), `unknown` (parts saved state cannot determine, never guessed), `saved` sizes for attempts; `compare` gives `common_prefix_items` and `first_difference`. `--body` adds the body; extra_body values appear as hashes; headers and credentials are never shown |
+
+`layer` manages instruction declarations without restarting the owner. Replace `SCOPE` with `--global` or `--thread ID`:
+
+| Command | Purpose |
+|---|---|
+| `layer add SCOPE --id LAYER [--owner OWNER] (--file PATH \| --text TEXT) [--order N]` | Add a declaration and return its registration ID. |
+| `layer list SCOPE` | List the effective order (configured files, dynamic global layers, and for a Thread, read-only AGENTS.md and exact-Thread layers), with current source byte counts and fingerprints, not the last request's captured data. |
+| `layer get SCOPE --id LAYER [--owner OWNER]` | Read one declaration and its current source observation. |
+| `layer update SCOPE --id LAYER [--owner OWNER] (--file PATH \| --text TEXT) [--order N]` | Replace the source and optionally the order. Returns a new registration ID. |
+| `layer remove SCOPE --id LAYER [--owner OWNER] [--registration R]` | Remove that declaration. If supplied, the registration must still match. |
+
+`--owner` defaults to `user`; owner and ID together identify the layer within its scope. A file source uses an absolute path and at most 8192 UTF-8 bytes. Inline text must be nonempty and at most 4096 UTF-8 bytes. Changes apply only to newly prepared Turns, not retries or continuations of an already prepared Turn. Ask the user's confirmation before a model-origin write; the owner reports `changed_by`.
 
 `thread list --order created` returns newest Threads first without reordering
 when their activity changes, including when filtering by query, tag, directory,

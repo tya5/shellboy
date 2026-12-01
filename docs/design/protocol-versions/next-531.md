@@ -1,17 +1,19 @@
 # Protocol next (#531)
 
-## Thread component instructions
+`layer.add`, `layer.list`, `layer.get`, `layer.update`, and `layer.remove` manage
+SQLite declarations. Omit `thread_id` for global scope; supply it for exact-Thread
+scope. Deleting a Thread deletes its declarations. The default owner namespace is
+`user`. Owner and ID address a declaration within the selected scope; namespaces
+are not separately authenticated principals. A removal with a registration ID
+matches only that registration. `changed_by` records model origins.
 
-`thread.layer` takes an exact `thread_id`, opaque `component_id` and either
-`text` (register) or `registration_id` (remove). Registration accepts nonempty
-text of at most 4096 UTF-8 bytes and returns an opaque registration ID. The same component key
-replaces its registration on that Thread; removal succeeds only when the
-Thread, component key and registration ID all match. A stale remove cannot
-remove a replacement. The component key is a namespace under same-user local
-trust, not a separately authenticated principal. Model-shell origins cannot
-invoke the operation. User and global layers are not addressable here.
+Both scopes support absolute file paths or nonempty inline text (4096 UTF-8 bytes).
+Files are bounded to 8192 bytes when observed. In each dynamic scope, declarations
+are sorted by numeric order, then ID and owner. `layer.list` shows effective order,
+including read-only configured files and, on a Thread, AGENTS.md. `extra_instructions`
+remains a config list, adopted live through `config set`, not a layer command target.
 
-Fresh Turns capture component text after AGENTS.md in component ID order.
-Removing a note does not revoke permissions or change a prepared Turn. A Thread
-deletion removes its component declarations in the same transaction. No new
-worker or queue is used.
+A newly prepared Turn captures the Core preamble, configured files, dynamic global
+layers, AGENTS.md, then exact-Thread layers. Prepared Turns reuse their captured head.
+Project instructions (AGENTS.md) take precedence over component notes, which describe
+what is available and do not set policy.

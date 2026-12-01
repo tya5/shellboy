@@ -1084,10 +1084,74 @@
         {
           "properties": {
             "args": {
-              "$ref": "#/definitions/ThreadLayerArgs"
+              "$ref": "#/definitions/LayerArgs"
             },
             "command": {
-              "const": "thread.layer",
+              "const": "layer.add",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "args"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "args": {
+              "$ref": "#/definitions/LayerArgs"
+            },
+            "command": {
+              "const": "layer.list",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "args"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "args": {
+              "$ref": "#/definitions/LayerArgs"
+            },
+            "command": {
+              "const": "layer.get",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "args"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "args": {
+              "$ref": "#/definitions/LayerArgs"
+            },
+            "command": {
+              "const": "layer.update",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "args"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "args": {
+              "$ref": "#/definitions/LayerArgs"
+            },
+            "command": {
+              "const": "layer.remove",
               "type": "string"
             }
           },
@@ -8029,6 +8093,55 @@
       ],
       "type": "string"
     },
+    "LayerArgs": {
+      "additionalProperties": false,
+      "properties": {
+        "file": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "order": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "owner": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "registration_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "text": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "thread_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "MarkerFacts": {
       "properties": {
         "after": {
@@ -10622,10 +10735,126 @@
           "additionalProperties": false,
           "properties": {
             "args": {
-              "$ref": "#/definitions/ThreadLayerArgs"
+              "$ref": "#/definitions/LayerArgs"
             },
             "command": {
-              "const": "thread.layer",
+              "const": "layer.add",
+              "type": "string"
+            },
+            "operation_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "origin": true,
+            "protocol_version": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "args",
+            "command",
+            "operation_id",
+            "protocol_version"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "args": {
+              "$ref": "#/definitions/LayerArgs"
+            },
+            "command": {
+              "const": "layer.list",
+              "type": "string"
+            },
+            "operation_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "origin": true,
+            "protocol_version": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "args",
+            "command",
+            "operation_id",
+            "protocol_version"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "args": {
+              "$ref": "#/definitions/LayerArgs"
+            },
+            "command": {
+              "const": "layer.get",
+              "type": "string"
+            },
+            "operation_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "origin": true,
+            "protocol_version": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "args",
+            "command",
+            "operation_id",
+            "protocol_version"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "args": {
+              "$ref": "#/definitions/LayerArgs"
+            },
+            "command": {
+              "const": "layer.update",
+              "type": "string"
+            },
+            "operation_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "origin": true,
+            "protocol_version": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "args",
+            "command",
+            "operation_id",
+            "protocol_version"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "args": {
+              "$ref": "#/definitions/LayerArgs"
+            },
+            "command": {
+              "const": "layer.remove",
               "type": "string"
             },
             "operation_id": {
@@ -16600,35 +16829,6 @@
       ],
       "type": "object"
     },
-    "ThreadLayerArgs": {
-      "additionalProperties": false,
-      "properties": {
-        "component_id": {
-          "type": "string"
-        },
-        "registration_id": {
-          "description": "Remove only the matching registration.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "text": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "thread_id": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "thread_id",
-        "component_id"
-      ],
-      "type": "object"
-    },
     "ThreadListArgs": {
       "additionalProperties": false,
       "properties": {
@@ -20285,6 +20485,161 @@
       "title": "IndexStatus",
       "type": "object"
     },
+    "layer.add": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "changed_by": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/OriginIdentity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "layer": true,
+        "layers": {
+          "items": true,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "removed": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "title": "LayerResult",
+      "type": "object"
+    },
+    "layer.get": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "changed_by": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/OriginIdentity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "layer": true,
+        "layers": {
+          "items": true,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "removed": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "title": "LayerResult",
+      "type": "object"
+    },
+    "layer.list": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "changed_by": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/OriginIdentity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "layer": true,
+        "layers": {
+          "items": true,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "removed": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "title": "LayerResult",
+      "type": "object"
+    },
+    "layer.remove": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "changed_by": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/OriginIdentity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "layer": true,
+        "layers": {
+          "items": true,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "removed": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "title": "LayerResult",
+      "type": "object"
+    },
+    "layer.update": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "changed_by": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/OriginIdentity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "layer": true,
+        "layers": {
+          "items": true,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "removed": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "title": "LayerResult",
+      "type": "object"
+    },
     "message.ask": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
@@ -21652,25 +22007,6 @@
         "thread_id"
       ],
       "title": "ThreadImportResult",
-      "type": "object"
-    },
-    "thread.layer": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "properties": {
-        "registration_id": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "removed": {
-          "type": [
-            "boolean",
-            "null"
-          ]
-        }
-      },
-      "title": "ThreadLayerResult",
       "type": "object"
     },
     "thread.list": {

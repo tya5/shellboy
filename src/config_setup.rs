@@ -20,8 +20,6 @@ pub enum ConfigCommand {
     Init,
     /// Read configuration and GET the model catalog; no chat requests or owner.
     Check,
-    /// Atomically replace the retired common-instruction key in the local configuration.
-    MigrateInstructions,
 }
 
 pub const TEMPLATE: &str = include_str!("../config.example.toml");
@@ -320,13 +318,6 @@ pub async fn execute(
         return tokio::task::spawn_blocking(move || init(&selected))
             .await
             .map_err(|_| ApiError::new(ErrorCode::IoFailed, "Configuration file worker failed"))?;
-    }
-    if matches!(command, ConfigCommand::MigrateInstructions) {
-        return tokio::task::spawn_blocking(move || {
-            crate::config_edit::migrate_instruction_layers(&selected)
-        })
-        .await
-        .map_err(|_| ApiError::new(ErrorCode::IoFailed, "Configuration file worker failed"))?;
     }
     let error_path = selected.clone();
     let loaded = tokio::task::spawn_blocking(move || {

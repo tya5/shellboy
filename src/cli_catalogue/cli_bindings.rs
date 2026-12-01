@@ -322,8 +322,32 @@ const MEANINGS: &[Meaning] = &[
         None,
     ),
     (
-        OperationId::ThreadLayer,
-        &["thread", "layer"],
+        OperationId::LayerAdd,
+        &["layer", "add"],
+        &[("thread_id", FieldId::Thread)],
+        None,
+    ),
+    (
+        OperationId::LayerList,
+        &["layer", "list"],
+        &[("thread_id", FieldId::Thread)],
+        None,
+    ),
+    (
+        OperationId::LayerGet,
+        &["layer", "get"],
+        &[("thread_id", FieldId::Thread)],
+        None,
+    ),
+    (
+        OperationId::LayerUpdate,
+        &["layer", "update"],
+        &[("thread_id", FieldId::Thread)],
+        None,
+    ),
+    (
+        OperationId::LayerRemove,
+        &["layer", "remove"],
         &[("thread_id", FieldId::Thread)],
         None,
     ),
@@ -880,12 +904,6 @@ const MEANINGS: &[Meaning] = &[
     ),
     (OperationId::ConfigInit, &["config", "init"], &[], None),
     (OperationId::ConfigCheck, &["config", "check"], &[], None),
-    (
-        OperationId::ConfigMigrateInstructions,
-        &["config", "migrate-instructions"],
-        &[],
-        None,
-    ),
     (
         OperationId::DocsList,
         &["docs", "list"],

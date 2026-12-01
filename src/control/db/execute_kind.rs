@@ -58,7 +58,7 @@ macro_rules! named_jobs {
 // The exhaustive match ensures every future protocol variant gets a fixed label.
 named_jobs! {
     DraftImage => draft_image, DraftSubmit => draft_submit, DraftSave => draft_save, DraftGet => draft_get, DraftList => draft_list, DraftRestore => draft_restore, OwnerShutdown => owner_shutdown, Status => status, ModelList => model_list,
-    ThreadList => thread_list, ThreadGet => thread_get, ThreadLayer => thread_layer, ThreadBranches => thread_branches, UsageGet => usage_get,
+    ThreadList => thread_list, ThreadGet => thread_get, ThreadBranches => thread_branches, UsageGet => usage_get,
     ArtifactAdd => artifact_add, ArtifactUpdate => artifact_update, ArtifactList => artifact_list, ArtifactGet => artifact_get, ArtifactRemove => artifact_remove, ArtifactRead => artifact_read,
     ServiceAdd => service_add, ServiceList => service_list, ServiceGet => service_get, ServiceSet => service_set, ServiceEndpoint => service_endpoint, ServiceStart => service_start, ServiceStop => service_stop, ServiceRemove => service_remove,
     ContextAdd => context_add, ContextList => context_list, ContextGet => context_get, ContextSet => context_set, ContextRemove => context_remove,
@@ -76,6 +76,7 @@ named_jobs! {
     Compact => compact, ContextEdit => context_edit, IndexStatus => index_status,
     IndexPreview => index_preview, IndexBackfill => index_backfill, IndexRetry => index_retry,
     IndexRebuild => index_rebuild, IndexProbe => index_probe, IndexShrink => index_shrink, IndexRemove => index_remove, StorageStatus => storage_status,
+    LayerAdd => layer_add, LayerList => layer_list, LayerGet => layer_get, LayerUpdate => layer_update, LayerRemove => layer_remove,
     StorageCollect => storage_collect, ConfigGet => config_get, ConfigSet => config_set,
     DocsSourceList => docs_source_list, DocsSourceAdd => docs_source_add, DocsSourceRemove => docs_source_remove,
     CredentialsSet => credentials_set, CredentialsClear => credentials_clear, ConnectionTest => connection_test,
@@ -175,8 +176,7 @@ impl Kind {
             | Kind::ThreadArchive
             | Kind::ThreadUnarchive
             | Kind::ThreadTag
-            | Kind::ThreadImport
-            | Kind::ThreadLayer => MutationDeclaredBound,
+            | Kind::ThreadImport => MutationDeclaredBound,
             Kind::OwnerShutdown
             | Kind::ThreadCreate
             | Kind::ThreadFork
@@ -222,6 +222,11 @@ impl Kind {
             | Kind::StorageStatus
             | Kind::StorageCollect
             | Kind::ConfigGet
+            | Kind::LayerAdd
+            | Kind::LayerList
+            | Kind::LayerGet
+            | Kind::LayerUpdate
+            | Kind::LayerRemove
             | Kind::ConfigSet
             | Kind::DocsSourceList
             | Kind::DocsSourceAdd

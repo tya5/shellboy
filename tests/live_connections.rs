@@ -5,7 +5,7 @@ use shellboy::{
     control::Control,
     protocol::{
         Command, ConfigChange, ConfigGetArgs, ConfigSetArgs, CredentialsSetArgs, ErrorCode,
-        Request, ThreadCreateArgs,
+        LayerArgs, Request, ThreadCreateArgs,
     },
 };
 use std::sync::Arc;
@@ -463,53 +463,79 @@ async fn live_connections_run_pins_proactive_threshold_and_summary_endpoint() {
     }).await.unwrap();
 }
 
-fn file_layer(id: &str, order: i64, path: &std::path::Path) -> serde_json::Value {
-    json!({"id": id, "owner": "user", "order": order, "source": {"inclusion": "full", "path": path}})
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn extra_instructions_live_update_waits_for_next_turn_and_saved_sources_are_visible() {
-    crate::test_watchdog::watchdog("extra instruction live Turn snapshot", async {
-        let root=tempfile::tempdir().unwrap();
-        let (url,mut receive,server)=proxy().await;
-        let owner=owner(root.path(),&url).await;
-        let control=Control::new(&owner,root.path().into());
-        let common=root.path().join("common.md");
-        let next=root.path().join("next.md");
-        std::fs::write(&common,"global instruction old").unwrap();
-        std::fs::write(&next,"global instruction new").unwrap();
-        std::fs::write(root.path().join("AGENTS.md"),"thread role instructions").unwrap();
-        let changed=edit(&control,vec![change("instruction_layers",json!([file_layer("user.common", 0, &common)]))]).await;
-        assert_eq!(changed["restart_required"],false);
-        assert_eq!(changed["applied_to_running_owner"],true);
-        let target=thread(&control).await;
-        send(&control,&target,"first turn").await;
-        let first=incoming(&control,&mut receive).await;
-        assert!(first.body.to_string().contains("global instruction old"));
-        edit(&control,vec![change("instruction_layers",json!([file_layer("user.common", 0, &next)]))]).await;
-        std::fs::write(&common,"must not appear in existing turn").unwrap();
-        first.reply.send((200,json!({"id":"extra-tool","status":"completed","output":[{
-            "type":"function_call","call_id":"extra-tool","name":"shell","arguments":json!({"command":"echo synthetic-extra-instructions"}).to_string()
-        }]}))).unwrap();
-        let continued=incoming(&control,&mut receive).await;
-        assert!(continued.body.to_string().contains("global instruction old"));
-        assert!(!continued.body.to_string().contains("global instruction new"));
-        assert!(!continued.body.to_string().contains("must not appear"));
-        continued.reply.send((200,answer("done"))).unwrap();
-        completed_run(&control,&target).await;
-        let details=request(&control,Command::ThreadGet(shellboy::protocol::ThreadGetArgs { thread_id:Some(target.clone()), display: false })).await;
-        let sources=&details["instruction_sources"];
-        assert_eq!(sources["extra"][0]["path"],json!(common));
-        assert!(sources["extra"][0].get("body").is_none());
-        send(&control,&target,"next turn").await;
-        let second=incoming(&control,&mut receive).await;
-        // The saved first Turn can appear in replay; check the leading global item.
-        let text=second.body["input"][1].to_string();
-        assert!(text.contains("global instruction new"),"{}",second.body);
-        second.reply.send((200,answer("done again"))).unwrap();
-        completed_run(&control,&target).await;
-        control.shutdown().await.unwrap(); owner.shutdown().await.unwrap(); server.abort();
-    }).await.unwrap();
+async fn configured_and_dynamic_global_layers_apply_live_in_order() {
+    crate::test_watchdog::watchdog("static and dynamic global instructions", async {
+        let root = tempfile::tempdir().unwrap();
+        let (url, mut receive, server) = proxy().await;
+        let owner = owner(root.path(), &url).await;
+        let control = Control::new(&owner, root.path().into());
+        let common = root.path().join("common.md");
+        let static_text = "static common instruction marker";
+        let global_text = "dynamic global instruction marker";
+        std::fs::write(&common, static_text).unwrap();
+        std::fs::write(root.path().join("AGENTS.md"), "project marker").unwrap();
+        let changed = edit(
+            &control,
+            vec![change("extra_instructions", json!([common]))],
+        )
+        .await;
+        assert_eq!(changed["restart_required"], false);
+        assert_eq!(changed["applied_to_running_owner"], true);
+        request(
+            &control,
+            Command::LayerAdd(LayerArgs {
+                thread_id: None,
+                owner: None,
+                id: Some("global-note".into()),
+                text: Some(global_text.into()),
+                file: None,
+                order: None,
+                registration_id: None,
+            }),
+        )
+        .await;
+        let target = thread(&control).await;
+        send(&control, &target, "before restart").await;
+        let first = incoming(&control, &mut receive).await;
+        assert!(first.body.to_string().contains(global_text));
+        assert!(first.body.to_string().contains(static_text));
+        first.reply.send((200, answer("done"))).unwrap();
+        completed_run(&control, &target).await;
+        control.shutdown().await.unwrap();
+        owner.shutdown().await.unwrap();
+        let reopened = shellboy::app::DataOwner::start(
+            Some(root.path().join("config.toml")),
+            Some(root.path().join("data")),
+            root.path().into(),
+        )
+        .await
+        .unwrap();
+        let control = Control::new(&reopened, root.path().into());
+        send(&control, &target, "after restart").await;
+        let second = incoming(&control, &mut receive).await;
+        let input = second.body["input"].as_array().unwrap();
+        let position = |marker: &str| {
+            input
+                .iter()
+                .position(|item| {
+                    item["role"] == "developer"
+                        && item["content"][0]["text"]
+                            .as_str()
+                            .is_some_and(|text| text.contains(marker))
+                })
+                .unwrap()
+        };
+        assert!(position(static_text) < position(global_text));
+        assert!(position(global_text) < position("project marker"));
+        second.reply.send((200, answer("done again"))).unwrap();
+        completed_run(&control, &target).await;
+        control.shutdown().await.unwrap();
+        reopened.shutdown().await.unwrap();
+        server.abort();
+    })
+    .await
+    .unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -519,22 +545,17 @@ async fn extra_instructions_missing_file_warns_without_blocking_the_run() {
     crate::test_watchdog::watchdog("missing common instruction warning", async {
         let root = tempfile::tempdir().unwrap();
         let (url, mut receive, server) = proxy().await;
-        let owner = owner(root.path(), &url).await;
-        let control = Control::new(&owner, root.path().into());
+        let initial = owner(root.path(), &url).await;
+        initial.shutdown().await.unwrap();
         let missing = root.path().join("explicit-missing.md");
         let common = root.path().join("common.md");
         std::fs::write(&common, "retained common guidance").unwrap();
-
         let config = root.path().join("config.toml");
         let old = std::fs::read_to_string(&config).unwrap();
-        let desired = json!([file_layer("user.missing", 0, &missing), file_layer("user.common", 1, &common)]);
-        let edited = shellboy::config_edit::edit_text(&old, &[change("instruction_layers", desired.clone())]).unwrap();
-        std::fs::write(&config, &edited).unwrap();
-        let applied = edit(&control, vec![change("instruction_layers", desired)]).await;
-        assert_eq!(applied["written"], false);
-        assert_eq!(applied["applied_to_running_owner"], true);
-        assert_eq!(applied["restart_required"], false);
-        assert_eq!(std::fs::read_to_string(&config).unwrap(), edited);
+        let edited = shellboy::config_edit::edit_text(&old, &[change("extra_instructions", json!([missing, common]))]).unwrap();
+        std::fs::write(&config, edited).unwrap();
+        let owner = shellboy::app::DataOwner::start(Some(config), Some(root.path().join("data")), root.path().into()).await.unwrap();
+        let control = Control::new(&owner, root.path().into());
 
         let target = thread(&control).await;
         send(&control, &target, "continue with readable guidance").await;
@@ -603,21 +624,31 @@ async fn extra_instructions_missing_file_warns_without_blocking_the_run() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn component_registration_is_exact_thread_and_owner_scoped() {
-    use shellboy::protocol::ThreadLayerArgs;
     async fn component(
         control: &Arc<Control>,
         thread: &str,
-        component_id: &str,
+        owner: &str,
         registration_id: Option<String>,
+        update: bool,
     ) -> Value {
+        let args = LayerArgs {
+            thread_id: Some(thread.into()),
+            owner: Some(owner.into()),
+            id: Some("notes".into()),
+            text: registration_id.is_none().then(|| NOTE.into()),
+            file: None,
+            order: None,
+            registration_id,
+        };
         request(
             control,
-            Command::ThreadLayer(ThreadLayerArgs {
-                thread_id: thread.into(),
-                component_id: component_id.into(),
-                text: registration_id.is_none().then(|| NOTE.into()),
-                registration_id,
-            }),
+            if args.registration_id.is_some() {
+                Command::LayerRemove(args)
+            } else if update {
+                Command::LayerUpdate(args)
+            } else {
+                Command::LayerAdd(args)
+            },
         )
         .await
     }
@@ -657,17 +688,17 @@ async fn component_registration_is_exact_thread_and_owner_scoped() {
         baseline.reply.send((200, answer("done"))).unwrap();
         completed_run(&control, &target).await;
 
-        let first = component(&control, &target, "fixture", None).await;
-        let replacement = component(&control, &target, "fixture", None).await;
-        let first_id = first["registration_id"].as_str().unwrap().to_owned();
-        let replacement_id = replacement["registration_id"].as_str().unwrap().to_owned();
+        let first = component(&control, &target, "fixture", None, false).await;
+        let replacement = component(&control, &target, "fixture", None, true).await;
+        let first_id = first["layer"]["registration_id"].as_str().unwrap().to_owned();
+        let replacement_id = replacement["layer"]["registration_id"].as_str().unwrap().to_owned();
         assert_ne!(first_id, replacement_id);
         assert_eq!(
-            component(&control, &target, "fixture", Some(first_id)).await["removed"],
+            component(&control, &target, "fixture", Some(first_id), false).await["removed"],
             false
         );
         assert_eq!(
-            component(&control, &other, "fixture", Some(replacement_id.clone())).await["removed"],
+            component(&control, &other, "fixture", Some(replacement_id.clone()), false).await["removed"],
             false
         );
         assert_eq!(
@@ -675,7 +706,7 @@ async fn component_registration_is_exact_thread_and_owner_scoped() {
                 &control,
                 &target,
                 "different-component",
-                Some(replacement_id.clone())
+                Some(replacement_id.clone()), false
             )
             .await["removed"],
             false
@@ -690,7 +721,7 @@ async fn component_registration_is_exact_thread_and_owner_scoped() {
         assert!(position(&call.body, PROJECT).unwrap() < position(&call.body, NOTE).unwrap());
         assert_eq!(file_observations(&call.body), baseline_observations);
         assert_eq!(
-            component(&control, &target, "fixture", Some(replacement_id)).await["removed"],
+            component(&control, &target, "fixture", Some(replacement_id), false).await["removed"],
             true
         );
         call.reply.send((200, json!({"id":"tool-response","status":"completed","output":[{"type":"function_call","call_id":"component-check","name":"shell","arguments":json!({"command":"echo component-check"}).to_string()}]}))).unwrap();
@@ -712,7 +743,7 @@ async fn component_registration_is_exact_thread_and_owner_scoped() {
         let removed_observations = file_observations(&call.body);
         call.reply.send((200, answer("done"))).unwrap();
         completed_run(&control, &target).await;
-        component(&control, &target, "fixture", None).await;
+        component(&control, &target, "fixture", None, false).await;
         send(&control, &target, "component note without a project file").await;
         let call = incoming(&control, &mut receive).await;
         assert!(position(&call.body, NOTE).is_some());
@@ -725,4 +756,84 @@ async fn component_registration_is_exact_thread_and_owner_scoped() {
     })
     .await
     .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn thread_layer_file_is_listed_and_sent_after_project_instructions() {
+    let root = tempfile::tempdir().unwrap();
+    let (url, mut receive, server) = proxy().await;
+    let owner = owner(root.path(), &url).await;
+    let control = Control::new(&owner, root.path().into());
+    let thread = thread(&control).await;
+    let project = "Project marker for Thread layer test";
+    let note = "Thread file marker for layer test";
+    std::fs::write(root.path().join("AGENTS.md"), project).unwrap();
+    let file = root.path().join("thread-notes.md");
+    std::fs::write(&file, note).unwrap();
+    let args = LayerArgs {
+        thread_id: Some(thread.clone()),
+        owner: None,
+        id: None,
+        file: None,
+        text: None,
+        order: None,
+        registration_id: None,
+    };
+    request(
+        &control,
+        Command::LayerAdd(LayerArgs {
+            id: Some("notes".into()),
+            file: Some(file.to_str().unwrap().into()),
+            ..args.clone()
+        }),
+    )
+    .await;
+    let listed = request(&control, Command::LayerList(args.clone())).await;
+    let listed = listed["layers"].as_array().unwrap();
+    let project_position = listed
+        .iter()
+        .position(|layer| layer["read_only"] == true)
+        .unwrap();
+    let file_position = listed
+        .iter()
+        .position(|layer| layer["id"] == "notes")
+        .unwrap();
+    assert!(project_position < file_position);
+    let inspected = request(
+        &control,
+        Command::LayerGet(LayerArgs {
+            id: Some("notes".into()),
+            ..args
+        }),
+    )
+    .await;
+    assert_eq!(inspected["layer"]["bytes"], note.len());
+    assert_eq!(
+        inspected["layer"]["hash"],
+        crate::request_inspect::sha256(note.as_bytes())
+    );
+    send(&control, &thread, "observe the exact Thread file layer").await;
+    let call = incoming(&control, &mut receive).await;
+    let developer = call.body["input"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| item["role"] == "developer")
+        .filter_map(|item| item["content"][0]["text"].as_str())
+        .collect::<Vec<_>>();
+    assert!(
+        developer
+            .iter()
+            .position(|text| text.contains(project))
+            .unwrap()
+            < developer
+                .iter()
+                .position(|text| text.contains(note))
+                .unwrap()
+    );
+    call.reply.send((200, answer("done"))).unwrap();
+    completed_run(&control, &thread).await;
+    control.shutdown().await.unwrap();
+    owner.shutdown().await.unwrap();
+    server.abort();
 }

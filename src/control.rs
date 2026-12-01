@@ -7,6 +7,7 @@ mod context_command;
 mod credential_ops;
 mod foreground;
 pub(crate) mod interruption;
+mod layers;
 mod live;
 mod live_admission;
 mod memory;

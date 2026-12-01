@@ -180,21 +180,17 @@ the current Turn's snapshot. The provenance header itself adds no authority.
 
 Thread-local component notes follow the project's `AGENTS.md`. They describe
 available capabilities; they do not set project policy or grant permissions.
-Project instructions take precedence over component notes.
+Project instructions take precedence over component notes. On an exact Thread, `shellboy layer list --thread ID` shows declarations in effective order and the read-only project layer. Ask the user's confirmation before running `layer add`, `layer update` or `layer remove`; the owner records model-origin writes as `changed_by`.
 
-### Registering common instruction files
+### Managing instructions
 
-Ask for the user's confirmation before registering an external component's common instructions. `instruction_layers`
-is an explicit ordered list of file declarations; preserve other registrations when using hash-checked
-`config.set`. No directory discovery occurs. At most eight regular UTF-8 files of 8192 bytes each are accepted.
-They apply to all Threads as developer instructions before the per-Thread role, beginning with the next prepared
-Turn. Same-Turn retries/tool calls keep saved text. An unreadable file is skipped, not a reason to stop the Run.
-Check `instruction_warnings` in `shellboy status --run RUN_ID` and `shellboy thread get --thread THREAD_ID`
-for the path and reason. Fix the path or explicitly remove it through hash-checked `config set`, preserving
-other registrations. `config get` shows registrations; `thread get.instruction_sources` describes the latest
-prepared Turn. If the desired live value is already on disk, submitting it with `config set` and the current
-file hash updates a stale owner without rewriting the file. There is no automatic removal. Never put credentials
-in these files or claim consent was checked by the config API. Raw AGENTS JSON remains literal text.
+Use `shellboy layer list --global` or `shellboy layer list --thread ID` to see
+current declarations in effective order. Manage temporary or component guidance
+with `layer add`, `layer update`, and `layer remove` after asking the user's
+confirmation. The owner records `changed_by`; it does not verify user consent.
+Use hash-checked `config set` to change the environment's `extra_instructions`
+list with the user's confirmation. Neither layer mutations nor config edits
+rewrite instructions captured for an already prepared Turn.
 
 ## Choose Send, Ask, or Reply
 

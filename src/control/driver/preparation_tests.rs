@@ -3391,48 +3391,32 @@ async fn received_attempt_fence(truncated: bool) {
 }
 
 #[tokio::test]
-async fn extra_instruction_warning_survives_snapshot_replay_and_live_config_reconciliation() {
-    use crate::protocol::{ConfigChange, InstructionWarningReason, StatusArgs};
+async fn extra_instruction_warning_survives_snapshot_replay() {
+    use crate::protocol::{InstructionWarningReason, LayerArgs, StatusArgs};
     let (root, owner, control, accepted) = fixture("http://127.0.0.1:1").await;
-    let path = root.path().join("config.toml");
     let missing = root.path().join("missing.md");
     let good = root.path().join("good.md");
     std::fs::write(&good, "valid common instructions").unwrap();
-    let layers = json!([
-        {"id":"user.missing","owner":"user","order":0,"source":{"inclusion":"full","path":missing}},
-        {"id":"user.good","owner":"user","order":1,"source":{"inclusion":"full","path":good}},
-    ]);
-    let changes = vec![ConfigChange {
-        field: "instruction_layers".into(),
-        value: Some(layers),
-    }];
-    let edited =
-        crate::config_edit::edit_text(&std::fs::read_to_string(&path).unwrap(), &changes).unwrap();
-    std::fs::write(&path, &edited).unwrap();
-    assert!(control.store.config.current().instruction_layers.is_empty());
-    let hash = crate::digest::sha256_hex(&edited);
-    let applied = crate::config_edit::apply_live(
-        &path,
-        Some(&hash),
-        &changes,
-        &control.store.config,
-        &control.store.clients,
-    )
-    .unwrap();
-    assert_eq!(applied.result["written"], false);
-    assert_eq!(applied.result["changes"][0]["field"], "instruction_layers");
-    assert_eq!(applied.result["applied_to_running_owner"], true);
-    assert_eq!(applied.result["restart_required"], false);
-    let again = crate::config_edit::apply_live(
-        &path,
-        Some(&hash),
-        &changes,
-        &control.store.config,
-        &control.store.clients,
-    )
-    .unwrap();
-    assert_eq!(again.result["applied_to_running_owner"], false);
-    assert_eq!(again.result["changes"], json!([]));
+    for (order, path) in [&missing, &good].into_iter().enumerate() {
+        let response = control
+            .request(Request::new(
+                format!(
+                    "{}:layer-warning-{order}",
+                    control.store.operation_epoch.current()
+                ),
+                Command::LayerAdd(LayerArgs {
+                    thread_id: None,
+                    owner: None,
+                    id: Some(format!("warning-{order}")),
+                    file: Some(path.to_str().unwrap().into()),
+                    text: None,
+                    order: Some(order as i64),
+                    registration_id: None,
+                }),
+            ))
+            .await;
+        assert!(response.ok, "{:?}", response.error);
+    }
 
     let snapshot = ready(&control, &accepted).await;
     let prompt = turn_instructions(&control, &snapshot)
