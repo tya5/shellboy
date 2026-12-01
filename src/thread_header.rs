@@ -292,57 +292,20 @@ impl RawHeader {
         details
     }
 
-    pub(crate) fn from_native(details: ThreadDetails) -> Self {
-        Self {
-            updated_at: String::new(),
-            title: None,
-            recovery_limited: false,
-            details,
-        }
-    }
-
-    /// The `thread.get` activity the owner attached to this header.
-    pub(crate) fn activity(&self) -> Option<&crate::protocol::ThreadActivity> {
-        self.details.activity.as_ref()
-    }
-    /// The `thread.get` context usage the owner attached to this header.
-    pub(crate) fn context_usage(&self) -> Option<&serde_json::Value> {
-        self.details.context_usage.as_ref()
-    }
-    /// Borrow raw title witnesses: sharing this header never duplicates source JSON.
     #[cfg(test)]
     pub(crate) fn prepare(&self) -> ThreadDetails {
         self.prepare_inspection().0
-    }
-    pub(crate) fn prepare_for_ui(
-        &self,
-        language: crate::shared::startup::UiLanguage,
-    ) -> ThreadDetails {
-        self.prepare_inspection_in(language).0
     }
     #[cfg(test)]
     pub(crate) fn prepare_inspection(&self) -> (ThreadDetails, Vec<String>) {
         self.prepare_inspection_in(crate::shared::startup::UiLanguage::Ja)
     }
-    pub(crate) fn prepare_inspection_in(
+    #[cfg(test)]
+    fn prepare_inspection_in(
         &self,
         language: crate::shared::startup::UiLanguage,
     ) -> (ThreadDetails, Vec<String>) {
         let mut details = self.details.clone();
-        if let Some(coverage) = details.display_coverage.take() {
-            if let Some(fallback) = coverage.title {
-                details.title = title_fallback(fallback, language);
-            }
-            let mut limited = Vec::new();
-            if coverage.title == Some(TitleFallback::Limited) {
-                limited.push("title".into());
-            }
-            if coverage.recovery_limited {
-                details.recovery_reason = Some(recovery_coverage_notice(language));
-                limited.push("recovery_reason".into());
-            }
-            return (details, limited);
-        }
         let mut limited = Vec::new();
         if let Some(title) = &self.title {
             let (_, is_limited, _) = title.prepare_outcome();
@@ -365,7 +328,7 @@ impl RawHeader {
         (details, limited)
     }
 }
-fn recovery_coverage_notice(language: crate::shared::startup::UiLanguage) -> String {
+pub(crate) fn recovery_coverage_notice(language: crate::shared::startup::UiLanguage) -> String {
     match language {
         crate::shared::startup::UiLanguage::Ja => {
             "取得範囲外: 保存された復旧理由は64KiBを超えています。Turn原文で確認してください。"
@@ -394,6 +357,7 @@ pub(crate) fn title_fallback(
 }
 
 impl TitleWitness {
+    #[cfg(test)]
     fn prepare_for_ui(&self, language: crate::shared::startup::UiLanguage) -> String {
         let (value, _, fallback) = self.prepare_outcome();
         match (language, fallback) {

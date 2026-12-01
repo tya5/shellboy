@@ -2804,16 +2804,12 @@ async fn native_display_header_keeps_typed_title_omission_and_default_contract()
         .await
         .unwrap();
     assert_eq!(
-        bounded
-            .prepare_for_ui(crate::shared::startup::UiLanguage::En)
-            .title,
+        super::display_header::project(bounded.clone(), crate::shared::startup::UiLanguage::En).title,
         "Untitled (original text is outside the captured range)"
     );
     assert_eq!(
-        bounded
-            .prepare_inspection_in(crate::shared::startup::UiLanguage::Ja)
-            .1,
-        ["title"]
+        bounded.display_coverage.unwrap().title,
+        Some(crate::protocol::ThreadTitleFallback::Limited)
     );
     let mismatch = super::native_header(path, "different-instance", "thread").await;
     assert!(
