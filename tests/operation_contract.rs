@@ -404,7 +404,7 @@ async fn attachment_replay_precedes_deleted_target_preflight_and_checks_content_
     assert_eq!(replay.result, first.result);
     let mut conflict = req;
     if let Command::AttachmentAdd(ref mut args) = conflict.command {
-        args.path = "different path".into();
+        args.paths = vec!["different path".into()];
     }
     assert_eq!(
         control.request(conflict).await.error.unwrap().code,
