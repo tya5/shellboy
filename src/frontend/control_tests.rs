@@ -3303,7 +3303,10 @@ async fn recovery_enter_with_new_instructions_resumes_the_same_turn() {
 
 #[tokio::test]
 async fn refused_native_send_restores_the_exact_frozen_draft() {
-    use crate::protocol::{Command, Deliver, DraftSubmitArgs, ErrorCode, ThreadCreateArgs};
+    use crate::protocol::{
+        Command, Deliver, DraftListArgs, DraftListKind, DraftListPage, DraftRecord,
+        DraftSubmitArgs, ErrorCode, ThreadCreateArgs,
+    };
     let (_root, owner, control, server) = fixture().await;
     let operation = format!(
         "{}:refused-compose",
@@ -3332,14 +3335,36 @@ async fn refused_native_send_restores_the_exact_frozen_draft() {
             draft: Box::new(draft.clone()),
             deliver: Deliver::Next,
         })),
-        Some(operation.clone()),
+        Some(operation),
     )
     .await
     .unwrap_err();
     assert_eq!(refused.code, ErrorCode::OperationConflict);
-    let archive = crate::control::db::DraftSubmission::id_for_operation(&operation);
+    let native = super::selected_owner(&control);
+    let page: DraftListPage = super::compose_call(
+        &native,
+        Command::DraftList(DraftListArgs {
+            thread_id: Some("thread".into()),
+            kind: DraftListKind::Restorable,
+            limit: 16,
+            cursor: None,
+        }),
+        None,
+    )
+    .await
+    .unwrap();
+    let archive = page
+        .items
+        .into_iter()
+        .find_map(|record| match record {
+            DraftRecord::Unconfirmed { draft_id, excerpt } if excerpt == draft.text => {
+                Some(draft_id)
+            }
+            _ => None,
+        })
+        .expect("refused draft appears among restorable drafts");
     assert_eq!(
-        super::message_queue::restore_archive(&super::selected_owner(&control), archive)
+        super::message_queue::restore_archive(&native, archive)
             .await
             .unwrap(),
         draft

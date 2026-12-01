@@ -921,17 +921,7 @@ mod retention_tests {
         let path = root.path().join("retention-file.txt");
         std::fs::write(&path, b"fixture attachment").unwrap();
         let file = path.to_string_lossy().into_owned();
-        owner.db.call(move|db| {
-            let tx=db.transaction()?;
-            let body=json!({"role":"user","content":[{"type":"input_text","text":"before"},{"type":"attachment_ref","attachment_id":"retention-file"},{"type":"input_text","text":"after"}]}).to_string();
-            tx.execute("INSERT INTO node(id,kind,created_at,payload_json,payload_bytes,body_hash)VALUES('retention-message','user','0',?1,?2,?3)",params![body,body.len()as i64,crate::digest::sha256_hex(body.as_bytes())])?;
-            let receipt=json!({"draft_submission":{"operation_id":"retention-op","source_draft_id":"retention-composer","source_revision":7,"message_id":"retention-message"}}).to_string();
-            tx.execute("INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,state,path_admission,created_at,result_json)VALUES('retention-message','retention-op','null','thread','retention-message','held','unadmitted','0',?1)",[receipt])?;
-            tx.execute("INSERT INTO attachment_ref(id,source_node_id,absolute_path,input_kind,ownership,created_at)VALUES('retention-file','retention-message',?1,'file','external','0')",[file])?;
-            let body=json!({"draft_id":"retention-composer","revision":7,"text":"beforeafter","attachments":[],"_submission":{"operation_id":"retention-op","source_draft_id":"retention-composer","source_revision":7}}).to_string();
-            tx.execute("INSERT INTO draft VALUES(?1,'thread',7,?2,'submitted','0')",params![crate::control::db::DraftSubmission::id_for_operation("retention-op"),body])?;
-            tx.commit()?;Ok(())
-        }).await.unwrap();
+        crate::control::test_support::seed_cancelled_copy_retention(&owner, file).await;
         let before = owner
             .db
             .call(|db| {
@@ -941,18 +931,25 @@ mod retention_tests {
             })
             .await
             .unwrap();
-        let request = Request::new(
-            format!("{}:retention-cancel", owner.operation_epoch.current()),
+        let native = selected_owner(&control);
+        let cancelled: crate::protocol::MessageCancelResult = crate::frontend::compose_call(
+            &native,
             Command::MessageCancel(MessageCancelArgs {
                 message_ids: vec!["retention-message".into()],
             }),
-        );
-        let response = control.request(request).await;
-        assert!(response.ok, "{:?}", response.error);
-        let archive = response.result.unwrap()["items"][0]["archive_draft_id"]
-            .as_str()
-            .unwrap()
-            .to_owned();
+            Some(format!(
+                "{}:retention-cancel",
+                owner.operation_epoch.current()
+            )),
+        )
+        .await
+        .unwrap();
+        let archive = cancelled
+            .items
+            .into_iter()
+            .find(|item| item.message_id == "retention-message")
+            .and_then(|item| item.archive_draft_id)
+            .expect("cancelled message supplies the archive ID");
         control
             .gc
             .collect(StorageCategory::History, chrono::Utc::now())
