@@ -92,6 +92,11 @@ impl ThreadListArgs {
         {
             return Err(invalid("parent exceeds the Thread identity bound"));
         }
+        if self.parent.is_some() && (!self.order.is_created() || self.cwd.is_some()) {
+            return Err(invalid(
+                "parent requires creation order and cannot be combined with cwd",
+            ));
+        }
         optional_nonempty(self.root.as_deref(), "root")?;
         if self.root.as_ref().is_some_and(|root| root.len() > 256) {
             return Err(invalid("root exceeds the Thread identity bound"));

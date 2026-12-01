@@ -498,11 +498,18 @@ belongs to #253, so this is `0034_thread_tags`.
 
 Use `shellboy thread list --parent THREAD_ID` (`thread.list` with `parent`)
 when a client needs one parent's direct children without loading other Threads.
-Continue with the returned cursor and the same parent and filters. Order, page
-limits, and existing filters (including default archive exclusion) are unchanged.
+Continue with the returned cursor and the same parent and filters.
+Parent-scoped pages use creation order and preserve the existing page limits
+and archive modes. Updated order and cwd filtering are not supported with
+`--parent` (`invalid_argument`).
 An unknown or deleted parent returns `thread_not_found`. This does not include
 grandchildren, add child counts, or change the saved lineage.
 
 Each item reports `has_children`: whether it has a non-deleted direct child
 visible under the request's archive mode. Other list filters do not change this
 fact. No child rows are returned by the check.
+
+The index-only migration `next_thread_child_page` adds a live-row index on
+parent, archive mode, creation time, and ID. Creation pages seek each requested
+archive partition before the bounded merge. The same index answers each
+`has_children` probe without walking the opposite archive partition.

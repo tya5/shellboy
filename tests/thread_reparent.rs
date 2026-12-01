@@ -690,69 +690,73 @@ async fn thread_list_pages_direct_children_of_current_parent() {
             .map(|value| serde_json::from_value::<ThreadListPage>(value).unwrap())
     };
     let visible = [&older, &newer, &moved];
-    for order in [ThreadListOrder::Created, ThreadListOrder::Updated] {
-        let unrestricted = list(ThreadListArgs {
-            order,
-            ..Default::default()
-        })
-        .await
-        .unwrap();
-        let expected = unrestricted
-            .items
-            .into_iter()
-            .map(|item| item.thread_id)
-            .filter(|id| visible.contains(&id))
-            .collect::<Vec<_>>();
-        assert_eq!(expected.len(), visible.len());
-        let args = ThreadListArgs {
-            order,
+    let unrestricted = list(ThreadListArgs::default()).await.unwrap();
+    let expected = unrestricted
+        .items
+        .into_iter()
+        .map(|item| item.thread_id)
+        .filter(|id| visible.contains(&id))
+        .collect::<Vec<_>>();
+    assert_eq!(expected.len(), visible.len());
+    let mut cursor = None;
+    for id in expected {
+        let page = list(ThreadListArgs {
+            cursor,
             ..args.clone()
-        };
-        let mut cursor = None;
-        for id in expected {
-            let page = list(ThreadListArgs {
-                cursor,
-                ..args.clone()
-            })
-            .await
-            .unwrap();
-            assert_eq!(
-                page.items
-                    .iter()
-                    .map(|item| &item.thread_id)
-                    .collect::<Vec<_>>(),
-                [&id]
-            );
-            assert_eq!(
-                page.items[0].parent_thread_id.as_deref(),
-                Some(parent.as_str())
-            );
-            cursor = page.next_cursor;
-            if let Some(token) = &cursor {
-                let error = list(ThreadListArgs {
-                    parent: Some(other.clone()),
-                    cursor: Some(token.clone()),
-                    ..args.clone()
-                })
-                .await
-                .unwrap_err();
-                assert_eq!(error.code, ErrorCode::CursorExpired);
-            }
-        }
-        assert!(cursor.is_none());
-        let only_archived = list(ThreadListArgs {
-            archived: ArchivedFilter::Only,
-            ..args
         })
         .await
         .unwrap();
         assert_eq!(
-            only_archived
-                .items
+            page.items
                 .iter()
                 .map(|item| &item.thread_id)
                 .collect::<Vec<_>>(),
-            [&archived]
+            [&id]
+        );
+        assert_eq!(
+            page.items[0].parent_thread_id.as_deref(),
+            Some(parent.as_str())
+        );
+        cursor = page.next_cursor;
+        if let Some(token) = &cursor {
+            let error = list(ThreadListArgs {
+                parent: Some(other.clone()),
+                cursor: Some(token.clone()),
+                ..args.clone()
+            })
+            .await
+            .unwrap_err();
+            assert_eq!(error.code, ErrorCode::CursorExpired);
+        }
+    }
+    assert!(cursor.is_none());
+    let only_archived = list(ThreadListArgs {
+        archived: ArchivedFilter::Only,
+        ..args.clone()
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        only_archived
+            .items
+            .iter()
+            .map(|item| &item.thread_id)
+            .collect::<Vec<_>>(),
+        [&archived]
+    );
+    for unsupported in [
+        ThreadListArgs {
+            order: ThreadListOrder::Updated,
+            ..args.clone()
+        },
+        ThreadListArgs {
+            cwd: Some(directory.path().to_string_lossy().into_owned()),
+            ..args.clone()
+        },
+    ] {
+        assert_eq!(
+            list(unsupported).await.unwrap_err().code,
+            ErrorCode::InvalidArgument
         );
     }
     for (archived, moved_has_children) in [

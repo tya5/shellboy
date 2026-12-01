@@ -129,7 +129,6 @@ pub(super) fn updated_candidate_sql(
     after: bool,
     cwd: bool,
     rooted: bool,
-    parent: bool,
 ) -> String {
     let (index, archive) = match (mode, cwd) {
         (ArchivedFilter::Exclude, false) => ("threads_visible_updated", " AND archived_at IS NULL"),
@@ -157,26 +156,16 @@ pub(super) fn updated_candidate_sql(
         (false, true) => " AND cwd=?2",
         (_, false) => "",
     };
-    let parent_filter = if parent {
-        format!(
-            " AND thread.parent_thread_id=?{}",
-            root_bind + usize::from(rooted)
-        )
-    } else {
-        String::new()
-    };
     let source = if rooted {
         format!(
             "json_each(?{root_bind}) AS root_members CROSS JOIN thread ON thread.id=root_members.value"
         )
-    } else if parent {
-        "thread INDEXED BY thread_parent".to_owned()
     } else {
         format!("thread INDEXED BY {index}")
     };
     format!(
         "SELECT thread.id,updated_at,title,cwd,thread.rowid FROM {source}
-        WHERE deleted_at IS NULL{archive}{cwd}{range}{parent_filter} ORDER BY thread.updated_at DESC,thread.id DESC LIMIT ?1"
+        WHERE deleted_at IS NULL{archive}{cwd}{range} ORDER BY thread.updated_at DESC,thread.id DESC LIMIT ?1"
     )
 }
 
@@ -235,7 +224,7 @@ pub(super) fn created_page_sql(
     let (index, parent_filter) = if parent {
         let bind = 8 + usize::from(awaiting);
         (
-            "thread_parent",
+            "thread_child_page",
             format!("AND candidate.parent_thread_id=?{bind}"),
         )
     } else {
