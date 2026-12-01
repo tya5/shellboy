@@ -376,20 +376,23 @@ differs, the branch is blank (detached HEAD), or status shows unexpected changes
 ### Update your task branch onto main
 
 Use this from a clean, verified checkout of your own already-published task
-branch. Replace `TASK_BRANCH` and `PROJECT_CHECKS`; run the steps in order in
-one shell, stopping on failure. Run only this first block, then pause and
-inspect the log. Any entries are remote-only work: reconcile them before
+branch. Replace `TASK_BRANCH` and `PROJECT_CHECKS`, and stop on failure.
+Run only this first block, then pause and inspect the log. Any entries are remote-only work: reconcile them before
 continuing, even though `git log` exited successfully.
 
 ```bash
 git fetch origin
 expected=$(git rev-parse origin/TASK_BRANCH)
+printf 'Lease SHA: %s\n' "$expected"
 git log --oneline "HEAD..$expected"
 ```
 
-Once the log is empty, continue in the same shell with the same `expected` SHA:
+Once the log is empty, replace `INSPECTED_SHA` with the exact SHA printed by
+that call. Use that value in the next shell call; do not resolve the remote
+tracking ref again.
 
 ```bash
+expected=INSPECTED_SHA
 git rebase origin/main
 PROJECT_CHECKS
 git push --force-with-lease="refs/heads/TASK_BRANCH:$expected" origin HEAD:refs/heads/TASK_BRANCH
