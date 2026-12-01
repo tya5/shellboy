@@ -414,6 +414,7 @@ async fn cold_history_keeps_the_identity_of_a_replied_cross_thread_ask() {
     let duties = command(
         &control,
         Command::MessageList(MessageListArgs {
+            reply_state: None,
             owed_by_thread_id: Some(recipient.into()),
             asked_by_thread_id: Some(sender.thread_id.clone()),
             to: None,
