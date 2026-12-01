@@ -2746,7 +2746,7 @@ mod tests {
             (
                 OpKind::AttachmentAdd,
                 "attachment.add",
-                json!({"thread_id":id(1),"path":context.cwd.join("synthetic.txt").to_string_lossy(),"kind":"file"}),
+                json!({"thread_id":id(1),"paths":[context.cwd.join("synthetic.txt").to_string_lossy()],"kind":"file"}),
             ),
             (
                 OpKind::AttachmentList,

@@ -182,7 +182,7 @@ fn all_public_commands_have_typed_roundtrip_fixtures() {
         ("shell.stop", json!({"execution_id":"x"})),
         (
             "attachment.add",
-            json!({"thread_id":"t","path":"./file","kind":"file"}),
+            json!({"thread_id":"t","paths":["./file"],"kind":"file"}),
         ),
         ("attachment.list", json!({"thread_id":"t"})),
         (
