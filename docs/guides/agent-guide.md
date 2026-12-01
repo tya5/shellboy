@@ -370,13 +370,19 @@ differs, the branch is blank (detached HEAD), or status shows unexpected changes
 
 Use this from a clean, verified checkout of your own already-published task
 branch. Replace `TASK_BRANCH` and `PROJECT_CHECKS`; run the steps in order in
-one shell, stopping on failure. Inspect the log before continuing: any commits
-listed there are remote-only work that you must reconcile, not overwrite.
+one shell, stopping on failure. Run only this first block, then pause and
+inspect the log. Any entries are remote-only work: reconcile them before
+continuing, even though `git log` exited successfully.
 
 ```bash
 git fetch origin
-git log --oneline HEAD..origin/TASK_BRANCH
 expected=$(git rev-parse origin/TASK_BRANCH)
+git log --oneline "HEAD..$expected"
+```
+
+Once the log is empty, continue in the same shell with the same `expected` SHA:
+
+```bash
 git rebase origin/main
 PROJECT_CHECKS
 git push --force-with-lease="refs/heads/TASK_BRANCH:$expected" origin HEAD:refs/heads/TASK_BRANCH
