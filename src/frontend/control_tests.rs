@@ -3223,7 +3223,14 @@ async fn recovery_enter_with_new_instructions_resumes_the_same_turn() {
     let (root, owner, control, server) = fixture().await;
     let mut ui = UiState::new(&owner.loaded.config, root.path().into());
     ui.select_thread("thread".into());
-    let activity = super::activity::read(&control, "thread").await.unwrap();
+    let activity = super::activity::read(
+        &owner.loaded.data_dir,
+        &owner.instance_id,
+        &owner.loaded.config.ui,
+        "thread",
+    )
+    .await
+    .unwrap();
     assert_eq!(
         activity.snapshot.phase,
         crate::activity::ActivityPhase::Recovery

@@ -1,7 +1,6 @@
 //! One activity projection from the owner's `thread.get` activity, the
 //! running shells' waits and the index pause; no new core state.
 use crate::{
-    control::Control,
     protocol::{ApiError, ThreadActivity, ThreadActivityErrorKind},
     ui::{
         UiUpdate,
@@ -310,14 +309,16 @@ pub(super) fn prepare_in(
     }
 }
 
-/// One projection over the embedded owner's own listener.
-pub async fn read(control: &Control, thread: &str) -> Result<Projection, ApiError> {
-    let owner = super::native_history::Owner {
-        data_dir: super::compose_data_dir(control),
-        instance: &control.store.instance_id,
-    };
+/// Read activity through the selected owner's native endpoint.
+pub async fn read(
+    data_dir: &std::path::Path,
+    instance: &str,
+    ui: &crate::config::Ui,
+    thread: &str,
+) -> Result<Projection, ApiError> {
+    let owner = super::native_history::Owner { data_dir, instance };
     read_cancellable(
-        &control.store.config.ui,
+        ui,
         &owner,
         thread,
         tokio_util::sync::CancellationToken::new(),

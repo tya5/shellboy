@@ -855,8 +855,28 @@ async fn terminal_progress_reports_completion_without_inventing_elapsed_time() {
     tokio::spawn(control.clone().serve(rpc_receive));
     owner.db.call(|db|{db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)VALUES('t','/','/AGENTS.md','p','m','now'); INSERT INTO run(id,thread_id,state,created_at)VALUES('r','t','completed','2026-10-01T00:00:00Z'); INSERT INTO turn(id,thread_id,run_id,state,created_at,ended_at)VALUES('u','t','r','completed','2026-10-01T00:00:00Z','2026-10-01T00:00:05.250Z');")?;Ok(())}).await.unwrap();
     let (send, receive) = std::sync::mpsc::sync_channel(4);
-    assert!(!frontend::progress(&control, &send, "t").await.unwrap());
-    assert!(!frontend::progress(&control, &send, "t").await.unwrap());
+    assert!(
+        !frontend::progress(
+            &owner.loaded.data_dir,
+            &owner.instance_id,
+            &owner.loaded.config.ui,
+            &send,
+            "t"
+        )
+        .await
+        .unwrap()
+    );
+    assert!(
+        !frontend::progress(
+            &owner.loaded.data_dir,
+            &owner.instance_id,
+            &owner.loaded.config.ui,
+            &send,
+            "t"
+        )
+        .await
+        .unwrap()
+    );
     for _ in 0..2 {
         assert!(matches!(
             receive.try_recv().unwrap(),
@@ -982,7 +1002,17 @@ async fn progress_distinguishes_answered_background_and_counts_only_actual_spawn
     let (send, receive) = std::sync::mpsc::sync_channel(8);
     // The returned flag requests foreground polling, not Run liveness.
     // Answered background work remains visible via Changed and a local clock.
-    assert!(!frontend::progress(&control, &send, "t").await.unwrap());
+    assert!(
+        !frontend::progress(
+            &owner.loaded.data_dir,
+            &owner.instance_id,
+            &owner.loaded.config.ui,
+            &send,
+            "t"
+        )
+        .await
+        .unwrap()
+    );
     assert!(
         matches!(receive.try_recv().unwrap(),UiUpdate::Progress{tool_calls:1,state,..}if state=="回答済み背景処理中")
     );
@@ -994,7 +1024,17 @@ async fn progress_distinguishes_answered_background_and_counts_only_actual_spawn
         })
         .await
         .unwrap();
-    assert!(frontend::progress(&control, &send, "t").await.unwrap());
+    assert!(
+        frontend::progress(
+            &owner.loaded.data_dir,
+            &owner.instance_id,
+            &owner.loaded.config.ui,
+            &send,
+            "t"
+        )
+        .await
+        .unwrap()
+    );
     assert!(
         matches!(receive.try_recv().unwrap(),UiUpdate::Progress{state,..}if state=="停止処理中")
     );

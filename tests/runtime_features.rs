@@ -6866,9 +6866,14 @@ async fn content_filter_recovery_readback_and_real_ui_are_bilingual_and_keep_unk
                         assert!(hint.contains(next));
                     }
                 }
-                let projection = shellboy::frontend::activity::read(&control, &target)
-                    .await
-                    .unwrap();
+                let projection = shellboy::frontend::activity::read(
+                    &owner.loaded.data_dir,
+                    &owner.instance_id,
+                    &owner.loaded.config.ui,
+                    &target,
+                )
+                .await
+                .unwrap();
                 assert_eq!(
                     projection.snapshot.phase,
                     shellboy::activity::ActivityPhase::Recovery
