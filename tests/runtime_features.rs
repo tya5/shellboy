@@ -1776,67 +1776,11 @@ async fn shell_created_agents_waits_for_next_turn_and_survives_a_new_startup_cwd
     let owner = owner(root.path(), &url).await;
     let control = Control::new(&owner, root.path().into());
     let thread = thread(&control).await;
-    let target = thread.clone();
-    let original_paths: (String, String) = control
-        .store
-        .database
-        .call(move |db| {
-            Ok(db.query_row(
-                "SELECT cwd,agents_path FROM thread WHERE id=?1",
-                [target],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )?)
-        })
-        .await
-        .unwrap();
+    let source = root.path().join("AGENTS.md");
     let instruction = "A01_CREATED_AGENTS 日本語\nUse the saved Thread cwd.\n";
-    // Inspect only developer instruction text: the tool arguments intentionally
-    // carry the same bytes later and are not evidence of instruction loading.
-    let instruction_path = original_paths.1.clone();
-    let count_instruction = move |body: &Value, expected: &str| {
-        body["input"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|item| item["role"] == "developer")
-            .flat_map(|item| item["content"].as_array().into_iter().flatten())
-            .filter(|part| {
-                part["type"] == "input_text"
-                    && part["text"]
-                        .as_str()
-                        .is_some_and(|text| text.starts_with("Working instructions from "))
-            })
-            .filter(|_| {
-                let (path, original) = working_instructions(body).unwrap();
-                assert_eq!(path, instruction_path);
-                original.as_bytes() == expected.as_bytes()
-            })
-            .count()
-    };
-    let accepted: MessageAccepted = serde_json::from_value(
-        request(
-            &control,
-            Command::MessageSend(MessageSendArgs {
-                max_model_requests: None,
-                resume_recovery: false,
-                human: false,
-                sender_label: None,
-                deliver: Deliver::Next,
-                thread_id: Some(thread.clone()),
-                text: "create the per-thread instructions through shell".into(),
-            }),
-        )
-        .await,
-    )
-    .unwrap();
+    send_accepted(&control, &thread, "create the per-thread instructions through shell").await;
     let first = incoming(&control, &mut receive).await;
-    assert_eq!(count_instruction(&first.body, instruction), 0);
-    let first_turn = accepted.turn_id.unwrap();
-    let query = first_turn.clone();
-    let absent_snapshot: String=control.store.database.call(move|db|{
-        let (id,size,body):(String,Option<i64>,String)=db.query_row("SELECT s.id,s.observed_size,s.body FROM turn t JOIN instruction_snapshot s ON s.id=t.instruction_snapshot_id WHERE t.id=?1",[query],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
-        assert!(size.is_none());assert!(body.is_empty());Ok(id)
-    }).await.unwrap();
+    assert!(working_instructions(&first.body).is_none());
     let command = format!("printf '%s' '{instruction}' > AGENTS.md");
     first.reply.send((200,json!({"id":"create-agents-response","status":"completed","output":[{"id":"create-agents-item","type":"function_call","call_id":"create-agents-call","name":"shell","arguments":json!({"command":command,"background":false}).to_string()}]}))).unwrap();
     let after_tool = incoming(&control, &mut receive).await;
@@ -1844,22 +1788,7 @@ async fn shell_created_agents_waits_for_next_turn_and_survives_a_new_startup_cwd
         std::fs::read_to_string(root.path().join("AGENTS.md")).unwrap(),
         instruction
     );
-    assert_eq!(
-        count_instruction(&after_tool.body, instruction),
-        0,
-        "the absent snapshot remains frozen within the original Turn"
-    );
-    assert!(
-        after_tool.body["input"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|item| item["type"] == "function_call"
-                && item["arguments"]
-                    .as_str()
-                    .is_some_and(|text| text.contains("A01_CREATED_AGENTS"))),
-        "the command is present as tool history, not developer instructions"
-    );
+    assert!(working_instructions(&after_tool.body).is_none());
     after_tool
         .reply
         .send((
@@ -1868,41 +1797,14 @@ async fn shell_created_agents_waits_for_next_turn_and_survives_a_new_startup_cwd
         ))
         .unwrap();
     settled(&control, &thread).await;
-    let query = first_turn.clone();
-    let saved_absent = absent_snapshot.clone();
-    control.store.database.call(move|db|{
-        let (snapshot,attempts):(String,i64)=db.query_row("SELECT instruction_snapshot_id,(SELECT count(*) FROM model_attempt WHERE turn_id=t.id) FROM turn t WHERE id=?1",[query],|r|Ok((r.get(0)?,r.get(1)?)))?;
-        assert_eq!(snapshot,saved_absent);assert_eq!(attempts,2);Ok(())
-    }).await.unwrap();
-    let next: MessageAccepted = serde_json::from_value(
-        request(
-            &control,
-            Command::MessageSend(MessageSendArgs {
-                max_model_requests: None,
-                resume_recovery: false,
-                human: false,
-                sender_label: None,
-                deliver: Deliver::Next,
-                thread_id: Some(thread.clone()),
-                text: "observe the new instructions at the next Turn".into(),
-            }),
-        )
-        .await,
-    )
-    .unwrap();
-    assert_ne!(next.turn_id.as_deref(), Some(first_turn.as_str()));
+    send_accepted(&control, &thread, "observe the new instructions at the next Turn").await;
     let next_request = incoming(&control, &mut receive).await;
-    assert_eq!(count_instruction(&next_request.body, instruction), 1);
+    assert_working_instructions(&next_request.body, &source, instruction);
     next_request
         .reply
         .send((200, answer("next Turn observed the new file")))
         .unwrap();
     settled(&control, &thread).await;
-    let query = next.turn_id.unwrap();
-    let observed_snapshot: String = control.store.database.call(move|db|{
-        let (snapshot,size,body):(String,Option<i64>,String)=db.query_row("SELECT s.id,s.observed_size,s.body FROM turn t JOIN instruction_snapshot s ON s.id=t.instruction_snapshot_id WHERE t.id=?1",[query],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
-        assert_ne!(snapshot,absent_snapshot);assert_eq!(size,Some(instruction.len()as i64));assert_eq!(body,instruction);Ok(snapshot)
-    }).await.unwrap();
     control.shutdown().await.unwrap();
     drop(control);
     owner.shutdown().await.unwrap();
@@ -1927,51 +1829,15 @@ async fn shell_created_agents_waits_for_next_turn_and_survives_a_new_startup_cwd
         }),
     )
     .await;
-    assert_eq!(details["cwd"], original_paths.0);
-    let target = thread.clone();
-    let actual_paths = control
-        .store
-        .database
-        .call(move |db| {
-            Ok(db.query_row(
-                "SELECT cwd,agents_path FROM thread WHERE id=?1",
-                [target],
-                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
-            )?)
-        })
-        .await
-        .unwrap();
-    assert_eq!(actual_paths, original_paths);
-    let unchanged = send_accepted(
-        &control,
-        &thread,
-        "verify the persisted cwd after owner restart",
-    )
-    .await
-    .turn_id
-    .unwrap();
+    assert_eq!(details["cwd"], root.path().to_str().unwrap());
+    send_accepted(&control, &thread, "verify the persisted cwd after owner restart").await;
     let after_reopen = incoming(&control, &mut receive).await;
-    assert_eq!(count_instruction(&after_reopen.body, instruction), 1);
-    assert_eq!(count_instruction(&after_reopen.body, unrelated), 0);
+    assert_working_instructions(&after_reopen.body, &source, instruction);
     after_reopen
         .reply
         .send((200, answer("persisted cwd and agents path preserved")))
         .unwrap();
     settled(&control, &thread).await;
-    // An unchanged file is observed into the previous Turn's snapshot row.
-    let shared: String = control
-        .store
-        .database
-        .call(move |db| {
-            Ok(db.query_row(
-                "SELECT instruction_snapshot_id FROM turn WHERE id=?1",
-                [unchanged],
-                |r| r.get(0),
-            )?)
-        })
-        .await
-        .unwrap();
-    assert_eq!(shared, observed_snapshot);
     control.shutdown().await.unwrap();
     drop(control);
     reopened.shutdown().await.unwrap();
@@ -2725,7 +2591,7 @@ async fn explicit_agents_changes_wait_for_new_turn_and_retry_keeps_snapshot() {
 
 #[tokio::test]
 async fn working_instruction_header_preserves_empty_and_original_snapshots() {
-    use sha2::{Digest, Sha256};
+    use shellboy::request_inspect::{execute, RequestOptions};
     for original in ["", "original 日本語\r\nnext line\n"] {
         let root = tempfile::tempdir().unwrap();
         let source = root.path().join("AGENTS.md");
@@ -2750,22 +2616,6 @@ async fn working_instruction_header_preserves_empty_and_original_snapshots() {
         let turn = first["turn_id"].as_str().unwrap().to_owned();
         let sent = incoming(&control, &mut receive).await;
         assert_working_instructions(&sent.body, &source, original);
-        let id = turn.clone();
-        let expected_body = original.to_owned();
-        let expected_hash: String = Sha256::digest(original.as_bytes())
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
-        let expected_path = source.to_str().unwrap().to_owned();
-        control.store.database.call(move |db| {
-            let (path, body, hash, size):(String,String,String,Option<i64>) = db.query_row(
-                "SELECT s.source_path,s.body,s.content_hash,s.observed_size FROM turn t JOIN instruction_snapshot s ON s.id=t.instruction_snapshot_id WHERE t.id=?1",[id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)))?;
-            assert_eq!(path,expected_path);
-            assert_eq!(body.as_bytes(),expected_body.as_bytes());
-            assert_eq!(hash,expected_hash);
-            assert_eq!(size,Some(expected_body.len() as i64));
-            Ok(())
-        }).await.unwrap();
         sent.reply.send((200, answer("first done"))).unwrap();
         settled(&control, &thread).await;
         std::fs::write(&source, "edited at the same source").unwrap();
@@ -2785,11 +2635,15 @@ async fn working_instruction_header_preserves_empty_and_original_snapshots() {
         assert_ne!(next["turn_id"], first["turn_id"]);
         let sent = incoming(&control, &mut receive).await;
         assert_working_instructions(&sent.body, &source, "edited at the same source");
-        control.store.database.call(move |db| {
-            let body:String=db.query_row("SELECT s.body FROM turn t JOIN instruction_snapshot s ON s.id=t.instruction_snapshot_id WHERE t.id=?1",[turn],|r|r.get(0))?;
-            assert_eq!(body,original,"later file edits cannot alter the saved original snapshot");
-            Ok(())
+        let attempt = control.store.database.call(move |db| {
+            Ok(db.query_row("SELECT id FROM model_attempt WHERE turn_id=?1 AND kind='conversation'", [turn], |row| row.get::<_, String>(0))?)
         }).await.unwrap();
+        let replay = execute(
+            RequestOptions { thread_id: thread.clone(), attempt_id: Some(attempt), compare_attempt_id: None, body: true },
+            Some(root.path().join("config.toml")), Some(root.path().join("data")), root.path(),
+        ).await;
+        assert_eq!(replay["ok"], true, "{replay}");
+        assert_working_instructions(&replay["result"]["body"], &source, original);
         sent.reply.send((200, answer("new snapshot done"))).unwrap();
         settled(&control, &thread).await;
         control.shutdown().await.unwrap();

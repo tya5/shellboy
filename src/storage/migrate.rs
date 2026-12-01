@@ -441,7 +441,7 @@ pub(super) const MIGRATIONS: &[Migration] = &[
     Migration {
         version: 84,
         sql: include_str!("../../migrations/next_thread_instruction_layers.sql"),
-        foreign_keys: None,
+        foreign_keys: Some(Impact::Tables(&["thread_instruction_layer"])),
     },
 ];
 
