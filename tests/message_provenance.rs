@@ -340,7 +340,7 @@ async fn schema40_upgrade_preserves_receipts_and_matches_fresh_indexes() {
 }
 
 #[tokio::test]
-async fn invalid_relation_preserves_independent_sender_and_body_after_reopen() {
+async fn invalid_message_identity_preserves_sender_and_body_after_reopen() {
     let (root, store) = fixture().await;
     let accepted = store
         .execute(request(send(true)), None)
@@ -369,7 +369,7 @@ async fn invalid_relation_preserves_independent_sender_and_body_after_reopen() {
                 |r| r.get(0),
             )?;
             let mut value: serde_json::Value = serde_json::from_str(&raw).unwrap();
-            value["reply"] = serde_json::json!({"state":"unknown","node_id":"foreign"});
+            value["message_id"] = serde_json::json!("foreign");
             db.execute(
                 "UPDATE receipt SET result_json=?1 WHERE message_node_id=?2",
                 rusqlite::params![value.to_string(), identity],
