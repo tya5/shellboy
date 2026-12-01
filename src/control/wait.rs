@@ -805,39 +805,25 @@ mod tests {
         }
     }
     #[tokio::test]
-    async fn shell_completion_wait_reports_live_target_then_bounded_terminal_evidence() {
+    async fn shell_completion_wait_reports_terminal_evidence_when_output_is_bounded_or_expired() {
         let (_directory, owner, control) = fixture().await;
         let condition = |execution_id: &str| WaitCondition::ShellEnded {
             execution_id: execution_id.into(),
         };
-        let live = observe(
-            control.clone(),
-            "waiting-for-sa".into(),
-            args(condition("sa"), 0),
-            None,
-            CancellationToken::new(),
-        )
-        .await
-        .unwrap();
-        let snapshot = &live["snapshot"]["conditions"][0];
-        assert_eq!(live["status"], "timeout");
-        assert_eq!(snapshot["execution_id"], "sa");
-        assert_eq!(snapshot["notice"], "wait ended, target still running");
-        assert!(snapshot.get("output_tail").is_none());
-
         owner.db.call(|db| {
             let body = format!("{}last line", "x".repeat(crate::control::output::MAX_TAIL_BYTES));
             for shell in ["sa", "sb"] {
                 db.execute("INSERT INTO output_chunk(execution_id,sequence,stream,stream_offset,bytes,received_at)VALUES(?1,0,'stdout',0,?2,'now')", rusqlite::params![shell, body.as_bytes()])?;
                 db.execute("UPDATE shell_execution SET state='exited',exit_code=7,output_complete=1,saved_sequence=1 WHERE id=?1", [shell])?;
             }
+            db.execute("UPDATE shell_execution SET state='exited',exit_code=9,output_complete=1,saved_sequence=1,raw_tombstone=?1 WHERE id='sp'", [r#"{"reason":"raw_retention_age"}"#])?;
             Ok(())
         }).await.unwrap();
         let settled = observe(
             control.clone(),
             "settled-shells".into(),
             WaitArgs {
-                conditions: vec![condition("sa"), condition("sb")],
+                conditions: vec![condition("sp"), condition("sa"), condition("sb")],
                 timeout_ms: 0,
                 settlement_cursor: None,
             },
@@ -847,9 +833,14 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(settled["status"], "satisfied");
-        assert_eq!(settled["matched"].as_array().unwrap().len(), 2);
+        assert_eq!(settled["matched"].as_array().unwrap().len(), 3);
         let snapshots = settled["snapshot"]["conditions"].as_array().unwrap();
-        let first = &snapshots[0];
+        let expired = &snapshots[0];
+        assert_eq!(expired["execution_id"], "sp");
+        assert_eq!(expired["exit_code"], 9);
+        assert_eq!(expired["output_tail_unavailable"], "output_expired");
+        assert!(expired.get("output_tail").is_none());
+        let first = &snapshots[1];
         assert_eq!(first["execution_id"], "sa");
         assert_eq!(first["state"], "exited");
         assert_eq!(first["exit_code"], 7);
@@ -858,9 +849,9 @@ mod tests {
         assert!(tail["text"].as_str().unwrap().ends_with("last line"));
         assert_eq!(tail["raw_bytes"], crate::control::output::MAX_TAIL_BYTES);
         assert_eq!(tail["tail_skipped"], true);
-        assert_eq!(snapshots[1]["execution_id"], "sb");
+        assert_eq!(snapshots[2]["execution_id"], "sb");
         assert_eq!(
-            snapshots[1]["output_tail_unavailable"],
+            snapshots[2]["output_tail_unavailable"],
             "wait_budget_exhausted"
         );
         owner.shutdown().await.unwrap();
@@ -1083,12 +1074,11 @@ mod tests {
     async fn background_wait_creation_and_cleanup_notify_committed_facts_without_turn_changes() {
         let (_dir, owner, control) = fixture().await;
         let mut events = control.subscribe();
-        let cancel = CancellationToken::new();
         let task = spawn_wait(
             &control,
             "background-visible",
             Some(origin("a", "ra", "ta", "sa")),
-            cancel.clone(),
+            CancellationToken::new(),
         );
         assert!(
             matches!(crate::test_watchdog::watchdog("background wait creation and cleanup notify committed facts without turn changes", events.recv()).await.unwrap().unwrap(),super::super::EngineEvent::Changed {thread_id,recovery:false} if thread_id=="a")
@@ -1117,8 +1107,33 @@ mod tests {
             events.try_recv(),
             Err(tokio::sync::broadcast::error::TryRecvError::Empty)
         ));
-        cancel.cancel();
-        assert_eq!(task.await.unwrap().unwrap()["status"], "interrupted");
+        owner.db.call(|db| {
+            let tx = db.transaction()?;
+            tx.execute("INSERT INTO node(id,kind,payload_json,created_at)VALUES('input','user','{}','now')", [])?;
+            tx.execute("INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,state,created_at)VALUES('input','input','{}','a','input','accepted','now')", [])?;
+            tx.commit()?;
+            Ok(())
+        }).await.unwrap();
+        control.waits.keyed.publish([Key::CallerInput("a".into())]);
+        let interrupted = crate::test_watchdog::watchdog(
+            "admitted shell wait interrupted by committed input",
+            task,
+        )
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+        assert_eq!(interrupted["status"], "interrupted");
+        assert_eq!(interrupted["matched"], json!([]));
+        let snapshot = &interrupted["snapshot"]["conditions"][0];
+        assert_eq!(snapshot["execution_id"], "sa2");
+        assert_eq!(snapshot["state"], "running");
+        assert!(
+            snapshot["notice"]
+                .as_str()
+                .is_some_and(|text| !text.is_empty())
+        );
+        assert!(snapshot.get("output_tail").is_none());
         assert!(
             matches!(events.try_recv(),Ok(super::super::EngineEvent::Changed {thread_id,recovery:false}) if thread_id=="a")
         );
