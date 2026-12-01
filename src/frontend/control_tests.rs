@@ -1778,7 +1778,14 @@ async fn send_preparation_failure_keeps_newer_input_and_the_original_snapshot() 
 #[tokio::test]
 async fn recovery_projection_uses_saved_failure_and_freezes_time_without_guessing_the_stage() {
     let (_root, owner, control, server) = fixture().await;
-    let projection = control.store.database.call(|db| {
+    let native = super::selected_owner(&control);
+    let read = || async {
+        let details = super::native_header(native.data_dir, native.instance, "thread")
+            .await
+            .unwrap();
+        super::activity::prepare(details.activity)
+    };
+    control.store.database.call(|db| {
         let reason = serde_json::json!({"code":"io_failed","message":"provider: fixture failure"});
         let model = serde_json::json!({"error":{"kind":"provider","message":"fixture failure","status":500}});
         db.execute("UPDATE turn SET created_at='2026-10-25T00:00:00Z',recovery_reason_json=?1 WHERE id='target-run'",[reason.to_string()])?;
@@ -1788,8 +1795,9 @@ async fn recovery_projection_uses_saved_failure_and_freezes_time_without_guessin
         db.execute("INSERT INTO tool_group(id,attempt_id,turn_id,state,created_at)VALUES('g','a','target-run','completed','now')",[])?;
         db.execute("INSERT INTO tool_call(group_id,call_id,ordinal,tool_name,arguments_json,state)VALUES('g','c',0,'shell','{}','completed')",[])?;
         db.execute("INSERT INTO tool_result(group_id,call_id,node_id,status)VALUES('g','c','result','completed')",[])?;
-        Ok(super::activity::prepare(crate::control::db::thread_activity::read(db, "thread")?))
+        Ok(())
     }).await.unwrap();
+    let projection = read().await;
     assert_eq!(
         projection.snapshot.phase,
         crate::ui::activity::ActivityPhase::Recovery
@@ -1800,27 +1808,27 @@ async fn recovery_projection_uses_saved_failure_and_freezes_time_without_guessin
     assert_eq!(recovery.message, "fixture failure");
     assert_eq!(recovery.pending_messages, 1);
     assert_eq!(recovery.saved_tool_results, 1);
-    let context_projection=control.store.database.call(|db| {
+    control.store.database.call(|db| {
         db.execute("UPDATE model_attempt SET error_json=json_set(error_json,'$.error.provider_code','context_length_exceeded') WHERE id='a'",[])?;
-        Ok(super::activity::prepare(crate::control::db::thread_activity::read(db, "thread")?))
+        Ok(())
     }).await.unwrap();
+    let context_projection = read().await;
     assert_eq!(
         context_projection.snapshot.recovery.unwrap().stage,
         "モデル要求（入力容量超過）"
     );
     // An automatic reduction may fail after a model attempt was marked failed.
     // Matching error text alone is not proof that recovery was caused by it.
-    let ambiguous = control
+    control
         .store
         .database
         .call(|db| {
             db.execute("UPDATE model_attempt SET state='failed' WHERE id='a'", [])?;
-            Ok(super::activity::prepare(
-                crate::control::db::thread_activity::read(db, "thread")?,
-            ))
+            Ok(())
         })
         .await
         .unwrap();
+    let ambiguous = read().await;
     assert!(
         ambiguous
             .snapshot
@@ -1831,7 +1839,7 @@ async fn recovery_projection_uses_saved_failure_and_freezes_time_without_guessin
     );
     // The saved attempt belongs to a previous generation; it cannot explain
     // failure timing or stage in the new generation.
-    let projection = control
+    control
         .store
         .database
         .call(|db| {
@@ -1840,12 +1848,11 @@ async fn recovery_projection_uses_saved_failure_and_freezes_time_without_guessin
                 [],
             )?;
             db.execute("UPDATE turn SET generation=1 WHERE id='target-run'", [])?;
-            Ok(super::activity::prepare(
-                crate::control::db::thread_activity::read(db, "thread")?,
-            ))
+            Ok(())
         })
         .await
         .unwrap();
+    let projection = read().await;
     assert!(!projection.snapshot.turn_in_progress);
     assert!(
         projection
@@ -1856,11 +1863,12 @@ async fn recovery_projection_uses_saved_failure_and_freezes_time_without_guessin
             .stage
             .contains("記録なし")
     );
-    let projection = control.store.database.call(|db| {
+    control.store.database.call(|db| {
         db.execute("UPDATE run SET state='stopped',stop_reason='explicit_stop' WHERE id='target-run'",[])?;
         db.execute("UPDATE turn SET state='stopped',ended_at='2026-10-25T00:00:03Z' WHERE id='target-run'",[])?;
-        Ok(super::activity::prepare(crate::control::db::thread_activity::read(db, "thread")?))
+        Ok(())
     }).await.unwrap();
+    let projection = read().await;
     assert_eq!(
         projection.snapshot.phase,
         crate::ui::activity::ActivityPhase::Stopped
@@ -1888,10 +1896,11 @@ async fn recovery_projection_uses_saved_failure_and_freezes_time_without_guessin
     assert_eq!(stop, "explicit_stop");
     // Startup saves a generic interruption reason for every interrupted Turn;
     // it is not proof of a previous recovery_wait state.
-    let interrupted = control.store.database.call(|db| {
+    control.store.database.call(|db| {
         db.execute("UPDATE turn SET recovery_reason_json=?1 WHERE id='target-run'",[serde_json::json!({"reason":"previous_instance_interrupted","result_uncertain":true}).to_string()])?;
-        Ok(super::activity::prepare(crate::control::db::thread_activity::read(db, "thread")?))
+        Ok(())
     }).await.unwrap();
+    let interrupted = read().await;
     assert_eq!(
         interrupted.snapshot.phase,
         crate::ui::activity::ActivityPhase::Stopped
@@ -1899,7 +1908,7 @@ async fn recovery_projection_uses_saved_failure_and_freezes_time_without_guessin
     assert!(interrupted.snapshot.recovery.is_none());
     // A real recovery_wait still has a recovery entry when a legacy/unknown
     // reason cannot establish a more specific stage or cause.
-    let unknown = control
+    control
         .store
         .database
         .call(|db| {
@@ -1911,12 +1920,11 @@ async fn recovery_projection_uses_saved_failure_and_freezes_time_without_guessin
                 "UPDATE turn SET state='recovery_wait' WHERE id='target-run'",
                 [],
             )?;
-            Ok(super::activity::prepare(
-                crate::control::db::thread_activity::read(db, "thread")?,
-            ))
+            Ok(())
         })
         .await
         .unwrap();
+    let unknown = read().await;
     assert!(
         unknown
             .snapshot
