@@ -64,8 +64,8 @@ pub fn summary(facts: &ContentFilterFacts, language: UiLanguage) -> String {
 pub fn compact_actions(language: UiLanguage) -> &'static str {
     i18n::local!(
         language,
-        "/retry（判定は変わる可能性） | 言い換えて再開 | /detach | 既存ファイル: shell cp / curl | Ctrl+C 停止 | F8 詳細",
-        "/retry (verdict may differ) | Rephrase | /detach | Existing files: shell cp / curl | Ctrl+C Stop | F8 Details"
+        "判定は変わる可能性 | /detach | 既存ファイル: shell cp / curl",
+        "Verdict may differ | /detach | Existing files: shell cp / curl"
     )
 }
 

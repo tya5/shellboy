@@ -3208,6 +3208,70 @@ async fn external_refresh_failure_keeps_exact_accepted_result_and_reports_failur
 mod db_stall;
 
 #[tokio::test]
+async fn recovery_enter_with_new_instructions_resumes_the_same_turn() {
+    use crate::protocol::{Command, Deliver, DraftSubmitArgs, ThreadCreateArgs};
+    use crate::ui::UiState;
+    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+    let (root, owner, control, server) = fixture().await;
+    let mut ui = UiState::new(&owner.loaded.config, root.path().into());
+    ui.select_thread("thread".into());
+    let activity = super::activity::read(&control, "thread").await.unwrap();
+    assert_eq!(
+        activity.snapshot.phase,
+        crate::activity::ActivityPhase::Recovery
+    );
+    ui.apply(crate::ui::UiUpdate::Activity {
+        thread_id: "thread".into(),
+        generation: ui.view().generation,
+        epoch: 1,
+        observed_at: activity.observed_at,
+        snapshot: activity.snapshot,
+    });
+    ui.insert("new instructions", false);
+    let actions = ui.event(Event::Key(KeyEvent::new(
+        KeyCode::Enter,
+        KeyModifiers::NONE,
+    )));
+    let UiAction::Send {
+        thread_id,
+        selection_revision,
+        snapshot: Some(draft),
+        ..
+    } = &actions[0]
+    else {
+        panic!("Enter must submit the conversation draft");
+    };
+    assert_eq!(draft.text, "new instructions");
+    let accepted = super::compose_call::<serde_json::Value>(
+        &super::selected_owner(&control),
+        Command::DraftSubmit(Box::new(DraftSubmitArgs {
+            thread_id: thread_id.clone(),
+            expected_thread_revision: Some(*selection_revision),
+            expected_source_message: None,
+            create: ThreadCreateArgs {
+                agents: None,
+                connection: None,
+                cwd: None,
+                model: None,
+                effort: None,
+                parent_thread_id: None,
+            },
+            draft: draft.clone(),
+            deliver: Deliver::Next,
+        })),
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(accepted["delivery_status"], "accepted");
+    assert_eq!(accepted["assignment"], "existing_turn");
+    assert_eq!(accepted["turn_id"], "target-run");
+    server.shutdown().await.unwrap();
+    control.shutdown().await.unwrap();
+    owner.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn refused_native_send_restores_the_exact_frozen_draft() {
     use crate::protocol::{Command, Deliver, DraftSubmitArgs, ErrorCode, ThreadCreateArgs};
     let (_root, owner, control, server) = fixture().await;
