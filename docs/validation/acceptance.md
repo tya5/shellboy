@@ -2,13 +2,12 @@
 
 ## Core v0.21.0 release readiness
 
-The release preparation branch `task/core-release-021` is based on Core `main`
-at `04f545febd35b4fea4e0d4b7dae12fb43a340b0b`. Resolve the exact candidate SHA
-before checks. Earlier releases and task branches do not qualify this candidate.
+Record verification results against the immutable candidate SHA. Passing checks do
+not authorize tagging or publication; both require the user's approval.
 
 | Check | Status | Where | Command or method | Result |
 | --- | --- | --- | --- | --- |
-| Source candidate | Untagged | `task/core-release-021` | Resolve the commit containing this release preparation | IPC 78, owner DB schema 83. |
+| Source candidate | Pending | Core repository | Record the immutable release-cut SHA here | No candidate SHA recorded. IPC 78, owner DB schema 83. |
 | Hosted CI: Linux, Windows, macOS | Pending | GitHub Actions | Require the tests on Ubuntu and Windows and both macOS test shards on the exact candidate | No candidate result recorded. |
 | Published packages and installed binaries | Not run | Hosted runners and physical devices | Verify published checksums and the corresponding installation | No v0.21.0 package or installation verified. |
 | Real-host upgrade and recovery | Not run | Real owner host | Verify backup, upgrade and rollback on a clone before any authorized swap | No v0.21.0 installation or real-data swap verified. |

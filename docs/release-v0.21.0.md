@@ -24,7 +24,7 @@
 
 - **Preflight before a Git push or Thread tool call (#521):** The Agent Guide adds three patterns: check the expected worktree and branch, update a task branch onto `main` using the exact inspected lease SHA, and check for required Thread tools before relying on them.
 - **Distinguish the observed Shell from the observing command (#524):** The guides distinguish the target execution ID in get/read/wait results from the execution ID of the Shell that ran the observation command. No wire change.
-- **Isolate the detached-lock test (#528):** The CI fixture checks that a detached child does not retain the caller's lock and that its guard reaps the child, in a separate test process. No runtime behavior change.
+- **Isolate the detached-lock test (#528):** In a separate test process, the CI fixture checks lock contention and verifies that the caller's lock can be reacquired while the detached child is still running. No runtime behavior change.
 
 ## Upgrade notes
 
@@ -32,7 +32,7 @@ Back up the full data directory. Request shutdown with `shellboy shutdown --data
 
 ## Verification
 
-See the [acceptance record](validation/acceptance.md#core-v0210-release-readiness) for exact-candidate evidence. Hosted checks are recorded separately from installed-binary, real-data, and real-device verification.
+See the [acceptance record](validation/acceptance.md#core-v0210-release-readiness) for release readiness.
 
 ## 日本語
 
@@ -60,10 +60,10 @@ See the [acceptance record](validation/acceptance.md#core-v0210-release-readines
 
 - **Git の push や Thread ツールの実行前に確認する（#521）：** Agent Guide に三つの手順を追加しました。作業ツリーとブランチを確認する手順、確認したコミットの SHA を push のリースに使って作業ブランチを `main` の上に更新する手順、必要な Thread ツールが使えるかを確認する手順です。
 - **観測対象の Shell と観測コマンドを区別する（#524）：** get/read/wait の結果にある対象の実行 ID と、観測コマンドを動かした Shell の実行 ID の違いをガイドに明記しました。通信形式は変わりません。
-- **デタッチ時のロックをテストするプロセスを分離する（#528）：** デタッチした子が呼び出し元のロックを保持せず、ガードが子の終了を回収することを、CI では独立したプロセスで検証します。実行時の動作は変わりません。
+- **デタッチ時のロックをテストするプロセスを分離する（#528）：** CI では独立したテストプロセスでロックの競合を確認し、デタッチした子が実行中でも呼び出し元のロックを再取得できることを検証します。実行時の動作は変わりません。
 
 ### アップグレードと検証
 
 データディレクトリ全体をバックアップしてください。`shellboy shutdown --data-dir DIR` で終了を要求し、[旧オーナーのプロセスが終了したことを確認](guides/cli-reference.md#terminal-free-owner-startup-5)してから、オーナーと IPC クライアントを一緒に更新します。応答は終了を保証しません。このリリースは IPC 78、オーナー DB スキーマ 83 を使用します。使うリリースの `shellboy protocol schema` でクライアントの型を再生成してください。
 
-対象コミットの結果は[検証記録](validation/acceptance.md#core-v0210-release-readiness)を参照してください。ホスト上の CI と、インストール済みバイナリ、実データ、実端末の検証は別々に記録します。
+リリース準備の状況は[検証記録](validation/acceptance.md#core-v0210-release-readiness)を参照してください。
