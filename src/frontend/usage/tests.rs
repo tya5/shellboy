@@ -248,7 +248,8 @@ fn render_details(ui: &mut UiState, nodes: Vec<UiNode>) -> String {
 /// provider-reported tokens, in both languages; unknown is never zero.
 #[tokio::test]
 async fn details_show_request_bytes_beside_reported_tokens_in_both_languages() {
-    use crate::model::wire_bytes::{Category, Label, measure};
+    use crate::model::wire_bytes::{Label, measure};
+    use crate::shared::wire_bytes::Category;
     let wire = json!({"input":[{"role":"user","content":"日本語の質問"},{"type":"function_call_output","output":"result"}],"model":"m"});
     let bytes = measure(
         &wire,

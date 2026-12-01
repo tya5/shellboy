@@ -970,7 +970,7 @@ mod tests {
     #[test]
     fn localized_status_surfaces_preserve_width_policies_and_attachment_data() {
         use crate::config::UiLanguage;
-        use crate::ui::{UiAttachment, text_width};
+        use crate::{shared::draft::UiAttachment, ui::text_width};
         for (language, image, cache) in [
             (UiLanguage::Ja, "画像を添付しました", "キャッシュ86%"),
             (UiLanguage::En, "Image attached", "Cache 86%"),

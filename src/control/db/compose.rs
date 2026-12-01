@@ -1,6 +1,6 @@
 //! Owner-side durable compose state. Call within the command's receipt transaction.
 use super::{error, sql_error};
-use crate::draft::{DraftSnapshot, UiAttachment};
+use crate::shared::draft::{DraftSnapshot, UiAttachment};
 use crate::{
     control::submission_retention,
     history::{self, ThreadScope},
@@ -184,7 +184,7 @@ pub(super) fn get(
             [thread],
             |row| {
                 Ok(crate::protocol::DraftView {
-                    anchor: crate::draft::ViewAnchor {
+                    anchor: crate::shared::draft::ViewAnchor {
                         node_id: row.get(0)?,
                         char_offset: usize::try_from(row.get::<_, i64>(1)?)
                             .map_err(|_| rusqlite::Error::IntegralValueOutOfRange(1, -1))?,
@@ -331,7 +331,7 @@ pub(super) fn restore_archive(
     tx: &Transaction<'_>,
     id: &str,
     draft_bytes: u64,
-) -> super::Result<crate::draft::DraftSnapshot> {
+) -> super::Result<crate::shared::draft::DraftSnapshot> {
     let submission_fence = crate::control::submission_retention::fence(
         "json_extract(current.body_json,'$._submission.source_draft_id')",
         "json_extract(current.body_json,'$._submission.source_revision')",

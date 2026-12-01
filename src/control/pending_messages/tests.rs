@@ -922,7 +922,7 @@ async fn frozen_submission_survives_precommit_failure_and_accepts_atomically_wit
     // Fail final receipt persistence, so the whole acceptance rolls back
     // rather than committing a failed outcome that must replay on retry.
     store.database.call(|db| {
-        db.execute("INSERT INTO draft VALUES('editable','t',8,?1,'editing','later')",[serde_json::to_string(&crate::draft::DraftSnapshot {
+        db.execute("INSERT INTO draft VALUES('editable','t',8,?1,'editing','later')",[serde_json::to_string(&crate::shared::draft::DraftSnapshot {
             draft_id: "editable".into(), revision: 8, text: "newer unsent edit".into(),
             ..Default::default()
         }).unwrap()])?;
@@ -1732,13 +1732,13 @@ async fn ordinary_history_gc_collects_bound_copies_in_batches() {
     for n in 0..130 {
         let args = DraftSaveArgs {
             thread_id: "t".into(),
-            draft: Box::new(crate::ui::DraftSnapshot {
+            draft: Box::new(crate::shared::draft::DraftSnapshot {
                 draft_id: format!("old-source-{n:03}"),
                 revision: 7,
                 text: "must not resurface".into(),
                 ..Default::default()
             }),
-            anchor: crate::ui::ViewAnchor::default(),
+            anchor: crate::shared::draft::ViewAnchor::default(),
             follow_tail: true,
             expected_source_message: None,
             expected_thread_revision: None,

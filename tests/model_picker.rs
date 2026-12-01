@@ -1,5 +1,6 @@
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
 use ratatui::{Terminal, backend::TestBackend};
+use shellboy::shared::draft::DraftSnapshot;
 use shellboy::{
     config::{Config, Connection},
     protocol::Command,

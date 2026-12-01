@@ -1,5 +1,5 @@
 //! Local owner-startup observation, not an endpoint or liveness signal.
-use super::{StartupProgress, StartupStage};
+use crate::shared::startup::{StartupProgress, StartupStage};
 use std::{
     fs::OpenOptions,
     io::{self, Read, Write},

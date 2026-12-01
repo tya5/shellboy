@@ -35,7 +35,7 @@ pub mod thread_patch;
 pub mod watch;
 pub use details::{DetailSourceFacts, DetailSourceSnapshot};
 pub(crate) mod draft;
-pub use crate::draft::{DraftSnapshot, EditRequestTarget, PasteFold, UiAttachment, ViewAnchor};
+use crate::shared::draft::{DraftSnapshot, EditRequestTarget, PasteFold, UiAttachment, ViewAnchor};
 mod help;
 mod history_interaction;
 mod history_items;
@@ -1046,10 +1046,10 @@ pub enum UiUpdate {
     },
     DraftSourceSaved {
         draft_id: String,
-        source: crate::draft::RestoredSource,
+        source: crate::shared::draft::RestoredSource,
     },
     RestoredSnapshot {
-        source: crate::draft::RestoredSource,
+        source: crate::shared::draft::RestoredSource,
         draft_id: String,
         revision: u64,
         expected_revision: u64,
@@ -9973,7 +9973,7 @@ mod tool_refresh_tests {
             ..Default::default()
         };
         user.presentation.kind = crate::presentation::PresentationKind::User;
-        user.presentation.input_source = crate::presentation::InputSource::OtherModel;
+        user.presentation.input_source = crate::shared::input_source::InputSource::OtherModel;
         user.presentation.created_at = Some("2026-10-31T00:00:00Z".into());
         user.presentation.read_revision = 12;
         ui.view_mut().navigation.request_tail();
@@ -9988,7 +9988,7 @@ mod tool_refresh_tests {
         let saved = &ui.view().nodes()[0];
         assert_eq!(
             saved.presentation.input_source,
-            crate::presentation::InputSource::OtherModel
+            crate::shared::input_source::InputSource::OtherModel
         );
         assert_eq!(
             saved.presentation.created_at.as_deref(),

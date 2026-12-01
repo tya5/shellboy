@@ -2060,7 +2060,7 @@ async fn concurrent_stop_completion_does_not_start_model_work() {
 /// sent, by source, and `usage get --attempt` reads them back.
 #[tokio::test]
 async fn admitted_attempt_records_the_exact_sent_body_bytes_by_source() {
-    use crate::model::wire_bytes::Category;
+    use crate::shared::wire_bytes::Category;
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let (root, owner, control, accepted) =
         fixture(&format!("http://{}/v1", listener.local_addr().unwrap())).await;

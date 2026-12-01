@@ -207,7 +207,7 @@ pub(super) fn prepare_in(
                     }
                 }
             }
-            let content_filter: Option<crate::model::content_filter::ContentFilterFacts> = error
+            let content_filter: Option<crate::shared::content_filter::ContentFilterFacts> = error
                 .as_ref()
                 .and_then(|e| e.details.as_ref())
                 .and_then(|d| d.get("content_filter"))

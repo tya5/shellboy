@@ -96,18 +96,19 @@ pub(super) fn encode(
                     let last = messages.last_mut().expect("existing assistant");
                     let owner = wire_bytes::marked(last);
                     let previous = last["content"].take();
-                    let parts =
-                        |value: Value, source: Option<wire_bytes::Category>| -> Vec<Value> {
-                            match value {
-                                Value::Null => vec![],
-                                Value::Array(parts) => parts,
-                                value => {
-                                    let mut part = json!({"type":"text","text":value});
-                                    wire_bytes::mark(&mut part, source);
-                                    vec![part]
-                                }
+                    let parts = |value: Value,
+                                 source: Option<crate::shared::wire_bytes::Category>|
+                     -> Vec<Value> {
+                        match value {
+                            Value::Null => vec![],
+                            Value::Array(parts) => parts,
+                            value => {
+                                let mut part = json!({"type":"text","text":value});
+                                wire_bytes::mark(&mut part, source);
+                                vec![part]
                             }
-                        };
+                        }
+                    };
                     let mut combined = parts(previous, owner);
                     combined.extend(parts(content, category));
                     last["content"] = json!(combined);

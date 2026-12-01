@@ -11,7 +11,7 @@ pub use observation::{ConnectionReuse, HttpObservation, HttpPhase};
 pub(crate) use rate_gate::Lease as RateLease;
 pub(crate) enum RateAdmission {
     Lease(RateLease),
-    QuotaBlocked(super::usage_limit::UsageLimit),
+    QuotaBlocked(crate::shared::usage_limit::UsageLimit),
 }
 pub(crate) enum RateReservation {
     Ready(RateAdmission),
@@ -87,7 +87,7 @@ struct ClientPool {
     issued: u64,
 }
 struct TimedUsageLimit {
-    fact: super::usage_limit::UsageLimit,
+    fact: crate::shared::usage_limit::UsageLimit,
     observed: tokio::time::Instant,
     wait: std::time::Duration,
 }
@@ -202,8 +202,8 @@ impl HttpModelClient {
     }
     fn blocking_usage_limit(
         &self,
-        bypass_usage_limit: Option<super::usage_limit::UsageLimit>,
-    ) -> Option<super::usage_limit::UsageLimit> {
+        bypass_usage_limit: Option<crate::shared::usage_limit::UsageLimit>,
+    ) -> Option<crate::shared::usage_limit::UsageLimit> {
         self.active_usage_limit().filter(|active| {
             !bypass_usage_limit.is_some_and(|expected| {
                 active.kind == expected.kind
@@ -215,7 +215,7 @@ impl HttpModelClient {
 
     pub(crate) fn reserve_rate_admission(
         &self,
-        bypass_usage_limit: Option<super::usage_limit::UsageLimit>,
+        bypass_usage_limit: Option<crate::shared::usage_limit::UsageLimit>,
     ) -> Result<RateReservation, ModelError> {
         // Preserve #76: a local quota rejection must not wait behind the gate.
         if let Some(active) = self.blocking_usage_limit(bypass_usage_limit) {
@@ -235,7 +235,7 @@ impl HttpModelClient {
     pub(crate) fn admission_after_wait(
         &self,
         result: Result<RateLease, ModelError>,
-        bypass_usage_limit: Option<super::usage_limit::UsageLimit>,
+        bypass_usage_limit: Option<crate::shared::usage_limit::UsageLimit>,
     ) -> Result<RateAdmission, ModelError> {
         match result {
             Ok(lease) => Ok(RateAdmission::Lease(lease)),
@@ -249,7 +249,7 @@ impl HttpModelClient {
         }
     }
 
-    fn active_usage_limit(&self) -> Option<super::usage_limit::UsageLimit> {
+    fn active_usage_limit(&self) -> Option<crate::shared::usage_limit::UsageLimit> {
         let mut slot = self.usage_limit.lock().expect("usage limit lock poisoned");
         if slot
             .as_ref()
@@ -263,13 +263,13 @@ impl HttpModelClient {
             fact
         })
     }
-    fn clear_usage_limit_if(&self, expected: super::usage_limit::UsageLimit) {
+    fn clear_usage_limit_if(&self, expected: crate::shared::usage_limit::UsageLimit) {
         let mut slot = self.usage_limit.lock().expect("usage limit lock poisoned");
         if slot.as_ref().is_some_and(|timed| timed.fact == expected) {
             *slot = None;
         }
     }
-    fn remember_usage_limit(&self, fact: super::usage_limit::UsageLimit) {
+    fn remember_usage_limit(&self, fact: crate::shared::usage_limit::UsageLimit) {
         let Some(at) = chrono::DateTime::from_timestamp(fact.resets_at, 0) else {
             return;
         };

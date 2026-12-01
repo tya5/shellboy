@@ -1,6 +1,7 @@
 //! Verify visible rows, independently of the scroll state's representation.
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
 use ratatui::{Terminal, backend::TestBackend};
+use shellboy::shared::draft::ViewAnchor;
 use shellboy::{config::Config, ui::*};
 use unicode_width::UnicodeWidthStr;
 

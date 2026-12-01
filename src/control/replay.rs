@@ -412,12 +412,12 @@ impl ReplayLease {
     /// the item's source for request byte accounting (#186), local-only.
     pub(crate) fn sourced_items(
         &self,
-    ) -> impl Iterator<Item = (&str, crate::model::wire_bytes::Category, &Value)> {
+    ) -> impl Iterator<Item = (&str, crate::shared::wire_bytes::Category, &Value)> {
         self.0.frames.iter().flat_map(|frame| {
             frame.items.iter().map(|item| {
                 (
                     frame.stamp.id.as_str(),
-                    crate::model::wire_bytes::Category::of_history(
+                    crate::shared::wire_bytes::Category::of_history(
                         &frame.stamp.kind,
                         frame.spill_marker,
                         item,
@@ -1429,7 +1429,7 @@ mod tests {
     /// a spill's tool results are placeholders.
     #[tokio::test]
     async fn replayed_items_carry_their_saved_source_category() {
-        use crate::model::wire_bytes::Category;
+        use crate::shared::wire_bytes::Category;
         let root = tempfile::tempdir().unwrap();
         let worker = crate::storage::DbWorker::open(root.path().join("db"))
             .await

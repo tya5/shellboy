@@ -33,7 +33,7 @@ pub(super) fn apply_window(nodes: &mut [UiNode], usage: &[crate::protocol::Histo
                     input_tokens: source.input_tokens,
                     cached_tokens: source.cached_tokens,
                     input_bytes: source.input_bytes.as_ref().and_then(|bytes| {
-                        crate::model::wire_bytes::InputBytes::from_value(&serde_json::json!({
+                        crate::shared::wire_bytes::InputBytes::from_value(&serde_json::json!({
                             "unit": "utf8_bytes",
                             "total": bytes.total,
                             "categories": bytes.categories,

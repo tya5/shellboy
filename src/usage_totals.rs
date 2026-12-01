@@ -743,8 +743,8 @@ fn saved_input_bytes(saved: Option<String>) -> Value {
 }
 pub(crate) fn parse_input_bytes(
     saved: Option<String>,
-) -> Option<crate::model::wire_bytes::InputBytes> {
+) -> Option<crate::shared::wire_bytes::InputBytes> {
     saved
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-        .and_then(|value| crate::model::wire_bytes::InputBytes::from_value(&value))
+        .and_then(|value| crate::shared::wire_bytes::InputBytes::from_value(&value))
 }

@@ -297,7 +297,7 @@ pub(crate) struct ShutdownTrace {
 }
 #[derive(Debug, Clone, Copy, Serialize)]
 pub(crate) struct StartupStageTrace {
-    pub stage: crate::app::StartupStage,
+    pub stage: crate::shared::startup::StartupStage,
     pub elapsed_ms: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub migration_version: Option<u32>,
@@ -1064,7 +1064,7 @@ impl Diagnostics {
     }
     pub(crate) fn record_startup_stage(
         &self,
-        stage: crate::app::StartupStage,
+        stage: crate::shared::startup::StartupStage,
         elapsed: std::time::Duration,
         migration_version: Option<u32>,
     ) {
@@ -1409,7 +1409,8 @@ mod ui_history_tests {
     async fn ordinary_ui_refreshes_are_silent_but_history_transitions_are_logged() {
         use crate::{
             config::Config,
-            ui::{UiNode, UiState, UiUpdate, ViewAnchor},
+            shared::draft::ViewAnchor,
+            ui::{UiNode, UiState, UiUpdate},
         };
         use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
         let root = tempfile::tempdir().unwrap();
@@ -1667,7 +1668,7 @@ mod startup_stage_tests {
         let root = tempfile::tempdir().unwrap();
         let diagnostics = Diagnostics::start(root.path().into(), Logging::default());
         diagnostics.record_startup_stage(
-            crate::app::StartupStage::DatabaseMigration,
+            crate::shared::startup::StartupStage::DatabaseMigration,
             std::time::Duration::from_millis(123),
             Some(22),
         );

@@ -572,10 +572,11 @@ fn run_tui(cli: Cli, runtime: tokio::runtime::Runtime) -> ExitCode {
         }
     };
     let cancel = tokio_util::sync::CancellationToken::new();
-    let (progress, stages) = tokio::sync::watch::channel(shellboy::app::StartupProgress {
-        stage: shellboy::app::StartupStage::Configuration,
-        ..Default::default()
-    });
+    let (progress, stages) =
+        tokio::sync::watch::channel(shellboy::shared::startup::StartupProgress {
+            stage: shellboy::shared::startup::StartupStage::Configuration,
+            ..Default::default()
+        });
     let (send, pending) = std::sync::mpsc::sync_channel(1);
     let token = cancel.clone();
     let startup_started = std::time::Instant::now();
@@ -603,8 +604,8 @@ fn run_tui(cli: Cli, runtime: tokio::runtime::Runtime) -> ExitCode {
                 loaded = configuration => loaded
                     .map_err(|_| ApiError::new(ErrorCode::IoFailed, "TUI configuration worker failed"))??,
             };
-            progress.send_replace(shellboy::app::StartupProgress {
-                stage: shellboy::app::StartupStage::Endpoint,
+            progress.send_replace(shellboy::shared::startup::StartupProgress {
+                stage: shellboy::shared::startup::StartupStage::Endpoint,
                 language: loaded.config.ui.language,
                 motion: loaded.config.ui.motion,
                 ..Default::default()

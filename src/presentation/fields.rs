@@ -621,7 +621,7 @@ pub(crate) fn attempt_value(
         ATTEMPT_INPUT_BYTES => {
             let Some(bytes) = serde_json::from_str::<Value>(value)
                 .ok()
-                .and_then(|saved| crate::model::wire_bytes::InputBytes::from_value(&saved))
+                .and_then(|saved| crate::shared::wire_bytes::InputBytes::from_value(&saved))
             else {
                 return unknown(value);
             };
@@ -637,11 +637,11 @@ pub(crate) fn attempt_value(
 
 /// `合計 5,452 / システム 1,491 / ...`: the total, then every nonzero source.
 pub(crate) fn input_bytes_text(
-    bytes: &crate::model::wire_bytes::InputBytes,
+    bytes: &crate::shared::wire_bytes::InputBytes,
     language: crate::config::UiLanguage,
 ) -> String {
     use crate::config::UiLanguage::{En, Ja};
-    use crate::model::wire_bytes::Category::*;
+    use crate::shared::wire_bytes::Category::*;
     let mut parts = vec![format!(
         "{} {}",
         match language {
@@ -650,7 +650,7 @@ pub(crate) fn input_bytes_text(
         },
         digits(bytes.total)
     )];
-    for category in crate::model::wire_bytes::Category::ALL {
+    for category in crate::shared::wire_bytes::Category::ALL {
         let count = bytes.get(category);
         if count == 0 {
             continue;

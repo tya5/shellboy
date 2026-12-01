@@ -1,5 +1,6 @@
 //! Real UI -> frontend -> receipt/source -> HTTP ordered human inputs.
 use serde_json::{Value, json};
+use shellboy::shared::draft::{DraftSnapshot, UiAttachment, ViewAnchor};
 use shellboy::{app::DataOwner, control::Control, frontend, ipc::LocalServer, protocol::*, ui::*};
 use std::{sync::Arc, time::Duration};
 use tokio::{

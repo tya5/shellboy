@@ -315,10 +315,8 @@ mod tests {
     use super::*;
     use crate::{
         config::Config,
-        ui::{
-            EditRequestTarget, ReceiptStatus, UiAction, UiAttachment, UiState, UiUpdate,
-            activity::ActivityPhase,
-        },
+        shared::draft::{EditRequestTarget, UiAttachment},
+        ui::{ReceiptStatus, UiAction, UiState, UiUpdate, activity::ActivityPhase},
     };
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
     use ratatui::{Terminal, backend::TestBackend, style::Color};
@@ -535,7 +533,8 @@ mod language_tests {
     use super::*;
     use crate::{
         config::Config,
-        ui::{PasteFold, UiAction, UiAttachment, UiState},
+        shared::draft::{PasteFold, UiAttachment},
+        ui::{UiAction, UiState},
     };
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 

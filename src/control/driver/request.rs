@@ -1,6 +1,7 @@
 //! Model configuration, borrowed input preparation and bounded stream forwarding.
 use super::*;
-use crate::model::wire_bytes::{Category, ItemTag};
+use crate::model::wire_bytes::ItemTag;
+use crate::shared::wire_bytes::Category;
 
 #[derive(Default)]
 pub(super) struct Instructions {
@@ -429,7 +430,7 @@ impl Snapshot {
         manifest["input_bytes"] = self
             .input_bytes
             .as_ref()
-            .map_or(Value::Null, crate::model::wire_bytes::InputBytes::to_value);
+            .map_or(Value::Null, crate::shared::wire_bytes::InputBytes::to_value);
         // Only a hash: the contents stay in the user's configuration file.
         if let Some(digest) = extra_digest {
             manifest["extra_digest"] = json!(digest);

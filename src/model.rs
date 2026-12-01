@@ -138,7 +138,7 @@ pub struct ModelError {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub http_observation: Option<Box<http::HttpObservation>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub usage_limit: Option<Box<usage_limit::UsageLimit>>,
+    pub usage_limit: Option<Box<crate::shared::usage_limit::UsageLimit>>,
 }
 impl ModelError {
     pub fn new(kind: &str, message: impl Into<String>) -> Self {
@@ -211,7 +211,7 @@ impl ModelError {
             stream_provider_status: None,
             strict_untyped_stream_error_before_done: false,
             http_observation: None,
-            usage_limit: usage_limit::UsageLimit::parse_for_status(
+            usage_limit: crate::shared::usage_limit::UsageLimit::parse_for_status(
                 value,
                 chrono::Utc::now(),
                 status,

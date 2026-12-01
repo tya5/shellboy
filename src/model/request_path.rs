@@ -252,7 +252,7 @@ pub(crate) struct RetryBudget {
     posted: bool,
     backoff: Option<Duration>,
     retry_wait_ms: u64,
-    pub(crate) usage_limit_retry_fact: Option<super::usage_limit::UsageLimit>,
+    pub(crate) usage_limit_retry_fact: Option<crate::shared::usage_limit::UsageLimit>,
     /// #182: the one resend after a thinking-binding rejection was used.
     pub(crate) thinking_binding_retried: bool,
 }
@@ -269,7 +269,9 @@ impl RetryBudget {
             self.thinking_binding_retried = false;
         }
     }
-    pub(crate) fn usage_limit_retry_bypass(&self) -> Option<super::usage_limit::UsageLimit> {
+    pub(crate) fn usage_limit_retry_bypass(
+        &self,
+    ) -> Option<crate::shared::usage_limit::UsageLimit> {
         self.usage_limit_retry_fact
     }
     pub(crate) fn abandon_retry(&mut self) {
@@ -426,7 +428,7 @@ pub(crate) async fn resolve_rate_reservation(
     client: &super::http::HttpModelClient,
     reservation: Result<super::http::RateReservation, ModelError>,
     cancel: &CancellationToken,
-    bypass: Option<super::usage_limit::UsageLimit>,
+    bypass: Option<crate::shared::usage_limit::UsageLimit>,
 ) -> Result<(RateAdmission, u64), ModelError> {
     use super::http::RateReservation;
     match reservation? {

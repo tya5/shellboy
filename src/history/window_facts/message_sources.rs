@@ -209,8 +209,8 @@ pub(crate) fn relationship(
     raw: &RawSource,
     viewed: Option<&str>,
     parent: Option<&str>,
-) -> crate::presentation::InputSource {
-    use crate::presentation::InputSource;
+) -> crate::shared::input_source::InputSource {
+    use crate::shared::input_source::InputSource;
     if raw.revisit {
         InputSource::Revisit
     } else {

@@ -4541,7 +4541,7 @@ mod tests {
             ) {
                 let prepared = crate::owner_session::initialize(
                     None, Some(data.to_owned()), CancellationToken::new(),
-                    tokio::sync::watch::channel(crate::app::StartupStage::Configuration).0,
+                    tokio::sync::watch::channel(crate::shared::startup::StartupStage::Configuration).0,
                 ).await.unwrap().unwrap();
                 let instance = prepared.owner.instance_id.clone();
                 prepared.owner.db.call(move |db| {

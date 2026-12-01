@@ -3696,7 +3696,7 @@ pub(super) fn string_vec_bytes(value: &Vec<String>) -> usize {
 pub(super) fn draft_storage(draft: &DraftSnapshot) -> usize {
     draft.draft_id.capacity()
         + draft.text.capacity()
-        + draft.attachments.capacity() * std::mem::size_of::<crate::draft::UiAttachment>()
+        + draft.attachments.capacity() * std::mem::size_of::<crate::shared::draft::UiAttachment>()
         + draft
             .attachments
             .iter()
@@ -3707,7 +3707,7 @@ pub(super) fn draft_storage(draft: &DraftSnapshot) -> usize {
                     + item.state.capacity()
             })
             .sum::<usize>()
-        + draft.folds.capacity() * std::mem::size_of::<crate::draft::PasteFold>()
+        + draft.folds.capacity() * std::mem::size_of::<crate::shared::draft::PasteFold>()
         + draft
             .restored_source
             .as_ref()

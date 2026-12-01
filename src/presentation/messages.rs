@@ -332,7 +332,7 @@ pub enum Message {
         replaced: bool,
     },
     /// One-row compaction marker (#230), rendered from saved facts.
-    CompactionMarker(super::compaction_marker::MarkerFacts),
+    CompactionMarker(crate::shared::compaction_marker::MarkerFacts),
     SourceCount {
         count: usize,
     },

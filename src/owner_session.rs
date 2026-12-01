@@ -1,9 +1,10 @@
 //! Owner bootstrap and safe cancellation using existing async/DB/file workers.
 use crate::{
-    app::{DataOwner, StartupStage},
+    app::DataOwner,
     control::Control,
     ipc::{Invocation, LocalServer},
     protocol::{ApiError, ErrorCode},
+    shared::startup::StartupStage,
 };
 use std::{
     path::PathBuf,
@@ -63,7 +64,7 @@ pub async fn initialize_localized(
     config: Option<PathBuf>,
     data: Option<PathBuf>,
     cancel: CancellationToken,
-    progress: watch::Sender<crate::app::StartupProgress>,
+    progress: watch::Sender<crate::shared::startup::StartupProgress>,
 ) -> Result<Option<Prepared>, ApiError> {
     let migration_progress = Some(progress.clone());
     initialize_localized_reporting(
@@ -72,7 +73,7 @@ pub async fn initialize_localized(
         cancel,
         migration_progress,
         move |stage, language, motion| {
-            progress.send_replace(crate::app::StartupProgress {
+            progress.send_replace(crate::shared::startup::StartupProgress {
                 stage,
                 language,
                 motion,
@@ -97,7 +98,7 @@ async fn initialize_localized_reporting(
     config: Option<PathBuf>,
     data: Option<PathBuf>,
     cancel: CancellationToken,
-    migration_progress: Option<watch::Sender<crate::app::StartupProgress>>,
+    migration_progress: Option<watch::Sender<crate::shared::startup::StartupProgress>>,
     progress: impl Fn(StartupStage, crate::config::UiLanguage, crate::config::MotionMode) + Send + Sync,
 ) -> Result<Option<Prepared>, ApiError> {
     let cwd = tokio::task::spawn_blocking(std::env::current_dir)
@@ -253,7 +254,7 @@ mod tests {
 
     #[tokio::test]
     async fn localized_progress_keeps_loaded_language_through_cancel_and_watch_coalescing() {
-        use crate::{app::StartupProgress, config::UiLanguage};
+        use crate::{config::UiLanguage, shared::startup::StartupProgress};
         for language in [UiLanguage::En, UiLanguage::Ja] {
             let (_root, config, data) = fixture().await;
             std::fs::write(
@@ -316,7 +317,7 @@ mod tests {
     }
     #[tokio::test]
     async fn localized_progress_stays_english_if_configuration_cannot_be_loaded() {
-        use crate::{app::StartupProgress, config::UiLanguage};
+        use crate::{config::UiLanguage, shared::startup::StartupProgress};
         let root = tempfile::tempdir().unwrap();
         let config = root.path().join("invalid.toml");
         std::fs::write(&config, "[ui]\nlanguage = \"not-a-language\"\n").unwrap();
@@ -468,7 +469,8 @@ mod tests {
             Ok(())
         }).await.unwrap();
             db.shutdown().await.unwrap();
-            let (send, progress) = watch::channel(crate::app::StartupProgress::default());
+            let (send, progress) =
+                watch::channel(crate::shared::startup::StartupProgress::default());
             let result = initialize_localized(
                 Some(config),
                 Some(data.clone()),
@@ -479,7 +481,7 @@ mod tests {
             assert!(result.is_err());
             assert_eq!(
                 *progress.borrow(),
-                crate::app::StartupProgress {
+                crate::shared::startup::StartupProgress {
                     stage: StartupStage::Closing,
                     language,
                     motion: crate::config::MotionMode::On,

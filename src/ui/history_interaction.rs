@@ -1721,7 +1721,7 @@ mod heading_focus_tests {
                     assert_ne!(
                         palette.history_focus().bg,
                         palette
-                            .user_band(crate::presentation::InputSource::Human)
+                            .user_band(crate::shared::input_source::InputSource::Human)
                             .bg
                     );
                 }
