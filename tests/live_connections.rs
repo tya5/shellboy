@@ -794,8 +794,6 @@ async fn thread_layer_file_is_listed_and_sent_after_project_instructions() {
         cursor: None,
     };
     let first = request(&control, Command::LayerList(page_args.clone())).await;
-    assert_eq!(first["items"][0]["id"], "agents");
-    assert_eq!(first["items"][0]["read_only"], true);
     // A later page observes its file when selected, rather than returning the first page's metadata.
     std::fs::write(&file, format!("{note} after page one")).unwrap();
     let second = request(
@@ -818,7 +816,15 @@ async fn thread_layer_file_is_listed_and_sent_after_project_instructions() {
         ..args.clone()
     };
     let project_read = request(&control, Command::LayerGet(project_key.clone())).await;
-    assert_eq!(project_read["layer"], first["items"][0]);
+    let project_hash = crate::request_inspect::sha256(project.as_bytes());
+    for entry in [&project_read["layer"], &first["items"][0]] {
+        assert_eq!(entry["thread_id"], thread);
+        assert_eq!(entry["owner"], "user");
+        assert_eq!(entry["id"], "agents");
+        assert_eq!(entry["read_only"], true);
+        assert_eq!(entry["bytes"], project.len());
+        assert_eq!(entry["hash"], project_hash);
+    }
     for command in [
         Command::LayerGet(LayerArgs {
             thread_id: None,
