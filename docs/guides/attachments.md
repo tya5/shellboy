@@ -33,6 +33,11 @@ shellboy attachment list --thread THREAD_ID --limit 50 --cursor NEXT_CURSOR
 
 `attach PATH --kind KIND` aliases `attachment add --path PATH --kind KIND`. Kind is required: use `image` or `file`. CLI relative paths resolve against the CLI invocation's cwd; a separate human terminal may have a different cwd from the Thread.
 
+Core refuses a file already over `limits.attachment_file_bytes` at add time
+with `input_limit` (`actual_bytes` and `limit_bytes` in the error details). It
+does not add the reference. If a file grows after it is added, send-time
+preparation still handles it as an unavailable attachment.
+
 A CLI addition belongs to a dedicated node that records its source. Additions from a model shell are applied after all results of that tool group; they do not interrupt the current request or attach themselves to the latest human message. They remain held during stopping/recovery wait, and apply after explicit retry of the same Run. Pending additions from a stopped old Run are not silently moved to a new Run; attach again if needed. Preparation occurs for the next model request. Acceptance JSON alone does not prove the model could read the contents; inspect sending and response results too. Adding the same path twice creates separate elements and counts twice toward the request's total capacity.
 
 Earlier images are not reattached to a subsequent message that has no attachments. Earlier attachments are resent at their positions in the original messages; history resends differ from newly adding an attachment now. Repeating the same operation ID does not create extra attachments or source nodes.
