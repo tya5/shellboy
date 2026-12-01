@@ -669,7 +669,7 @@ fn operation_label_for(id: OperationId, language: crate::config::UiLanguage) -> 
             "Message · Named recipients"
         ),
         OperationId::MessageList => {
-            local!(language, "依頼 · 返信待ち", "Message · Pending replies")
+            local!(language, "依頼 · 返信状態", "Message · Reply state")
         }
         OperationId::MessageGet => local!(
             language,
@@ -1024,8 +1024,8 @@ fn operation_meaning_for(id: OperationId, language: crate::config::UiLanguage) -
         ),
         OperationId::MessageList => local!(
             language,
-            "保存された返信待ちを向きごとにページで一覧します。",
-            "Page through saved pending replies by direction."
+            "保存された依頼を返信状態と宛先で絞って一覧します。",
+            "Page through saved asks by reply state and inbox."
         ),
         OperationId::MessageGet => local!(
             language,

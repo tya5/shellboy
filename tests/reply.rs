@@ -1606,16 +1606,16 @@ async fn received_asks_select_reply_state_and_match_message_get() {
             request(Command::MessageCancel(MessageCancelArgs {
                 message_ids: vec![ids[1].clone()],
             })),
-            Some(origin),
+            Some(origin.clone()),
         )
         .await
         .unwrap();
-    let list = |state, limit, cursor| {
+    let list = |inbox: &str, state, limit, cursor| {
         request(Command::MessageList(MessageListArgs {
             reply_state: Some(state),
             owed_by_thread_id: None,
             asked_by_thread_id: None,
-            to: Some("reviewer".into()),
+            to: Some(inbox.into()),
             limit,
             cursor,
         }))
@@ -1626,7 +1626,7 @@ async fn received_asks_select_reply_state_and_match_message_get() {
         (MessageListReplyState::Awaiting, &ids[2]),
     ] {
         let page = store
-            .execute(list(state, 10, None), None)
+            .execute(list("reviewer", state, 10, None), None)
             .await
             .unwrap()
             .result;
@@ -1649,5 +1649,56 @@ async fn received_asks_select_reply_state_and_match_message_get() {
         if state == MessageListReplyState::Replied {
             assert_eq!(items[0]["reply"]["node_id"], answer["message_id"]);
         }
+    }
+
+    let second_ask = store
+        .execute(ask("reviewer"), Some(origin))
+        .await
+        .unwrap()
+        .result;
+    let second_id = second_ask["message_id"].as_str().unwrap();
+    store
+        .execute(
+            request(Command::MessageReply(MessageReplyArgs {
+                message_id: second_id.into(),
+                text: "second answer".into(),
+                sender_label: None,
+            })),
+            None,
+        )
+        .await
+        .unwrap();
+
+    let replied = MessageListReplyState::Replied;
+    let first = store
+        .execute(list("reviewer", replied, 1, None), None)
+        .await
+        .unwrap()
+        .result;
+    let cursor = first["next_cursor"].as_str().expect("one more replied ask");
+    let next = store
+        .execute(list("reviewer", replied, 1, Some(cursor.into())), None)
+        .await
+        .unwrap()
+        .result;
+    let seen: std::collections::BTreeSet<_> = [&first, &next]
+        .into_iter()
+        .map(|page| {
+            let items = page["items"].as_array().unwrap();
+            assert_eq!(items.len(), 1);
+            items[0]["message_id"].as_str().unwrap()
+        })
+        .collect();
+    assert_eq!(seen, [ids[0].as_str(), second_id].into_iter().collect());
+    assert!(next.get("next_cursor").is_none());
+    for (inbox, state) in [
+        ("other", replied),
+        ("reviewer", MessageListReplyState::Withdrawn),
+    ] {
+        let err = store
+            .execute(list(inbox, state, 1, Some(cursor.into())), None)
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::CursorExpired);
     }
 }
