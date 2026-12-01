@@ -84,8 +84,11 @@ async fn proxy_with_octet_rejection(
                 } else {
                     return;
                 };
-                let body = body.to_string();
-                let _=stream.write_all(format!("HTTP/1.1 {status} Fixture\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).as_bytes()).await;
+                let (kind, body) = match body {
+                    Value::String(events) => ("text/event-stream", events),
+                    body => ("application/json", body.to_string()),
+                };
+                let _=stream.write_all(format!("HTTP/1.1 {status} Fixture\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).as_bytes()).await;
             });
         }
     });
@@ -334,6 +337,170 @@ async fn finish(control: &Control, thread: &str, value: Incoming) {
     value.reply.send((200, answer("synthetic answer"))).unwrap();
     settled(control, thread).await;
 }
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn saved_file_and_tool_history_survives_switching_between_responses_and_messages() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let root = tempfile::tempdir().unwrap();
+    let (url, mut receive, server) = proxy().await;
+    let config = root.path().join("config.toml");
+    std::fs::write(&config, format!("default_connection='sol'\ndefault_model='sol-fixture'\n[connections.sol]\nbase_url={url:?}\nresponse_max_retries=0\n[connections.opus]\nbase_url={url:?}\napi='anthropic_messages'\nresponse_max_retries=0\n")).unwrap();
+    let owner = DataOwner::start(
+        Some(config),
+        Some(root.path().join("data")),
+        root.path().into(),
+    )
+    .await
+    .unwrap();
+    let control = Control::new(&owner, root.path().into());
+    let pdf = b"%PDF-1.4\nFixture";
+    let png = b"\x89PNG\r\n\x1a\nFixture";
+    let files: [(&str, &[u8], AttachmentKind); 5] = [
+        ("report.pdf", pdf, AttachmentKind::File),
+        ("note.txt", "note: café".as_bytes(), AttachmentKind::File),
+        ("file.png", png, AttachmentKind::File),
+        ("image.png", png, AttachmentKind::Image),
+        ("sheet.xlsx", b"PK\x03\x04fixture", AttachmentKind::File),
+    ];
+    let inputs = files
+        .into_iter()
+        .map(|(name, bytes, kind)| {
+            let path = root.path().join(name);
+            std::fs::write(&path, bytes).unwrap();
+            AttachmentInput { path, kind }
+        })
+        .collect();
+    let accepted = control
+        .send_draft(
+            operation(&control),
+            defaults(),
+            None,
+            "save on Responses".into(),
+            inputs,
+        )
+        .await
+        .unwrap();
+    let thread = accepted["thread_id"].as_str().unwrap().to_owned();
+    let first = incoming(&control, &thread, &mut receive).await;
+    assert_eq!(first.body["model"], "sol-fixture");
+    first.reply.send((200, json!({"status":"completed","output":[
+        {"type":"reasoning","id":"fixture-reasoning","summary":[],"encrypted_content":"SOL_PRIVATE"},
+        {"type":"message","role":"assistant","content":[{"type":"output_text","text":"saved answer"},{"type":"refusal","refusal":"saved refusal"}]},
+        {"type":"function_call","call_id":"call_invalid","name":"shell","arguments":"INVALID_TOOL_INPUT"}
+    ]}))).unwrap();
+    let tool = incoming(&control, &thread, &mut receive).await;
+    assert!(tool.body["input"].as_array().unwrap().iter().any(|item| item["type"] == "function_call_output" && item["call_id"] == "call_invalid"));
+    finish(&control, &thread, tool).await;
+
+    let select = |connection: &str, model: &str| {
+        Command::ThreadSet(Box::new(ThreadSetArgs {
+            thread_id: Some(thread.clone()),
+            connection: Some(connection.into()),
+            model: Some(model.into()),
+            agents: None,
+            cwd: None,
+            effort: None,
+            title: None,
+            parent_thread_id: None,
+            auto_compact_target_percent: None,
+            summary_max_chars: None,
+            max_tokens: None,
+            spill: None,
+            auto_compact_at: None,
+        }))
+    };
+    request(&control, select("opus", "opus-fixture")).await;
+    let opus = control
+        .send_draft(
+            operation(&control),
+            defaults(),
+            Some(thread.clone()),
+            "continue on Messages".into(),
+            vec![],
+        )
+        .await
+        .unwrap();
+    let next = incoming(&control, &thread, &mut receive).await;
+    assert_eq!(next.body["model"], "opus-fixture");
+    let blocks = next.body["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|message| message["content"].as_array().unwrap())
+        .collect::<Vec<_>>();
+    let document = |name: &str| {
+        blocks
+            .iter()
+            .copied()
+            .find(|block| block["type"] == "document" && block["title"] == name)
+            .unwrap()
+    };
+    let pdf_source = &document("report.pdf")["source"];
+    assert_eq!(pdf_source["type"], "base64");
+    assert_eq!(pdf_source["media_type"], "application/pdf");
+    assert_eq!(
+        STANDARD
+            .decode(pdf_source["data"].as_str().unwrap())
+            .unwrap(),
+        pdf
+    );
+    let text_source = &document("note.txt")["source"];
+    assert_eq!(text_source["type"], "text");
+    assert_eq!(text_source["data"], "note: café");
+    let texts = blocks
+        .iter()
+        .filter_map(|block| block["text"].as_str())
+        .collect::<Vec<_>>();
+    assert!(
+        texts
+            .iter()
+            .any(|text| text.contains("file.png") && text.contains("omitted"))
+    );
+    assert!(texts.iter().any(|text| text.contains("sheet.xlsx")));
+    assert!(texts.contains(&"saved answer") && texts.contains(&"saved refusal"));
+    assert!(
+        blocks.iter().any(
+            |block| block["type"] == "image" && block["source"]["data"] == STANDARD.encode(png)
+        )
+    );
+    let call = blocks
+        .iter()
+        .find(|block| block["type"] == "tool_use" && block["id"] == "call_invalid")
+        .unwrap();
+    assert_eq!(call["input"], json!({}));
+    assert!(
+        blocks
+            .iter()
+            .any(|block| block["type"] == "tool_result" && block["tool_use_id"] == "call_invalid")
+    );
+    let wire = next.body.to_string();
+    assert!(!wire.contains("INVALID_TOOL_INPUT") && !wire.contains("SOL_PRIVATE"));
+    let events = include_str!("fixtures/messages/text-usage.sse");
+    let events = events.replace("event: ping\ndata: {\"type\":\"ping\"}", concat!(
+        "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"redacted_thinking\",\"data\":\"OPUS_PRIVATE\"}}\n\n",
+        "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":1}"
+    ));
+    next.reply.send((200, Value::String(events))).unwrap();
+    settled(&control, &thread).await;
+    let completed = request(
+        &control,
+        Command::TurnGet(TurnTarget {
+            turn_id: opus["turn_id"].as_str().unwrap().into(),
+        }),
+    )
+    .await;
+    assert_eq!(completed["state"], "completed", "{completed}");
+
+    request(&control, select("sol", "sol-fixture")).await;
+    send(&control, &thread, "continue back on Responses").await;
+    let back = incoming(&control, &thread, &mut receive).await;
+    assert_eq!(back.body["model"], "sol-fixture");
+    let wire = back.body.to_string();
+    assert!(wire.contains("Hello") && !wire.contains("OPUS_PRIVATE"));
+    finish(&control, &thread, back).await;
+    owner.shutdown().await.unwrap();
+    server.abort();
+}
+
 /// Build a real accepted human draft, pause it before HTTP, then construct the
 /// ordered-content fixture unsupported by today's text-only composer. This is
 /// synthetic history, not a mutation of user data or a claimed composer test.
