@@ -66,6 +66,7 @@ fn operation_result_schemas(
     result!("thread.list", ThreadListPage);
     result!("history.export", HistoryExportPage);
     result!("thread.get", ThreadDetails);
+    result!("thread.acp_editor", AcpEditorResult);
     result!(
         "thread.branches",
         crate::history::branches::BranchListResult
@@ -2233,6 +2234,19 @@ args!(OwnerShutdownArgs {
     instance_id: String
 });
 
+args!(AcpEditorArgs {
+    thread_id: String,
+    /// With no ID, register a new editor session; otherwise close only that registration.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    registration_id: Option<String>,
+});
+record!(AcpEditorResult {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    registration_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    removed: Option<bool>,
+});
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "command", content = "args")]
 pub enum Command {
@@ -2258,6 +2272,8 @@ pub enum Command {
     ThreadList(ThreadListArgs),
     #[serde(rename = "thread.get")]
     ThreadGet(ThreadGetArgs),
+    #[serde(rename = "thread.acp_editor")]
+    AcpEditor(AcpEditorArgs),
     #[serde(rename = "thread.branches")]
     ThreadBranches(ThreadBranchesArgs),
     #[serde(rename = "usage.get")]

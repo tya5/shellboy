@@ -438,6 +438,11 @@ pub(super) const MIGRATIONS: &[Migration] = &[
         sql: include_str!("../../migrations/0083_thread_child_page.sql"),
         foreign_keys: Some(Impact::IndexOnly),
     },
+    Migration {
+        version: 84,
+        sql: include_str!("../../migrations/next_thread_instruction_layers.sql"),
+        foreign_keys: None,
+    },
 ];
 
 pub(super) fn run(

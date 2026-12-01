@@ -650,6 +650,8 @@ async fn turn_instructions(
     if let Some((body, size, hash)) = saved {
         return Ok(size.map(|_| Arc::from(crate::instructions::saved_body(body, &hash))));
     }
+    let thread = snapshot.thread.clone();
+    let acp_editor = control.store.database.call(move |db| Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM thread_instruction_layer WHERE thread_id=?1 AND layer_id=?2)", params![thread, crate::instructions::ACP_EDITOR_ID], |row| row.get::<_, bool>(0))?)).await.map_err(storage_error)?;
     let (prepared, warnings) = control
         .store
         .instructions
@@ -657,6 +659,7 @@ async fn turn_instructions(
             snapshot.cwd.clone(),
             snapshot.agents.clone(),
             control.store.config.current().instruction_layers,
+            acp_editor,
         )
         .await?;
     let body = prepared.as_ref().map(|value| {

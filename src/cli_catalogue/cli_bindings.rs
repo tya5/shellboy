@@ -322,6 +322,12 @@ const MEANINGS: &[Meaning] = &[
         None,
     ),
     (
+        OperationId::AcpEditor,
+        &["thread", "acp-editor"],
+        &[("thread_id", FieldId::Thread)],
+        None,
+    ),
+    (
         OperationId::ThreadCreate,
         &["thread", "create"],
         &[
