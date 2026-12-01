@@ -419,11 +419,8 @@ impl AttachmentService {
                         .ok()
                         .filter(|m| m.is_file())
                         .map(|m| m.len());
-                    if let Some(actual) = bytes {
-                        check_attachment_file_size(actual, file_limit)?;
-                    }
                     total = total
-                        .checked_add(bytes.unwrap_or(0))
+                        .checked_add(bytes.filter(|bytes| *bytes <= file_limit).unwrap_or(0))
                         .ok_or_else(|| io_error("Attachment byte count overflow"))?;
                     result.push(PlannedAttachment {
                         path,
@@ -449,6 +446,16 @@ impl AttachmentService {
             files: planned,
         })
     }
+    pub(crate) fn validate_explicit_add(&self, plan: &AddPlan) -> Result<(), ApiError> {
+        let limit = self.config.limits.attachment_file_bytes;
+        for file in &plan.files {
+            if let Some(actual) = file.observed_bytes {
+                check_attachment_file_size(actual, limit)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Register references already declared in the immutable source payload.
     /// This does not append content to an existing node.
     pub async fn add(

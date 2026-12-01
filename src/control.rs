@@ -1260,6 +1260,7 @@ impl Control {
                                 self.stop.child_token(),
                             )
                             .await?;
+                        self.attachments.validate_explicit_add(&plan)?;
                         self.store.execute_with_plan(request, origin, plan).await
                     }
                     Command::ThreadRewind(args) if args.recovery_run_id.is_some() => {
