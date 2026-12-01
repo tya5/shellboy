@@ -166,6 +166,7 @@ pub(super) fn prepare_in(
                     )
                     .into()
                 });
+            let mut guidance = Vec::new();
             let mut stage = RecoveryStage::Unrecorded;
             let mut stage_details = None;
             let mut stage_detail_values = None;
@@ -196,9 +197,8 @@ pub(super) fn prepare_in(
                         tool_bytes: values.3,
                     });
                     if let Some(actions) = facts["actions"].as_array() {
-                        message.push_str(crate::ui::text_width::glyphs::separator());
-                        message.push_str(
-                            &actions
+                        guidance.push(
+                            actions
                                 .iter()
                                 .filter_map(|v| v.as_str())
                                 .collect::<Vec<_>>()
@@ -212,14 +212,8 @@ pub(super) fn prepare_in(
                 .and_then(|e| e.details.as_ref())
                 .and_then(|d| d.get("content_filter"))
                 .and_then(|v| serde_json::from_value(v.clone()).ok());
-            // The banner already renders typed filter facts and localized guidance.
-            if !content_filter
-                .as_ref()
-                .is_some_and(|facts| facts.is_content_filter())
-                && let Some(hint) = error.as_ref().and_then(|error| error.hint.as_deref())
-            {
-                message.push_str(crate::ui::text_width::glyphs::separator());
-                message.push_str(hint);
+            if let Some(hint) = error.as_ref().and_then(|error| error.hint.as_ref()) {
+                guidance.push(hint.clone());
             }
             let counts = turn
                 .recovery_counts
@@ -258,6 +252,7 @@ pub(super) fn prepare_in(
                     message
                 },
                 message_is_fallback,
+                guidance,
                 pending_messages: counts.receipts,
                 saved_tool_results: counts.results,
                 live_shells: counts.active_shells,

@@ -6778,21 +6778,33 @@ pub(super) fn recovery_lines(
     lines.extend(hints);
     lines.extend(reason);
     lines.extend(context);
+    let mut filter_guidance = None;
     if let Some(facts) = &recovery.content_filter {
         lines.extend(wrap(Line::from(
             crate::presentation::content_filter::summary(facts, language),
         )));
         if current && facts.is_content_filter() {
-            lines.extend(wrap(Line::from(
-                crate::presentation::content_filter::compact_actions(language),
-            )));
+            filter_guidance = Some(crate::presentation::content_filter::compact_actions(
+                language,
+            ));
         }
     }
     if let Some(limit) = recovery.limit_summary_localized(language) {
         lines.extend(wrap(Line::from(limit)));
     }
+    if let Some(guidance) = filter_guidance {
+        lines.extend(wrap(Line::from(guidance)));
+    }
     if current {
         lines.extend(wrap(Line::from(title)));
+    }
+    for guidance in &recovery.guidance {
+        if Some(guidance.as_str()) != filter_guidance {
+            let text = crate::presentation::sanitize_plain(guidance, 0)
+                .0
+                .replace('\n', " ");
+            lines.extend(wrap(Line::from(text)));
+        }
     }
     let mut details = Vec::new();
     details.push(Line::from(recovery.stage_localized(language)));

@@ -187,6 +187,36 @@ fn test_recovery_lines(
 }
 
 #[test]
+fn recovery_keeps_unique_saved_guidance_after_typed_facts() {
+    use crate::ui::activity::{ActivitySnapshot, RecoverySnapshot};
+    for language in [UiLanguage::En, UiLanguage::Ja] {
+        let localized = crate::presentation::content_filter::compact_actions(language);
+        let unique = "Remove relevant tool output before retrying.";
+        let snapshot = ActivitySnapshot {
+            phase: crate::activity::ActivityPhase::Recovery,
+            recovery: Some(RecoverySnapshot {
+                message: "Saved provider reason".into(),
+                content_filter: Some(
+                    crate::model::content_filter::ContentFilterFacts::from_response(
+                        &json!({"incomplete_details":{"reason":"content_filter"}}),
+                    ),
+                ),
+                guidance: vec![localized.into(), unique.into()],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let visible = plain(&test_recovery_lines(&snapshot, language, 120, 16));
+        assert!(
+            visible.find("Saved provider reason").unwrap()
+                < visible.find("content_filter").unwrap()
+        );
+        assert!(visible.find("content_filter").unwrap() < visible.find(unique).unwrap());
+        assert_eq!(visible.matches(localized).count(), 1);
+    }
+}
+
+#[test]
 fn recovery_detail_localizes_only_generated_facts() {
     use crate::ui::activity::{
         ActivitySnapshot, ContextReductionSummary, RecoverySnapshot, RecoveryStage,
