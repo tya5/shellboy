@@ -356,6 +356,151 @@ async fn close(control: Arc<Control>, owner: DataOwner, server: JoinHandle<()>) 
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn cold_history_keeps_the_identity_of_a_replied_cross_thread_ask() {
+    let (url, mut requests, server) = proxy().await;
+    let (directory, owner, control) = runtime(&url).await;
+    let (send, receive) = mpsc::channel(32);
+    let local = shellboy::ipc::LocalServer::bind(&owner, send)
+        .await
+        .unwrap();
+    let serving = tokio::spawn(control.clone().serve(receive));
+    let sender = start(&control).await;
+    let first = incoming(&mut requests).await;
+    let recipient = command(
+        &control,
+        Command::ThreadCreate(ThreadCreateArgs {
+            agents: None,
+            connection: None,
+            cwd: None,
+            model: None,
+            effort: None,
+            parent_thread_id: Some(sender.thread_id.clone()),
+        }),
+    )
+    .await;
+    let recipient = recipient["thread_id"].as_str().unwrap();
+    let executable = env!("CARGO_BIN_EXE_shellboy").replace('\'', "'\\''");
+    first
+        .reply
+        .send(tool(
+            &format!("'{executable}' message ask --thread '{recipient}' --text 'fixture question'"),
+            false,
+        ))
+        .ok()
+        .unwrap();
+
+    // The two Turns may reach the provider in either order. Hold the sender
+    // while the recipient answers, so the next request gates the reply commit.
+    let first = incoming(&mut requests).await;
+    let second = incoming(&mut requests).await;
+    let is_recipient = |request: &Incoming| {
+        request.body["input"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| {
+                item["role"] == "developer"
+                    && item.to_string().contains(&format!("thread={recipient}"))
+            })
+    };
+    let (ask, sender_turn) = if is_recipient(&first) {
+        (first, second)
+    } else {
+        (second, first)
+    };
+    assert!(is_recipient(&ask));
+    let duties = command(
+        &control,
+        Command::MessageList(MessageListArgs {
+            owed_by_thread_id: Some(recipient.into()),
+            asked_by_thread_id: Some(sender.thread_id.clone()),
+            to: None,
+            limit: 10,
+            cursor: None,
+        }),
+    )
+    .await;
+    let id = duties["items"][0]["message_id"].as_str().unwrap();
+    ask.reply
+        .send(tool(
+            &format!("'{executable}' message reply --message '{id}' --text 'fixture answer'"),
+            false,
+        ))
+        .ok()
+        .unwrap();
+    let after_reply = incoming(&mut requests).await;
+    let answer = command(
+        &control,
+        Command::MessageGet(MessageTarget {
+            source_thread_id: None,
+            message_id: id.into(),
+        }),
+    )
+    .await;
+    let reply_id = answer["reply"]["node_id"].as_str().unwrap();
+    after_reply
+        .reply
+        .send(final_answer("recipient finished"))
+        .ok()
+        .unwrap();
+    sender_turn
+        .reply
+        .send(final_answer("sender finished"))
+        .ok()
+        .unwrap();
+    local.shutdown().await.unwrap();
+    serving.abort();
+    close(control, owner, server).await;
+
+    let cold = shellboy::control::db::Store::new(
+        shellboy::storage::DbWorker::open(directory.path().join("data/shellboy.db"))
+            .await
+            .unwrap(),
+        Arc::new(shellboy::config::Config::default()),
+        directory.path().into(),
+        "fixture".into(),
+    );
+    let request = |command| {
+        Request::new(
+            format!(
+                "{}:{}",
+                cold.operation_epoch.current(),
+                uuid::Uuid::new_v4()
+            ),
+            command,
+        )
+    };
+    let window = cold.execute(request(serde_json::from_value(json!({
+        "command":"history.window", "args":{"thread_id":recipient,"node_id":id,"items":true}
+    })).unwrap()),None).await.unwrap().result;
+    let row = window["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["node_id"] == id)
+        .unwrap();
+    let message = &row["provenance"]["message"];
+    assert_eq!(message["expect_reply"], true);
+    assert!(message.get("reply_state").is_none());
+    assert!(message.get("reply_node_id").is_none());
+    assert_eq!(row["provenance"]["sender"]["thread_id"], sender.thread_id);
+    let saved = cold
+        .execute(
+            request(Command::MessageGet(MessageTarget {
+                source_thread_id: None,
+                message_id: row["node_id"].as_str().unwrap().into(),
+            })),
+            None,
+        )
+        .await
+        .unwrap()
+        .result;
+    assert_eq!(saved["reply"]["state"], "replied");
+    assert_eq!(saved["reply"]["node_id"], reply_id);
+    cold.database.shutdown().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn background_read_keeps_target_raw_separate_from_message_send_and_observer_output() {
     let (url, mut requests, server) = proxy().await;
     let (_directory, owner, control) = runtime(&url).await;
