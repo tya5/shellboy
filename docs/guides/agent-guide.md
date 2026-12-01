@@ -326,9 +326,11 @@ that never reached the owner cannot report target state.
 ### Omitted output: read it, do not re-run
 
 When a shell result abbreviates its output to a head and tail, run its
-`output_read` command to continue from just after the shown head. A compacted
-shell result with `omitted: true` has no excerpt: its `output_read` starts
-at the beginning of the retained output. Keep following `result.cursor` as
+`output_read` command to continue from just after the shown head. A newly compacted
+shell result with `omitted: true` and an execution ID has no excerpt: its
+`output_read` starts at the beginning of the retained output. For an older
+placeholder with an ID but no command, use
+`shellboy shell read --execution EXECUTION_ID`. Keep following `result.cursor` as
 needed. For a text match, pipe the decoded result into `grep` (for example,
 `... | jq -r '.result.text' | grep -F -- 'pattern'`); the reader has no match
 filter. If retention has expired, report that the output is unavailable
