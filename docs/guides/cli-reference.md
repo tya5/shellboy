@@ -515,7 +515,7 @@ on a timer and read them only after a hint.
 | `index_changed` | Saved index state or the index pause changed after this cursor; reread with `index status`. Same kind of global mark as `config_changed` |
 | `retention_changed` | GC made saved data unavailable (history source, raw shell output or a managed file) after this cursor; reread what you display. Same kind of global mark |
 | `output` | Only with `--output`; up to 64 `{thread_id, execution_id, output_at, seq}`, one per shell execution whose output was committed after the cursor (latest only). `output_at` is the saved time of that output (`last_output_at` in `shell get`). Never the output itself; read it with `shell read` |
-| `shell_placement_changes` | Present when nonempty; up to 64 `{thread_id, execution_id, seq}` entries for explicit foreground releases to background. Uses the same `--thread` filter and cursor; read current placement with `shellboy shell get --execution EXECUTION_ID` |
+| `shell_placement_changes` | Present when nonempty; up to 64 `{thread_id, execution_id, seq}` entries for successful explicit foreground releases to background. Uses the same `--thread` filter and cursor; absent on baseline, timeout and resync. It carries no Shell state; read current placement with `shellboy shell get --execution EXECUTION_ID` |
 | `live_text` | Only with `--text`; non-reasoning answer deltas only, never reasoning content |
 | `reasoning_activity` | Only with `--reasoning-activity`; bounded attempt metadata, never reasoning content |
 
@@ -1139,13 +1139,14 @@ saved matching change. For `thread_settled`, keep the cursor on timeout too and 
 | `settlement_cursor` | `wait` with `thread_settled` → `wait --settlement-cursor` with unchanged conditions | On `cursor_expired`, start a fresh settlement observation. |
 | Shell byte `cursor` | `shell read` → `shell read --cursor` or `shell_output` condition for the same execution | Reread the retained range only when recoverable; otherwise report raw output unavailable. |
 
-For `shell_ended`, a matched condition snapshot includes the terminal state,
-exit code, and `output_tail` (a bounded `shell read --tail` result). The 16 KiB
-raw byte budget is shared in request order; `output_tail_unavailable` reports
-expired output or an exhausted budget. If a target was observed live when
-the wait ended, its condition snapshot includes the execution ID and
-`notice: "wait ended, target still running"`. The CLI exit code is not the
-wait target's exit code.
+For `shell_ended`, find the target by `execution_id` in
+`result.snapshot.conditions`. A matched entry has `state`, `exit_code` (null
+when unavailable), `output_complete`, and `output_tail` (a bounded `shell read
+--tail` result). The 16 KiB raw-byte budget is shared in request order;
+`output_tail_unavailable` replaces the tail with `output_expired` or
+`wait_budget_exhausted`. An observed still-live target (`starting`, `running`,
+or `stopping`) has `notice: "wait ended, target still running"`. The CLI exit
+code is not the target's exit code, and ending the wait does not stop the target.
 
 Cursor families are not interchangeable. If CLI admission exhausts the budget, the timeout has no owner observation (`matched` and `snapshot.conditions` are empty) and only echoes the unchanged input `settlement_cursor`, if supplied. A later admitted wait can also show nonzero refusal counters, so use the observation evidence, not the counters alone.
 
@@ -1237,6 +1238,17 @@ that cannot be represented in UTF-8 readiness JSON is rejected with cleanup.
 Inherited owner socket/origin/data variables do not select this owner. Shells
 started by it receive its own identity; an inapplicable inherited Unix socket
 is cleared on Windows. API-key and normal proxy variables are not cleared.
+
+Contention fails with `invalid_state` and `details.reason: "owner_lock_held"`.
+When a valid startup record can be read, `details.last_recorded_owner` contains
+`pid`, `command`, `core_version`, and `started_at` (UTC). It is the last record,
+not proof of a current lock holder or of process liveness. To start a separate
+owner, specify a different `--data-dir`. A newly opened TUI can attach to an
+already-ready owner on the same directory with a matching protocol; this is
+not reconnecting after owner loss. If no owner answers and the lock was seen
+held, the TUI reports that refusal at its existing startup deadline, with the
+record only if it was already available; the next step addresses nonresponse,
+not starting a separate owner.
 
 Use `shellboy shutdown --data-dir DIR` to request cleanup of that serve owner.
 The reply acknowledges saved acceptance, not successful termination. Observe the
@@ -1529,7 +1541,7 @@ Recovery rewind is available as `shellboy thread rewind --thread THREAD_ID --nod
 
 - `shellboy artifact add --thread THREAD_ID --uri URI --title TITLE [--mime MIME]` registers an artifact.
 - `shellboy artifact update --artifact ARTIFACT_ID --uri URI [--title TITLE] [--mime MIME]` appends a version, inheriting omitted title and MIME.
-- `shellboy artifact list [--thread THREAD_ID] [--scheme SCHEME] [--limit N] [--cursor CURSOR]` lists latest metadata. Without `--thread`, it lists the owner's artifacts in creation order, newest first, with ties by ascending artifact ID. With `--thread`, it keeps the existing most-recently-updated order. `--scheme shellboy-app` filters to artifacts whose latest version uses that scheme. Each row carries its `thread_id`. Scheme names are case-insensitive and have no trailing colon. Pass `next_cursor` with the same filters to continue, even if a page is empty or short.
+- `shellboy artifact list [--thread THREAD_ID] [--scheme SCHEME] [--limit N] [--cursor CURSOR]` lists latest metadata. Without `--thread`, it lists the owner's artifacts in creation order, newest first, with ties by ascending artifact ID. With `--thread`, it keeps the existing most-recently-updated order. `--scheme shellboy-app` filters to artifacts whose latest version uses that scheme. Each row carries its `thread_id`; `owner_title` is returned only with a Thread and scheme filter. Scheme names are case-insensitive and have no trailing colon. An invalid scheme returns `invalid_argument`. Pass `next_cursor` with the same scope and scheme to continue, even if a page is empty or short; reusing a cursor with a different scope or scheme returns `cursor_expired`.
 
 - `shellboy artifact read --thread THREAD_ID --artifact ARTIFACT_ID --version N [--path RELATIVE_PATH]` reads one file of that exact version. The result carries the bytes as `base64` with their count in `raw_bytes`; decode it yourself, for example by extracting `.result.base64` from the reply with `jq -r` and passing it to `base64 -d`.
 
