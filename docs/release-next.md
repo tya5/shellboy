@@ -15,9 +15,9 @@ Draft. The main sections describe changes on Core main since v0.20.0. The pendin
 ## Pending
 
 - **Pending (#518):** Shell-completion waits report the target's final state, exit code when available, and a bounded output tail. A wait that ends before the condition settles distinguishes its own end from target completion.
-- **Pending (#519):** Omitted model-facing shell output keeps a bounded head and tail and gives the exact `shellboy shell read` command to continue reading without rerunning the command.
+- **Pending (#519):** Fresh model-facing Shell results omitted for size show a bounded head and tail and give the exact `shellboy shell read` command with a continuation cursor. Newly compacted placeholders show no excerpt and give a read command without a cursor. Read the saved output instead of rerunning the command.
 - **Pending (#520):** `message list --reply-state` selects received asks by reply state and returns the saved state and reply node ID, when present, as `message get` does. `--awaiting` keeps its existing behavior.
-- **Pending (#522):** Fresh History reads keep the received-ask identity when a saved reply is in another Thread. Read the exact current reply facts with `message get`.
+- **Pending (#522), breaking:** Fresh History reads identify received asks even when the reply is in another Thread. History no longer returns `provenance.message.reply_state` or `provenance.message.reply_node_id`. To read the current reply state and reply node, run `shellboy message get --message ID` using the History row’s `node_id` as `ID`.
 
 ## Upgrade notes
 
@@ -44,9 +44,9 @@ See the [acceptance record](validation/acceptance.md). Exact release-candidate v
 ### 保留
 
 - **保留（#518）：** Shell の完了条件を待つ結果で、実行の最終状態、取得できる場合は終了コード、上限付きの出力末尾を確認できます。条件が成立する前に待機が終わった場合は、待機の終了と実行の完了を区別します。
-- **保留（#519）：** モデルに渡す Shell 出力が省略された場合、上限付きの先頭と末尾、再実行せず続きを読める正確な `shellboy shell read` コマンドを表示します。
+- **保留（#519）：** 新しい Shell 結果がサイズ上限で省略された場合、モデルには上限付きの出力の先頭と末尾、および続きのカーソルを指定した `shellboy shell read` コマンドが表示されます。新たに圧縮された履歴の代替表示には抜粋がなく、カーソルなしの読み取りコマンドが表示されます。コマンドを再実行せず、保存済みの出力を読み取ってください。
 - **保留（#520）：** `message list --reply-state` で受信した依頼を返信状態で絞り、`message get` と同じ保存済みの状態と、該当する場合は返信ノード ID を返します。`--awaiting` の動作は変わりません。
-- **保留（#522）：** 返信が別の Thread に保存されていても、履歴を新しく読み込んだときに受信した依頼を識別できます。現在の返信情報は ID を指定して `message get` で読み取ります。
+- **保留（#522）、互換性に影響する変更：** 返信が別の Thread に保存されていても、履歴を新しく読み込んだときに受信した依頼を識別できます。履歴から `provenance.message.reply_state` と `provenance.message.reply_node_id` が削除されます。現在の返信状態と返信ノードを読み取るには、履歴行の `node_id` を `ID` として `shellboy message get --message ID` を実行してください。
 
 ### アップグレードと検証
 
