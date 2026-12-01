@@ -1587,13 +1587,7 @@ impl Store {
                 } else {
                     let id = uuid::Uuid::new_v4().to_string();
                     let text = args.text.as_deref().expect("validated layer text");
-                    let changed = tx.execute("INSERT INTO thread_instruction_layer(thread_id,component_id,registration_id,body) SELECT ?1,?2,?3,?4 WHERE EXISTS(SELECT 1 FROM thread_instruction_layer WHERE thread_id=?1 AND component_id=?2) OR (SELECT count(*) FROM thread_instruction_layer WHERE thread_id=?1) < 8 ON CONFLICT(thread_id,component_id) DO UPDATE SET registration_id=excluded.registration_id,body=excluded.body", params![args.thread_id, args.component_id, id, text]).map_err(sql_error)?;
-                    if changed == 0 {
-                        return Err(error(
-                            ErrorCode::InputLimit,
-                            "At most eight component layers may be registered on one Thread",
-                        ));
-                    }
+                    tx.execute("INSERT INTO thread_instruction_layer(thread_id,component_id,registration_id,body) VALUES (?1,?2,?3,?4) ON CONFLICT(thread_id,component_id) DO UPDATE SET registration_id=excluded.registration_id,body=excluded.body", params![args.thread_id, args.component_id, id, text]).map_err(sql_error)?;
                     ThreadLayerResult {
                         registration_id: Some(id),
                         removed: None,

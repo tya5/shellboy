@@ -4,8 +4,7 @@
 
 `thread.layer` takes an exact `thread_id`, opaque `component_id` and either
 `text` (register) or `registration_id` (remove). Registration accepts nonempty
-text of at most 4096 UTF-8 bytes and returns an opaque registration ID. One
-Thread holds up to eight component registrations. The same component key
+text of at most 4096 UTF-8 bytes and returns an opaque registration ID. The same component key
 replaces its registration on that Thread; removal succeeds only when the
 Thread, component key and registration ID all match. A stale remove cannot
 remove a replacement. The component key is a namespace under same-user local
