@@ -335,6 +335,35 @@ fn actual_recovery_banner_screen_bilingual() {
 }
 
 #[test]
+fn recovery_reason_and_actions_are_drawn_on_a_short_narrow_terminal() {
+    for language in [UiLanguage::En, UiLanguage::Ja] {
+        let mut config = crate::config::Config::default();
+        config.ui.language = language;
+        let mut ui = UiState::new(&config, std::path::PathBuf::new());
+        recovery_banner(&mut ui);
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(38, 10)).unwrap();
+        terminal
+            .draw(|frame| crate::ui::draw(frame, &mut ui))
+            .unwrap();
+        let screen = terminal.backend().to_string();
+        for expected in [
+            "Synthetic provider failure",
+            "/retry",
+            "Ctrl+C",
+            "/models",
+            "Enter",
+            "F8",
+        ] {
+            assert!(
+                screen.contains(expected),
+                "{language:?}: missing {expected}: {screen}"
+            );
+        }
+    }
+}
+
+#[test]
 fn post_enrichment_bounder_drops_translation_before_changing_canonical_projection() {
     use crate::presentation::messages::Message;
     use crate::presentation::{NodePresentation, PresentationField};
