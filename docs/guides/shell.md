@@ -234,9 +234,11 @@ Stdout and stderr are stored as separate raw byte streams and decoded independen
 
 A size-limited foreground tool result keeps a head and tail within the
 configured excerpt limit. Its `output_read` points to an ordinary raw cursor
-at the exact end of the shown head. Compacted shell results with an execution
-ID instead name the cursorless read; they do not add an excerpt to the reduced
-context. Neither read re-executes the command or extends retention.
+at the exact end of the shown head. Newly compacted shell results with an
+execution ID instead name the cursorless read and include no excerpt. For an
+older placeholder with an ID but no command, use
+`shellboy shell read --execution EXECUTION_ID`. Neither read re-executes the
+command or extends retention.
 
 ```bash
 shellboy shell read --execution EXECUTION_ID --encoding CP932 --limit-bytes 65536
