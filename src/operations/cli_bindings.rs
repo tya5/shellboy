@@ -706,7 +706,7 @@ const MEANINGS: &[Meaning] = &[
         &["attachment", "add"],
         &[
             ("thread_id", FieldId::Thread),
-            ("path", FieldId::Path),
+            ("paths", FieldId::Path),
             ("kind", FieldId::AttachmentKind),
         ],
         None,

@@ -313,16 +313,14 @@ fn identities_are_complete_and_attach_is_the_only_explicit_alias() {
             .spelling,
         "path"
     );
-    assert_eq!(
-        OperationId::AttachmentAdd
-            .primary_cli()
-            .arguments
-            .iter()
-            .find(|arg| arg.field == FieldId::Path)
-            .unwrap()
-            .spelling,
-        "--path"
-    );
+    let add_path = OperationId::AttachmentAdd
+        .primary_cli()
+        .arguments
+        .iter()
+        .find(|arg| arg.field == FieldId::Path)
+        .unwrap();
+    assert_eq!(add_path.spelling, "--path");
+    assert!(add_path.repeat);
 }
 
 #[test]
