@@ -1069,6 +1069,10 @@ impl Command {
             }
             Self::ModelList(a) => a.validate(),
             Self::ThreadList(a) => a.validate(),
+            Self::AcpEditor(a) => {
+                nonempty(&a.thread_id, "thread_id")?;
+                optional_nonempty(a.registration_id.as_deref(), "registration_id")
+            }
             Self::ThreadGet(a) => optional_nonempty(a.thread_id.as_deref(), "thread_id"),
             Self::Compact(a) => optional_nonempty(a.thread_id.as_deref(), "thread_id"),
             Self::AttachmentReload(a) => nonempty(&a.thread_id, "thread_id"),

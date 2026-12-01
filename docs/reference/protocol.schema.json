@@ -21,6 +21,25 @@
       "title": "Accepted",
       "type": "object"
     },
+    "AcpEditorArgs": {
+      "additionalProperties": false,
+      "properties": {
+        "registration_id": {
+          "description": "With no ID, register a new editor session; otherwise close only that registration.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "thread_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "thread_id"
+      ],
+      "type": "object"
+    },
     "ActivityCounts": {
       "properties": {
         "awaiting_you": {
@@ -1072,6 +1091,22 @@
             },
             "command": {
               "const": "thread.get",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "args"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "args": {
+              "$ref": "#/definitions/AcpEditorArgs"
+            },
+            "command": {
+              "const": "thread.acp_editor",
               "type": "string"
             }
           },
@@ -10581,6 +10616,35 @@
             },
             "command": {
               "const": "thread.get",
+              "type": "string"
+            },
+            "operation_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "origin": true,
+            "protocol_version": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "args",
+            "command",
+            "operation_id",
+            "protocol_version"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "args": {
+              "$ref": "#/definitions/AcpEditorArgs"
+            },
+            "command": {
+              "const": "thread.acp_editor",
               "type": "string"
             },
             "operation_id": {
@@ -21168,6 +21232,25 @@
         "limit_bytes"
       ],
       "title": "StorageStatus",
+      "type": "object"
+    },
+    "thread.acp_editor": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "registration_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "removed": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "title": "AcpEditorResult",
       "type": "object"
     },
     "thread.archive": {

@@ -61,6 +61,9 @@ impl Layer {
     }
 }
 
+pub(crate) const ACP_EDITOR_ID: &str = "acp.editor";
+pub(crate) const ACP_EDITOR_NOTE: &str = "This Thread is open in an ACP editor. The shellboy-editor command can access live editor buffers when supported by the editor. Use shellboy-editor --help for available operations. This note does not grant editor access.";
+
 const MAX_INSTRUCTION_BYTES: u64 = 8 * 1024 * 1024;
 #[derive(Clone, Debug)]
 pub struct InstructionSnapshot {
@@ -160,6 +163,7 @@ impl InstructionLoader {
         cwd: PathBuf,
         source_path: PathBuf,
         mut extra: Vec<Layer>,
+        acp_editor: bool,
     ) -> Result<
         (
             Option<InstructionSnapshot>,
@@ -168,7 +172,7 @@ impl InstructionLoader {
         ApiError,
     > {
         let local = self.prepare(cwd, source_path.clone()).await?;
-        if extra.is_empty() {
+        if extra.is_empty() && !acp_editor {
             return Ok((local, Vec::new()));
         }
         self.file_work(move || {
@@ -190,13 +194,13 @@ impl InstructionLoader {
                     }),
                 }
             }
-            if files.is_empty() {
+            if files.is_empty() && !acp_editor {
                 return Ok((local, warnings));
             }
             let body = format!(
                 "{}{}",
                 BUNDLE_BODY_PREFIX,
-                serde_json::json!({"extra":files,"local":local.as_ref().map(|s|s.body.as_ref())})
+                serde_json::json!({"extra":files,"local":local.as_ref().map(|s|s.body.as_ref()), "acp_editor": acp_editor.then_some(ACP_EDITOR_NOTE)})
             );
             Ok((
                 Some(InstructionSnapshot {
@@ -435,7 +439,7 @@ mod extra_tests {
         std::fs::write(&two, "user guide").unwrap();
         let loader = InstructionLoader::new(&Config::default());
         let no_extra = loader
-            .prepare_with_global_layers(root.path().into(), local.clone(), vec![])
+            .prepare_with_global_layers(root.path().into(), local.clone(), vec![], false)
             .await
             .unwrap()
             .0
@@ -446,6 +450,7 @@ mod extra_tests {
                 root.path().into(),
                 local.clone(),
                 layers(vec![one.clone(), two.clone()]),
+                false,
             )
             .await
             .unwrap()
@@ -456,6 +461,7 @@ mod extra_tests {
                 root.path().into(),
                 local.clone(),
                 layers(vec![one.clone(), two.clone()]),
+                false,
             )
             .await
             .unwrap()
@@ -473,6 +479,7 @@ mod extra_tests {
                 root.path().into(),
                 local.clone(),
                 layers(vec![one.clone(), two]),
+                false,
             )
             .await
             .unwrap()
@@ -482,7 +489,7 @@ mod extra_tests {
         assert_eq!(bundle(&first.body).unwrap(), captured);
         std::fs::remove_file(&local).unwrap();
         let missing_local = loader
-            .prepare_with_global_layers(root.path().into(), local, layers(vec![one]))
+            .prepare_with_global_layers(root.path().into(), local, layers(vec![one]), false)
             .await
             .unwrap()
             .0
@@ -512,6 +519,7 @@ mod extra_tests {
                     path("invalid"),
                     path("two"),
                 ]),
+                false,
             )
             .await
             .unwrap();

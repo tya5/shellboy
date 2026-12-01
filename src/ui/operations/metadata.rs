@@ -600,6 +600,11 @@ fn operation_label_for(
         OperationId::ModelList => local!(language, "モデル · 一覧", "Models · List"),
         OperationId::ThreadList => local!(language, "会話 · 一覧", "Conversations · List"),
         OperationId::ThreadGet => local!(language, "会話 · 詳細", "Conversation · Details"),
+        OperationId::AcpEditor => local!(
+            language,
+            "会話 · ACPエディターノート",
+            "Conversation · ACP editor note"
+        ),
         OperationId::ThreadBranches => {
             local!(language, "会話 · 分岐の木", "Conversation · Branches")
         }
@@ -845,6 +850,11 @@ fn operation_meaning_for(
             language,
             "指定したThreadの設定、現在のRun・Turn、所有作業と復旧理由を表示します。",
             "Show the specified Thread's settings, current Run and Turn, owned work, and recovery reasons."
+        ),
+        OperationId::AcpEditor => local!(
+            language,
+            "指定したThreadのACPエディターノートを登録または削除します。",
+            "Register or remove the ACP editor note on the specified Thread."
         ),
         OperationId::ThreadBranches => local!(
             language,

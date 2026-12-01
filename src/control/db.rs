@@ -1561,6 +1561,40 @@ impl Store {
                 let thread = target(args.thread_id.as_deref(), caller)?;
                 MutationResult::value(super::schedule::list(tx, &thread, false)?)
             }
+            Command::AcpEditor(args) => {
+                if caller.is_some() {
+                    return Err(error(
+                        ErrorCode::InvalidArgument,
+                        "The ACP editor hook requires an owner client",
+                    ));
+                }
+                let present: bool = tx
+                    .query_row(
+                        "SELECT EXISTS(SELECT 1 FROM thread WHERE id=?1 AND deleted_at IS NULL)",
+                        [&args.thread_id],
+                        |r| r.get(0),
+                    )
+                    .map_err(sql_error)?;
+                if !present {
+                    return Err(error(ErrorCode::ThreadNotFound, "Thread not found"));
+                }
+                let layer = crate::instructions::ACP_EDITOR_ID;
+                let result = if let Some(registration) = &args.registration_id {
+                    let removed = tx.execute("DELETE FROM thread_instruction_layer WHERE thread_id=?1 AND layer_id=?2 AND registration_id=?3", params![args.thread_id, layer, registration]).map_err(sql_error)? != 0;
+                    AcpEditorResult {
+                        registration_id: None,
+                        removed: Some(removed),
+                    }
+                } else {
+                    let id = uuid::Uuid::new_v4().to_string();
+                    tx.execute("INSERT INTO thread_instruction_layer(thread_id,layer_id,registration_id) VALUES (?1,?2,?3) ON CONFLICT(thread_id,layer_id) DO UPDATE SET registration_id=excluded.registration_id", params![args.thread_id, layer, id]).map_err(sql_error)?;
+                    AcpEditorResult {
+                        registration_id: Some(id),
+                        removed: None,
+                    }
+                };
+                MutationResult::value(result)
+            }
             Command::ThreadList(args) => MutationResult::value(thread_list(tx, args)?),
             Command::ThreadTags(args) => MutationResult::value(tags::names(tx, args)?),
             Command::ThreadCwds(args) => MutationResult::value(tags::cwds(tx, args)?),
@@ -3641,6 +3675,11 @@ pub(super) fn delete_targets_effects(
             .map_err(sql_error)?;
         tx.execute(
             "DELETE FROM shell_execution WHERE detached_thread_id=?1",
+            [id],
+        )
+        .map_err(sql_error)?;
+        tx.execute(
+            "DELETE FROM thread_instruction_layer WHERE thread_id=?1",
             [id],
         )
         .map_err(sql_error)?;

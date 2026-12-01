@@ -455,6 +455,13 @@ pub struct ModelListOptions {
 pub enum ThreadCommand {
     List(ListOptions),
     Get(ThreadOptions),
+    /// Register or close the fixed ACP editor note for an exact Thread.
+    AcpEditor {
+        #[arg(long = "thread")]
+        thread_id: String,
+        #[arg(long = "close")]
+        registration_id: Option<String>,
+    },
     /// Save retained conversation history as a JSONL file.
     Export(crate::thread_export::ExportOptions),
     /// Create a new Thread from a verified JSONL export.
@@ -2341,6 +2348,13 @@ impl Cli {
                 ThreadCommand::Unarchive(a) => C::ThreadUnarchive(wire::ThreadArchiveArgs {
                     thread_ids: a.thread_ids,
                     descendants: a.descendants,
+                }),
+                ThreadCommand::AcpEditor {
+                    thread_id,
+                    registration_id,
+                } => C::AcpEditor(wire::AcpEditorArgs {
+                    thread_id,
+                    registration_id,
                 }),
                 ThreadCommand::Get(a) => C::ThreadGet(crate::protocol::ThreadGetArgs {
                     thread_id: a.thread_id,

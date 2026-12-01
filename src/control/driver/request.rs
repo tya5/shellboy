@@ -222,6 +222,11 @@ pub(crate) fn leading_items(
             if let Some(body) = bundle["local"].as_str() {
                 input.push(json!({"role":"developer","content":[{"type":"input_text","text":instruction_message(agents,body)?}]}));
             }
+            if let Some(body) = bundle["acp_editor"].as_str() {
+                input.push(
+                    json!({"role":"developer","content":[{"type":"input_text","text":body}]}),
+                );
+            }
         } else {
             input.push(json!({"role":"developer","content":[{"type":"input_text","text":instruction_message(agents, body)?}]}));
         }
