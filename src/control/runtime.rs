@@ -554,10 +554,7 @@ impl Control {
                 self.layer_command(super::layers::Action::Add, args, caller.as_ref())
                     .await
             }
-            Command::LayerList(args) => {
-                self.layer_command(super::layers::Action::List, args, caller.as_ref())
-                    .await
-            }
+            Command::LayerList(args) => self.layer_list(args).await,
             Command::LayerGet(args) => {
                 self.layer_command(super::layers::Action::Get, args, caller.as_ref())
                     .await

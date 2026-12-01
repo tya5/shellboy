@@ -1100,7 +1100,7 @@
         {
           "properties": {
             "args": {
-              "$ref": "#/definitions/LayerArgs"
+              "$ref": "#/definitions/LayerListArgs"
             },
             "command": {
               "const": "layer.list",
@@ -8142,6 +8142,32 @@
       },
       "type": "object"
     },
+    "LayerListArgs": {
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "limit": {
+          "default": 50,
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "thread_id": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "MarkerFacts": {
       "properties": {
         "after": {
@@ -10764,7 +10790,7 @@
           "additionalProperties": false,
           "properties": {
             "args": {
-              "$ref": "#/definitions/LayerArgs"
+              "$ref": "#/definitions/LayerListArgs"
             },
             "command": {
               "const": "layer.list",
@@ -20499,13 +20525,6 @@
           ]
         },
         "layer": true,
-        "layers": {
-          "items": true,
-          "type": [
-            "array",
-            "null"
-          ]
-        },
         "removed": {
           "type": [
             "boolean",
@@ -20530,13 +20549,6 @@
           ]
         },
         "layer": true,
-        "layers": {
-          "items": true,
-          "type": [
-            "array",
-            "null"
-          ]
-        },
         "removed": {
           "type": [
             "boolean",
@@ -20550,32 +20562,21 @@
     "layer.list": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
-        "changed_by": {
-          "anyOf": [
-            {
-              "$ref": "#/definitions/OriginIdentity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "layer": true,
-        "layers": {
+        "items": {
           "items": true,
-          "type": [
-            "array",
-            "null"
-          ]
+          "type": "array"
         },
-        "removed": {
+        "next_cursor": {
           "type": [
-            "boolean",
+            "string",
             "null"
           ]
         }
       },
-      "title": "LayerResult",
+      "required": [
+        "items"
+      ],
+      "title": "Page",
       "type": "object"
     },
     "layer.remove": {
@@ -20592,13 +20593,6 @@
           ]
         },
         "layer": true,
-        "layers": {
-          "items": true,
-          "type": [
-            "array",
-            "null"
-          ]
-        },
         "removed": {
           "type": [
             "boolean",
@@ -20623,13 +20617,6 @@
           ]
         },
         "layer": true,
-        "layers": {
-          "items": true,
-          "type": [
-            "array",
-            "null"
-          ]
-        },
         "removed": {
           "type": [
             "boolean",

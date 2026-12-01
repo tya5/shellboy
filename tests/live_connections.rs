@@ -5,7 +5,7 @@ use shellboy::{
     control::Control,
     protocol::{
         Command, ConfigChange, ConfigGetArgs, ConfigSetArgs, CredentialsSetArgs, ErrorCode,
-        LayerArgs, Request, ThreadCreateArgs,
+        LayerArgs, LayerListArgs, Request, ThreadCreateArgs,
     },
 };
 use std::sync::Arc;
@@ -788,17 +788,31 @@ async fn thread_layer_file_is_listed_and_sent_after_project_instructions() {
         }),
     )
     .await;
-    let listed = request(&control, Command::LayerList(args.clone())).await;
-    let listed = listed["layers"].as_array().unwrap();
-    let project_position = listed
-        .iter()
-        .position(|layer| layer["read_only"] == true)
-        .unwrap();
-    let file_position = listed
-        .iter()
-        .position(|layer| layer["id"] == "notes")
-        .unwrap();
-    assert!(project_position < file_position);
+    let page_args = LayerListArgs {
+        thread_id: Some(thread.clone()),
+        limit: 1,
+        cursor: None,
+    };
+    let first = request(&control, Command::LayerList(page_args.clone())).await;
+    assert_eq!(first["items"][0]["id"], "agents");
+    assert_eq!(first["items"][0]["read_only"], true);
+    // A later page observes its file when selected, rather than returning the first page's metadata.
+    std::fs::write(&file, format!("{note} after page one")).unwrap();
+    let second = request(
+        &control,
+        Command::LayerList(LayerListArgs {
+            cursor: Some(first["next_cursor"].as_str().unwrap().into()),
+            ..page_args
+        }),
+    )
+    .await;
+    assert_eq!(second["items"][0]["id"], "notes");
+    assert_eq!(
+        second["items"][0]["bytes"],
+        format!("{note} after page one").len()
+    );
+    assert!(second.get("next_cursor").is_none());
+    std::fs::write(&file, note).unwrap();
     let inspected = request(
         &control,
         Command::LayerGet(LayerArgs {

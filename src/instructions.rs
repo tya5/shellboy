@@ -44,10 +44,6 @@ impl Layer {
         }
         Ok(())
     }
-
-    pub(crate) fn revision(&self) -> String {
-        crate::digest::sha256_hex(serde_json::to_vec(self).expect("validated layer serializes"))
-    }
 }
 
 impl LayerSource {

@@ -459,7 +459,7 @@ pub struct ModelListOptions {
 #[derive(Debug, Clone, Subcommand)]
 pub enum LayerCommand {
     Add(LayerWriteOptions),
-    List(LayerScopeOptions),
+    List(LayerListOptions),
     Get(LayerKeyOptions),
     Update(LayerWriteOptions),
     Remove(LayerRemoveOptions),
@@ -491,6 +491,16 @@ impl LayerScopeOptions {
         })
     }
 }
+#[derive(Debug, Clone, Args)]
+pub struct LayerListOptions {
+    #[command(flatten)]
+    scope: LayerScopeOptions,
+    #[arg(long, default_value_t = wire::DEFAULT_LIST_LIMIT)]
+    limit: u32,
+    #[arg(long)]
+    cursor: Option<String>,
+}
+
 #[derive(Debug, Clone, Args)]
 pub struct LayerKeyOptions {
     #[command(flatten)]
@@ -2377,7 +2387,11 @@ impl Cli {
             }),
             CliCommand::Layer { command } => match command {
                 LayerCommand::Add(a) => C::LayerAdd(a.args()?),
-                LayerCommand::List(a) => C::LayerList(a.args()?),
+                LayerCommand::List(a) => C::LayerList(wire::LayerListArgs {
+                    thread_id: a.scope.args()?.thread_id,
+                    limit: a.limit,
+                    cursor: a.cursor,
+                }),
                 LayerCommand::Get(a) => C::LayerGet(a.args()?),
                 LayerCommand::Update(a) => C::LayerUpdate(a.args()?),
                 LayerCommand::Remove(a) => {

@@ -10,7 +10,9 @@ matches only that registration. `changed_by` records model origins.
 Both scopes support absolute file paths or nonempty inline text (4096 UTF-8 bytes).
 Files are bounded to 8192 bytes when observed. In each dynamic scope, declarations
 are sorted by numeric order, then ID and owner. `layer.list` shows effective order,
-including read-only configured files and, on a Thread, AGENTS.md. `extra_instructions`
+including read-only configured files and, on a Thread, AGENTS.md. Read `items`
+and pass `next_cursor` back with the same scope to continue. Only the current
+page is resolved. `extra_instructions`
 remains a config list, adopted live through `config set`, not a layer command target.
 
 A newly prepared Turn captures the Core preamble, configured files, dynamic global

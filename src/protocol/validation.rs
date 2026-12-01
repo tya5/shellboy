@@ -1069,22 +1069,12 @@ impl Command {
             }
             Self::ModelList(a) => a.validate(),
             Self::ThreadList(a) => a.validate(),
-            Self::LayerAdd(a)
-            | Self::LayerUpdate(a)
-            | Self::LayerRemove(a)
-            | Self::LayerList(a)
-            | Self::LayerGet(a) => {
+            Self::LayerList(a) => {
                 optional_nonempty(a.thread_id.as_deref(), "thread_id")?;
-                if matches!(self, Self::LayerList(_)) {
-                    if [&a.id, &a.owner, &a.text, &a.file, &a.registration_id]
-                        .iter()
-                        .any(|slot| slot.is_some())
-                        || a.order.is_some()
-                    {
-                        return Err(invalid("Layer list accepts only a scope"));
-                    }
-                    return Ok(());
-                }
+                limit(a.limit, MAX_LIST_LIMIT)
+            }
+            Self::LayerAdd(a) | Self::LayerUpdate(a) | Self::LayerRemove(a) | Self::LayerGet(a) => {
+                optional_nonempty(a.thread_id.as_deref(), "thread_id")?;
                 let id =
                     a.id.as_deref()
                         .ok_or_else(|| invalid("Layer ID is required"))?;

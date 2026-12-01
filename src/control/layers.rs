@@ -1,15 +1,14 @@
-//! One layer contract backed by the existing config writer and exact-Thread storage.
+//! SQLite declarations for global and exact-Thread instruction layers.
 use super::*;
 use crate::{
     instructions::{Layer, LayerSource},
-    protocol::{LayerArgs, LayerResult},
+    protocol::{LayerArgs, LayerListArgs, LayerResult, Page, PageCursor},
 };
 use rusqlite::{Connection, OptionalExtension, params};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Action {
     Add,
-    List,
     Get,
     Update,
     Remove,
@@ -18,7 +17,6 @@ pub(super) enum Action {
 fn result() -> LayerResult {
     LayerResult {
         layer: None,
-        layers: None,
         removed: None,
         changed_by: None,
     }
@@ -34,24 +32,20 @@ fn missing() -> ApiError {
 
 pub(super) fn scoped_layers(db: &Connection, thread: Option<&str>) -> rusqlite::Result<Vec<Layer>> {
     let mut stmt = db.prepare("SELECT id,owner,layer_order,source_json,registration_id FROM instruction_layer WHERE thread_id IS ?1 ORDER BY layer_order,id,owner")?;
-    stmt.query_map([thread], |row| {
-        let json: String = row.get(3)?;
-        let source = serde_json::from_str(&json).map_err(|error| {
-            rusqlite::Error::FromSqlConversionFailure(
-                3,
-                rusqlite::types::Type::Text,
-                Box::new(error),
-            )
-        })?;
-        Ok(Layer {
-            id: row.get(0)?,
-            owner: row.get(1)?,
-            order: row.get(2)?,
-            source,
-            registration_id: row.get(4)?,
-        })
-    })?
-    .collect()
+    stmt.query_map([thread], read_layer)?.collect()
+}
+
+fn read_layer(row: &rusqlite::Row<'_>) -> rusqlite::Result<Layer> {
+    let source = serde_json::from_str(&row.get::<_, String>(3)?).map_err(|error| {
+        rusqlite::Error::FromSqlConversionFailure(3, rusqlite::types::Type::Text, Box::new(error))
+    })?;
+    Ok(Layer {
+        id: row.get(0)?,
+        owner: row.get(1)?,
+        order: row.get(2)?,
+        source,
+        registration_id: row.get(4)?,
+    })
 }
 
 fn agents(db: &Connection, thread: &str) -> Result<PathBuf, ApiError> {
@@ -70,15 +64,10 @@ fn storage_failure(error: rusqlite::Error) -> ApiError {
     crate::storage::save_error(format!("database operation failed: {error}"))
 }
 
-fn matches_key(layer: &Layer, args: &LayerArgs) -> bool {
-    Some(layer.id.as_str()) == args.id.as_deref()
-        && layer.owner == args.owner.as_deref().unwrap_or("user")
-}
-
 fn declaration(layer: &Layer, thread: Option<&str>, readonly: bool) -> Value {
     json!({"id":layer.id,"owner":layer.owner,"order":layer.order,"source":layer.source,
         "scope":if thread.is_some() { "thread" } else { "global" }, "thread_id":thread,
-        "read_only":readonly, "registration_id":(!readonly).then(|| layer.revision())})
+        "read_only":readonly, "registration_id":layer.registration_id})
 }
 
 fn observed(layer: &Layer, thread: Option<&str>, readonly: bool) -> Value {
@@ -100,61 +89,78 @@ fn observed(layer: &Layer, thread: Option<&str>, readonly: bool) -> Value {
     value
 }
 
-fn inspect_static(layers: &[Layer]) -> Vec<Value> {
-    layers
-        .iter()
-        .map(|layer| {
-            let mut value = observed(layer, None, true);
-            value["scope"] = json!("static");
-            value
-        })
-        .collect()
+fn project_layer(path: PathBuf) -> Layer {
+    Layer {
+        id: "agents".into(),
+        owner: "user".into(),
+        order: 0,
+        registration_id: None,
+        source: LayerSource::File { path },
+    }
 }
 
-fn edit(
-    layers: &mut Vec<Layer>,
+fn point(
+    tx: &Connection,
     action: Action,
     args: &LayerArgs,
 ) -> Result<(LayerResult, Option<Layer>), ApiError> {
-    let index = layers.iter().position(|layer| matches_key(layer, args));
+    let thread = args.thread_id.as_deref();
+    let owner = args.owner.as_deref().unwrap_or("user");
+    let id = args.id.as_deref().expect("validated layer ID");
+    let project = thread.map(|thread| agents(tx, thread)).transpose()?;
     let mut reply = result();
-    if action == Action::Remove {
-        let removed = index
-            .filter(|&i| {
-                args.registration_id
-                    .as_ref()
-                    .is_none_or(|r| *r == layers[i].revision())
-            })
-            .map(|i| layers.remove(i));
-        reply.removed = Some(removed.is_some());
-        return Ok((reply, removed));
+    match action {
+        Action::Get => {
+            if (owner, id) == ("user", "agents")
+                && let Some(path) = project
+            {
+                return Ok((reply, Some(project_layer(path))));
+            }
+            let layer = tx.query_row("SELECT id,owner,layer_order,source_json,registration_id FROM instruction_layer WHERE thread_id IS ?1 AND owner=?2 AND id=?3", params![thread,owner,id], read_layer)
+                .optional().map_err(storage_failure)?.ok_or_else(missing)?;
+            return Ok((reply, Some(layer)));
+        }
+        Action::Remove => {
+            reply.removed = Some(tx.execute("DELETE FROM instruction_layer WHERE thread_id IS ?1 AND owner=?2 AND id=?3 AND (?4 IS NULL OR registration_id=?4)", params![thread,owner,id,args.registration_id]).map_err(storage_failure)? != 0);
+        }
+        Action::Add | Action::Update => {
+            let source = args.source()?;
+            let source_json = serde_json::to_string(&source).expect("validated source encodes");
+            let registration = uuid::Uuid::new_v4().to_string();
+            let sql = if action == Action::Add {
+                "INSERT INTO instruction_layer(thread_id,owner,id,registration_id,layer_order,source_json) VALUES (?1,?2,?3,?4,COALESCE(?5,0),?6) ON CONFLICT DO NOTHING RETURNING layer_order"
+            } else {
+                "UPDATE instruction_layer SET registration_id=?4,layer_order=COALESCE(?5,layer_order),source_json=?6 WHERE thread_id IS ?1 AND owner=?2 AND id=?3 RETURNING layer_order"
+            };
+            let order = tx
+                .query_row(
+                    sql,
+                    params![thread, owner, id, registration, args.order, source_json],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(storage_failure)?
+                .ok_or_else(|| {
+                    if action == Action::Add {
+                        fail(
+                            ErrorCode::OperationConflict,
+                            "Instruction layer already exists",
+                        )
+                    } else {
+                        missing()
+                    }
+                })?;
+            let layer = Layer {
+                id: id.into(),
+                owner: owner.into(),
+                order,
+                source,
+                registration_id: Some(registration),
+            };
+            reply.layer = Some(declaration(&layer, thread, false));
+        }
     }
-    if action == Action::Add && index.is_some() {
-        return Err(fail(
-            ErrorCode::OperationConflict,
-            "Instruction layer already exists",
-        ));
-    }
-    if action == Action::Update && index.is_none() {
-        return Err(missing());
-    }
-    let layer = Layer {
-        id: args.id.clone().expect("validated ID"),
-        owner: args.owner.clone().unwrap_or_else(|| "user".into()),
-        source: args.source()?,
-        order: args
-            .order
-            .or_else(|| index.map(|i| layers[i].order))
-            .unwrap_or_default(),
-        registration_id: Some(uuid::Uuid::new_v4().to_string()),
-    };
-    if let Some(i) = index {
-        layers[i] = layer.clone();
-    } else {
-        layers.push(layer.clone());
-    }
-    reply.layer = Some(declaration(&layer, args.thread_id.as_deref(), false));
-    Ok((reply, Some(layer)))
+    Ok((reply, None))
 }
 
 impl Control {
@@ -164,140 +170,186 @@ impl Control {
         args: LayerArgs,
         caller: Option<&Origin>,
     ) -> Result<Value, ApiError> {
-        let mut reply = if matches!(action, Action::List | Action::Get) {
-            self.layer_read(action, args).await?
-        } else {
-            self.store.database.call(move |db| {
-                let thread = args.thread_id.as_deref();
+        let thread = args.thread_id.clone();
+        let (mut reply, read) = self
+            .store
+            .database
+            .call(move |db| {
                 let tx = db.transaction()?;
-                let result = (|| -> Result<LayerResult, ApiError> {
-                    if let Some(thread) = thread { agents(&tx, thread)?; }
-                    let mut layers = scoped_layers(&tx, thread).map_err(storage_failure)?;
-                    let (reply, changed) = edit(&mut layers, action, &args)?;
-                    if let Some(layer) = changed {
-                        if action == Action::Remove {
-                            tx.execute("DELETE FROM instruction_layer WHERE thread_id IS ?1 AND owner=?2 AND id=?3", params![thread,layer.owner,layer.id]).map_err(storage_failure)?;
-                        } else {
-                            let source = serde_json::to_string(&layer.source).expect("validated source encodes");
-                            tx.execute("INSERT INTO instruction_layer(thread_id,owner,id,registration_id,layer_order,source_json) VALUES (?1,?2,?3,?4,?5,?6) ON CONFLICT DO UPDATE SET registration_id=excluded.registration_id,layer_order=excluded.layer_order,source_json=excluded.source_json", params![thread,layer.owner,layer.id,layer.registration_id,layer.order,source]).map_err(storage_failure)?;
-                        }
-                    }
-                    Ok(reply)
-                })();
-                if result.is_ok() { tx.commit()?; }
-                Ok(result)
-            }).await.map_err(crate::app::storage_error)??
-        };
-        if !matches!(action, Action::Get | Action::List) {
+                let reply = point(&tx, action, &args);
+                if reply.is_ok() {
+                    tx.commit()?;
+                }
+                Ok(reply)
+            })
+            .await
+            .map_err(crate::app::storage_error)??;
+        if let Some(layer) = read {
+            reply.layer = Some(
+                self.store
+                    .instructions
+                    .file_work(move || {
+                        Ok(observed(
+                            &layer,
+                            thread.as_deref(),
+                            layer.registration_id.is_none(),
+                        ))
+                    })
+                    .await?,
+            );
+        } else {
             reply.changed_by = caller.map(Origin::identity);
         }
-        super::runtime::encode_result(
-            reply,
-            ErrorCode::InvalidState,
-            "Cannot encode instruction layers",
-        )
+        encode(reply)
     }
 
-    async fn layer_read(&self, action: Action, args: LayerArgs) -> Result<LayerResult, ApiError> {
-        let exact = args.thread_id.clone();
-        let (global, local) = self
+    pub(super) async fn layer_list(&self, args: LayerListArgs) -> Result<Value, ApiError> {
+        let scope = format!("layer.list:{}", args.thread_id.as_deref().unwrap_or(""));
+        let expired = || {
+            fail(
+                ErrorCode::CursorExpired,
+                "cursor no longer matches this query",
+            )
+        };
+        let anchor: Option<(u8, i64, String, String)> = args
+            .cursor
+            .as_deref()
+            .map(|token| {
+                let cursor = PageCursor::decode(token, &scope, "", 0, None)?;
+                serde_json::from_str(&cursor.last_sort_key).map_err(|_| expired())
+            })
+            .transpose()?;
+        let static_layers =
+            crate::instructions::static_layers(&self.store.config.current().extra_instructions);
+        let exact = args.thread_id;
+        let after = anchor.as_ref().map(|key| key.0);
+        if after.is_some_and(|stage| stage > if exact.is_some() { 3 } else { 1 }) {
+            return Err(expired());
+        }
+        let limit = args.limit as usize;
+        let rows = self
             .store
             .database
             .call({
                 let exact = exact.clone();
                 move |db| {
-                    Ok((|| -> Result<_, ApiError> {
-                        let local = exact
-                            .as_deref()
-                            .map(|thread| -> Result<_, ApiError> {
-                                Ok((
-                                    agents(db, thread)?,
-                                    scoped_layers(db, Some(thread)).map_err(storage_failure)?,
-                                ))
-                            })
-                            .transpose()?;
-                        let global = if action == Action::List || exact.is_none() {
-                            scoped_layers(db, None).map_err(storage_failure)?
-                        } else {
-                            Vec::new()
-                        };
-                        Ok((global, local))
-                    })())
+                    Ok(layer_page(
+                        db,
+                        exact.as_deref(),
+                        static_layers,
+                        anchor.as_ref(),
+                        limit + 1,
+                    ))
                 }
             })
             .await
             .map_err(crate::app::storage_error)??;
-        let static_layers =
-            crate::instructions::static_layers(&self.store.config.current().extra_instructions);
-        self.store
+        let next_cursor = if rows.len() > limit {
+            let (stage, layer) = &rows[limit - 1];
+            Some(
+                PageCursor {
+                    version: 1,
+                    scope,
+                    filter: String::new(),
+                    last_sort_key: serde_json::to_string(&(
+                        *stage,
+                        layer.order,
+                        &layer.id,
+                        &layer.owner,
+                    ))
+                    .expect("layer cursor encodes"),
+                    watermark: 0,
+                    revision: 0,
+                    encoding: None,
+                }
+                .encode()?,
+            )
+        } else {
+            None
+        };
+        let page = self
+            .store
             .instructions
             .file_work(move || {
-                let mut reply = result();
-                let inspect = |layers: &[Layer], thread: Option<&str>| {
-                    layers
-                        .iter()
-                        .map(|layer| observed(layer, thread, false))
-                        .collect::<Vec<_>>()
-                };
-                let agents_layer = |path| Layer {
-                    id: "agents".into(),
-                    owner: "user".into(),
-                    order: 0,
-                    registration_id: None,
-                    source: LayerSource::File { path },
-                };
-                match (action, local) {
-                    (Action::List, Some((path, scoped))) => {
-                        let mut layers = inspect_static(&static_layers);
-                        layers.extend(inspect(&global, None));
-                        layers.push(observed(&agents_layer(path), exact.as_deref(), true));
-                        layers.extend(inspect(&scoped, exact.as_deref()));
-                        reply.layers = Some(layers);
-                    }
-                    (Action::List, None) => {
-                        let mut layers = inspect_static(&static_layers);
-                        layers.extend(inspect(&global, None));
-                        reply.layers = Some(layers);
-                    }
-                    (Action::Get, Some((path, scoped))) => {
-                        let agents = agents_layer(path);
-                        reply.layer = Some(if matches_key(&agents, &args) {
-                            observed(&agents, exact.as_deref(), true)
-                        } else {
-                            observed(
-                                scoped
-                                    .iter()
-                                    .find(|l| matches_key(l, &args))
-                                    .ok_or_else(missing)?,
-                                exact.as_deref(),
-                                false,
-                            )
-                        });
-                    }
-                    (Action::Get, None) => {
-                        reply.layer = Some(observed(
-                            global
-                                .iter()
-                                .find(|l| matches_key(l, &args))
-                                .ok_or_else(missing)?,
-                            None,
-                            false,
-                        ))
-                    }
-                    _ => unreachable!("read action"),
-                }
-                if serde_json::to_vec(&reply)
-                    .expect("layer result encodes")
-                    .len()
-                    > crate::protocol::MAX_FRAME_BYTES - 1024 * 1024
-                {
-                    return Err(fail(
-                        ErrorCode::InputLimit,
-                        "Instruction layers exceed the response size limit",
-                    ));
-                }
-                Ok(reply)
+                let items = rows
+                    .into_iter()
+                    .take(limit)
+                    .map(|(stage, layer)| {
+                        let mut value = observed(
+                            &layer,
+                            if stage >= 2 { exact.as_deref() } else { None },
+                            stage == 0 || stage == 2,
+                        );
+                        if stage == 0 {
+                            value["scope"] = json!("static");
+                        }
+                        value
+                    })
+                    .collect();
+                Ok(Page { items, next_cursor })
             })
-            .await
+            .await?;
+        encode(page)
     }
+}
+
+fn layer_page(
+    db: &Connection,
+    exact: Option<&str>,
+    configured: Vec<Layer>,
+    anchor: Option<&(u8, i64, String, String)>,
+    fetch: usize,
+) -> Result<Vec<(u8, Layer)>, ApiError> {
+    let project = exact.map(|thread| agents(db, thread)).transpose()?;
+    let mut page = Vec::with_capacity(fetch);
+    // Segments preserve effective order without sorting or reading the other scopes.
+    for stage in 0..=if exact.is_some() { 3 } else { 1 } {
+        if anchor.is_some_and(|key| stage < key.0) {
+            continue;
+        }
+        let after = anchor.filter(|key| stage == key.0);
+        let left = fetch - page.len();
+        if left == 0 {
+            break;
+        }
+        match stage {
+            0 => page.extend(
+                configured
+                    .iter()
+                    .filter(|layer| after.is_none_or(|key| layer.order > key.1))
+                    .take(left)
+                    .cloned()
+                    .map(|layer| (stage, layer)),
+            ),
+            2 => {
+                if after.is_none()
+                    && let Some(path) = project.as_ref()
+                {
+                    page.push((stage, project_layer(path.clone())));
+                }
+            }
+            _ => {
+                let thread = if stage == 3 { exact } else { None };
+                let (order, id, owner) = after.map_or((i64::MIN, "", ""), |key| {
+                    (key.1, key.2.as_str(), key.3.as_str())
+                });
+                let mut stmt = db.prepare_cached("SELECT id,owner,layer_order,source_json,registration_id FROM instruction_layer WHERE thread_id IS ?1 AND (layer_order,id,owner)>(?2,?3,?4) ORDER BY layer_order,id,owner LIMIT ?5").map_err(storage_failure)?;
+                for row in stmt
+                    .query_map(params![thread, order, id, owner, left as i64], read_layer)
+                    .map_err(storage_failure)?
+                {
+                    page.push((stage, row.map_err(storage_failure)?));
+                }
+            }
+        }
+    }
+    Ok(page)
+}
+
+fn encode(value: impl serde::Serialize) -> Result<Value, ApiError> {
+    super::runtime::encode_result(
+        value,
+        ErrorCode::InvalidState,
+        "Cannot encode instruction layers",
+    )
 }

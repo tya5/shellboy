@@ -67,7 +67,7 @@ fn operation_result_schemas(
     result!("history.export", HistoryExportPage);
     result!("thread.get", ThreadDetails);
     result!("layer.add", LayerResult);
-    result!("layer.list", LayerResult);
+    result!("layer.list", Page<Value>);
     result!("layer.get", LayerResult);
     result!("layer.update", LayerResult);
     result!("layer.remove", LayerResult);
@@ -2254,11 +2254,14 @@ args!(LayerArgs {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     registration_id: Option<String>,
 });
+args!(LayerListArgs {
+    #[serde(default)] thread_id: Option<String>,
+    #[serde(default = "list_limit")] limit: u32,
+    #[serde(default)] cursor: Option<String>,
+});
 record!(LayerResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     layer: Option<Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    layers: Option<Vec<Value>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     removed: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2293,7 +2296,7 @@ pub enum Command {
     #[serde(rename = "layer.add")]
     LayerAdd(LayerArgs),
     #[serde(rename = "layer.list")]
-    LayerList(LayerArgs),
+    LayerList(LayerListArgs),
     #[serde(rename = "layer.get")]
     LayerGet(LayerArgs),
     #[serde(rename = "layer.update")]

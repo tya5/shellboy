@@ -117,7 +117,7 @@ pub(super) fn physical_usage(directory: &Path) -> Result<(u64, u64, u64, u64, Op
 mod tests {
     use super::*;
 
-    const LEGACY_QUERIES: [&str; 15] = [
+    const REFERENCE_QUERIES: [&str; 16] = [
         "SELECT COALESCE(SUM(COALESCE(octet_length(token),0)+COALESCE(octet_length(reason),0)+COALESCE(octet_length(trigger_json),0)+COALESCE(octet_length(closed_spill),0)+COALESCE(octet_length(active_spill),0)+COALESCE(octet_length(closed_summary),0)+COALESCE(octet_length(active_summary),0)+COALESCE(octet_length(failure_json),0)+COALESCE(octet_length(outcome),0)+COALESCE(octet_length(result_json),0)+COALESCE(octet_length(ended_at),0)),0) FROM automatic_compaction",
         "SELECT COALESCE(SUM(length(CAST(payload_json AS BLOB))),0) FROM node",
         "SELECT COALESCE(SUM(length(CAST(payload_json AS BLOB))),0) FROM output_item",
@@ -129,6 +129,7 @@ mod tests {
         "SELECT COALESCE(SUM(length(CAST(origin_json AS BLOB))+COALESCE(length(CAST(result_ref_json AS BLOB)),0)),0) FROM operation_receipt",
         "SELECT COALESCE(SUM(length(CAST(arguments_json AS BLOB))),0) FROM tool_call",
         "SELECT COALESCE(SUM(length(CAST(value AS BLOB))),0) FROM app_meta WHERE key LIKE 'summary.part.%' OR key LIKE 'wait.pending.%' OR key LIKE 'compact.result.%' OR key LIKE 'revisit.%'",
+        "SELECT COALESCE(SUM(octet_length(owner)+octet_length(id)+octet_length(registration_id)+octet_length(source_json)),0) FROM instruction_layer",
         "SELECT COALESCE(SUM(length(bytes)),0) FROM output_chunk",
         "SELECT COALESCE(SUM(raw_size),0) FROM managed_file WHERE state<>'deleted'",
         "SELECT COALESCE(SUM(s.dimension*(CASE WHEN s.int8_scale IS NULL THEN 4 ELSE 1 END)),0) FROM embedding_chunk c JOIN index_space s ON s.id=c.space_id",
@@ -153,6 +154,7 @@ mod tests {
 INSERT INTO node(id,kind,created_at,payload_json,payload_bytes)VALUES('n','message','now','{"text":"日本語🌿"}',999);
 INSERT INTO output_item(attempt_id,ordinal,item_type,status,payload_json,node_id)VALUES('a',0,'message','completed','{"text":"audit 日本語"}','n');
 INSERT INTO instruction_snapshot(id,source_path,content_hash,body,created_at)VALUES('i','/fixture','hash','instructions 日本語'||char(0)||'tail','now');
+INSERT INTO instruction_layer(owner,id,registration_id,layer_order,source_json) VALUES('user','fixture','first',0,'{"kind":"text","text":"日本語"}');
 INSERT INTO draft(id,revision,body_json,state,updated_at)VALUES('d',0,'{"text":"draft 🌿"}','editing','now');
 INSERT INTO model_attempt(kind,thread_id,id,turn_id,generation,selection_revision,profile_id,model_id,reasoning_epoch,state,input_manifest_json,error_json,usage_json,started_at)VALUES('conversation','t','a','u',0,0,'p','m',0,'completed','["日本語"]',NULL,'{"tokens":2}','now');
 INSERT INTO event(id,kind,source_json,target_thread_id,payload_ref_json,created_at)VALUES('e','fixture','{"source":"日本語"}','t','{"payload":"🌿"}','now');
@@ -169,11 +171,14 @@ INSERT INTO app_meta(key,value)VALUES('summary.part.fixture','summary 日本語'
 
     fn assert_reference(db: &Connection) {
         let actual = logical_usage(db).unwrap();
-        let expected: Vec<_> = LEGACY_QUERIES.iter().map(|q| sum(db, q).unwrap()).collect();
-        assert_eq!(actual.history, expected[..11].iter().sum::<u64>());
-        assert_eq!(actual.raw, expected[11]);
-        assert_eq!(actual.managed, expected[12]);
-        assert_eq!(actual.index, expected[13] + expected[14]);
+        let expected: Vec<_> = REFERENCE_QUERIES
+            .iter()
+            .map(|q| sum(db, q).unwrap())
+            .collect();
+        assert_eq!(actual.history, expected[..12].iter().sum::<u64>());
+        assert_eq!(actual.raw, expected[12]);
+        assert_eq!(actual.managed, expected[13]);
+        assert_eq!(actual.index, expected[14] + expected[15]);
     }
 
     #[test]
@@ -195,14 +200,14 @@ INSERT INTO app_meta(key,value)VALUES('summary.part.fixture','summary 日本語'
         let before = logical_usage(&db).unwrap().total();
         {
             let tx = db.transaction().unwrap();
-            tx.execute_batch("UPDATE node SET payload_json=NULL,payload_bytes=0; UPDATE output_item SET payload_json='{\"type\":\"tombstone\"}'; DELETE FROM output_chunk; UPDATE managed_file SET state='deleted'; UPDATE model_attempt SET error_json='{\"error\":\"日本語\"}'; UPDATE operation_receipt SET result_ref_json=NULL,reserved_bytes=0; DELETE FROM app_meta WHERE key LIKE 'index.%'; UPDATE index_space SET dimension=11 WHERE id='s1'; DELETE FROM embedding_chunk WHERE id='c3';").unwrap();
+            tx.execute_batch("UPDATE instruction_layer SET source_json='{\"kind\":\"text\",\"text\":\"changed\"}', registration_id='replacement'; UPDATE node SET payload_json=NULL,payload_bytes=0; UPDATE output_item SET payload_json='{\"type\":\"tombstone\"}'; DELETE FROM output_chunk; UPDATE managed_file SET state='deleted'; UPDATE model_attempt SET error_json='{\"error\":\"日本語\"}'; UPDATE operation_receipt SET result_ref_json=NULL,reserved_bytes=0; DELETE FROM app_meta WHERE key LIKE 'index.%'; UPDATE index_space SET dimension=11 WHERE id='s1'; DELETE FROM embedding_chunk WHERE id='c3';").unwrap();
             assert_reference(&tx);
             assert_ne!(logical_usage(&tx).unwrap().total(), before);
             tx.rollback().unwrap();
         }
         assert_reference(&db);
         assert_eq!(logical_usage(&db).unwrap().total(), before);
-        db.execute_batch("DELETE FROM node; DELETE FROM output_item; DELETE FROM instruction_snapshot; DELETE FROM draft; DELETE FROM model_attempt; DELETE FROM event; DELETE FROM receipt; DELETE FROM operation_receipt; DELETE FROM tool_call; DELETE FROM output_chunk; DELETE FROM managed_file; DELETE FROM embedding_chunk; DELETE FROM index_space; DELETE FROM app_meta;").unwrap();
+        db.execute_batch("DELETE FROM node; DELETE FROM output_item; DELETE FROM instruction_snapshot; DELETE FROM instruction_layer; DELETE FROM draft; DELETE FROM model_attempt; DELETE FROM event; DELETE FROM receipt; DELETE FROM operation_receipt; DELETE FROM tool_call; DELETE FROM output_chunk; DELETE FROM managed_file; DELETE FROM embedding_chunk; DELETE FROM index_space; DELETE FROM app_meta;").unwrap();
         assert_reference(&db);
         assert_eq!(logical_usage(&db).unwrap().total(), 0);
     }

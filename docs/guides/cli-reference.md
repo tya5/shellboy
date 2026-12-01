@@ -307,7 +307,7 @@ Archive means finished work can stay out of the default Thread list. New work ma
 | Command | Purpose |
 |---|---|
 | `layer add SCOPE --id LAYER [--owner OWNER] (--file PATH \| --text TEXT) [--order N]` | Add a declaration and return its registration ID. |
-| `layer list SCOPE` | List the effective order (configured files, dynamic global layers, and for a Thread, read-only AGENTS.md and exact-Thread layers), with current source byte counts and fingerprints, not the last request's captured data. |
+| `layer list SCOPE [--limit N] [--cursor TOKEN]` | Page through the effective order (configured files, dynamic global layers, and for a Thread, read-only AGENTS.md and exact-Thread layers), with current source byte counts and fingerprints, not the last request's captured data. Pass `next_cursor` as `--cursor` in the same scope to continue. |
 | `layer get SCOPE --id LAYER [--owner OWNER]` | Read one declaration and its current source observation. |
 | `layer update SCOPE --id LAYER [--owner OWNER] (--file PATH \| --text TEXT) [--order N]` | Replace the source and optionally the order. Returns a new registration ID. |
 | `layer remove SCOPE --id LAYER [--owner OWNER] [--registration R]` | Remove that declaration. If supplied, the registration must still match. |
