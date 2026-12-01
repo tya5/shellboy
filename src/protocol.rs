@@ -147,7 +147,7 @@ fn operation_result_schemas(
     result!("shell.eof", Accepted);
     result!("shell.background", ShellBackgroundResult);
     result!("shell.stop", ShellStopResult);
-    result!("attachment.add", AttachmentDetails);
+    result!("attachment.add", Vec<AttachmentDetails>);
     result!("attachment.list", RecordPage<AttachmentDetails, ThreadScopeFilter>);
     result!("attachment.reload", AttachmentReloadResult);
     result!("attachment.remove", AttachmentRemoveResult);

@@ -1251,7 +1251,7 @@ impl Control {
                             })?;
                         let plan = self
                             .attachments
-                            .plan_add(
+                            .plan_explicit_add(
                                 &thread,
                                 args.paths
                                     .iter()
@@ -1263,7 +1263,6 @@ impl Control {
                                 self.stop.child_token(),
                             )
                             .await?;
-                        self.attachments.validate_explicit_add(&plan)?;
                         self.store.execute_with_plan(request, origin, plan).await
                     }
                     Command::ThreadRewind(args) if args.recovery_run_id.is_some() => {

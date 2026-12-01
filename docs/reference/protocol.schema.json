@@ -19015,50 +19015,11 @@
     },
     "attachment.add": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "properties": {
-        "attachment_id": {
-          "type": "string"
-        },
-        "delivery_status": {
-          "type": "string"
-        },
-        "kind": {
-          "$ref": "#/definitions/AttachmentKind"
-        },
-        "managed": {
-          "type": "boolean"
-        },
-        "path": {
-          "type": "string"
-        },
-        "selected": {
-          "type": "boolean"
-        },
-        "source_node_id": {
-          "type": "string"
-        },
-        "thread_id": {
-          "type": "string"
-        },
-        "unavailable_reason": {
-          "type": [
-            "string",
-            "null"
-          ]
-        }
+      "items": {
+        "$ref": "#/definitions/AttachmentDetails"
       },
-      "required": [
-        "source_node_id",
-        "delivery_status",
-        "attachment_id",
-        "thread_id",
-        "path",
-        "kind",
-        "selected",
-        "managed"
-      ],
-      "title": "AttachmentDetails",
-      "type": "object"
+      "title": "Array_of_AttachmentDetails",
+      "type": "array"
     },
     "attachment.list": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
