@@ -1128,7 +1128,13 @@ fn spill_payload(group: &Group) -> Option<Value> {
                     .and_then(|s| serde_json::from_str::<Value>(s).ok())
                     .unwrap_or(Value::Null);
                 let output_bytes = item.get("output").and_then(Value::as_str).map(str::len);
-                let omitted = json!({"omitted":true,"call_id":call,"output_bytes":output_bytes,"status":body.get("status"),"execution_id":body.get("execution_id"),"exit_code":body.get("exit_code"),"original_node_id":source.id});
+                let mut omitted = json!({"omitted":true,"call_id":call,"output_bytes":output_bytes,"status":body.get("status"),"execution_id":body.get("execution_id"),"exit_code":body.get("exit_code"),"original_node_id":source.id});
+                if let Some(command) = body["execution_id"]
+                    .as_str()
+                    .and_then(|id| crate::control::output::shell_read_command(id, None))
+                {
+                    omitted["output_read"] = json!(command);
+                }
                 output.push(json!({"type":"function_call_output","call_id":call,"output":omitted.to_string()}));
             } else {
                 output.push(item.clone());
@@ -1965,11 +1971,12 @@ mod tests {
     }
     #[test]
     fn spill_placeholder_avoids_repeated_arguments_and_reduces_synthetic_growth() {
+        let execution = "81d14772-5346-4b6b-b4d0-1fa65930a950";
         let mut current = Vec::new();
         let mut previous = Vec::new();
         for i in 0..100 {
             let arguments = json!({"command": format!("{}-{i}", "x".repeat(1000))}).to_string();
-            let result = json!({"status":"exited","execution_id":"e","exit_code":0,"stdout":"あ".repeat(1000)}).to_string();
+            let result = json!({"status":"exited","execution_id":execution,"exit_code":0,"stdout":"あ".repeat(1000)}).to_string();
             let group = Group {
                 sources: vec![
                     source(
@@ -2005,12 +2012,19 @@ mod tests {
                 payload["spill_tools"]["items"][0]["call_id"],
                 format!("c-{i}")
             );
-            assert_eq!(payload["spill_tools"]["items"][0]["execution_id"], "e");
+            assert_eq!(
+                payload["spill_tools"]["items"][0]["execution_id"],
+                execution
+            );
             assert_eq!(
                 payload["spill_tools"]["items"][0]["original_node_id"],
                 format!("result-{i}")
             );
-            assert!(placeholder.get("retrieve").is_none());
+            assert_eq!(
+                placeholder["output_read"],
+                format!("shellboy shell read --execution {execution}")
+            );
+            assert!(placeholder.get("output").is_none());
             assert_eq!(placeholder["original_node_id"], format!("result-{i}"));
             assert_eq!(placeholder["output_bytes"], result.len());
             assert!(placeholder.get("command_arguments").is_none());
