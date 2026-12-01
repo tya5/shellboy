@@ -24,6 +24,18 @@ pub(crate) fn thread_list(
     args: &ThreadListArgs,
 ) -> Result<ThreadListPage> {
     let read_sequence = super::history_observation::next_read_sequence();
+    if let Some(parent) = &args.parent {
+        let exists = connection
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM thread WHERE id=?1 AND deleted_at IS NULL)",
+                [parent],
+                |row| row.get::<_, bool>(0),
+            )
+            .map_err(sql_error)?;
+        if !exists {
+            return Err(error(ErrorCode::ThreadNotFound, "parent Thread not found"));
+        }
+    }
     let root = args
         .root
         .as_ref()
@@ -122,6 +134,12 @@ pub(crate) fn thread_list(
         cursor_filter =
             hash(serde_json::to_vec(&(cursor_filter, name)).expect("serializable awaiting filter"));
     }
+    if let Some(parent) = &args.parent {
+        cursor_filter = hash(
+            serde_json::to_vec(&(cursor_filter, "parent", parent))
+                .expect("serializable parent filter"),
+        );
+    }
     let state = args.state.map(crate::protocol::ThreadListState::as_str);
     let scope = match (order, state) {
         (ThreadListOrder::Updated, Some(state)) => {
@@ -218,7 +236,21 @@ fn observation(
     next_cursor: Option<String>,
     (read_sequence, root_count): (u64, Option<(u64, bool)>),
 ) -> Result<ThreadListPage> {
+    let archive = match args.archived {
+        ArchivedFilter::Exclude => " AND archived_at IS NULL",
+        ArchivedFilter::Include => "",
+        ArchivedFilter::Only => " AND archived_at IS NOT NULL",
+    };
+    let mut has_children = connection
+        .prepare_cached(&format!(
+            "SELECT EXISTS(SELECT 1 FROM thread INDEXED BY thread_parent
+         WHERE parent_thread_id=?1 AND deleted_at IS NULL{archive})"
+        ))
+        .map_err(sql_error)?;
     for item in &mut items {
+        item.has_children = has_children
+            .query_row([&item.thread_id], |row| row.get(0))
+            .map_err(sql_error)?;
         if args.include_descendant_count {
             let lineage = super::thread_lineage::read_roots_tx(
                 connection,
@@ -316,11 +348,17 @@ fn scan_page(
             }
             binds.extend(filter.cwd.iter().map(|cwd| cwd as &dyn rusqlite::ToSql));
             binds.extend(root_json.iter().map(|ids| ids as &dyn rusqlite::ToSql));
+            binds.extend(
+                args.parent
+                    .iter()
+                    .map(|parent| parent as &dyn rusqlite::ToSql),
+            );
             thread_summary::updated_candidate_sql(
                 args.archived,
                 position.is_some(),
                 filter.cwd.is_some(),
                 root_json.is_some(),
+                args.parent.is_some(),
             )
         }
         ThreadListOrder::Created => {
@@ -336,11 +374,17 @@ fn scan_page(
             if let Some(name) = &args.awaiting {
                 binds.push(name);
             }
+            binds.extend(
+                args.parent
+                    .iter()
+                    .map(|parent| parent as &dyn rusqlite::ToSql),
+            );
             thread_summary::created_page_sql(
                 args.archived,
                 position.map(|(time, _)| time),
                 filter.state,
                 args.awaiting.is_some(),
+                args.parent.is_some(),
             )
         }
     };
@@ -799,8 +843,13 @@ mod tests {
                 second.items[0].thread_id,
                 format!("t{:06}", num_threads - 200)
             );
-            let sql =
-                thread_summary::updated_candidate_sql(ArchivedFilter::Include, true, false, false);
+            let sql = thread_summary::updated_candidate_sql(
+                ArchivedFilter::Include,
+                true,
+                false,
+                false,
+                false,
+            );
             let mut statement = db.prepare(&sql).unwrap();
             let rows = statement
                 .query_map(

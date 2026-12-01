@@ -26,6 +26,7 @@ fn list(ui: &mut UiState, ids: &[&str]) {
             .iter()
             .enumerate()
             .map(|(position, id)| ThreadSummary {
+                has_children: false,
                 title_fallback: None,
                 descendants: None,
                 title_truncated: false,
@@ -207,6 +208,7 @@ fn background_success_updates_the_list_and_invalidates_old_pages_without_switchi
         generation: old,
         requested_cursor: None,
         threads: vec![ThreadSummary {
+            has_children: false,
             title_fallback: None,
             descendants: None,
             title_truncated: false,

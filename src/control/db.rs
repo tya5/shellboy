@@ -3975,6 +3975,7 @@ mod thread_list_plan_tests {
         let page = thread_list(
             &db,
             &ThreadListArgs {
+                parent: None,
                 root: None,
                 include_descendant_count: false,
                 include_activity: false,
@@ -4018,6 +4019,7 @@ mod thread_list_plan_tests {
             db.execute("INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,state,created_at,result_json) VALUES(?1,?1,'{}',?2,?3,'applied','now','{\"reply\":{\"state\":\"pending\"},\"ask_name\":\"human\",\"to_human\":true}')", params![format!("r{id}"), id, node]).unwrap();
         }
         let args = |cursor| ThreadListArgs {
+            parent: None,
             root: None,
             include_descendant_count: false,
             include_activity: false,
@@ -4064,6 +4066,7 @@ mod thread_list_plan_tests {
             thread_list(
                 db,
                 &ThreadListArgs {
+                    parent: None,
                     root: None,
                     include_descendant_count: false,
                     include_activity: false,
@@ -4164,6 +4167,7 @@ mod thread_list_plan_tests {
                 Some(&Some("2".into())),
                 None,
                 false,
+                false,
             );
             let mut statement = db.prepare(&sql).unwrap();
             let ids = statement
@@ -4241,6 +4245,7 @@ mod activity_list_tests {
             let page = thread_list(
                 &db,
                 &ThreadListArgs {
+                    parent: None,
                     root: None,
                     include_descendant_count: false,
                     include_activity: false,

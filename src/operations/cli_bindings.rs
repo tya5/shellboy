@@ -302,6 +302,7 @@ const MEANINGS: &[Meaning] = &[
         OperationId::ThreadList,
         &["thread", "list"],
         &[
+            ("parent", FieldId::Parent),
             ("limit", FieldId::Limit),
             ("cursor", FieldId::Cursor),
             ("query", FieldId::Query),

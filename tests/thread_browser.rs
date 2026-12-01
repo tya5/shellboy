@@ -3,6 +3,7 @@ use shellboy::{config::Config, protocol::ThreadSummary, ui::*};
 
 fn item(id: &str, parent: Option<&str>) -> ThreadSummary {
     ThreadSummary {
+        has_children: false,
         title_fallback: None,
         descendants: None,
         title_truncated: false,

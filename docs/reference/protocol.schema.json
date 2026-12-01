@@ -16598,6 +16598,12 @@
         "order": {
           "$ref": "#/definitions/ThreadListOrder"
         },
+        "parent": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "query": {
           "default": null,
           "type": [
@@ -16978,6 +16984,9 @@
           "description": "False if the excerpt scan ended before reaching older selected history.",
           "type": "boolean"
         },
+        "has_children": {
+          "type": "boolean"
+        },
         "last_end_message": {
           "default": null
         },
@@ -17049,6 +17058,7 @@
         }
       },
       "required": [
+        "has_children",
         "awaiting_replies",
         "awaiting_replies_count_exact",
         "awaiting_thread_count_exact",

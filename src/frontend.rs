@@ -4386,6 +4386,7 @@ mod stream_tests {
         let ui_thread = std::thread::current().id();
         let rows = vec![
             ThreadSummary {
+                has_children: false,
                 title_fallback: None,
                 descendants: None,
                 title_truncated: false,
@@ -4418,6 +4419,7 @@ mod stream_tests {
                 excerpt_complete: true,
             },
             ThreadSummary {
+                has_children: false,
                 title_fallback: None,
                 descendants: None,
                 title_truncated: false,
