@@ -875,6 +875,12 @@ const MEANINGS: &[Meaning] = &[
     (OperationId::ConfigInit, &["config", "init"], &[], None),
     (OperationId::ConfigCheck, &["config", "check"], &[], None),
     (
+        OperationId::ConfigMigrateInstructions,
+        &["config", "migrate-instructions"],
+        &[],
+        None,
+    ),
+    (
         OperationId::DocsList,
         &["docs", "list"],
         &[

@@ -985,8 +985,16 @@ fallback glyphs and reserves wider character widths.
 Optionally register short, trusted common guidance for every Thread:
 
 ```toml
-extra_instructions = ["/absolute/path/to/team-guide.md", "/absolute/path/to/user-guide.md"]
+instruction_layers = [
+  { id = "user.team-guide", owner = "user", order = 0, source = { inclusion = "full", path = "/absolute/path/to/team-guide.md" } },
+]
 ```
+
+Existing configurations with `extra_instructions` must be converted once while the
+owner is stopped: run `shellboy config migrate-instructions` with the same config
+and data directory flags. It rewrites the selected config in one hash-checked
+edit, preserves order and repeated references, and does not read the instruction
+files. Remove `studio.agent-guide` to opt out of the migrated Studio pointer.
 
 Only listed files apply. The default is an empty list. Use absolute UTF-8 paths (maximum 4096 bytes each), at most
 eight files and 8192 UTF-8 bytes per file. On a new Turn, an unreadable, missing, nonregular, oversized or
@@ -994,7 +1002,7 @@ invalid-UTF-8 file is skipped. Other readable common files still apply in order,
 These files are developer instructions sent to the selected provider; do not register secrets.
 
 After obtaining the user's confirmation, use `config get` and hash-checked `config set` to update
-`extra_instructions` as a JSON array of paths. Preserve other entries and ordering. A live edit affects the next
+`instruction_layers` as a JSON array of declarations. Preserve other entries and ordering. A live edit affects the next
 new Turn, not an already prepared Turn. If the file was edited by hand, use its current `file.content_hash` and
 submit the desired value with `config set` to bring the running owner up to date. It can report `written: false`
 and `applied_to_running_owner: true` together. There is no file watcher; restart-only settings are unchanged.

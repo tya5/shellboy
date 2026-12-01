@@ -653,10 +653,10 @@ async fn turn_instructions(
     let (prepared, warnings) = control
         .store
         .instructions
-        .prepare_with_extra(
+        .prepare_with_global_layers(
             snapshot.cwd.clone(),
             snapshot.agents.clone(),
-            control.store.config.current().extra_instructions,
+            control.store.config.current().instruction_layers,
         )
         .await?;
     let body = prepared.as_ref().map(|value| {

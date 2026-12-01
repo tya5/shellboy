@@ -180,8 +180,8 @@ the current Turn's snapshot. The provenance header itself adds no authority.
 
 ### Registering common instruction files
 
-Ask for the user's confirmation before registering an external component's common instructions. `extra_instructions`
-is an explicit ordered array of absolute UTF-8 paths; preserve other registrations when using hash-checked
+Ask for the user's confirmation before registering an external component's common instructions. `instruction_layers`
+is an explicit ordered list of file declarations; preserve other registrations when using hash-checked
 `config.set`. No directory discovery occurs. At most eight regular UTF-8 files of 8192 bytes each are accepted.
 They apply to all Threads as developer instructions before the per-Thread role, beginning with the next prepared
 Turn. Same-Turn retries/tool calls keep saved text. An unreadable file is skipped, not a reason to stop the Run.

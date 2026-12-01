@@ -762,6 +762,11 @@ fn operation_label_for(
         OperationId::ConfigCheck => {
             local!(language, "設定 · 接続確認", "Config · Check connection")
         }
+        OperationId::ConfigMigrateInstructions => local!(
+            language,
+            "設定 · 指示レイヤー移行",
+            "Config · Migrate instruction layers"
+        ),
         OperationId::DocsList => local!(language, "ガイド · 一覧", "Guides · List"),
         OperationId::DocsGet => local!(language, "ガイド · 本文", "Guides · Text"),
         OperationId::DocsSearch => local!(language, "ガイド · 検索", "Guides · Search"),
@@ -1222,6 +1227,11 @@ fn operation_meaning_for(
             language,
             "設定ファイルと環境変数を読み、既定接続のモデル一覧を取得して設定を確認します。実行中の所有者への反映は再起動時です。",
             "Read config and environment and fetch models from the default connection. Changes reach the running owner on restart."
+        ),
+        OperationId::ConfigMigrateInstructions => local!(
+            language,
+            "保存した共通指示を順序を保って指示レイヤーに移行します。",
+            "Migrate saved common instructions to layers without changing their order."
         ),
         OperationId::DocsList => local!(
             language,

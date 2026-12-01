@@ -12,15 +12,23 @@ impl Config {
                 "summary_max_chars must be a positive integer when set",
             ));
         }
-        if self.extra_instructions.len() > 8
-            || self.extra_instructions.iter().any(|path| {
-                !path.is_absolute() || path.to_str().is_none() || path.as_os_str().len() > 4096
-            })
-        {
+        if self.instruction_layers.len() > 8 {
             return Err(invalid(
-                "extra_instructions",
-                "list at most 8 absolute UTF-8 file paths, each at most 4096 bytes",
+                "instruction_layers",
+                "at most eight global instruction layers are supported",
             ));
+        }
+        let mut ids = std::collections::BTreeSet::new();
+        for layer in &self.instruction_layers {
+            layer
+                .validate_global()
+                .map_err(|reason| invalid("instruction_layers", reason))?;
+            if !ids.insert(&layer.id) {
+                return Err(invalid(
+                    "instruction_layers",
+                    "duplicate instruction layer ID",
+                ));
+            }
         }
         self.docs
             .validate()
