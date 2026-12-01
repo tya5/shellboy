@@ -291,6 +291,7 @@ pub(crate) enum FieldId {
     ThreadListState,
     Awaiting,
     PendingReplies,
+    ReplyState,
     OwedBy,
     AskedBy,
     RecipientName,
@@ -1032,6 +1033,14 @@ pub(crate) const FIELD_SPECS: &[FieldSpec] = &[
         label: "返信待ち",
         help: "返信待ちの依頼だけを一覧します。",
         kind: FieldType::Boolean,
+        discovery: Discovery::None,
+    },
+    FieldSpec {
+        id: FieldId::ReplyState,
+        default_origin: DefaultOrigin::None,
+        label: "返信状態",
+        help: "受信した依頼を返信状態で絞ります。",
+        kind: FieldType::Choice,
         discovery: Discovery::None,
     },
     FieldSpec {
@@ -2177,6 +2186,7 @@ pub(crate) const SPECS: &[OperationSpec] = &[
         route: Route::Owner,
         fields: &[
             FieldId::PendingReplies,
+            FieldId::ReplyState,
             FieldId::OwedBy,
             FieldId::AskedBy,
             FieldId::RecipientName,

@@ -499,6 +499,7 @@ const MEANINGS: &[Meaning] = &[
         &["message", "list"],
         &[
             ("awaiting", FieldId::PendingReplies),
+            ("reply_state", FieldId::ReplyState),
             ("owed_by_thread_id", FieldId::OwedBy),
             ("asked_by_thread_id", FieldId::AskedBy),
             ("to", FieldId::RecipientName),

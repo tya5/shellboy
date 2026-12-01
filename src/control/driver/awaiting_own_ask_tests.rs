@@ -316,6 +316,7 @@ async fn ask_back_keeps_duty_open_and_the_answering_run_owes_it_once() {
         let listed = f
             .execute(
                 Command::MessageList(MessageListArgs {
+                    reply_state: None,
                     owed_by_thread_id: Some("worker".into()),
                     asked_by_thread_id: None,
                     to: None,
@@ -400,6 +401,26 @@ async fn ask_back_keeps_duty_open_and_the_answering_run_owes_it_once() {
         let reply = f.reply_fact(&duty).await.0;
         assert_eq!(reply["state"], "ignored");
         assert!(reply.get("reminded_at").is_none());
+        let ignored = f
+            .execute(
+                Command::MessageList(MessageListArgs {
+                    reply_state: Some(crate::protocol::MessageListReplyState::Ignored),
+                    owed_by_thread_id: Some("worker".into()),
+                    asked_by_thread_id: None,
+                    to: None,
+                    limit: 10,
+                    cursor: None,
+                }),
+                None,
+            )
+            .await;
+        let item = ignored["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["message_id"] == duty)
+            .expect("ignored duty is listed");
+        assert_eq!(item["reply"], reply);
         f.shutdown().await;
     }
 }

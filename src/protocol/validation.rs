@@ -1216,6 +1216,15 @@ impl Command {
                 optional_nonempty(a.cursor.as_deref(), "cursor")?;
                 optional_nonempty(a.asked_by_thread_id.as_deref(), "asked_by_thread_id")?;
                 optional_nonempty(a.owed_by_thread_id.as_deref(), "owed_by_thread_id")?;
+                if a.reply_state
+                    .is_some_and(|state| state != MessageListReplyState::Awaiting)
+                    && a.owed_by_thread_id.is_none()
+                    && a.to.is_none()
+                {
+                    return Err(invalid(
+                        "terminal reply states require owed_by_thread_id or to",
+                    ));
+                }
                 if a.owed_by_thread_id.is_some() && a.to.is_some() {
                     return Err(invalid(
                         "owed_by_thread_id selects unnamed duties and cannot be combined with to",

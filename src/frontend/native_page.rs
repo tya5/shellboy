@@ -87,6 +87,7 @@ fn pending_message(row: &crate::protocol::HistoryWindowPendingMessage) -> Pendin
 async fn human_duties(owner: &Owner<'_>, thread: &str) -> Result<Vec<ReplyTarget>, ApiError> {
     let page: crate::protocol::RecordPage<Value, Value> = owner
         .call(Command::MessageList(MessageListArgs {
+            reply_state: None,
             owed_by_thread_id: None,
             asked_by_thread_id: Some(thread.to_owned()),
             to: Some("human".into()),

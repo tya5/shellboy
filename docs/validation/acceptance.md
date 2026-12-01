@@ -73,3 +73,8 @@ the v0.18.0 landing tip.
 
 Earlier records are in the [validation history](acceptance-history.md), including
 [hosted results for cfe1aaa](acceptance-history.md#core-v0180-source-checkpoint-cfe1aaa).
+
+## Received asks by reply state (#520)
+
+- 2026-12-01, macOS arm64: formatting, generated protocol schema, locked test compilation, test layout and watchdog checks passed. The focused integration test passed (1/1) for named inbox selection and exact `message get` reply parity; the focused driver test passed (1/1) for open and ignored Thread duties.
+- Hosted, installed, and real-user validation were not run locally.

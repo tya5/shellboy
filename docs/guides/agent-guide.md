@@ -214,6 +214,13 @@ After context loss, run `shellboy message list --awaiting --owed-by-thread THREA
 to find duties this Thread owes; `thread get` shows the `pending_replies` counts
 and lists duties in `pending_replies.awaiting_own_ask`.
 
+To check whether a received ask is already closed, use
+`shellboy message list --owed-by-thread THREAD_ID --reply-state replied`
+(or `--to NAME` for a named inbox). Select `withdrawn` or `ignored` for those
+outcomes. Each row carries the same `reply.state` and, when answered,
+`reply.node_id` as `message get`. `--reply-state awaiting` is equivalent to
+`--awaiting`; a missing row on one page is not proof of a reply.
+
 Asking back keeps your duty open. If your Run ends while a question you sent
 after receiving the request (`message ask --to NAME` or `--thread ID`) is still
 unanswered, the duty becomes `awaiting_own_ask` instead of being reminded or
