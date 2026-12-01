@@ -184,13 +184,15 @@ impl InstructionLoader {
                 let LayerSource::Full { path } = layer.source;
                 match read_extra(&path) {
                     Ok(body) => head.extra.push(CapturedFile {
-                        id: Some(layer.id),
-                        owner: Some(layer.owner),
-                        order: Some(layer.order),
-                        inclusion: Some("full".into()),
-                        hash: crate::digest::sha256_hex(&body),
-                        bytes: body.len(),
-                        path,
+                        metadata: FileMetadata {
+                            id: Some(layer.id),
+                            owner: Some(layer.owner),
+                            order: Some(layer.order),
+                            inclusion: Some("full".into()),
+                            hash: crate::digest::sha256_hex(&body),
+                            bytes: body.len(),
+                            path,
+                        },
                         body,
                     }),
                     Err(reason) => warnings.push(crate::protocol::InstructionWarning {
@@ -396,6 +398,13 @@ pub(crate) struct CapturedHead {
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct CapturedFile {
+    #[serde(flatten)]
+    metadata: FileMetadata,
+    pub(crate) body: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct FileMetadata {
     #[serde(skip_serializing_if = "Option::is_none")]
     id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -409,7 +418,6 @@ pub(crate) struct CapturedFile {
     hash: String,
     #[serde(default)]
     bytes: usize,
-    pub(crate) body: String,
 }
 
 #[derive(PartialEq, Eq, serde::Serialize)]
@@ -451,33 +459,99 @@ impl CapturedHead {
             extra: self
                 .extra
                 .iter()
-                .map(|file| (file.path.as_path(), crate::digest::sha256_hex(&file.body)))
+                .map(|file| {
+                    (
+                        file.metadata.path.as_path(),
+                        crate::digest::sha256_hex(&file.body),
+                    )
+                })
                 .collect(),
         }
     }
 
-    pub(crate) fn file_metadata(&self) -> Vec<serde_json::Value> {
-        self.extra
-            .iter()
-            .map(|file| {
-                let mut metadata =
-                    serde_json::json!({"path":file.path,"bytes":file.bytes,"hash":file.hash});
-                if let Some(id) = &file.id {
-                    metadata["id"] = serde_json::json!(id);
-                }
-                if let Some(owner) = file.owner {
-                    metadata["owner"] = serde_json::json!(owner);
-                }
-                if let Some(order) = file.order {
-                    metadata["order"] = order.into();
-                }
-                if let Some(inclusion) = &file.inclusion {
-                    metadata["inclusion"] = serde_json::json!(inclusion);
-                }
-                metadata
-            })
-            .collect()
+    pub(crate) fn file_metadata(&self) -> Vec<&FileMetadata> {
+        self.extra.iter().map(|file| &file.metadata).collect()
     }
+}
+
+impl CapturedFile {
+    pub(crate) fn path(&self) -> &std::path::Path {
+        &self.metadata.path
+    }
+}
+
+// The codec owns the envelope and the only SQL projection of its metadata.
+// SQLite returns just the selected fields, not a copy of any instruction body.
+const GLOBAL_METADATA_PROJECTION: &str = "
+SELECT CASE WHEN json_type(document, '$.extra') = 'array' THEN (
+    SELECT json_group_array(CASE WHEN type = 'object' THEN json_object(
+        'id', value -> '$.id', 'owner', value -> '$.owner', 'order', value -> '$.order',
+        'inclusion', value -> '$.inclusion', 'path', value -> '$.path',
+        'hash', value -> '$.hash', 'bytes', value -> '$.bytes') END)
+    FROM json_each(document, '$.extra')
+) END FROM (
+    SELECT CASE WHEN substr(digest,1,length(?2))=?2 AND substr(body,1,length(?3))=?3
+                     AND json_valid(substr(body,length(?3)+1))
+                THEN substr(body,length(?3)+1) END AS document
+    FROM latest
+)";
+
+fn read_projected_metadata(
+    db: &rusqlite::Connection,
+    latest: &str,
+    key: &str,
+) -> rusqlite::Result<Vec<FileMetadata>> {
+    use rusqlite::OptionalExtension;
+    let query = format!("WITH latest(body,digest) AS ({latest}) {GLOBAL_METADATA_PROJECTION}");
+    let metadata = db
+        .query_row(
+            &query,
+            (key, BUNDLE_HASH_PREFIX, BUNDLE_BODY_PREFIX),
+            |row| row.get::<_, Option<String>>(0),
+        )
+        .optional()?
+        .flatten();
+    Ok(metadata
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default())
+}
+
+pub(crate) fn latest_global_metadata(
+    db: &rusqlite::Connection,
+    thread: &str,
+) -> rusqlite::Result<Vec<FileMetadata>> {
+    read_projected_metadata(
+        db,
+        "SELECT s.body,s.content_hash FROM turn t
+        JOIN instruction_snapshot s ON s.id=t.instruction_snapshot_id
+        WHERE t.thread_id=?1 ORDER BY t.created_at DESC,t.rowid DESC LIMIT 1",
+        thread,
+    )
+}
+
+#[test]
+fn global_metadata_projection_does_not_require_a_decodable_request_head() {
+    let db = rusqlite::Connection::open_in_memory().unwrap();
+    let projection = |body: &str| {
+        read_projected_metadata(
+            &db,
+            "SELECT ?1, ?2 || 'fixture'",
+            &format!("{BUNDLE_BODY_PREFIX}{body}"),
+        )
+    };
+    let files = projection(r#"{"preamble":false,"components":0,"local":{"private":true},"extra":[{"path":"public.md","hash":"digest","bytes":12,"body":"not metadata"}]}"#).unwrap();
+    assert_eq!(
+        serde_json::to_value(files).unwrap(),
+        serde_json::json!([
+            {"path":"public.md","hash":"digest","bytes":12}
+        ])
+    );
+    assert!(
+        projection(r#"{"extra":[{"path":[1],"hash":"digest","bytes":12}]}"#)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(projection("{malformed").unwrap().is_empty());
 }
 
 impl FileFacts<'_> {
@@ -622,7 +696,7 @@ mod extra_tests {
         );
         let body = snapshot;
         assert_eq!(body.extra[0].body, "first");
-        assert_eq!(body.extra[1].bytes, 8192);
+        assert_eq!(body.extra[1].metadata.bytes, 8192);
         assert_eq!(body.extra.len(), 2);
         assert!(body.local.is_none());
     }

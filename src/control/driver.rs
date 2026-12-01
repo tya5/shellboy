@@ -685,9 +685,6 @@ async fn turn_instructions(
     let size = head.local.as_ref().map(|text| text.len() as i64);
     control.store.database.call(move|db| {
         let tx=db.transaction()?;
-        if let Some(winner) = saved(&tx, &turn)? {
-            return Ok(Some(decode(winner)?));
-        }
         let (thread,run):(String,String)=tx.query_row("SELECT thread_id,run_id FROM turn WHERE id=?1",[&turn],|r|Ok((r.get(0)?,r.get(1)?)))?;
         let previous:Option<Saved>=tx.query_row("SELECT s.source_path,s.content_hash,s.observed_size,s.id,s.body FROM turn t JOIN instruction_snapshot s ON s.id=t.instruction_snapshot_id WHERE t.thread_id=?1 AND t.id<>?2 ORDER BY t.created_at DESC,t.rowid DESC LIMIT 1",params![thread,turn],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))).optional()?;
         let reused=previous.as_ref().filter(|(p,h,_,_,_)|*p==path&&*h==hash).map(|(_,_,_,id,_)|id.clone());
