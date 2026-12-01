@@ -2628,11 +2628,24 @@ async fn working_instruction_header_preserves_empty_and_original_snapshots() {
             }),
         )
         .await;
-        let turn = first["turn_id"].as_str().unwrap().to_owned();
         let sent = incoming(&control, &mut receive).await;
         assert_working_instructions(&sent.body, &source, original);
-        sent.reply.send((200, answer("first done"))).unwrap();
+        sent.reply
+            .send((200, answer_with_usage("first done", 13)))
+            .unwrap();
         settled(&control, &thread).await;
+        let details = request(
+            &control,
+            Command::ThreadGet(shellboy::protocol::ThreadGetArgs {
+                thread_id: Some(thread.clone()),
+                display: false,
+            }),
+        )
+        .await;
+        let attempt = details["context_usage"]["last_successful_attempt"]["attempt_id"]
+            .as_str()
+            .expect("settled first attempt in Thread usage")
+            .to_owned();
         std::fs::write(&source, "edited at the same source").unwrap();
         let next = request(
             &control,
@@ -2650,18 +2663,6 @@ async fn working_instruction_header_preserves_empty_and_original_snapshots() {
         assert_ne!(next["turn_id"], first["turn_id"]);
         let sent = incoming(&control, &mut receive).await;
         assert_working_instructions(&sent.body, &source, "edited at the same source");
-        let attempt = control
-            .store
-            .database
-            .call(move |db| {
-                Ok(db.query_row(
-                    "SELECT id FROM model_attempt WHERE turn_id=?1 AND kind='conversation'",
-                    [turn],
-                    |row| row.get::<_, String>(0),
-                )?)
-            })
-            .await
-            .unwrap();
         let replay = execute(
             RequestOptions {
                 thread_id: thread.clone(),

@@ -646,22 +646,13 @@ async fn turn_instructions(
     snapshot: &Snapshot,
 ) -> Result<Option<crate::instructions::CapturedHead>, ApiError> {
     use crate::instructions::CapturedHead;
-    type Saved = (String, String, Option<i64>, String, String);
-    fn saved(db: &rusqlite::Connection, turn: &str) -> rusqlite::Result<Option<Saved>> {
-        db.query_row("SELECT s.source_path,s.content_hash,s.observed_size,s.id,s.body FROM turn t JOIN instruction_snapshot s ON s.id=t.instruction_snapshot_id WHERE t.id=?1",[turn], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))).optional()
-    }
-    fn decode((_, hash, size, _, body): Saved) -> Result<CapturedHead, ApiError> {
-        CapturedHead::decode(body, &hash, size.is_some())
-    }
     let turn = snapshot.turn.clone();
-    if let Some(row) = control
-        .store
-        .database
-        .call(move |db| Ok(saved(db, &turn)?))
-        .await
-        .map_err(storage_error)?
-    {
-        return decode(row).map(Some);
+    let saved = control.store.database.call(move |db| Ok(db.query_row(
+        "SELECT s.body,s.content_hash,s.observed_size FROM turn t JOIN instruction_snapshot s ON s.id=t.instruction_snapshot_id WHERE t.id=?1",
+        [turn], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, Option<i64>>(2)?))
+    ).optional()?)).await.map_err(storage_error)?;
+    if let Some((body, hash, size)) = saved {
+        return CapturedHead::decode(body, &hash, size.is_some()).map(Some);
     }
     let thread = snapshot.thread.clone();
     let components = control.store.database.call(move |db| {
@@ -686,21 +677,22 @@ async fn turn_instructions(
     control.store.database.call(move|db| {
         let tx=db.transaction()?;
         let (thread,run):(String,String)=tx.query_row("SELECT thread_id,run_id FROM turn WHERE id=?1",[&turn],|r|Ok((r.get(0)?,r.get(1)?)))?;
-        let previous:Option<Saved>=tx.query_row("SELECT s.source_path,s.content_hash,s.observed_size,s.id,s.body FROM turn t JOIN instruction_snapshot s ON s.id=t.instruction_snapshot_id WHERE t.thread_id=?1 AND t.id<>?2 ORDER BY t.created_at DESC,t.rowid DESC LIMIT 1",params![thread,turn],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))).optional()?;
-        let reused=previous.as_ref().filter(|(p,h,_,_,_)|*p==path&&*h==hash).map(|(_,_,_,id,_)|id.clone());
-        let previous_files = previous.and_then(|(path, hash, size, _, body)| CapturedHead::decode(body, &hash, size.is_some()).ok().map(|head| (path,head)));
-        let before = previous_files.as_ref().map(|(path,head)| head.file_facts(path));
-        let after = head.file_facts(&path);
-        let had_files = before.as_ref().is_some_and(|facts| facts.any_present());
-        let has_files = after.any_present();
-        if (had_files || has_files) && before.as_ref() != Some(&after) {
-            use super::notification::{Fact,Observation};
-            let observation=if !has_files {Observation::Removed} else if !had_files {Observation::FirstSeen} else {Observation::Updated};
-            super::context::record_fact(&tx,&thread,"instructions_observed",json!({"kind":"shellboy","run_id":run}),json!({"before":before,"after":after}),&now(),Fact::InstructionsObserved{observation})?;
-        }
-        let snapshot_id=match reused {
-            Some(previous)=>previous,
-            None=>{
+        let previous:Option<(String,String,String)>=tx.query_row("SELECT s.source_path,s.content_hash,s.id FROM turn t JOIN instruction_snapshot s ON s.id=t.instruction_snapshot_id WHERE t.thread_id=?1 AND t.id<>?2 ORDER BY t.created_at DESC,t.rowid DESC LIMIT 1",params![thread,turn],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?;
+        let snapshot_id=match previous {
+            Some((previous_path, previous_hash, snapshot_id)) if previous_path == path && previous_hash == hash => snapshot_id,
+            previous=>{
+                let before = match previous {
+                    Some((path, _, id)) => crate::instructions::saved_file_facts(&tx, &id, path)?,
+                    None => None,
+                };
+                let after = head.file_facts(path.clone());
+                let had_files = before.as_ref().is_some_and(|facts| facts.any_present());
+                let has_files = after.any_present();
+                if (had_files || has_files) && before.as_ref() != Some(&after) {
+                    use super::notification::{Fact,Observation};
+                    let observation=if !has_files {Observation::Removed} else if !had_files {Observation::FirstSeen} else {Observation::Updated};
+                    super::context::record_fact(&tx,&thread,"instructions_observed",json!({"kind":"shellboy","run_id":run}),json!({"before":before,"after":after}),&now(),Fact::InstructionsObserved{observation})?;
+                }
                 let snapshot_id = id();
                 tx.execute("INSERT INTO instruction_snapshot(id,source_path,content_hash,body,observed_size,created_at) VALUES(?1,?2,?3,?4,?5,?6)",params![snapshot_id,path,hash,body,size,now()])?;
                 snapshot_id

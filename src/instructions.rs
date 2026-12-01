@@ -170,6 +170,7 @@ impl InstructionLoader {
         let local = self.prepare(cwd, source_path).await?;
         let mut head = CapturedHead {
             preamble: Some(preamble.into()),
+            local_hash: local.as_ref().map(|s| s.hash.clone()),
             local: local.map(|s| s.body.to_string()),
             components,
             extra: Vec::new(),
@@ -392,6 +393,8 @@ pub(crate) struct CapturedHead {
     #[serde(default)]
     pub(crate) extra: Vec<CapturedFile>,
     pub(crate) local: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) local_hash: Option<String>,
     #[serde(default)]
     pub(crate) components: Vec<ComponentLayer>,
 }
@@ -403,8 +406,18 @@ pub(crate) struct CapturedFile {
     pub(crate) body: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct FileMetadata {
+// The declared Rust field names are also their persisted JSON keys.
+macro_rules! file_metadata {
+    ($($(#[$attr:meta])* $vis:vis $field:ident: $ty:ty),+ $(,)?) => {
+        #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+        pub(crate) struct FileMetadata {
+            $($(#[$attr])* $vis $field: $ty),+
+        }
+        const METADATA_FIELDS: &[&str] = &[$(stringify!($field)),+];
+    };
+}
+
+file_metadata! {
     #[serde(skip_serializing_if = "Option::is_none")]
     id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -421,11 +434,33 @@ pub(crate) struct FileMetadata {
 }
 
 #[derive(PartialEq, Eq, serde::Serialize)]
-pub(crate) struct FileFacts<'a> {
-    path: &'a str,
+pub(crate) struct FileFacts {
+    path: String,
     hash: Option<String>,
     present: bool,
-    extra: Vec<(&'a std::path::Path, String)>,
+    extra: Vec<(PathBuf, String)>,
+}
+
+impl FileFacts {
+    fn new<'a>(
+        path: String,
+        hash: Option<String>,
+        present: bool,
+        extra: impl Iterator<Item = &'a FileMetadata>,
+    ) -> Self {
+        Self {
+            path,
+            hash,
+            present,
+            extra: extra
+                .map(|file| (file.path.clone(), file.hash.clone()))
+                .collect(),
+        }
+    }
+
+    pub(crate) fn any_present(&self) -> bool {
+        self.present || !self.extra.is_empty()
+    }
 }
 
 impl CapturedHead {
@@ -451,22 +486,13 @@ impl CapturedHead {
         })
     }
 
-    pub(crate) fn file_facts<'a>(&'a self, path: &'a str) -> FileFacts<'a> {
-        FileFacts {
+    pub(crate) fn file_facts(&self, path: String) -> FileFacts {
+        FileFacts::new(
             path,
-            hash: self.local.as_ref().map(crate::digest::sha256_hex),
-            present: self.local.is_some(),
-            extra: self
-                .extra
-                .iter()
-                .map(|file| {
-                    (
-                        file.metadata.path.as_path(),
-                        crate::digest::sha256_hex(&file.body),
-                    )
-                })
-                .collect(),
-        }
+            self.local_hash.clone(),
+            self.local.is_some(),
+            self.extra.iter().map(|file| &file.metadata),
+        )
     }
 
     pub(crate) fn file_metadata(&self) -> Vec<&FileMetadata> {
@@ -480,43 +506,103 @@ impl CapturedFile {
     }
 }
 
-// The codec owns the envelope and the only SQL projection of its metadata.
-// SQLite returns just the selected fields, not a copy of any instruction body.
-const GLOBAL_METADATA_QUERY: &str = "
-WITH latest(body, digest) AS (
-    SELECT s.body,s.content_hash FROM turn t
-    JOIN instruction_snapshot s ON s.id=t.instruction_snapshot_id
-    WHERE t.thread_id=?1 ORDER BY t.created_at DESC,t.rowid DESC LIMIT 1
+enum FileSnapshot<'a> {
+    Exact(&'a str),
+    Latest(&'a str),
+}
+
+struct ProjectedFiles {
+    local_hash: Option<String>,
+    local_present: bool,
+    extra: Vec<FileMetadata>,
+}
+
+// Select either an exact snapshot for comparison or the latest for Thread details.
+// SQLite projects metadata without returning any instruction text to Rust.
+fn projected_files(
+    db: &rusqlite::Connection,
+    source: FileSnapshot<'_>,
+) -> rusqlite::Result<Option<ProjectedFiles>> {
+    use rusqlite::OptionalExtension;
+    static QUERY: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        let fields = METADATA_FIELDS
+            .iter()
+            .map(|key| format!("'{key}', value -> '$.{key}'"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!("
+WITH saved AS (
+    SELECT body, content_hash, observed_size FROM instruction_snapshot WHERE id = COALESCE(?1, (
+        SELECT instruction_snapshot_id FROM turn WHERE thread_id=?2 AND instruction_snapshot_id IS NOT NULL
+        ORDER BY created_at DESC,rowid DESC LIMIT 1
+    ))
+), document AS (
+    SELECT content_hash, observed_size, substr(content_hash,1,length(?3))=?3 AS bundled,
+           CASE WHEN substr(content_hash,1,length(?3))=?3 AND substr(body,1,length(?4))=?4
+                          AND json_valid(substr(body,length(?4)+1))
+                THEN substr(body,length(?4)+1) END AS doc
+    FROM saved
 )
-SELECT CASE WHEN json_type(document, '$.extra') = 'array' THEN (
-    SELECT json_group_array(CASE WHEN type = 'object' THEN json_object(
-        'id', value -> '$.id', 'owner', value -> '$.owner', 'order', value -> '$.order',
-        'inclusion', value -> '$.inclusion', 'path', value -> '$.path',
-        'hash', value -> '$.hash', 'bytes', value -> '$.bytes') END)
-    FROM json_each(document, '$.extra')
-) END FROM (
-    SELECT CASE WHEN substr(digest,1,length(?2))=?2 AND substr(body,1,length(?3))=?3
-                     AND json_valid(substr(body,length(?3)+1))
-                THEN substr(body,length(?3)+1) END AS document
-    FROM latest
-)";
+SELECT CASE WHEN bundled THEN CASE WHEN json_type(doc, '$.local_hash') = 'text'
+                                  THEN doc ->> '$.local_hash' END
+            WHEN observed_size IS NOT NULL THEN content_hash END,
+       CASE WHEN bundled THEN COALESCE(json_type(doc, '$.local') = 'text',0)
+            ELSE observed_size IS NOT NULL END,
+       CASE WHEN NOT bundled THEN '[]' WHEN json_type(doc, '$.extra') = 'array' THEN (
+           SELECT json_group_array(CASE WHEN type = 'object' THEN json_object({fields}) END)
+           FROM json_each(doc, '$.extra')
+       ) END
+FROM document")
+    });
+    let (snapshot, thread) = match source {
+        FileSnapshot::Exact(id) => (Some(id), None),
+        FileSnapshot::Latest(thread) => (None, Some(thread)),
+    };
+    let row = db
+        .query_row(
+            &QUERY,
+            (snapshot, thread, BUNDLE_HASH_PREFIX, BUNDLE_BODY_PREFIX),
+            |row| {
+                Ok((
+                    row.get::<_, Option<String>>(0)?,
+                    row.get::<_, bool>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                ))
+            },
+        )
+        .optional()?;
+    Ok(row.and_then(|(local_hash, local_present, extra)| {
+        Some(ProjectedFiles {
+            local_hash,
+            local_present,
+            extra: serde_json::from_str(extra.as_deref()?).ok()?,
+        })
+    }))
+}
+
+pub(crate) fn saved_file_facts(
+    db: &rusqlite::Connection,
+    snapshot: &str,
+    path: String,
+) -> rusqlite::Result<Option<FileFacts>> {
+    Ok(
+        projected_files(db, FileSnapshot::Exact(snapshot))?.map(|files| {
+            FileFacts::new(
+                path,
+                files.local_hash,
+                files.local_present,
+                files.extra.iter(),
+            )
+        }),
+    )
+}
 
 pub(crate) fn latest_global_metadata(
     db: &rusqlite::Connection,
     thread: &str,
 ) -> rusqlite::Result<Vec<FileMetadata>> {
-    use rusqlite::OptionalExtension;
-    let metadata = db
-        .query_row(
-            GLOBAL_METADATA_QUERY,
-            (thread, BUNDLE_HASH_PREFIX, BUNDLE_BODY_PREFIX),
-            |row| row.get::<_, Option<String>>(0),
-        )
-        .optional()?
-        .flatten();
-    Ok(metadata
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_default())
+    Ok(projected_files(db, FileSnapshot::Latest(thread))?
+        .map_or_else(Vec::new, |files| files.extra))
 }
 
 #[test]
@@ -550,12 +636,6 @@ fn thread_details_project_the_latest_global_file_metadata_without_bodies() {
     );
     let details = crate::control::db::thread_details(&db, "thread").unwrap();
     assert!(details.instruction_sources.is_none());
-}
-
-impl FileFacts<'_> {
-    pub(crate) fn any_present(&self) -> bool {
-        self.present || !self.extra.is_empty()
-    }
 }
 
 #[cfg(test)]
