@@ -223,6 +223,13 @@ pub(super) struct Context {
     pub execution: String,
     pub cwd: PathBuf,
 }
+impl Context {
+    pub(super) fn has_recovery_target(&self) -> bool {
+        self.phase == ActivityPhase::Recovery
+            && !self.thread.is_empty()
+            && !self.current_run.is_empty()
+    }
+}
 #[derive(Clone, Copy)]
 enum Kind {
     Text,
@@ -389,7 +396,7 @@ impl Operations {
         if self.context.thread.is_empty() {
             return &[ThreadCreate, ModelList, Status];
         }
-        if self.context.phase == ActivityPhase::Recovery && !self.context.current_run.is_empty() {
+        if self.context.has_recovery_target() {
             return &[RunRetry, RunStop, RunGet, TurnGet, MessageSend];
         }
         if self.context.phase == ActivityPhase::Stopping {

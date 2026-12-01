@@ -6663,14 +6663,60 @@ mod code_caption_anchor_tests {
 #[path = "presentation/i18n_tests.rs"]
 mod i18n_tests;
 
-fn compact_recovery_actions(width: u16) -> Vec<Line<'static>> {
-    hanging_wrap(
-        vec![Line::from("/retry  Ctrl+C  /models  Enter  F8")],
-        width.max(1),
-    )
+pub(super) struct RecoveryActions(Vec<(&'static str, &'static str)>);
+
+impl RecoveryActions {
+    pub(super) fn new(current: bool, has_target: bool, language: UiLanguage) -> Self {
+        let en = language == UiLanguage::En;
+        let mut actions = Vec::new();
+        if current {
+            if has_target {
+                actions.push(("/retry", if en { "Retry" } else { "再試行" }));
+                actions.push(("Ctrl+C", if en { "Stop" } else { "停止" }));
+            }
+            actions.push((
+                "/models",
+                if en {
+                    "Change model"
+                } else {
+                    "モデル変更"
+                },
+            ));
+            actions.push((
+                "Enter",
+                if en {
+                    "Resume with new input"
+                } else {
+                    "で新しい指示を送って再開"
+                },
+            ));
+        }
+        actions.push(("F8", if en { "Details" } else { "詳細" }));
+        Self(actions)
+    }
+
+    fn lines(&self, width: u16, compact: bool) -> Vec<Line<'static>> {
+        let hint = self
+            .0
+            .iter()
+            .map(|(key, label)| {
+                if compact {
+                    (*key).into()
+                } else {
+                    format!("{key} {label}")
+                }
+            })
+            .collect::<Vec<String>>()
+            .join(if compact { "  " } else { " | " });
+        hanging_wrap(vec![Line::from(hint)], width.max(1))
+    }
 }
 
-pub(super) fn recovery_height(snapshot: &super::activity::ActivitySnapshot, area: Rect) -> u16 {
+pub(super) fn recovery_height(
+    snapshot: &super::activity::ActivitySnapshot,
+    actions: &RecoveryActions,
+    area: Rect,
+) -> u16 {
     if snapshot.recovery.is_none() {
         return 0;
     }
@@ -6678,14 +6724,14 @@ pub(super) fn recovery_height(snapshot: &super::activity::ActivitySnapshot, area
     if snapshot.phase != crate::activity::ActivityPhase::Recovery {
         return regular;
     }
-    // On short terminals borrow transcript rows for the reason and action keys.
-    let required = 1 + compact_recovery_actions(area.width.saturating_sub(1)).len() as u16;
+    let required = 1 + actions.lines(area.width.saturating_sub(1), true).len() as u16;
     regular.max(required).min(area.height)
 }
 
 /// Shared ui.rs recovery banner bridge. Commands and provider text stay literal.
 pub(super) fn recovery_lines(
     snapshot: &super::activity::ActivitySnapshot,
+    actions: &RecoveryActions,
     language: UiLanguage,
     width: u16,
     height: u16,
@@ -6696,65 +6742,52 @@ pub(super) fn recovery_lines(
     let current = snapshot.phase == crate::activity::ActivityPhase::Recovery;
     let en = language == UiLanguage::En;
     let title = match (en, current) {
-        (true, true) => "! Awaiting recovery | Enter to resume with new input".into(),
-        (false, true) => "! 復旧待ち | Enter で新しい指示を送って再開".into(),
+        (true, true) => "! Awaiting recovery".into(),
+        (false, true) => "! 復旧待ち".into(),
         (true, false) => format!(
             "! Previous recovery wait | {}",
             crate::presentation::messages::phase_label(snapshot.phase, language)
         ),
         (false, false) => format!("! 前回の復旧待ち | {}", snapshot.phase.label()),
     };
-    let actions = match (en, current) {
-        (true, true) => "/retry Retry | Ctrl+C Stop | /models Change model | F8 Details",
-        (false, true) => "/retry 再試行 | Ctrl+C 停止 | /models モデル変更 | F8 詳細",
-        (true, false) => "Type to start new work | F8 Run / turn details",
-        (false, false) => "入力で新しい作業 | F8 作業/応答処理の詳細",
-    };
-    let recovery_message = recovery.message_localized(language);
-    let reason = crate::presentation::sanitize_plain(&recovery_message, 0)
+    let wrap = |line| hanging_wrap(vec![line], width.max(1));
+    let reason = crate::presentation::sanitize_plain(&recovery.message_localized(language), 0)
         .0
         .replace('\n', " ");
-    let mut reason_lines = hanging_wrap(vec![Line::from(reason)], width.max(1)).into_iter();
-    let reason_head = reason_lines.next();
-    let title = hanging_wrap(vec![Line::from(title)], width.max(1));
-    let actions = hanging_wrap(vec![Line::from(actions)], width.max(1));
+    let mut reason = wrap(Line::from(reason)).into_iter();
+    let head = reason.next();
+    let context = snapshot
+        .context_reduction
+        .into_iter()
+        .flat_map(|summary| wrap(Line::from(summary.localized(language))))
+        .collect::<Vec<_>>();
+    let full = actions.lines(width, false);
     let budget = usize::from(height);
-    let mut essential =
-        if current && title.len() + actions.len() + usize::from(reason_head.is_some()) > budget {
-            let mut compact = Vec::from_iter(reason_head);
-            compact.extend(compact_recovery_actions(width));
-            compact.extend(title);
-            compact
-        } else {
-            let mut full = title;
-            full.extend(reason_head);
-            full.extend(actions);
-            full
-        };
+    let hints = if current && 1 + reason.len() + full.len() + context.len() > budget {
+        actions.lines(width, true)
+    } else {
+        full
+    };
+    // One priority order: reason head, controls, reason continuation, supporting facts, diagnostics.
+    let mut lines = Vec::from_iter(head);
+    lines.extend(hints);
+    lines.extend(reason);
+    lines.extend(context);
     if let Some(facts) = &recovery.content_filter {
-        let summary = crate::presentation::content_filter::summary(facts, language);
-        essential.extend(
-            hanging_wrap(vec![Line::from(summary)], width.max(1))
-                .into_iter()
-                .take(2),
-        );
+        lines.extend(wrap(Line::from(
+            crate::presentation::content_filter::summary(facts, language),
+        )));
         if current && facts.is_content_filter() {
-            essential.extend(hanging_wrap(
-                vec![Line::from(
-                    crate::presentation::content_filter::compact_actions(language),
-                )],
-                width.max(1),
-            ));
+            lines.extend(wrap(Line::from(
+                crate::presentation::content_filter::compact_actions(language),
+            )));
         }
     }
     if let Some(limit) = recovery.limit_summary_localized(language) {
-        essential.extend(hanging_wrap(vec![Line::from(limit)], width.max(1)));
+        lines.extend(wrap(Line::from(limit)));
     }
+    lines.extend(wrap(Line::from(title)));
     let mut details = Vec::new();
-    if let Some(summary) = snapshot.context_reduction {
-        details.push(Line::from(summary.localized(language)));
-    }
-    details.extend(reason_lines);
     details.push(Line::from(recovery.stage_localized(language)));
     details.push(Line::from(if en {
         format!(
@@ -6816,7 +6849,6 @@ pub(super) fn recovery_lines(
             )
         )
     }));
-    let mut lines = essential;
     lines.extend(
         hanging_wrap(details, width.max(1))
             .into_iter()

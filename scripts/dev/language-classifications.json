@@ -5954,25 +5954,40 @@
     "reason": "Japanese source label for FieldId::ExecResult; metadata::field_label_for selects the English Result mode label in English UI. CLI field name/value is preserved.",
     "source_tokens_sha256": "2ee637ac73a72a6bade11a5d9a772c7269d56dc1de604b50580587c37d36c9bf"
   },
-  "src/ui/presentation.rs:93f2b020a16e367c:1": {
+  "src/ui/presentation.rs:b043f022128cb22c:1": {
     "category": "a",
-    "reason": "Japanese recovery banner title in recovery_lines false branch; the same match has an explicit English Awaiting recovery branch.",
-    "source_tokens_sha256": "7f1b615ba516bfba96dadd7c29533ee353ecfd2abe71aeff31eb7d28a2e4ba53"
+    "reason": "Japanese recovery banner copy with corresponding explicit English UI text.",
+    "source_tokens_sha256": "4a8b9bb84c3c58353720b184b44ba6696b3fc109a5a9d0d9e246ee12de69e58c"
+  },
+  "src/ui/presentation.rs:636104acd09c9719:2": {
+    "category": "a",
+    "reason": "Japanese recovery banner copy with corresponding explicit English UI text.",
+    "source_tokens_sha256": "522d7173b170e485629524bc6eaec011ec07a1d818286b206d2022dd9a3466d7"
+  },
+  "src/ui/presentation.rs:949bc4e43519d501:1": {
+    "category": "a",
+    "reason": "Japanese recovery banner copy with corresponding explicit English UI text.",
+    "source_tokens_sha256": "24da51497269fb1517d97afb3c883911315bf546a9d7a4ac699e909eb1bdc0a5"
+  },
+  "src/ui/presentation.rs:419da77c894b85b7:1": {
+    "category": "a",
+    "reason": "Japanese recovery banner copy with corresponding explicit English UI text.",
+    "source_tokens_sha256": "e73d079782daadaba8231c21670f2e0289790eaea0a26387592bbb3aecca4c19"
+  },
+  "src/ui/presentation.rs:9c9705f7af257cc3:1": {
+    "category": "a",
+    "reason": "Japanese recovery banner copy with corresponding explicit English UI text.",
+    "source_tokens_sha256": "5de9cb5124e3dce98b9a314aee7574a9b38713887c22ca5697bc6c62fbb9c22a"
+  },
+  "src/ui/presentation.rs:0bba8b26c17a9a54:1": {
+    "category": "a",
+    "reason": "Japanese recovery banner copy with corresponding explicit English UI text.",
+    "source_tokens_sha256": "4ac20b022c947ac2201aa3ce9aee2fa15b99d972a4355049adcee35d4a1ba670"
   },
   "src/ui/presentation.rs:846fd8bca1f52734:1": {
     "category": "a",
     "reason": "Japanese recovery banner title in recovery_lines false branch; the same match has an explicit English Previous recovery wait branch.",
     "source_tokens_sha256": "e04a820a404d70142be1a8cf0ef5bad218a0a6e79e4e242aadcb49fcb28dbba4"
-  },
-  "src/ui/presentation.rs:3ebbc900bb402f18:1": {
-    "category": "a",
-    "reason": "Japanese current-recovery action hint; recovery_lines has a complete English action-hint branch selected by UiLanguage.",
-    "source_tokens_sha256": "b6d87c1d7edb2a8c6f0134f60bdbe874e202e20b51fcced99372c4e41d9672c7"
-  },
-  "src/ui/presentation.rs:3ae7d51c3608e477:1": {
-    "category": "a",
-    "reason": "Japanese previous-recovery action hint; recovery_lines has a complete English action-hint branch selected by UiLanguage.",
-    "source_tokens_sha256": "e1d3ce93eca2b01561155b39a38debc8f5882c22bb0e0a3ba3912445619aef8a"
   },
   "src/ui/presentation.rs:fe278dbae4a21bbd:1": {
     "category": "a",

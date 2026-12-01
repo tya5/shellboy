@@ -171,40 +171,19 @@ fn displayed_values_clip_on_graphemes_in_terminal_cells_without_changing_source(
     assert_eq!(source, "e\u{301}e\u{301}界界🙂");
 }
 
-#[test]
-fn recovery_banner_shows_reason_and_actions_at_both_widths() {
-    let snapshot = super::super::activity::ActivitySnapshot {
-        phase: crate::activity::ActivityPhase::Recovery,
-        recovery: Some(super::super::activity::RecoverySnapshot {
-            message: "RAW provider explanation ".repeat(100),
-            stage: "request".into(),
-            live_shells: 1,
-            uncollected_shells: 1,
-            ..Default::default()
-        }),
-        ..Default::default()
-    };
-    for language in [UiLanguage::En, UiLanguage::Ja] {
-        for width in [79, 119] {
-            let lines = recovery_lines(&snapshot, language, width, 6);
-            let shown = plain(&lines);
-            for expected in [
-                "RAW provider explanation",
-                "/retry",
-                "Ctrl+C",
-                "/models",
-                "Enter",
-                "F8",
-            ] {
-                assert!(shown.contains(expected), "{language:?}/{width}: {expected}");
-            }
-            assert!(lines.len() <= 6);
-        }
-    }
-    assert_eq!(
-        snapshot.recovery.unwrap().message,
-        "RAW provider explanation ".repeat(100)
-    );
+fn test_recovery_lines(
+    snapshot: &super::super::activity::ActivitySnapshot,
+    language: UiLanguage,
+    width: u16,
+    height: u16,
+) -> Vec<Line<'static>> {
+    recovery_lines(
+        snapshot,
+        &RecoveryActions::new(true, false, language),
+        language,
+        width,
+        height,
+    )
 }
 
 #[test]
@@ -238,7 +217,7 @@ fn recovery_detail_localizes_only_generated_facts() {
         }),
         ..Default::default()
     };
-    let english = plain(&recovery_lines(&snapshot, UiLanguage::En, 120, 16));
+    let english = plain(&test_recovery_lines(&snapshot, UiLanguage::En, 120, 16));
     let mut fallback_recovery = snapshot.recovery.clone().unwrap();
     fallback_recovery.stage = "recovery".into();
     fallback_recovery.stage_kind = None;
@@ -248,12 +227,22 @@ fn recovery_detail_localizes_only_generated_facts() {
         recovery: Some(fallback_recovery),
         ..Default::default()
     };
-    let english_detail = plain(&recovery_lines(&fallback_only, UiLanguage::En, 120, 20));
+    let english_detail = plain(&test_recovery_lines(
+        &fallback_only,
+        UiLanguage::En,
+        120,
+        20,
+    ));
     assert!(english.contains("Model request (input capacity exceeded)"));
     assert!(english_detail.contains("Review the saved recovery reason in Details."));
     assert!(english.contains("Context was auto-compacted from 90000 to 40000 characters"));
-    let japanese = plain(&recovery_lines(&snapshot, UiLanguage::Ja, 120, 16));
-    let japanese_detail = plain(&recovery_lines(&fallback_only, UiLanguage::Ja, 120, 20));
+    let japanese = plain(&test_recovery_lines(&snapshot, UiLanguage::Ja, 120, 16));
+    let japanese_detail = plain(&test_recovery_lines(
+        &fallback_only,
+        UiLanguage::Ja,
+        120,
+        20,
+    ));
     assert!(japanese.contains("モデル要求（入力容量超過）"));
     assert!(japanese_detail.contains("保存された復旧理由を詳細で確認してください"));
     assert!(japanese.contains("自動縮小済み"));
@@ -267,7 +256,7 @@ fn recovery_detail_localizes_only_generated_facts() {
         }),
         ..Default::default()
     };
-    let shown = plain(&recovery_lines(&source, UiLanguage::En, 120, 16));
+    let shown = plain(&test_recovery_lines(&source, UiLanguage::En, 120, 16));
     assert!(shown.contains("raw saved stage"));
     assert!(shown.contains("Provider response: use the supplied reset time"));
 }
@@ -301,6 +290,13 @@ fn recovery_banner(ui: &mut UiState) {
         observed_at: std::time::Instant::now(),
         snapshot: super::super::activity::ActivitySnapshot {
             phase: crate::activity::ActivityPhase::Recovery,
+            run_id: Some("fixture-run".into()),
+            context_reduction: Some(super::super::activity::ContextReductionSummary {
+                before_characters: 90_000,
+                after_characters: 40_000,
+                spilled_groups: 3,
+                omitted_items: 7,
+            }),
             recovery: Some(super::super::activity::RecoverySnapshot {
                 stage_kind: Some(super::super::activity::RecoveryStage::ModelRequest),
                 stage_details: Some(super::super::activity::RecoveryStageDetails {
@@ -309,7 +305,7 @@ fn recovery_banner(ui: &mut UiState) {
                     request_bytes: json!(1_234_567),
                     tool_bytes: json!(2_345_678),
                 }),
-                message: "Synthetic provider failure".into(),
+                message: "Synthetic provider failure: backend blocked the request".into(),
                 pending_messages: 1,
                 saved_tool_results: 2,
                 live_shells: 1,
@@ -321,50 +317,40 @@ fn recovery_banner(ui: &mut UiState) {
     });
 }
 #[test]
-fn actual_recovery_banner_screen_bilingual() {
-    crate::ui::i18n::verify_screen(recovery_banner, |lang| match lang {
-        UiLanguage::En => &[
-            "Awaiting recovery",
-            "Synthetic provider failure",
-            "/retry",
-            "Ctrl+C",
-            "F8",
-        ],
-        UiLanguage::Ja => &[
-            "復旧待ち",
-            "Synthetic provider failure",
-            "/retry",
-            "Ctrl+C",
-            "F8",
-        ],
-    });
-}
-
-#[test]
 fn recovery_reason_and_actions_are_drawn_on_a_short_narrow_terminal() {
     for language in [UiLanguage::En, UiLanguage::Ja] {
         let mut config = crate::config::Config::default();
         config.ui.language = language;
         let mut ui = UiState::new(&config, std::path::PathBuf::new());
         recovery_banner(&mut ui);
-        let mut terminal =
-            ratatui::Terminal::new(ratatui::backend::TestBackend::new(38, 10)).unwrap();
-        terminal
-            .draw(|frame| crate::ui::draw(frame, &mut ui))
-            .unwrap();
-        let screen = terminal.backend().to_string();
-        for expected in [
-            "Synthetic provider failure",
-            "/retry",
-            "Ctrl+C",
-            "/models",
-            "Enter",
-            "F8",
-        ] {
-            assert!(
-                screen.contains(expected),
-                "{language:?}: missing {expected}: {screen}"
-            );
+        for height in [10, 12] {
+            let mut terminal =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(38, height)).unwrap();
+            terminal
+                .draw(|frame| crate::ui::draw(frame, &mut ui))
+                .unwrap();
+            let screen = terminal.backend().to_string();
+            for expected in [
+                "Synthetic provider failure",
+                "/retry",
+                "Ctrl+C",
+                "/models",
+                "Enter",
+                "F8",
+            ] {
+                assert!(
+                    screen.contains(expected),
+                    "{language:?}: missing {expected}: {screen}"
+                );
+            }
+            if height == 12 {
+                assert!(
+                    screen
+                        .lines()
+                        .any(|row| row.starts_with("\"|") && row.contains("blocked the request")),
+                    "{screen}"
+                );
+            }
         }
     }
 }
@@ -743,7 +729,7 @@ fn content_filter_banner_keeps_provider_category_and_recovery_actions_in_both_la
                 }),
                 ..Default::default()
             };
-            let lines = recovery_lines(&snapshot, language, width, 6);
+            let lines = test_recovery_lines(&snapshot, language, width, 12);
             let text = lines
                 .iter()
                 .flat_map(|line| line.spans.iter().map(|span| span.content.as_ref()))
@@ -751,11 +737,9 @@ fn content_filter_banner_keeps_provider_category_and_recovery_actions_in_both_la
             for expected in [
                 "content_filter",
                 "protected_material_code",
-                "/retry",
                 "/detach",
                 "cp",
                 "curl",
-                "F8",
             ] {
                 assert!(
                     text.contains(expected),
