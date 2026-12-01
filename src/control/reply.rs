@@ -234,17 +234,12 @@ pub(super) fn list_asks(
                 "r.target_thread_id=?1 AND json_extract(r.result_json,'$.ask_name') IS NULL",
                 thread,
             )
-        } else if let Some(name) = to {
+        } else {
             (
                 "receipt_terminal_reply_name",
                 "json_extract(r.result_json,'$.ask_name')=?1",
-                name,
+                to.expect("validated terminal list has a named inbox when no Thread is selected"),
             )
-        } else {
-            return Err(ApiError::new(
-                ErrorCode::InvalidArgument,
-                "terminal reply states require a received inbox",
-            ));
         };
         (
             index,
