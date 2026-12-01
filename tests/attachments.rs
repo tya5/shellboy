@@ -1257,11 +1257,11 @@ async fn unavailable_designations_become_past_only_after_a_successful_request() 
         config.limits.attachment_request_bytes = 10;
         config.limits.attachment_file_bytes = 10;
         let f = Fixture::new(config).await;
-        let old = f
-            .add("old", if missing { b"123456" } else { b"123456789012" })
-            .await;
+        let old = f.add("old", b"123456").await;
         if missing {
             std::fs::remove_file(f.path.join("old")).unwrap();
+        } else {
+            std::fs::write(f.path.join("old"), b"123456789012").unwrap();
         }
         let unavailable = f.prepare().await;
         assert_eq!(unavailable.manifest[0].state, "unavailable");
