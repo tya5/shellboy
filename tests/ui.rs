@@ -3857,7 +3857,10 @@ fn recovery_reason_survives_transient_results_and_retry_targets_the_current_run(
         assert!(screen.contains("復旧待ち"));
         assert!(screen.contains("fixture failure"));
         assert!(screen.contains("/retry"));
-        assert!(screen.contains("操作を待っています"));
+        assert!(
+            screen.contains("Enter") && screen.contains("F8"),
+            "{screen}"
+        );
         assert!(!screen.contains("経過"));
         assert!(!screen.contains("tool 0") && !screen.contains("取消 0"));
     }

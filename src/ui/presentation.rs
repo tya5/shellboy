@@ -6750,7 +6750,11 @@ pub(super) fn recovery_lines(
     if let Some(limit) = recovery.limit_summary_localized(language) {
         essential.extend(hanging_wrap(vec![Line::from(limit)], width.max(1)));
     }
-    let mut details = reason_lines.collect::<Vec<_>>();
+    let mut details = Vec::new();
+    if let Some(summary) = snapshot.context_reduction {
+        details.push(Line::from(summary.localized(language)));
+    }
+    details.extend(reason_lines);
     details.push(Line::from(recovery.stage_localized(language)));
     details.push(Line::from(if en {
         format!(
@@ -6812,9 +6816,6 @@ pub(super) fn recovery_lines(
             )
         )
     }));
-    if let Some(summary) = snapshot.context_reduction {
-        details.push(Line::from(summary.localized(language)));
-    }
     let mut lines = essential;
     lines.extend(
         hanging_wrap(details, width.max(1))
