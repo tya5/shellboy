@@ -7,7 +7,7 @@ import subprocess
 
 SHARDS = {
     "1": ["lib:shellboy", "bin:shellboy"],
-    "2": ["test:integration", "test:termination_signals", "test:tool_group_crash_recovery"],
+    "2": ["test:integration", "test:termination_signals", "test:tool_group_crash_recovery", "test:detached_lock"],
 }
 
 

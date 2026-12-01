@@ -422,7 +422,7 @@ fn spawn_owner(
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     detached_child::configure_detached_child(command.as_std_mut())
-        .map_err(|_| attach_error("Cannot configure detached Shellboy owner"))?;
+        .map_err(|_| attach_error("Cannot determine the owner descriptor boundary"))?;
     command
         .spawn()
         .map(DetachedChild)
