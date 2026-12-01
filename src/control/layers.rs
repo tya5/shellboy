@@ -1,7 +1,7 @@
 //! SQLite declarations for global and exact-Thread instruction layers.
 use super::*;
 use crate::{
-    instructions::{Layer, LayerSource},
+    instructions::{Layer, ProjectLayer},
     protocol::{LayerArgs, LayerListArgs, LayerResult, Page, PageCursor},
 };
 use rusqlite::{Connection, OptionalExtension, params};
@@ -89,16 +89,6 @@ fn observed(layer: &Layer, thread: Option<&str>, readonly: bool) -> Value {
     value
 }
 
-fn project_layer(path: PathBuf) -> Layer {
-    Layer {
-        id: "agents".into(),
-        owner: "user".into(),
-        order: 0,
-        registration_id: None,
-        source: LayerSource::File { path },
-    }
-}
-
 fn point(
     tx: &Connection,
     action: Action,
@@ -111,10 +101,13 @@ fn point(
     let mut reply = result();
     match action {
         Action::Get => {
-            if (owner, id) == ("user", "agents")
-                && let Some(path) = project
+            if let Some(entry) = ProjectLayer::select(thread, owner, id)
+                .map_err(|message| fail(ErrorCode::InvalidArgument, message))?
             {
-                return Ok((reply, Some(project_layer(path))));
+                return Ok((
+                    reply,
+                    Some(entry.declaration(project.expect("exact Thread path"))),
+                ));
             }
             let layer = tx.query_row("SELECT id,owner,layer_order,source_json,registration_id FROM instruction_layer WHERE thread_id IS ?1 AND owner=?2 AND id=?3", params![thread,owner,id], read_layer)
                 .optional().map_err(storage_failure)?.ok_or_else(missing)?;
@@ -300,7 +293,9 @@ fn layer_page(
     anchor: Option<&(u8, i64, String, String)>,
     fetch: usize,
 ) -> Result<Vec<(u8, Layer)>, ApiError> {
-    let project = exact.map(|thread| agents(db, thread)).transpose()?;
+    let project = ProjectLayer::for_thread(exact)
+        .map(|entry| agents(db, entry.thread).map(|path| entry.declaration(path)))
+        .transpose()?;
     let mut page = Vec::with_capacity(fetch);
     // Segments preserve effective order without sorting or reading the other scopes.
     for stage in 0..=if exact.is_some() { 3 } else { 1 } {
@@ -323,9 +318,9 @@ fn layer_page(
             ),
             2 => {
                 if after.is_none()
-                    && let Some(path) = project.as_ref()
+                    && let Some(layer) = project.as_ref()
                 {
-                    page.push((stage, project_layer(path.clone())));
+                    page.push((stage, layer.clone()));
                 }
             }
             _ => {

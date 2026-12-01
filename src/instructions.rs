@@ -32,17 +32,45 @@ pub enum LayerSource {
     Text { text: String },
 }
 
-impl Layer {
-    pub(crate) fn validate_key(owner: &str, id: &str) -> Result<(), &'static str> {
+/// The reserved read-only entry exists only in an exact Thread.
+#[derive(Clone, Copy)]
+pub(crate) struct ProjectLayer<'a> {
+    pub(crate) thread: &'a str,
+}
+
+impl<'a> ProjectLayer<'a> {
+    const KEY: (&str, &str) = ("user", "agents");
+
+    pub(crate) fn for_thread(thread: Option<&'a str>) -> Option<Self> {
+        thread.map(|thread| Self { thread })
+    }
+
+    pub(crate) fn select(
+        get_thread: Option<&'a str>,
+        owner: &str,
+        id: &str,
+    ) -> Result<Option<Self>, &'static str> {
         if [owner, id].into_iter().any(|key| {
             key.trim().is_empty() || key.len() > 256 || key.chars().any(char::is_control)
         }) {
             return Err("Layer owner and ID must be nonempty and at most 256 bytes");
         }
-        if owner == "user" && id == "agents" {
-            return Err("AGENTS.md is a read-only instruction layer");
+        if (owner, id) == Self::KEY {
+            return Self::for_thread(get_thread).map(Some).ok_or(
+                "AGENTS.md is a read-only instruction layer available for exact-Thread get",
+            );
         }
-        Ok(())
+        Ok(None)
+    }
+
+    pub(crate) fn declaration(self, path: PathBuf) -> Layer {
+        Layer {
+            id: Self::KEY.1.into(),
+            owner: Self::KEY.0.into(),
+            order: 0,
+            registration_id: None,
+            source: LayerSource::File { path },
+        }
     }
 }
 
