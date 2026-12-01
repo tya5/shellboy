@@ -2179,8 +2179,8 @@ pub(crate) const SPECS: &[OperationSpec] = &[
     },
     OperationSpec {
         id: OperationId::MessageList,
-        label: "依頼 · 返信待ち",
-        meaning: "保存された返信待ちを向きごとにページで一覧します。",
+        label: "依頼 · 返信状態",
+        meaning: "保存された依頼を返信状態と宛先で絞って一覧します。",
         effect: Effect::Inspect,
         confirmation: Confirmation::None,
         route: Route::Owner,

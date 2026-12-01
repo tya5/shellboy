@@ -92,7 +92,7 @@ fn count_sql(index: &str, predicate: &str) -> String {
 
 fn list_sql(index: &str, state: &str, predicate: &str) -> String {
     format!(
-        "SELECT r.created_at,r.id,r.message_node_id,r.target_thread_id,json_extract(r.result_json,'$.ask_name'),r.sender_json,n.payload_json,json_extract(r.result_json,'$.reply') FROM receipt r {index} LEFT JOIN node n ON n.id=r.message_node_id WHERE {state} AND {predicate} AND (r.created_at,r.id)>(?2,?3) ORDER BY r.created_at,r.id LIMIT ?4",
+        "SELECT r.created_at,r.id,r.message_node_id,r.target_thread_id,json_extract(r.result_json,'$.ask_name'),r.sender_json,n.payload_json,json_extract(r.result_json,'$.reply') FROM receipt r INDEXED BY {index} LEFT JOIN node n ON n.id=r.message_node_id WHERE {state} AND {predicate} AND (r.created_at,r.id)>(?2,?3) ORDER BY r.created_at,r.id LIMIT ?4",
     )
 }
 
@@ -210,44 +210,68 @@ pub(super) fn list_asks(
     use crate::protocol::{
         ApiError, ErrorCode, MessageListFilters, MessageListReplyState, PageCursor, RecordPage,
     };
-    let (index, predicate, key) = pending_direction(
-        args.owed_by_thread_id.as_deref(),
-        args.asked_by_thread_id.as_deref(),
-        args.to.as_deref(),
-    );
     let reply_state = args.reply_state.unwrap_or(MessageListReplyState::Awaiting);
+    let owed_by = args.owed_by_thread_id.as_deref();
+    let asked_by = args.asked_by_thread_id.as_deref();
+    let to = args.to.as_deref();
     let scope = "message.list.reply_state";
+    const SENDER_FILTER: &str = " AND json_extract(r.sender_json,'$.thread_id')=?5 AND json_extract(r.sender_json,'$.kind')='model'";
+    let (index, predicate, key, extra, value) = if reply_state == MessageListReplyState::Awaiting {
+        let (index, predicate, key) = pending_direction(owed_by, asked_by, to);
+        let (extra, value) = match (owed_by, asked_by, to) {
+            (Some(_), Some(sender), None) => (SENDER_FILTER, Some(sender)),
+            (None, Some(_), Some(recipient)) => (
+                " AND json_extract(r.result_json,'$.ask_name')=?5",
+                Some(recipient),
+            ),
+            _ => ("", None),
+        };
+        (index, predicate, key, extra, value)
+    } else {
+        let (index, predicate, key) = if let Some(thread) = owed_by {
+            (
+                "receipt_terminal_reply_thread",
+                "r.target_thread_id=?1 AND json_extract(r.result_json,'$.ask_name') IS NULL",
+                thread,
+            )
+        } else if let Some(name) = to {
+            (
+                "receipt_terminal_reply_name",
+                "json_extract(r.result_json,'$.ask_name')=?1",
+                name,
+            )
+        } else {
+            return Err(ApiError::new(
+                ErrorCode::InvalidArgument,
+                "terminal reply states require a received inbox",
+            ));
+        };
+        (
+            index,
+            predicate,
+            key,
+            if asked_by.is_some() {
+                SENDER_FILTER
+            } else {
+                ""
+            },
+            asked_by,
+        )
+    };
+    // Repeat the partial-index predicate so SQLite can use the terminal seek.
     let state = match reply_state {
-        MessageListReplyState::Awaiting => open_reply!("r."),
-        MessageListReplyState::Replied => "json_extract(r.result_json,'$.reply.state')='replied'",
-        MessageListReplyState::Withdrawn => {
-            "json_extract(r.result_json,'$.reply.state')='cancelled'"
+        MessageListReplyState::Awaiting => open_reply!("r.").to_owned(),
+        terminal => {
+            let saved = match terminal {
+                MessageListReplyState::Withdrawn => "cancelled",
+                _ => terminal.as_str(),
+            };
+            format!(
+                "json_extract(r.result_json,'$.reply.state') IN ('replied','cancelled','ignored') AND json_extract(r.result_json,'$.reply.state')='{saved}'"
+            )
         }
-        MessageListReplyState::Ignored => "json_extract(r.result_json,'$.reply.state')='ignored'",
     };
-    let index_hint = if reply_state == MessageListReplyState::Awaiting {
-        format!("INDEXED BY {index}")
-    } else {
-        String::new()
-    };
-    // A combined cursor belongs to both selectors, not the driving index alone.
-    let (extra, value) = match (&args.owed_by_thread_id, &args.asked_by_thread_id, &args.to) {
-        (Some(_), Some(sender), None) => (
-            " AND json_extract(r.sender_json,'$.thread_id')=?5 AND json_extract(r.sender_json,'$.kind')='model'",
-            Some(sender),
-        ),
-        (None, Some(_), Some(recipient)) => (
-            " AND json_extract(r.result_json,'$.ask_name')=?5",
-            Some(recipient),
-        ),
-        _ => ("", None),
-    };
-    let filter = if let Some(value) = value {
-        json!([reply_state, index, key, value])
-    } else {
-        json!([reply_state, index, key])
-    }
-    .to_string();
+    let filter = json!([reply_state, owed_by, asked_by, to]).to_string();
     let (time, id): (String, String) = if let Some(token) = &args.cursor {
         let cursor = PageCursor::decode_live(token, scope, &filter, 0, None)?;
         serde_json::from_str(&cursor.last_sort_key)
@@ -255,12 +279,12 @@ pub(super) fn list_asks(
     } else {
         (String::new(), String::new())
     };
-    let sql = list_sql(&index_hint, state, &format!("{predicate}{extra}"));
+    let sql = list_sql(index, &state, &format!("{predicate}{extra}"));
     let read = || -> rusqlite::Result<Vec<_>> {
         let mut stmt = db.prepare(&sql)?;
         let limit = i64::from(args.limit) + 1;
         let mut params: Vec<&dyn rusqlite::ToSql> = vec![&key, &time, &id, &limit];
-        if let Some(value) = value {
+        if let Some(value) = &value {
             params.push(value);
         }
         stmt.query_map(params.as_slice(), |row| {
