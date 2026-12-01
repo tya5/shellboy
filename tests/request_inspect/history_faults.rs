@@ -224,20 +224,25 @@ async fn diagnosis_284_active_incomplete_and_settled_corrupt_groups() {
                 |r| r.get(0),
             )
             .unwrap();
-        let mut full_manifest =
-            json!({"replay":{"nodes":count,"sha256":sha256(framed.as_bytes())}});
-        if case == "settled_complete" {
-            let mut input = calls["output"].as_array().unwrap().clone();
-            for call in ["a", "b"] {
-                input.push(json!({"type":"function_call_output","call_id":call,"output":"synthetic saved result"}));
-            }
-            full_manifest["history_characters"] = json!(json!(input).to_string().chars().count());
+        let mut input = calls["output"].as_array().unwrap().clone();
+        for call in &result_ids {
+            input.push(json!({"type":"function_call_output","call_id":call,"output":"synthetic saved result"}));
         }
-        let full_manifest = full_manifest.to_string();
-        tx.execute("INSERT INTO model_attempt(kind,thread_id,id,turn_id,generation,selection_revision,profile_id,model_id,reasoning_epoch,state,input_manifest_json,started_at)VALUES('conversation',(SELECT thread_id FROM turn WHERE id='turn'),'full-attempt','turn',0,0,'fixture','synthetic',0,'completed',?1,'later')",[full_manifest]).unwrap();
-        let stale_manifest =
-            json!({"replay":{"nodes":count,"sha256":"not-the-selected-prefix"}}).to_string();
-        tx.execute("INSERT INTO model_attempt(kind,thread_id,id,turn_id,generation,selection_revision,profile_id,model_id,reasoning_epoch,state,input_manifest_json,started_at)VALUES('conversation',(SELECT thread_id FROM turn WHERE id='turn'),'stale-attempt','turn',0,0,'fixture','synthetic',0,'completed',?1,'later')",[stale_manifest]).unwrap();
+        let characters = json!(input).to_string().chars().count();
+        let full_manifest = json!({"replay":{"nodes":count,"sha256":sha256(framed.as_bytes())},"history_characters":characters});
+        let stale_manifest = json!({"replay":{"nodes":count,"sha256":"not-the-selected-prefix"},"history_characters":characters});
+        let mut attempts = vec![
+            ("full-attempt", full_manifest.clone()),
+            ("stale-attempt", stale_manifest),
+        ];
+        if case == "settled_complete" {
+            let mut wrong_count = full_manifest;
+            wrong_count["history_characters"] = json!(characters + 1);
+            attempts.push(("wrong-count-attempt", wrong_count));
+        }
+        for (id, manifest) in attempts {
+            tx.execute("INSERT INTO model_attempt(kind,thread_id,id,turn_id,generation,selection_revision,profile_id,model_id,reasoning_epoch,state,input_manifest_json,started_at)VALUES('conversation',(SELECT thread_id FROM turn WHERE id='turn'),?1,'turn',0,0,'fixture','synthetic',0,'completed',?2,'later')",rusqlite::params![id, manifest.to_string()]).unwrap();
+        }
         tx.commit().unwrap();
         drop(db);
         let before = std::fs::read(&path).unwrap();
@@ -296,6 +301,29 @@ async fn diagnosis_284_active_incomplete_and_settled_corrupt_groups() {
             inspect(&loaded, &options).is_ok(),
             "{case}: saved pre-group attempt must remain inspectable"
         );
+        if case == "settled_complete" {
+            for comparison in [false, true] {
+                let mut invalid = options.clone();
+                if comparison {
+                    invalid.compare_attempt_id = Some("wrong-count-attempt".into());
+                } else {
+                    invalid.attempt_id = Some("wrong-count-attempt".into());
+                }
+                let cli = shellboy::request_inspect::execute(
+                    invalid,
+                    Some(config_path.clone()),
+                    Some(data.clone()),
+                    root.path(),
+                )
+                .await;
+                assert_eq!(cli["error"]["code"], "cannot_reconstruct_exactly");
+                assert_eq!(
+                    cli["error"]["details"]["reason"],
+                    "history_characters_mismatch"
+                );
+                assert!(cli.get("result").is_none());
+            }
+        }
         options.compare_attempt_id = Some("stale-attempt".into());
         let stale = inspect(&loaded, &options).unwrap_err();
         assert_eq!(stale.code, "cannot_reconstruct_exactly");

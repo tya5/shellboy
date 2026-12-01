@@ -588,9 +588,17 @@ async fn background_read_keeps_target_raw_separate_from_message_send_and_observe
     };
     let observer = observed["execution_id"].as_str().unwrap();
     assert_ne!(observer, target);
-    assert_eq!(observed["command"], script);
-    assert_eq!(observed["thread_id"], result["thread_id"]);
-    assert_eq!(observed["turn_id"], result["turn_id"]);
+    let observer_details = command(
+        &control,
+        Command::ShellGet(ExecutionTarget {
+            execution_id: observer.into(),
+        }),
+    )
+    .await;
+    assert_eq!(observer_details["command"], script);
+    for field in ["cwd", "thread_id", "run_id", "turn_id"] {
+        assert_eq!(observer_details[field], result[field], "{field}");
+    }
     assert_eq!(observed["status"], "exited");
     let replies: Vec<Value> = observed["output"]
         .as_str()
@@ -763,12 +771,6 @@ async fn accepted_message_proxy_shell_final_and_reopen_preserve_original() {
         .find(|item| item["type"] == "function_call_output")
         .unwrap();
     let result: Value = serde_json::from_str(result["output"].as_str().unwrap()).unwrap();
-    let started =
-        chrono::DateTime::parse_from_rfc3339(result["started_at"].as_str().unwrap()).unwrap();
-    let ended = chrono::DateTime::parse_from_rfc3339(result["ended_at"].as_str().unwrap()).unwrap();
-    assert!(ended >= started);
-    // Epoch timestamps remain facts, while duration comes from the supervisor's
-    // monotonic measurement rather than from their wall-clock difference.
     let details = command(
         &control,
         Command::ShellGet(ExecutionTarget {
@@ -776,8 +778,11 @@ async fn accepted_message_proxy_shell_final_and_reopen_preserve_original() {
         }),
     )
     .await;
-    assert!(result["elapsed_ms"].as_u64().is_some());
-    assert_eq!(result["elapsed_ms"], details["elapsed_ms"]);
+    let started =
+        chrono::DateTime::parse_from_rfc3339(details["started_at"].as_str().unwrap()).unwrap();
+    let ended = chrono::DateTime::parse_from_rfc3339(result["ended_at"].as_str().unwrap()).unwrap();
+    assert!(ended >= started);
+    assert!(details["elapsed_ms"].as_u64().is_some());
     assert!(
         result["output"]
             .as_str()

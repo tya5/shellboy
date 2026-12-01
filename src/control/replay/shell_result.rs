@@ -1,14 +1,40 @@
 //! Model-only projection of an ordinary successful native shell result.
 use serde_json::Value;
 
-const ON_DEMAND: [&str; 7] = [
-    "command",
-    "cwd",
-    "thread_id",
-    "run_id",
-    "turn_id",
-    "started_at",
-    "elapsed_ms",
+enum Policy {
+    Required(fn(&Value) -> bool),
+    Retained(fn(&Value) -> bool),
+    OnDemand(fn(&Value) -> bool),
+}
+use Policy::{OnDemand, Required, Retained};
+
+const FIELDS: &[(&str, Policy)] = &[
+    ("status", Required(|v| v.as_str() == Some("exited"))),
+    ("exit_code", Required(|v| v.as_i64() == Some(0))),
+    ("output_complete", Required(|v| v.as_bool() == Some(true))),
+    (
+        "group_cleanup_confirmed",
+        Required(|v| v.as_bool() == Some(true)),
+    ),
+    ("forced", Required(|v| v.as_bool() == Some(false))),
+    ("exit_signal", Required(Value::is_null)),
+    ("reason", Required(Value::is_null)),
+    ("wait_release_outcome", Required(Value::is_null)),
+    (
+        "execution_id",
+        Required(|v| v.as_str().is_some_and(|id| !id.is_empty())),
+    ),
+    ("output", Required(Value::is_string)),
+    ("ended_at", Retained(Value::is_string)),
+    ("output_read", Retained(Value::is_string)),
+    ("warning", Retained(Value::is_string)),
+    ("command", OnDemand(Value::is_string)),
+    ("cwd", OnDemand(Value::is_string)),
+    ("thread_id", OnDemand(Value::is_string)),
+    ("run_id", OnDemand(Value::is_string)),
+    ("turn_id", OnDemand(Value::is_string)),
+    ("started_at", OnDemand(Value::is_string)),
+    ("elapsed_ms", OnDemand(|v| v.is_null() || v.is_u64())),
 ];
 
 pub(super) fn project(item: &mut Value) {
@@ -21,52 +47,26 @@ pub(super) fn project(item: &mut Value) {
     else {
         return;
     };
-    let exact = |field: &str, value: Value| body.get(field) == Some(&value);
-    if !exact("status", Value::from("exited"))
-        || body.get("exit_code").and_then(Value::as_i64) != Some(0)
-        || !exact("output_complete", Value::Bool(true))
-        || !exact("group_cleanup_confirmed", Value::Bool(true))
-        || !exact("forced", Value::Bool(false))
-        || !exact("exit_signal", Value::Null)
-        || !exact("reason", Value::Null)
-        || !exact("wait_release_outcome", Value::Null)
-        || !body
-            .get("execution_id")
-            .and_then(Value::as_str)
-            .is_some_and(|id| !id.is_empty())
-        || !body.get("output").is_some_and(Value::is_string)
-        || ON_DEMAND.iter().any(|key| {
-            body.get(*key).is_some_and(|value| match *key {
-                "elapsed_ms" => !value.is_null() && !value.is_u64(),
-                _ => !value.is_string(),
-            })
-        })
-        || !body.keys().all(|key| {
-            ON_DEMAND.contains(&key.as_str())
-                || matches!(
-                    key.as_str(),
-                    "status"
-                        | "execution_id"
-                        | "exit_code"
-                        | "forced"
-                        | "exit_signal"
-                        | "group_cleanup_confirmed"
-                        | "reason"
-                        | "output_complete"
-                        | "output"
-                        | "wait_release_outcome"
-                        | "ended_at"
-                        | "output_read"
-                        | "warning"
-                )
+    if body
+        .keys()
+        .any(|key| !FIELDS.iter().any(|(field, _)| *field == key))
+        || FIELDS.iter().any(|(field, policy)| {
+            let value = body.get(*field);
+            match policy {
+                Required(valid) => !value.is_some_and(valid),
+                Retained(valid) | OnDemand(valid) => value.is_some_and(|value| !valid(value)),
+            }
         })
     {
         return;
     }
-    if ON_DEMAND.iter().any(|key| body.contains_key(*key)) {
-        for key in ON_DEMAND {
-            body.remove(key);
+    let mut changed = false;
+    for (field, policy) in FIELDS {
+        if matches!(policy, OnDemand(_)) {
+            changed |= body.remove(*field).is_some();
         }
+    }
+    if changed {
         item["output"] = Value::String(Value::Object(body).to_string());
     }
 }
@@ -134,7 +134,18 @@ mod tests {
             project(&mut projected);
             assert_eq!(projected, item(&abnormal), "{key}");
         }
-        for key in ON_DEMAND {
+        for key in [
+            "command",
+            "cwd",
+            "thread_id",
+            "run_id",
+            "turn_id",
+            "started_at",
+            "elapsed_ms",
+            "ended_at",
+            "output_read",
+            "warning",
+        ] {
             let mut malformed = full.clone();
             malformed[key] = json!({"unexpected": "shape"});
             let mut projected = item(&malformed);
