@@ -493,3 +493,16 @@ belongs to #253, so this is `0034_thread_tags`.
 8. Should organization changes leave `updated_at` untouched (recommended, list
    order stays stable on drag), unlike the current title change?
 9. TUI keys for archive, archived view and folder filter.
+
+## Paging direct children (#529)
+
+Use `shellboy thread list --parent THREAD_ID` (`thread.list` with `parent`)
+when a client needs one parent's direct children without loading other Threads.
+Continue with the returned cursor and the same parent and filters. Order, page
+limits, and existing filters (including default archive exclusion) are unchanged.
+An unknown or deleted parent returns `thread_not_found`. This does not include
+grandchildren, add child counts, or change the saved lineage.
+
+Each item reports `has_children`: whether it has a non-deleted direct child
+visible under the request's archive mode. Other list filters do not change this
+fact. No child rows are returned by the check.

@@ -84,6 +84,14 @@ fn validate_recipient_name(name: &str) -> Result<(), ApiError> {
 impl ThreadListArgs {
     fn validate(&self) -> Result<(), ApiError> {
         limit(self.limit, MAX_LIST_LIMIT)?;
+        optional_nonempty(self.parent.as_deref(), "parent")?;
+        if self
+            .parent
+            .as_ref()
+            .is_some_and(|parent| parent.len() > 256)
+        {
+            return Err(invalid("parent exceeds the Thread identity bound"));
+        }
         optional_nonempty(self.root.as_deref(), "root")?;
         if self.root.as_ref().is_some_and(|root| root.len() > 256) {
             return Err(invalid("root exceeds the Thread identity bound"));
@@ -111,6 +119,7 @@ impl ThreadListArgs {
                 || self.archived != ArchivedFilter::Exclude
                 || !self.tags.is_empty()
                 || self.cwd.is_some()
+                || self.parent.is_some()
             {
                 return Err(invalid(
                     "thread_ids cannot be combined with a cursor, non-default order, or discovery filters other than state",

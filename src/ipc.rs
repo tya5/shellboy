@@ -1528,6 +1528,7 @@ mod frame_delivery_tests {
             client,
             endpoint(),
             Command::ThreadList(crate::protocol::ThreadListArgs {
+                parent: None,
                 root: None,
                 include_descendant_count: false,
                 include_activity: false,

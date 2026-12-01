@@ -3757,6 +3757,7 @@ mod tests {
 
     fn thread(id: &str, parent: Option<&str>) -> ThreadSummary {
         ThreadSummary {
+            has_children: false,
             title_fallback: None,
             descendants: None,
             title_truncated: false,
@@ -4700,6 +4701,7 @@ mod tests {
     #[test]
     fn empty_or_invisible_metadata_title_never_leaves_a_blank_conversation_label() {
         let mut thread = ThreadSummary {
+            has_children: false,
             title_fallback: None,
             descendants: None,
             title_truncated: false,
@@ -4961,6 +4963,7 @@ mod patch_tests {
     use super::*;
     fn row(id: &str, title: &str, at: &str) -> ThreadSummary {
         ThreadSummary {
+            has_children: false,
             title_fallback: None,
             descendants: None,
             title_truncated: false,
@@ -5708,6 +5711,7 @@ mod archive_tests {
 
     fn row(id: &str, archived: bool) -> ThreadSummary {
         ThreadSummary {
+            has_children: false,
             title_fallback: None,
             descendants: None,
             title_truncated: false,
@@ -6170,6 +6174,7 @@ mod watch_integration_tests {
     use crossterm::event::Event;
     fn row(id: &str, phase: crate::activity::ActivityPhase) -> ThreadSummary {
         ThreadSummary {
+            has_children: false,
             title_fallback: None,
             descendants: None,
             title_truncated: false,
@@ -6981,6 +6986,7 @@ mod language_tests {
 
     fn record(id: &str, phase: ActivityPhase) -> ThreadSummary {
         ThreadSummary {
+            has_children: false,
             title_fallback: None,
             descendants: None,
             title_truncated: false,

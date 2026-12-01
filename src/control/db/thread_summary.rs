@@ -129,6 +129,7 @@ pub(super) fn updated_candidate_sql(
     after: bool,
     cwd: bool,
     rooted: bool,
+    parent: bool,
 ) -> String {
     let (index, archive) = match (mode, cwd) {
         (ArchivedFilter::Exclude, false) => ("threads_visible_updated", " AND archived_at IS NULL"),
@@ -156,16 +157,26 @@ pub(super) fn updated_candidate_sql(
         (false, true) => " AND cwd=?2",
         (_, false) => "",
     };
+    let parent_filter = if parent {
+        format!(
+            " AND thread.parent_thread_id=?{}",
+            root_bind + usize::from(rooted)
+        )
+    } else {
+        String::new()
+    };
     let source = if rooted {
         format!(
             "json_each(?{root_bind}) AS root_members CROSS JOIN thread ON thread.id=root_members.value"
         )
+    } else if parent {
+        "thread INDEXED BY thread_parent".to_owned()
     } else {
         format!("thread INDEXED BY {index}")
     };
     format!(
         "SELECT thread.id,updated_at,title,cwd,thread.rowid FROM {source}
-        WHERE deleted_at IS NULL{archive}{cwd}{range} ORDER BY thread.updated_at DESC,thread.id DESC LIMIT ?1"
+        WHERE deleted_at IS NULL{archive}{cwd}{range}{parent_filter} ORDER BY thread.updated_at DESC,thread.id DESC LIMIT ?1"
     )
 }
 
@@ -197,6 +208,7 @@ pub(super) fn created_page_sql(
     after: Option<&Option<String>>,
     state: Option<&str>,
     awaiting: bool,
+    parent: bool,
 ) -> String {
     let state_filter = match state {
         None => "?7 IS NULL".to_owned(),
@@ -220,6 +232,15 @@ pub(super) fn created_page_sql(
     } else {
         ""
     };
+    let (index, parent_filter) = if parent {
+        let bind = 8 + usize::from(awaiting);
+        (
+            "thread_parent",
+            format!("AND candidate.parent_thread_id=?{bind}"),
+        )
+    } else {
+        ("threads_created", String::new())
+    };
     let filters = format!(
         "AND (?4 IS NULL OR candidate.cwd=?4)
          AND (?5 IS NULL OR candidate.id IN (SELECT value FROM json_each(?5)))
@@ -227,7 +248,7 @@ pub(super) fn created_page_sql(
            SELECT 1 FROM json_each(?6) AS required
            WHERE NOT EXISTS (SELECT 1 FROM thread_tag WHERE thread_id=candidate.id AND tag=required.value)
          )
-         {awaiting_filter} AND {state_filter}"
+         {awaiting_filter} {parent_filter} AND {state_filter}"
     );
     let partitions: &[u8] = match mode {
         ArchivedFilter::Exclude => &[0],
@@ -249,7 +270,7 @@ pub(super) fn created_page_sql(
             let filters = &filters;
             ranges.iter().map(move |range| {
                 format!(
-                    "SELECT * FROM (SELECT id,created_at FROM thread AS candidate INDEXED BY threads_created
+                    "SELECT * FROM (SELECT id,created_at FROM thread AS candidate INDEXED BY {index}
              WHERE deleted_at IS NULL AND (archived_at IS NOT NULL)={archived} {range} {filters}
              ORDER BY created_at DESC,id DESC LIMIT ?3)"
                 )
@@ -305,6 +326,7 @@ pub(crate) fn prepare(raw: RawSummary, mut title: String, excerpt: String) -> Th
         title.truncate(title.floor_char_boundary(crate::thread_header::TITLE_BYTES));
     }
     ThreadSummary {
+        has_children: false,
         title_fallback: None,
         descendants: None,
         title_truncated,

@@ -653,3 +653,135 @@ async fn combined_fields_apply_together_and_any_failure_rolls_the_move_back() {
     assert_eq!(thread_parent_events(&store, &child).await, events_before);
     store.database.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn thread_list_pages_direct_children_of_current_parent() {
+    let (directory, store) = store().await;
+    let parent = create(&store, None).await;
+    let older = create(&store, Some(&parent)).await;
+    let other = create(&store, None).await;
+    let moved = create(&store, Some(&other)).await;
+    let newer = create(&store, Some(&parent)).await;
+    let _grandchild = create(&store, Some(&newer)).await;
+    let archived = create(&store, Some(&parent)).await;
+    let archived_grandchild = create(&store, Some(&moved)).await;
+    run(&store, set_parent(&moved, &parent)).await.unwrap();
+    run(
+        &store,
+        Command::ThreadArchive(ThreadArchiveArgs {
+            thread_ids: vec![archived.clone(), archived_grandchild],
+            descendants: false,
+        }),
+    )
+    .await
+    .unwrap();
+
+    use clap::Parser;
+    let cli = shellboy::cli::Cli::try_parse_from([
+        "shellboy", "thread", "list", "--parent", &parent, "--limit", "1",
+    ])
+    .unwrap();
+    let Some(Command::ThreadList(args)) = cli.into_command(directory.path()).await.unwrap() else {
+        panic!("expected thread.list");
+    };
+    let list = |args| async {
+        run(&store, Command::ThreadList(args))
+            .await
+            .map(|value| serde_json::from_value::<ThreadListPage>(value).unwrap())
+    };
+    let visible = [&older, &newer, &moved];
+    for order in [ThreadListOrder::Created, ThreadListOrder::Updated] {
+        let unrestricted = list(ThreadListArgs {
+            order,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        let expected = unrestricted
+            .items
+            .into_iter()
+            .map(|item| item.thread_id)
+            .filter(|id| visible.contains(&id))
+            .collect::<Vec<_>>();
+        assert_eq!(expected.len(), visible.len());
+        let args = ThreadListArgs {
+            order,
+            ..args.clone()
+        };
+        let mut cursor = None;
+        for id in expected {
+            let page = list(ThreadListArgs {
+                cursor,
+                ..args.clone()
+            })
+            .await
+            .unwrap();
+            assert_eq!(
+                page.items
+                    .iter()
+                    .map(|item| &item.thread_id)
+                    .collect::<Vec<_>>(),
+                [&id]
+            );
+            assert_eq!(
+                page.items[0].parent_thread_id.as_deref(),
+                Some(parent.as_str())
+            );
+            cursor = page.next_cursor;
+            if let Some(token) = &cursor {
+                let error = list(ThreadListArgs {
+                    parent: Some(other.clone()),
+                    cursor: Some(token.clone()),
+                    ..args.clone()
+                })
+                .await
+                .unwrap_err();
+                assert_eq!(error.code, ErrorCode::CursorExpired);
+            }
+        }
+        assert!(cursor.is_none());
+        let only_archived = list(ThreadListArgs {
+            archived: ArchivedFilter::Only,
+            ..args
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            only_archived
+                .items
+                .iter()
+                .map(|item| &item.thread_id)
+                .collect::<Vec<_>>(),
+            [&archived]
+        );
+    }
+    for (archived, moved_has_children) in [
+        (ArchivedFilter::Exclude, false),
+        (ArchivedFilter::Include, true),
+    ] {
+        let page = list(ThreadListArgs {
+            archived,
+            limit: DEFAULT_LIST_LIMIT,
+            ..args.clone()
+        })
+        .await
+        .unwrap();
+        let has_children = |id: &str| {
+            page.items
+                .iter()
+                .find(|item| item.thread_id == id)
+                .unwrap()
+                .has_children
+        };
+        assert!(!has_children(&older));
+        assert!(has_children(&newer));
+        assert_eq!(has_children(&moved), moved_has_children);
+    }
+    let missing = list(ThreadListArgs {
+        parent: Some("missing-parent".into()),
+        ..Default::default()
+    })
+    .await
+    .unwrap_err();
+    assert_eq!(missing.code, ErrorCode::ThreadNotFound);
+}

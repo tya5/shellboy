@@ -1686,6 +1686,7 @@ pub(crate) const SPECS: &[OperationSpec] = &[
         confirmation: Confirmation::None,
         route: Route::Owner,
         fields: &[
+            FieldId::Parent,
             FieldId::Limit,
             FieldId::Cursor,
             FieldId::Query,

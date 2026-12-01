@@ -1186,6 +1186,7 @@ impl Form {
                 },
                 |form, cwd| {
                     Ok(Command::ThreadList(ThreadListArgs {
+                        parent: None,
                         root: None,
                         include_descendant_count: false,
                         include_activity: false,

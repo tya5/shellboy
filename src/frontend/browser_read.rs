@@ -242,6 +242,7 @@ mod tests {
         let page = crate::control::db::thread_list(
             &db,
             &crate::protocol::ThreadListArgs {
+                parent: None,
                 root: None,
                 include_descendant_count: false,
                 include_activity: false,
