@@ -1,7 +1,6 @@
 //! At most two visible count scopes on existing frontend read admission.
-use super::lineage::DescendantSnapshot;
 #[cfg(test)]
-use super::lineage::{self, LineageScope, RawLineage};
+use super::lineage::{self, DescendantSnapshot, LineageScope, RawLineage};
 use crate::{
     protocol::{ApiError, ErrorCode},
     ui::{UiUpdate, watch::DescendantCount},
@@ -27,11 +26,11 @@ pub(super) struct Ticket {
     #[cfg(test)]
     changed: Vec<String>,
     #[cfg(test)]
-    cached: Vec<DescendantSnapshot>,
+    cached: Vec<ObservedCount>,
 }
 #[cfg(test)]
 pub(super) struct RawBatch {
-    cached: Vec<DescendantSnapshot>,
+    cached: Vec<ObservedCount>,
     rows: Vec<RawLineage>,
     pub elapsed: Duration,
     queried_roots: usize,
@@ -47,8 +46,8 @@ impl RawBatch {
             .or_else(|| {
                 self.cached
                     .iter()
-                    .find(|row| row.root == root)
-                    .map(|row| (row.available, row.threads.clone()))
+                    .find(|row| row.display.root == root)
+                    .map(|row| (row.display.available, row.threads.clone()))
             })
     }
     pub fn prepare(self) -> Prepared {
@@ -57,12 +56,12 @@ impl RawBatch {
         let mut snapshots = self
             .cached
             .into_iter()
-            .map(|row| (row.root.clone(), row))
+            .map(|row| (row.display.root.clone(), row))
             .collect::<BTreeMap<_, _>>();
         for row in self.rows {
             let row = lineage::prepare(row);
             truncated |= row.truncated;
-            snapshots.insert(row.root.clone(), row);
+            snapshots.insert(row.root.clone(), row.into());
         }
         Prepared {
             snapshots: snapshots.into_values().collect(),
@@ -74,12 +73,39 @@ impl RawBatch {
     }
 }
 pub(super) struct Prepared {
-    pub snapshots: Vec<DescendantSnapshot>,
+    pub(super) snapshots: Vec<ObservedCount>,
     pub elapsed: Duration,
     pub queried_roots: usize,
     pub discovered: usize,
     pub truncated: bool,
 }
+#[derive(Clone)]
+pub(super) struct ObservedCount {
+    pub(super) display: DescendantCount,
+    #[cfg(test)]
+    pub(super) threads: Vec<String>,
+    #[cfg(test)]
+    members: Vec<String>,
+}
+
+#[cfg(test)]
+impl From<DescendantSnapshot> for ObservedCount {
+    fn from(row: DescendantSnapshot) -> Self {
+        Self {
+            display: DescendantCount {
+                root: row.root,
+                available: row.available,
+                active: row.active,
+                recovery: row.recovery,
+                truncated: row.truncated,
+                cycle: row.cycle,
+            },
+            threads: row.threads,
+            members: row.members,
+        }
+    }
+}
+
 #[cfg(test)]
 pub(super) fn read_tx(db: &Connection, ticket: &Ticket) -> Result<RawBatch, StorageError> {
     if ticket.stop.is_cancelled() {
@@ -90,7 +116,7 @@ pub(super) fn read_tx(db: &Connection, ticket: &Ticket) -> Result<RawBatch, Stor
         .cached
         .iter()
         .map(|row| LineageScope {
-            root: row.root.clone(),
+            root: row.display.root.clone(),
             members: row.members.clone(),
         })
         .collect::<Vec<_>>();
@@ -142,18 +168,22 @@ pub(super) async fn read_native(
                 .copied()
                 .unwrap_or(0)
         };
-        snapshots.push(DescendantSnapshot {
-            root: root.clone(),
-            available: facts.is_some(),
-            active: count(ThreadListState::ActiveWork),
-            recovery: count(ThreadListState::RecoveryWait),
-            truncated: facts.is_some_and(|facts| facts.capped),
-            cycle: facts.is_some_and(|facts| facts.cycle),
+        snapshots.push(ObservedCount {
+            display: DescendantCount {
+                root: root.clone(),
+                available: facts.is_some(),
+                active: count(ThreadListState::ActiveWork),
+                recovery: count(ThreadListState::RecoveryWait),
+                truncated: facts.is_some_and(|facts| facts.capped),
+                cycle: facts.is_some_and(|facts| facts.cycle),
+            },
+            #[cfg(test)]
             threads: Vec::new(),
+            #[cfg(test)]
             members: Vec::new(),
         });
     }
-    let truncated = snapshots.iter().any(|row| row.truncated);
+    let truncated = snapshots.iter().any(|row| row.display.truncated);
     let discovered = page
         .items
         .iter()
@@ -182,7 +212,7 @@ pub(super) struct Observer {
     next: Option<Instant>,
     serial: u64,
     inflight: Option<u64>,
-    cached: BTreeMap<String, DescendantSnapshot>,
+    cached: BTreeMap<String, ObservedCount>,
     last_sequence: u64,
     error: Option<String>,
 }
@@ -302,11 +332,11 @@ impl Observer {
         let error = match result {
             Ok(prepared) => {
                 for row in prepared.snapshots {
-                    if !self.roots.contains(&row.root) {
+                    if !self.roots.contains(&row.display.root) {
                         continue;
                     }
-                    if let Some(old) = self.cached.get(&row.root) {
-                        counts_changed |= count(old) != count(&row);
+                    if let Some(old) = self.cached.get(&row.display.root) {
+                        counts_changed |= old.display != row.display;
                         #[cfg(test)]
                         {
                             let old = old.threads.iter().collect::<BTreeSet<_>>();
@@ -319,7 +349,7 @@ impl Observer {
                         changed_members.extend(row.threads.iter().cloned());
                         counts_changed = true;
                     }
-                    self.cached.insert(row.root.clone(), row);
+                    self.cached.insert(row.display.root.clone(), row);
                 }
                 None
             }
@@ -342,7 +372,7 @@ impl Observer {
                 .map(|root| {
                     self.cached
                         .get(root)
-                        .map(count)
+                        .map(|row| row.display.clone())
                         .unwrap_or_else(|| DescendantCount {
                             root: root.clone(),
                             available: false,
@@ -367,17 +397,6 @@ pub(super) struct Completion {
     #[cfg(test)]
     pub changed_members: Vec<String>,
 }
-fn count(row: &DescendantSnapshot) -> DescendantCount {
-    DescendantCount {
-        root: row.root.clone(),
-        available: row.available,
-        active: row.active,
-        recovery: row.recovery,
-        truncated: row.truncated,
-        cycle: row.cycle,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -395,7 +414,7 @@ mod tests {
     }
     fn prepared(row: DescendantSnapshot) -> Prepared {
         Prepared {
-            snapshots: vec![row],
+            snapshots: vec![row.into()],
             elapsed: Duration::ZERO,
             queried_roots: 1,
             discovered: 0,

@@ -361,6 +361,6 @@ mod cancellation_tests {
         let counts = prepared.descendants.unwrap().unwrap();
         assert_eq!(counts.queried_roots, 1);
         assert_eq!(counts.snapshots[0].threads, ["child"]);
-        assert_eq!(counts.snapshots[0].active, 1);
+        assert_eq!(counts.snapshots[0].display.active, 1);
     }
 }
