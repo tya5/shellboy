@@ -454,7 +454,7 @@ pub(super) fn prepare_in(
                             ),
                         };
                         let title = row.title_fallback.map(|fallback| {
-                            crate::thread_header::title_fallback(fallback, language)
+                            super::display_header::title_fallback(fallback, language)
                         });
                         let name = label(
                             title.as_deref().or(row.label.as_deref()),

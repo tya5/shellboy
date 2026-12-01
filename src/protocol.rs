@@ -975,6 +975,15 @@ pub enum ThreadTitleFallback {
     Untitled,
     NotSent,
 }
+impl ThreadTitleFallback {
+    pub(crate) fn default_title(self) -> &'static str {
+        match self {
+            Self::Limited => "Untitled (original text is outside the captured range)",
+            Self::Untitled => "Untitled",
+            Self::NotSent => "Not sent",
+        }
+    }
+}
 args!(AttachmentReloadArgs { thread_id: String });
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]

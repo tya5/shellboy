@@ -657,7 +657,7 @@ async fn running_composes_typed_wait_targets_without_the_shell_bundle() {
     };
     let snapshot = read().await;
     let localized =
-        crate::thread_header::title_fallback(crate::protocol::ThreadTitleFallback::NotSent, Ja);
+        super::display_header::title_fallback(crate::protocol::ThreadTitleFallback::NotSent, Ja);
     for (position, id) in [(0, "independent-run"), (2, "earlier-run")] {
         let row = &snapshot.rows[position];
         assert!(row.label.contains(&localized));

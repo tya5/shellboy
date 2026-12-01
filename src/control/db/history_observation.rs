@@ -35,20 +35,7 @@ impl Store {
                 "HistoryWindow",
                 queued_at,
                 Some(if shell { "shell" } else { "external" }),
-                |db| {
-                    let tx = db.transaction().map_err(sql_error)?;
-                    let sequence = next_read_sequence();
-                    let mut window = history::window(&tx, &args)?;
-                    window.observation = Some(observe(
-                        &tx,
-                        &window,
-                        &args.observe_node_ids,
-                        &holds,
-                        sequence,
-                    )?);
-                    tx.commit().map_err(sql_error)?;
-                    Ok::<_, ApiError>(window)
-                },
+                |db| read_observed_window(db, &args, &holds),
             )?;
             let value = serde_json::to_value(window).map_err(|_| {
                 error(
@@ -104,6 +91,25 @@ impl Store {
         .await??;
         MutationResult::value(detail)
     }
+}
+
+fn read_observed_window(
+    db: &mut Connection,
+    args: &HistoryWindowArgs,
+    holds: &MessageHolds,
+) -> Result<HistoryWindow> {
+    let tx = db.transaction().map_err(sql_error)?;
+    let sequence = next_read_sequence();
+    let mut window = history::window(&tx, args)?;
+    window.observation = Some(observe(
+        &tx,
+        &window,
+        &args.observe_node_ids,
+        holds,
+        sequence,
+    )?);
+    tx.commit().map_err(sql_error)?;
+    Ok(window)
 }
 
 fn observe(
@@ -624,53 +630,48 @@ mod metadata_tests {
     use super::*;
     use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
 
-    #[tokio::test]
-    async fn selected_failed_tool_observation_does_not_read_raw_output() {
-        let (_root, owner, control, server) = crate::frontend::control_tests::fixture().await;
-        let holds = control.message_holds();
-        owner
-            .db
-            .call(move |db| {
-                crate::control::test_support::seed_failed_history_tool(db)?;
-                let args = HistoryWindowArgs {
-                    thread_id: "thread".into(),
-                    include_observation: true,
-                    observe_node_ids: Vec::new(),
-                    items: false,
-                    ordinal: None,
-                    node_id: Some("no-raw-node".into()),
-                    expect_node_id: None,
-                    before: 0,
-                    after: 0,
-                    excerpt_chars: 0,
-                };
-                let window = history::window(db, &args).unwrap();
-                db.authorizer(Some(|context: AuthContext<'_>| match context.action {
-                    AuthAction::Read {
-                        table_name: "output_chunk",
-                        column_name: "bytes",
-                    } => Authorization::Deny,
-                    _ => Authorization::Allow,
-                }))?;
-                for _ in 0..3 {
-                    let observed = observe(db, &window, &[], &holds, next_read_sequence()).unwrap();
-                    assert!(
-                        observed
-                            .tools
-                            .calls
-                            .iter()
-                            .any(|call| call.node_id == "no-raw-node"
-                                && call.execution_id.as_deref() == Some("no-raw-exec")
-                                && call.shell_exit_code == Some(1))
-                    );
-                }
-                db.authorizer(None::<fn(AuthContext<'_>) -> Authorization>)?;
-                Ok(())
-            })
-            .await
-            .unwrap();
-        server.shutdown().await.unwrap();
-        control.shutdown().await.unwrap();
-        owner.shutdown().await.unwrap();
+    #[test]
+    fn selected_failed_tool_observation_does_not_read_raw_output() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        db.execute_batch("            INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('thread','/','','p','m','now');
+            INSERT INTO run(id,thread_id,state,created_at) VALUES('target-run','thread','live','now');
+            INSERT INTO turn(id,thread_id,run_id,state,created_at) VALUES('target-run','thread','target-run','running','now');
+        ").unwrap();
+        crate::control::test_support::seed_failed_history_tool(&db).unwrap();
+        let holds = MessageHolds::fixture();
+        let args = HistoryWindowArgs {
+            thread_id: "thread".into(),
+            include_observation: true,
+            observe_node_ids: Vec::new(),
+            items: false,
+            ordinal: None,
+            node_id: Some("no-raw-node".into()),
+            expect_node_id: None,
+            before: 0,
+            after: 0,
+            excerpt_chars: 0,
+        };
+        db.authorizer(Some(|context: AuthContext<'_>| match context.action {
+            AuthAction::Read {
+                table_name: "output_chunk",
+                column_name: "bytes",
+            } => Authorization::Deny,
+            _ => Authorization::Allow,
+        }))
+        .unwrap();
+        for _ in 0..3 {
+            let window = read_observed_window(&mut db, &args, &holds).unwrap();
+            let observed = window.observation.unwrap();
+            assert!(
+                observed
+                    .tools
+                    .calls
+                    .iter()
+                    .any(|call| call.node_id == "no-raw-node"
+                        && call.execution_id.as_deref() == Some("no-raw-exec")
+                        && call.shell_exit_code == Some(1))
+            );
+        }
     }
 }

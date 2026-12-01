@@ -274,9 +274,7 @@ impl RawHeader {
         if let Some(title) = self.title {
             let (value, _, outcome) = title.prepare_outcome();
             fallback = outcome;
-            details.title = outcome.map_or(value, |kind| {
-                title_fallback(kind, crate::shared::startup::UiLanguage::En)
-            });
+            details.title = outcome.map_or(value, |kind| kind.default_title().into());
         }
         details.context = Some(ExecutionContext {
             state: "active".into(),
@@ -298,24 +296,20 @@ impl RawHeader {
     }
     #[cfg(test)]
     pub(crate) fn prepare_inspection(&self) -> (ThreadDetails, Vec<String>) {
-        self.prepare_inspection_in(crate::shared::startup::UiLanguage::Ja)
-    }
-    #[cfg(test)]
-    fn prepare_inspection_in(
-        &self,
-        language: crate::shared::startup::UiLanguage,
-    ) -> (ThreadDetails, Vec<String>) {
         let mut details = self.details.clone();
         let mut limited = Vec::new();
         if let Some(title) = &self.title {
-            let (_, is_limited, _) = title.prepare_outcome();
-            details.title = title.prepare_for_ui(language);
+            let (value, is_limited, _) = title.prepare_outcome();
+            details.title = value;
             if is_limited {
                 limited.push("title".into());
             }
         }
         if self.recovery_limited {
-            details.recovery_reason = Some(recovery_coverage_notice(language));
+            details.recovery_reason = Some(
+                "取得範囲外: 保存された復旧理由は64KiBを超えています。Turn原文で確認してください。"
+                    .into(),
+            );
             limited.push("recovery_reason".into());
         }
         details.context = Some(ExecutionContext {
@@ -328,51 +322,7 @@ impl RawHeader {
         (details, limited)
     }
 }
-pub(crate) fn recovery_coverage_notice(language: crate::shared::startup::UiLanguage) -> String {
-    match language {
-        crate::shared::startup::UiLanguage::Ja => {
-            "取得範囲外: 保存された復旧理由は64KiBを超えています。Turn原文で確認してください。"
-                .into()
-        }
-        crate::shared::startup::UiLanguage::En => {
-            "Saved recovery reason exceeds 64 KiB; inspect the original Turn.".into()
-        }
-    }
-}
-
-pub(crate) fn title_fallback(
-    fallback: TitleFallback,
-    language: crate::shared::startup::UiLanguage,
-) -> String {
-    use crate::shared::startup::UiLanguage::{En, Ja};
-    match (language, fallback) {
-        (En, TitleFallback::Limited) => "Untitled (original text is outside the captured range)",
-        (En, TitleFallback::Untitled) => "Untitled",
-        (En, TitleFallback::NotSent) => "Not sent",
-        (Ja, TitleFallback::Limited) => LIMITED,
-        (Ja, TitleFallback::Untitled) => "名称未設定",
-        (Ja, TitleFallback::NotSent) => "未送信",
-    }
-    .into()
-}
-
 impl TitleWitness {
-    #[cfg(test)]
-    fn prepare_for_ui(&self, language: crate::shared::startup::UiLanguage) -> String {
-        let (value, _, fallback) = self.prepare_outcome();
-        match (language, fallback) {
-            (crate::shared::startup::UiLanguage::En, Some(TitleFallback::Limited)) => {
-                "Untitled (original text is outside the captured range)".into()
-            }
-            (crate::shared::startup::UiLanguage::En, Some(TitleFallback::Untitled)) => {
-                "Untitled".into()
-            }
-            (crate::shared::startup::UiLanguage::En, Some(TitleFallback::NotSent)) => {
-                "Not sent".into()
-            }
-            _ => value,
-        }
-    }
     fn prepare_outcome(&self) -> (String, bool, Option<TitleFallback>) {
         let mut user = false;
         for (index, source) in [&self.path, &self.pending].into_iter().enumerate() {
@@ -430,43 +380,6 @@ mod tests {
             Ok(())
         }).await.unwrap();
         (root, owner)
-    }
-    #[test]
-    fn synthetic_title_fallbacks_localize_only_in_the_ui_projection() {
-        use crate::shared::startup::UiLanguage::{En, Ja};
-        let unsent = TitleWitness::default();
-        assert_eq!(unsent.prepare_outcome().0, "未送信");
-        assert_eq!(unsent.prepare_for_ui(Ja), "未送信");
-        assert_eq!(unsent.prepare_for_ui(En), "Not sent");
-
-        let untitled = TitleWitness {
-            path: Candidates {
-                rows: vec![Candidate {
-                    user: true,
-                    body: None,
-                    omitted: false,
-                }],
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        assert_eq!(untitled.prepare_for_ui(En), "Untitled");
-
-        let limited = TitleWitness {
-            path: Candidates {
-                rows: vec![Candidate {
-                    user: true,
-                    body: None,
-                    omitted: true,
-                }],
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        assert_eq!(
-            limited.prepare_for_ui(En),
-            "Untitled (original text is outside the captured range)"
-        );
     }
     fn input(
         db: &Connection,
