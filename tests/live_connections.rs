@@ -813,6 +813,39 @@ async fn thread_layer_file_is_listed_and_sent_after_project_instructions() {
     );
     assert!(second.get("next_cursor").is_none());
     std::fs::write(&file, note).unwrap();
+    let project_key = LayerArgs {
+        id: Some("agents".into()),
+        ..args.clone()
+    };
+    let project_read = request(&control, Command::LayerGet(project_key.clone())).await;
+    assert_eq!(project_read["layer"], first["items"][0]);
+    for command in [
+        Command::LayerGet(LayerArgs {
+            thread_id: None,
+            ..project_key.clone()
+        }),
+        Command::LayerAdd(LayerArgs {
+            text: Some("replacement".into()),
+            ..project_key.clone()
+        }),
+        Command::LayerUpdate(LayerArgs {
+            text: Some("replacement".into()),
+            ..project_key.clone()
+        }),
+        Command::LayerRemove(project_key),
+    ] {
+        let response = control
+            .request(Request::new(
+                format!(
+                    "{}:{}",
+                    control.store.operation_epoch.current(),
+                    uuid::Uuid::new_v4()
+                ),
+                command,
+            ))
+            .await;
+        assert_eq!(response.error.unwrap().code, ErrorCode::InvalidArgument);
+    }
     let inspected = request(
         &control,
         Command::LayerGet(LayerArgs {

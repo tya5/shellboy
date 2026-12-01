@@ -180,12 +180,15 @@ the current Turn's snapshot. The provenance header itself adds no authority.
 
 Thread-local component notes follow the project's `AGENTS.md`. They describe
 available capabilities; they do not set project policy or grant permissions.
-Project instructions take precedence over component notes. On an exact Thread, `shellboy layer list --thread ID` shows declarations in effective order and the read-only project layer. Ask the user's confirmation before running `layer add`, `layer update` or `layer remove`; the owner records model-origin writes as `changed_by`.
+Project instructions take precedence over component notes.
 
 ### Managing instructions
 
 Use `shellboy layer list --global` or `shellboy layer list --thread ID` to see
-current declarations in effective order. Manage temporary or component guidance
+current declarations in effective order. Pass `next_cursor` back as `--cursor`
+with the same scope until it is absent. On an exact Thread, the read-only project
+entry and Thread layers can appear on later pages after global layers.
+Manage temporary or component guidance
 with `layer add`, `layer update`, and `layer remove` after asking the user's
 confirmation. The owner records `changed_by`; it does not verify user consent.
 Use hash-checked `config set` to change the environment's `extra_instructions`

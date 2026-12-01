@@ -1079,9 +1079,13 @@ impl Command {
                     a.id.as_deref()
                         .ok_or_else(|| invalid("Layer ID is required"))?;
                 let owner = a.owner.as_deref().unwrap_or("user");
-                if !matches!(self, Self::LayerGet(_)) || (owner, id) != ("user", "agents") {
-                    crate::instructions::Layer::validate_key(owner, id).map_err(invalid)?;
-                }
+                let project_scope = if matches!(self, Self::LayerGet(_)) {
+                    a.thread_id.as_deref()
+                } else {
+                    None
+                };
+                crate::instructions::ProjectLayer::select(project_scope, owner, id)
+                    .map_err(invalid)?;
                 if matches!(self, Self::LayerAdd(_) | Self::LayerUpdate(_)) {
                     if a.registration_id.is_some() {
                         return Err(invalid("A registration selector is only for removal"));

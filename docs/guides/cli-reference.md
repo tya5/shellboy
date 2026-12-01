@@ -312,7 +312,7 @@ Archive means finished work can stay out of the default Thread list. New work ma
 | `layer update SCOPE --id LAYER [--owner OWNER] (--file PATH \| --text TEXT) [--order N]` | Replace the source and optionally the order. Returns a new registration ID. |
 | `layer remove SCOPE --id LAYER [--owner OWNER] [--registration R]` | Remove that declaration. If supplied, the registration must still match. |
 
-`--owner` defaults to `user`; owner and ID together identify the layer within its scope. A file source uses an absolute path and at most 8192 UTF-8 bytes. Inline text must be nonempty and at most 4096 UTF-8 bytes. Changes apply only to newly prepared Turns, not retries or continuations of an already prepared Turn. Ask the user's confirmation before a model-origin write; the owner reports `changed_by`.
+`--owner` defaults to `user`; owner and ID together identify the layer within its scope. A dynamic file source uses an absolute UTF-8 path of at most 4,096 bytes; the file content must be UTF-8 and at most 8,192 bytes. Inline text must be nonempty and at most 4,096 UTF-8 bytes. Changes apply only to newly prepared Turns, not retries or continuations of an already prepared Turn. Ask the user's confirmation before a model-origin write; the owner reports `changed_by`.
 
 `thread list --order created` returns newest Threads first without reordering
 when their activity changes, including when filtering by query, tag, directory,
