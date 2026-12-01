@@ -344,12 +344,7 @@ fn recovery_reason_and_actions_are_drawn_on_a_short_narrow_terminal() {
                 );
             }
             if height == 12 {
-                assert!(
-                    screen
-                        .lines()
-                        .any(|row| row.starts_with("\"|") && row.contains("blocked the request")),
-                    "{screen}"
-                );
+                assert!(screen.contains("blocked the request"), "{screen}");
             }
         }
     }

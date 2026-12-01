@@ -6768,8 +6768,13 @@ pub(super) fn recovery_lines(
     } else {
         full
     };
-    // One priority order: reason head, controls, reason continuation, supporting facts, diagnostics.
-    let mut lines = Vec::from_iter(head);
+    // Identify historical recovery before showing its reason. Current recovery keeps its controls first after the reason head.
+    let historical_title = (!current).then(|| title.clone());
+    let mut lines = historical_title
+        .into_iter()
+        .flat_map(|title| wrap(Line::from(title)))
+        .collect::<Vec<_>>();
+    lines.extend(head);
     lines.extend(hints);
     lines.extend(reason);
     lines.extend(context);
@@ -6786,7 +6791,9 @@ pub(super) fn recovery_lines(
     if let Some(limit) = recovery.limit_summary_localized(language) {
         lines.extend(wrap(Line::from(limit)));
     }
-    lines.extend(wrap(Line::from(title)));
+    if current {
+        lines.extend(wrap(Line::from(title)));
+    }
     let mut details = Vec::new();
     details.push(Line::from(recovery.stage_localized(language)));
     details.push(Line::from(if en {
