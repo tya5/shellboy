@@ -551,7 +551,10 @@ SELECT CASE WHEN bundled THEN CASE WHEN json_type(doc, '$.local_hash') = 'text'
        CASE WHEN NOT bundled THEN '[]' WHEN json_type(doc, '$.extra') = 'array' THEN (
            SELECT json_group_array(CASE WHEN type = 'object' THEN json_object({fields}) END)
            FROM json_each(doc, '$.extra')
-       ) END
+       ) END,
+       CASE WHEN ?1 IS NOT NULL AND bundled AND json_type(doc, '$.local') = 'text'
+                     AND json_type(doc, '$.local_hash') IS NULL
+            THEN doc ->> '$.local' END
 FROM document")
     });
     let (snapshot, thread) = match source {
@@ -567,17 +570,20 @@ FROM document")
                     row.get::<_, Option<String>>(0)?,
                     row.get::<_, bool>(1)?,
                     row.get::<_, Option<String>>(2)?,
+                    row.get::<_, Option<String>>(3)?,
                 ))
             },
         )
         .optional()?;
-    Ok(row.and_then(|(local_hash, local_present, extra)| {
-        Some(ProjectedFiles {
-            local_hash,
-            local_present,
-            extra: serde_json::from_str(extra.as_deref()?).ok()?,
-        })
-    }))
+    Ok(
+        row.and_then(|(local_hash, local_present, extra, legacy_local)| {
+            Some(ProjectedFiles {
+                local_hash: local_hash.or_else(|| legacy_local.map(crate::digest::sha256_hex)),
+                local_present,
+                extra: serde_json::from_str(extra.as_deref()?).ok()?,
+            })
+        }),
+    )
 }
 
 pub(crate) fn saved_file_facts(
@@ -603,6 +609,59 @@ pub(crate) fn latest_global_metadata(
 ) -> rusqlite::Result<Vec<FileMetadata>> {
     Ok(projected_files(db, FileSnapshot::Latest(thread))?
         .map_or_else(Vec::new, |files| files.extra))
+}
+
+#[tokio::test]
+async fn released_bundle_compares_equal_until_a_file_changes() {
+    let root = tempfile::tempdir().unwrap();
+    let local = root.path().join("AGENTS.md");
+    let global = root.path().join("global.md");
+    let original = "original project instructions";
+    let common = "unchanged global instructions";
+    std::fs::write(&local, original).unwrap();
+    std::fs::write(&global, common).unwrap();
+    let db = rusqlite::Connection::open_in_memory().unwrap();
+    db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+    // Released bundles contain the original project bytes but no local fingerprint.
+    let released = format!(
+        "{BUNDLE_BODY_PREFIX}{}",
+        serde_json::json!({
+            "local": original,
+            "extra": [{"path":global,"hash":crate::digest::sha256_hex(common),"bytes":common.len(),"body":common}]
+        })
+    );
+    let release_hash = format!(
+        "{BUNDLE_HASH_PREFIX}{}",
+        crate::digest::sha256_hex(&released)
+    );
+    let path = local.to_str().unwrap();
+    db.execute("INSERT INTO instruction_snapshot(id,source_path,content_hash,body,observed_size,created_at) VALUES('released',?1,?2,?3,?4,'1')",
+        (path, release_hash, &released, released.len() as i64)).unwrap();
+    let before = saved_file_facts(&db, "released", path.into())
+        .unwrap()
+        .unwrap();
+    let loader = InstructionLoader::new(&Config::default());
+    let capture = || {
+        loader.prepare_head(
+            root.path().into(),
+            local.clone(),
+            vec![Layer {
+                id: "user.migrated-0".into(),
+                owner: LayerOwner::User,
+                order: 0,
+                source: LayerSource::Full {
+                    path: global.clone(),
+                },
+            }],
+            Vec::new(),
+            "preamble",
+        )
+    };
+    let (same, _) = capture().await.unwrap();
+    assert!(before == same.file_facts(path.into()));
+    std::fs::write(&local, "edited project instructions").unwrap();
+    let (edited, _) = capture().await.unwrap();
+    assert!(before != edited.file_facts(path.into()));
 }
 
 #[test]
