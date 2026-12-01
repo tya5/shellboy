@@ -590,6 +590,8 @@ mod attach_deadline_tests {
 
 #[cfg(all(test, unix))]
 mod detached_tests {
+    use std::process::Stdio;
+
     #[tokio::test(start_paused = true)]
     async fn attach_wait_distinguishes_live_child_from_exit_and_keeps_exit_on_contention() {
         use super::{DetachedChild, observe_last_owner, wait_for_owner};
