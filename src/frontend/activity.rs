@@ -207,7 +207,17 @@ pub(super) fn prepare_in(
                     }
                 }
             }
-            if let Some(hint) = error.as_ref().and_then(|error| error.hint.as_deref()) {
+            let content_filter: Option<crate::model::content_filter::ContentFilterFacts> = error
+                .as_ref()
+                .and_then(|e| e.details.as_ref())
+                .and_then(|d| d.get("content_filter"))
+                .and_then(|v| serde_json::from_value(v.clone()).ok());
+            // The banner already renders typed filter facts and localized guidance.
+            if !content_filter
+                .as_ref()
+                .is_some_and(|facts| facts.is_content_filter())
+                && let Some(hint) = error.as_ref().and_then(|error| error.hint.as_deref())
+            {
                 message.push_str(crate::ui::text_width::glyphs::separator());
                 message.push_str(hint);
             }
@@ -225,11 +235,7 @@ pub(super) fn prepare_in(
                     .and_then(|e| e.details.as_ref())
                     .and_then(|d| d.get("usage_limit"))
                     .and_then(|v| serde_json::from_value(v.clone()).ok()),
-                content_filter: error
-                    .as_ref()
-                    .and_then(|e| e.details.as_ref())
-                    .and_then(|d| d.get("content_filter"))
-                    .and_then(|v| serde_json::from_value(v.clone()).ok()),
+                content_filter,
                 stage: if let Some((retries, retry_limit, request_bytes, tool_bytes)) =
                     stage_detail_values
                 {
