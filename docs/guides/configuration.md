@@ -969,6 +969,9 @@ or truncated into new provider facts. This does not calculate cache misses from
 usage counters. `shellboy thread request --thread THREAD_ID --attempt ATTEMPT_ID`
 also shows the observation under `saved.prompt_cache_diagnostics`, and rebuilds
 the saved comparison ID instead of borrowing the Thread's current last ID.
+Both `--attempt` and `--compare-attempt` refuse with `cannot_reconstruct_exactly`
+if the saved replay path or character count cannot be verified. This is distinct
+from tool-history `invalid_state` and from an unknown cache observation.
 
 ## Terminal Ambiguous Width
 

@@ -300,7 +300,7 @@ Archive means finished work can stay out of the default Thread list. New work ma
 | `thread tags [--limit N] [--cursor C]` | Distinct tag names in use on live Threads, in byte order (`items` is a list of strings, optional `next_cursor`; default 50, range 1–200). Names only: member counts are not computed. Each name costs one index seek |
 | `thread cwds [--limit N] [--cursor C]` | Distinct saved working directories of Threads, in byte order (`items` is a list of strings, optional `next_cursor`; default 50, range 1–200). Paths only: no counts, no grouping. Every non-deleted Thread counts, archived ones included, so a directory used only by archived Threads is listed (the listing is one index seek per path and cannot skip archived entries cheaply). Use a path with `thread list --cwd PATH [--archived include\|only]` |
 | `thread set [--thread THREAD] [--title TEXT] [--cwd PATH] [--connection NAME] [--model ID] [--effort VALUE] [--max-tokens N] [--auto-compact-at TOKENS] [--auto-compact-target-percent N] [--summary-max-chars N] [--spill on|off|''] [--parent-thread ID]` | Updated Thread; at least one change required. Does not change in-flight HTTP settings. `--effort ''` clears. `--max-tokens N` (positive integer, no Shellboy upper bound) replaces the connection's limit for this Thread's conversation requests; `''` restores the connection value. `--auto-compact-at N` sets this Thread's proactive threshold, `0` turns it off, and `''` inherits the connection / `[compaction]` value; it applies at the next request-boundary check and survives connection changes. `--spill on|off` sets this Thread's nullable automatic-spill override; `--spill ''` clears it. Omission leaves it unchanged; JSON null is Option no-change, not clear. Effective precedence is Thread, connection `spill`, built-in on; `thread get` exposes raw `spill` and boolean `effective_spill`. Children, forks and rewinds copy the raw nullable value. Off is intended to keep summary while skipping automatic spill, and the effective value drives the automatic route. `--parent-thread ID` moves the Thread under another live Thread; `--parent-thread ''` detaches. Parent changes organization only and copy no settings. Combined changes remain transactional; failure rolls them back. |
-| `thread request --thread THREAD [--attempt ATTEMPT] [--compare-attempt ATTEMPT] [--body]` | Debugging, standalone (no owner, no model call, read-only database). Without `--attempt`: the next request of the Thread's latest Turn from the saved path, excluding undelivered events/messages. `--attempt`: the request a saved attempt sent, rebuilt from its manifest. `items` (index/type/role/chars/short sha256), `total` (sha256/bytes/chars of the exact body, or null), `unknown` (parts saved state cannot determine, never guessed), `saved` sizes for attempts; `compare` gives `common_prefix_items` and `first_difference`. `--body` adds the body; extra_body values appear as hashes; headers and credentials are never shown |
+| `thread request --thread THREAD [--attempt ATTEMPT] [--compare-attempt ATTEMPT] [--body]` | Debugging, standalone (no owner, no model call, read-only database). Without `--attempt`: the next request of the Thread's latest Turn from the saved path, excluding undelivered events/messages. `--attempt`: reconstructs a saved request using current replay rules. Both attempt selectors return `cannot_reconstruct_exactly` if saved replay evidence is missing or differs; invalid tool history still returns `invalid_state`. `items` (index/type/role/chars/short sha256), `total` (sha256/bytes/chars of the exact body, or null), `unknown` (parts saved state cannot determine, never guessed), `saved` sizes for attempts; `compare` gives `common_prefix_items` and `first_difference`. `--body` adds the body; extra_body values appear as hashes; headers and credentials are never shown |
 
 `thread list --order created` returns newest Threads first without reordering
 when their activity changes, including when filtering by query, tag, directory,
@@ -1412,10 +1412,14 @@ usage queries do not add a growing list of diagnostic bodies.
 Cache diagnosis is opt-in in the Responses connection; see
 [configuration](configuration.md#optional-responses-cache-diagnostics). The
 second command is read-only/offline, shows the saved diagnostic observation and
-reconstructs the admitted comparison identity, not a newer response's ID. An
-unknown historical request witness or changed diagnosis setting is reported as
-unknown rather than silently guessed. Neither command verifies provider cache
-effectiveness.
+reconstructs the admitted comparison identity, not a newer response's ID. For
+`--attempt` and `--compare-attempt`, a missing or mismatching saved replay path
+or history character count returns `cannot_reconstruct_exactly`, not a partial
+history fragment. Busy or invalid tool history still returns `invalid_state`.
+A matching path and count check replay consistency, not provider-body byte
+identity. Other unknowns, such as historical attachment bytes or unavailable
+cache comparison evidence, are not guessed. Neither command verifies provider
+cache effectiveness.
 
 ## Explicit Reply Core (#194)
 

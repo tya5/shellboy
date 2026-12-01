@@ -91,15 +91,15 @@ async fn monotonic_duration_ignores_wall_clock_changes_and_survives_restart() {
     let replay = serde_json::to_value(reader.get(&execution).await.unwrap()).unwrap();
     reopened.shutdown().await.unwrap();
     server.abort();
-    let elapsed = result["elapsed_ms"].as_u64().unwrap();
+    let elapsed = details["elapsed_ms"].as_u64().unwrap();
     assert!(
         elapsed <= bound,
         "elapsed={elapsed} exceeds monotonic outer bound={bound}"
     );
-    assert_eq!(result["started_at"], "2000-01-01T00:00:00Z");
+    assert_eq!(details["started_at"], "2000-01-01T00:00:00Z");
     assert!(result["ended_at"].is_string());
+    assert_eq!(result["execution_id"], execution);
     for value in [
-        details,
         serde_json::from_str(&facts).unwrap(),
         serde_json::from_str(&event).unwrap(),
         replay,

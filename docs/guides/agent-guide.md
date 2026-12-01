@@ -1646,5 +1646,9 @@ shellboy context add --thread THREAD_ID --name project-dir --command 'pwd' --tim
 shellboy context get --thread THREAD_ID --name project-dir
 ```
 
-Inspect the saved output for an attempt with `shellboy thread request --attempt ATTEMPT_ID`; inspection does not run the command again. Remove the
-registration with `shellboy context remove --thread THREAD_ID --name project-dir`.
+Use `shellboy thread request --attempt ATTEMPT_ID` to inspect reconstructed
+input without running the command again. Both `--attempt` and
+`--compare-attempt` return `cannot_reconstruct_exactly` when the saved replay
+path or character count is missing or mismatches; tool-history `invalid_state`
+is a separate failure. A replay match does not prove provider-body byte identity.
+Remove the registration with `shellboy context remove --thread THREAD_ID --name project-dir`.

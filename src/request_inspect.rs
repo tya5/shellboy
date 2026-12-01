@@ -89,28 +89,6 @@ fn cannot_reconstruct(reason: &'static str) -> Failure {
     failure
 }
 
-fn verify_history_characters(saved: Option<u64>, current: u64) -> Result<()> {
-    match saved {
-        Some(count) if count == current => Ok(()),
-        Some(_) => Err(cannot_reconstruct("history_characters_mismatch")),
-        None => Err(cannot_reconstruct("history_characters_unavailable")),
-    }
-}
-
-#[cfg(test)]
-#[test]
-fn exact_attempt_verifies_current_history_size_without_a_fallback() {
-    assert!(verify_history_characters(Some(120), 120).is_ok());
-    for (saved, reason) in [
-        (Some(180), "history_characters_mismatch"),
-        (None, "history_characters_unavailable"),
-    ] {
-        let error = verify_history_characters(saved, 120).unwrap_err();
-        assert_eq!(error.code, "cannot_reconstruct_exactly");
-        assert_eq!(error.details.unwrap()["reason"], reason);
-    }
-}
-
 /// CLI entry point: one JSON response value.
 pub async fn execute(
     options: RequestOptions,
@@ -202,9 +180,7 @@ struct Plan {
     agents: PathBuf,
     /// Outer None: unknown. Inner None: no instructions were present.
     instructions: Option<Option<String>>,
-    /// Some(nodes) when the replayed path is known; None reads the whole path.
     history: History,
-    saved_history_characters: Option<u64>,
     attachments_known_empty: bool,
     context_tail: Option<Value>,
     context_pending: bool,
@@ -212,8 +188,7 @@ struct Plan {
 }
 enum History {
     Current,
-    Prefix(PathWitness),
-    Unknown(&'static str),
+    Prefix { path: PathWitness, characters: u64 },
 }
 
 /// run, instruction source, body, observed size, Thread AGENTS path.
@@ -284,10 +259,11 @@ fn attempt_plan(tx: &Connection, thread: &str, attempt: &str) -> Result<Plan> {
     let manifest: Value = serde_json::from_str(&manifest)
         .map_err(|_| fail("invalid_state", "Saved input manifest is not JSON"))?;
     let (run, agents, instructions) = turn_row(tx, thread, &turn)?;
-    let history = match serde_json::from_value::<PathWitness>(manifest["replay"].clone()) {
-        Ok(witness) => History::Prefix(witness),
-        Err(_) => History::Unknown("replay_path_unavailable"),
-    };
+    let path = serde_json::from_value::<PathWitness>(manifest["replay"].clone())
+        .map_err(|_| cannot_reconstruct("replay_path_unavailable"))?;
+    let characters = manifest["history_characters"]
+        .as_u64()
+        .ok_or_else(|| cannot_reconstruct("history_characters_unavailable"))?;
     let usage = usage
         .and_then(|usage| serde_json::from_str::<Value>(&usage).ok())
         .map(|usage| {
@@ -313,8 +289,7 @@ fn attempt_plan(tx: &Connection, thread: &str, attempt: &str) -> Result<Plan> {
         cwd: None,
         agents,
         instructions,
-        history,
-        saved_history_characters: manifest["history_characters"].as_u64(),
+        history: History::Prefix { path, characters },
         attachments_known_empty: manifest["attachments"]
             .as_array()
             .is_some_and(Vec::is_empty),
@@ -396,7 +371,6 @@ fn next_plan(tx: &Connection, thread: &str, config: &Config) -> Result<Plan> {
         agents,
         instructions,
         history: History::Current,
-        saved_history_characters: None,
         attachments_known_empty: !attachments,
         context_tail: None,
         context_pending: tx.query_row(
@@ -446,13 +420,14 @@ fn assemble(config: &Config, tx: &Connection, plan: Plan) -> Result<Assembled> {
     }
     let replay = match &plan.history {
         History::Current => load_for_inspection(tx, &plan.thread, None, plan.epoch)?,
-        History::Prefix(witness) => {
-            let replay = load_for_inspection(tx, &plan.thread, Some(witness), plan.epoch)?
+        History::Prefix { path, characters } => {
+            let replay = load_for_inspection(tx, &plan.thread, Some(path), plan.epoch)?
                 .ok_or_else(|| cannot_reconstruct("replay_path_mismatch"))?;
-            verify_history_characters(plan.saved_history_characters, replay.history_characters())?;
+            if *characters != replay.history_characters() {
+                return Err(cannot_reconstruct("history_characters_mismatch"));
+            }
             Some(replay)
         }
-        History::Unknown(reason) => return Err(cannot_reconstruct(reason)),
     };
     if let Some(replay) = replay {
         for item in replay.items() {
