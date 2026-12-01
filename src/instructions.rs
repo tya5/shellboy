@@ -482,7 +482,12 @@ impl CapturedFile {
 
 // The codec owns the envelope and the only SQL projection of its metadata.
 // SQLite returns just the selected fields, not a copy of any instruction body.
-const GLOBAL_METADATA_PROJECTION: &str = "
+const GLOBAL_METADATA_QUERY: &str = "
+WITH latest(body, digest) AS (
+    SELECT s.body,s.content_hash FROM turn t
+    JOIN instruction_snapshot s ON s.id=t.instruction_snapshot_id
+    WHERE t.thread_id=?1 ORDER BY t.created_at DESC,t.rowid DESC LIMIT 1
+)
 SELECT CASE WHEN json_type(document, '$.extra') = 'array' THEN (
     SELECT json_group_array(CASE WHEN type = 'object' THEN json_object(
         'id', value -> '$.id', 'owner', value -> '$.owner', 'order', value -> '$.order',
@@ -496,17 +501,15 @@ SELECT CASE WHEN json_type(document, '$.extra') = 'array' THEN (
     FROM latest
 )";
 
-fn read_projected_metadata(
+pub(crate) fn latest_global_metadata(
     db: &rusqlite::Connection,
-    latest: &str,
-    key: &str,
+    thread: &str,
 ) -> rusqlite::Result<Vec<FileMetadata>> {
     use rusqlite::OptionalExtension;
-    let query = format!("WITH latest(body,digest) AS ({latest}) {GLOBAL_METADATA_PROJECTION}");
     let metadata = db
         .query_row(
-            &query,
-            (key, BUNDLE_HASH_PREFIX, BUNDLE_BODY_PREFIX),
+            GLOBAL_METADATA_QUERY,
+            (thread, BUNDLE_HASH_PREFIX, BUNDLE_BODY_PREFIX),
             |row| row.get::<_, Option<String>>(0),
         )
         .optional()?
@@ -516,42 +519,37 @@ fn read_projected_metadata(
         .unwrap_or_default())
 }
 
-pub(crate) fn latest_global_metadata(
-    db: &rusqlite::Connection,
-    thread: &str,
-) -> rusqlite::Result<Vec<FileMetadata>> {
-    read_projected_metadata(
-        db,
-        "SELECT s.body,s.content_hash FROM turn t
-        JOIN instruction_snapshot s ON s.id=t.instruction_snapshot_id
-        WHERE t.thread_id=?1 ORDER BY t.created_at DESC,t.rowid DESC LIMIT 1",
-        thread,
-    )
-}
-
 #[test]
-fn global_metadata_projection_does_not_require_a_decodable_request_head() {
+fn thread_details_project_the_latest_global_file_metadata_without_bodies() {
     let db = rusqlite::Connection::open_in_memory().unwrap();
-    let projection = |body: &str| {
-        read_projected_metadata(
-            &db,
-            "SELECT ?1, ?2 || 'fixture'",
-            &format!("{BUNDLE_BODY_PREFIX}{body}"),
-        )
+    db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+    db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('thread','/','/AGENTS.md','fixture','fixture','1');
+        INSERT INTO run(id,thread_id,state,created_at) VALUES('run','thread','completed','1');").unwrap();
+    let prepare = |turn: &str, document: &str| {
+        db.execute("INSERT INTO instruction_snapshot(id,source_path,content_hash,body,created_at) VALUES(?1,'/AGENTS.md',?2,?3,?1)",
+            (turn, format!("{BUNDLE_HASH_PREFIX}{turn}"), format!("{BUNDLE_BODY_PREFIX}{document}"))).unwrap();
+        db.execute("INSERT INTO turn(id,thread_id,run_id,state,created_at,instruction_snapshot_id) VALUES(?1,'thread','run','completed',?1,?1)", [turn]).unwrap();
     };
-    let files = projection(r#"{"preamble":false,"components":0,"local":{"private":true},"extra":[{"path":"public.md","hash":"digest","bytes":12,"body":"not metadata"}]}"#).unwrap();
-    assert_eq!(
-        serde_json::to_value(files).unwrap(),
-        serde_json::json!([
-            {"path":"public.md","hash":"digest","bytes":12}
-        ])
+    prepare(
+        "1",
+        r#"{"extra":[{"path":"common.md","hash":"fixture","bytes":12,"body":"private body"}]}"#,
     );
-    assert!(
-        projection(r#"{"extra":[{"path":[1],"hash":"digest","bytes":12}]}"#)
-            .unwrap()
-            .is_empty()
+    let details = crate::control::db::thread_details(&db, "thread").unwrap();
+    let sources = details.instruction_sources.unwrap();
+    let file = sources["extra"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|file| file["path"] == "common.md")
+        .unwrap();
+    assert!(file.get("body").is_none());
+
+    prepare(
+        "2",
+        r#"{"extra":[{"path":[1],"hash":"fixture","bytes":12}]}"#,
     );
-    assert!(projection("{malformed").unwrap().is_empty());
+    let details = crate::control::db::thread_details(&db, "thread").unwrap();
+    assert!(details.instruction_sources.is_none());
 }
 
 impl FileFacts<'_> {
