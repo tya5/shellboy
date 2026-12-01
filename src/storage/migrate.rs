@@ -425,7 +425,7 @@ pub(super) const MIGRATIONS: &[Migration] = &[
     },
     Migration {
         version: 81,
-        sql: include_str!("../../migrations/next_artifact_creation_page.sql"),
+        sql: include_str!("../../migrations/0081_artifact_creation_page.sql"),
         foreign_keys: Some(Impact::IndexOnly),
     },
 ];

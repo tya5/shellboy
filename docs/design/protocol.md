@@ -193,7 +193,7 @@ deleted artifacts, orders by newest creation time with ties by artifact ID,
 and has its own scope- and scheme-bound cursor. Rows include `thread_id` but
 not Thread titles or state. Thread-scoped lists retain their update order and
 existing title and scheme behavior. See [Thread artifacts](thread-artifacts.md)
-and the [owner-wide protocol change note](protocol-versions/next-516.md).
+and the [owner-wide protocol change note](protocol-versions/72.md).
 
 ## Composing object reads (#488)
 
