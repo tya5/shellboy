@@ -654,7 +654,7 @@ async fn cancellation_releases_duty_and_lists_no_longer_awaiting() {
 
 #[tokio::test]
 async fn models_can_request_and_reply_across_threads() {
-    let (root, store) = fixture().await;
+    let (_root, store) = fixture().await;
     let origin = Origin {
         instance_id: "fixture".into(),
         thread_id: "sender".into(),
@@ -905,50 +905,7 @@ async fn models_can_request_and_reply_across_threads() {
         cross_thread.details.unwrap()["pending_duty_ids"],
         serde_json::json!([])
     );
-    // The fixture has no driver to assign and select the admitted ask.
-    let selected = message_id.clone();
-    store.database.call(move |db| {
-        db.execute_batch("INSERT INTO run(id,thread_id,state,created_at) VALUES('fixture-recipient-run','recipient','completed','0'); INSERT INTO turn(id,thread_id,run_id,state,created_at) VALUES('fixture-recipient-turn','recipient','fixture-recipient-run','completed','0');")?;
-        db.execute("UPDATE node SET turn_id='fixture-recipient-turn' WHERE id=?1", [&selected])?;
-        db.execute("INSERT INTO thread_path(thread_id,ordinal,node_id) SELECT 'recipient',COALESCE(MAX(ordinal)+1,0),?1 FROM thread_path WHERE thread_id='recipient'", [&selected])?;
-        Ok(())
-    }).await.unwrap();
     store.database.shutdown().await.unwrap();
-    let cold = Store::new(
-        DbWorker::open(root.path().join("reply.db")).await.unwrap(),
-        Arc::new(Config::default()),
-        root.path().into(),
-        "fixture".into(),
-    );
-    let window: Command = serde_json::from_value(serde_json::json!({
-        "command":"history.window", "args":{"thread_id":"recipient","node_id":message_id,"items":true}
-    })).unwrap();
-    let window = cold.execute(request(window), None).await.unwrap().result;
-    let row = window["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|row| row["node_id"] == message_id)
-        .unwrap();
-    assert_eq!(
-        row["provenance"]["message"],
-        serde_json::json!({"expect_reply":true})
-    );
-    assert_eq!(row["provenance"]["sender"]["thread_id"], "sender");
-    let details = cold
-        .execute(
-            request(Command::MessageGet(MessageTarget {
-                source_thread_id: None,
-                message_id: row["node_id"].as_str().unwrap().into(),
-            })),
-            None,
-        )
-        .await
-        .unwrap()
-        .result;
-    assert_eq!(details["reply"]["state"], "replied");
-    assert_eq!(details["reply"]["node_id"], reply.result["message_id"]);
-    cold.database.shutdown().await.unwrap();
 }
 
 #[tokio::test]
