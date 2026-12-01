@@ -809,6 +809,7 @@ impl Control {
             reasoning_activity: Vec<crate::protocol::EventReasoningActivity>,
             attempt_ends: Vec<crate::protocol::EventAttemptEnd>,
             recovery_transitions: Vec<crate::protocol::EventRecoveryTransition>,
+            shell_placement_changes: Vec<crate::protocol::EventShellPlacementChange>,
             output: Vec<crate::protocol::EventOutput>,
         }
         let result = |page: Page| {
@@ -833,6 +834,7 @@ impl Control {
                     index_changed,
                     retention_changed,
                     recovery_transitions: page.recovery_transitions,
+                    shell_placement_changes: page.shell_placement_changes,
                     live_text: include_text.then_some(page.text),
                     reasoning_activity: page.reasoning_activity,
                     attempt_ends: include_text.then_some(page.attempt_ends),
@@ -853,6 +855,7 @@ impl Control {
             reasoning_activity,
             attempt_ends: vec![],
             recovery_transitions: vec![],
+            shell_placement_changes: vec![],
             output: vec![],
         };
         let Some(token) = args.change_cursor.as_deref() else {
@@ -937,6 +940,7 @@ impl Control {
                     reasoning_activity,
                     reasoning_changed,
                     recovery_transitions,
+                    shell_placement_changes,
                     config_changed,
                     index_changed,
                     retention_changed,
@@ -948,6 +952,7 @@ impl Control {
                         || marks.contains(&true)
                         || !output.is_empty()
                         || !recovery_transitions.is_empty()
+                        || !shell_placement_changes.is_empty()
                     {
                         Some(EventsWaitStatus::Changed)
                     } else if reasoning_changed
@@ -972,6 +977,7 @@ impl Control {
                             reasoning_activity,
                             attempt_ends,
                             recovery_transitions,
+                            shell_placement_changes,
                             output,
                         });
                     }

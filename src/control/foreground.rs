@@ -18,19 +18,19 @@ impl ForegroundSlot {
         *self.current.lock().expect("foreground slot poisoned") = Some((execution.into(), sender));
         ForegroundReceiver(receiver)
     }
-    pub(super) fn release_matching(&self, execution: Option<&str>) -> Option<String> {
+    pub(super) fn release_matching(&self, execution: Option<&str>) -> Option<(String, bool)> {
         let current = self.current.lock().expect("foreground slot poisoned");
         let (id, sender) = current.as_ref().filter(|(id, sender)| {
             !sender.is_closed() && execution.is_none_or(|expected| expected == id)
         })?;
-        sender.send_if_modified(|pending| {
+        let changed = sender.send_if_modified(|pending| {
             if pending.is_some() {
                 return false;
             }
             *pending = Some(ForegroundRelease::Background);
             true
         });
-        Some(id.clone())
+        Some((id.clone(), changed))
     }
 
     /// Serialize a short DB update with foreground release, without awaiting.

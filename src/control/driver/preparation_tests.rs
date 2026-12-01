@@ -1813,6 +1813,16 @@ async fn a_reported_running_shell_can_be_backgrounded_immediately() {
             let detail = read.await.result.unwrap();
             assert_eq!(detail["held_by"], json!({"kind":"foreground_shell","execution_id":execution}));
         }
+        let events = |cursor, thread_id| Request::new("observe-placement",
+            Command::EventsWait(crate::protocol::EventsWaitArgs {
+                change_cursor: cursor,
+                thread_ids: vec![thread_id],
+                timeout_ms: 0,
+                include_text: false,
+                include_reasoning_activity: false,
+                include_output: false,
+            }));
+        let cursor = control.request(events(None, snapshot.thread.clone())).await.result.unwrap()["change_cursor"].as_str().unwrap().to_owned();
         let accepted = if wire {
             let wrong = control.request(Request::new(format!("{}:stale", owner.operation_epoch.current()), Command::ShellBackground(crate::protocol::ExecutionTarget { execution_id: "stale".into() }))).await;
             assert_eq!(wrong.error.unwrap().details.unwrap()["reason"], "execution_not_found");
@@ -1830,6 +1840,19 @@ async fn a_reported_running_shell_can_be_backgrounded_immediately() {
             // Reap the deliberately exposed old boundary before reporting red.
             assert!(futures_util::poll!(shell.as_mut()).is_pending());
             control.background(&snapshot.thread, None).await.unwrap();
+        }
+        if first_admitted {
+            let unrelated = control.request(events(Some(cursor.clone()), "other-thread".into())).await.result.unwrap();
+            assert!(unrelated.get("shell_placement_changes").is_none());
+            let hint = control.request(events(Some(cursor), snapshot.thread.clone())).await.result.unwrap();
+            assert_eq!(hint["status"], "changed");
+            let placements = hint["shell_placement_changes"].as_array().unwrap();
+            assert_eq!(placements.len(), 1);
+            assert_eq!(placements[0]["thread_id"], snapshot.thread);
+            assert_eq!(placements[0]["execution_id"], execution);
+            let fact = control.request(Request::new("read-placement", Command::ShellGet(crate::protocol::ExecutionTarget { execution_id: execution.clone() }))).await.result.unwrap();
+            assert_eq!(fact["state"], "running");
+            assert_eq!(fact["foreground"], false);
         }
         let (result, halt) = shell.await.unwrap();
         let detail = control.request(message_get).await.result.unwrap();

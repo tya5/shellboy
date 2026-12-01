@@ -16,7 +16,8 @@
 use super::wait::wakes::{Key, Wakes};
 use crate::protocol::{
     EventAttemptEnd, EventAttemptOutcome, EventLiveText, EventOutput, EventReasoningActivity,
-    EventRecoveryTransition, EventTextDelta, MAX_EVENT_CHANGES, MAX_FRAME_BYTES,
+    EventRecoveryTransition, EventShellPlacementChange, EventTextDelta, MAX_EVENT_CHANGES,
+    MAX_FRAME_BYTES,
 };
 use std::{
     collections::{BTreeMap, HashMap, VecDeque},
@@ -75,6 +76,7 @@ struct Inner {
     /// Seq -> (Thread, execution, saved output time).
     output_by_seq: BTreeMap<u64, (String, String, String)>,
     recovery: VecDeque<EventRecoveryTransition>,
+    shell_placement: VecDeque<EventShellPlacementChange>,
     /// Keyed by Thread: a Thread streams one attempt at a time, and a later attempt replaces it.
     text: HashMap<String, AttemptText>,
     reasoning_activity: HashMap<String, AttemptActivity>,
@@ -114,6 +116,7 @@ pub(crate) enum Poll {
         reasoning_activity: Vec<EventReasoningActivity>,
         reasoning_changed: bool,
         recovery_transitions: Vec<EventRecoveryTransition>,
+        shell_placement_changes: Vec<EventShellPlacementChange>,
         config_changed: bool,
         index_changed: bool,
         retention_changed: bool,
@@ -254,6 +257,12 @@ impl ChangeClock {
         self.record_change(thread_id, false);
     }
     pub(super) fn record_change(&self, thread_id: &str, recovery: bool) {
+        self.record_thread_change(thread_id, recovery, None);
+    }
+    pub(super) fn record_shell_placement(&self, thread_id: &str, execution_id: &str) {
+        self.record_thread_change(thread_id, false, Some(execution_id));
+    }
+    fn record_thread_change(&self, thread_id: &str, recovery: bool, execution_id: Option<&str>) {
         let mut inner = self.lock();
         inner.seq += 1;
         let seq = inner.seq;
@@ -269,6 +278,18 @@ impl ChangeClock {
             });
             if inner.recovery.len() > self.cap
                 && let Some(evicted) = inner.recovery.pop_front()
+            {
+                inner.floor = inner.floor.max(evicted.seq);
+            }
+        }
+        if let Some(execution_id) = execution_id {
+            inner.shell_placement.push_back(EventShellPlacementChange {
+                thread_id: thread_id.into(),
+                execution_id: execution_id.into(),
+                seq,
+            });
+            if inner.shell_placement.len() > self.cap
+                && let Some(evicted) = inner.shell_placement.pop_front()
             {
                 inner.floor = inner.floor.max(evicted.seq);
             }
@@ -653,6 +674,30 @@ impl ChangeClock {
                 });
             }
         }
+        let mut shell_placement_changes = Vec::new();
+        for event in inner
+            .shell_placement
+            .iter()
+            .filter(|event| {
+                event.seq > after
+                    && event.seq <= cursor
+                    && (filter.is_empty() || filter.contains(&event.thread_id))
+            })
+            .take(MAX_EVENT_CHANGES + 1)
+        {
+            shell_placement_changes.push(event.clone());
+        }
+        if shell_placement_changes.len() > MAX_EVENT_CHANGES {
+            shell_placement_changes.pop();
+            cursor = shell_placement_changes
+                .last()
+                .expect("nonempty shell placement page")
+                .seq;
+            changes.retain(|(_, seq)| *seq <= cursor);
+            recovery_transitions.retain(|event| event.seq <= cursor);
+            output.retain(|event| event.seq <= cursor);
+            more = true;
+        }
         let mark = |seq: Option<u64>| seq.is_some_and(|seq| seq > after && seq <= cursor);
         let text = if include_text {
             inner.live_text(after, cursor, filter)
@@ -686,6 +731,7 @@ impl ChangeClock {
             reasoning_activity,
             reasoning_changed,
             recovery_transitions,
+            shell_placement_changes,
             config_changed: mark(inner.config_changed_seq),
             index_changed: mark(inner.index_changed_seq),
             retention_changed: mark(inner.retention_changed_seq),
@@ -1247,6 +1293,51 @@ mod tests {
     }
 
     #[test]
+    fn shell_placement_hints_survive_coalesced_thread_changes_and_page() {
+        let clock = ChangeClock::with_capacity(MAX_EVENT_CHANGES + 1);
+        let thread = ["selected".into()];
+        for n in 0..=MAX_EVENT_CHANGES {
+            clock.record_shell_placement("selected", &format!("execution-{n}"));
+        }
+        clock.record("selected");
+        let mut after = 0;
+        let mut ids = Vec::new();
+        loop {
+            let Some(Poll::Ready {
+                cursor,
+                more,
+                shell_placement_changes,
+                ..
+            }) = clock.poll(after, &thread, false, false, false)
+            else {
+                panic!("expected placements")
+            };
+            assert!(shell_placement_changes.len() <= MAX_EVENT_CHANGES);
+            assert!(cursor > after);
+            ids.extend(
+                shell_placement_changes
+                    .into_iter()
+                    .map(|hint| hint.execution_id),
+            );
+            after = cursor;
+            if !more {
+                break;
+            }
+        }
+        assert_eq!(
+            ids,
+            (0..=MAX_EVENT_CHANGES)
+                .map(|n| format!("execution-{n}"))
+                .collect::<Vec<_>>()
+        );
+        clock.record_shell_placement("selected", "new-execution");
+        assert!(matches!(
+            clock.poll(0, &thread, false, false, false),
+            Some(Poll::Resync { .. })
+        ));
+    }
+
+    #[test]
     fn reasoning_activity_reports_attempt_start_elapsed_and_observed_bytes_only() {
         let clock = ChangeClock::new(Wakes::default());
         let guard = clock.live_text_guard("thread", "attempt");
@@ -1509,6 +1600,7 @@ mod tests {
             attempt_ends: None,
             output: None,
             recovery_transitions: vec![],
+            shell_placement_changes: vec![],
             reasoning_activity: vec![],
         })
         .unwrap();

@@ -4237,6 +4237,27 @@
       ],
       "type": "object"
     },
+    "EventShellPlacementChange": {
+      "properties": {
+        "execution_id": {
+          "type": "string"
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "thread_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "thread_id",
+        "execution_id",
+        "seq"
+      ],
+      "type": "object"
+    },
     "EventTextDelta": {
       "properties": {
         "offset": {
@@ -4354,6 +4375,12 @@
         },
         "retention_changed": {
           "type": "boolean"
+        },
+        "shell_placement_changes": {
+          "items": {
+            "$ref": "#/definitions/EventShellPlacementChange"
+          },
+          "type": "array"
         },
         "status": {
           "$ref": "#/definitions/EventsWaitStatus"
@@ -19695,6 +19722,12 @@
         },
         "retention_changed": {
           "type": "boolean"
+        },
+        "shell_placement_changes": {
+          "items": {
+            "$ref": "#/definitions/EventShellPlacementChange"
+          },
+          "type": "array"
         },
         "status": {
           "$ref": "#/definitions/EventsWaitStatus"
