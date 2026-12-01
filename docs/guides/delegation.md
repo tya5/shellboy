@@ -189,3 +189,23 @@ the Run-end reply reminder provides that check.
 For subagent requests, send each request with `message ask --thread`, retain its accepted message ID and end your Turn.
 Normal explicit replies or terminal outcomes deliver the results to your Thread. External observers may use the
 explicit conditions described in Waiting for replies; do not keep a parent Run alive for child lifecycle events.
+
+## Check several saved IDs without rediscovering them
+
+Use `shellboy run list --run RUN_A --run RUN_B` or
+`shellboy turn list --turn TURN_A --turn TURN_B` when you already have those
+IDs. Use `status --thread THREAD_ID` to discover work instead. To read open reply
+obligations for selected Threads, use
+`shellboy message pending --thread THREAD_A --thread THREAD_B`. For an exact
+message, use `message get --message MESSAGE_ID`; a pending-list entry is not
+proof that a submission was applied or that a reply arrived.
+
+## Inspect or update a request context command
+
+This experimental command is for short, trusted facts that a Thread needs on
+newly prepared requests. Start with `shellboy context list --thread THREAD_ID`;
+inspect a definition with `context get --thread THREAD_ID --name NAME`. With
+approval, use `context set --thread THREAD_ID --name NAME --command 'pwd'` to
+update that definition. The command runs with the owner's permissions; its
+output can reach the model provider. Never use it to print secrets. See the
+[context command reference](cli-reference.md#context-commands-experimental).

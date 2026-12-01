@@ -424,3 +424,13 @@ semantic search finds only after an explicit backfill.
 For storage cleanup, `storage collect --category index` removes free int8 copies left by
 a stopped conversion and inactive spaces with no vectors, and `index remove` deletes one named
 retained index; no existing CLI removes the active index alone while keeping all history.
+
+## Move retained history without restarting work
+
+Use `shellboy thread export --thread THREAD_ID --out archive.jsonl` on the
+source owner and `shellboy thread import --in archive.jsonl` on the destination
+owner. Select the matching `--data-dir` for each. Import validates the file and
+creates a new Thread; it does not restart a Run or recreate external resources.
+The file can contain private conversation data and encrypted reasoning. Keep
+it private and review it before sharing. See the
+[export reference](cli-reference.md#export-a-thread) for what is retained.

@@ -627,6 +627,21 @@ stopping anything. Input typed in a terminal is recorded as a human sender; pipe
 who typed it. See the [CLI reference](cli-reference.md#interactive-chat-client-242) for exit codes
 and the `--json` line format.
 
+### Get a JSON result from a batch request
+
+With an owner already running, use
+`shellboy --data-dir DIR exec --schema result.schema.json "Summarize the notes as JSON"`.
+This saves ordinary conversation work and allows model tools. Read the result
+from stdout and IDs and diagnostics from stderr. If waiting times out, work may
+continue; inspect the returned IDs before resending. See
+[result modes and exit codes](cli-reference.md#noninteractive-work-with-a-json-result).
+
+### Move saved history to another owner
+
+Use [export and import](history-and-search.md#move-retained-history-without-restarting-work)
+to create a new conversation without resuming work. Keep the export private;
+it can contain conversation data.
+
 ## 6. Interrupt and exit
 
 Ctrl+C stops the current Run and its owned work. Esc closes an open overlay; otherwise, it interrupts only the current Turn. Ctrl+B moves its current foreground shell into the background: the target shell continues, while any unexecuted later calls in the same group are canceled. This differs from changing screens. After backgrounding, the screen reports the target shell and treatment of later calls, and the model receives the corresponding result. If no later calls exist, no nonexistent cancellation is shown. An interruption progresses from stopping to interrupted according to saved state, distinctly from backgrounding or completion.
@@ -847,6 +862,9 @@ Use `shellboy shell read --execution EXECUTION_ID --tail` to see the recent end 
 
 Use `shellboy service add --thread THREAD --command 'my-watcher'` for a command that should run independently of a Run. `service list --thread THREAD` shows its status and latest result. Use `service stop --service ID` to stop and disable it, `service start --service ID` to enable and start it again, and `service remove --service ID` to stop and delete it. Enabled services start when the owner starts. An unexpected exit or spawn failure disables the service and sends a `service:<id>` notice instead of restarting it. The command can send input with `shellboy message send --thread "$SHELLBOY_THREAD_ID" --text TEXT`.
 
+Use `shellboy service get --service ID` to inspect one entry, or
+`shellboy service set --service ID --name NAME` to rename it.
+
 ### Schedule a command
 
 Use the Thread scheduler (cron, 定期実行, スケジュール) to run commands at set times.
@@ -910,3 +928,5 @@ an unexpected-exit notice before deciding whether to restart the service.
 ## Thread artifacts
 
 Artifacts keep named, versioned references with a Thread. Use `shellboy artifact list --thread T` to find them and `shellboy artifact get --artifact A --version N` to retrieve an older reference. Clients choose how to show an artifact. They read its content through the owner, which opens only local files and `shellboy-app:` web app folders and never fetches remote URIs; see `shellboy artifact read` in the [CLI reference](cli-reference.md#thread-artifacts). Archive retains the references; deleting the Thread or removing the artifact deletes only metadata, not the files or other targets.
+
+To remove only the saved reference, use `shellboy artifact remove --artifact ID`; this does not delete the target.

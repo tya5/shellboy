@@ -65,6 +65,10 @@ Alternatively press lowercase `r` in the `/attachments` management screen. Expli
 
 An attachment's original slot is fixed by its first adopted send, per Thread and attachment ID. Unchanged files keep the same bytes at that slot. If a later adopted send observes a change or the file is unavailable (including unreadable or over its individual limit), a fixed omission replaces the bytes permanently. If the file was unavailable at first adoption, the omission has no sent fingerprint. Failed attempts do not fix or retire a slot. The omission records the attachment ID, path, kind and original sent fingerprint if any; Shellboy holds no copy of those old bytes. Later observations may add a small metadata-only notice, never the newer file bytes. Once adopted, the notice replays as a past event. To read current text, use the shell; to submit a file or image again, run `shellboy attach PATH --kind file` or `shellboy attach PATH --kind image`. This creates a new attachment ID at the tail, even if the file reappeared or reverted.
 
+For an existing saved Thread, use `shellboy attachment reload --thread THREAD_ID`
+to run the same explicit check from the CLI. Inspect its result before sending;
+reload does not submit a message or replace the bytes of a previously sent slot.
+
 ## Excluding an attachment from sending
 
 ```text

@@ -581,3 +581,19 @@ Use it after suspected storage corruption or when a full manual check is needed.
 Normal startup checks foreign keys after migrations and runs `quick_check` after
 an unclean or unknown previous shutdown; a clean restart skips those scans.
 A successful check does not prove that every application-level invariant holds.
+
+## End only a CLI Wait
+
+Disconnect your own Wait, or use
+`shellboy operation cancel --operation WAIT_OPERATION_ID` against the same owner
+if you have the exact active Wait operation ID. This ends observation, not the
+Run, Turn, or shell. Use the original target ID and an exact read to see its
+current state; cancellation acceptance alone does not prove settlement.
+
+## Find a saved submission without sending it again
+
+Use `shellboy draft list --thread THREAD_ID` to find restorable inputs, or
+`shellboy draft list --thread THREAD_ID --kind submitted` to trace a saved
+submission to its message and operation. Neither restores or sends a draft.
+Use `operation get --operation OPERATION_ID` to inspect an uncertain acceptance
+before deciding whether to submit again.

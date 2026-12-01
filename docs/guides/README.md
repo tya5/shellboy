@@ -22,6 +22,9 @@ Operation guides for people using Shellboy and models working inside it. Start w
 | Check whether an instruction was applied, or release its exact foreground blocker | [Message application and Background](agent-guide.md#observe-application-and-identify-an-exact-blocker) |
 | Track Ask acceptance, routed Reply, or an uncertain write | [Ask and Reply results](cli-reference.md#message-ask) · [Operation evidence](cli-reference.md#operation-evidence) |
 | Read the end of a long shell log and continue from its cursor | [Shell tail recipe](agent-guide.md#start-at-the-end-of-a-long-shell-log) |
+| Check a command, inspect wire schema, or time startup | [Check a command before scripting it](#check-a-command-before-scripting-it) |
+| Get a JSON result without the TUI | [Batch requests](user-guide.md#get-a-json-result-from-a-batch-request) |
+| Move retained history to another owner | [Export and import](history-and-search.md#move-retained-history-without-restarting-work) |
 | Look up command syntax and returned JSON | [CLI reference](cli-reference.md) |
 | Read memory/startup observations and reproduce the fake-model workload | [Resource usage](resource-usage.md) |
 
@@ -90,3 +93,15 @@ The English guides are embedded in the executable. Use `shellboy docs list` to b
 - [Effective specification](../design/effective-spec.md): adopted functionality and designs.
 
 The repository root's [AGENTS.md](../../AGENTS.md) governs development of Shellboy itself. Models doing ordinary research or other work inside Shellboy use the Agent Guide together with their own Thread's instructions.
+
+## Check a command before scripting it
+
+Use `shellboy --help` to find a command, then `shellboy history read --help`
+(or `shellboy help history read`) for the installed executable's arguments.
+For an RPC client, use `shellboy protocol schema`; it describes the wire
+contract, not shell arguments. Both are offline reads. See the
+[CLI reference](cli-reference.md#rpc-json-schema-244) for how to use the schema.
+
+For slow startup, use `shellboy startup --last 5` to read saved timing without
+starting an owner. For memory pressure in a running owner, use
+`shellboy status --memory` instead. Neither sends a model request.

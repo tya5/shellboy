@@ -24,6 +24,8 @@ Shellboyは端末で会話し、モデルにshell作業を依頼するアプリ�
 - **ファイルや過去の会話を使う:** [添付](attachments.md)、[Windows のシェル](shell.md#windows-shell-notes)、[キーワード検索と意味検索](rag.md)、[コンパクション](history-and-search.md#compaction-and-spill)。
 - **復旧・更新する:** [エラーの種類と次の操作](recovery-and-storage.md#typed-failures-and-next-actions)、[作業が受け付けられたか確認](recovery-and-storage.md#distinguish-acceptance-from-completion)、[更新前のバックアップ](../../README.md#upgrading)。
 
+- **手順を保存する・外部サービスを接続する:** [再利用できる手順](user-guide.md#keep-reusable-procedures)、[外部サービスを会話に接続する手順](user-guide.md#connect-an-external-service-to-a-thread)。
+
 ## UI の表示言語と診断
 
 履歴 GC の実行後は、F1 または `/help` の DB / GC 欄で、段階、走査数、
@@ -524,6 +526,14 @@ shellboy message send --thread THREAD_ID --max-model-requests 8 --text 'Review t
 
 回数の対象と停止理由は [CLI リファレンス](cli-reference.md#message--operation) を参照してください。料金の上限ではありません。
 
+### バッチ処理で JSON の結果を受け取る
+
+実行中のオーナーに対して `shellboy --data-dir DIR exec --schema result.schema.json "Summarize the notes as JSON"` を使います。通常の会話と同様に作業が保存され、モデルはツールを使えます。標準出力は結果、標準エラー出力は状態と ID です。待機がタイムアウトしても作業は停止しません。再送前に返された ID を確認してください。[終了コードと結果モード](cli-reference.md#noninteractive-work-with-a-json-result)を参照してください。
+
+### 保存済みの履歴を別のオーナーへ移す
+
+[エクスポートとインポート](history-and-search.md#move-retained-history-without-restarting-work)を使います。インポート先に新しい会話が作られますが、作業は再開しません。書き出したファイルには非公開の会話データが含まれることがあるため、そのまま共有しないでください。
+
 ## 6. 中断・終了する
 
 Ctrl+Cは現在会話のRunと所有する背景処理の停止です。Escは開いた画面を閉じ、それ以外では現在のTurnだけを中断します。Ctrl+Bは現在のforeground shellを背景へ移す操作です。背景化では対象shellを継続し、同じgroupに未実行後続callがあれば取消しにします。画面を切り替える操作とは区別してください。 背景化後は対象shellと後続の扱いを画面へ通知し、モデルにも対応する結果を渡します。後続がない場合は存在しない取消しを表示しません。中断は保存済み状態に従って停止処理中から中断済みへ変わり、背景化や完了と区別されます。
@@ -568,6 +578,29 @@ Ctrl+Q または `/quit` は端末クライアントだけを終了します。�
 ### コマンドを常駐させる
 
 Run とは独立して監視コマンドを動かすには、`shellboy service add --thread THREAD --command 'my-watcher'` を使います。`service list --thread THREAD` で状態と直近の結果を確認できます。`service stop --service ID` で停止と無効化、`service start --service ID` で再開、`service remove --service ID` で停止と削除を行います。有効なサービスはオーナーの起動時に開始します。予期しない終了や起動失敗では、自動再起動せず、無効化して `service:<id>` から通知します。コマンドからは `shellboy message send --thread "$SHELLBOY_THREAD_ID" --text TEXT` でスレッドに入力を送れます。
+
+### サービスの状態を調べ、名前を変える
+
+`shellboy service list --thread THREAD` で ID を探し、
+`shellboy service get --service ID` で状態を確認します。
+`shellboy service set --service ID --name NAME` は名前を変更します。
+停止だけなら `service stop --service ID`、停止して登録も削除するなら
+`service remove --service ID` を使います。
+
+### コマンドを予約する
+
+`shellboy schedule add --thread THREAD --in 10m --command 'echo check'` で一度だけ実行します。
+繰り返す場合は `--in 10m` の代わりに `--cron '0 * * * *'` を使います。
+`schedule list --thread THREAD` で次の予定と ID を確認します。
+`schedule disable --schedule ID` は今後の実行だけを止め、`schedule enable --schedule ID` で再開します。
+`schedule set --schedule ID --description TEXT` で説明を更新し、
+`schedule remove --schedule ID` で停止して登録を削除します。
+一度だけの予約は実行の確定後に一覧から消えます。結果は `shell list --thread THREAD` で探せます。
+
+### 成果物の参照だけを削除する
+
+`shellboy artifact list --thread THREAD` で ID を調べ、
+`shellboy artifact remove --artifact ID` で参照を削除します。元のファイルなど、参照先は削除されません。
 
 ## 保存とリソース
 
