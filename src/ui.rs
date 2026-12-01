@@ -6654,6 +6654,7 @@ fn draw_recovery(
     frame: &mut Frame<'_>,
     area: Rect,
     snapshot: &activity::ActivitySnapshot,
+    actions: &presentation::RecoveryActions,
     language: crate::config::UiLanguage,
 ) {
     if snapshot.recovery.is_none() {
@@ -6664,6 +6665,7 @@ fn draw_recovery(
     }
     let lines = presentation::recovery_lines(
         snapshot,
+        actions,
         language,
         area.width.saturating_sub(1),
         area.height,
@@ -6963,13 +6965,23 @@ pub fn draw(frame: &mut Frame<'_>, state: &mut UiState) {
             Constraint::Length(popup::STATUS_ROWS),
         ])
         .split(area);
-    let recovery_height = state
+    let recovery = state
         .view()
         .activity
         .snapshot
         .as_ref()
-        .map_or(0, |snapshot| {
-            presentation::recovery_height(snapshot, layout[1])
+        .filter(|s| s.recovery.is_some());
+    let recovery_actions = recovery.map(|snapshot| {
+        presentation::RecoveryActions::new(
+            snapshot.phase == crate::activity::ActivityPhase::Recovery,
+            state.operation_context(false).has_recovery_target(),
+            state.config.ui.language,
+        )
+    });
+    let recovery_height = recovery
+        .zip(recovery_actions.as_ref())
+        .map_or(0, |(snapshot, actions)| {
+            presentation::recovery_height(snapshot, actions, layout[1])
         });
     let remaining = layout[1].height.saturating_sub(recovery_height);
     let human_height = awaiting_human::height(
@@ -7112,8 +7124,19 @@ pub fn draw(frame: &mut Frame<'_>, state: &mut UiState) {
             state.palette,
         );
     }
-    if let Some(snapshot) = &view.activity.snapshot {
-        draw_recovery(frame, recovery_area, snapshot, state.config.ui.language);
+    if let Some((snapshot, actions)) = view
+        .activity
+        .snapshot
+        .as_ref()
+        .zip(recovery_actions.as_ref())
+    {
+        draw_recovery(
+            frame,
+            recovery_area,
+            snapshot,
+            actions,
+            state.config.ui.language,
+        );
     }
     held_input::draw(frame, held_area, view, state.config.ui.language);
     awaiting_human::draw(frame, human_area, view, state.config.ui.language);
