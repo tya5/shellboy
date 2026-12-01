@@ -1778,7 +1778,12 @@ async fn shell_created_agents_waits_for_next_turn_and_survives_a_new_startup_cwd
     let thread = thread(&control).await;
     let source = root.path().join("AGENTS.md");
     let instruction = "A01_CREATED_AGENTS 日本語\nUse the saved Thread cwd.\n";
-    send_accepted(&control, &thread, "create the per-thread instructions through shell").await;
+    send_accepted(
+        &control,
+        &thread,
+        "create the per-thread instructions through shell",
+    )
+    .await;
     let first = incoming(&control, &mut receive).await;
     assert!(working_instructions(&first.body).is_none());
     let command = format!("printf '%s' '{instruction}' > AGENTS.md");
@@ -1797,7 +1802,12 @@ async fn shell_created_agents_waits_for_next_turn_and_survives_a_new_startup_cwd
         ))
         .unwrap();
     settled(&control, &thread).await;
-    send_accepted(&control, &thread, "observe the new instructions at the next Turn").await;
+    send_accepted(
+        &control,
+        &thread,
+        "observe the new instructions at the next Turn",
+    )
+    .await;
     let next_request = incoming(&control, &mut receive).await;
     assert_working_instructions(&next_request.body, &source, instruction);
     next_request
@@ -1830,7 +1840,12 @@ async fn shell_created_agents_waits_for_next_turn_and_survives_a_new_startup_cwd
     )
     .await;
     assert_eq!(details["cwd"], root.path().to_str().unwrap());
-    send_accepted(&control, &thread, "verify the persisted cwd after owner restart").await;
+    send_accepted(
+        &control,
+        &thread,
+        "verify the persisted cwd after owner restart",
+    )
+    .await;
     let after_reopen = incoming(&control, &mut receive).await;
     assert_working_instructions(&after_reopen.body, &source, instruction);
     after_reopen
@@ -2591,7 +2606,7 @@ async fn explicit_agents_changes_wait_for_new_turn_and_retry_keeps_snapshot() {
 
 #[tokio::test]
 async fn working_instruction_header_preserves_empty_and_original_snapshots() {
-    use shellboy::request_inspect::{execute, RequestOptions};
+    use shellboy::request_inspect::{RequestOptions, execute};
     for original in ["", "original 日本語\r\nnext line\n"] {
         let root = tempfile::tempdir().unwrap();
         let source = root.path().join("AGENTS.md");
@@ -2635,13 +2650,30 @@ async fn working_instruction_header_preserves_empty_and_original_snapshots() {
         assert_ne!(next["turn_id"], first["turn_id"]);
         let sent = incoming(&control, &mut receive).await;
         assert_working_instructions(&sent.body, &source, "edited at the same source");
-        let attempt = control.store.database.call(move |db| {
-            Ok(db.query_row("SELECT id FROM model_attempt WHERE turn_id=?1 AND kind='conversation'", [turn], |row| row.get::<_, String>(0))?)
-        }).await.unwrap();
+        let attempt = control
+            .store
+            .database
+            .call(move |db| {
+                Ok(db.query_row(
+                    "SELECT id FROM model_attempt WHERE turn_id=?1 AND kind='conversation'",
+                    [turn],
+                    |row| row.get::<_, String>(0),
+                )?)
+            })
+            .await
+            .unwrap();
         let replay = execute(
-            RequestOptions { thread_id: thread.clone(), attempt_id: Some(attempt), compare_attempt_id: None, body: true },
-            Some(root.path().join("config.toml")), Some(root.path().join("data")), root.path(),
-        ).await;
+            RequestOptions {
+                thread_id: thread.clone(),
+                attempt_id: Some(attempt),
+                compare_attempt_id: None,
+                body: true,
+            },
+            Some(root.path().join("config.toml")),
+            Some(root.path().join("data")),
+            root.path(),
+        )
+        .await;
         assert_eq!(replay["ok"], true, "{replay}");
         assert_working_instructions(&replay["result"]["body"], &source, original);
         sent.reply.send((200, answer("new snapshot done"))).unwrap();
