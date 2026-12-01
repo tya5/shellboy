@@ -3681,11 +3681,8 @@ async fn shell_projection_preserves_saved_result_and_public_readback_across_turn
         assert_eq!(observed["exit_code"], 0);
         assert_eq!(observed["output_tail"]["text"], stdout);
         assert!(observed["output_tail"]["cursor"].is_string());
-        let mut original: Value = control.store.database.call(|db| {
-            let saved: String = db.query_row("SELECT n.payload_json FROM tool_result r JOIN node n ON n.id=r.node_id WHERE r.call_id='projection-call'", [], |row| row.get(0))?;
-            let node: Value = serde_json::from_str(&saved).unwrap();
-            Ok(serde_json::from_str(node["item"]["output"].as_str().unwrap()).unwrap())
-        }).await.unwrap();
+        let original = crate::request_inspect::saved_shell_output(&control, &target, "projection-call").await;
+        let mut original: Value = serde_json::from_str(&original).unwrap();
         for key in ["command", "cwd", "thread_id", "run_id", "turn_id", "started_at", "elapsed_ms"] {
             let field = original.as_object_mut().unwrap().remove(key).unwrap();
             if key == "elapsed_ms" { assert!(field.is_u64()); } else { assert_eq!(field, saved[key], "{key}"); }
