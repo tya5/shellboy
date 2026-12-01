@@ -512,7 +512,7 @@ on a timer and read them only after a hint.
 | `index_changed` | Saved index state or the index pause changed after this cursor; reread with `index status`. Same kind of global mark as `config_changed` |
 | `retention_changed` | GC made saved data unavailable (history source, raw shell output or a managed file) after this cursor; reread what you display. Same kind of global mark |
 | `output` | Only with `--output`; up to 64 `{thread_id, execution_id, output_at, seq}`, one per shell execution whose output was committed after the cursor (latest only). `output_at` is the saved time of that output (`last_output_at` in `shell get`). Never the output itself; read it with `shell read` |
-| `shell_placement_changes` | Present when nonempty; up to 64 `{thread_id, execution_id, seq}` entries for explicit foreground releases to background. Uses the same `--thread` filter and cursor; read current placement with `shell get EXECUTION_ID` |
+| `shell_placement_changes` | Present when nonempty; up to 64 `{thread_id, execution_id, seq}` entries for explicit foreground releases to background. Uses the same `--thread` filter and cursor; read current placement with `shellboy shell get --execution EXECUTION_ID` |
 | `live_text` | Only with `--text`; non-reasoning answer deltas only, never reasoning content |
 | `reasoning_activity` | Only with `--reasoning-activity`; bounded attempt metadata, never reasoning content |
 
