@@ -28,6 +28,13 @@ async fn bounded_excerpt_continues_using_stored_encoding() {
     assert!(excerpt.text.len() <= 100);
     assert!(excerpt.text.starts_with("START") && excerpt.text.ends_with("END"));
     assert!(!excerpt.text.contains('�'));
+    let head: String = text
+        .chars()
+        .zip(excerpt.text.chars())
+        .take_while(|(expected, shown)| expected == shown)
+        .map(|(_, shown)| shown)
+        .collect();
+    assert!(head.starts_with("START日本語"));
     let command = excerpt.read_command.unwrap();
     let cursor = command
         .strip_prefix(&format!(
@@ -46,11 +53,7 @@ async fn bounded_excerpt_continues_using_stored_encoding() {
         })
         .await
         .unwrap();
-    assert!(
-        excerpt
-            .text
-            .starts_with(text.strip_suffix(&read.text).unwrap())
-    );
+    assert_eq!(head + &read.text, text);
     assert!(!read.decode_errors);
 }
 

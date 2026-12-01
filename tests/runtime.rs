@@ -528,9 +528,7 @@ async fn background_read_keeps_target_raw_separate_from_message_send_and_observe
 async fn omitted_shell_output_resumes_exactly_after_the_shown_head() {
     let (url, mut requests, server) = proxy().await;
     let (dir, owner, control) = runtime(&url).await;
-    let text = (0..2200)
-        .map(|n| format!("row-{n:04}: \u{65e5}\u{672c}\u{8a9e}\n"))
-        .collect::<String>();
+    let text = format!("START{}END", "\u{65e5}\u{672c}\u{8a9e}".repeat(4000));
     let path = dir.path().join("output.txt");
     std::fs::write(&path, &text).unwrap();
     let accepted = start(&control).await;
@@ -557,7 +555,16 @@ async fn omitted_shell_output_resumes_exactly_after_the_shown_head() {
         .unwrap();
     let output = result["output"].as_str().unwrap();
     assert!(output.len() <= control.store.config.limits.tool_excerpt_bytes as usize);
-    assert!(output.ends_with("row-2199: 日本語\n"));
+    assert!(output.ends_with("日本語END"));
+    // The fixture uses a distinct alphabet at the cut, so the shared prefix
+    // stops where displayed output ends without interpreting the notice.
+    let head: String = text
+        .chars()
+        .zip(output.chars())
+        .take_while(|(expected, shown)| expected == shown)
+        .map(|(_, shown)| shown)
+        .collect();
+    assert!(head.starts_with("START日本語"));
     let read = command(
         &control,
         Command::ShellRead(ShellReadArgs {
@@ -571,16 +578,7 @@ async fn omitted_shell_output_resumes_exactly_after_the_shown_head() {
         }),
     )
     .await;
-    let continuation_text = read["text"].as_str().unwrap();
-    let head = text
-        .strip_suffix(continuation_text)
-        .expect("read returns the original suffix");
-    assert!(head.starts_with("row-0000: 日本語\n"));
-    assert!(output.starts_with(head));
-    assert_eq!(
-        format!("{}{continuation_text}", &output[..head.len()]),
-        text
-    );
+    assert_eq!(format!("{head}{}", read["text"].as_str().unwrap()), text);
     continuation
         .reply
         .send(final_answer("read retained output"))
