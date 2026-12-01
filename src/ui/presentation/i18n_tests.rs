@@ -172,7 +172,7 @@ fn displayed_values_clip_on_graphemes_in_terminal_cells_without_changing_source(
 }
 
 #[test]
-fn recovery_banner_preserves_actions_before_long_provider_reason_at_both_widths() {
+fn recovery_banner_shows_reason_and_actions_at_both_widths() {
     let snapshot = super::super::activity::ActivitySnapshot {
         phase: crate::activity::ActivityPhase::Recovery,
         recovery: Some(super::super::activity::RecoverySnapshot {
@@ -188,7 +188,16 @@ fn recovery_banner_preserves_actions_before_long_provider_reason_at_both_widths(
         for width in [79, 119] {
             let lines = recovery_lines(&snapshot, language, width, 6);
             let shown = plain(&lines);
-            assert!(shown.contains("/retry") && shown.contains("Ctrl+C") && shown.contains("F8"));
+            for expected in [
+                "RAW provider explanation",
+                "/retry",
+                "Ctrl+C",
+                "/models",
+                "Enter",
+                "F8",
+            ] {
+                assert!(shown.contains(expected), "{language:?}/{width}: {expected}");
+            }
             assert!(lines.len() <= 6);
         }
     }

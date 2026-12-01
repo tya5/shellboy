@@ -6675,8 +6675,8 @@ pub(super) fn recovery_lines(
     let current = snapshot.phase == crate::activity::ActivityPhase::Recovery;
     let en = language == UiLanguage::En;
     let title = match (en, current) {
-        (true, true) => "! Awaiting recovery | Waiting for your action".into(),
-        (false, true) => "! 復旧待ち | 操作を待っています".into(),
+        (true, true) => "! Awaiting recovery | Enter to resume with new input".into(),
+        (false, true) => "! 復旧待ち | Enter で新しい指示を送って再開".into(),
         (true, false) => format!(
             "! Previous recovery wait | {}",
             crate::presentation::messages::phase_label(snapshot.phase, language)
@@ -6684,15 +6684,47 @@ pub(super) fn recovery_lines(
         (false, false) => format!("! 前回の復旧待ち | {}", snapshot.phase.label()),
     };
     let actions = match (en, current) {
-        (true, true) => {
-            "/retry Retry same input | Type new instructions | Ctrl+C Stop | F8 Details"
-        }
-        (false, true) => "/retry 同じ内容で再試行 | 入力で新指示 | Ctrl+C 停止 | F8 詳細",
+        (true, true) => "/retry Retry | Ctrl+C Stop | /models Change model | F8 Details",
+        (false, true) => "/retry 再試行 | Ctrl+C 停止 | /models モデル変更 | F8 詳細",
         (true, false) => "Type to start new work | F8 Run / turn details",
         (false, false) => "入力で新しい作業 | F8 作業/応答処理の詳細",
     };
     let mut essential = vec![Line::from(title)];
-    essential.push(Line::from(if en {
+    essential.extend(hanging_wrap(vec![Line::from(actions)], width.max(1)));
+    let recovery_message = recovery.message_localized(language);
+    let reason = crate::presentation::sanitize_plain(&recovery_message, 0)
+        .0
+        .replace('\n', " ");
+    let mut reason_lines = hanging_wrap(
+        vec![Line::from(format!(
+            "{} | {reason}",
+            recovery.stage_localized(language)
+        ))],
+        width.max(1),
+    )
+    .into_iter();
+    essential.extend(reason_lines.next());
+    if let Some(facts) = &recovery.content_filter {
+        let summary = crate::presentation::content_filter::summary(facts, language);
+        essential.extend(
+            hanging_wrap(vec![Line::from(summary)], width.max(1))
+                .into_iter()
+                .take(2),
+        );
+        if current && facts.is_content_filter() {
+            essential.extend(hanging_wrap(
+                vec![Line::from(
+                    crate::presentation::content_filter::compact_actions(language),
+                )],
+                width.max(1),
+            ));
+        }
+    }
+    if let Some(limit) = recovery.limit_summary_localized(language) {
+        essential.extend(hanging_wrap(vec![Line::from(limit)], width.max(1)));
+    }
+    let mut details = reason_lines.collect::<Vec<_>>();
+    details.push(Line::from(if en {
         format!(
             "{} live shells | {} uncollected | Review side effects in details",
             super::activity::count_label(recovery.live_shells, recovery.counts_capped, language),
@@ -6713,38 +6745,6 @@ pub(super) fn recovery_lines(
             )
         )
     }));
-    if let Some(facts) = &recovery.content_filter {
-        let summary = crate::presentation::content_filter::summary(facts, language);
-        essential.extend(
-            hanging_wrap(vec![Line::from(summary)], width.max(1))
-                .into_iter()
-                .take(2),
-        );
-    }
-    let actions = if current
-        && recovery
-            .content_filter
-            .as_ref()
-            .is_some_and(|facts| facts.is_content_filter())
-    {
-        crate::presentation::content_filter::compact_actions(language)
-    } else {
-        actions
-    };
-    // Never let optional provider/context/count detail displace recovery actions.
-    essential.extend(hanging_wrap(vec![Line::from(actions)], width.max(1)));
-    // A long retry footer must not conceal a saved quota/reset deadline.
-    if let Some(limit) = recovery.limit_summary_localized(language) {
-        essential.extend(hanging_wrap(vec![Line::from(limit)], width.max(1)));
-    }
-    let recovery_message = recovery.message_localized(language);
-    let reason = crate::presentation::sanitize_plain(&recovery_message, 0)
-        .0
-        .replace('\n', " ");
-    let mut details = vec![Line::from(format!(
-        "{} | {reason}",
-        recovery.stage_localized(language)
-    ))];
     if let Some(reason) = &recovery.stop_reason {
         details.push(Line::from(match (en, reason.as_str()) {
             (true, "explicit_stop") => "Stopped by the user",

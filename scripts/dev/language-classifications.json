@@ -5954,20 +5954,20 @@
     "reason": "Japanese source label for FieldId::ExecResult; metadata::field_label_for selects the English Result mode label in English UI. CLI field name/value is preserved.",
     "source_tokens_sha256": "2ee637ac73a72a6bade11a5d9a772c7269d56dc1de604b50580587c37d36c9bf"
   },
-  "src/ui/presentation.rs:ad4a1d6eef0954dc:1": {
+  "src/ui/presentation.rs:93f2b020a16e367c:1": {
     "category": "a",
     "reason": "Japanese recovery banner title in recovery_lines false branch; the same match has an explicit English Awaiting recovery branch.",
-    "source_tokens_sha256": "c982bfb2b0d83ca7fe95f7ef3163d7635b292787c814b31b84da53ab6ccb6e5a"
+    "source_tokens_sha256": "7f1b615ba516bfba96dadd7c29533ee353ecfd2abe71aeff31eb7d28a2e4ba53"
   },
   "src/ui/presentation.rs:846fd8bca1f52734:1": {
     "category": "a",
     "reason": "Japanese recovery banner title in recovery_lines false branch; the same match has an explicit English Previous recovery wait branch.",
     "source_tokens_sha256": "e04a820a404d70142be1a8cf0ef5bad218a0a6e79e4e242aadcb49fcb28dbba4"
   },
-  "src/ui/presentation.rs:d19b41d62a880701:1": {
+  "src/ui/presentation.rs:3ebbc900bb402f18:1": {
     "category": "a",
     "reason": "Japanese current-recovery action hint; recovery_lines has a complete English action-hint branch selected by UiLanguage.",
-    "source_tokens_sha256": "7054b8a9e4636bb206923dccf5c12c90849c0d8d28729ea9e7f746b3d1925068"
+    "source_tokens_sha256": "b6d87c1d7edb2a8c6f0134f60bdbe874e202e20b51fcced99372c4e41d9672c7"
   },
   "src/ui/presentation.rs:3ae7d51c3608e477:1": {
     "category": "a",
