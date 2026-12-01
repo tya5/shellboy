@@ -66,7 +66,7 @@ fn operation_result_schemas(
     result!("thread.list", ThreadListPage);
     result!("history.export", HistoryExportPage);
     result!("thread.get", ThreadDetails);
-    result!("thread.acp_editor", AcpEditorResult);
+    result!("thread.layer", ThreadLayerResult);
     result!(
         "thread.branches",
         crate::history::branches::BranchListResult
@@ -2234,13 +2234,16 @@ args!(OwnerShutdownArgs {
     instance_id: String
 });
 
-args!(AcpEditorArgs {
+args!(ThreadLayerArgs {
     thread_id: String,
-    /// With no ID, register a new editor session; otherwise close only that registration.
+    component_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    text: Option<String>,
+    /// Remove only the matching registration.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     registration_id: Option<String>,
 });
-record!(AcpEditorResult {
+record!(ThreadLayerResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     registration_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2272,8 +2275,8 @@ pub enum Command {
     ThreadList(ThreadListArgs),
     #[serde(rename = "thread.get")]
     ThreadGet(ThreadGetArgs),
-    #[serde(rename = "thread.acp_editor")]
-    AcpEditor(AcpEditorArgs),
+    #[serde(rename = "thread.layer")]
+    ThreadLayer(ThreadLayerArgs),
     #[serde(rename = "thread.branches")]
     ThreadBranches(ThreadBranchesArgs),
     #[serde(rename = "usage.get")]

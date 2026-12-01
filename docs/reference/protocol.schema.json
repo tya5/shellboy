@@ -21,25 +21,6 @@
       "title": "Accepted",
       "type": "object"
     },
-    "AcpEditorArgs": {
-      "additionalProperties": false,
-      "properties": {
-        "registration_id": {
-          "description": "With no ID, register a new editor session; otherwise close only that registration.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "thread_id": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "thread_id"
-      ],
-      "type": "object"
-    },
     "ActivityCounts": {
       "properties": {
         "awaiting_you": {
@@ -1103,10 +1084,10 @@
         {
           "properties": {
             "args": {
-              "$ref": "#/definitions/AcpEditorArgs"
+              "$ref": "#/definitions/ThreadLayerArgs"
             },
             "command": {
-              "const": "thread.acp_editor",
+              "const": "thread.layer",
               "type": "string"
             }
           },
@@ -10641,10 +10622,10 @@
           "additionalProperties": false,
           "properties": {
             "args": {
-              "$ref": "#/definitions/AcpEditorArgs"
+              "$ref": "#/definitions/ThreadLayerArgs"
             },
             "command": {
-              "const": "thread.acp_editor",
+              "const": "thread.layer",
               "type": "string"
             },
             "operation_id": {
@@ -16619,6 +16600,35 @@
       ],
       "type": "object"
     },
+    "ThreadLayerArgs": {
+      "additionalProperties": false,
+      "properties": {
+        "component_id": {
+          "type": "string"
+        },
+        "registration_id": {
+          "description": "Remove only the matching registration.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "text": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "thread_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "thread_id",
+        "component_id"
+      ],
+      "type": "object"
+    },
     "ThreadListArgs": {
       "additionalProperties": false,
       "properties": {
@@ -21234,25 +21244,6 @@
       "title": "StorageStatus",
       "type": "object"
     },
-    "thread.acp_editor": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "properties": {
-        "registration_id": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "removed": {
-          "type": [
-            "boolean",
-            "null"
-          ]
-        }
-      },
-      "title": "AcpEditorResult",
-      "type": "object"
-    },
     "thread.archive": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": true,
@@ -21661,6 +21652,25 @@
         "thread_id"
       ],
       "title": "ThreadImportResult",
+      "type": "object"
+    },
+    "thread.layer": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "registration_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "removed": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "title": "ThreadLayerResult",
       "type": "object"
     },
     "thread.list": {

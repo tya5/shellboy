@@ -58,7 +58,7 @@ macro_rules! named_jobs {
 // The exhaustive match ensures every future protocol variant gets a fixed label.
 named_jobs! {
     DraftImage => draft_image, DraftSubmit => draft_submit, DraftSave => draft_save, DraftGet => draft_get, DraftList => draft_list, DraftRestore => draft_restore, OwnerShutdown => owner_shutdown, Status => status, ModelList => model_list,
-    ThreadList => thread_list, ThreadGet => thread_get, AcpEditor => acp_editor, ThreadBranches => thread_branches, UsageGet => usage_get,
+    ThreadList => thread_list, ThreadGet => thread_get, ThreadLayer => thread_layer, ThreadBranches => thread_branches, UsageGet => usage_get,
     ArtifactAdd => artifact_add, ArtifactUpdate => artifact_update, ArtifactList => artifact_list, ArtifactGet => artifact_get, ArtifactRemove => artifact_remove, ArtifactRead => artifact_read,
     ServiceAdd => service_add, ServiceList => service_list, ServiceGet => service_get, ServiceSet => service_set, ServiceEndpoint => service_endpoint, ServiceStart => service_start, ServiceStop => service_stop, ServiceRemove => service_remove,
     ContextAdd => context_add, ContextList => context_list, ContextGet => context_get, ContextSet => context_set, ContextRemove => context_remove,
@@ -176,7 +176,7 @@ impl Kind {
             | Kind::ThreadUnarchive
             | Kind::ThreadTag
             | Kind::ThreadImport
-            | Kind::AcpEditor => MutationDeclaredBound,
+            | Kind::ThreadLayer => MutationDeclaredBound,
             Kind::OwnerShutdown
             | Kind::ThreadCreate
             | Kind::ThreadFork

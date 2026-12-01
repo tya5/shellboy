@@ -229,8 +229,9 @@ fn turn_row(
         return Err(fail("not_found", "Turn is not in this Thread"));
     };
     let instructions = source.is_some().then(|| {
-        size.and(body)
-            .map(|body| crate::instructions::saved_body(body, hash.as_deref().unwrap_or("")))
+        let hash = hash.as_deref().unwrap_or("");
+        body.filter(|_| crate::instructions::has_saved_body(hash, size.is_some()))
+            .map(|body| crate::instructions::saved_body(body, hash))
     });
     Ok((run, PathBuf::from(source.unwrap_or(agents)), instructions))
 }
@@ -402,21 +403,28 @@ fn assemble(config: &Config, tx: &Connection, plan: Plan) -> Result<Assembled> {
         unknown.push(reason.clone());
         parts.push(Part::Unknown(reason));
     };
-    match &plan.instructions {
-        Some(body) => {
-            for item in leading_items(&plan.agents, body.as_deref())? {
-                parts.push(Part::Known(item));
-            }
-        }
-        None => {
-            for item in leading_items(&plan.agents, None)? {
-                parts.push(Part::Known(item));
-            }
-            note(
-                &mut parts,
-                "working instructions: this Turn has no saved instruction snapshot".into(),
-            );
-        }
+    let captured = plan.instructions.as_ref().and_then(|body| body.as_deref());
+    let preamble_unknown = plan.source == "attempt"
+        && !captured
+            .and_then(crate::instructions::bundle)
+            .is_some_and(|bundle| bundle["preamble"].is_string());
+    if preamble_unknown {
+        note(
+            &mut parts,
+            "Core preamble: no saved observation for this attempt".into(),
+        );
+    }
+    parts.extend(
+        leading_items(&plan.agents, captured)?
+            .into_iter()
+            .skip(usize::from(preamble_unknown))
+            .map(Part::Known),
+    );
+    if plan.instructions.is_none() {
+        note(
+            &mut parts,
+            "working instructions: this Turn has no saved instruction snapshot".into(),
+        );
     }
     let replay = match &plan.history {
         History::Current => load_for_inspection(tx, &plan.thread, None, plan.epoch)?,

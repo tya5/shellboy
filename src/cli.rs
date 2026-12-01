@@ -455,11 +455,20 @@ pub struct ModelListOptions {
 pub enum ThreadCommand {
     List(ListOptions),
     Get(ThreadOptions),
-    /// Register or close the fixed ACP editor note for an exact Thread.
-    AcpEditor {
+    /// Register or remove a component note for an exact Thread.
+    #[command(name = "layer")]
+    ThreadLayer {
         #[arg(long = "thread")]
         thread_id: String,
-        #[arg(long = "close")]
+        #[arg(long)]
+        component_id: String,
+        #[arg(
+            long,
+            required_unless_present = "registration_id",
+            conflicts_with = "registration_id"
+        )]
+        text: Option<String>,
+        #[arg(long = "remove")]
         registration_id: Option<String>,
     },
     /// Save retained conversation history as a JSONL file.
@@ -2349,11 +2358,15 @@ impl Cli {
                     thread_ids: a.thread_ids,
                     descendants: a.descendants,
                 }),
-                ThreadCommand::AcpEditor {
+                ThreadCommand::ThreadLayer {
                     thread_id,
+                    component_id,
+                    text,
                     registration_id,
-                } => C::AcpEditor(wire::AcpEditorArgs {
+                } => C::ThreadLayer(wire::ThreadLayerArgs {
                     thread_id,
+                    component_id,
+                    text,
                     registration_id,
                 }),
                 ThreadCommand::Get(a) => C::ThreadGet(crate::protocol::ThreadGetArgs {

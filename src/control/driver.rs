@@ -648,10 +648,14 @@ async fn turn_instructions(
     let turn = snapshot.turn.clone();
     let saved=control.store.database.call(move|db|Ok(db.query_row("SELECT s.body,s.observed_size,s.content_hash FROM turn t JOIN instruction_snapshot s ON s.id=t.instruction_snapshot_id WHERE t.id=?1",[turn],|row|Ok((row.get::<_,String>(0)?,row.get::<_,Option<i64>>(1)?,row.get::<_,String>(2)?))).optional()?)).await.map_err(storage_error)?;
     if let Some((body, size, hash)) = saved {
-        return Ok(size.map(|_| Arc::from(crate::instructions::saved_body(body, &hash))));
+        return Ok(crate::instructions::has_saved_body(&hash, size.is_some())
+            .then(|| Arc::from(crate::instructions::saved_body(body, &hash))));
     }
     let thread = snapshot.thread.clone();
-    let acp_editor = control.store.database.call(move |db| Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM thread_instruction_layer WHERE thread_id=?1 AND layer_id=?2)", params![thread, crate::instructions::ACP_EDITOR_ID], |row| row.get::<_, bool>(0))?)).await.map_err(storage_error)?;
+    let components = control.store.database.call(move |db| {
+        let mut stmt = db.prepare("SELECT component_id,body FROM thread_instruction_layer WHERE thread_id=?1 ORDER BY component_id")?;
+        Ok(stmt.query_map([thread], |r| Ok(crate::instructions::ComponentLayer { id: r.get(0)?, body: r.get(1)? }))?.collect::<rusqlite::Result<Vec<_>>>()?)
+    }).await.map_err(storage_error)?;
     let (prepared, warnings) = control
         .store
         .instructions
@@ -659,25 +663,19 @@ async fn turn_instructions(
             snapshot.cwd.clone(),
             snapshot.agents.clone(),
             control.store.config.current().instruction_layers,
-            acp_editor,
+            components,
         )
         .await?;
-    let body = prepared.as_ref().map(|value| {
-        Arc::from(crate::instructions::saved_body(
-            value.body.to_string(),
-            &value.hash,
-        ))
-    });
+    let (frozen, hash) =
+        crate::instructions::freeze_head(prepared.as_ref(), request::CORE_PREAMBLE);
+    let body = Arc::from(frozen.as_str());
     let turn = snapshot.turn.clone();
-    let source_path = snapshot.agents.clone();
+    let path = snapshot.agents.to_string_lossy().into_owned();
+    let size = prepared.as_ref().map(|value| value.size as i64);
     control.store.database.call(move|db| {
         let tx=db.transaction()?;
         let snapshot_id=id();
-        let (path,hash,body,size)=if let Some(value)=prepared {
-            (value.source_path.to_string_lossy().into_owned(),value.hash,value.body.to_string(),Some(value.size as i64))
-        } else {
-            (source_path.to_string_lossy().into_owned(),"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855".into(),String::new(),None)
-        };
+        let body = frozen;
         let (thread,run):(String,String)=tx.query_row("SELECT thread_id,run_id FROM turn WHERE id=?1",[&turn],|r|Ok((r.get(0)?,r.get(1)?)))?;
         let previous:Option<(String,String,Option<i64>,String)>=tx.query_row("SELECT s.source_path,s.content_hash,s.observed_size,s.id FROM turn t JOIN instruction_snapshot s ON s.id=t.instruction_snapshot_id WHERE t.thread_id=?1 AND t.id<>?2 ORDER BY t.created_at DESC,t.rowid DESC LIMIT 1",params![thread,turn],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional()?;
         // An unchanged observation (same path, hash and size) shares the previous
@@ -703,7 +701,7 @@ async fn turn_instructions(
         tx.commit()?;
         Ok(())
     }).await.map_err(storage_error)?;
-    Ok(body)
+    Ok(Some(body))
 }
 
 #[cfg(test)]

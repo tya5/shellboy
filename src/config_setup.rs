@@ -323,12 +323,7 @@ pub async fn execute(
     }
     if matches!(command, ConfigCommand::MigrateInstructions) {
         return tokio::task::spawn_blocking(move || {
-            crate::config_edit::migrate_instruction_layers(
-                &selected,
-                data.as_deref(),
-                &cwd,
-                &PathEnvironment::current(),
-            )
+            crate::config_edit::migrate_instruction_layers(&selected)
         })
         .await
         .map_err(|_| ApiError::new(ErrorCode::IoFailed, "Configuration file worker failed"))?;
@@ -403,51 +398,6 @@ pub async fn execute(
     Ok(
         json!({"setup":setup,"auto_history":config.indexing.auto_history,"auto_kinds":config.indexing.auto_kinds,"connection":name,"api":config.connections[name].api.as_str(),"unavailable_features":config.connections[name].api.unavailable_features(),"model":model,"model_advertised":advertised,"compaction":config.compaction,"warnings":warnings,"model_count":models.len(),"request":"GET model catalog only","message":"Configuration and model catalog checked; no conversation request sent"}),
     )
-}
-
-#[test]
-fn instruction_migration_preserves_references_and_repeats() {
-    let temp = tempfile::tempdir().unwrap();
-    let root = temp.path();
-    let config = root.join("config.toml");
-    let common = root.join("common.md");
-    let studio = root.join("studio/agent-pointer.md");
-    let original = format!(
-        "extra_instructions = {}\n",
-        json!([&common, &studio, &common])
-    );
-    std::fs::write(&config, &original).unwrap();
-    assert!(Config::parse(&original).is_err());
-    let migrate = || {
-        crate::config_edit::migrate_instruction_layers(
-            &config,
-            Some(root),
-            root,
-            &PathEnvironment::current(),
-        )
-        .unwrap()
-    };
-    assert_eq!(migrate()["written"], true);
-    let rewritten = std::fs::read_to_string(&config).unwrap();
-    let parsed = Config::parse(&rewritten).unwrap();
-    let actual: Vec<_> = parsed
-        .instruction_layers
-        .iter()
-        .map(|layer| {
-            let crate::instructions::LayerSource::Full { path } = &layer.source;
-            (layer.id.as_str(), layer.order, path)
-        })
-        .collect();
-    assert_eq!(
-        actual,
-        [
-            ("user.migrated-0", 0, &common),
-            ("studio.agent-guide", 1, &studio),
-            ("user.migrated-2", 2, &common)
-        ]
-    );
-    assert_eq!(migrate()["written"], false);
-    assert_eq!(std::fs::read_to_string(&config).unwrap(), rewritten);
 }
 
 fn init(path: &Path) -> Result<Value, ApiError> {

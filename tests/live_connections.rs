@@ -602,22 +602,26 @@ async fn extra_instructions_missing_file_warns_without_blocking_the_run() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn acp_editor_registration_is_exact_thread_and_stale_close_safe() {
-    use shellboy::protocol::AcpEditorArgs;
-    async fn editor(
+async fn component_registration_is_exact_thread_and_owner_scoped() {
+    use shellboy::protocol::ThreadLayerArgs;
+    async fn component(
         control: &Arc<Control>,
         thread: &str,
+        component_id: &str,
         registration_id: Option<String>,
     ) -> Value {
         request(
             control,
-            Command::AcpEditor(AcpEditorArgs {
+            Command::ThreadLayer(ThreadLayerArgs {
                 thread_id: thread.into(),
+                component_id: component_id.into(),
+                text: registration_id.is_none().then(|| NOTE.into()),
                 registration_id,
             }),
         )
         .await
     }
+    const NOTE: &str = "Synthetic component hint";
     fn includes_note(body: &Value) -> bool {
         body["input"]
             .as_array()
@@ -627,27 +631,37 @@ async fn acp_editor_registration_is_exact_thread_and_stale_close_safe() {
             .any(|item| {
                 item["content"][0]["text"]
                     .as_str()
-                    .is_some_and(|text| text.contains("shellboy-editor --help"))
+                    .is_some_and(|text| text == NOTE)
             })
     }
-    crate::test_watchdog::watchdog("ACP editor layer on fresh Turns", async {
+    crate::test_watchdog::watchdog("component layer on fresh Turns", async {
         let root = tempfile::tempdir().unwrap();
         let (url, mut receive, server) = proxy().await;
         let owner = owner(root.path(), &url).await;
         let control = Control::new(&owner, root.path().into());
         let target = thread(&control).await;
         let other = thread(&control).await;
-        let first = editor(&control, &target, None).await;
-        let replacement = editor(&control, &target, None).await;
+        let first = component(&control, &target, "fixture", None).await;
+        let replacement = component(&control, &target, "fixture", None).await;
         let first_id = first["registration_id"].as_str().unwrap().to_owned();
         let replacement_id = replacement["registration_id"].as_str().unwrap().to_owned();
         assert_ne!(first_id, replacement_id);
         assert_eq!(
-            editor(&control, &target, Some(first_id)).await["removed"],
+            component(&control, &target, "fixture", Some(first_id)).await["removed"],
             false
         );
         assert_eq!(
-            editor(&control, &other, Some(replacement_id.clone())).await["removed"],
+            component(&control, &other, "fixture", Some(replacement_id.clone())).await["removed"],
+            false
+        );
+        assert_eq!(
+            component(
+                &control,
+                &target,
+                "different-component",
+                Some(replacement_id.clone())
+            )
+            .await["removed"],
             false
         );
         send(&control, &other, "ordinary prompt on other Thread").await;
@@ -659,7 +673,7 @@ async fn acp_editor_registration_is_exact_thread_and_stale_close_safe() {
         let call = incoming(&control, &mut receive).await;
         assert!(includes_note(&call.body));
         assert_eq!(
-            editor(&control, &target, Some(replacement_id)).await["removed"],
+            component(&control, &target, "fixture", Some(replacement_id)).await["removed"],
             true
         );
         call.reply.send((200, answer("done"))).unwrap();

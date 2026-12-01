@@ -41,7 +41,7 @@ shellboy <group> <operation> --help
 shellboy --version
 ```
 
-Global flags may also follow subcommands. `--data-dir` selects owner storage, not work cwd; `--config` selects TUI startup settings, standalone config init/check, or standalone RAG embedding connection settings. CLI connection resolution is `--data-dir` > `SHELLBOY_DATA_DIR` > OS default; it does not read TOML. See [OS paths](configuration.md#locations-and-precedence).
+Global flags may also follow subcommands. `--data-dir` selects owner storage, not work cwd; `--config` selects TUI startup settings, standalone config init/check/migrate-instructions, or standalone RAG embedding connection settings. CLI connection resolution is `--data-dir` > `SHELLBOY_DATA_DIR` > OS default; it does not read TOML. See [OS paths](configuration.md#locations-and-precedence).
 
 The CLI automatically uses `SHELLBOY_*` context injected into the model shell. Do not display, copy, or manually generate origin tokens. Choosing another data directory does not inherit this context. Even when `--thread` is optional, external terminals have no current Thread: specify it. Omission resolves to the authenticated caller's Thread, never silently to the TUI's selected Thread.
 
@@ -51,7 +51,7 @@ The CLI automatically uses `SHELLBOY_*` context injected into the model shell. D
 |---|---|
 | Owner RPCs such as `status`, `thread list`, `thread export`, `message send`, `wait`, and `shutdown`; also `exec` and `chat` | An owner must already be running. These commands do not start one. |
 | `config get/set`, `credentials set/clear`, `connection test` | A running owner must be present. These operate through that owner and reject `--config` rather than selecting another file. |
-| `docs list/get/search`, `docs index`, `startup`, `rag`, `protocol schema`, `config init/check`, `thread request` | Standalone; no running owner needed. `thread request` inspects the saved database directly. |
+| `docs list/get/search`, `docs index`, `startup`, `rag`, `protocol schema`, `config init/check/migrate-instructions`, `thread request` | Standalone; no running owner needed. `thread request` inspects the saved database directly. |
 | `docs source list/get/add/update/remove` | Standalone CLI; reads or edits the selected configuration file. The separate `docs.source.*` protocol operations require an owner and use its configuration file. |
 | `storage check`, `storage vacuum` | Standalone maintenance; the owner must be stopped so the command can acquire the data-directory lock. Vacuum also refuses invocation from inside Shellboy. |
 | `serve`, `shellboy` with no subcommand | `serve` starts an owner and requires an explicit `--data-dir`; it cannot claim one already locked. The native TUI attaches to an existing owner or starts detached `serve` only on confirmed absence. |
@@ -214,6 +214,7 @@ text in `credentials.toml`: see [configuration](configuration.md#store-a-key-and
 |---|---|
 | `config init` | Create the bundled commented template at `--config PATH` or the OS default; existing files/symlinks are never overwritten. `result.created=false` means an existing path was left intact |
 | `config check` | Strictly read that file, resolve defaults, check key-variable presence and GET the model catalog once. No owner or conversation/embedding request. A missing required setting, HTTP/network error or invalid TOML exits 1 with path/facts in `error.details` |
+| `config migrate-instructions` | With the owner stopped, atomically replace `extra_instructions` in `--config PATH` or the OS default. It preserves source order and repeats, uses the file hash to check for concurrent changes, and makes no owner or network request. A second invocation does not write |
 
 An unadvertised model produces `result.warnings` but still exits 0 (proxy aliases
 and wildcards may work). Failed template writes remove the newly created file;

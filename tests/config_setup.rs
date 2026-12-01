@@ -616,3 +616,69 @@ fn clean_redraw_config_check_rejects_non_boolean_before_network() {
     assert!(!ok && text.contains("clean_redraw"), "{text}");
     assert!(!root.path().join("xdg-data").exists());
 }
+
+#[test]
+fn migrate_instructions_preserves_order_repeats_and_independent_opt_out() {
+    use shellboy::{config::Config, instructions::LayerSource, protocol::ConfigChange};
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path();
+    let path = home.join("selected.toml");
+    let common = home.join("common.md");
+    let pointer = home.join("studio/agent-pointer.md");
+    std::fs::write(
+        &path,
+        format!(
+            "extra_instructions = {}\n",
+            serde_json::json!([&common, &pointer, &common])
+        ),
+    )
+    .unwrap();
+    let invoke = || {
+        run(command(home)
+            .arg("--config")
+            .arg(&path)
+            .args(["config", "migrate-instructions"]))
+    };
+    let (ok, result, _) = invoke();
+    assert!(ok, "{result}");
+    assert_eq!(result["result"]["written"], true);
+    let rewritten = std::fs::read_to_string(&path).unwrap();
+    let mut parsed = Config::parse(&rewritten).unwrap();
+    parsed
+        .instruction_layers
+        .sort_by(|a, b| a.order.cmp(&b.order).then_with(|| a.id.cmp(&b.id)));
+    let source = |layer: &shellboy::instructions::Layer| match &layer.source {
+        LayerSource::Full { path } => path.clone(),
+    };
+    assert_eq!(
+        parsed
+            .instruction_layers
+            .iter()
+            .map(source)
+            .collect::<Vec<_>>(),
+        [common.clone(), pointer.clone(), common.clone()]
+    );
+    assert_ne!(
+        parsed.instruction_layers[0].id,
+        parsed.instruction_layers[2].id
+    );
+    let (ok, second, _) = invoke();
+    assert!(ok, "{second}");
+    assert_eq!(second["result"]["written"], false);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), rewritten);
+    parsed
+        .instruction_layers
+        .retain(|layer| source(layer) != pointer);
+    let expected = serde_json::json!(parsed.instruction_layers);
+    shellboy::config_edit::apply(
+        &path,
+        result["result"]["content_hash"].as_str().unwrap(),
+        &[ConfigChange {
+            field: "instruction_layers".into(),
+            value: Some(expected.clone()),
+        }],
+    )
+    .unwrap();
+    let after = Config::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
+    assert_eq!(serde_json::json!(after.instruction_layers), expected);
+}

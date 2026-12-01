@@ -564,12 +564,7 @@ pub struct Applied {
     pub fields: Vec<String>,
 }
 /// An explicit offline rewrite. Ordinary config loading never accepts the retired key.
-pub(crate) fn migrate_instruction_layers(
-    path: &Path,
-    data: Option<&Path>,
-    cwd: &Path,
-    env: &crate::config::PathEnvironment,
-) -> Result<Value, ApiError> {
+pub(crate) fn migrate_instruction_layers(path: &Path) -> Result<Value, ApiError> {
     use crate::instructions::{Layer, LayerOwner, LayerSource};
     let state = read_state(path)?;
     let text = std::str::from_utf8(&state.bytes)
@@ -591,36 +586,14 @@ pub(crate) fn migrate_instruction_layers(
             "Expected a list of instruction file paths",
         )
     })?;
-    let configured_data = doc
-        .get("data_dir")
-        .and_then(toml::Value::as_str)
-        .map(Path::new);
-    let studio = crate::config::resolve_data_dir(
-        data,
-        env,
-        configured_data,
-        cwd,
-        path.parent().unwrap_or(cwd),
-    )
-    .map_err(|e| ApiError::new(ErrorCode::ConfigInvalid, e.to_string()))?
-    .join("studio/agent-pointer.md");
-    let mut has_studio = false;
     let layers: Vec<_> = paths
         .into_iter()
         .enumerate()
-        .map(|(i, path)| {
-            let (id, owner) = if path == studio && !has_studio {
-                has_studio = true;
-                ("studio.agent-guide".into(), LayerOwner::Studio)
-            } else {
-                (format!("user.migrated-{i}"), LayerOwner::User)
-            };
-            Layer {
-                id,
-                owner,
-                order: i as i64,
-                source: LayerSource::Full { path },
-            }
+        .map(|(i, path)| Layer {
+            id: format!("user.migrated-{i}"),
+            owner: LayerOwner::User,
+            order: i as i64,
+            source: LayerSource::Full { path },
         })
         .collect();
     let applied = apply(
