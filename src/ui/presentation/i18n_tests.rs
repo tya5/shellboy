@@ -302,7 +302,13 @@ fn recovery_banner(ui: &mut UiState) {
         snapshot: super::super::activity::ActivitySnapshot {
             phase: crate::activity::ActivityPhase::Recovery,
             recovery: Some(super::super::activity::RecoverySnapshot {
-                stage: "request".into(),
+                stage_kind: Some(super::super::activity::RecoveryStage::ModelRequest),
+                stage_details: Some(super::super::activity::RecoveryStageDetails {
+                    retries: json!(12),
+                    retry_limit: json!(24),
+                    request_bytes: json!(1_234_567),
+                    tool_bytes: json!(2_345_678),
+                }),
                 message: "Synthetic provider failure".into(),
                 pending_messages: 1,
                 saved_tool_results: 2,
