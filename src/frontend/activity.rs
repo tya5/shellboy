@@ -334,7 +334,7 @@ pub(super) async fn read_cancellable(
     stop: tokio_util::sync::CancellationToken,
 ) -> Result<Projection, ApiError> {
     let header = super::native_header(owner.data_dir, owner.instance, thread).await?;
-    project_native(ui, owner, thread, header.activity().cloned(), stop).await
+    project_native(ui, owner, thread, header.activity, stop).await
 }
 
 /// Project an owner activity already read with its header, joining the Run's

@@ -10,9 +10,11 @@ mod browser_read;
 mod client_operations;
 mod compaction_markers;
 mod copying;
+mod display_header;
+#[cfg(test)]
+use crate::thread_header as header;
 mod draft_images;
 mod draft_saver;
-use crate::thread_header as header;
 mod history_reader;
 mod input_history;
 pub(crate) mod inspection_external;
@@ -4059,7 +4061,7 @@ async fn native_header(
     data_dir: &Path,
     instance_id: &str,
     thread: &str,
-) -> Result<header::RawHeader, ApiError> {
+) -> Result<ThreadDetails, ApiError> {
     let request = Command::ThreadGet(ThreadGetArgs {
         thread_id: Some(thread.to_owned()),
         display: true,
@@ -4076,7 +4078,7 @@ async fn native_header(
             "Native Thread header response did not match its display request",
         ));
     }
-    Ok(header::RawHeader::from_native(details))
+    Ok(details)
 }
 #[allow(clippy::too_many_arguments)]
 async fn select_thread(
@@ -4102,7 +4104,7 @@ async fn select_thread(
     .await?;
     let draft = state.draft;
     let view = state.view.map(|view| (view.anchor, view.follow_tail));
-    let details = presentation_work(move || header.prepare_for_ui(language)).await?;
+    let details = presentation_work(move || display_header::project(header, language)).await?;
     update(
         updates,
         UiUpdate::Thread {

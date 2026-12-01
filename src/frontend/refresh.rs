@@ -88,7 +88,7 @@ async fn read_current(
     .await?;
     let before_cursor = history_reader::before_cursor(thread, page.info.first, page.info.revision)?;
     let read_revision = page.info.read_revision;
-    let context_usage = reported_context_usage(details.context_usage());
+    let context_usage = reported_context_usage(details.context_usage.as_ref());
     if let Some(scope) = &mut tool_scope {
         let tools = page.observation.tools.clone();
         let sources = page.observation.pinned_sources.clone();
@@ -107,9 +107,9 @@ async fn read_current(
     }
     let received = Some(received::read_native(owner, &page, render_width, language).await?);
     let activity =
-        activity::project_native(ui, owner, thread, details.activity().cloned(), stop).await?;
+        activity::project_native(ui, owner, thread, details.activity.clone(), stop).await?;
     Ok(Current {
-        details: details.prepare_for_ui(language),
+        details: super::display_header::project(details, language),
         page,
         before_cursor,
         received,
