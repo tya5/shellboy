@@ -1,6 +1,7 @@
 //! Bounded raw-output retrieval with per-stream incremental decoding. Decoder
 //! state is rebuilt from retained raw pages, never serialized or guessed.
 pub(crate) mod preview;
+pub(super) use preview::MAX_TAIL_BYTES;
 
 use crate::{
     protocol::{
@@ -378,19 +379,15 @@ impl ShellOutputReader {
             .transpose()?
             .map(|encoding| encoding.name().to_owned());
         if args.tail {
-            return self.db(move |db| {
-                let tx = db.transaction().map_err(sql_error)?;
-                require_shell_owner(&tx, &args.execution_id, args.expected_owner.as_ref())?;
-                let mut state = snapshot(&tx, &args.execution_id)?;
-                set_raw_start(&tx, &mut state, &args.execution_id)?;
-                if canonical.as_deref().is_some_and(|name| name != state.encoding) {
-                    return Err(error(ErrorCode::InvalidArgument, "tail must use the saved output encoding")
-                        .hint("change the encoding with shell read --encoding NAME without --tail or --cursor"));
-                }
-                let tail = preview::read_tail(&tx, &args, &state, streams)?;
-                tx.commit().map_err(sql_error)?;
-                Ok(tail)
-            }).await;
+            return self
+                .db(move |db| {
+                    let tx = db.transaction().map_err(sql_error)?;
+                    require_shell_owner(&tx, &args.execution_id, args.expected_owner.as_ref())?;
+                    let tail = read_tail(&tx, &args, canonical.as_deref(), streams)?;
+                    tx.commit().map_err(sql_error)?;
+                    Ok(tail)
+                })
+                .await;
         }
         let old = args
             .cursor
@@ -673,6 +670,24 @@ fn prefix(text: &str, max: usize) -> &str {
 fn suffix(text: &str, max: usize) -> &str {
     let start = text.ceil_char_boundary(text.len().saturating_sub(max));
     &text[start..]
+}
+
+pub(super) fn read_tail(
+    db: &Connection,
+    args: &ShellReadArgs,
+    canonical: Option<&str>,
+    streams: StreamSelection,
+) -> Result<ShellOutput> {
+    let mut state = snapshot(db, &args.execution_id)?;
+    set_raw_start(db, &mut state, &args.execution_id)?;
+    if canonical.is_some_and(|name| name != state.encoding) {
+        return Err(error(
+            ErrorCode::InvalidArgument,
+            "tail must use the saved output encoding",
+        )
+        .hint("change the encoding with shell read --encoding NAME without --tail or --cursor"));
+    }
+    preview::read_tail(db, args, &state, streams)
 }
 
 /// Must run in the same DB/Control ordering as waiter registration.

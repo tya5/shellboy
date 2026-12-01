@@ -540,6 +540,7 @@ fn inspect(
         initial,
     )?;
     let mut snapshots = Vec::new();
+    let mut tail_bytes = super::output::MAX_TAIL_BYTES as u32;
     for condition in &args.conditions {
         match condition {
             WaitCondition::MessageDelivered { message_id } => {
@@ -643,19 +644,47 @@ fn inspect(
             | WaitCondition::ShellOutput { execution_id, .. } => {
                 let row=db.query_row(&format!("SELECT s.state,s.owner_run_id,s.exit_code,s.output_complete,t.deleted_at {} JOIN thread t ON t.id={} WHERE s.id=?1",super::output::SHELL_THREAD_JOIN,super::output::SHELL_THREAD_ID),[execution_id],|row|Ok((row.get::<_,String>(0)?,row.get::<_,Option<String>>(1)?,row.get::<_,Option<i32>>(2)?,row.get::<_,Option<bool>>(3)?,row.get::<_,Option<String>>(4)?))).optional().map_err(sql_error)?;
                 if let Some((state, run, exit, complete, deleted)) = row {
-                    snapshots.push(json!({"type":"shell","execution_id":execution_id,"run_id":run,"state":state,"exit_code":exit,"output_complete":complete,"unavailable":deleted.is_some()}));
+                    let mut snapshot = json!({"type":"shell","execution_id":execution_id,"run_id":run,"state":state,"exit_code":exit,"output_complete":complete,"unavailable":deleted.is_some()});
                     if deleted.is_some() {
                         observation.unavailable = true;
-                    } else {
-                        let ready = if let WaitCondition::ShellOutput { cursor, .. } = condition {
-                            super::output::wait_position(db, execution_id, cursor)?
-                        } else {
-                            terminal(&state)
-                        };
-                        if ready {
+                    } else if let WaitCondition::ShellOutput { cursor, .. } = condition {
+                        if super::output::wait_position(db, execution_id, cursor)? {
                             observation.matched.push(condition.clone());
                         }
+                    } else if terminal(&state) {
+                        observation.matched.push(condition.clone());
+                        if tail_bytes == 0 {
+                            snapshot["output_tail_unavailable"] = json!("wait_budget_exhausted");
+                        } else {
+                            let args = ShellReadArgs {
+                                execution_id: execution_id.clone(),
+                                expected_owner: None,
+                                tail: true,
+                                segments: false,
+                                cursor: None,
+                                encoding: None,
+                                limit_bytes: tail_bytes,
+                            };
+                            match super::output::read_tail(
+                                db,
+                                &args,
+                                None,
+                                super::output::StreamSelection::Both,
+                            ) {
+                                Ok(tail) => {
+                                    tail_bytes -= tail.raw_bytes as u32;
+                                    snapshot["output_tail"] = json!(tail);
+                                }
+                                Err(error) if error.code == ErrorCode::OutputExpired => {
+                                    snapshot["output_tail_unavailable"] = json!(error.code);
+                                }
+                                Err(error) => return Err(error),
+                            }
+                        }
+                    } else if matches!(state.as_str(), "starting" | "running" | "stopping") {
+                        snapshot["notice"] = json!("wait ended, target still running");
                     }
+                    snapshots.push(snapshot);
                 } else {
                     missing(&mut observation, initial, "shell", execution_id)?;
                 }
@@ -775,6 +804,68 @@ mod tests {
             timeout_ms,
         }
     }
+    #[tokio::test]
+    async fn shell_completion_wait_reports_live_target_then_bounded_terminal_evidence() {
+        let (_directory, owner, control) = fixture().await;
+        let condition = |execution_id: &str| WaitCondition::ShellEnded {
+            execution_id: execution_id.into(),
+        };
+        let live = observe(
+            control.clone(),
+            "waiting-for-sa".into(),
+            args(condition("sa"), 0),
+            None,
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        let snapshot = &live["snapshot"]["conditions"][0];
+        assert_eq!(live["status"], "timeout");
+        assert_eq!(snapshot["execution_id"], "sa");
+        assert_eq!(snapshot["notice"], "wait ended, target still running");
+        assert!(snapshot.get("output_tail").is_none());
+
+        owner.db.call(|db| {
+            let body = format!("{}last line", "x".repeat(crate::control::output::MAX_TAIL_BYTES));
+            for shell in ["sa", "sb"] {
+                db.execute("INSERT INTO output_chunk(execution_id,sequence,stream,stream_offset,bytes,received_at)VALUES(?1,0,'stdout',0,?2,'now')", rusqlite::params![shell, body.as_bytes()])?;
+                db.execute("UPDATE shell_execution SET state='exited',exit_code=7,output_complete=1,saved_sequence=1 WHERE id=?1", [shell])?;
+            }
+            Ok(())
+        }).await.unwrap();
+        let settled = observe(
+            control.clone(),
+            "settled-shells".into(),
+            WaitArgs {
+                conditions: vec![condition("sa"), condition("sb")],
+                timeout_ms: 0,
+                settlement_cursor: None,
+            },
+            None,
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(settled["status"], "satisfied");
+        assert_eq!(settled["matched"].as_array().unwrap().len(), 2);
+        let snapshots = settled["snapshot"]["conditions"].as_array().unwrap();
+        let first = &snapshots[0];
+        assert_eq!(first["execution_id"], "sa");
+        assert_eq!(first["state"], "exited");
+        assert_eq!(first["exit_code"], 7);
+        assert!(first.get("notice").is_none());
+        let tail = &first["output_tail"];
+        assert!(tail["text"].as_str().unwrap().ends_with("last line"));
+        assert_eq!(tail["raw_bytes"], crate::control::output::MAX_TAIL_BYTES);
+        assert_eq!(tail["tail_skipped"], true);
+        assert_eq!(snapshots[1]["execution_id"], "sb");
+        assert_eq!(
+            snapshots[1]["output_tail_unavailable"],
+            "wait_budget_exhausted"
+        );
+        owner.shutdown().await.unwrap();
+    }
+
     #[tokio::test]
     async fn ipc_model_thread_wait_rejects_a_condition_containing_its_own_thread() {
         crate::test_watchdog::watchdog("model Thread self-wait over IPC", async {

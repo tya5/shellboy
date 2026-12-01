@@ -2201,9 +2201,12 @@ async fn schedule_add_command_round_trips_and_runs_nested_shellboy_send() {
         let condition = serde_json::json!([{"type":"shell_ended", "execution_id":execution}]).to_string();
         let settled = cli(&data, &["wait", "--conditions-json", &condition, "--timeout-ms", "10000"]).await;
         assert_eq!(settled["status"], "satisfied", "{settled}");
-        let saved = cli(&data, &["shell", "get", "--execution", &execution]).await;
+        let saved = &settled["snapshot"]["conditions"][0];
+        assert_eq!(saved["execution_id"], execution);
+        assert_eq!(saved["state"], "exited");
         let read = cli(&data, &["shell", "read", "--execution", &execution]).await;
         assert_eq!(saved["exit_code"], 0, "{saved}: {read}");
+        assert_eq!(saved["output_tail"]["text"], read["text"]);
         let shell_output = serde_json::json!([{"type":"shell_output", "execution_id":execution, "cursor":read["cursor"]}]);
         let observed = cli(&data, &["wait", "--conditions-json", &shell_output.to_string(), "--timeout-ms", "0"]).await;
         assert_eq!(observed["status"], "satisfied", "{observed}");
