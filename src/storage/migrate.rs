@@ -430,7 +430,7 @@ pub(super) const MIGRATIONS: &[Migration] = &[
     },
     Migration {
         version: 82,
-        sql: include_str!("../../migrations/next_message_reply_inbox_seek.sql"),
+        sql: include_str!("../../migrations/0082_message_reply_inbox_seek.sql"),
         foreign_keys: Some(Impact::IndexOnly),
     },
 ];

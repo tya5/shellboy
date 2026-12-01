@@ -324,7 +324,7 @@ it does not rename their state. Rows carry the saved `reply` object, including
 `node_id` when replied. `--reply-state awaiting` selects the same open duties as
 `--awaiting`. Cursors bind to the effective reply state and direction filters.
 Terminal pages seek over partial receipt indexes keyed by inbox, saved state and
-`(created_at, id)` (migration `next_message_reply_inbox_seek`). A sender filter
+`(created_at, id)` (migration `0082_message_reply_inbox_seek`). A sender filter
 narrows the matching inbox range; no separate reply state is stored.
 
 ### Human reply
