@@ -373,10 +373,6 @@ git status --short
 Stop before changing anything if Git reports no worktree, the root or branch
 differs, the branch is blank (detached HEAD), or status shows unexpected changes.
 
-編集・ビルド・プッシュを続けて行う前に、作業ツリーのルートとブランチを依頼内容と照合します。
-作業ツリーが見つからない、ルートやブランチが違う、ブランチ名が空（detached HEAD）、
-または覚えのない変更がある場合は、変更を加える前に止まって確認します。
-
 ### Update your task branch onto main
 
 Use this from a clean, verified checkout of your own already-published task
@@ -398,11 +394,6 @@ finish or abort the rebase before continuing. If checks fail or the lease is
 rejected, do not push again until you understand the failure or remote change.
 Never use this push for `main` or another worker's branch.
 
-公開済みの自分の作業ブランチを `main` に追随させるときに使います。リモートにだけある
-コミットは先に取り込み方を確認し、上書きしません。競合は解消するかリベースを中止し、
-リベース後のコミットでプロジェクトのチェックを実行します。チェックの失敗やリースの拒否を
-無視して再プッシュせず、原因を確認します。`main` や他の担当者のブランチには使いません。
-
 ### Declare and check the Thread's required tools
 
 At task start, record the required tools in the Thread's plan or task note and
@@ -418,11 +409,6 @@ No result and a nonzero status means the tool is unavailable in that shell.
 Look for the project's documented environment or a permitted equivalent. If
 neither is available, report the missing tool and the exact step it blocks;
 continue independent work. Do not install tools without authorization.
-
-着手時に必要なコマンドをスレッドの作業メモに明記し、実際に作業するシェルで確認します。
-結果がなく終了ステータスが非ゼロなら、プロジェクト所定の環境や許可された代替手段を探します。
-どちらもなければ、不足しているツールと実行できない手順を報告し、独立した作業は続けます。
-許可なくインストールしません。
 
 ### Noninteractive Git and stalled shells
 
