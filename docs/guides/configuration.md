@@ -980,38 +980,26 @@ It remembers successful observations per terminal identity and never saves a
 guessed result. When no observation is available, it uses conservative
 fallback glyphs and reserves wider character widths.
 
-## Common instruction files
+## Configured instructions and dynamic layers
 
-Optionally register short, trusted common guidance for every Thread:
+`extra_instructions = ["/absolute/path/to/team-guide.md"]` is the ordered,
+environment-configured list. It defaults to empty and accepts up to eight absolute
+UTF-8 paths (4096 bytes per path, 8192 UTF-8 bytes per file). Use hash-checked
+`config set` to adopt a change live on the next newly prepared Turn. If the desired
+value is already on disk, submit it with the current file hash. No migration is needed.
 
-```toml
-instruction_layers = [
-  { id = "user.team-guide", owner = "user", order = 0, source = { inclusion = "full", path = "/absolute/path/to/team-guide.md" } },
-]
-```
+Dynamic layers are SQLite resources, not config settings. Use `shellboy layer`
+with `--global` or `--thread ID` to manage file or inline-text declarations. These
+commands cannot change `extra_instructions` or AGENTS.md. After the Core preamble,
+a new Turn captures configured files, dynamic global layers, project AGENTS.md,
+then exact-Thread layers. Prepared Turns keep their captured instructions across
+retries and continuations.
 
-Existing configurations with `extra_instructions` must be converted once while the
-owner is stopped: run `shellboy config migrate-instructions` with the same config
-path. It rewrites the selected config in one hash-checked
-edit, preserves order and repeated references, and does not read the instruction
-files. To opt out of a component pointer, remove only the migrated declaration that references it.
-
-Only listed files apply. The default is an empty list. Use absolute UTF-8 paths (maximum 4096 bytes each), at most
-eight files and 8192 UTF-8 bytes per file. On a new Turn, an unreadable, missing, nonregular, oversized or
-invalid-UTF-8 file is skipped. Other readable common files still apply in order, before the Thread's AGENTS.md.
-These files are developer instructions sent to the selected provider; do not register secrets.
-
-After obtaining the user's confirmation, use `config get` and hash-checked `config set` to update
-`instruction_layers` as a JSON array of declarations. Preserve other declarations. Capture order is numeric `order`, then ID; moving list entries alone does not reorder the instructions. A live edit affects the next
-new Turn, not an already prepared Turn. If the file was edited by hand, use its current `file.content_hash` and
-submit the desired value with `config set` to bring the running owner up to date. It can report `written: false`
-and `applied_to_running_owner: true` together. There is no file watcher; restart-only settings are unchanged.
-
-`status --run RUN_ID` shows `instruction_warnings` on the Run item, and `thread get --thread THREAD_ID` shows
-warnings for the latest Run. Each warning identifies the skipped path and its reason, not its contents.
-Use `config get` for registrations, `thread get` for captured sources, and `thread request` for saved request
-accounting. Repair the named file or explicitly remove the registration. The next new Turn rechecks the files;
-a retry/tool continuation of a prepared Turn keeps its snapshot. No paths are removed automatically.
+An unreadable, missing, nonregular, oversized, or invalid-UTF-8 instruction file is
+skipped. Check `instruction_warnings` in `status` and `thread get`. Use `layer list`
+for current declarations and source observations, `thread get` for captured file
+metadata, and `thread request` for recorded request evidence. Never put secrets
+in instructions sent to the provider.
 
 ### Output Token Limit
 

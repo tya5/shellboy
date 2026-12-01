@@ -9,7 +9,7 @@ use crate::{
     digest::sha256_hex,
     protocol::{ApiError, ConfigChange, ErrorCode},
 };
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::{Map, Value, json};
 use std::{
     collections::BTreeMap,
@@ -94,7 +94,7 @@ fn fields(config: &Config) -> BTreeMap<String, Leaf> {
         stored_keys: _,
         live_connections: _,
         data_dir,
-        instruction_layers,
+        extra_instructions,
         default_connection,
         default_model,
         connections,
@@ -114,7 +114,7 @@ fn fields(config: &Config) -> BTreeMap<String, Leaf> {
     } = config;
     let mut out = Fields::default();
     out.plain(&["data_dir"], data_dir);
-    out.plain(&["instruction_layers"], instruction_layers);
+    out.plain(&["extra_instructions"], extra_instructions);
     out.plain(&["default_connection"], default_connection);
     out.plain(&["default_model"], default_model);
     if connections.is_empty() {
@@ -563,58 +563,6 @@ pub struct Applied {
     pub applied_to_running_owner: bool,
     pub fields: Vec<String>,
 }
-/// An explicit offline rewrite. Ordinary config loading never accepts the retired key.
-pub(crate) fn migrate_instruction_layers(path: &Path) -> Result<Value, ApiError> {
-    use crate::instructions::{Layer, LayerOwner, LayerSource};
-    let state = read_state(path)?;
-    let text = std::str::from_utf8(&state.bytes)
-        .map_err(|_| ApiError::new(ErrorCode::ConfigInvalid, "Configuration is not UTF-8"))?;
-    let doc: toml::Table = toml::from_str(text)
-        .map_err(|_| ApiError::new(ErrorCode::ConfigInvalid, "Configuration TOML is invalid"))?;
-    let Some(legacy) = doc.get("extra_instructions") else {
-        return Ok(json!({"written":false,"content_hash":state.hash}));
-    };
-    if doc.contains_key("instruction_layers") {
-        return Err(ApiError::new(
-            ErrorCode::ConfigInvalid,
-            "Both instruction settings exist; reconcile them before migration",
-        ));
-    }
-    let paths = Vec::<PathBuf>::deserialize(legacy.clone()).map_err(|_| {
-        ApiError::new(
-            ErrorCode::ConfigInvalid,
-            "Expected a list of instruction file paths",
-        )
-    })?;
-    let layers: Vec<_> = paths
-        .into_iter()
-        .enumerate()
-        .map(|(i, path)| Layer {
-            id: format!("user.migrated-{i}"),
-            owner: LayerOwner::User,
-            order: i as i64,
-            source: LayerSource::Full { path },
-        })
-        .collect();
-    let applied = apply(
-        path,
-        &state.hash,
-        &[
-            ConfigChange {
-                field: "extra_instructions".into(),
-                value: None,
-            },
-            ConfigChange {
-                field: "instruction_layers".into(),
-                value: Some(json!(layers)),
-            },
-        ],
-    )?;
-    Ok(
-        json!({"written":applied.written,"content_hash":applied.result["content_hash"],"converted":layers.len(),"warning":applied.result["warning"]}),
-    )
-}
-
 /// Blocking. Reads, compares the hash, validates the whole result, then replaces the file.
 pub fn apply(
     path: &Path,
@@ -742,7 +690,7 @@ fn apply_runtime(
         owner.connections = snapshot.connections.clone();
         owner.default_connection = snapshot.default_connection.clone();
         owner.default_model = snapshot.default_model.clone();
-        owner.instruction_layers = snapshot.instruction_layers.clone();
+        owner.extra_instructions = snapshot.extra_instructions.clone();
         fields(&owner)
     });
     let live_names: Vec<_> = match (runtime, &owner_fields) {
@@ -840,7 +788,7 @@ fn apply_runtime(
 fn live_field(name: &str, embedding: Option<&str>) -> bool {
     if matches!(
         name,
-        "default_connection" | "default_model" | "instruction_layers"
+        "default_connection" | "default_model" | "extra_instructions"
     ) {
         return true;
     }

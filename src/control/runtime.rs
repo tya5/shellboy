@@ -550,6 +550,26 @@ impl Control {
                 "Cannot encode collection result",
             ),
             Command::ConfigGet(_) => self.config_get(disconnected).await,
+            Command::LayerAdd(args) => {
+                self.layer_command(super::layers::Action::Add, args, caller.as_ref())
+                    .await
+            }
+            Command::LayerList(args) => {
+                self.layer_command(super::layers::Action::List, args, caller.as_ref())
+                    .await
+            }
+            Command::LayerGet(args) => {
+                self.layer_command(super::layers::Action::Get, args, caller.as_ref())
+                    .await
+            }
+            Command::LayerUpdate(args) => {
+                self.layer_command(super::layers::Action::Update, args, caller.as_ref())
+                    .await
+            }
+            Command::LayerRemove(args) => {
+                self.layer_command(super::layers::Action::Remove, args, caller.as_ref())
+                    .await
+            }
             Command::ConfigSet(args) => self.config_set(args, caller.as_ref()).await,
             Command::DocsSourceList(_) => self.docs_source_list(disconnected).await,
             Command::DocsSourceAdd(args) => {

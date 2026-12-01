@@ -600,10 +600,24 @@ fn operation_label_for(
         OperationId::ModelList => local!(language, "モデル · 一覧", "Models · List"),
         OperationId::ThreadList => local!(language, "会話 · 一覧", "Conversations · List"),
         OperationId::ThreadGet => local!(language, "会話 · 詳細", "Conversation · Details"),
-        OperationId::ThreadLayer => local!(
+        OperationId::LayerAdd => {
+            local!(language, "指示レイヤー · 追加", "Instruction layers · Add")
+        }
+        OperationId::LayerList => {
+            local!(language, "指示レイヤー · 一覧", "Instruction layers · List")
+        }
+        OperationId::LayerGet => {
+            local!(language, "指示レイヤー · 取得", "Instruction layers · Get")
+        }
+        OperationId::LayerUpdate => local!(
             language,
-            "会話 · コンポーネント指示",
-            "Conversation · Component instructions"
+            "指示レイヤー · 更新",
+            "Instruction layers · Update"
+        ),
+        OperationId::LayerRemove => local!(
+            language,
+            "指示レイヤー · 削除",
+            "Instruction layers · Remove"
         ),
         OperationId::ThreadBranches => {
             local!(language, "会話 · 分岐の木", "Conversation · Branches")
@@ -767,11 +781,6 @@ fn operation_label_for(
         OperationId::ConfigCheck => {
             local!(language, "設定 · 接続確認", "Config · Check connection")
         }
-        OperationId::ConfigMigrateInstructions => local!(
-            language,
-            "設定 · 指示レイヤー移行",
-            "Config · Migrate instruction layers"
-        ),
         OperationId::DocsList => local!(language, "ガイド · 一覧", "Guides · List"),
         OperationId::DocsGet => local!(language, "ガイド · 本文", "Guides · Text"),
         OperationId::DocsSearch => local!(language, "ガイド · 検索", "Guides · Search"),
@@ -851,10 +860,30 @@ fn operation_meaning_for(
             "指定したThreadの設定、現在のRun・Turn、所有作業と復旧理由を表示します。",
             "Show the specified Thread's settings, current Run and Turn, owned work, and recovery reasons."
         ),
-        OperationId::ThreadLayer => local!(
+        OperationId::LayerAdd => local!(
             language,
-            "指定したThreadのコンポーネント指示を登録または削除します。",
-            "Register or remove component instructions on the specified Thread."
+            "Threadの指示レイヤーを追加します。",
+            "Add instruction layers for a Thread."
+        ),
+        OperationId::LayerList => local!(
+            language,
+            "Threadの指示レイヤーを一覧します。",
+            "List instruction layers for a Thread."
+        ),
+        OperationId::LayerGet => local!(
+            language,
+            "Threadの指示レイヤーを取得します。",
+            "Get instruction layers for a Thread."
+        ),
+        OperationId::LayerUpdate => local!(
+            language,
+            "Threadの指示レイヤーを更新します。",
+            "Update instruction layers for a Thread."
+        ),
+        OperationId::LayerRemove => local!(
+            language,
+            "Threadの指示レイヤーを削除します。",
+            "Remove instruction layers for a Thread."
         ),
         OperationId::ThreadBranches => local!(
             language,
@@ -1237,11 +1266,6 @@ fn operation_meaning_for(
             language,
             "設定ファイルと環境変数を読み、既定接続のモデル一覧を取得して設定を確認します。実行中の所有者への反映は再起動時です。",
             "Read config and environment and fetch models from the default connection. Changes reach the running owner on restart."
-        ),
-        OperationId::ConfigMigrateInstructions => local!(
-            language,
-            "保存した共通指示を順序を保って指示レイヤーに移行します。",
-            "Migrate saved common instructions to layers without changing their order."
         ),
         OperationId::DocsList => local!(
             language,

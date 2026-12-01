@@ -25,7 +25,6 @@ impl ClientOperation {
             Self::Docs(DocsRead::Search { .. }) => Id::DocsSearch,
             Self::Config(ConfigCommand::Init) => Id::ConfigInit,
             Self::Config(ConfigCommand::Check) => Id::ConfigCheck,
-            Self::Config(ConfigCommand::MigrateInstructions) => Id::ConfigMigrateInstructions,
             Self::Exec(_) => Id::Exec,
             Self::Rag { options, .. } => match &options.command {
                 RagCommand::Init => Id::RagInit,

@@ -62,7 +62,7 @@ not change explicit selection, missing/empty-file behavior or instruction roles.
 
 ## Configured common instructions (#270)
 
-`instruction_layers` is an ordered, opt-in owner-wide list of declarations. No directory is
+`extra_instructions = ["/absolute/path/to/common.md"]` is an ordered, opt-in owner-wide list. No directory is
 searched, linked file expanded, or conventional global filename implicitly loaded. Paths must be absolute UTF-8,
 at most 4096 bytes each; at most eight entries are accepted. Each file must be regular, UTF-8 and at most 8192 bytes
 of captured content, including an empty file. This bounds extra content to 64 KiB. Symlinks to regular files follow
@@ -98,5 +98,4 @@ text for a JSON marker. Raw/legacy SHA-256 snapshots are escaped as literal loca
 bundles have a tagged digest; their body framing is internal and is not a user-file directive. See the configuration
 guide's broken-file recovery procedure; model-independent `config get/set` remains available when preparation fails.
 
-The Core preamble states that project instructions (AGENTS.md) take precedence
-over component notes, which describe what is available and do not set policy.
+See [instruction layers](protocol-versions/next-531.md) for runtime resources and precedence.

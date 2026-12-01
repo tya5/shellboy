@@ -217,16 +217,21 @@ pub(crate) fn leading_items(
         input.push(json!({"role":"system","content":[{"type":"input_text","text":text}]}));
     }
     if let Some(head) = captured {
-        for file in &head.extra {
-            input.push(json!({"role":"developer","content":[{"type":"input_text","text":instruction_message(file.path(),&file.body)?}]}));
+        let item = |layer: &crate::instructions::CapturedLayer| -> Result<Value, ApiError> {
+            let text = match layer.path() {
+                Some(path) => instruction_message(path, &layer.body)?,
+                None => layer.body.clone(),
+            };
+            Ok(json!({"role":"developer","content":[{"type":"input_text","text":text}]}))
+        };
+        for layer in &head.extra {
+            input.push(item(layer)?);
         }
         if let Some(body) = &head.local {
             input.push(json!({"role":"developer","content":[{"type":"input_text","text":instruction_message(agents,body)?}]}));
         }
-        for note in &head.components {
-            input.push(
-                json!({"role":"developer","content":[{"type":"input_text","text":note.body}]}),
-            );
+        for layer in &head.components {
+            input.push(item(layer)?);
         }
     }
     Ok(input)

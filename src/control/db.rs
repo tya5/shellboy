@@ -1561,40 +1561,6 @@ impl Store {
                 let thread = target(args.thread_id.as_deref(), caller)?;
                 MutationResult::value(super::schedule::list(tx, &thread, false)?)
             }
-            Command::ThreadLayer(args) => {
-                if caller.is_some() {
-                    return Err(error(
-                        ErrorCode::InvalidArgument,
-                        "Component layers require an owner client",
-                    ));
-                }
-                let present: bool = tx
-                    .query_row(
-                        "SELECT EXISTS(SELECT 1 FROM thread WHERE id=?1 AND deleted_at IS NULL)",
-                        [&args.thread_id],
-                        |r| r.get(0),
-                    )
-                    .map_err(sql_error)?;
-                if !present {
-                    return Err(error(ErrorCode::ThreadNotFound, "Thread not found"));
-                }
-                let result = if let Some(registration) = &args.registration_id {
-                    let removed = tx.execute("DELETE FROM thread_instruction_layer WHERE thread_id=?1 AND component_id=?2 AND registration_id=?3", params![args.thread_id, args.component_id, registration]).map_err(sql_error)? != 0;
-                    ThreadLayerResult {
-                        registration_id: None,
-                        removed: Some(removed),
-                    }
-                } else {
-                    let id = uuid::Uuid::new_v4().to_string();
-                    let text = args.text.as_deref().expect("validated layer text");
-                    tx.execute("INSERT INTO thread_instruction_layer(thread_id,component_id,registration_id,body) VALUES (?1,?2,?3,?4) ON CONFLICT(thread_id,component_id) DO UPDATE SET registration_id=excluded.registration_id,body=excluded.body", params![args.thread_id, args.component_id, id, text]).map_err(sql_error)?;
-                    ThreadLayerResult {
-                        registration_id: Some(id),
-                        removed: None,
-                    }
-                };
-                MutationResult::value(result)
-            }
             Command::ThreadList(args) => MutationResult::value(thread_list(tx, args)?),
             Command::ThreadTags(args) => MutationResult::value(tags::names(tx, args)?),
             Command::ThreadCwds(args) => MutationResult::value(tags::cwds(tx, args)?),
@@ -3681,11 +3647,8 @@ pub(super) fn delete_targets_effects(
             [id],
         )
         .map_err(sql_error)?;
-        tx.execute(
-            "DELETE FROM thread_instruction_layer WHERE thread_id=?1",
-            [id],
-        )
-        .map_err(sql_error)?;
+        tx.execute("DELETE FROM instruction_layer WHERE thread_id=?1", [id])
+            .map_err(sql_error)?;
         tx.execute("DELETE FROM schedule WHERE thread_id=?1", [id])
             .map_err(sql_error)?;
         super::interruption::discard_staged_captures(tx, id).map_err(sql_error)?;

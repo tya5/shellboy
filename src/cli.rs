@@ -79,6 +79,11 @@ pub enum CliCommand {
         #[command(subcommand)]
         command: ConfigCliCommand,
     },
+    /// Manage global or exact-Thread instruction layers through the owner.
+    Layer {
+        #[command(subcommand)]
+        command: LayerCommand,
+    },
     /// Store or remove an API key for a configured connection; needs a running owner.
     Credentials {
         #[command(subcommand)]
@@ -452,25 +457,89 @@ pub struct ModelListOptions {
     pub thread_id: Option<String>,
 }
 #[derive(Debug, Clone, Subcommand)]
+pub enum LayerCommand {
+    Add(LayerWriteOptions),
+    List(LayerScopeOptions),
+    Get(LayerKeyOptions),
+    Update(LayerWriteOptions),
+    Remove(LayerRemoveOptions),
+}
+
+#[derive(Debug, Clone, Args)]
+pub struct LayerScopeOptions {
+    #[arg(long, conflicts_with = "thread_id")]
+    global: bool,
+    #[arg(long = "thread")]
+    thread_id: Option<String>,
+}
+impl LayerScopeOptions {
+    fn args(self) -> Result<wire::LayerArgs, ApiError> {
+        if !self.global && self.thread_id.is_none() {
+            return Err(ApiError::new(
+                wire::ErrorCode::InvalidArgument,
+                "Select --global or --thread",
+            ));
+        }
+        Ok(wire::LayerArgs {
+            thread_id: self.thread_id,
+            id: None,
+            owner: None,
+            file: None,
+            text: None,
+            order: None,
+            registration_id: None,
+        })
+    }
+}
+#[derive(Debug, Clone, Args)]
+pub struct LayerKeyOptions {
+    #[command(flatten)]
+    scope: LayerScopeOptions,
+    #[arg(long)]
+    id: String,
+    #[arg(long)]
+    owner: Option<String>,
+}
+impl LayerKeyOptions {
+    fn args(self) -> Result<wire::LayerArgs, ApiError> {
+        let mut args = self.scope.args()?;
+        args.id = Some(self.id);
+        args.owner = self.owner;
+        Ok(args)
+    }
+}
+#[derive(Debug, Clone, Args)]
+pub struct LayerWriteOptions {
+    #[command(flatten)]
+    key: LayerKeyOptions,
+    #[arg(long, required_unless_present = "text", conflicts_with = "text")]
+    file: Option<String>,
+    #[arg(long)]
+    text: Option<String>,
+    #[arg(long, allow_hyphen_values = true)]
+    order: Option<i64>,
+}
+impl LayerWriteOptions {
+    fn args(self) -> Result<wire::LayerArgs, ApiError> {
+        let mut args = self.key.args()?;
+        args.file = self.file;
+        args.text = self.text;
+        args.order = self.order;
+        Ok(args)
+    }
+}
+#[derive(Debug, Clone, Args)]
+pub struct LayerRemoveOptions {
+    #[command(flatten)]
+    key: LayerKeyOptions,
+    #[arg(long = "registration")]
+    registration_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Subcommand)]
 pub enum ThreadCommand {
     List(ListOptions),
     Get(ThreadOptions),
-    /// Register or remove a component note for an exact Thread.
-    #[command(name = "layer")]
-    ThreadLayer {
-        #[arg(long = "thread")]
-        thread_id: String,
-        #[arg(long)]
-        component_id: String,
-        #[arg(
-            long,
-            required_unless_present = "registration_id",
-            conflicts_with = "registration_id"
-        )]
-        text: Option<String>,
-        #[arg(long = "remove")]
-        registration_id: Option<String>,
-    },
     /// Save retained conversation history as a JSONL file.
     Export(crate::thread_export::ExportOptions),
     /// Create a new Thread from a verified JSONL export.
@@ -2306,6 +2375,17 @@ impl Cli {
                 connection: a.connection,
                 thread_id: a.thread_id,
             }),
+            CliCommand::Layer { command } => match command {
+                LayerCommand::Add(a) => C::LayerAdd(a.args()?),
+                LayerCommand::List(a) => C::LayerList(a.args()?),
+                LayerCommand::Get(a) => C::LayerGet(a.args()?),
+                LayerCommand::Update(a) => C::LayerUpdate(a.args()?),
+                LayerCommand::Remove(a) => {
+                    let mut args = a.key.args()?;
+                    args.registration_id = a.registration_id;
+                    C::LayerRemove(args)
+                }
+            },
             CliCommand::Thread { command } => match command {
                 ThreadCommand::Request(_) | ThreadCommand::Export(_) => return Ok(None),
                 ThreadCommand::Import { input } => C::ThreadImport(wire::ThreadImportArgs {
@@ -2357,17 +2437,6 @@ impl Cli {
                 ThreadCommand::Unarchive(a) => C::ThreadUnarchive(wire::ThreadArchiveArgs {
                     thread_ids: a.thread_ids,
                     descendants: a.descendants,
-                }),
-                ThreadCommand::ThreadLayer {
-                    thread_id,
-                    component_id,
-                    text,
-                    registration_id,
-                } => C::ThreadLayer(wire::ThreadLayerArgs {
-                    thread_id,
-                    component_id,
-                    text,
-                    registration_id,
                 }),
                 ThreadCommand::Get(a) => C::ThreadGet(crate::protocol::ThreadGetArgs {
                     thread_id: a.thread_id,

@@ -655,17 +655,27 @@ async fn turn_instructions(
         return CapturedHead::decode(body, &hash, size.is_some()).map(Some);
     }
     let thread = snapshot.thread.clone();
-    let components = control.store.database.call(move |db| {
-        let mut stmt = db.prepare("SELECT component_id,body FROM thread_instruction_layer WHERE thread_id=?1 ORDER BY component_id")?;
-        Ok(stmt.query_map([thread], |r| Ok(crate::instructions::ComponentLayer { id: r.get(0)?, body: r.get(1)? }))?.collect::<rusqlite::Result<Vec<_>>>()?)
-    }).await.map_err(storage_error)?;
+    let (mut global, components) = control
+        .store
+        .database
+        .call(move |db| {
+            Ok((
+                super::layers::scoped_layers(db, None)?,
+                super::layers::scoped_layers(db, Some(&thread))?,
+            ))
+        })
+        .await
+        .map_err(storage_error)?;
+    let mut extra =
+        crate::instructions::static_layers(&control.store.config.current().extra_instructions);
+    extra.append(&mut global);
     let (head, warnings) = control
         .store
         .instructions
         .prepare_head(
             snapshot.cwd.clone(),
             snapshot.agents.clone(),
-            control.store.config.current().instruction_layers,
+            extra,
             components,
             request::CORE_PREAMBLE,
         )

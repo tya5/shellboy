@@ -1234,7 +1234,7 @@ The actual decision never calls these COUNT queries, even before its short write
 
 ## #270 common instruction configuration and inspection
 
-The root configuration field `instruction_layers` is a list of declarations, default `[]`. File layers carry an owner-qualified ID, owner, order, and a full source with an absolute UTF-8 file path.
+The root configuration field `extra_instructions` is an ordered array of absolute UTF-8 file paths, default `[]`.
 `config.get` exposes it and hash-checked `config.set` accepts its replacement. Path/list validation occurs before
 writing; file readability and captured-content bounds are checked during Turn preparation. Runtime edits report
 `applied_to_running_owner: true`, `restart_required: false` for this field; independent mixed-field flags retain
@@ -1426,3 +1426,5 @@ returns `operation_conflict` with reason `draft_revision_submitted`; neither
 row changes. The client drops that obsolete autosave without treating it as
 a shutdown failure. Newer, unconsumed snapshots still use the normal save
 fence. `draft.submit` keeps its separate selected-revision fence.
+
+See [instruction layers](protocol-versions/next-531.md) for runtime resources and precedence.

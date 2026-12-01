@@ -6981,5 +6981,20 @@
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalogue translation of history.read FieldId::Display through metadata_id. Command field values are unchanged. Re-reviewed for #311 unit 4d slice 4: F8 inspections show the owner's command result; surrounding code changed, literals stay UI-side with unchanged language projection.",
     "source_tokens_sha256": "07c40551bea1c18f56f317ea0335bf6d5282c1a6c3912d6263e54f3b7b698de0"
+  },
+  "src/operations.rs:a5ceed22cbe0a978:1": {
+    "category": "a",
+    "reason": "Japanese operation-catalogue label with a separate English TUI projection.",
+    "source_tokens_sha256": "bc7a26f5d8699637f815bf2d5fc1b5f9aa39b5914629de94eb579ef90ed22df2"
+  },
+  "src/operations.rs:10e94ce576ba2d57:1": {
+    "category": "a",
+    "reason": "Japanese operation-catalogue label with a separate English TUI projection.",
+    "source_tokens_sha256": "a8e66563148b7a7ee2327a9d847d877ff0ecc6f4d6c6732c0b2d4721616fcbc6"
+  },
+  "src/operations.rs:171954d40f577121:1": {
+    "category": "a",
+    "reason": "Japanese operation-catalogue label with a separate English TUI projection.",
+    "source_tokens_sha256": "fdacb17773d2207849fd36c96d324b79818fd94122fddfa4901c8114c2d0b707"
   }
 }

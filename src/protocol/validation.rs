@@ -1069,18 +1069,44 @@ impl Command {
             }
             Self::ModelList(a) => a.validate(),
             Self::ThreadList(a) => a.validate(),
-            Self::ThreadLayer(a) => {
-                nonempty(&a.thread_id, "thread_id")?;
-                nonempty(&a.component_id, "component_id")?;
-                if a.component_id.len() > 256 {
-                    return Err(invalid("component_id must be at most 256 bytes"));
+            Self::LayerAdd(a)
+            | Self::LayerUpdate(a)
+            | Self::LayerRemove(a)
+            | Self::LayerList(a)
+            | Self::LayerGet(a) => {
+                optional_nonempty(a.thread_id.as_deref(), "thread_id")?;
+                if matches!(self, Self::LayerList(_)) {
+                    if [&a.id, &a.owner, &a.text, &a.file, &a.registration_id]
+                        .iter()
+                        .any(|slot| slot.is_some())
+                        || a.order.is_some()
+                    {
+                        return Err(invalid("Layer list accepts only a scope"));
+                    }
+                    return Ok(());
                 }
-                match (&a.text, &a.registration_id) {
-                    (Some(text), None) if !text.trim().is_empty() && text.len() <= 4096 => Ok(()),
-                    (None, Some(id)) => nonempty(id, "registration_id"),
-                    _ => Err(invalid(
-                        "Supply either nonempty component text of at most 4096 bytes or a registration ID to remove",
-                    )),
+                let id =
+                    a.id.as_deref()
+                        .ok_or_else(|| invalid("Layer ID is required"))?;
+                let owner = a.owner.as_deref().unwrap_or("user");
+                if !matches!(self, Self::LayerGet(_)) || (owner, id) != ("user", "agents") {
+                    crate::instructions::Layer::validate_key(owner, id).map_err(invalid)?;
+                }
+                if matches!(self, Self::LayerAdd(_) | Self::LayerUpdate(_)) {
+                    if a.registration_id.is_some() {
+                        return Err(invalid("A registration selector is only for removal"));
+                    }
+                    a.source()?.validate().map_err(invalid)
+                } else if a.text.is_some()
+                    || a.file.is_some()
+                    || a.order.is_some()
+                    || (a.registration_id.is_some() && !matches!(self, Self::LayerRemove(_)))
+                {
+                    Err(invalid(
+                        "Layer read or removal does not accept a source or order",
+                    ))
+                } else {
+                    optional_nonempty(a.registration_id.as_deref(), "registration_id")
                 }
             }
             Self::ThreadGet(a) => optional_nonempty(a.thread_id.as_deref(), "thread_id"),
@@ -1595,5 +1621,18 @@ impl AttachmentListArgs {
             }
         }
         Ok(())
+    }
+}
+
+impl super::LayerArgs {
+    pub(crate) fn source(&self) -> Result<crate::instructions::LayerSource, ApiError> {
+        use crate::instructions::LayerSource;
+        match (&self.file, &self.text) {
+            (Some(path), None) => Ok(LayerSource::File { path: path.into() }),
+            (None, Some(text)) => Ok(LayerSource::Text { text: text.clone() }),
+            _ => Err(invalid(
+                "Supply exactly one instruction file or inline text",
+            )),
+        }
     }
 }

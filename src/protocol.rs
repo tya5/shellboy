@@ -66,7 +66,11 @@ fn operation_result_schemas(
     result!("thread.list", ThreadListPage);
     result!("history.export", HistoryExportPage);
     result!("thread.get", ThreadDetails);
-    result!("thread.layer", ThreadLayerResult);
+    result!("layer.add", LayerResult);
+    result!("layer.list", LayerResult);
+    result!("layer.get", LayerResult);
+    result!("layer.update", LayerResult);
+    result!("layer.remove", LayerResult);
     result!(
         "thread.branches",
         crate::history::branches::BranchListResult
@@ -2234,20 +2238,31 @@ args!(OwnerShutdownArgs {
     instance_id: String
 });
 
-args!(ThreadLayerArgs {
-    thread_id: String,
-    component_id: String,
+args!(LayerArgs {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    thread_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    owner: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    file: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     text: Option<String>,
-    /// Remove only the matching registration.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    order: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     registration_id: Option<String>,
 });
-record!(ThreadLayerResult {
+record!(LayerResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    registration_id: Option<String>,
+    layer: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    layers: Option<Vec<Value>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     removed: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    changed_by: Option<OriginIdentity>,
 });
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -2275,8 +2290,16 @@ pub enum Command {
     ThreadList(ThreadListArgs),
     #[serde(rename = "thread.get")]
     ThreadGet(ThreadGetArgs),
-    #[serde(rename = "thread.layer")]
-    ThreadLayer(ThreadLayerArgs),
+    #[serde(rename = "layer.add")]
+    LayerAdd(LayerArgs),
+    #[serde(rename = "layer.list")]
+    LayerList(LayerArgs),
+    #[serde(rename = "layer.get")]
+    LayerGet(LayerArgs),
+    #[serde(rename = "layer.update")]
+    LayerUpdate(LayerArgs),
+    #[serde(rename = "layer.remove")]
+    LayerRemove(LayerArgs),
     #[serde(rename = "thread.branches")]
     ThreadBranches(ThreadBranchesArgs),
     #[serde(rename = "usage.get")]

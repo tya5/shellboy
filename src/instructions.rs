@@ -18,51 +18,86 @@ use tokio::sync::Semaphore;
 #[serde(deny_unknown_fields)]
 pub struct Layer {
     pub id: String,
-    pub owner: LayerOwner,
+    pub owner: String,
     pub order: i64,
     pub source: LayerSource,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum LayerOwner {
-    User,
-}
-
-#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
-#[serde(tag = "inclusion", rename_all = "snake_case", deny_unknown_fields)]
-pub enum LayerSource {
-    Full { path: PathBuf },
-}
-
-impl Layer {
-    pub(crate) fn validate_global(&self) -> Result<(), &'static str> {
-        let prefix = match self.owner {
-            LayerOwner::User => "user.",
-        };
-        if self.id.len() > 256
-            || self.id == "user.agents"
-            || !self.id.strip_prefix(prefix).is_some_and(|tail| {
-                !tail.is_empty()
-                    && tail
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
-            })
-        {
-            return Err("instruction layer ID must be qualified by its owner");
-        }
-        let LayerSource::Full { path } = &self.source;
-        if !path.is_absolute() || path.to_str().is_none() || path.as_os_str().len() > 4096 {
-            return Err("instruction file path must be absolute UTF-8 and at most 4096 bytes");
-        }
-        Ok(())
-    }
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub registration_id: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct ComponentLayer {
-    pub(crate) id: String,
-    pub(crate) body: String,
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum LayerSource {
+    File { path: PathBuf },
+    Text { text: String },
+}
+
+impl Layer {
+    pub(crate) fn validate_key(owner: &str, id: &str) -> Result<(), &'static str> {
+        if [owner, id].into_iter().any(|key| {
+            key.trim().is_empty() || key.len() > 256 || key.chars().any(char::is_control)
+        }) {
+            return Err("Layer owner and ID must be nonempty and at most 256 bytes");
+        }
+        if owner == "user" && id == "agents" {
+            return Err("AGENTS.md is a read-only instruction layer");
+        }
+        Ok(())
+    }
+
+    pub(crate) fn revision(&self) -> String {
+        crate::digest::sha256_hex(serde_json::to_vec(self).expect("validated layer serializes"))
+    }
+}
+
+impl LayerSource {
+    pub(crate) fn validate(&self) -> Result<(), &'static str> {
+        match self {
+            Self::File { path }
+                if path.is_absolute()
+                    && path.to_str().is_some()
+                    && path.as_os_str().len() <= 4096 =>
+            {
+                Ok(())
+            }
+            Self::Text { text } if !text.trim().is_empty() && text.len() <= 4096 => Ok(()),
+            Self::File { .. } => {
+                Err("Instruction file path must be absolute UTF-8 and at most 4096 bytes")
+            }
+            Self::Text { .. } => Err("Instruction text must be nonempty and at most 4096 bytes"),
+        }
+    }
+
+    pub(crate) fn observe_with_project_limit(
+        &self,
+        project: bool,
+    ) -> Result<String, crate::protocol::InstructionWarningReason> {
+        match self {
+            Self::File { path } if project => read_bounded(path, MAX_INSTRUCTION_BYTES),
+            _ => self.observe(),
+        }
+    }
+
+    pub(crate) fn observe(&self) -> Result<String, crate::protocol::InstructionWarningReason> {
+        match self {
+            Self::File { path } => read_bounded(path, 8192),
+            Self::Text { text } => Ok(text.clone()),
+        }
+    }
+}
+
+pub(crate) fn static_layers(paths: &[PathBuf]) -> Vec<Layer> {
+    paths
+        .iter()
+        .enumerate()
+        .map(|(i, path)| Layer {
+            id: format!("static-{i}"),
+            owner: "user".into(),
+            order: i as i64,
+            source: LayerSource::File { path: path.clone() },
+            registration_id: None,
+        })
+        .collect()
 }
 
 const MAX_INSTRUCTION_BYTES: u64 = 8 * 1024 * 1024;
@@ -163,8 +198,8 @@ impl InstructionLoader {
         &self,
         cwd: PathBuf,
         source_path: PathBuf,
-        mut extra: Vec<Layer>,
-        components: Vec<ComponentLayer>,
+        extra: Vec<Layer>,
+        components: Vec<Layer>,
         preamble: &str,
     ) -> Result<(CapturedHead, Vec<crate::protocol::InstructionWarning>), ApiError> {
         let local = self.prepare(cwd, source_path).await?;
@@ -172,41 +207,56 @@ impl InstructionLoader {
             preamble: Some(preamble.into()),
             local_hash: local.as_ref().map(|s| s.hash.clone()),
             local: local.map(|s| s.body.to_string()),
-            components,
+            components: Vec::new(),
             extra: Vec::new(),
         };
-        if extra.is_empty() {
+        if extra.is_empty() && components.is_empty() {
             return Ok((head, Vec::new()));
         }
         self.file_work(move || {
             let mut warnings = Vec::new();
-            extra.sort_by(|a, b| a.order.cmp(&b.order).then_with(|| a.id.cmp(&b.id)));
-            for layer in extra {
-                let LayerSource::Full { path } = layer.source;
-                match read_extra(&path) {
-                    Ok(body) => head.extra.push(CapturedFile {
-                        metadata: FileMetadata {
-                            id: Some(layer.id),
-                            owner: Some(layer.owner),
-                            order: Some(layer.order),
-                            inclusion: Some("full".into()),
-                            hash: crate::digest::sha256_hex(&body),
-                            bytes: body.len(),
-                            path,
-                        },
-                        body,
-                    }),
-                    Err(reason) => warnings.push(crate::protocol::InstructionWarning {
-                        path,
-                        reason,
-                        hint: None,
-                    }),
-                }
-            }
+            head.extra = capture_layers(extra, &mut warnings);
+            head.components = capture_layers(components, &mut warnings);
             Ok((head, warnings))
         })
         .await
     }
+}
+
+fn capture_layers(
+    layers: Vec<Layer>,
+    warnings: &mut Vec<crate::protocol::InstructionWarning>,
+) -> Vec<CapturedLayer> {
+    layers
+        .into_iter()
+        .filter_map(|layer| {
+            let path = match &layer.source {
+                LayerSource::File { path } => Some(path.clone()),
+                LayerSource::Text { .. } => None,
+            };
+            match layer.source.observe() {
+                Ok(body) => Some(CapturedLayer {
+                    metadata: FileMetadata {
+                        id: Some(layer.id),
+                        owner: Some(layer.owner),
+                        order: Some(layer.order),
+                        hash: crate::digest::sha256_hex(&body),
+                        bytes: body.len(),
+                        path,
+                    },
+                    body,
+                }),
+                Err(reason) => {
+                    warnings.push(crate::protocol::InstructionWarning {
+                        path: path.expect("file read warning"),
+                        reason,
+                        hint: None,
+                    });
+                    None
+                }
+            }
+        })
+        .collect()
 }
 
 pub(crate) fn decode_warnings(value: Option<&str>) -> Vec<crate::protocol::InstructionWarning> {
@@ -261,7 +311,10 @@ fn saved_instruction_warnings_get_one_action_for_each_reason() {
     }
 }
 
-fn read_extra(path: &std::path::Path) -> Result<String, crate::protocol::InstructionWarningReason> {
+fn read_bounded(
+    path: &std::path::Path,
+    limit: u64,
+) -> Result<String, crate::protocol::InstructionWarningReason> {
     use crate::protocol::InstructionWarningReason as Reason;
     let io_reason = |error: std::io::Error| match error.kind() {
         std::io::ErrorKind::NotFound => Reason::NotFound,
@@ -273,9 +326,9 @@ fn read_extra(path: &std::path::Path) -> Result<String, crate::protocol::Instruc
     }
     let mut bytes = Vec::new();
     File::open(path)
-        .and_then(|f| f.take(8193).read_to_end(&mut bytes))
+        .and_then(|f| f.take(limit + 1).read_to_end(&mut bytes))
         .map_err(io_reason)?;
-    if bytes.len() > 8192 {
+    if bytes.len() as u64 > limit {
         return Err(Reason::InputLimit);
     }
     String::from_utf8(bytes).map_err(|_| Reason::InvalidUtf8)
@@ -391,16 +444,16 @@ const BUNDLE_BODY_PREFIX: &str = "shellboy-saved-instruction-bundle-v1\n";
 pub(crate) struct CapturedHead {
     pub(crate) preamble: Option<String>,
     #[serde(default)]
-    pub(crate) extra: Vec<CapturedFile>,
+    pub(crate) extra: Vec<CapturedLayer>,
     pub(crate) local: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) local_hash: Option<String>,
     #[serde(default)]
-    pub(crate) components: Vec<ComponentLayer>,
+    pub(crate) components: Vec<CapturedLayer>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct CapturedFile {
+pub(crate) struct CapturedLayer {
     #[serde(flatten)]
     metadata: FileMetadata,
     pub(crate) body: String,
@@ -421,12 +474,11 @@ file_metadata! {
     #[serde(skip_serializing_if = "Option::is_none")]
     id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    owner: Option<LayerOwner>,
+    owner: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     order: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    inclusion: Option<String>,
-    pub(crate) path: PathBuf,
+    pub(crate) path: Option<PathBuf>,
     #[serde(default)]
     hash: String,
     #[serde(default)]
@@ -453,7 +505,7 @@ impl FileFacts {
             hash,
             present,
             extra: extra
-                .map(|file| (file.path.clone(), file.hash.clone()))
+                .filter_map(|file| Some((file.path.clone()?, file.hash.clone())))
                 .collect(),
         }
     }
@@ -491,7 +543,10 @@ impl CapturedHead {
             path,
             self.local_hash.clone(),
             self.local.is_some(),
-            self.extra.iter().map(|file| &file.metadata),
+            self.extra
+                .iter()
+                .chain(&self.components)
+                .map(|file| &file.metadata),
         )
     }
 
@@ -500,9 +555,9 @@ impl CapturedHead {
     }
 }
 
-impl CapturedFile {
-    pub(crate) fn path(&self) -> &std::path::Path {
-        &self.metadata.path
+impl CapturedLayer {
+    pub(crate) fn path(&self) -> Option<&std::path::Path> {
+        self.metadata.path.as_deref()
     }
 }
 
@@ -515,6 +570,7 @@ struct ProjectedFiles {
     local_hash: Option<String>,
     local_present: bool,
     extra: Vec<FileMetadata>,
+    thread_files: Vec<FileMetadata>,
 }
 
 // Select either an exact snapshot for comparison or the latest for Thread details.
@@ -549,12 +605,16 @@ SELECT CASE WHEN bundled THEN CASE WHEN json_type(doc, '$.local_hash') = 'text'
        CASE WHEN bundled THEN COALESCE(json_type(doc, '$.local') = 'text',0)
             ELSE observed_size IS NOT NULL END,
        CASE WHEN NOT bundled THEN '[]' WHEN json_type(doc, '$.extra') = 'array' THEN (
-           SELECT json_group_array(CASE WHEN type = 'object' THEN json_object({fields}) END)
-           FROM json_each(doc, '$.extra')
+           SELECT json_group_array(CASE WHEN type = 'object' AND (value -> '$.path') IS NOT NULL THEN json_object({fields}) END)
+           FROM json_each(doc, '$.extra') WHERE CASE WHEN type = 'object' THEN json_type(value, '$.path') IS NOT NULL ELSE 1 END
        ) END,
        CASE WHEN ?1 IS NOT NULL AND bundled AND json_type(doc, '$.local') = 'text'
                      AND json_type(doc, '$.local_hash') IS NULL
-            THEN doc ->> '$.local' END
+            THEN doc ->> '$.local' END,
+       CASE WHEN ?1 IS NOT NULL THEN (
+           SELECT json_group_array(json_object({fields})) FROM json_each(doc, '$.components')
+           WHERE CASE WHEN type = 'object' THEN json_type(value, '$.path') = 'text' ELSE 0 END
+       ) END
 FROM document")
     });
     let (snapshot, thread) = match source {
@@ -571,19 +631,24 @@ FROM document")
                     row.get::<_, bool>(1)?,
                     row.get::<_, Option<String>>(2)?,
                     row.get::<_, Option<String>>(3)?,
+                    row.get::<_, Option<String>>(4)?,
                 ))
             },
         )
         .optional()?;
-    Ok(
-        row.and_then(|(local_hash, local_present, extra, legacy_local)| {
+    Ok(row.and_then(
+        |(local_hash, local_present, extra, legacy_local, thread_files)| {
             Some(ProjectedFiles {
                 local_hash: local_hash.or_else(|| legacy_local.map(crate::digest::sha256_hex)),
                 local_present,
                 extra: serde_json::from_str(extra.as_deref()?).ok()?,
+                thread_files: thread_files
+                    .as_deref()
+                    .and_then(|value| serde_json::from_str(value).ok())
+                    .unwrap_or_default(),
             })
-        }),
-    )
+        },
+    ))
 }
 
 pub(crate) fn saved_file_facts(
@@ -597,7 +662,7 @@ pub(crate) fn saved_file_facts(
                 path,
                 files.local_hash,
                 files.local_present,
-                files.extra.iter(),
+                files.extra.iter().chain(&files.thread_files),
             )
         }),
     )
@@ -647,9 +712,10 @@ async fn released_bundle_compares_equal_until_a_file_changes() {
             local.clone(),
             vec![Layer {
                 id: "user.migrated-0".into(),
-                owner: LayerOwner::User,
+                owner: "user".into(),
+                registration_id: None,
                 order: 0,
-                source: LayerSource::Full {
+                source: LayerSource::File {
                     path: global.clone(),
                 },
             }],
@@ -707,9 +773,10 @@ mod extra_tests {
             .enumerate()
             .map(|(i, path)| Layer {
                 id: format!("user.test-{i}"),
-                owner: LayerOwner::User,
+                owner: "user".into(),
+                registration_id: None,
                 order: i as i64,
-                source: LayerSource::Full { path },
+                source: LayerSource::File { path },
             })
             .collect()
     }
@@ -840,9 +907,9 @@ mod extra_tests {
 
     #[test]
     fn instruction_layers_require_bounded_absolute_paths() {
-        assert!(Config::parse("extra_instructions=[]").is_err());
+        assert!(Config::parse("instruction_layers=[]").is_err());
         let config = Config {
-            instruction_layers: layers(vec![PathBuf::from("relative.md")]),
+            extra_instructions: vec![PathBuf::from("relative.md")],
             ..Config::default()
         };
         assert!(config.validate().is_err());
