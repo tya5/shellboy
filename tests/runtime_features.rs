@@ -3636,6 +3636,74 @@ async fn explicit_summary_boundary_waits_after_foreground_and_not_for_background
     }).await.unwrap();
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn shell_projection_preserves_saved_result_and_public_readback_across_turns() {
+    crate::test_watchdog::watchdog("shell projection and readback", async {
+        let root = tempfile::tempdir().unwrap();
+        let (url, mut requests, server) = proxy().await;
+        let owner = owner(root.path(), &url).await;
+        let control = Control::new(&owner, root.path().into());
+        let target = thread(&control).await;
+        let stdout = r#"{"ok":true,"result":{"execution_id":"other-target","exit_code":7,"command":"must survive here"}}"#;
+        let command = format!("printf '%s' '{stdout}'");
+        send(&control, &target, "shell projection witness").await;
+        incoming(&control, &mut requests).await.reply.send((200, json!({
+            "id":"shell-projection", "status":"completed", "output":[{
+                "type":"function_call", "name":"shell", "call_id":"projection-call",
+                "arguments":json!({"command":command}).to_string()
+            }]
+        }))).unwrap();
+        let find = |body: &Value| body["input"].as_array().unwrap().iter().find(|item|
+            item["type"] == "function_call_output" && item["call_id"] == "projection-call"
+        ).unwrap().clone();
+        let next = incoming(&control, &mut requests).await;
+        let fresh = find(&next.body);
+        let lean: Value = serde_json::from_str(fresh["output"].as_str().unwrap()).unwrap();
+        assert_eq!(lean["exit_code"], 0);
+        assert_eq!(lean["output"], stdout);
+        assert!(lean["ended_at"].is_string());
+        let execution = lean["execution_id"].as_str().unwrap();
+        let saved = request(&control, Command::ShellGet(ExecutionTarget { execution_id: execution.into() })).await;
+        assert_eq!(saved["execution_id"],execution);
+        assert_eq!(saved["command"],command);
+        assert_eq!(saved["thread_id"],target);
+        assert_eq!(saved["exit_code"],0);
+        let read = request(&control, serde_json::from_value(json!({"command":"shell.read","args":{"execution_id":execution}})).unwrap()).await;
+        assert_eq!(read["execution_id"],execution);
+        assert_eq!(read["text"],stdout);
+        assert!(read["cursor"].is_string());
+        let waited = request(&control, serde_json::from_value(json!({"command":"wait","args":{
+            "conditions":[{"type":"shell_ended","execution_id":execution}],"timeout_ms":1000
+        }})).unwrap()).await;
+        let observed = &waited["snapshot"]["conditions"][0];
+        assert_eq!(observed["execution_id"], execution);
+        assert_eq!(observed["exit_code"], 0);
+        assert_eq!(observed["output_tail"]["text"], stdout);
+        assert!(observed["output_tail"]["cursor"].is_string());
+        let mut original: Value = control.store.database.call(|db| {
+            let saved: String = db.query_row("SELECT n.payload_json FROM tool_result r JOIN node n ON n.id=r.node_id WHERE r.call_id='projection-call'", [], |row| row.get(0))?;
+            let node: Value = serde_json::from_str(&saved).unwrap();
+            Ok(serde_json::from_str(node["item"]["output"].as_str().unwrap()).unwrap())
+        }).await.unwrap();
+        for key in ["command", "cwd", "thread_id", "run_id", "turn_id", "started_at", "elapsed_ms"] {
+            let field = original.as_object_mut().unwrap().remove(key).unwrap();
+            if key == "elapsed_ms" { assert!(field.is_u64()); } else { assert_eq!(field, saved[key], "{key}"); }
+        }
+        assert_eq!(original,lean);
+        next.reply.send((200, answer("first done"))).unwrap();
+        settled(&control, &target).await;
+        send(&control, &target, "replay witness").await;
+        let replay = incoming(&control, &mut requests).await;
+        assert_eq!(find(&replay.body), fresh);
+        replay.reply.send((200, answer("done"))).unwrap();
+        settled(&control, &target).await;
+        control.shutdown().await.unwrap();
+        owner.shutdown().await.unwrap();
+        server.abort();
+    }).await.unwrap();
+}
+
 #[tokio::test]
 async fn description_raw_arguments_survive_adoption_and_next_model_request_byte_exact() {
     crate::test_watchdog::watchdog("description raw adoption and model replay", async {

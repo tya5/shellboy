@@ -306,3 +306,28 @@ reserved, so the margin is not a guarantee for them. A count that cannot be read
 refuses every start: this includes a Unix other than Linux or macOS and a Linux
 without `/proc`. There is no permit or queue, setting, status field, or process or
 memory cap.
+
+
+## Model-bound shell result metadata (#532)
+
+Stored tool results and direct shell reads stay full. Conversation request
+construction projects a copy of a native shell result before framing and model
+input accounting, whether the tool result just settled or is being replayed.
+The lean form requires explicit `status=exited`, `exit_code=0`,
+`output_complete=true`, `group_cleanup_confirmed=true`, `forced=false`, and
+null `exit_signal`, `reason`, and `wait_release_outcome`. Missing or unfamiliar
+facts, abnormal outcomes, releases, errors, and compacted placeholders keep
+all their fields.
+
+Only `command`, `cwd`, `thread_id`, `run_id`, `turn_id`, `started_at`, and
+`elapsed_ms` move to exact `shell get --execution ID` readback. The saved item
+is the source for the original timing if readback cannot provide it. Keep
+`ended_at`, execution identity, exit and cleanup facts, output and its read
+hint, and the call pairing. Never parse or filter the output text as another
+result: nested `shell get`/`shell read`/`wait` JSON still refers to the selected
+work, while the outer execution ID identifies the CLI process.
+
+New attempts record `shell_result_projection: lean_v1` in their existing
+input manifest. Request inspection uses that selection to reconstruct the
+model input. Older attempts without the marker used the full form. The
+marker is not a saved tool-item, model, or public protocol field.
