@@ -1,7 +1,6 @@
 use super::{UiAction, UiState};
-use crate::{cli::Cli, config::Config, control::db::Store, protocol::*, storage::DbWorker};
+use crate::{cli::Cli, config::Config, protocol::*};
 use clap::Parser;
-use std::sync::Arc;
 
 #[tokio::test]
 async fn ask_slash_dispatches_the_cli_ask_command() {
@@ -58,39 +57,33 @@ fn ask_slash_refuses_send_flags_and_piped_input_without_dispatch() {
 
 #[tokio::test]
 async fn thread_ask_slash_opens_one_duty_and_send_opens_none() {
-    let root = tempfile::tempdir().unwrap();
-    let db = DbWorker::open(root.path().join("reply.db")).await.unwrap();
-    db.call(|db| {
-        db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('recipient','/','/a','p','m','0');")?;
-        Ok(())
-    }).await.unwrap();
-    let store = Store::new(
-        db,
-        Arc::new(Config::default()),
-        root.path().into(),
-        "fixture".into(),
-    );
-    let request = |id: &str, command| Request::new(format!("fixture.0:{id}"), command);
+    let (root, owner, control, server) = crate::frontend::control_tests::fixture().await;
+    let call = |command| {
+        crate::ipc::call_selected(
+            &owner.loaded.data_dir,
+            &owner.instance_id,
+            command,
+            None,
+            None,
+        )
+    };
     let owed = || async {
-        store
-            .execute(
-                request(
-                    "details",
-                    Command::ThreadGet(ThreadGetArgs {
-                        thread_id: Some("recipient".into()),
-                        display: false,
-                    }),
-                ),
-                None,
-            )
-            .await
-            .unwrap()
-            .result["pending_replies"]["owed_by"]
-            .clone()
+        let response = call(Command::ThreadGet(ThreadGetArgs {
+            thread_id: Some("thread".into()),
+            display: false,
+        }))
+        .await
+        .unwrap();
+        assert!(response.ok, "{:?}", response.error);
+        let details: ThreadDetails = serde_json::from_value(response.result.unwrap()).unwrap();
+        assert_eq!(details.thread_id, "thread");
+        let owed = details.pending_replies.owed_by;
+        assert!(owed.exact);
+        owed.count
     };
     let mut ui = UiState::new(&Config::default(), root.path().into());
     let send = Command::MessageSend(MessageSendArgs {
-        thread_id: Some("recipient".into()),
+        thread_id: Some("thread".into()),
         sender_label: None,
         human: false,
         text: "Ordinary message".into(),
@@ -98,30 +91,30 @@ async fn thread_ask_slash_opens_one_duty_and_send_opens_none() {
         max_model_requests: None,
         resume_recovery: false,
     });
-    store.execute(request("send", send), None).await.unwrap();
-    assert_eq!(owed().await, serde_json::json!({"count": 0, "exact": true}));
+    let sent = call(send).await.unwrap();
+    assert!(sent.ok, "{:?}", sent.error);
+    assert_eq!(owed().await, 0);
     let actions = ui.slash("/ask --to claude --text 'Named question'");
     let [UiAction::Manage(named)] = actions.as_slice() else {
         panic!("expected named Ask")
     };
-    let error = store
-        .execute(request("named", named.clone()), None)
-        .await
-        .err()
-        .unwrap();
+    let refused = call(named.clone()).await.unwrap();
+    assert!(!refused.ok);
+    let error = refused.error.unwrap();
     assert_eq!(error.code, ErrorCode::InvalidArgument);
     assert_eq!(
         error.message,
         "named questions require the current model Thread"
     );
-    assert_eq!(owed().await, serde_json::json!({"count": 0, "exact": true}));
-    let actions = ui.slash("/ask --thread recipient --text 'Thread question'");
+    assert_eq!(owed().await, 0);
+    let actions = ui.slash("/ask --thread thread --text 'Thread question'");
     let [UiAction::Manage(ask)] = actions.as_slice() else {
         panic!("expected Thread Ask")
     };
-    store
-        .execute(request("ask", ask.clone()), None)
-        .await
-        .unwrap();
-    assert_eq!(owed().await, serde_json::json!({"count": 1, "exact": true}));
+    let asked = call(ask.clone()).await.unwrap();
+    assert!(asked.ok, "{:?}", asked.error);
+    assert_eq!(owed().await, 1);
+    server.shutdown().await.unwrap();
+    control.shutdown().await.unwrap();
+    owner.shutdown().await.unwrap();
 }
