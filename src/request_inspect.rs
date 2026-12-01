@@ -3,6 +3,7 @@
 //! database read-only, never starts an owner, never calls a provider, and never
 //! prints headers or credentials. Parts that saved state cannot determine are
 //! reported as unknown rather than guessed.
+use crate::control::replay::ShellResultProjection;
 use crate::{
     config::{Config, LoadedConfig, PathEnvironment},
     control::replay::{PathWitness, load_for_inspection},
@@ -173,6 +174,7 @@ struct Plan {
     instructions: Option<Option<String>>,
     /// Some(nodes) when the replayed path is known; None reads the whole path.
     history: History,
+    shell_results: Option<ShellResultProjection>,
     attachments_known_empty: bool,
     context_tail: Option<Value>,
     context_pending: bool,
@@ -282,6 +284,7 @@ fn attempt_plan(tx: &Connection, thread: &str, attempt: &str) -> Result<Plan> {
         agents,
         instructions,
         history,
+        shell_results: ShellResultProjection::from_attempt(manifest.get("shell_result_projection")),
         attachments_known_empty: manifest["attachments"]
             .as_array()
             .is_some_and(Vec::is_empty),
@@ -363,6 +366,7 @@ fn next_plan(tx: &Connection, thread: &str, config: &Config) -> Result<Plan> {
         agents,
         instructions,
         history: History::Current,
+        shell_results: Some(ShellResultProjection::CURRENT),
         attachments_known_empty: !attachments,
         context_tail: None,
         context_pending: tx.query_row(
@@ -410,12 +414,14 @@ fn assemble(config: &Config, tx: &Connection, plan: Plan) -> Result<Assembled> {
             );
         }
     }
-    let lease = match &plan.history {
-        History::Current => load_for_inspection(tx, &plan.thread, None, plan.epoch)?,
-        History::Prefix(witness) => {
-            load_for_inspection(tx, &plan.thread, Some(witness), plan.epoch)?
+    let lease = match (&plan.history, plan.shell_results) {
+        (History::Current, Some(projection)) => {
+            load_for_inspection(tx, &plan.thread, None, plan.epoch, projection)?
         }
-        History::Unknown(_) => None,
+        (History::Prefix(witness), Some(projection)) => {
+            load_for_inspection(tx, &plan.thread, Some(witness), plan.epoch, projection)?
+        }
+        _ => None,
     };
     match (&plan.history, lease) {
         (_, Some(lease)) => {
@@ -433,6 +439,10 @@ fn assemble(config: &Config, tx: &Connection, plan: Plan) -> Result<Assembled> {
             }
         }
         (History::Unknown(reason), None) => note(&mut parts, format!("history: {reason}")),
+        (_, None) if plan.shell_results.is_none() => note(
+            &mut parts,
+            "history: the recorded shell result projection is not supported".into(),
+        ),
         (_, None) => note(
             &mut parts,
             "history: the saved path no longer begins with the nodes this attempt replayed".into(),
