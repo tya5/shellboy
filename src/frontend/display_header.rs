@@ -1,6 +1,6 @@
 use crate::{
-    shared::startup::UiLanguage,
     protocol::{ThreadDetails, ThreadTitleFallback},
+    shared::startup::UiLanguage,
 };
 
 pub(super) fn project(mut details: ThreadDetails, language: UiLanguage) -> ThreadDetails {
