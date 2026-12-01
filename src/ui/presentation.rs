@@ -6714,14 +6714,7 @@ pub(super) fn recovery_lines(
     let reason = crate::presentation::sanitize_plain(&recovery_message, 0)
         .0
         .replace('\n', " ");
-    let mut reason_lines = hanging_wrap(
-        vec![Line::from(format!(
-            "{} | {reason}",
-            recovery.stage_localized(language)
-        ))],
-        width.max(1),
-    )
-    .into_iter();
+    let mut reason_lines = hanging_wrap(vec![Line::from(reason)], width.max(1)).into_iter();
     let reason_head = reason_lines.next();
     let title = hanging_wrap(vec![Line::from(title)], width.max(1));
     let actions = hanging_wrap(vec![Line::from(actions)], width.max(1));
@@ -6758,6 +6751,7 @@ pub(super) fn recovery_lines(
         essential.extend(hanging_wrap(vec![Line::from(limit)], width.max(1)));
     }
     let mut details = reason_lines.collect::<Vec<_>>();
+    details.push(Line::from(recovery.stage_localized(language)));
     details.push(Line::from(if en {
         format!(
             "{} live shells | {} uncollected | Review side effects in details",
