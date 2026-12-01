@@ -1415,7 +1415,11 @@ async fn reserved_shutdown_choices_keep_the_existing_grace_wait_and_force_bounda
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn thread_stop_remains_available_at_full_receipt_budget_and_saves_outcomes() {
-    use crate::protocol::{Command, ErrorCode, WaitArgs, WaitCondition};
+    use crate::protocol::{
+        Command, ErrorCode, OperationReceiptDetails, OperationTarget, RunDetails, RunState,
+        RunTarget, StatusResult, ThreadDetails, ThreadGetArgs, WaitArgs, WaitCondition, WaitResult,
+        WaitStatus,
+    };
     let (root, owner, control, server) = fixture().await;
     server.shutdown().await.unwrap();
     let (rpc, mut requests) = tokio::sync::mpsc::channel::<crate::ipc::Invocation>(16);
@@ -1448,6 +1452,7 @@ async fn thread_stop_remains_available_at_full_receipt_budget_and_saves_outcomes
         std::sync::Arc::new(super::ClipboardAdapter::new().unwrap()),
         slots.clone(),
     ));
+    let native = super::selected_owner(&control);
     for _ in 0..2 {
         sender
             .try_send(UiAction::Manage(Command::Wait(WaitArgs {
@@ -1468,16 +1473,15 @@ async fn thread_stop_remains_available_at_full_receipt_budget_and_saves_outcomes
                 tokio::pin!(changed);
                 changed.as_mut().enable();
                 drain(&incoming);
-                match super::request(
-                    &control,
-                    Command::OperationGet(crate::protocol::OperationTarget {
+                match native
+                    .call::<OperationReceiptDetails>(Command::OperationGet(OperationTarget {
                         operation_id: operation_id.clone(),
-                    }),
-                )
-                .await
+                    }))
+                    .await
                 {
                     Ok(receipt) => {
-                        assert_eq!(receipt["state"], "pending");
+                        assert_eq!(receipt.operation_id, operation_id);
+                        assert_eq!(receipt.state, "pending");
                         break;
                     }
                     Err(error) => assert_eq!(error.code, ErrorCode::OperationNotFound),
@@ -1491,46 +1495,32 @@ async fn thread_stop_remains_available_at_full_receipt_budget_and_saves_outcomes
     })
     .await
     .unwrap();
-    let instance = control.store.instance_id.clone();
-    let epoch = control.store.operation_epoch.clone();
-    control
-        .store
-        .database
-        .call(move |db| {
-            Ok(crate::control::receipt::fill_ordinary_budget_for_test(
-                db, &epoch, &instance,
-            )?)
-        })
+    crate::control::test_support::fill_ordinary_receipt_budget(&control).await;
+    let status: StatusResult = native
+        .call(Command::Status(Default::default()))
         .await
         .unwrap();
-    let status = super::request(&control, Command::Status(Default::default()))
-        .await
-        .unwrap();
-    assert_eq!(
-        status["receipt_budget"]["full_result_admission_blocked"],
-        true
-    );
-    let observed = super::request(
-        &control,
-        Command::ThreadGet(crate::protocol::ThreadGetArgs {
+    let StatusResult::Activity(status) = status else {
+        panic!("owner activity status must supply the receipt budget");
+    };
+    assert!(status.receipt_budget.full_result_admission_blocked);
+    let observed: ThreadDetails = native
+        .call(Command::ThreadGet(ThreadGetArgs {
             thread_id: Some("thread".into()),
             display: false,
-        }),
-    )
-    .await
-    .unwrap();
-    assert_eq!(observed["thread_id"], "thread");
+        }))
+        .await
+        .unwrap();
+    assert_eq!(observed.thread_id, "thread");
     assert_eq!(
-        super::request(
-            &control,
-            Command::RunStop(crate::protocol::RunStopTarget::Thread {
+        native
+            .call::<serde_json::Value>(Command::RunStop(crate::protocol::RunStopTarget::Thread {
                 thread_id: "missing".into(),
                 expected_turn: None,
-            })
-        )
-        .await
-        .unwrap_err()
-        .code,
+            }))
+            .await
+            .unwrap_err()
+            .code,
         ErrorCode::ThreadNotFound
     );
     sender
@@ -1544,19 +1534,13 @@ async fn thread_stop_remains_available_at_full_receipt_budget_and_saves_outcomes
             tokio::pin!(changed);
             changed.as_mut().enable();
             drain(&incoming);
-            let state: String = control
-                .store
-                .database
-                .call(|db| {
-                    Ok(
-                        db.query_row("SELECT state FROM run WHERE id='target-run'", [], |row| {
-                            row.get(0)
-                        })?,
-                    )
-                })
+            let stopped: RunDetails = native
+                .call(Command::RunGet(RunTarget {
+                    run_id: "target-run".into(),
+                }))
                 .await
                 .unwrap();
-            if state == "stopped" {
+            if stopped.state == RunState::Stopped {
                 break;
             }
             changed.await;
@@ -1596,17 +1580,18 @@ async fn thread_stop_remains_available_at_full_receipt_budget_and_saves_outcomes
                 let changed = control.receipt_ready_for_test().notified();
                 tokio::pin!(changed);
                 changed.as_mut().enable();
-                let receipt = super::request(
-                    &control,
-                    Command::OperationGet(crate::protocol::OperationTarget {
+                let receipt: OperationReceiptDetails = native
+                    .call(Command::OperationGet(OperationTarget {
                         operation_id: operation_id.clone(),
-                    }),
-                )
-                .await
-                .unwrap();
-                if receipt["state"] != "pending" {
-                    assert_eq!(receipt["state"], "completed");
-                    assert_eq!(receipt["outcome"]["result"]["status"], "interrupted");
+                    }))
+                    .await
+                    .unwrap();
+                assert_eq!(receipt.operation_id, operation_id);
+                if receipt.state != "pending" {
+                    assert_eq!(receipt.state, "completed");
+                    let outcome: WaitResult =
+                        serde_json::from_value(receipt.outcome["result"].clone()).unwrap();
+                    assert_eq!(outcome.status, WaitStatus::Interrupted);
                     break;
                 }
                 changed.await;
@@ -1615,15 +1600,13 @@ async fn thread_stop_remains_available_at_full_receipt_budget_and_saves_outcomes
         .await
         .unwrap();
     }
-    let independent = super::request(
-        &control,
-        Command::RunGet(crate::protocol::RunTarget {
+    let independent: RunDetails = native
+        .call(Command::RunGet(RunTarget {
             run_id: "independent-run".into(),
-        }),
-    )
-    .await
-    .unwrap();
-    assert_eq!(independent["state"], "live");
+        }))
+        .await
+        .unwrap();
+    assert_eq!(independent.state, RunState::Live);
     sender.try_send(UiAction::Quit).unwrap();
     finish_bridge(bridge, &incoming).await;
 }
