@@ -380,10 +380,11 @@ async fn cold_history_keeps_the_identity_of_a_replied_cross_thread_ask() {
     .await;
     let recipient = recipient["thread_id"].as_str().unwrap();
     let executable = env!("CARGO_BIN_EXE_shellboy").replace('\'', "'\\''");
+    let question = "cold-history cross-thread fixture question";
     first
         .reply
         .send(tool(
-            &format!("'{executable}' message ask --thread '{recipient}' --text 'fixture question'"),
+            &format!("'{executable}' message ask --thread '{recipient}' --text '{question}'"),
             false,
         ))
         .ok()
@@ -398,10 +399,11 @@ async fn cold_history_keeps_the_identity_of_a_replied_cross_thread_ask() {
             .as_array()
             .unwrap()
             .iter()
-            .any(|item| {
-                item["role"] == "developer"
-                    && item.to_string().contains(&format!("thread={recipient}"))
-            })
+            .filter(|item| item["role"] == "user")
+            .filter_map(|item| item["content"].as_array())
+            .flatten()
+            .filter_map(|part| part["text"].as_str())
+            .any(|text| text.contains(question))
     };
     let (ask, sender_turn) = if is_recipient(&first) {
         (first, second)
