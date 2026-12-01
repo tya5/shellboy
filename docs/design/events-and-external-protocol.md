@@ -198,6 +198,15 @@ reread with `config.get`, which reports the file and loaded values; the hint
 carries neither a diff nor config values. This is memory-only and adds no event
 path, table, cache, or polling.
 
+An explicit background request that releases the active foreground Shell also
+records `{thread_id, execution_id, seq}` in `shell_placement_changes` (#517).
+The owner retains at most the existing change-window capacity of these IDs in
+memory; eviction advances the shared resync floor. They use the existing
+Thread filters, wake keys and cursor, with at most 64 placement entries per
+reply. Later ordinary changes to the same Thread do not overwrite these IDs.
+An acknowledgment, replay, or refusal does not itself mark placement. Read the
+current projection with `shell.get`; the hint has no placement or output data.
+
 Algorithm (same lost-wakeup discipline as `wait`): enable
 `control.changed.notified()` → lock clock, compute → if non-empty or
 deadline reached return → `select!` on notified / deadline /

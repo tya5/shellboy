@@ -1486,7 +1486,11 @@ impl Control {
         target: Option<(&str, &str)>,
     ) -> Result<Value, ApiError> {
         let _admission = self.admit(true)?;
-        let execution = self.live.background(thread_id, target).await?;
+        let (execution, changed) = self.live.background(thread_id, target).await?;
+        if changed {
+            self.change_clock
+                .record_shell_placement(thread_id, &execution);
+        }
         Ok(json!(crate::protocol::ShellBackgroundResult {
             execution_id: execution,
             requested: true

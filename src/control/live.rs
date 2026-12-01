@@ -418,7 +418,7 @@ impl LiveRegistry {
         &self,
         thread: &str,
         target: Option<(&str, &str)>,
-    ) -> Result<String, ApiError> {
+    ) -> Result<(String, bool), ApiError> {
         let drivers = self.drivers.lock().await;
         drivers
             .get(thread)

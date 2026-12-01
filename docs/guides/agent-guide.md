@@ -392,6 +392,9 @@ after `timeout`. While `more:true`, call again immediately with the returned
 cursor and the same filters, then reread the indicated saved facts. On
 `resync_required`, drop tentative previews, reread everything you track, and
 continue from the returned cursor. Hints coalesce; they are not a full timeline.
+`shell_placement_changes` names executions explicitly released to background.
+For each affected execution, use `shell get EXECUTION_ID` to read current
+placement rather than treating the background acknowledgment as state.
 Details:
 [CLI reference](cli-reference.md#change-hints-events-wait-243).
 

@@ -210,6 +210,7 @@ impl Fixture {
                         attempt_ends: None,
                         output: None,
                         recovery_transitions: vec![],
+                        shell_placement_changes: vec![],
                         reasoning_activity: vec![],
                     };
                     tokio::spawn(async move {
@@ -241,6 +242,7 @@ impl Fixture {
                         attempt_ends: None,
                         output: None,
                         recovery_transitions: vec![],
+                        shell_placement_changes: vec![],
                         reasoning_activity: vec![],
                     };
                     let _ = invocation.reply.send(Response::success(
