@@ -361,19 +361,16 @@ async fn rebuilt_attempts_match_sent_bytes_and_consecutive_requests_share_the_co
 
     control.shutdown().await.unwrap();
     owner.shutdown().await.unwrap();
-    // Model the pre-marker manifest for this exact existing replay prefix in
-    // the disposable fixture, only after verifying the live attempt above.
-    let db = rusqlite::Connection::open(data.join("shellboy.db")).unwrap();
-    assert_eq!(db.execute(
-        "UPDATE model_attempt SET input_manifest_json=json_remove(input_manifest_json,'$.shell_result_projection') WHERE id=?1 AND json_extract(input_manifest_json,'$.shell_result_projection')='lean_v1'",
-        [&attempts[1]],
-    ).unwrap(), 1, "production attempt admission saved the mode");
-    let legacy = inspect(&loaded, &options(&thread, Some(&attempts[1]), None, true)).unwrap();
+    let legacy_id = attempt_manifest::provision_markerless_shell_attempt(&data, &attempts[1]);
+    let legacy = inspect(&loaded, &options(&thread, Some(&legacy_id), None, true)).unwrap();
     let mut expected_full_item = captured_item;
     expected_full_item["output"] = json!(full_output);
     assert_eq!(shell_item(&legacy["body"], "first"), expected_full_item);
     server.abort();
 }
+
+#[path = "fixtures/attempt_manifest.rs"]
+mod attempt_manifest;
 
 #[path = "request_inspect/history_faults.rs"]
 mod history_faults;
