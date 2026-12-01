@@ -70,12 +70,10 @@ fn blocks_of(content: &Value, tag: Option<&ItemTag>) -> Result<Vec<Value>, Model
                 blocks.push(json!({"type":"text","text":part["text"]}));
             }
             Some("refusal") => blocks.push(json!({"type":"text","text":part["refusal"]})),
-            Some("input_image") => {
-                let url = part["image_url"]
-                    .as_str()
-                    .ok_or_else(|| protocol("Image has no URL"))?;
-                blocks.push(image_block(url)?);
-            }
+            Some("input_image") => blocks.push(
+                part["image_url"].as_str().and_then(image_block).unwrap_or_else(||
+                    json!({"type":"text","text":"[Historical image omitted: no equivalent Messages image source.]"})),
+            ),
             Some("input_file") => blocks.push(file_block(part)),
             _ => blocks.push(json!({"type":"text","text":OMITTED_PART})),
         }
@@ -115,19 +113,22 @@ fn file_block(part: &Value) -> Value {
     }
 }
 
-fn image_block(url: &str) -> Result<Value, ModelError> {
+fn image_block(url: &str) -> Option<Value> {
     if let Some(rest) = url.strip_prefix("data:") {
-        let (meta, data) = rest
-            .split_once(',')
-            .ok_or_else(|| protocol("Malformed image data URL"))?;
-        let media = meta
-            .strip_suffix(";base64")
-            .ok_or_else(|| protocol("Only base64 image data URLs are supported"))?;
-        return Ok(
+        let (media, data) = rest.split_once(";base64,")?;
+        if !matches!(
+            media,
+            "image/jpeg" | "image/png" | "image/gif" | "image/webp"
+        ) || data.is_empty()
+        {
+            return None;
+        }
+        return Some(
             json!({"type":"image","source":{"type":"base64","media_type":media,"data":data}}),
         );
     }
-    Ok(json!({"type":"image","source":{"type":"url","url":url}}))
+    (url.starts_with("https://") || url.starts_with("http://"))
+        .then(|| json!({"type":"image","source":{"type":"url","url":url}}))
 }
 
 /// Append blocks to the last message when it has the same role, else start one.

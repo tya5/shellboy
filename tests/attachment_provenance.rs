@@ -352,13 +352,56 @@ async fn saved_file_and_tool_history_survives_switching_between_responses_and_me
     .await
     .unwrap();
     let control = Control::new(&owner, root.path().into());
+    let created = request(&control, Command::ThreadCreate(defaults())).await;
+    let thread = created["thread_id"].as_str().unwrap().to_owned();
+    for text in ["old conversation for compaction", "uncompacted tail"] {
+        send(&control, &thread, text).await;
+        let next = incoming(&control, &thread, &mut receive).await;
+        finish(&control, &thread, next).await;
+    }
+    let compact = request(
+        &control,
+        Command::Compact(ThreadTarget {
+            thread_id: Some(thread.clone()),
+        }),
+    )
+    .await;
+    let summary = incoming(&control, &thread, &mut receive).await;
+    let mut changes = control.subscribe();
+    summary
+        .reply
+        .send((200, answer("## Goal\nRetained dialect-switch summary")))
+        .unwrap();
+    crate::test_watchdog::watchdog("dialect switch: retained summary", async {
+        loop {
+            let state = request(
+                &control,
+                Command::OperationGet(OperationTarget {
+                    operation_id: compact["operation_id"].as_str().unwrap().into(),
+                }),
+            )
+            .await;
+            if state["downstream"]["outcome"]["result"]["summary_node_id"].is_string() {
+                break;
+            }
+            match changes.recv().await {
+                Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                Err(error) => panic!("state notifications closed: {error}"),
+            }
+        }
+    })
+    .await
+    .unwrap();
     let pdf = b"%PDF-1.4\nFixture";
     let png = b"\x89PNG\r\n\x1a\nFixture";
-    let files: [(&str, &[u8], AttachmentKind); 5] = [
+    let file_png = b"\x89PNG\r\n\x1a\nFile-kind fixture";
+    let false_image = b"%PDF-1.4\nNot a Messages image";
+    let files: [(&str, &[u8], AttachmentKind); 6] = [
         ("report.pdf", pdf, AttachmentKind::File),
         ("note.txt", "note: café".as_bytes(), AttachmentKind::File),
-        ("file.png", png, AttachmentKind::File),
+        ("file.png", file_png, AttachmentKind::File),
         ("image.png", png, AttachmentKind::Image),
+        ("mislabelled.pdf", false_image, AttachmentKind::Image),
         ("sheet.xlsx", b"PK\x03\x04fixture", AttachmentKind::File),
     ];
     let inputs = files
@@ -369,19 +412,23 @@ async fn saved_file_and_tool_history_survives_switching_between_responses_and_me
             AttachmentInput { path, kind }
         })
         .collect();
-    let accepted = control
+    control
         .send_draft(
             operation(&control),
             defaults(),
-            None,
+            Some(thread.clone()),
             "save on Responses".into(),
             inputs,
         )
         .await
         .unwrap();
-    let thread = accepted["thread_id"].as_str().unwrap().to_owned();
     let first = incoming(&control, &thread, &mut receive).await;
     assert_eq!(first.body["model"], "sol-fixture");
+    let mislabeled_url = format!(
+        "data:application/pdf;base64,{}",
+        STANDARD.encode(false_image)
+    );
+    assert!(first.body.to_string().contains(&mislabeled_url));
     first.reply.send((200, json!({"status":"completed","output":[
         {"type":"reasoning","id":"fixture-reasoning","summary":[],"encrypted_content":"SOL_PRIVATE"},
         {"type":"message","role":"assistant","content":[{"type":"output_text","text":"saved answer"},{"type":"refusal","refusal":"saved refusal"}]},
@@ -450,12 +497,19 @@ async fn saved_file_and_tool_history_survives_switching_between_responses_and_me
         .iter()
         .filter_map(|block| block["text"].as_str())
         .collect::<Vec<_>>();
+    assert!(texts.iter().any(|text| text.contains("file.png")));
+    assert!(texts.iter().any(|text| text.contains("sheet.xlsx")));
     assert!(
         texts
             .iter()
-            .any(|text| text.contains("file.png") && text.contains("omitted"))
+            .any(|text| text.contains("Retained dialect-switch summary"))
     );
-    assert!(texts.iter().any(|text| text.contains("sheet.xlsx")));
+    assert!(
+        blocks
+            .iter()
+            .filter(|block| block["type"] == "image")
+            .all(|block| block["source"]["media_type"] == "image/png")
+    );
     assert!(texts.contains(&"saved answer") && texts.contains(&"saved refusal"));
     assert!(
         blocks.iter().any(
@@ -473,12 +527,21 @@ async fn saved_file_and_tool_history_survives_switching_between_responses_and_me
             .any(|block| block["type"] == "tool_result" && block["tool_use_id"] == "call_invalid")
     );
     let wire = next.body.to_string();
-    assert!(!wire.contains("INVALID_TOOL_INPUT") && !wire.contains("SOL_PRIVATE"));
-    let events = include_str!("fixtures/messages/text-usage.sse");
-    let events = events.replace("event: ping\ndata: {\"type\":\"ping\"}", concat!(
-        "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"redacted_thinking\",\"data\":\"OPUS_PRIVATE\"}}\n\n",
-        "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":1}"
-    ));
+    assert!(
+        !wire.contains("INVALID_TOOL_INPUT")
+            && !wire.contains("SOL_PRIVATE")
+            && !wire.contains(&STANDARD.encode(false_image))
+            && !wire.contains(&STANDARD.encode(file_png))
+    );
+    let events = [
+        json!({"type":"message_start","message":{"id":"msg_switch","type":"message","role":"assistant","content":[]}}),
+        json!({"type":"content_block_start","index":0,"content_block":{"type":"redacted_thinking","data":"OPUS_PRIVATE"}}),
+        json!({"type":"content_block_stop","index":0}),
+        json!({"type":"content_block_start","index":1,"content_block":{"type":"text","text":"Messages answer survives"}}),
+        json!({"type":"content_block_stop","index":1}),
+        json!({"type":"message_delta","delta":{"stop_reason":"end_turn"}}),
+        json!({"type":"message_stop"}),
+    ].into_iter().map(|event| format!("event: {}\ndata: {event}\n\n", event["type"].as_str().unwrap())).collect::<String>();
     next.reply.send((200, Value::String(events))).unwrap();
     settled(&control, &thread).await;
     let completed = request(
@@ -490,12 +553,36 @@ async fn saved_file_and_tool_history_survives_switching_between_responses_and_me
     .await;
     assert_eq!(completed["state"], "completed", "{completed}");
 
+    let history = request(
+        &control,
+        Command::HistoryWindow(HistoryWindowArgs {
+            thread_id: thread.clone(),
+            include_observation: false,
+            observe_node_ids: vec![],
+            items: true,
+            node_id: Some(completed["end_message_node_id"].as_str().unwrap().into()),
+            ordinal: None,
+            expect_node_id: None,
+            before: 0,
+            after: 0,
+            excerpt_chars: 256,
+        }),
+    )
+    .await;
+    assert!(
+        history["items"][0]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|part| part["kind"] == "reasoning_unavailable")
+    );
+
     request(&control, select("sol", "sol-fixture")).await;
     send(&control, &thread, "continue back on Responses").await;
     let back = incoming(&control, &thread, &mut receive).await;
     assert_eq!(back.body["model"], "sol-fixture");
     let wire = back.body.to_string();
-    assert!(wire.contains("Hello") && !wire.contains("OPUS_PRIVATE"));
+    assert!(wire.contains("Messages answer survives") && !wire.contains("OPUS_PRIVATE"));
     finish(&control, &thread, back).await;
     owner.shutdown().await.unwrap();
     server.abort();
