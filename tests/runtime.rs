@@ -556,12 +556,8 @@ async fn omitted_shell_output_resumes_exactly_after_the_shown_head() {
         ))
         .unwrap();
     let output = result["output"].as_str().unwrap();
-    let (head, tail) = output
-        .split_once("\n[output omitted; see output_read]\n")
-        .unwrap();
-    assert!(!head.is_empty() && !tail.is_empty());
     assert!(output.len() <= control.store.config.limits.tool_excerpt_bytes as usize);
-    assert!(text.ends_with(tail));
+    assert!(output.ends_with("row-2199: 日本語\n"));
     let read = command(
         &control,
         Command::ShellRead(ShellReadArgs {
@@ -575,7 +571,16 @@ async fn omitted_shell_output_resumes_exactly_after_the_shown_head() {
         }),
     )
     .await;
-    assert_eq!(format!("{head}{}", read["text"].as_str().unwrap()), text);
+    let continuation_text = read["text"].as_str().unwrap();
+    let head = text
+        .strip_suffix(continuation_text)
+        .expect("read returns the original suffix");
+    assert!(head.starts_with("row-0000: 日本語\n"));
+    assert!(output.starts_with(head));
+    assert_eq!(
+        format!("{}{continuation_text}", &output[..head.len()]),
+        text
+    );
     continuation
         .reply
         .send(final_answer("read retained output"))

@@ -1021,3 +1021,6 @@ fn require_shell_owner(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod excerpt_tests;

@@ -485,31 +485,6 @@ async fn expiry_scope_and_encoding_are_errors_instead_of_empty_success() {
     pins_released(&_dir, &db).await;
 }
 #[tokio::test]
-async fn bounded_excerpt_uses_stored_encoding_and_unicode_safe_head_tail() {
-    let (_dir, db, reader) = fixture().await;
-    let text = format!("START{}END", "日本語".repeat(2000));
-    let (bytes, _, bad) = encoding_rs::SHIFT_JIS.encode(&text);
-    assert!(!bad);
-    append(&db, "stdout", &bytes).await;
-    finish(&db).await;
-    reader.read(args(None, "CP932", 1)).await.unwrap();
-    let excerpt = reader.excerpt("x", 100).await.unwrap();
-    assert!(excerpt.len() <= 100);
-    assert!(excerpt.starts_with("START"));
-    assert!(excerpt.ends_with("END"));
-    assert!(excerpt.contains("output omitted"));
-    assert!(!excerpt.contains('�'));
-    let mut stream = reader.stream("x").await.unwrap();
-    let mut decoded = String::new();
-    while let Some(page) = stream.next_page(67).await.unwrap() {
-        decoded.push_str(&page.text);
-        assert!(!page.decode_errors);
-    }
-    assert_eq!(decoded, text);
-    pins_released(&_dir, &db).await;
-}
-
-#[tokio::test]
 async fn streaming_reader_uses_fixed_watermark_and_missing_middle_raw_is_explicit() {
     let (_dir, db, reader) = fixture().await;
     append(&db, "stdout", b"first").await;
@@ -548,7 +523,7 @@ async fn streaming_reader_uses_fixed_watermark_and_missing_middle_raw_is_explici
 }
 
 #[tokio::test]
-async fn raw_deletion_marker_blocks_remaining_chunks_and_excerpt_reports_expiry() {
+async fn raw_deletion_marker_blocks_remaining_chunks() {
     let (_dir, db, reader) = fixture().await;
     append(&db, "stdout", b"first").await;
     append(&db, "stdout", b"remaining").await;
@@ -568,8 +543,5 @@ async fn raw_deletion_marker_blocks_remaining_chunks_and_excerpt_reports_expiry(
             .unwrap(),
         ErrorCode::OutputExpired
     );
-    let excerpt = reader.excerpt("x", 128).await.unwrap();
-    assert!(excerpt.contains("expired") && excerpt.contains("raw_retention_capacity"));
-    assert!(!excerpt.contains("remaining"));
     pins_released(&_dir, &db).await;
 }
