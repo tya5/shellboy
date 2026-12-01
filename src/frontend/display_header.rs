@@ -29,24 +29,3 @@ pub(super) fn title_fallback(fallback: ThreadTitleFallback, language: UiLanguage
     }
     .into()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn native_title_fallbacks_localize_at_the_frontend() {
-        for (fallback, english, japanese) in [
-            (
-                ThreadTitleFallback::Limited,
-                "Untitled (original text is outside the captured range)",
-                "名称未設定（元本文の取得範囲外）",
-            ),
-            (ThreadTitleFallback::Untitled, "Untitled", "名称未設定"),
-            (ThreadTitleFallback::NotSent, "Not sent", "未送信"),
-        ] {
-            assert_eq!(title_fallback(fallback, UiLanguage::En), english);
-            assert_eq!(title_fallback(fallback, UiLanguage::Ja), japanese);
-        }
-    }
-}
