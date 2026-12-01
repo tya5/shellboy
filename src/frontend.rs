@@ -4147,11 +4147,13 @@ async fn select_thread(
 /// An answered Run with owned background work remains visible through Changed
 /// and local display clocks without periodic database polling.
 pub async fn progress(
-    control: &Control,
+    data_dir: &std::path::Path,
+    instance: &str,
+    ui: &crate::config::Ui,
     updates: &SyncSender<UiUpdate>,
     thread: &str,
 ) -> Result<bool, ApiError> {
-    let projection = activity::read(control, thread).await?;
+    let projection = activity::read(data_dir, instance, ui, thread).await?;
     update(updates, projection.progress_update(thread)).await;
     Ok(projection.poll_running)
 }
