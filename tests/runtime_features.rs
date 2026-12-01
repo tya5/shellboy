@@ -1374,6 +1374,11 @@ async fn context_observations_wait_for_a_request_boundary_and_survive_failed_htt
     let (url, mut receive, server) = proxy().await;
     let owner = owner(root.path(), &url).await;
     let control = Control::new(&owner, root.path().into());
+    std::fs::write(
+        root.path().join("AGENTS.md"),
+        "Synthetic project instructions",
+    )
+    .unwrap();
     let thread = thread(&control).await;
     send(&control, &thread, "first").await;
     let first = incoming(&control, &mut receive).await;

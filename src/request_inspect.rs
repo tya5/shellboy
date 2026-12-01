@@ -178,8 +178,8 @@ struct Plan {
     /// The next request's cwd; None for an attempt, whose context line is saved.
     cwd: Option<String>,
     agents: PathBuf,
-    /// Outer None: unknown. Inner None: no instructions were present.
-    instructions: Option<Option<String>>,
+    /// None means no instruction snapshot was recorded.
+    instructions: Option<crate::instructions::CapturedHead>,
     history: History,
     attachments_known_empty: bool,
     context_tail: Option<Value>,
@@ -217,7 +217,7 @@ fn turn_row(
     tx: &Connection,
     thread: &str,
     turn: &str,
-) -> Result<(String, PathBuf, Option<Option<String>>)> {
+) -> Result<(String, PathBuf, Option<crate::instructions::CapturedHead>)> {
     let row: Option<TurnRow> = tx
         .query_row(
             "SELECT u.run_id,s.source_path,s.body,s.observed_size,t.agents_path,s.content_hash FROM turn u JOIN thread t ON t.id=u.thread_id LEFT JOIN instruction_snapshot s ON s.id=u.instruction_snapshot_id WHERE u.id=?1 AND u.thread_id=?2",
@@ -228,11 +228,15 @@ fn turn_row(
     let Some((run, source, body, size, agents, hash)) = row else {
         return Err(fail("not_found", "Turn is not in this Thread"));
     };
-    let instructions = source.is_some().then(|| {
-        let hash = hash.as_deref().unwrap_or("");
-        body.filter(|_| crate::instructions::has_saved_body(hash, size.is_some()))
-            .map(|body| crate::instructions::saved_body(body, hash))
-    });
+    let instructions = body
+        .map(|body| {
+            crate::instructions::CapturedHead::decode(
+                body,
+                hash.as_deref().unwrap_or(""),
+                size.is_some(),
+            )
+        })
+        .transpose()?;
     Ok((run, PathBuf::from(source.unwrap_or(agents)), instructions))
 }
 
@@ -403,21 +407,21 @@ fn assemble(config: &Config, tx: &Connection, plan: Plan) -> Result<Assembled> {
         unknown.push(reason.clone());
         parts.push(Part::Unknown(reason));
     };
-    let captured = plan.instructions.as_ref().and_then(|body| body.as_deref());
-    let preamble_unknown = plan.source == "attempt"
-        && !captured
-            .and_then(crate::instructions::bundle)
-            .is_some_and(|bundle| bundle["preamble"].is_string());
-    if preamble_unknown {
+    let captured = plan.instructions.as_ref();
+    let preamble = captured
+        .and_then(|head| head.preamble.as_deref())
+        .or_else(|| {
+            (plan.source == "next").then_some(crate::control::request_parts::CORE_PREAMBLE)
+        });
+    if preamble.is_none() {
         note(
             &mut parts,
             "Core preamble: no saved observation for this attempt".into(),
         );
     }
     parts.extend(
-        leading_items(&plan.agents, captured)?
+        leading_items(&plan.agents, captured, preamble)?
             .into_iter()
-            .skip(usize::from(preamble_unknown))
             .map(Part::Known),
     );
     if plan.instructions.is_none() {
@@ -626,9 +630,8 @@ impl Assembled {
             "items": items,
             "unknown": self.unknown,
         });
-        result["instruction_sources"] = plan.instructions.as_ref().and_then(|body|body.as_deref()).and_then(crate::instructions::bundle).map(|mut bundle| {
-            for file in bundle["extra"].as_array_mut().into_iter().flatten() { if let Some(file)=file.as_object_mut() { file.remove("body"); } }
-            json!({"extra":bundle["extra"],"agents_path":plan.agents,"local_present":bundle["local"].is_string()})
+        result["instruction_sources"] = plan.instructions.as_ref().map(|head| {
+            json!({"extra":head.file_metadata(),"agents_path":plan.agents,"local_present":head.local.is_some()})
         }).unwrap_or(Value::Null);
         if let Some(wire) = &self.wire {
             let bytes = serde_json::to_vec(wire).expect("JSON value serializes");

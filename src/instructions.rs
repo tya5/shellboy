@@ -59,7 +59,7 @@ impl Layer {
     }
 }
 
-#[derive(serde::Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct ComponentLayer {
     pub(crate) id: String,
     pub(crate) body: String,
@@ -159,35 +159,40 @@ impl InstructionLoader {
         .await
     }
     /// Compose all explicitly configured files in the existing bounded file lane.
-    pub(crate) async fn prepare_with_global_layers(
+    pub(crate) async fn prepare_head(
         &self,
         cwd: PathBuf,
         source_path: PathBuf,
         mut extra: Vec<Layer>,
         components: Vec<ComponentLayer>,
-    ) -> Result<
-        (
-            Option<InstructionSnapshot>,
-            Vec<crate::protocol::InstructionWarning>,
-        ),
-        ApiError,
-    > {
-        let local = self.prepare(cwd, source_path.clone()).await?;
-        if extra.is_empty() && components.is_empty() {
-            return Ok((local, Vec::new()));
+        preamble: &str,
+    ) -> Result<(CapturedHead, Vec<crate::protocol::InstructionWarning>), ApiError> {
+        let local = self.prepare(cwd, source_path).await?;
+        let mut head = CapturedHead {
+            preamble: Some(preamble.into()),
+            local: local.map(|s| s.body.to_string()),
+            components,
+            extra: Vec::new(),
+        };
+        if extra.is_empty() {
+            return Ok((head, Vec::new()));
         }
         self.file_work(move || {
-            let mut files = Vec::new();
             let mut warnings = Vec::new();
             extra.sort_by(|a, b| a.order.cmp(&b.order).then_with(|| a.id.cmp(&b.id)));
             for layer in extra {
                 let LayerSource::Full { path } = layer.source;
                 match read_extra(&path) {
-                    Ok(body) => files.push(serde_json::json!({
-                        "id": layer.id, "owner": layer.owner, "order": layer.order,
-                        "inclusion": "full", "path": path, "hash": crate::digest::sha256_hex(&body),
-                        "bytes": body.len(), "body": body,
-                    })),
+                    Ok(body) => head.extra.push(CapturedFile {
+                        id: Some(layer.id),
+                        owner: Some(layer.owner),
+                        order: Some(layer.order),
+                        inclusion: Some("full".into()),
+                        hash: crate::digest::sha256_hex(&body),
+                        bytes: body.len(),
+                        path,
+                        body,
+                    }),
                     Err(reason) => warnings.push(crate::protocol::InstructionWarning {
                         path,
                         reason,
@@ -195,28 +200,12 @@ impl InstructionLoader {
                     }),
                 }
             }
-            if files.is_empty() && components.is_empty() {
-                return Ok((local, warnings));
-            }
-            let body = format!(
-                "{}{}",
-                BUNDLE_BODY_PREFIX,
-                serde_json::json!({"extra":files,"local":local.as_ref().map(|s|s.body.as_ref()), "components": components})
-            );
-            Ok((
-                Some(InstructionSnapshot {
-                    source_path,
-                    hash: format!("{BUNDLE_HASH_PREFIX}{}", crate::digest::sha256_hex(&body)),
-                    size: body.len() as u64,
-                    body: Arc::from(body),
-                    modified: None,
-                }),
-                warnings,
-            ))
+            Ok((head, warnings))
         })
         .await
     }
 }
+
 pub(crate) fn decode_warnings(value: Option<&str>) -> Vec<crate::protocol::InstructionWarning> {
     let mut warnings: Vec<crate::protocol::InstructionWarning> = value
         .and_then(|json| serde_json::from_str(json).ok())
@@ -395,40 +384,106 @@ mod snapshot_tests {
 const BUNDLE_HASH_PREFIX: &str = "instruction-bundle-v1:sha256:";
 const BUNDLE_BODY_PREFIX: &str = "shellboy-saved-instruction-bundle-v1\n";
 
-/// The hash namespace is persisted by the writer; raw snapshots always have a bare SHA-256.
-/// Never inspect user text to determine the saved snapshot's kind.
-pub(crate) fn saved_body(body: String, hash: &str) -> String {
-    if hash.starts_with(BUNDLE_HASH_PREFIX) {
-        body
-    } else {
-        format!(
-            "{}{}",
-            BUNDLE_BODY_PREFIX,
-            serde_json::json!({"extra":[],"local":body})
-        )
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct CapturedHead {
+    pub(crate) preamble: Option<String>,
+    #[serde(default)]
+    pub(crate) extra: Vec<CapturedFile>,
+    pub(crate) local: Option<String>,
+    #[serde(default)]
+    pub(crate) components: Vec<ComponentLayer>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct CapturedFile {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    owner: Option<LayerOwner>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    order: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    inclusion: Option<String>,
+    pub(crate) path: PathBuf,
+    #[serde(default)]
+    hash: String,
+    #[serde(default)]
+    bytes: usize,
+    pub(crate) body: String,
+}
+
+#[derive(PartialEq, Eq, serde::Serialize)]
+pub(crate) struct FileFacts<'a> {
+    path: &'a str,
+    hash: Option<String>,
+    present: bool,
+    extra: Vec<(&'a std::path::Path, String)>,
+}
+
+impl CapturedHead {
+    pub(crate) fn encode(&self) -> (String, String) {
+        let body = format!(
+            "{BUNDLE_BODY_PREFIX}{}",
+            serde_json::to_string(self).expect("captured head serializes")
+        );
+        let hash = format!("{BUNDLE_HASH_PREFIX}{}", crate::digest::sha256_hex(&body));
+        (body, hash)
+    }
+
+    pub(crate) fn decode(body: String, hash: &str, observed: bool) -> Result<Self, ApiError> {
+        if hash.starts_with(BUNDLE_HASH_PREFIX) {
+            return body
+                .strip_prefix(BUNDLE_BODY_PREFIX)
+                .and_then(|s| serde_json::from_str(s).ok())
+                .ok_or_else(|| failed("Invalid saved instruction head"));
+        }
+        Ok(Self {
+            local: observed.then_some(body),
+            ..Self::default()
+        })
+    }
+
+    pub(crate) fn file_facts<'a>(&'a self, path: &'a str) -> FileFacts<'a> {
+        FileFacts {
+            path,
+            hash: self.local.as_ref().map(crate::digest::sha256_hex),
+            present: self.local.is_some(),
+            extra: self
+                .extra
+                .iter()
+                .map(|file| (file.path.as_path(), crate::digest::sha256_hex(&file.body)))
+                .collect(),
+        }
+    }
+
+    pub(crate) fn file_metadata(&self) -> Vec<serde_json::Value> {
+        self.extra
+            .iter()
+            .map(|file| {
+                let mut metadata =
+                    serde_json::json!({"path":file.path,"bytes":file.bytes,"hash":file.hash});
+                if let Some(id) = &file.id {
+                    metadata["id"] = serde_json::json!(id);
+                }
+                if let Some(owner) = file.owner {
+                    metadata["owner"] = serde_json::json!(owner);
+                }
+                if let Some(order) = file.order {
+                    metadata["order"] = order.into();
+                }
+                if let Some(inclusion) = &file.inclusion {
+                    metadata["inclusion"] = serde_json::json!(inclusion);
+                }
+                metadata
+            })
+            .collect()
     }
 }
-pub(crate) fn freeze_head(
-    prepared: Option<&InstructionSnapshot>,
-    preamble: &str,
-) -> (String, String) {
-    let mut captured = prepared
-        .map(|snapshot| saved_body(snapshot.body.to_string(), &snapshot.hash))
-        .as_deref()
-        .and_then(bundle)
-        .unwrap_or_else(|| serde_json::json!({"extra": [], "local": null}));
-    captured["preamble"] = preamble.into();
-    let body = format!("{BUNDLE_BODY_PREFIX}{captured}");
-    let hash = format!("{BUNDLE_HASH_PREFIX}{}", crate::digest::sha256_hex(&body));
-    (body, hash)
-}
 
-pub(crate) fn has_saved_body(hash: &str, observed: bool) -> bool {
-    observed || hash.starts_with(BUNDLE_HASH_PREFIX)
-}
-
-pub(crate) fn bundle(body: &str) -> Option<serde_json::Value> {
-    serde_json::from_str(body.strip_prefix(BUNDLE_BODY_PREFIX)?).ok()
+impl FileFacts<'_> {
+    pub(crate) fn any_present(&self) -> bool {
+        self.present || !self.extra.is_empty()
+    }
 }
 
 #[cfg(test)]
@@ -459,62 +514,71 @@ mod extra_tests {
         std::fs::write(&two, "user guide").unwrap();
         let loader = InstructionLoader::new(&Config::default());
         let no_extra = loader
-            .prepare_with_global_layers(root.path().into(), local.clone(), vec![], vec![])
+            .prepare_head(
+                root.path().into(),
+                local.clone(),
+                vec![],
+                vec![],
+                "preamble",
+            )
             .await
             .unwrap()
-            .0
-            .unwrap();
-        assert_eq!(&*no_extra.body, "thread role");
+            .0;
+        assert_eq!(no_extra.local.as_deref(), Some("thread role"));
         let first = loader
-            .prepare_with_global_layers(
+            .prepare_head(
                 root.path().into(),
                 local.clone(),
                 layers(vec![one.clone(), two.clone()]),
                 vec![],
+                "preamble",
             )
             .await
             .unwrap()
-            .0
-            .unwrap();
+            .0;
         let same = loader
-            .prepare_with_global_layers(
+            .prepare_head(
                 root.path().into(),
                 local.clone(),
                 layers(vec![one.clone(), two.clone()]),
                 vec![],
+                "preamble",
             )
             .await
             .unwrap()
-            .0
-            .unwrap();
-        assert_eq!(first.body, same.body);
-        assert_eq!(first.hash, same.hash);
-        let captured = bundle(&first.body).unwrap();
-        assert_eq!(captured["extra"][0]["body"], "client guide");
-        assert_eq!(captured["extra"][1]["body"], "user guide");
-        assert_eq!(captured["local"], "thread role");
+            .0;
+        assert_eq!(first.encode(), same.encode());
+        let captured = first.clone();
+        assert_eq!(captured.extra[0].body, "client guide");
+        assert_eq!(captured.extra[1].body, "user guide");
+        assert_eq!(captured.local.as_deref(), Some("thread role"));
         std::fs::write(&one, "changed").unwrap();
         let next = loader
-            .prepare_with_global_layers(
+            .prepare_head(
                 root.path().into(),
                 local.clone(),
                 layers(vec![one.clone(), two]),
                 vec![],
+                "preamble",
             )
             .await
             .unwrap()
-            .0
-            .unwrap();
-        assert_ne!(next.hash, first.hash);
-        assert_eq!(bundle(&first.body).unwrap(), captured);
+            .0;
+        assert_ne!(next.encode().1, first.encode().1);
+        assert_eq!(first, captured);
         std::fs::remove_file(&local).unwrap();
         let missing_local = loader
-            .prepare_with_global_layers(root.path().into(), local, layers(vec![one]), vec![])
+            .prepare_head(
+                root.path().into(),
+                local,
+                layers(vec![one]),
+                vec![],
+                "preamble",
+            )
             .await
             .unwrap()
-            .0
-            .unwrap();
-        assert!(bundle(&missing_local.body).unwrap()["local"].is_null());
+            .0;
+        assert!(missing_local.local.is_none());
     }
 
     #[tokio::test]
@@ -528,7 +592,7 @@ mod extra_tests {
         std::fs::write(path("invalid"), [255]).unwrap();
         let loader = InstructionLoader::new(&Config::default());
         let (snapshot, warnings) = loader
-            .prepare_with_global_layers(
+            .prepare_head(
                 root.path().into(),
                 path("AGENTS.md"),
                 layers(vec![
@@ -540,6 +604,7 @@ mod extra_tests {
                     path("two"),
                 ]),
                 vec![],
+                "preamble",
             )
             .await
             .unwrap();
@@ -555,11 +620,11 @@ mod extra_tests {
                 (path("invalid"), InvalidUtf8)
             ]
         );
-        let body = bundle(&snapshot.unwrap().body).unwrap();
-        assert_eq!(body["extra"][0]["body"], "first");
-        assert_eq!(body["extra"][1]["bytes"], 8192);
-        assert_eq!(body["extra"].as_array().unwrap().len(), 2);
-        assert!(body["local"].is_null());
+        let body = snapshot;
+        assert_eq!(body.extra[0].body, "first");
+        assert_eq!(body.extra[1].bytes, 8192);
+        assert_eq!(body.extra.len(), 2);
+        assert!(body.local.is_none());
     }
 
     #[test]

@@ -19,7 +19,7 @@ use model::request_path::{
 };
 use overflow::OverflowBudget;
 pub(crate) use request::{
-    ContextLine, context_item, last_saved_context, leading_items, same_context,
+    CORE_PREAMBLE, ContextLine, context_item, last_saved_context, leading_items, same_context,
 };
 use request::{Instructions, model_client, prepare_attempt, stream_observer};
 use tools::run_tool_group;
@@ -508,7 +508,7 @@ struct ConversationCaller<'a, 'b> {
     slot: &'a DriverSlot,
     client: &'a HttpModelClient,
     snapshot: Snapshot,
-    instruction: Option<&'a Arc<str>>,
+    instruction: Option<&'a crate::instructions::CapturedHead>,
     output_limit: Option<crate::protocol::AttemptOutputLimit>,
     context_tail: Option<Option<Value>>,
     context_start_gate: Arc<Mutex<bool>>,
@@ -644,64 +644,77 @@ async fn fail_turn<T>(
 async fn turn_instructions(
     control: &Control,
     snapshot: &Snapshot,
-) -> Result<Option<Arc<str>>, ApiError> {
+) -> Result<Option<crate::instructions::CapturedHead>, ApiError> {
+    use crate::instructions::CapturedHead;
+    type Saved = (String, String, Option<i64>, String, String);
+    fn saved(db: &rusqlite::Connection, turn: &str) -> rusqlite::Result<Option<Saved>> {
+        db.query_row("SELECT s.source_path,s.content_hash,s.observed_size,s.id,s.body FROM turn t JOIN instruction_snapshot s ON s.id=t.instruction_snapshot_id WHERE t.id=?1",[turn], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))).optional()
+    }
+    fn decode((_, hash, size, _, body): Saved) -> Result<CapturedHead, ApiError> {
+        CapturedHead::decode(body, &hash, size.is_some())
+    }
     let turn = snapshot.turn.clone();
-    let saved=control.store.database.call(move|db|Ok(db.query_row("SELECT s.body,s.observed_size,s.content_hash FROM turn t JOIN instruction_snapshot s ON s.id=t.instruction_snapshot_id WHERE t.id=?1",[turn],|row|Ok((row.get::<_,String>(0)?,row.get::<_,Option<i64>>(1)?,row.get::<_,String>(2)?))).optional()?)).await.map_err(storage_error)?;
-    if let Some((body, size, hash)) = saved {
-        return Ok(crate::instructions::has_saved_body(&hash, size.is_some())
-            .then(|| Arc::from(crate::instructions::saved_body(body, &hash))));
+    if let Some(row) = control
+        .store
+        .database
+        .call(move |db| Ok(saved(db, &turn)?))
+        .await
+        .map_err(storage_error)?
+    {
+        return decode(row).map(Some);
     }
     let thread = snapshot.thread.clone();
     let components = control.store.database.call(move |db| {
         let mut stmt = db.prepare("SELECT component_id,body FROM thread_instruction_layer WHERE thread_id=?1 ORDER BY component_id")?;
         Ok(stmt.query_map([thread], |r| Ok(crate::instructions::ComponentLayer { id: r.get(0)?, body: r.get(1)? }))?.collect::<rusqlite::Result<Vec<_>>>()?)
     }).await.map_err(storage_error)?;
-    let (prepared, warnings) = control
+    let (head, warnings) = control
         .store
         .instructions
-        .prepare_with_global_layers(
+        .prepare_head(
             snapshot.cwd.clone(),
             snapshot.agents.clone(),
             control.store.config.current().instruction_layers,
             components,
+            request::CORE_PREAMBLE,
         )
         .await?;
-    let (frozen, hash) =
-        crate::instructions::freeze_head(prepared.as_ref(), request::CORE_PREAMBLE);
-    let body = Arc::from(frozen.as_str());
+    let (body, hash) = head.encode();
     let turn = snapshot.turn.clone();
     let path = snapshot.agents.to_string_lossy().into_owned();
-    let size = prepared.as_ref().map(|value| value.size as i64);
+    let size = head.local.as_ref().map(|text| text.len() as i64);
     control.store.database.call(move|db| {
         let tx=db.transaction()?;
-        let snapshot_id=id();
-        let body = frozen;
+        if let Some(winner) = saved(&tx, &turn)? {
+            return Ok(Some(decode(winner)?));
+        }
         let (thread,run):(String,String)=tx.query_row("SELECT thread_id,run_id FROM turn WHERE id=?1",[&turn],|r|Ok((r.get(0)?,r.get(1)?)))?;
-        let previous:Option<(String,String,Option<i64>,String)>=tx.query_row("SELECT s.source_path,s.content_hash,s.observed_size,s.id FROM turn t JOIN instruction_snapshot s ON s.id=t.instruction_snapshot_id WHERE t.thread_id=?1 AND t.id<>?2 ORDER BY t.created_at DESC,t.rowid DESC LIMIT 1",params![thread,turn],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional()?;
-        // An unchanged observation (same path, hash and size) shares the previous
-        // Turn's immutable row; history GC removes rows no Turn references.
-        let reused=previous.as_ref().filter(|(p,h,s,_)|*p==path&&*h==hash&&*s==size).map(|(_,_,_,id)|id.clone());
-        if reused.is_none() {
+        let previous:Option<Saved>=tx.query_row("SELECT s.source_path,s.content_hash,s.observed_size,s.id,s.body FROM turn t JOIN instruction_snapshot s ON s.id=t.instruction_snapshot_id WHERE t.thread_id=?1 AND t.id<>?2 ORDER BY t.created_at DESC,t.rowid DESC LIMIT 1",params![thread,turn],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))).optional()?;
+        let reused=previous.as_ref().filter(|(p,h,_,_,_)|*p==path&&*h==hash).map(|(_,_,_,id,_)|id.clone());
+        let previous_files = previous.and_then(|(path, hash, size, _, body)| CapturedHead::decode(body, &hash, size.is_some()).ok().map(|head| (path,head)));
+        let before = previous_files.as_ref().map(|(path,head)| head.file_facts(path));
+        let after = head.file_facts(&path);
+        let had_files = before.as_ref().is_some_and(|facts| facts.any_present());
+        let has_files = after.any_present();
+        if (had_files || has_files) && before.as_ref() != Some(&after) {
             use super::notification::{Fact,Observation};
-            let observation=if size.is_none() {Observation::Removed} else if previous.is_none() {Observation::FirstSeen} else {Observation::Updated};
-            super::context::record_fact(&tx,&thread,"instructions_observed",json!({"kind":"shellboy","run_id":run}),json!({"before":previous.map(|(path,hash,size,_)|json!({"path":path,"hash":hash,"present":size.is_some()})),"after":{"path":path,"hash":hash,"present":size.is_some()}}),&now(),Fact::InstructionsObserved{observation})?;
+            let observation=if !has_files {Observation::Removed} else if !had_files {Observation::FirstSeen} else {Observation::Updated};
+            super::context::record_fact(&tx,&thread,"instructions_observed",json!({"kind":"shellboy","run_id":run}),json!({"before":before,"after":after}),&now(),Fact::InstructionsObserved{observation})?;
         }
         let snapshot_id=match reused {
             Some(previous)=>previous,
             None=>{
+                let snapshot_id = id();
                 tx.execute("INSERT INTO instruction_snapshot(id,source_path,content_hash,body,observed_size,created_at) VALUES(?1,?2,?3,?4,?5,?6)",params![snapshot_id,path,hash,body,size,now()])?;
                 snapshot_id
             }
         };
-        let saved = tx.execute("UPDATE turn SET instruction_snapshot_id=?2 WHERE id=?1 AND instruction_snapshot_id IS NULL",params![turn,snapshot_id])?;
-        if saved != 0 {
-            let warnings = (!warnings.is_empty()).then(|| json!(warnings).to_string());
-            tx.execute("UPDATE run SET instruction_warnings_json=?2 WHERE id=?1", params![run,warnings])?;
-        }
+        tx.execute("UPDATE turn SET instruction_snapshot_id=?2 WHERE id=?1",params![turn,snapshot_id])?;
+        let warnings = (!warnings.is_empty()).then(|| json!(warnings).to_string());
+        tx.execute("UPDATE run SET instruction_warnings_json=?2 WHERE id=?1", params![run,warnings])?;
         tx.commit()?;
-        Ok(())
-    }).await.map_err(storage_error)?;
-    Ok(Some(body))
+        Ok(Some(head))
+    }).await.map_err(storage_error)
 }
 
 #[cfg(test)]
