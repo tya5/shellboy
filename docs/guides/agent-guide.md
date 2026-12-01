@@ -322,6 +322,13 @@ would also stop correct long commands.
 shellboy wait --conditions-json '[{"type":"shell_ended","execution_id":"WORK_EXECUTION_ID"}]' --timeout-ms 30000
 ```
 
+Use `result.execution_id` from `shell get` or `shell read` for the work you
+inspected. In `wait`, the shell entry in `result.snapshot.conditions` and any
+matching shell condition in `result.matched` refer to that same work ID. If you
+ran the CLI through the shell tool, the enclosing tool result's `execution_id`
+identifies the separate shell running the CLI. Use that ID only to retrieve
+that command's own output, not to continue reading or waiting for the work.
+
 The wait process exiting successfully is not the work process succeeding.
 Find the exact `execution_id` in `result.snapshot.conditions`. For a matched
 `shell_ended`, inspect `state`, `exit_code`, and `output_complete`; the

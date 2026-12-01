@@ -715,6 +715,14 @@ not assert such work. Exit markers and Revisit are independent of activity.
 
 ### Observing long-running shells (Issue #45)
 
+In the CLI JSON (also returned by IPC), `result.execution_id` from `shell get`
+or `shell read` identifies the target selected by `--execution`. In `wait`,
+`result.snapshot.conditions[].execution_id` on a shell entry, and
+`result.matched[].execution_id` on a matched shell condition, identify the
+target named in that condition. None of these results reports the execution ID
+of the shell running the CLI. If you call the CLI through the shell tool, that
+ID belongs to the enclosing tool result, outside the CLI JSON.
+
 `shell background --execution ID` releases the current foreground tool wait without stopping the process or closing stdin. It acknowledges the release request, not completion. The saved tool reason is `shell_backgrounded`, without attribution; later cancelled calls may have `previous_wait_released_by_shell_background`. Inspect the execution with `shell get` and the Turn tool result with `history read`.
 
 Use `shellboy shell read --execution ID --tail [--limit-bytes N]` for a bounded initial suffix (128 chunks, at most 16 KiB of raw bytes). It uses the saved encoding, cannot be combined with `--cursor`, and returns the ordinary cursor. Use `shell read --execution ID --cursor CURSOR` for continuation. `tail_skipped` and `decode_uncertain` are true-only signals, not `decode_errors` or `output_expired`. See the [build-log example](agent-guide.md#start-at-the-end-of-a-long-shell-log).
