@@ -509,7 +509,7 @@ Each item reports `has_children`: whether it has a non-deleted direct child
 visible under the request's archive mode. Other list filters do not change this
 fact. No child rows are returned by the check.
 
-The index-only migration `next_thread_child_page` adds a live-row index on
+The index-only migration `0083_thread_child_page` adds a live-row index on
 parent, archive mode, creation time, and ID. Creation pages seek each requested
 archive partition before the bounded merge. The same index answers each
 `has_children` probe without walking the opposite archive partition.

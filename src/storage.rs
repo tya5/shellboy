@@ -105,7 +105,7 @@ pub(crate) const MIGRATION_NAMES: &[(i64, &str)] = &[
     (80, "0080_usage_period_seek"),
     (81, "0081_artifact_creation_page"),
     (82, "0082_message_reply_inbox_seek"),
-    (83, "next_thread_child_page"),
+    (83, "0083_thread_child_page"),
 ];
 pub const SCHEMA_VERSION: i64 = MIGRATION_NAMES.len() as i64;
 pub const DEFAULT_QUEUE_CAPACITY: usize = 128;
