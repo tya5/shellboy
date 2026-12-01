@@ -158,6 +158,7 @@ pub struct RecoverySnapshot {
     pub stage_details: Option<RecoveryStageDetails>,
     pub message: String,
     pub message_is_fallback: bool,
+    pub guidance: Vec<String>,
     pub pending_messages: u64,
     pub saved_tool_results: u64,
     pub live_shells: u64,
@@ -410,6 +411,7 @@ impl ActivityView {
                     + s.recovery.as_ref().map_or(0, |r| {
                         r.stage.capacity()
                             + r.message.capacity()
+                            + string_vec_bytes(&r.guidance)
                             + opt_string_bytes(&r.stop_reason)
                             + r.content_filter.as_ref().map_or(0, |f| {
                                 f.reason
