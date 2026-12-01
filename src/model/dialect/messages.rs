@@ -6,6 +6,7 @@
 //! tool_choice are the user's, through `extra_body` (#119).
 use super::*;
 use crate::model::opaque;
+use base64::{Engine, engine::general_purpose::STANDARD};
 
 pub(super) const DIALECT: &str = "anthropic_messages";
 /// Sent as the `anthropic-version` header. Raising it is a deliberate change.
@@ -42,12 +43,7 @@ impl System {
                     Some("refusal") => {
                         piece(part["refusal"].as_str().unwrap_or_default(), category)
                     }
-                    _ => {
-                        return Err(ModelError::new(
-                            "unsupported_item",
-                            "Unsupported system content for Anthropic Messages; no request sent",
-                        ));
-                    }
+                    _ => piece(OMITTED_PART, category),
                 }
             }
         }
@@ -55,6 +51,8 @@ impl System {
         Ok(())
     }
 }
+
+const OMITTED_PART: &str = "[Historical content omitted: no equivalent Messages content block.]";
 
 fn blocks_of(content: &Value, tag: Option<&ItemTag>) -> Result<Vec<Value>, ModelError> {
     if let Some(text) = content.as_str() {
@@ -78,18 +76,43 @@ fn blocks_of(content: &Value, tag: Option<&ItemTag>) -> Result<Vec<Value>, Model
                     .ok_or_else(|| protocol("Image has no URL"))?;
                 blocks.push(image_block(url)?);
             }
-            _ => {
-                return Err(ModelError::new(
-                    "unsupported_item",
-                    "Unsupported Messages input content; no request sent",
-                ));
-            }
+            Some("input_file") => blocks.push(file_block(part)),
+            _ => blocks.push(json!({"type":"text","text":OMITTED_PART})),
         }
         if let Some(block) = blocks.last_mut() {
             wire_bytes::mark(block, tag.map(|tag| tag.part(index)));
         }
     }
     Ok(blocks)
+}
+
+fn file_block(part: &Value) -> Value {
+    let title: String = part["filename"]
+        .as_str()
+        .filter(|name| !name.is_empty())
+        .unwrap_or("attachment")
+        .chars()
+        .take(240)
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .collect();
+    let source = part["file_data"]
+        .as_str()
+        .and_then(|url| url.strip_prefix("data:"))
+        .and_then(|url| url.split_once(";base64,"))
+        .and_then(|(mime, data)| match mime {
+            "application/pdf" => Some(json!({"type":"base64","media_type":mime,"data":data})),
+            mime if mime.starts_with("text/") => {
+                let bytes = STANDARD.decode(data).ok()?;
+                let text = String::from_utf8(bytes).ok()?;
+                Some(json!({"type":"text","media_type":"text/plain","data":text}))
+            }
+            _ => None,
+        });
+    if let Some(source) = source {
+        json!({"type":"document","title":title,"source":source})
+    } else {
+        json!({"type":"text","text":format!("[Attachment {title} omitted: Messages supports PDF and UTF-8 text documents.]")})
+    }
 }
 
 fn image_block(url: &str) -> Result<Value, ModelError> {
@@ -281,9 +304,13 @@ fn encode_item(
     match item["type"].as_str() {
         Some("reasoning") => {}
         Some("function_call") => {
-            let arguments = item["arguments"].as_str().unwrap_or("{}");
-            let input: Value = serde_json::from_str(arguments)
-                .map_err(|_| protocol("Tool call arguments are not valid JSON"))?;
+            // Responses can store a malformed call alongside its local error result.
+            // Keep the pair without sending the original invalid arguments.
+            let input = item["arguments"]
+                .as_str()
+                .and_then(|args| serde_json::from_str::<Value>(args).ok())
+                .filter(Value::is_object)
+                .unwrap_or_else(|| json!({}));
             let mut block =
                 json!({"type":"tool_use","id":item["call_id"],"name":item["name"],"input":input});
             wire_bytes::mark(&mut block, category);
@@ -329,10 +356,9 @@ fn encode_item(
             }
         }
         _ => {
-            return Err(ModelError::new(
-                "unsupported_item",
-                "Unsupported Messages replay item; no request sent",
-            ));
+            let mut block = json!({"type":"text","text":OMITTED_PART});
+            wire_bytes::mark(&mut block, category);
+            push(messages, "assistant", vec![block]);
         }
     }
     Ok(())

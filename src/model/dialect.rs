@@ -54,7 +54,7 @@ pub(crate) fn encode_tagged(
     cache: Option<CacheHint>,
     tags: Option<&[ItemTag]>,
 ) -> Result<(Value, Labels), ModelError> {
-    let (mut wire, labels) = match api {
+    let encode = || match api {
         // Responses providers cache prefixes on their own; the existing
         // `prompt_cache_key`/session handling is the only routing hint. Chat
         // has no cache field. Neither sends anything new for the hint.
@@ -66,7 +66,13 @@ pub(crate) fn encode_tagged(
             cache,
             tags,
         ),
-    }?;
+    };
+    let (mut wire, labels) = encode().map_err(|mut error| {
+        error.message.push_str(
+            ". Retrying without changes will repeat this refusal. Select another model or stop the Run.",
+        );
+        error
+    })?;
     if let Some(limit) = max_tokens {
         wire[output_limit_key(api)] = json!(limit);
     }

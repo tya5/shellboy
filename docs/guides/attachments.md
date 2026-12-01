@@ -37,6 +37,12 @@ A CLI addition belongs to a dedicated node that records its source. Additions fr
 
 Earlier images are not reattached to a subsequent message that has no attachments. Earlier attachments are resent at their positions in the original messages; history resends differ from newly adding an attachment now. Repeating the same operation ID does not create extra attachments or source nodes.
 
+When a Thread uses the Anthropic Messages dialect, PDF and UTF-8 text file
+attachments are sent as documents. For an otherwise readable file that cannot
+be sent as a Messages document, the request contains a short notice instead of
+the file. This also applies to attachments replayed after switching models;
+you do not need to attach them again.
+
 ## Changes, missing files, and explicit reload
 
 Later requests can observe changes, but do not send the changed contents in the old slot. Attach the path again to send the new version. Normally attributes such as size and modification time determine whether RAM conversion cache entries can be reused. There is no complete snapshot guarantee against rewrites preserving attributes or changes during reading.
