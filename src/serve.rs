@@ -646,25 +646,33 @@ mod detached_tests {
         }
     }
 
+    const FIXTURE_MARKER: &str = "SHELLBOY_DETACHED_LOCK_FIXTURE_MARKER";
+
     #[test]
     fn detached_exec_does_not_retain_a_caller_lock_and_the_guard_reaps_the_child() {
-        const HELPER: &str = "SHELLBOY_DETACHED_LOCK_FIXTURE";
-        if std::env::var_os(HELPER).is_none() {
-            // Keep this lock descriptor out of the parallel test process, where
-            // an unrelated fork can transiently inherit it before exec.
-            let status = Command::new(std::env::current_exe().unwrap())
-                .args([
-                    "--exact",
-                    "serve::detached_tests::detached_exec_does_not_retain_a_caller_lock_and_the_guard_reaps_the_child",
-                    "--nocapture",
-                ])
-                .env(HELPER, "1")
-                .status()
-                .unwrap();
-            assert!(status.success(), "isolated lock fixture failed: {status}");
-            return;
-        }
+        let root = tempfile::tempdir().unwrap();
+        let marker = root.path().join("fixture-complete");
+        let status = Command::new(std::env::current_exe().unwrap())
+            .arg("detached_lock_fixture_entry")
+            .arg("--ignored")
+            .env(FIXTURE_MARKER, &marker)
+            .status()
+            .unwrap();
+        assert!(status.success(), "isolated lock fixture failed: {status}");
+        let completion = std::fs::read_to_string(marker).unwrap();
+        assert_eq!(completion, "live-child-isolated-and-guard-reaped");
+    }
 
+    #[test]
+    #[ignore = "isolated helper for detached lock descriptor observation"]
+    fn detached_lock_fixture_entry() {
+        let marker = std::env::var_os(FIXTURE_MARKER)
+            .expect("parent provides an explicit completion marker path");
+        run_detached_lock_fixture();
+        std::fs::write(marker, "live-child-isolated-and-guard-reaped").unwrap();
+    }
+
+    fn run_detached_lock_fixture() {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("caller.lock");
         let locked = File::create(&path).unwrap();
