@@ -635,6 +635,9 @@ async fn component_registration_is_exact_thread_and_owner_scoped() {
                     .is_some_and(|text| text.contains(marker))
             })
     }
+    fn file_observations(body: &Value) -> usize {
+        body.to_string().matches("instructions_observed").count()
+    }
     crate::test_watchdog::watchdog("component layer on fresh Turns", async {
         let root = tempfile::tempdir().unwrap();
         let (url, mut receive, server) = proxy().await;
@@ -647,6 +650,13 @@ async fn component_registration_is_exact_thread_and_owner_scoped() {
             cwd: None, parent_thread_id: None, connection: None, model: None, effort: None,
         })).await["thread_id"].as_str().unwrap().to_owned();
         let other = thread(&control).await;
+        send(&control, &target, "project baseline").await;
+        let baseline = incoming(&control, &mut receive).await;
+        assert!(position(&baseline.body, PROJECT).is_some());
+        let baseline_observations = file_observations(&baseline.body);
+        baseline.reply.send((200, answer("done"))).unwrap();
+        completed_run(&control, &target).await;
+
         let first = component(&control, &target, "fixture", None).await;
         let replacement = component(&control, &target, "fixture", None).await;
         let first_id = first["registration_id"].as_str().unwrap().to_owned();
@@ -678,6 +688,7 @@ async fn component_registration_is_exact_thread_and_owner_scoped() {
         send(&control, &target, "ordinary prompt on associated Thread").await;
         let call = incoming(&control, &mut receive).await;
         assert!(position(&call.body, PROJECT).unwrap() < position(&call.body, NOTE).unwrap());
+        assert_eq!(file_observations(&call.body), baseline_observations);
         assert_eq!(
             component(&control, &target, "fixture", Some(replacement_id)).await["removed"],
             true
@@ -687,9 +698,25 @@ async fn component_registration_is_exact_thread_and_owner_scoped() {
         assert!(position(&continuation.body, PROJECT).unwrap() < position(&continuation.body, NOTE).unwrap());
         continuation.reply.send((200, answer("done"))).unwrap();
         completed_run(&control, &target).await;
-        send(&control, &target, "ordinary prompt after Close").await;
+        send(&control, &target, "ordinary prompt after removal").await;
         let call = incoming(&control, &mut receive).await;
         assert!(position(&call.body, NOTE).is_none());
+        assert_eq!(file_observations(&call.body), baseline_observations);
+        call.reply.send((200, answer("done"))).unwrap();
+        completed_run(&control, &target).await;
+        std::fs::remove_file(agents).unwrap();
+        send(&control, &target, "ordinary prompt after project file removal").await;
+        let call = incoming(&control, &mut receive).await;
+        assert!(position(&call.body, PROJECT).is_none());
+        assert!(file_observations(&call.body) > baseline_observations);
+        let removed_observations = file_observations(&call.body);
+        call.reply.send((200, answer("done"))).unwrap();
+        completed_run(&control, &target).await;
+        component(&control, &target, "fixture", None).await;
+        send(&control, &target, "component note without a project file").await;
+        let call = incoming(&control, &mut receive).await;
+        assert!(position(&call.body, NOTE).is_some());
+        assert_eq!(file_observations(&call.body), removed_observations);
         call.reply.send((200, answer("done"))).unwrap();
         completed_run(&control, &target).await;
         control.shutdown().await.unwrap();

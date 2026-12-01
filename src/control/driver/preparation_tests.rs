@@ -2078,7 +2078,10 @@ async fn admitted_attempt_records_the_exact_sent_body_bytes_by_source() {
         )
         .await
         .unwrap();
-    let instructions: Arc<str> = Arc::from("Working instructions 日本語");
+    let instructions = crate::instructions::CapturedHead {
+        local: Some("Working instructions 日本語".into()),
+        ..Default::default()
+    };
     let (mut request, tags) =
         super::request::prepare_request(&snapshot, Some(&instructions), &mut prepared, None)
             .unwrap();
@@ -2393,7 +2396,12 @@ async fn extra_instructions_raw_json_and_saved_raw_snapshot_never_become_interna
             .await
             .unwrap()
             .unwrap();
-        let items = super::request::leading_items(&snapshot.agents, Some(&fresh)).unwrap();
+        let items = super::request::leading_items(
+            &snapshot.agents,
+            Some(&fresh),
+            fresh.preamble.as_deref(),
+        )
+        .unwrap();
         assert_eq!(items.len(), 2);
         assert!(
             items[1]["content"][0]["text"]
@@ -3431,7 +3439,9 @@ async fn extra_instruction_warning_survives_snapshot_replay_and_live_config_reco
         .await
         .unwrap()
         .unwrap();
-    let items = super::request::leading_items(&snapshot.agents, Some(&prompt)).unwrap();
+    let items =
+        super::request::leading_items(&snapshot.agents, Some(&prompt), prompt.preamble.as_deref())
+            .unwrap();
     assert_eq!(items.len(), 2);
     assert!(items[1].to_string().contains("valid common instructions"));
     std::fs::write(&missing, "made available after preparation").unwrap();

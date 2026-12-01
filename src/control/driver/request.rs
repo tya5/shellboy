@@ -1,19 +1,18 @@
 //! Model configuration, borrowed input preparation and bounded stream forwarding.
 use super::*;
-use crate::model::wire_bytes::ItemTag;
-use crate::shared::wire_bytes::Category;
+use crate::{instructions::CapturedHead, model::wire_bytes::ItemTag, shared::wire_bytes::Category};
 
 #[derive(Default)]
 pub(super) struct Instructions {
     turn: String,
-    body: Option<Arc<str>>,
+    body: Option<CapturedHead>,
 }
 impl Instructions {
     pub(super) fn clear(&mut self) {
         self.body = None;
         self.turn.clear();
     }
-    pub(super) fn body(&self) -> Option<&Arc<str>> {
+    pub(super) fn body(&self) -> Option<&CapturedHead> {
         self.body.as_ref()
     }
     pub(super) async fn refresh(
@@ -52,7 +51,7 @@ pub(super) async fn prepare_attempt(
     control: &Arc<Control>,
     snapshot: &mut Snapshot,
     slot: &DriverSlot,
-    instruction_body: Option<&Arc<str>>,
+    instruction_body: Option<&CapturedHead>,
     client: &HttpModelClient,
     tail: Option<&Value>,
 ) -> Result<
@@ -210,36 +209,24 @@ pub(crate) const CORE_PREAMBLE: &str = "You are Shellboy, a native personal agen
 /// Leading system/developer items, before the replayed conversation.
 pub(crate) fn leading_items(
     agents: &std::path::Path,
-    instruction_body: Option<&str>,
+    captured: Option<&CapturedHead>,
+    preamble: Option<&str>,
 ) -> Result<Vec<Value>, ApiError> {
-    let saved = instruction_body.and_then(crate::instructions::bundle);
-    let preamble = saved
-        .as_ref()
-        .and_then(|bundle| bundle["preamble"].as_str())
-        .unwrap_or(CORE_PREAMBLE);
-    let mut input =
-        vec![json!({"role":"system","content":[{"type":"input_text","text":preamble}]})];
-    if let Some(body) = instruction_body {
-        if let Some(bundle) = saved {
-            for file in bundle["extra"].as_array().into_iter().flatten() {
-                let path = std::path::Path::new(file["path"].as_str().unwrap_or(""));
-                input.push(json!({"role":"developer","content":[{"type":"input_text","text":instruction_message(path,file["body"].as_str().unwrap_or(""))?}]}));
-            }
-            if let Some(body) = bundle["local"].as_str() {
-                input.push(json!({"role":"developer","content":[{"type":"input_text","text":instruction_message(agents,body)?}]}));
-            }
-            for body in bundle["components"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|entry| entry["body"].as_str())
-            {
-                input.push(
-                    json!({"role":"developer","content":[{"type":"input_text","text":body}]}),
-                );
-            }
-        } else {
-            input.push(json!({"role":"developer","content":[{"type":"input_text","text":instruction_message(agents, body)?}]}));
+    let mut input = Vec::new();
+    if let Some(text) = preamble {
+        input.push(json!({"role":"system","content":[{"type":"input_text","text":text}]}));
+    }
+    if let Some(head) = captured {
+        for file in &head.extra {
+            input.push(json!({"role":"developer","content":[{"type":"input_text","text":instruction_message(&file.path,&file.body)?}]}));
+        }
+        if let Some(body) = &head.local {
+            input.push(json!({"role":"developer","content":[{"type":"input_text","text":instruction_message(agents,body)?}]}));
+        }
+        for note in &head.components {
+            input.push(
+                json!({"role":"developer","content":[{"type":"input_text","text":note.body}]}),
+            );
         }
     }
     Ok(input)
@@ -321,11 +308,19 @@ impl Snapshot {
 /// The canonical request and one source tag per input item (#186).
 pub(super) fn prepare_request(
     snapshot: &Snapshot,
-    instruction_body: Option<&Arc<str>>,
+    instruction_body: Option<&CapturedHead>,
     prepared: &mut crate::attachments::PreparedAttachments,
     tail: Option<&Value>,
 ) -> Result<(Value, Vec<ItemTag>), ApiError> {
-    let mut input = leading_items(&snapshot.agents, instruction_body.map(|body| &**body))?;
+    let mut input = leading_items(
+        &snapshot.agents,
+        instruction_body,
+        Some(
+            instruction_body
+                .and_then(|head| head.preamble.as_deref())
+                .unwrap_or(CORE_PREAMBLE),
+        ),
+    )?;
     let mut tags = vec![ItemTag::new(Category::System)];
     if input.len() > 1 {
         tags.push(ItemTag::new(Category::Instructions));
@@ -518,17 +513,20 @@ mod extra_instruction_request_tests {
             "shellboy-saved-instruction-bundle-v1\n{}",
             json!({"extra":[{"path":"/client.md","body":"client"},{"path":"/user.md","body":"common"}],"local":"thread role"})
         );
-        let first = leading_items(std::path::Path::new("/AGENTS.md"), Some(&body)).unwrap();
+        let head = CapturedHead::decode(body, "instruction-bundle-v1:sha256:test", true).unwrap();
+        let path = std::path::Path::new("/AGENTS.md");
+        let first = leading_items(path, Some(&head), Some(CORE_PREAMBLE)).unwrap();
         assert_eq!(first.len(), 4);
         assert!(first[1].to_string().contains("client"));
         assert!(first[2].to_string().contains("common"));
         assert!(first[3].to_string().contains("thread role"));
         assert_eq!(
             first,
-            leading_items(std::path::Path::new("/AGENTS.md"), Some(&body)).unwrap()
+            leading_items(path, Some(&head), Some(CORE_PREAMBLE)).unwrap()
         );
-        let changed = body.replace("thread role", "different role");
-        let changed = leading_items(std::path::Path::new("/AGENTS.md"), Some(&changed)).unwrap();
+        let mut changed = head;
+        changed.local = Some("different role".into());
+        let changed = leading_items(path, Some(&changed), Some(CORE_PREAMBLE)).unwrap();
         assert_eq!(first[..3], changed[..3]);
     }
 }
