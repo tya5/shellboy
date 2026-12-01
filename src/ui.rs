@@ -65,7 +65,7 @@ mod motion;
 mod operations;
 
 pub(crate) fn operation_catalogue_label(
-    id: crate::operations::OperationId,
+    id: crate::shared::operations::OperationId,
     language: crate::config::UiLanguage,
 ) -> String {
     operations::catalogue_label(id, language)

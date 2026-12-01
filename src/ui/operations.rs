@@ -2,8 +2,8 @@
 use super::i18n::local;
 use super::{activity::ActivityPhase, popup, prev_grapheme, theme};
 use crate::config::UiLanguage;
-use crate::operations::{CompactMode, DefaultOrigin, Effect, FieldId, OperationId};
 use crate::protocol::*;
+use crate::shared::operations::{CompactMode, DefaultOrigin, Effect, FieldId, OperationId};
 mod client_forms;
 mod metadata;
 use crate::client_operation::ClientOperation;
@@ -1689,7 +1689,7 @@ impl Form {
                     f(
                         "settled_states",
                         "会話の観測状態（空白区切り）",
-                        crate::operations::DEFAULT_SETTLEMENT_STATES.into(),
+                        crate::shared::operations::DEFAULT_SETTLEMENT_STATES.into(),
                         Text,
                     ),
                     f(

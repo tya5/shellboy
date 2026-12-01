@@ -236,7 +236,7 @@ pub(super) enum Context {
     Help,
     Popup,
     Management,
-    Form(crate::operations::EnterVerb),
+    Form(crate::shared::operations::EnterVerb),
     Confirmation,
     Shutdown,
 }
@@ -267,9 +267,13 @@ impl Context {
             Self::Help => &[Back],
             Self::Popup => &[Move, Choose, Back],
             Self::Management => &[Operations, Back],
-            Self::Form(crate::operations::EnterVerb::Display) => &[NextField, Display, Back],
-            Self::Form(crate::operations::EnterVerb::Execute) => &[NextField, Execute, Back],
-            Self::Form(crate::operations::EnterVerb::Send) => &[NextField, Submit, Back],
+            Self::Form(crate::shared::operations::EnterVerb::Display) => {
+                &[NextField, Display, Back]
+            }
+            Self::Form(crate::shared::operations::EnterVerb::Execute) => {
+                &[NextField, Execute, Back]
+            }
+            Self::Form(crate::shared::operations::EnterVerb::Send) => &[NextField, Submit, Back],
             Self::Confirmation | Self::Shutdown => &[],
         }
     }
@@ -571,9 +575,9 @@ mod tests {
             Context::Selection,
             Context::Original { next: true },
             Context::Popup,
-            Context::Form(crate::operations::EnterVerb::Display),
-            Context::Form(crate::operations::EnterVerb::Execute),
-            Context::Form(crate::operations::EnterVerb::Send),
+            Context::Form(crate::shared::operations::EnterVerb::Display),
+            Context::Form(crate::shared::operations::EnterVerb::Execute),
+            Context::Form(crate::shared::operations::EnterVerb::Send),
         ] {
             let cache = Cache::default();
             for width in 0..180 {
@@ -612,7 +616,7 @@ mod tests {
     }
     #[test]
     fn form_cache_tracks_catalogue_verb_and_never_uses_the_composer_send_binding() {
-        use crate::operations::EnterVerb;
+        use crate::shared::operations::EnterVerb;
         let cache = Cache::default();
         let mut config = Config::default();
         config.ui.language = crate::config::UiLanguage::Ja;

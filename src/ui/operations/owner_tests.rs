@@ -370,7 +370,7 @@ fn readback_periods_memory_and_resumable_settlement_use_current_typed_args() {
     assert_eq!(metadata.default_origin, DefaultOrigin::Literal);
     assert_eq!(
         metadata.tui_default,
-        Some(crate::operations::DEFAULT_SETTLEMENT_STATES)
+        Some(crate::shared::operations::DEFAULT_SETTLEMENT_STATES)
     );
     set(&mut wait, "condition", "thread_settled");
     set(&mut wait, "target", "thread-a thread-b");

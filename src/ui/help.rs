@@ -102,8 +102,10 @@ impl Page {
             ),
         );
         let language = config.ui.language;
-        let details =
-            super::operations::catalogue_label(crate::operations::OperationId::ThreadGet, language);
+        let details = super::operations::catalogue_label(
+            crate::shared::operations::OperationId::ThreadGet,
+            language,
+        );
         page.entry(
             "F8",
             &match language {
@@ -1439,7 +1441,7 @@ mod tests {
         key(&mut ui, KeyCode::F(1));
         let first = screen(&mut ui, 80, 24);
         let details = super::super::operations::catalogue_label(
-            crate::operations::OperationId::ThreadGet,
+            crate::shared::operations::OperationId::ThreadGet,
             config.ui.language,
         );
         assert!(first.contains(&details), "{details}: {first}");

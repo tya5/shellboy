@@ -330,14 +330,14 @@ def decoded(token):
 # For #303, catalogue_label was re-reviewed after deleting only retired summary
 # field mappings; the same-ID typed UI projection and English/Ja routing remain.
 CATALOGUE_PROOF = {
-    'src/operations.rs': {
+    'src/shared/operations.rs': {
         '2b97db37bf2875e148ef296b39c83352e4b4e919222669f1e790444abc738176',
         '22d418c2ece3eccac350f8da1ef06ddf368adfb6ac848573cdf0bb92b78ee20e',
         'e4350e84095cef8970f0671e172f6d45d5d4bd3831f5b0bd0f02ce4ecc7263d9',
         '87f0e07828f8adfa929dd3e73a805281faf33f276263ada2de8c4f2746acbf44',
     },
     'src/ui/operations/metadata.rs': {
-        '3a514953c6ad8883b36faaebc96b4476d747e23e6c9fa6c4e35cccee70527f4c',
+        'e970dfa9900363a7214248f134bcb124133663c4de978ebed99aad0ccdfac0ac',
         'ee111179d4c571e341289d42946dafd042ef682247dd759b65e40e1e587bdf50',
     },
     'src/ui/operations.rs': {
@@ -409,7 +409,7 @@ def catalogue_ranges(root, prepared):
         fingerprints = {scope_fingerprint(items, spans, start, {}) for start, _ in spans}
         if not required <= fingerprints:
             return []
-    return catalogue_pairs(prepared[root / 'src/operations.rs'][1],
+    return catalogue_pairs(prepared[root / 'src/shared/operations.rs'][1],
                            prepared[root / 'src/ui/operations/metadata.rs'][1])
 
 
@@ -450,7 +450,7 @@ def inventory(root, classifications=None):
                 category, reason = 'a', 'explicit Japanese macro argument or match arm'
             elif contains(paired):
                 category, reason = 'a', 'paired typed En/Ja renderer arms'
-            elif relative == 'src/operations.rs' and contains(catalogue):
+            elif relative == 'src/shared/operations.rs' and contains(catalogue):
                 category, reason = 'a', 'same-ID bilingual operation catalogue with pinned UI projection'
             elif contains(excluded):
                 category, reason = 'b', 'qualified logging format or serde identifier'

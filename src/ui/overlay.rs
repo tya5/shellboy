@@ -1004,7 +1004,7 @@ mod tests {
         );
         assert_eq!(
             ui.hint_context(),
-            key_hints::Context::Form(crate::operations::EnterVerb::Execute)
+            key_hints::Context::Form(crate::shared::operations::EnterVerb::Execute)
         );
     }
     #[test]
