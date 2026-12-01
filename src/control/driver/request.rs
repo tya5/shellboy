@@ -218,7 +218,7 @@ pub(crate) fn leading_items(
     }
     if let Some(head) = captured {
         for file in &head.extra {
-            input.push(json!({"role":"developer","content":[{"type":"input_text","text":instruction_message(&file.path,&file.body)?}]}));
+            input.push(json!({"role":"developer","content":[{"type":"input_text","text":instruction_message(file.path(),&file.body)?}]}));
         }
         if let Some(body) = &head.local {
             input.push(json!({"role":"developer","content":[{"type":"input_text","text":instruction_message(agents,body)?}]}));
