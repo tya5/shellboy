@@ -1,7 +1,8 @@
 #![cfg(unix)]
 
 use fs2::FileExt;
-use shellboy::serve::configure_detached_child;
+#[path = "../src/serve/detached_child.rs"]
+mod detached_child;
 use std::{
     fs::File,
     os::{fd::AsRawFd, unix::process::CommandExt},
@@ -33,7 +34,7 @@ fn detached_exec_does_not_retain_a_caller_lock() {
             Ok(())
         });
     }
-    configure_detached_child(&mut command).unwrap();
+    detached_child::configure_detached_child(&mut command).unwrap();
     let mut child = command.spawn().unwrap();
     assert!(child.try_wait().unwrap().is_none());
     drop(locked);
