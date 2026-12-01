@@ -149,7 +149,7 @@ impl Palette {
     }
     pub(crate) fn user_band(
         self,
-        source: crate::presentation::InputSource,
+        source: crate::shared::input_source::InputSource,
     ) -> ratatui::style::Style {
         use ratatui::style::{Modifier, Style};
         if self.no_color {
@@ -158,7 +158,7 @@ impl Palette {
         if !self.rich {
             return Style::default().add_modifier(Modifier::REVERSED);
         }
-        let human = source == crate::presentation::InputSource::Human;
+        let human = source == crate::shared::input_source::InputSource::Human;
         match self.choice {
             crate::config::PaletteMode::Dark => Style::default()
                 .fg(Color::Indexed(252))
@@ -197,7 +197,7 @@ mod palette_tests {
     use super::*;
     use crate::{
         config::{Config, PaletteMode},
-        presentation::InputSource,
+        shared::input_source::InputSource,
     };
     use ratatui::style::{Modifier, Style};
     #[test]

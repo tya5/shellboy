@@ -407,7 +407,8 @@ fn attempt_diagnostics_read_is_bounded_exact_read_only_and_not_an_aggregate() {
 
 #[test]
 fn saved_request_bytes_are_read_beside_reported_tokens_and_invalid_is_unknown() {
-    use crate::model::wire_bytes::{Category, Label, measure};
+    use crate::model::wire_bytes::{Label, measure};
+    use crate::shared::wire_bytes::Category;
     let mut db = db();
     seed(&mut db, 2, false);
     let wire = json!({"input":[{"role":"user","content":"日本語"}],"model":"m"});

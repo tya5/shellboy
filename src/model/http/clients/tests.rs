@@ -617,7 +617,7 @@ async fn usage_limit_slots_are_connection_bounded_shared_and_expire_on_tokio_clo
     let clients = HttpClients::new(&config);
     assert_eq!(clients.snapshot().entries.len(), 2);
     let one = clients.get("one").unwrap();
-    let fact = crate::model::usage_limit::UsageLimit::parse(
+    let fact = crate::shared::usage_limit::UsageLimit::parse(
         &json!({"error":{
         "type":"usage_limit_reached","resets_in_seconds":3600}}),
         chrono::Utc::now(),
@@ -942,7 +942,7 @@ async fn queued_waiter_deferred_by_usage_limit_reports_the_limit() {
     let queued = tokio::spawn(async move { waiter.wait(&CancellationToken::new()).await });
     tokio::task::yield_now().await;
     // The usage-limit 429 arrives while the request is queued.
-    let fact = crate::model::usage_limit::UsageLimit::parse(
+    let fact = crate::shared::usage_limit::UsageLimit::parse(
         &json!({"error":{"type":"usage_limit_reached","resets_in_seconds":3600}}),
         chrono::Utc::now(),
     )

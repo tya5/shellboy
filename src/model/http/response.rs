@@ -176,7 +176,7 @@ impl HttpModelClient {
         prepared: Result<PreparedResponse, ModelError>,
         cancel: CancellationToken,
         events: Option<mpsc::Sender<ObservedEvent>>,
-        bypass_usage_limit: Option<crate::model::usage_limit::UsageLimit>,
+        bypass_usage_limit: Option<crate::shared::usage_limit::UsageLimit>,
     ) -> Result<ModelResponse, AttemptFailure> {
         self.response_inner(
             || prepared,
@@ -192,7 +192,7 @@ impl HttpModelClient {
         prepare: impl FnOnce() -> Result<PreparedResponse, ModelError> + Send,
         cancel: CancellationToken,
         events: Option<Events>,
-        bypass_usage_limit: Option<crate::model::usage_limit::UsageLimit>,
+        bypass_usage_limit: Option<crate::shared::usage_limit::UsageLimit>,
     ) -> Result<ModelResponse, AttemptFailure> {
         if cancel.is_cancelled() {
             return Err(cancelled().into());
@@ -348,7 +348,7 @@ impl HttpModelClient {
         request: Value,
         tags: &[crate::model::wire_bytes::ItemTag],
         thread: Option<&str>,
-    ) -> Result<Option<crate::model::wire_bytes::InputBytes>, ModelError> {
+    ) -> Result<Option<crate::shared::wire_bytes::InputBytes>, ModelError> {
         if request["input"].as_array().map(Vec::len) != Some(tags.len()) {
             return Ok(None);
         }
@@ -482,7 +482,7 @@ impl HttpModelClient {
                         .get(reqwest::header::RETRY_AFTER)
                         .and_then(|v| v.to_str().ok())
                         .and_then(|v| {
-                            crate::model::usage_limit::UsageLimit::retry_after_header(
+                            crate::shared::usage_limit::UsageLimit::retry_after_header(
                                 v,
                                 chrono::Utc::now(),
                             )
@@ -798,7 +798,7 @@ pub(super) fn parse_retry_after(value: &str) -> Option<std::time::Duration> {
 #[cfg(test)]
 mod admission_tests {
     use super::*;
-    use crate::model::usage_limit::{LimitKind, UsageLimit};
+    use crate::shared::usage_limit::{LimitKind, UsageLimit};
 
     #[tokio::test]
     async fn cancelled_request_wins_over_captured_local_quota_without_sending() {

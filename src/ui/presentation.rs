@@ -1659,7 +1659,7 @@ pub(super) fn history_with_cache(
     (lines, links, sources)
 }
 fn input_kind(node: &UiNode) -> RowKind {
-    use crate::presentation::InputSource;
+    use crate::shared::input_source::InputSource;
     match node.presentation.input_source {
         InputSource::Human => RowKind::Human,
         InputSource::Unknown => RowKind::External,
@@ -1713,7 +1713,7 @@ fn input_metadata(
     node: &UiNode,
     palette: theme::Palette,
 ) -> Option<Span<'static>> {
-    use crate::presentation::InputSource;
+    use crate::shared::input_source::InputSource;
     let mut parts = Vec::new();
     if !matches!(
         node.presentation.input_source,
@@ -3093,7 +3093,7 @@ fn marker_event(kind: &str, state: &str, summary: bool) -> serde_json::Value {
 fn marker_summary_node(event: &serde_json::Value) -> UiNode {
     let payload = serde_json::json!({"text":"要約の本文","source_node_ids":["one","two"]});
     let text = crate::history::text_of_payload(&payload);
-    let facts = crate::presentation::compaction_marker::MarkerFacts::from_event(event).unwrap();
+    let facts = crate::shared::compaction_marker::MarkerFacts::from_event(event).unwrap();
     let mut presentation = crate::presentation::project("summary", &payload, &text, 0);
     presentation.title = facts.render(UiLanguage::Ja);
     presentation.ui_messages.title = Some(Message::CompactionMarker(facts));
@@ -3127,7 +3127,7 @@ mod tests {
                     ..Default::default()
                 };
                 value.role = "user".into();
-                value.presentation.input_source = crate::presentation::InputSource::Parent;
+                value.presentation.input_source = crate::shared::input_source::InputSource::Parent;
                 let original_mark = input_marker(&value);
                 value.presentation.reply_state = Some(state);
                 value.presentation.reply_excerpt = Some("original request".into());
@@ -3959,7 +3959,7 @@ mod tests {
                 1,
                 "trailing blank follows the body source"
             );
-            view.navigation.anchor = crate::ui::ViewAnchor {
+            view.navigation.anchor = crate::shared::draft::ViewAnchor {
                 node_id: Some(actual.into()),
                 char_offset: expected,
             };
@@ -5058,9 +5058,11 @@ mod tests {
             ("rejected", "採用せず", "not adopted"),
             ("unknown", "結果", "outcome"),
         ] {
-            let facts = crate::presentation::compaction_marker::MarkerFacts::from_event(
-                &marker_event("automatic_reduction", state, false),
-            )
+            let facts = crate::shared::compaction_marker::MarkerFacts::from_event(&marker_event(
+                "automatic_reduction",
+                state,
+                false,
+            ))
             .unwrap();
             let text = "回答".to_owned();
             let mut presentation =
@@ -6125,7 +6127,8 @@ mod conversation_item_tests {
         assert!(region.source_node_ids.contains(&"notice".into()));
     }
     use super::*;
-    use crate::presentation::{InputSource, NodePresentation, PresentationBlock, ToolPresentation};
+    use crate::presentation::{NodePresentation, PresentationBlock, ToolPresentation};
+    use crate::shared::input_source::InputSource;
     fn tool(group: &str, status: &str) -> ToolPresentation {
         ToolPresentation {
             group_id: Some(group.into()),

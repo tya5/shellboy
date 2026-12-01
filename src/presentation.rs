@@ -38,6 +38,7 @@ pub mod compaction_marker;
 use crate::terminal_links::valid_link_target as http;
 use events::{attention, event_description};
 
+use crate::shared::input_source::InputSource;
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag};
 use ratatui::{
     style::{Modifier, Style},
@@ -879,18 +880,6 @@ pub enum EventClass {
     Change,
     Attention,
 }
-#[derive(
-    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema,
-)]
-pub enum InputSource {
-    Human,
-    Parent,
-    SelfModel,
-    OtherModel,
-    Revisit,
-    #[default]
-    Unknown,
-}
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ReplyState {
     Pending,
@@ -956,7 +945,7 @@ pub struct NodePresentation {
     /// Skipped, failed or spill-only automatic attempt triggered after this
     /// response (#230); drawn as one note row, never part of the saved body.
     #[serde(skip)]
-    pub compaction_note: Option<compaction_marker::MarkerFacts>,
+    pub compaction_note: Option<crate::shared::compaction_marker::MarkerFacts>,
     /// Branch divergence at this node (#237); drawn as one row after the node.
     #[serde(skip)]
     pub branch_marker: Option<branch_marker::BranchMarker>,

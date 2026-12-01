@@ -59,7 +59,7 @@ fn operation_result_schemas(
     result!("draft.save", DraftSaveResult);
     result!("draft.get", DraftState);
     result!("draft.list", DraftListPage);
-    result!("draft.restore", crate::draft::DraftSnapshot);
+    result!("draft.restore", crate::shared::draft::DraftSnapshot);
     result!("draft.submit", MessageAccepted);
     result!("status", StatusResult);
     result!("model.list", ModelListResult);
@@ -1315,7 +1315,7 @@ record!(MessageSource {
     thread_id: String,
     selection_revision: u64,
     text: String,
-    attachments: Vec<crate::draft::UiAttachment>,
+    attachments: Vec<crate::shared::draft::UiAttachment>,
 });
 record!(OperationCancelResult {
     operation_id: String,
@@ -1564,7 +1564,7 @@ record!(HistoryWindowObservation {
 });
 record!(HistoryWindowCompaction {
     node_id: String,
-    facts: crate::presentation::compaction_marker::MarkerFacts,
+    facts: crate::shared::compaction_marker::MarkerFacts,
 });
 record!(HistoryWindowBranch {
     anchor_node_id: String,
@@ -1586,7 +1586,7 @@ record!(HistoryWindowReceived {
 record!(HistoryWindowSource {
     node_id: String,
     #[serde(skip_serializing_if = "Option::is_none")] created_at: Option<String>,
-    relationship: crate::presentation::InputSource,
+    relationship: crate::shared::input_source::InputSource,
     sender: MessageSender,
     #[serde(skip_serializing_if = "Option::is_none")] reply_state: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")] reply_excerpt: Option<String>
@@ -2103,7 +2103,7 @@ args!(DraftSubmitArgs {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     expected_source_message: Option<String>,
     create: ThreadCreateArgs,
-    draft: Box<crate::draft::DraftSnapshot>,
+    draft: Box<crate::shared::draft::DraftSnapshot>,
     #[serde(default)] #[schemars(with = "NewDelivery")] deliver: Deliver,
 });
 pub const DRAFT_IMAGE_CHUNK_BYTES: usize = 1024 * 1024;
@@ -2191,12 +2191,12 @@ pub type DraftListPage = RecordPage<DraftRecord, DraftListFilters>;
 args!(DraftRestoreArgs { archive_id: String });
 record!(DraftState {
     selection_revision: u64,
-    draft: Option<crate::draft::DraftSnapshot>,
+    draft: Option<crate::shared::draft::DraftSnapshot>,
     view: Option<DraftView>,
     #[serde(default, skip_serializing_if = "Option::is_none")] record: Option<DraftRecord>,
 });
 record!(DraftView {
-    anchor: crate::draft::ViewAnchor,
+    anchor: crate::shared::draft::ViewAnchor,
     follow_tail: bool
 });
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -2215,8 +2215,8 @@ args!(DraftSaveArgs {
     expected_source_message: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     expected_thread_revision: Option<u64>,
-    draft: Box<crate::draft::DraftSnapshot>,
-    anchor: crate::draft::ViewAnchor,
+    draft: Box<crate::shared::draft::DraftSnapshot>,
+    anchor: crate::shared::draft::ViewAnchor,
     follow_tail: bool,
 });
 

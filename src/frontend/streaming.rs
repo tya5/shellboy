@@ -703,7 +703,7 @@ pub(super) async fn rebase(
             },
         ),
     };
-    let anchor = crate::draft::ViewAnchor {
+    let anchor = crate::shared::draft::ViewAnchor {
         node_id: Some(node_id),
         char_offset: offset,
     };

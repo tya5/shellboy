@@ -1,11 +1,11 @@
 //! Complete localized recovery messages; provider facts are never translated.
-use crate::{config::UiLanguage, model::content_filter::ContentFilterFacts, ui::i18n};
+use crate::{config::UiLanguage, shared::content_filter::ContentFilterFacts, ui::i18n};
 
 fn unknown(language: UiLanguage) -> &'static str {
     i18n::local!(language, "不明", "Unknown")
 }
 
-fn fact_value(fact: &crate::model::content_filter::FilterFact, language: UiLanguage) -> String {
+fn fact_value(fact: &crate::shared::content_filter::FilterFact, language: UiLanguage) -> String {
     if fact.recorded {
         fact.value
             .as_ref()

@@ -204,7 +204,8 @@ mod tests {
     use crate::storage::StorageError;
     use crate::{
         app::DataOwner,
-        presentation::{BlockKind, InputSource, NodePresentation, ToolPresentation},
+        presentation::{BlockKind, NodePresentation, ToolPresentation},
+        shared::input_source::InputSource,
     };
     use rusqlite::Connection;
     use serde_json::json;

@@ -152,7 +152,7 @@ mod tests {
         let note = nodes[2].presentation.compaction_note.clone().unwrap();
         assert_eq!(
             note.outcome,
-            crate::presentation::compaction_marker::Outcome::Skipped
+            crate::shared::compaction_marker::Outcome::Skipped
         );
         assert_eq!(note.fired_at, Some(206000));
     }
@@ -162,7 +162,7 @@ mod tests {
         super::super::streams::seal_node(&mut node);
         let plain = node.presentation.projection_stamp;
         assert!(plain.is_some());
-        let facts = crate::presentation::compaction_marker::MarkerFacts::from_event(
+        let facts = crate::shared::compaction_marker::MarkerFacts::from_event(
             &json!({"kind":"automatic_reduction","state":"no_target","metrics":{}}),
         )
         .unwrap();

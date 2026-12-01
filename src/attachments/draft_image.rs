@@ -21,7 +21,7 @@ pub(crate) struct DraftImages {
     pins: HashMap<String, (String, ManagedImage)>,
 }
 impl DraftImages {
-    pub(crate) fn hand_off(&mut self, draft: &crate::ui::DraftSnapshot) {
+    pub(crate) fn hand_off(&mut self, draft: &crate::shared::draft::DraftSnapshot) {
         // The committed draft/attachment reference now protects the file from
         // retention. No second runtime pin or client release is needed.
         for attachment in &draft.attachments {
@@ -438,10 +438,10 @@ mod tests {
             expected_source_message: None,
             expected_thread_revision: None,
             thread_id,
-            draft: Box::new(crate::ui::DraftSnapshot {
+            draft: Box::new(crate::shared::draft::DraftSnapshot {
                 draft_id: "draft".into(),
                 revision: 2,
-                attachments: vec![crate::ui::UiAttachment {
+                attachments: vec![crate::shared::draft::UiAttachment {
                     id: attachment.id.clone(),
                     path: attachment.path,
                     kind: "image".into(),

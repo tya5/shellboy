@@ -1,5 +1,5 @@
 //! Bounded opaque facts from provider filter containers; never a retry policy.
-use serde::{Deserialize, Serialize};
+use crate::shared::content_filter::{ContentFilterFacts, FilterFact};
 use serde_json::Value;
 
 const MAX_FACTS: usize = 32;
@@ -7,23 +7,6 @@ const MAX_VISITS: usize = 512;
 const MAX_DEPTH: usize = 8;
 const MAX_PATH: usize = 192;
 const MAX_VALUE: usize = 128;
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FilterFact {
-    pub path: String,
-    /// None is missing evidence; JSON null remains a provider-returned value.
-    pub value: Option<Value>,
-    pub recorded: bool,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ContentFilterFacts {
-    pub reason: Option<Value>,
-    pub reason_recorded: bool,
-    pub facts: Vec<FilterFact>,
-    pub limited: bool,
-    pub next_actions: Vec<String>,
-}
 
 impl ContentFilterFacts {
     pub fn from_response(raw: &Value) -> Self {

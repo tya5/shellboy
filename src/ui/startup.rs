@@ -2,8 +2,8 @@
 use super::{TerminalSession, i18n, theme};
 use crate::config::UiLanguage;
 use crate::{
-    app::StartupStage,
     protocol::{ApiError, ErrorCode},
+    shared::startup::StartupStage,
 };
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::{
@@ -286,7 +286,7 @@ fn render(
 /// Poll only bounded observations; completion and cleanup stay on async workers.
 pub fn wait<T>(
     session: &mut TerminalSession,
-    stages: &watch::Receiver<crate::app::StartupProgress>,
+    stages: &watch::Receiver<crate::shared::startup::StartupProgress>,
     result: &Receiver<Result<Option<T>, ApiError>>,
     cancel: &CancellationToken,
 ) -> io::Result<Result<Option<T>, ApiError>> {
@@ -294,7 +294,7 @@ pub fn wait<T>(
 }
 pub fn wait_with_termination<T>(
     session: &mut TerminalSession,
-    stages: &watch::Receiver<crate::app::StartupProgress>,
+    stages: &watch::Receiver<crate::shared::startup::StartupProgress>,
     result: &Receiver<Result<Option<T>, ApiError>>,
     cancel: &CancellationToken,
     termination: &super::termination::Termination,
@@ -304,7 +304,7 @@ pub fn wait_with_termination<T>(
 }
 fn wait_inner<T>(
     session: &mut TerminalSession,
-    stages: &watch::Receiver<crate::app::StartupProgress>,
+    stages: &watch::Receiver<crate::shared::startup::StartupProgress>,
     result: &Receiver<Result<Option<T>, ApiError>>,
     cancel: &CancellationToken,
     termination: Option<&super::termination::Termination>,

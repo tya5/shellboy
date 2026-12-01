@@ -16,13 +16,13 @@ pub const ANTHROPIC_VERSION: &str = "2023-06-01";
 #[derive(Default)]
 struct System {
     items: Vec<String>,
-    pieces: Vec<(wire_bytes::Category, u64)>,
+    pieces: Vec<(crate::shared::wire_bytes::Category, u64)>,
 }
 impl System {
     /// Append one item's text, its content parts concatenated in order.
     fn push(&mut self, content: &Value, tag: Option<&ItemTag>) -> Result<(), ModelError> {
         let mut text = String::new();
-        let mut piece = |part: &str, category: Option<wire_bytes::Category>| {
+        let mut piece = |part: &str, category: Option<crate::shared::wire_bytes::Category>| {
             text.push_str(part);
             if let Some(category) = category {
                 self.pieces.push((category, wire_bytes::escaped_len(part)));

@@ -2,6 +2,7 @@
 pub mod activity;
 mod admission;
 mod program_status;
+use crate::shared::draft::{DraftSnapshot, UiAttachment, ViewAnchor};
 use admission::{spawn_read, spawn_work};
 pub(crate) mod browser;
 #[cfg(test)]
@@ -357,7 +358,7 @@ enum BackgroundResult {
     },
     DraftSaved {
         thread_id: String,
-        restored: Option<(String, crate::draft::RestoredSource)>,
+        restored: Option<(String, crate::shared::draft::RestoredSource)>,
         stamp: (String, u64, usize),
         anchor: ViewAnchor,
         follow: bool,
@@ -2083,7 +2084,7 @@ async fn run_client(
                                             draft_id,
                                             revision,
                                             expected_revision,
-                                            source: crate::draft::RestoredSource { message_id: source.message_id, selection_revision: source.selection_revision },
+                                            source: crate::shared::draft::RestoredSource { message_id: source.message_id, selection_revision: source.selection_revision },
                                             text: source.text,
                                             attachments: source.attachments,
                                         },

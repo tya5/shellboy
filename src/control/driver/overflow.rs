@@ -110,7 +110,7 @@ pub(super) async fn retry_or_recover(
     }
     if let Some(fact) = usage_limit {
         error.hint = Some(if control.store.config.recovery.auto_retry_usage_limit
-            && fact.kind == crate::model::usage_limit::LimitKind::UsageLimitReached
+            && fact.kind == crate::shared::usage_limit::LimitKind::UsageLimitReached
         {
             "An eligible wait retries once at the reported reset. To change the selection, use /model."
         } else {
@@ -121,7 +121,7 @@ pub(super) async fn retry_or_recover(
         }
     }
     if failure.error.kind == "incomplete" {
-        let facts = model::content_filter::ContentFilterFacts::from_response(
+        let facts = crate::shared::content_filter::ContentFilterFacts::from_response(
             failure.raw_response.as_ref().unwrap_or(&Value::Null),
         );
         if facts.is_content_filter() {

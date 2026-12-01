@@ -21,7 +21,7 @@ pub(crate) struct Source {
     pub(crate) attempt: String,
     pub(crate) input_tokens: Option<u64>,
     pub(crate) cached_tokens: Option<u64>,
-    pub(crate) input_bytes: Option<crate::model::wire_bytes::InputBytes>,
+    pub(crate) input_bytes: Option<crate::shared::wire_bytes::InputBytes>,
 }
 
 pub(crate) struct Observation {
@@ -34,10 +34,10 @@ impl Observation {
         self,
         items: &[(String, String)],
     ) -> crate::protocol::HistoryWindowUsage {
-        use crate::model::wire_bytes::Category;
         use crate::protocol::{
             HistoryWindowInputBytes, HistoryWindowUsage, HistoryWindowUsageSource,
         };
+        use crate::shared::wire_bytes::Category;
         HistoryWindowUsage {
             node_id: items[self.index].0.clone(),
             sources: self

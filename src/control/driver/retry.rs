@@ -392,8 +392,8 @@ mod tests {
     fn usage_limit_retry_bypass_is_one_shot_and_clears_on_new_generation() {
         let mut budget = RetryBudget::default();
         budget.observe("turn", 1);
-        budget.usage_limit_retry_fact = Some(crate::model::usage_limit::UsageLimit {
-            kind: crate::model::usage_limit::LimitKind::UsageLimitReached,
+        budget.usage_limit_retry_fact = Some(crate::shared::usage_limit::UsageLimit {
+            kind: crate::shared::usage_limit::LimitKind::UsageLimitReached,
             resets_at: chrono::Utc::now().timestamp() + 1,
             limit_window_minutes: None,
             locally_blocked: false,
@@ -402,8 +402,8 @@ mod tests {
         assert!(budget.usage_limit_retry_bypass().is_some());
         budget.clear_usage_limit_retry_bypass();
         assert!(budget.usage_limit_retry_bypass().is_none());
-        budget.usage_limit_retry_fact = Some(crate::model::usage_limit::UsageLimit {
-            kind: crate::model::usage_limit::LimitKind::UsageLimitReached,
+        budget.usage_limit_retry_fact = Some(crate::shared::usage_limit::UsageLimit {
+            kind: crate::shared::usage_limit::LimitKind::UsageLimitReached,
             resets_at: chrono::Utc::now().timestamp() + 1,
             limit_window_minutes: None,
             locally_blocked: false,
@@ -541,8 +541,8 @@ mod tests {
             }
         );
         error.provider_code = None;
-        let mut limit_error = crate::model::usage_limit::UsageLimit {
-            kind: crate::model::usage_limit::LimitKind::UsageLimitReached,
+        let mut limit_error = crate::shared::usage_limit::UsageLimit {
+            kind: crate::shared::usage_limit::LimitKind::UsageLimitReached,
             resets_at: chrono::Utc::now().timestamp() + 1,
             limit_window_minutes: None,
             locally_blocked: false,
@@ -563,8 +563,8 @@ mod tests {
             classify_retry(&limit_error, &limit_facts),
             RetryPolicy::Ineligible
         );
-        limit_error.usage_limit = Some(Box::new(crate::model::usage_limit::UsageLimit {
-            kind: crate::model::usage_limit::LimitKind::UsageLimitReached,
+        limit_error.usage_limit = Some(Box::new(crate::shared::usage_limit::UsageLimit {
+            kind: crate::shared::usage_limit::LimitKind::UsageLimitReached,
             resets_at: chrono::Utc::now().timestamp() + 1,
             limit_window_minutes: None,
             locally_blocked: false,

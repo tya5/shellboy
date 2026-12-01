@@ -1,21 +1,8 @@
 //! Bounded provider reset facts; never infer quotas from prose or usage totals.
 use super::{ModelError, Value};
+use crate::shared::usage_limit::{LimitKind, UsageLimit};
 use chrono::{DateTime, Utc};
-use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum LimitKind {
-    UsageLimitReached,
-    RateLimitRetryAfter,
-}
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct UsageLimit {
-    pub kind: LimitKind,
-    pub resets_at: i64,
-    pub limit_window_minutes: Option<u64>,
-    pub locally_blocked: bool,
-}
 impl UsageLimit {
     #[cfg(test)]
     pub(crate) fn parse(value: &Value, now: DateTime<Utc>) -> Option<Self> {
@@ -138,11 +125,6 @@ impl UsageLimit {
             limit_window_minutes: None,
             locally_blocked: false,
         })
-    }
-    pub fn reset_time(&self) -> String {
-        DateTime::from_timestamp(self.resets_at, 0)
-            .map(|at| at.to_rfc3339())
-            .unwrap_or_else(|| "unknown reset".into())
     }
     pub(crate) fn details(&self) -> Value {
         let mut value = serde_json::to_value(self).expect("fixed facts serialize");

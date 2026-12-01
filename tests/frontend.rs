@@ -4,7 +4,8 @@ use shellboy::{
     control::Control,
     frontend,
     ipc::LocalServer,
-    ui::{DraftSnapshot, ReceiptStatus, UiAction, UiUpdate, ViewAnchor},
+    shared::draft::{DraftSnapshot, ViewAnchor},
+    ui::{ReceiptStatus, UiAction, UiUpdate},
 };
 
 // These legacy wording tests explicitly exercise Japanese UI; data stays original.
@@ -485,7 +486,7 @@ impl frontend::ClipboardBackend for FixtureClipboard {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn clipboard_image_is_leased_then_sent_atomically_and_copy_uses_original_body() {
-    use shellboy::{protocol::*, ui::UiAttachment};
+    use shellboy::{protocol::*, shared::draft::UiAttachment};
     let root = tempfile::tempdir().unwrap();
     let config = root.path().join("config.toml");
     std::fs::write(&config, "default_connection=\"fixture\"\ndefault_model=\"fixture-model\"\n[connections.fixture]\nbase_url=\"http://127.0.0.1:9/v1\"\n[ui]\ncopy_backend=\"osc52\"\n").unwrap();
@@ -2696,7 +2697,7 @@ async fn persisted_output_identity_is_delivered_before_each_history_window() {
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn send_and_edited_send_keep_cwd_and_attachment_validation_order() {
-    use shellboy::ui::UiAttachment;
+    use shellboy::shared::draft::UiAttachment;
     use std::os::unix::ffi::OsStringExt;
     let root = tempfile::tempdir().unwrap();
     let owner = DataOwner::start(None, Some(root.path().join("data")), root.path().into())

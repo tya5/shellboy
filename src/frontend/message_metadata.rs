@@ -11,7 +11,7 @@ use rusqlite::{Connection, params};
 #[cfg(test)]
 struct Metadata {
     created_at: Option<String>,
-    source: crate::presentation::InputSource,
+    source: crate::shared::input_source::InputSource,
     sender_label: Option<String>,
 }
 #[cfg(test)]
@@ -105,8 +105,8 @@ fn read(
 mod tests {
     use super::*;
     use crate::history::window_facts::message_sources::{RECEIPTS_AT_STAMP, STAMP_CANDIDATES};
-    use crate::presentation::InputSource;
     use crate::protocol::ErrorCode;
+    use crate::shared::input_source::InputSource;
     fn fixture() -> Connection {
         let db = Connection::open_in_memory().unwrap();
         db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();

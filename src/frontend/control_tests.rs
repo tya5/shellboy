@@ -1,4 +1,7 @@
-use crate::ui::{DraftSnapshot, UiAction, ViewAnchor, actions};
+use crate::{
+    shared::draft::{DraftSnapshot, ViewAnchor},
+    ui::{UiAction, actions},
+};
 
 #[test]
 fn unexpected_no_rows_is_not_reclassified_as_a_missing_ui_target() {
@@ -1711,7 +1714,10 @@ async fn slash_queue_rejection_and_domain_error_recover_input_but_success_releas
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn send_preparation_failure_keeps_newer_input_and_the_original_snapshot() {
-    use crate::ui::{ReceiptStatus, UiAttachment, UiState, UiUpdate};
+    use crate::{
+        shared::draft::UiAttachment,
+        ui::{ReceiptStatus, UiState, UiUpdate},
+    };
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
     let (root, owner, control, server) = fixture().await;
     let (sender, receiver) = actions::channel(16);

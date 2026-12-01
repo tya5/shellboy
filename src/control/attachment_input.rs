@@ -1,5 +1,6 @@
 //! Bind each current attachment version at its immutable source content slot.
-use crate::model::wire_bytes::{Category, ItemTag};
+use crate::model::wire_bytes::ItemTag;
+use crate::shared::wire_bytes::Category;
 use crate::{
     attachments::PreparedAttachments,
     protocol::{ApiError, ErrorCode},

@@ -1,7 +1,7 @@
 //! Bounded compaction facts attached to exact selected history nodes.
 use crate::{
-    presentation::compaction_marker::MarkerFacts,
     protocol::{CompactListArgs, HistoryWindowCompaction},
+    shared::compaction_marker::MarkerFacts,
     storage::StorageError,
 };
 use rusqlite::Connection;

@@ -1,5 +1,6 @@
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{Terminal, backend::TestBackend};
+use shellboy::shared::draft::{EditRequestTarget, UiAttachment, ViewAnchor};
 use shellboy::{
     config::{Config, Connection},
     protocol::{ApiError, ErrorCode},
@@ -1255,7 +1256,7 @@ fn accepted_snapshot_releases_body_and_restores_from_correlated_immutable_source
         other => panic!("{other:?}"),
     };
     ui.apply(UiUpdate::RestoredSnapshot {
-        source: shellboy::draft::RestoredSource {
+        source: shellboy::shared::draft::RestoredSource {
             message_id: "immutable-message".into(),
             selection_revision: 17,
         },
@@ -1282,7 +1283,7 @@ fn accepted_snapshot_releases_body_and_restores_from_correlated_immutable_source
     text(&mut ui, "new typing");
     let edited = ui.view().draft.text.clone();
     ui.apply(UiUpdate::RestoredSnapshot {
-        source: shellboy::draft::RestoredSource {
+        source: shellboy::shared::draft::RestoredSource {
             message_id: "immutable-message".into(),
             selection_revision: 17,
         },

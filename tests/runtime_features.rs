@@ -3509,9 +3509,10 @@ async fn headless_native_cutpoint_helper() {
     };
     let desired = cut.clone();
     let callback = |stage| {
-        if (desired == "startup_database" && stage == shellboy::app::StartupStage::Database)
+        if (desired == "startup_database"
+            && stage == shellboy::shared::startup::StartupStage::Database)
             || (desired == "startup_interrupted"
-                && stage == shellboy::app::StartupStage::InterruptedWork)
+                && stage == shellboy::shared::startup::StartupStage::InterruptedWork)
         {
             pause();
         }
@@ -6843,7 +6844,7 @@ async fn content_filter_recovery_readback_and_real_ui_are_bilingual_and_keep_unk
                 for readback in [turn, run] {
                     let hint = readback["recovery_hint"].as_str().unwrap();
                     let error: ApiError = serde_json::from_str(hint).unwrap();
-                    let facts: shellboy::model::content_filter::ContentFilterFacts =
+                    let facts: shellboy::shared::content_filter::ContentFilterFacts =
                         serde_json::from_value(error.details.unwrap()["content_filter"].clone())
                             .unwrap();
                     assert!(facts.is_content_filter());

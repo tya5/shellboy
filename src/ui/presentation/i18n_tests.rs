@@ -197,7 +197,7 @@ fn recovery_keeps_unique_saved_guidance_after_typed_facts() {
             recovery: Some(RecoverySnapshot {
                 message: "Saved provider reason".into(),
                 content_filter: Some(
-                    crate::model::content_filter::ContentFilterFacts::from_response(
+                    crate::shared::content_filter::ContentFilterFacts::from_response(
                         &json!({"incomplete_details":{"reason":"content_filter"}}),
                     ),
                 ),
@@ -569,8 +569,8 @@ fn activity_fixture(
         snapshot.recovery = Some(super::super::activity::RecoverySnapshot {
             stage: "request".into(),
             message: "Synthetic limit".into(),
-            usage_limit: Some(crate::model::usage_limit::UsageLimit {
-                kind: crate::model::usage_limit::LimitKind::UsageLimitReached,
+            usage_limit: Some(crate::shared::usage_limit::UsageLimit {
+                kind: crate::shared::usage_limit::LimitKind::UsageLimitReached,
                 resets_at: 1_800_000_000,
                 limit_window_minutes: Some(60),
                 locally_blocked: true,
@@ -740,7 +740,7 @@ fn resumed_saved_failure_count_and_raw_reason_survive_provenance_in_both_languag
 #[test]
 fn content_filter_banner_keeps_provider_category_and_recovery_actions_in_both_languages() {
     use crate::ui::activity::{ActivitySnapshot, RecoverySnapshot};
-    let facts = crate::model::content_filter::ContentFilterFacts::from_response(&json!({
+    let facts = crate::shared::content_filter::ContentFilterFacts::from_response(&json!({
         "incomplete_details":{"reason":"content_filter"},
         "content_filter_results":{"protected_material_code":{"filtered":true,"detected":true}}
     }));

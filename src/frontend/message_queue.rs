@@ -22,7 +22,7 @@ pub(super) fn submission_snapshot(
             text: text.into(),
             cursor: text.len(),
             attachments: attachments.to_vec(),
-            edit: edit.map(|(thread, node)| EditRequestTarget {
+            edit: edit.map(|(thread, node)| crate::shared::draft::EditRequestTarget {
                 thread_id: thread.into(),
                 node_id: node.into(),
                 run_id: None,
@@ -470,7 +470,7 @@ mod tests {
         let first = DraftSnapshot {
             text: "first".into(),
             cursor: 5,
-            folds: vec![PasteFold {
+            folds: vec![crate::shared::draft::PasteFold {
                 id: 1,
                 start: 0,
                 end: 5,

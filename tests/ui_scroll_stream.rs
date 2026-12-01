@@ -88,7 +88,7 @@ fn completed_prose_stream_cannot_remain_in_the_selected_path_ordinal_cache() {
                 assert_eq!(request.source.text, prose);
                 Some((
                     request.view_revision,
-                    shellboy::ui::ViewAnchor {
+                    shellboy::shared::draft::ViewAnchor {
                         node_id: Some(request.node_id),
                         char_offset: request.anchor.char_offset,
                     },
@@ -445,7 +445,7 @@ fn completion_rebases_a_paused_anchor_inside_streamed_code() {
                 assert_eq!(request.source.text, answer);
                 Some((
                     request.view_revision,
-                    shellboy::ui::ViewAnchor {
+                    shellboy::shared::draft::ViewAnchor {
                         node_id: Some(request.node_id),
                         char_offset: request.anchor.char_offset,
                     },

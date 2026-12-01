@@ -1994,7 +1994,7 @@ pub(crate) fn register_vec() -> Result<(), StorageError> {
 }
 
 struct StartupDbTrace<'a> {
-    stage: crate::app::StartupStage,
+    stage: crate::shared::startup::StartupStage,
     start: Instant,
     version: Option<u32>,
     diagnostics: Option<&'a crate::diagnostics::Diagnostics>,
@@ -2003,7 +2003,7 @@ struct StartupDbTrace<'a> {
 impl StartupDbTrace<'_> {
     fn next(
         &mut self,
-        stage: crate::app::StartupStage,
+        stage: crate::shared::startup::StartupStage,
         version: Option<u32>,
         migration: Option<(u32, u32)>,
     ) {
@@ -2037,7 +2037,8 @@ impl Drop for StartupDbTrace<'_> {
 #[cfg(test)]
 #[tokio::test]
 async fn startup_stage_database_transitions_remain_readable_before_ready() {
-    use crate::app::{OwnerLock, StartupStage::*, startup_stage};
+    use crate::app::{OwnerLock, startup_stage};
+    use crate::shared::startup::StartupStage::*;
     let directory = tempfile::tempdir().unwrap();
     let _owner = OwnerLock::acquire(directory.path()).unwrap();
     let progress = startup_stage::DbProgress {
@@ -2072,7 +2073,7 @@ fn open_connection(
     diagnostics: Option<&crate::diagnostics::Diagnostics>,
     clean_shutdown: bool,
 ) -> Result<Connection, StorageError> {
-    use crate::app::StartupStage;
+    use crate::shared::startup::StartupStage;
     let trace = std::cell::RefCell::new(StartupDbTrace {
         stage: StartupStage::Database,
         start: Instant::now(),
@@ -2096,7 +2097,7 @@ fn open_at_startup(
     trace: &std::cell::RefCell<StartupDbTrace<'_>>,
     clean_shutdown: bool,
 ) -> Result<Connection, StorageError> {
-    use crate::app::StartupStage;
+    use crate::shared::startup::StartupStage;
     register_vec()?;
     let mut connection = Connection::open_with_flags(
         path,

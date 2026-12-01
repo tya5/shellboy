@@ -138,7 +138,7 @@ pub(super) async fn http_error_observed(
             usage_limit: std::str::from_utf8(&body)
                 .ok()
                 .and_then(|text| {
-                    crate::model::usage_limit::UsageLimit::text_for_status(
+                    crate::shared::usage_limit::UsageLimit::text_for_status(
                         text,
                         chrono::Utc::now(),
                         Some(status),

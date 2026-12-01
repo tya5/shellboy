@@ -151,8 +151,8 @@ pub struct RecoveryStageDetails {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RecoverySnapshot {
     pub resolved: bool,
-    pub usage_limit: Option<crate::model::usage_limit::UsageLimit>,
-    pub content_filter: Option<crate::model::content_filter::ContentFilterFacts>,
+    pub usage_limit: Option<crate::shared::usage_limit::UsageLimit>,
+    pub content_filter: Option<crate::shared::content_filter::ContentFilterFacts>,
     pub stage: String,
     pub stage_kind: Option<RecoveryStage>,
     pub stage_details: Option<RecoveryStageDetails>,
@@ -211,8 +211,8 @@ impl RecoverySnapshot {
         let limit = self.usage_limit?;
         let at = chrono::DateTime::from_timestamp(limit.resets_at, 0)?;
         let kind = match limit.kind {
-            crate::model::usage_limit::LimitKind::UsageLimitReached => FooterText::UsageLimit,
-            crate::model::usage_limit::LimitKind::RateLimitRetryAfter => FooterText::RateLimit,
+            crate::shared::usage_limit::LimitKind::UsageLimitReached => FooterText::UsageLimit,
+            crate::shared::usage_limit::LimitKind::RateLimitRetryAfter => FooterText::RateLimit,
         }
         .localized(language);
         Some(match limit.limit_window_minutes {
@@ -232,8 +232,8 @@ impl RecoverySnapshot {
         let limit = self.usage_limit?;
         let at = chrono::DateTime::from_timestamp(limit.resets_at, 0)?;
         let kind = match limit.kind {
-            crate::model::usage_limit::LimitKind::UsageLimitReached => FooterText::UsageLimit,
-            crate::model::usage_limit::LimitKind::RateLimitRetryAfter => FooterText::RateLimit,
+            crate::shared::usage_limit::LimitKind::UsageLimitReached => FooterText::UsageLimit,
+            crate::shared::usage_limit::LimitKind::RateLimitRetryAfter => FooterText::RateLimit,
         };
         Some(crate::ui::text_width::glyphs::formatted!(
             "{} · {} UTC{}",
@@ -420,7 +420,7 @@ impl ActivityView {
                                     + string_vec_bytes(&f.next_actions)
                                     + f.facts.capacity()
                                         * std::mem::size_of::<
-                                            crate::model::content_filter::FilterFact,
+                                            crate::shared::content_filter::FilterFact,
                                         >()
                                     + f.facts
                                         .iter()

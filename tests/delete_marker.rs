@@ -126,7 +126,7 @@ async fn facts(store: &Store) -> (i64, i64, i64, String) {
 
 #[tokio::test]
 async fn deletion_returns_exact_targets_and_removes_access_to_saved_composition() {
-    use shellboy::draft::{DraftSnapshot, ViewAnchor};
+    use shellboy::shared::draft::{DraftSnapshot, ViewAnchor};
 
     let (_dir, store, thread) = fixture().await;
     let save = Command::DraftSave(DraftSaveArgs {

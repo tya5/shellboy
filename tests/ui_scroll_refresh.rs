@@ -7,7 +7,8 @@ use shellboy::{
         BlockKind, NodePresentation, OutputStream, PresentationBlock, PresentationField,
         PresentationKind,
     },
-    ui::{UiNode, UiState, UiUpdate, ViewAnchor, draw},
+    shared::draft::ViewAnchor,
+    ui::{UiNode, UiState, UiUpdate, draw},
 };
 
 fn tool_node(raw: bool) -> UiNode {

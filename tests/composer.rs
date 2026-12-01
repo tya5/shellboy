@@ -1,5 +1,6 @@
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{Terminal, backend::TestBackend};
+use shellboy::shared::draft::{PasteFold, UiAttachment};
 use shellboy::{config::Config, ui::*};
 use unicode_width::UnicodeWidthStr;
 

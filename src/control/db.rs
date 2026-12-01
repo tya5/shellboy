@@ -3041,7 +3041,7 @@ fn message_source(
         .map_err(sql_error)?;
     let attachments = rows
         .query_map(params![thread, message], |r| {
-            Ok(crate::draft::UiAttachment {
+            Ok(crate::shared::draft::UiAttachment {
                 id: r.get(0)?,
                 path: PathBuf::from(r.get::<_, String>(1)?),
                 kind: r.get(2)?,
@@ -4377,12 +4377,12 @@ mod receipt_wait_tests {
             expected_source_message: None,
             expected_thread_revision: None,
             thread_id: thread_id.clone(),
-            draft: Box::new(crate::draft::DraftSnapshot {
+            draft: Box::new(crate::shared::draft::DraftSnapshot {
                 revision: 2,
                 text: "current".into(),
                 ..Default::default()
             }),
-            anchor: crate::draft::ViewAnchor::default(),
+            anchor: crate::shared::draft::ViewAnchor::default(),
             follow_tail: false,
         };
         store

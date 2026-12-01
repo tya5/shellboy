@@ -48,7 +48,7 @@ struct Snapshot {
     cache_comparison_response_id: Option<String>,
     cache_diagnostics_enabled: bool,
     /// Measured bytes of this attempt's request body (#186), set at preparation.
-    input_bytes: Option<crate::model::wire_bytes::InputBytes>,
+    input_bytes: Option<crate::shared::wire_bytes::InputBytes>,
     effort: Option<String>,
     /// The Thread's own output limit; `None` keeps the connection value.
     max_tokens: Option<u64>,
