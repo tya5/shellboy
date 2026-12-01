@@ -579,7 +579,8 @@ async fn per_file_failure_continues_conversation_and_zero_cache_does_not_reject(
     config.limits.attachment_request_bytes = 8;
     let f = Fixture::new(config).await;
     f.add("valid", b"1234").await;
-    f.add("huge", b"1234567890").await;
+    f.add("growing", b"1234").await;
+    std::fs::write(f.path.join("growing"), b"1234567890").unwrap();
     let result = f.prepare().await;
     assert_eq!(result.manifest[0].state, "ready");
     assert_eq!(result.manifest[1].state, "unavailable");

@@ -692,6 +692,67 @@ async fn ordered_draft(
     (thread, accepted)
 }
 
+#[tokio::test]
+async fn attachment_add_refuses_an_oversized_file_without_registering_it() {
+    let root = tempfile::tempdir().unwrap();
+    let (url, _receive, server) = proxy().await;
+    let owner = owner(root.path(), &url).await;
+    let control = Control::new(&owner, root.path().into());
+    let created = request(&control, Command::ThreadCreate(defaults())).await;
+    let thread = created["thread_id"].as_str().unwrap();
+    let path = root.path().join("image.png");
+    let limit = shellboy::config::Config::default()
+        .limits
+        .attachment_file_bytes;
+    let file = std::fs::File::create(&path).unwrap();
+    let add = || {
+        Command::AttachmentAdd(AttachmentAddArgs {
+            thread_id: Some(thread.into()),
+            path: path.to_str().unwrap().into(),
+            kind: AttachmentKind::Image,
+        })
+    };
+    let list = || {
+        Command::AttachmentList(AttachmentListArgs {
+            thread_id: Some(thread.into()),
+            attachment_ids: None,
+            limit: DEFAULT_LIST_LIMIT,
+            cursor: None,
+        })
+    };
+
+    file.set_len(limit + 1).unwrap();
+    let refused = control
+        .request(Request::new(operation(&control), add()))
+        .await;
+    let error = refused.error.expect("oversized attachment is refused");
+    assert_eq!(error.code, ErrorCode::InputLimit);
+    let details = error.details.unwrap();
+    assert_eq!(details["actual_bytes"], limit + 1);
+    assert_eq!(details["limit_bytes"], limit);
+    assert!(
+        request(&control, list()).await["items"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+
+    file.set_len(limit).unwrap();
+    drop(file);
+    let added = request(&control, add()).await;
+    let id = added[0]["attachment_id"].as_str().unwrap();
+    let listed = request(&control, list()).await;
+    assert!(
+        listed["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["attachment_id"] == id)
+    );
+    owner.shutdown().await.unwrap();
+    server.abort();
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn original_order_survives_multiple_turns_and_manifest_matches_real_http_positions() {
     let root = tempfile::tempdir().unwrap();

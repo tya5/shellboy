@@ -419,8 +419,11 @@ impl AttachmentService {
                         .ok()
                         .filter(|m| m.is_file())
                         .map(|m| m.len());
+                    if let Some(actual) = bytes {
+                        check_attachment_file_size(actual, file_limit)?;
+                    }
                     total = total
-                        .checked_add(bytes.filter(|bytes| *bytes <= file_limit).unwrap_or(0))
+                        .checked_add(bytes.unwrap_or(0))
                         .ok_or_else(|| io_error("Attachment byte count overflow"))?;
                     result.push(PlannedAttachment {
                         path,
@@ -1180,6 +1183,18 @@ pub fn record_prepared_tx(
     Ok(())
 }
 
+fn check_attachment_file_size(actual: u64, limit: u64) -> Result<(), ApiError> {
+    if actual > limit {
+        return Err(ApiError::new(
+            ErrorCode::InputLimit,
+            "Attachment exceeds the single-file raw-byte limit",
+        )
+        .hint("Use shellboy attach PATH with a smaller file.")
+        .details(json!({"actual_bytes": actual, "limit_bytes": limit})));
+    }
+    Ok(())
+}
+
 fn open_attachment(path: &Path, limit: u64) -> Result<(File, Signature), ApiError> {
     let meta = std::fs::metadata(path).map_err(|e| io_error(e.to_string()))?;
     if !meta.is_file() {
@@ -1190,13 +1205,7 @@ fn open_attachment(path: &Path, limit: u64) -> Result<(File, Signature), ApiErro
     if !meta.is_file() {
         return Err(io_error("Attachment path is not a regular file").hint(ATTACH_HELP));
     }
-    if meta.len() > limit {
-        return Err(ApiError::new(
-            ErrorCode::InputLimit,
-            "Attachment exceeds the single-file raw-byte limit",
-        )
-        .hint("Use shellboy attach PATH with a smaller file."));
-    }
+    check_attachment_file_size(meta.len(), limit)?;
     Ok((
         file,
         Signature {
