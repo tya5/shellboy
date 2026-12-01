@@ -463,6 +463,10 @@ async fn live_connections_run_pins_proactive_threshold_and_summary_endpoint() {
     }).await.unwrap();
 }
 
+fn file_layer(id: &str, order: i64, path: &std::path::Path) -> serde_json::Value {
+    json!({"id": id, "owner": "user", "order": order, "source": {"inclusion": "full", "path": path}})
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn extra_instructions_live_update_waits_for_next_turn_and_saved_sources_are_visible() {
     crate::test_watchdog::watchdog("extra instruction live Turn snapshot", async {
@@ -475,14 +479,14 @@ async fn extra_instructions_live_update_waits_for_next_turn_and_saved_sources_ar
         std::fs::write(&common,"global instruction old").unwrap();
         std::fs::write(&next,"global instruction new").unwrap();
         std::fs::write(root.path().join("AGENTS.md"),"thread role instructions").unwrap();
-        let changed=edit(&control,vec![change("extra_instructions",json!([common]))]).await;
+        let changed=edit(&control,vec![change("instruction_layers",json!([file_layer("user.common", 0, &common)]))]).await;
         assert_eq!(changed["restart_required"],false);
         assert_eq!(changed["applied_to_running_owner"],true);
         let target=thread(&control).await;
         send(&control,&target,"first turn").await;
         let first=incoming(&control,&mut receive).await;
         assert!(first.body.to_string().contains("global instruction old"));
-        edit(&control,vec![change("extra_instructions",json!([next]))]).await;
+        edit(&control,vec![change("instruction_layers",json!([file_layer("user.common", 0, &next)]))]).await;
         std::fs::write(&common,"must not appear in existing turn").unwrap();
         first.reply.send((200,json!({"id":"extra-tool","status":"completed","output":[{
             "type":"function_call","call_id":"extra-tool","name":"shell","arguments":json!({"command":"echo synthetic-extra-instructions"}).to_string()
@@ -523,14 +527,14 @@ async fn extra_instructions_missing_file_warns_without_blocking_the_run() {
 
         let config = root.path().join("config.toml");
         let old = std::fs::read_to_string(&config).unwrap();
-        let desired = json!([missing, common]);
-        let hand_edited = format!("extra_instructions = {desired}\n{old}");
-        std::fs::write(&config, &hand_edited).unwrap();
-        let applied = edit(&control, vec![change("extra_instructions", desired)]).await;
+        let desired = json!([file_layer("user.missing", 0, &missing), file_layer("user.common", 1, &common)]);
+        let edited = shellboy::config_edit::edit_text(&old, &[change("instruction_layers", desired.clone())]).unwrap();
+        std::fs::write(&config, &edited).unwrap();
+        let applied = edit(&control, vec![change("instruction_layers", desired)]).await;
         assert_eq!(applied["written"], false);
         assert_eq!(applied["applied_to_running_owner"], true);
         assert_eq!(applied["restart_required"], false);
-        assert_eq!(std::fs::read_to_string(&config).unwrap(), hand_edited);
+        assert_eq!(std::fs::read_to_string(&config).unwrap(), edited);
 
         let target = thread(&control).await;
         send(&control, &target, "continue with readable guidance").await;

@@ -13,6 +13,54 @@ use std::{
 };
 use tokio::sync::Semaphore;
 
+/// A declaration in its owning store; scope is supplied by the store key.
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Layer {
+    pub id: String,
+    pub owner: LayerOwner,
+    pub order: i64,
+    pub source: LayerSource,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LayerOwner {
+    User,
+    Studio,
+}
+
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
+#[serde(tag = "inclusion", rename_all = "snake_case", deny_unknown_fields)]
+pub enum LayerSource {
+    Full { path: PathBuf },
+}
+
+impl Layer {
+    pub(crate) fn validate_global(&self) -> Result<(), &'static str> {
+        let prefix = match self.owner {
+            LayerOwner::User => "user.",
+            LayerOwner::Studio => "studio.",
+        };
+        if self.id.len() > 256
+            || self.id == "user.agents"
+            || !self.id.strip_prefix(prefix).is_some_and(|tail| {
+                !tail.is_empty()
+                    && tail
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+            })
+        {
+            return Err("instruction layer ID must be qualified by its owner");
+        }
+        let LayerSource::Full { path } = &self.source;
+        if !path.is_absolute() || path.to_str().is_none() || path.as_os_str().len() > 4096 {
+            return Err("instruction file path must be absolute UTF-8 and at most 4096 bytes");
+        }
+        Ok(())
+    }
+}
+
 const MAX_INSTRUCTION_BYTES: u64 = 8 * 1024 * 1024;
 #[derive(Clone, Debug)]
 pub struct InstructionSnapshot {
@@ -107,11 +155,11 @@ impl InstructionLoader {
         .await
     }
     /// Compose all explicitly configured files in the existing bounded file lane.
-    pub(crate) async fn prepare_with_extra(
+    pub(crate) async fn prepare_with_global_layers(
         &self,
         cwd: PathBuf,
         source_path: PathBuf,
-        extra: Vec<PathBuf>,
+        mut extra: Vec<Layer>,
     ) -> Result<
         (
             Option<InstructionSnapshot>,
@@ -126,10 +174,13 @@ impl InstructionLoader {
         self.file_work(move || {
             let mut files = Vec::new();
             let mut warnings = Vec::new();
-            for path in extra {
+            extra.sort_by(|a, b| a.order.cmp(&b.order).then_with(|| a.id.cmp(&b.id)));
+            for layer in extra {
+                let LayerSource::Full { path } = layer.source;
                 match read_extra(&path) {
                     Ok(body) => files.push(serde_json::json!({
-                        "path": path, "hash": crate::digest::sha256_hex(&body),
+                        "id": layer.id, "owner": layer.owner, "order": layer.order,
+                        "inclusion": "full", "path": path, "hash": crate::digest::sha256_hex(&body),
                         "bytes": body.len(), "body": body,
                     })),
                     Err(reason) => warnings.push(crate::protocol::InstructionWarning {
@@ -360,6 +411,19 @@ pub(crate) fn bundle(body: &str) -> Option<serde_json::Value> {
 mod extra_tests {
     use super::*;
 
+    fn layers(paths: Vec<PathBuf>) -> Vec<Layer> {
+        paths
+            .into_iter()
+            .enumerate()
+            .map(|(i, path)| Layer {
+                id: format!("user.test-{i}"),
+                owner: LayerOwner::User,
+                order: i as i64,
+                source: LayerSource::Full { path },
+            })
+            .collect()
+    }
+
     #[tokio::test]
     async fn extra_instructions_are_explicit_ordered_stable_and_refreshed_only_on_prepare() {
         let root = tempfile::tempdir().unwrap();
@@ -371,27 +435,27 @@ mod extra_tests {
         std::fs::write(&two, "user guide").unwrap();
         let loader = InstructionLoader::new(&Config::default());
         let no_extra = loader
-            .prepare_with_extra(root.path().into(), local.clone(), vec![])
+            .prepare_with_global_layers(root.path().into(), local.clone(), vec![])
             .await
             .unwrap()
             .0
             .unwrap();
         assert_eq!(&*no_extra.body, "thread role");
         let first = loader
-            .prepare_with_extra(
+            .prepare_with_global_layers(
                 root.path().into(),
                 local.clone(),
-                vec![one.clone(), two.clone()],
+                layers(vec![one.clone(), two.clone()]),
             )
             .await
             .unwrap()
             .0
             .unwrap();
         let same = loader
-            .prepare_with_extra(
+            .prepare_with_global_layers(
                 root.path().into(),
                 local.clone(),
-                vec![one.clone(), two.clone()],
+                layers(vec![one.clone(), two.clone()]),
             )
             .await
             .unwrap()
@@ -405,7 +469,11 @@ mod extra_tests {
         assert_eq!(captured["local"], "thread role");
         std::fs::write(&one, "changed").unwrap();
         let next = loader
-            .prepare_with_extra(root.path().into(), local.clone(), vec![one.clone(), two])
+            .prepare_with_global_layers(
+                root.path().into(),
+                local.clone(),
+                layers(vec![one.clone(), two]),
+            )
             .await
             .unwrap()
             .0
@@ -414,7 +482,7 @@ mod extra_tests {
         assert_eq!(bundle(&first.body).unwrap(), captured);
         std::fs::remove_file(&local).unwrap();
         let missing_local = loader
-            .prepare_with_extra(root.path().into(), local, vec![one])
+            .prepare_with_global_layers(root.path().into(), local, layers(vec![one]))
             .await
             .unwrap()
             .0
@@ -433,17 +501,17 @@ mod extra_tests {
         std::fs::write(path("invalid"), [255]).unwrap();
         let loader = InstructionLoader::new(&Config::default());
         let (snapshot, warnings) = loader
-            .prepare_with_extra(
+            .prepare_with_global_layers(
                 root.path().into(),
                 path("AGENTS.md"),
-                vec![
+                layers(vec![
                     path("missing"),
                     path("one"),
                     path("big"),
                     root.path().into(),
                     path("invalid"),
                     path("two"),
-                ],
+                ]),
             )
             .await
             .unwrap();
@@ -467,10 +535,10 @@ mod extra_tests {
     }
 
     #[test]
-    fn extra_instructions_config_requires_bounded_absolute_paths() {
-        assert!(Config::parse("extra_instructions=['relative.md']").is_err());
+    fn instruction_layers_require_bounded_absolute_paths() {
+        assert!(Config::parse("extra_instructions=[]").is_err());
         let config = Config {
-            extra_instructions: vec![std::env::temp_dir().join("guide.md"); 9],
+            instruction_layers: layers(vec![PathBuf::from("relative.md")]),
             ..Config::default()
         };
         assert!(config.validate().is_err());

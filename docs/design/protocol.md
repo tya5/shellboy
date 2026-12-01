@@ -1234,7 +1234,7 @@ The actual decision never calls these COUNT queries, even before its short write
 
 ## #270 common instruction configuration and inspection
 
-The root configuration field `extra_instructions` is an ordered array of absolute UTF-8 file paths, default `[]`.
+The root configuration field `instruction_layers` is a list of declarations, default `[]`. File layers carry an owner-qualified ID, owner, order, and a full source with an absolute UTF-8 file path.
 `config.get` exposes it and hash-checked `config.set` accepts its replacement. Path/list validation occurs before
 writing; file readability and captured-content bounds are checked during Turn preparation. Runtime edits report
 `applied_to_running_owner: true`, `restart_required: false` for this field; independent mixed-field flags retain

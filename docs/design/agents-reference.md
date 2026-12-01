@@ -62,7 +62,7 @@ not change explicit selection, missing/empty-file behavior or instruction roles.
 
 ## Configured common instructions (#270)
 
-`extra_instructions = ["/absolute/path/to/common.md"]` is an ordered, opt-in owner-wide list. No directory is
+`instruction_layers` is an ordered, opt-in owner-wide list of declarations. No directory is
 searched, linked file expanded, or conventional global filename implicitly loaded. Paths must be absolute UTF-8,
 at most 4096 bytes each; at most eight entries are accepted. Each file must be regular, UTF-8 and at most 8192 bytes
 of captured content, including an empty file. This bounds extra content to 64 KiB. Symlinks to regular files follow

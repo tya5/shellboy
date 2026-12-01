@@ -3390,18 +3390,18 @@ async fn extra_instruction_warning_survives_snapshot_replay_and_live_config_reco
     let missing = root.path().join("missing.md");
     let good = root.path().join("good.md");
     std::fs::write(&good, "valid common instructions").unwrap();
+    let layers = json!([
+        {"id":"user.missing","owner":"user","order":0,"source":{"inclusion":"full","path":missing}},
+        {"id":"user.good","owner":"user","order":1,"source":{"inclusion":"full","path":good}},
+    ]);
     let changes = vec![ConfigChange {
-        field: "extra_instructions".into(),
-        value: Some(json!([missing, good])),
+        field: "instruction_layers".into(),
+        value: Some(layers),
     }];
-    let edited = format!(
-        "extra_instructions = [ {}, {} ] # hand-edited\n{}",
-        json!(missing),
-        json!(good),
-        std::fs::read_to_string(&path).unwrap()
-    );
+    let edited =
+        crate::config_edit::edit_text(&std::fs::read_to_string(&path).unwrap(), &changes).unwrap();
     std::fs::write(&path, &edited).unwrap();
-    assert!(control.store.config.current().extra_instructions.is_empty());
+    assert!(control.store.config.current().instruction_layers.is_empty());
     let hash = crate::digest::sha256_hex(&edited);
     let applied = crate::config_edit::apply_live(
         &path,
@@ -3412,7 +3412,7 @@ async fn extra_instruction_warning_survives_snapshot_replay_and_live_config_reco
     )
     .unwrap();
     assert_eq!(applied.result["written"], false);
-    assert_eq!(applied.result["changes"][0]["field"], "extra_instructions");
+    assert_eq!(applied.result["changes"][0]["field"], "instruction_layers");
     assert_eq!(applied.result["applied_to_running_owner"], true);
     assert_eq!(applied.result["restart_required"], false);
     let again = crate::config_edit::apply_live(
