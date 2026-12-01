@@ -237,13 +237,13 @@ fn observation(
     (read_sequence, root_count): (u64, Option<(u64, bool)>),
 ) -> Result<ThreadListPage> {
     let archive = match args.archived {
-        ArchivedFilter::Exclude => " AND archived_at IS NULL",
+        ArchivedFilter::Exclude => " AND (archived_at IS NOT NULL)=0",
         ArchivedFilter::Include => "",
-        ArchivedFilter::Only => " AND archived_at IS NOT NULL",
+        ArchivedFilter::Only => " AND (archived_at IS NOT NULL)=1",
     };
     let mut has_children = connection
         .prepare_cached(&format!(
-            "SELECT EXISTS(SELECT 1 FROM thread INDEXED BY thread_parent
+            "SELECT EXISTS(SELECT 1 FROM thread INDEXED BY thread_child_page
          WHERE parent_thread_id=?1 AND deleted_at IS NULL{archive})"
         ))
         .map_err(sql_error)?;
@@ -348,17 +348,11 @@ fn scan_page(
             }
             binds.extend(filter.cwd.iter().map(|cwd| cwd as &dyn rusqlite::ToSql));
             binds.extend(root_json.iter().map(|ids| ids as &dyn rusqlite::ToSql));
-            binds.extend(
-                args.parent
-                    .iter()
-                    .map(|parent| parent as &dyn rusqlite::ToSql),
-            );
             thread_summary::updated_candidate_sql(
                 args.archived,
                 position.is_some(),
                 filter.cwd.is_some(),
                 root_json.is_some(),
-                args.parent.is_some(),
             )
         }
         ThreadListOrder::Created => {
@@ -810,6 +804,46 @@ mod tests {
     }
 
     #[test]
+    fn child_pages_and_archive_visibility_do_not_scan_sibling_ranges() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        db.execute_batch(
+            "INSERT INTO thread(id,parent_thread_id,cwd,agents_path,profile_id,model_id,updated_at,created_at) VALUES
+             ('parent',NULL,'/','','p','m','1','1'),
+             ('anchor','parent','/','','p','m','2','2'),
+             ('older','parent','/','','p','m','1','1');",
+        ).unwrap();
+        let args = ThreadListArgs {
+            parent: Some("parent".into()),
+            limit: 1,
+            ..Default::default()
+        };
+        let cursor = thread_list(&db, &args).unwrap().next_cursor.unwrap();
+        db.execute_batch(
+            "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<10000)
+             INSERT INTO thread(id,parent_thread_id,cwd,agents_path,profile_id,model_id,updated_at,created_at,archived_at)
+             SELECT printf('new-%05d',i),'parent','/','','p','m','2','2',NULL FROM n
+             UNION ALL
+             SELECT printf('archived-%05d',i),'older','/','','p','m','2','2','2' FROM n;",
+        ).unwrap();
+        // Interrupt work large enough to walk either sibling range. This checks
+        // the read bound, not a particular query plan or exact instruction count.
+        db.progress_handler(20_000, Some(|| true)).unwrap();
+        let first = thread_list(&db, &args).unwrap();
+        assert_eq!(first.items[0].thread_id, "new-10000");
+        let next = thread_list(
+            &db,
+            &ThreadListArgs {
+                cursor: Some(cursor),
+                ..args
+            },
+        )
+        .unwrap();
+        assert_eq!(next.items[0].thread_id, "older");
+        assert!(!next.items[0].has_children);
+    }
+
+    #[test]
     fn sparse_state_page_continues_without_scanning_all_threads() {
         let measure = |num_threads| {
             let db = Connection::open_in_memory().unwrap();
@@ -843,13 +877,8 @@ mod tests {
                 second.items[0].thread_id,
                 format!("t{:06}", num_threads - 200)
             );
-            let sql = thread_summary::updated_candidate_sql(
-                ArchivedFilter::Include,
-                true,
-                false,
-                false,
-                false,
-            );
+            let sql =
+                thread_summary::updated_candidate_sql(ArchivedFilter::Include, true, false, false);
             let mut statement = db.prepare(&sql).unwrap();
             let rows = statement
                 .query_map(
