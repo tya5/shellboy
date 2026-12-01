@@ -46,3 +46,18 @@ pub(crate) async fn seed_cancelled_copy_retention(owner: &crate::app::DataOwner,
             tx.commit()?;Ok(())
         }).await.unwrap();
 }
+
+/// Fill only the ordinary receipt budget for a disposable owner.
+pub(crate) async fn fill_ordinary_receipt_budget(control: &super::Control) {
+    let instance = control.store.instance_id.clone();
+    let epoch = control.store.operation_epoch.clone();
+    control
+        .store
+        .database
+        .call(move |db| {
+            super::receipt::fill_ordinary_budget_for_test(db, &epoch, &instance)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
