@@ -1288,6 +1288,7 @@ fn field_label_for(id: FieldId, language: crate::config::UiLanguage) -> &'static
             "実行中の変換をやめる",
             "Stop the running conversion"
         ),
+        FieldId::ReplyState => local!(language, "返信状態", "Reply state"),
         FieldId::PendingReplies => local!(language, "返信待ち", "Pending replies"),
         FieldId::OwedBy => local!(language, "答えるThread", "Owed by"),
         FieldId::AskedBy => local!(language, "依頼したThread", "Asked by"),
@@ -1507,6 +1508,11 @@ fn field_help_for(id: FieldId, language: crate::config::UiLanguage) -> &'static 
             language,
             "途中の結果を捨て、古い索引をそのまま使い続けます。",
             "Discard the partial result and keep using the old index."
+        ),
+        FieldId::ReplyState => local!(
+            language,
+            "受信した依頼を返信状態で絞ります。",
+            "Filter received asks by reply state."
         ),
         FieldId::PendingReplies => local!(
             language,

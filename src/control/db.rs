@@ -1675,9 +1675,7 @@ impl Store {
             Command::MessageRecipients(args) => {
                 MutationResult::value(super::reply::named_recipients(tx, args)?)
             }
-            Command::MessageList(args) => {
-                MutationResult::value(super::reply::list_pending(tx, args)?)
-            }
+            Command::MessageList(args) => MutationResult::value(super::reply::list_asks(tx, args)?),
             Command::MessageGet(args) => {
                 if let Some(thread) = args.source_thread_id.as_deref() {
                     MutationResult::value(message_source(

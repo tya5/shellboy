@@ -317,6 +317,13 @@ Bodies are read with
 is announced with its ID when admitted, and the Run-end reminder lists the
 remaining ones, so a model that lost the ID to compaction can recover it.
 
+For a received inbox, `--reply-state replied`, `withdrawn`, or `ignored`
+requires `--owed-by-thread THREAD` or `--to NAME`. `--asked-by-thread THREAD`
+may further narrow either scope. `withdrawn` selects saved `cancelled` replies;
+it does not rename their state. Rows carry the saved `reply` object, including
+`node_id` when replied. `--reply-state awaiting` selects the same open duties as
+`--awaiting`. Cursors bind to the effective reply state and direction filters.
+
 ### Human reply
 
 Humans have no Origin, so they may reply to any message through the CLI

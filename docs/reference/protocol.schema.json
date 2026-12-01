@@ -8494,6 +8494,16 @@
             "null"
           ]
         },
+        "reply_state": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/MessageListReplyState"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "to": {
           "default": null,
           "type": [
@@ -8518,11 +8528,30 @@
             "null"
           ]
         },
+        "reply_state": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/MessageListReplyState"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "to_omitted": {
           "type": "boolean"
         }
       },
       "type": "object"
+    },
+    "MessageListReplyState": {
+      "enum": [
+        "awaiting",
+        "replied",
+        "withdrawn",
+        "ignored"
+      ],
+      "type": "string"
     },
     "MessagePendingArgs": {
       "additionalProperties": false,

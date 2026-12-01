@@ -1212,7 +1212,8 @@ args!(MessageRecipientsArgs {
     #[serde(default = "list_limit")] limit: u32,
     #[serde(default)] cursor: Option<String>,
 });
-args!(MessageListArgs { #[serde(default)] owed_by_thread_id: Option<String>, #[serde(default)] asked_by_thread_id: Option<String>, #[serde(default)] to: Option<String>, #[serde(default = "list_limit")] limit: u32, #[serde(default)] cursor: Option<String> });
+states!(MessageListReplyState { Awaiting => "awaiting", Replied => "replied", Withdrawn => "withdrawn", Ignored => "ignored" });
+args!(MessageListArgs { #[serde(default, skip_serializing_if = "Option::is_none")] reply_state: Option<MessageListReplyState>, #[serde(default)] owed_by_thread_id: Option<String>, #[serde(default)] asked_by_thread_id: Option<String>, #[serde(default)] to: Option<String>, #[serde(default = "list_limit")] limit: u32, #[serde(default)] cursor: Option<String> });
 args!(MessageAskArgs {
     #[serde(default, skip_serializing_if = "is_false")] human: bool,
     /// Self-asserted sender name; at most 64 Unicode characters, without controls or line separators.
@@ -2567,6 +2568,7 @@ record!(ThreadCompletion {
 });
 
 record!(MessageListFilters {
+    #[serde(default, skip_serializing_if = "Option::is_none")] reply_state: Option<MessageListReplyState>,
     #[serde(skip_serializing_if = "Option::is_none")] owed_by_thread_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")] asked_by_thread_id: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")] to_omitted: bool,

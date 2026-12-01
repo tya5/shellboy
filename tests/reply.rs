@@ -143,6 +143,7 @@ async fn named_ask_leaves_only_its_recipient_list_after_reply() {
     let duty = store
         .execute(
             request(Command::MessageList(MessageListArgs {
+                reply_state: None,
                 to: Some(exact),
                 owed_by_thread_id: None,
                 asked_by_thread_id: None,
@@ -752,6 +753,7 @@ async fn models_can_request_and_reply_across_threads() {
         let page = store
             .execute(
                 request(Command::MessageList(MessageListArgs {
+                    reply_state: None,
                     owed_by_thread_id: owed_by.map(str::to_owned),
                     asked_by_thread_id: asked_by.map(str::to_owned),
                     to: to.map(str::to_owned),
@@ -795,6 +797,7 @@ async fn models_can_request_and_reply_across_threads() {
         }
     }
     let mut asked = MessageListArgs {
+        reply_state: None,
         owed_by_thread_id: None,
         asked_by_thread_id: Some("sender".into()),
         to: None,
@@ -1554,4 +1557,97 @@ async fn named_recipients_page_live_counts_without_thread_duties() {
         .result;
     assert_eq!(last["items"], json!([]));
     assert!(last.get("next_cursor").is_none());
+}
+
+#[tokio::test]
+async fn received_asks_select_reply_state_and_match_message_get() {
+    let (_root, store) = fixture().await;
+    let origin = Origin {
+        instance_id: "fixture".into(),
+        thread_id: "sender".into(),
+        run_id: "run".into(),
+        turn_id: "turn".into(),
+        execution_id: "shell".into(),
+        token: "synthetic".into(),
+    };
+    let ask = |name: &str| {
+        request(Command::MessageAsk(MessageAskArgs {
+            human: false,
+            sender_label: None,
+            thread_id: None,
+            to: Some(name.into()),
+            deliver: Deliver::Next,
+            text: "fixture ask".into(),
+        }))
+    };
+    let mut ids = Vec::new();
+    for name in ["reviewer", "reviewer", "reviewer", "other"] {
+        let result = store
+            .execute(ask(name), Some(origin.clone()))
+            .await
+            .unwrap()
+            .result;
+        ids.push(result["message_id"].as_str().unwrap().to_owned());
+    }
+    let answer = store
+        .execute(
+            request(Command::MessageReply(MessageReplyArgs {
+                message_id: ids[0].clone(),
+                text: "answered".into(),
+                sender_label: None,
+            })),
+            None,
+        )
+        .await
+        .unwrap()
+        .result;
+    store
+        .execute(
+            request(Command::MessageCancel(MessageCancelArgs {
+                message_ids: vec![ids[1].clone()],
+            })),
+            Some(origin),
+        )
+        .await
+        .unwrap();
+    let list = |state, limit, cursor| {
+        request(Command::MessageList(MessageListArgs {
+            reply_state: Some(state),
+            owed_by_thread_id: None,
+            asked_by_thread_id: None,
+            to: Some("reviewer".into()),
+            limit,
+            cursor,
+        }))
+    };
+    for (state, id) in [
+        (MessageListReplyState::Replied, &ids[0]),
+        (MessageListReplyState::Withdrawn, &ids[1]),
+        (MessageListReplyState::Awaiting, &ids[2]),
+    ] {
+        let page = store
+            .execute(list(state, 10, None), None)
+            .await
+            .unwrap()
+            .result;
+        assert_eq!(page["filters"]["reply_state"], state.as_str());
+        let items = page["items"].as_array().unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["message_id"].as_str(), Some(id.as_str()));
+        let exact = store
+            .execute(
+                request(Command::MessageGet(MessageTarget {
+                    message_id: id.clone(),
+                    source_thread_id: None,
+                })),
+                None,
+            )
+            .await
+            .unwrap()
+            .result;
+        assert_eq!(items[0]["reply"], exact["reply"]);
+        if state == MessageListReplyState::Replied {
+            assert_eq!(items[0]["reply"]["node_id"], answer["message_id"]);
+        }
+    }
 }

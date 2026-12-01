@@ -1416,9 +1416,16 @@ pub struct MessageSendOptions {
 #[derive(Debug, Clone, Args)]
 pub struct MessageListOptions {
     /// List pending reply duties.
-    #[arg(long, required = true)]
+    #[arg(
+        long,
+        required_unless_present = "reply_state",
+        conflicts_with = "reply_state"
+    )]
     pub awaiting: bool,
-    /// Requests that this Thread must answer (excludes named questions).
+    /// Select asks by reply state. Terminal states require --owed-by-thread or --to.
+    #[arg(long, value_enum)]
+    pub reply_state: Option<wire::MessageListReplyState>,
+    /// Requests received by this Thread (excludes named questions).
     #[arg(long = "owed-by-thread", conflicts_with = "to")]
     pub owed_by_thread_id: Option<String>,
     /// Requests this model Thread sent; combine with --to human for its human questions.
@@ -1634,6 +1641,14 @@ pub struct HistoryReadOptions {
     pub cursor: Option<String>,
     #[arg(long)]
     pub encoding: Option<String>,
+}
+impl ValueEnum for wire::MessageListReplyState {
+    fn value_variants<'a>() -> &'a [Self] {
+        Self::VALUES
+    }
+    fn to_possible_value(&self) -> Option<clap::builder::PossibleValue> {
+        Some(clap::builder::PossibleValue::new(self.as_str()))
+    }
 }
 impl ValueEnum for wire::ThreadListOrder {
     fn value_variants<'a>() -> &'a [Self] {
@@ -2414,6 +2429,7 @@ impl Cli {
                     C::MessageRecipients(wire::MessageRecipientsArgs { limit, cursor })
                 }
                 MessageCommand::List(a) => C::MessageList(wire::MessageListArgs {
+                    reply_state: a.reply_state,
                     owed_by_thread_id: a.owed_by_thread_id,
                     asked_by_thread_id: a.asked_by_thread_id,
                     to: a.to,

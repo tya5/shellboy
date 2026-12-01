@@ -90,10 +90,9 @@ fn count_sql(index: &str, predicate: &str) -> String {
     )
 }
 
-fn list_sql(index: &str, predicate: &str) -> String {
+fn list_sql(index: &str, state: &str, predicate: &str) -> String {
     format!(
-        "SELECT r.created_at,r.id,r.message_node_id,r.target_thread_id,json_extract(r.result_json,'$.ask_name'),r.sender_json,n.payload_json,json_extract(r.result_json,'$.reply') FROM receipt r INDEXED BY {index} LEFT JOIN node n ON n.id=r.message_node_id WHERE {} AND {predicate} AND (r.created_at,r.id)>(?2,?3) ORDER BY r.created_at,r.id LIMIT ?4",
-        open_reply!("r.")
+        "SELECT r.created_at,r.id,r.message_node_id,r.target_thread_id,json_extract(r.result_json,'$.ask_name'),r.sender_json,n.payload_json,json_extract(r.result_json,'$.reply') FROM receipt r {index} LEFT JOIN node n ON n.id=r.message_node_id WHERE {state} AND {predicate} AND (r.created_at,r.id)>(?2,?3) ORDER BY r.created_at,r.id LIMIT ?4",
     )
 }
 
@@ -204,17 +203,33 @@ pub(super) fn named_recipients(
     ))
 }
 
-pub(super) fn list_pending(
+pub(super) fn list_asks(
     db: &Connection,
     args: &crate::protocol::MessageListArgs,
 ) -> Result<crate::protocol::MessageListPage, crate::protocol::ApiError> {
-    use crate::protocol::{ApiError, ErrorCode, MessageListFilters, PageCursor, RecordPage};
+    use crate::protocol::{
+        ApiError, ErrorCode, MessageListFilters, MessageListReplyState, PageCursor, RecordPage,
+    };
     let (index, predicate, key) = pending_direction(
         args.owed_by_thread_id.as_deref(),
         args.asked_by_thread_id.as_deref(),
         args.to.as_deref(),
     );
-    let scope = "message.list.pending";
+    let reply_state = args.reply_state.unwrap_or(MessageListReplyState::Awaiting);
+    let scope = "message.list.reply_state";
+    let state = match reply_state {
+        MessageListReplyState::Awaiting => open_reply!("r."),
+        MessageListReplyState::Replied => "json_extract(r.result_json,'$.reply.state')='replied'",
+        MessageListReplyState::Withdrawn => {
+            "json_extract(r.result_json,'$.reply.state')='cancelled'"
+        }
+        MessageListReplyState::Ignored => "json_extract(r.result_json,'$.reply.state')='ignored'",
+    };
+    let index_hint = if reply_state == MessageListReplyState::Awaiting {
+        format!("INDEXED BY {index}")
+    } else {
+        String::new()
+    };
     // A combined cursor belongs to both selectors, not the driving index alone.
     let (extra, value) = match (&args.owed_by_thread_id, &args.asked_by_thread_id, &args.to) {
         (Some(_), Some(sender), None) => (
@@ -228,19 +243,19 @@ pub(super) fn list_pending(
         _ => ("", None),
     };
     let filter = if let Some(value) = value {
-        json!([index, key, value])
+        json!([reply_state, index, key, value])
     } else {
-        json!([index, key])
+        json!([reply_state, index, key])
     }
     .to_string();
     let (time, id): (String, String) = if let Some(token) = &args.cursor {
         let cursor = PageCursor::decode_live(token, scope, &filter, 0, None)?;
         serde_json::from_str(&cursor.last_sort_key)
-            .map_err(|_| ApiError::new(ErrorCode::CursorExpired, "invalid pending reply cursor"))?
+            .map_err(|_| ApiError::new(ErrorCode::CursorExpired, "invalid reply list cursor"))?
     } else {
         (String::new(), String::new())
     };
-    let sql = list_sql(index, &format!("{predicate}{extra}"));
+    let sql = list_sql(&index_hint, state, &format!("{predicate}{extra}"));
     let read = || -> rusqlite::Result<Vec<_>> {
         let mut stmt = db.prepare(&sql)?;
         let limit = i64::from(args.limit) + 1;
@@ -282,6 +297,7 @@ pub(super) fn list_pending(
     Ok(RecordPage::new(
         args.limit,
         MessageListFilters {
+            reply_state: args.reply_state,
             owed_by_thread_id: args.owed_by_thread_id.clone(),
             asked_by_thread_id: args.asked_by_thread_id.clone(),
             to_omitted: args.to.is_some(),

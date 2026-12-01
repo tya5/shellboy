@@ -35,3 +35,9 @@ acceptance checks](../validation/acceptance.md#core-v0180-release-readiness).
 Do not treat branch CI, a scripted PTY, or a synthetic viewport as release acceptance.
 
 Earlier checkpoints and branches are in the [development history](status-history.md).
+
+## Received asks by reply state (#520)
+
+`message list` can select open duties or terminal asks in a received inbox.
+Rows use the saved reply facts returned by `message get`. The wire change is
+numbered at landing. See the [validation record](../validation/acceptance.md#received-asks-by-reply-state-520).
