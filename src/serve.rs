@@ -429,7 +429,8 @@ fn spawn_owner(
 }
 
 #[cfg(unix)]
-fn configure_detached_child(command: &mut std::process::Command) -> Result<(), ApiError> {
+#[doc(hidden)]
+pub fn configure_detached_child(command: &mut std::process::Command) -> Result<(), ApiError> {
     use std::os::unix::process::CommandExt;
     #[cfg(target_os = "macos")]
     let fd_limit = {
@@ -589,21 +590,6 @@ mod attach_deadline_tests {
 
 #[cfg(all(test, unix))]
 mod detached_tests {
-    use super::configure_detached_child;
-    use std::{
-        fs::File,
-        os::{fd::AsRawFd, unix::process::CommandExt},
-        process::{Child, Command, Stdio},
-    };
-
-    struct StopAndWait(Child);
-    impl Drop for StopAndWait {
-        fn drop(&mut self) {
-            let _ = self.0.kill();
-            let _ = self.0.wait();
-        }
-    }
-
     #[tokio::test(start_paused = true)]
     async fn attach_wait_distinguishes_live_child_from_exit_and_keeps_exit_on_contention() {
         use super::{DetachedChild, observe_last_owner, wait_for_owner};
@@ -644,73 +630,5 @@ mod detached_tests {
             );
             assert_eq!(details["exit_code"], 23);
         }
-    }
-
-    const FIXTURE_MARKER: &str = "SHELLBOY_DETACHED_LOCK_FIXTURE_MARKER";
-
-    #[test]
-    fn detached_exec_does_not_retain_a_caller_lock_and_the_guard_reaps_the_child() {
-        let root = tempfile::tempdir().unwrap();
-        let marker = root.path().join("fixture-complete");
-        let status = Command::new(std::env::current_exe().unwrap())
-            .arg("detached_lock_fixture_entry")
-            .arg("--ignored")
-            .env(FIXTURE_MARKER, &marker)
-            .status()
-            .unwrap();
-        assert!(status.success(), "isolated lock fixture failed: {status}");
-        let completion = std::fs::read_to_string(marker).unwrap();
-        assert_eq!(completion, "live-child-isolated-and-guard-reaped");
-    }
-
-    #[test]
-    #[ignore = "isolated helper for detached lock descriptor observation"]
-    fn detached_lock_fixture_entry() {
-        let marker = std::env::var_os(FIXTURE_MARKER)
-            .expect("parent provides an explicit completion marker path");
-        run_detached_lock_fixture();
-        std::fs::write(marker, "live-child-isolated-and-guard-reaped").unwrap();
-    }
-
-    fn run_detached_lock_fixture() {
-        let root = tempfile::tempdir().unwrap();
-        let path = root.path().join("caller.lock");
-        let locked = File::create(&path).unwrap();
-        let witness = File::options().read(true).write(true).open(&path).unwrap();
-        fs2::FileExt::try_lock_exclusive(&locked).unwrap();
-        assert!(fs2::FileExt::try_lock_exclusive(&witness).is_err());
-
-        let mut command = Command::new("/bin/cat");
-        command
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        // Simulate the caller making its lock inheritable, then run the
-        // detached-child descriptor isolation after that setup in the child.
-        let fd = locked.as_raw_fd();
-        unsafe {
-            command.pre_exec(move || {
-                if libc::fcntl(fd, libc::F_SETFD, 0) == -1 {
-                    return Err(std::io::Error::last_os_error());
-                }
-                Ok(())
-            });
-        }
-        configure_detached_child(&mut command).unwrap();
-        let mut child = StopAndWait(command.spawn().unwrap());
-        let pid = child.0.id() as libc::pid_t;
-        assert!(child.0.try_wait().unwrap().is_none());
-        drop(locked);
-        fs2::FileExt::try_lock_exclusive(&witness)
-            .expect("live detached child must not retain the lock");
-        drop(child);
-        assert_eq!(
-            unsafe { libc::waitpid(pid, std::ptr::null_mut(), libc::WNOHANG) },
-            -1
-        );
-        assert_eq!(
-            std::io::Error::last_os_error().raw_os_error(),
-            Some(libc::ECHILD)
-        );
     }
 }
