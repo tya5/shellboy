@@ -1,6 +1,6 @@
 //! Bounded canonical copy preparation in existing read/presentation workers.
 use super::*;
-use crate::config::UiLanguage;
+use crate::shared::startup::UiLanguage;
 use crate::ui::{CopyBlock, CopyOffer, i18n::local};
 const SOURCE_BYTES: usize = 1024 * 1024;
 const SOURCE_PAGES: usize = 64;
@@ -323,7 +323,7 @@ mod image_guidance_tests {
     use super::*;
     #[test]
     fn image_failure_preserves_facts_and_offers_file_attachment_without_claiming_acquisition() {
-        use crate::config::UiLanguage;
+        use crate::shared::startup::UiLanguage;
         let mut error = ApiError::new(
             ErrorCode::InvalidState,
             "画像ファイルがあれば /attach パス で下書きに添付できます",

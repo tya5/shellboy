@@ -4285,7 +4285,7 @@ mod activity_list_tests {
             assert_eq!(
                 crate::frontend::activity::from_thread_activity(
                     crate::control::db::thread_activity::read(&db, "parent").unwrap(),
-                    crate::config::UiLanguage::Ja
+                    crate::shared::startup::UiLanguage::Ja
                 )
                 .snapshot
                 .phase,

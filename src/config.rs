@@ -1,5 +1,6 @@
 //! Strict v1 configuration. File loading is blocking and must run before the UI
 //! event loop or on a bounded file worker, never on the UI main thread.
+use crate::shared::startup::{MotionMode, UiLanguage};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -698,24 +699,6 @@ pub enum PaletteMode {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ProgramStatus {
-    #[default]
-    On,
-    Off,
-}
-/// UI language is chosen once from configuration and never from the OS locale.
-#[derive(
-    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize,
-)]
-#[serde(rename_all = "lowercase")]
-pub enum UiLanguage {
-    #[default]
-    En,
-    Ja,
-}
-/// Display motion only: `off` keeps every decoration on its static mark.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum MotionMode {
     #[default]
     On,
     Off,

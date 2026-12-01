@@ -4,7 +4,7 @@ use crate::shared::operations::{Discovery, FieldType, Term, Text};
 
 #[cfg(test)]
 pub(super) fn text(value: Text) -> &'static str {
-    text_for(value, crate::config::UiLanguage::Ja)
+    text_for(value, crate::shared::startup::UiLanguage::Ja)
 }
 
 impl Form {
@@ -251,7 +251,7 @@ impl Form {
         }
     }
     pub(super) fn field_hint(&self) -> String {
-        use crate::config::UiLanguage;
+        use crate::shared::startup::UiLanguage;
         let language = self.language;
         let sep = crate::ui::text_width::glyphs::separator();
         let Some(field) = self.fields.get(self.selected) else {
@@ -310,8 +310,8 @@ impl Form {
     }
 
     pub(super) fn help_lines(&self) -> Vec<Line<'static>> {
-        use crate::config::UiLanguage;
         use crate::shared::operations::{Confirmation, IdKind, RequestIdPolicy, Route};
+        use crate::shared::startup::UiLanguage;
         let language = self.language;
         let sep = crate::ui::text_width::glyphs::separator();
         let id = self.operation.catalogue();
@@ -576,11 +576,17 @@ impl Form {
 }
 use super::super::i18n::local;
 
-pub(super) fn display_label(id: OperationId, language: crate::config::UiLanguage) -> String {
+pub(super) fn display_label(
+    id: OperationId,
+    language: crate::shared::startup::UiLanguage,
+) -> String {
     text_for(id.label_text(), language).replace(" · ", crate::ui::text_width::glyphs::separator())
 }
 
-fn operation_label_for(id: OperationId, language: crate::config::UiLanguage) -> &'static str {
+fn operation_label_for(
+    id: OperationId,
+    language: crate::shared::startup::UiLanguage,
+) -> &'static str {
     match id {
         OperationId::ShellWrite | OperationId::ShellEof => id.spec().label,
         OperationId::CompactList => local!(
@@ -784,7 +790,10 @@ fn operation_label_for(id: OperationId, language: crate::config::UiLanguage) -> 
     }
 }
 
-fn operation_meaning_for(id: OperationId, language: crate::config::UiLanguage) -> &'static str {
+fn operation_meaning_for(
+    id: OperationId,
+    language: crate::shared::startup::UiLanguage,
+) -> &'static str {
     match id {
         OperationId::ShellWrite | OperationId::ShellEof => id.spec().meaning,
         OperationId::IndexRemove => local!(
@@ -1282,7 +1291,7 @@ fn operation_meaning_for(id: OperationId, language: crate::config::UiLanguage) -
     }
 }
 
-fn field_label_for(id: FieldId, language: crate::config::UiLanguage) -> &'static str {
+fn field_label_for(id: FieldId, language: crate::shared::startup::UiLanguage) -> &'static str {
     match id {
         FieldId::ShrinkRevert => local!(language, "元の索引へ戻す", "Switch back to the old index"),
         FieldId::ShrinkCancel => local!(
@@ -1499,7 +1508,7 @@ fn field_label_for(id: FieldId, language: crate::config::UiLanguage) -> &'static
     }
 }
 
-fn field_help_for(id: FieldId, language: crate::config::UiLanguage) -> &'static str {
+fn field_help_for(id: FieldId, language: crate::shared::startup::UiLanguage) -> &'static str {
     match id {
         FieldId::ShrinkRevert => local!(
             language,
@@ -1757,7 +1766,7 @@ fn field_help_for(id: FieldId, language: crate::config::UiLanguage) -> &'static 
             "Proactive compaction threshold in tokens for this Thread only. 0 turns it off; an empty CLI value returns to the connection value."
         ),
         FieldId::SpillPolicy => match language {
-            crate::config::UiLanguage::Ja => {
+            crate::shared::startup::UiLanguage::Ja => {
                 crate::shared::operations::OperationId::ThreadSet
                     .spec()
                     .field(id)
@@ -1765,12 +1774,12 @@ fn field_help_for(id: FieldId, language: crate::config::UiLanguage) -> &'static 
                     .field
                     .help
             }
-            crate::config::UiLanguage::En => {
+            crate::shared::startup::UiLanguage::En => {
                 "Thread-level automatic spill override: on/off; an empty CLI value inherits the connection or built-in on default. Off skips only automatic spill; automatic summary and manual/overflow spill remain available."
             }
         },
         FieldId::AutoCompactTargetPercent => match language {
-            crate::config::UiLanguage::Ja => {
+            crate::shared::startup::UiLanguage::Ja => {
                 crate::shared::operations::OperationId::ThreadSet
                     .spec()
                     .field(id)
@@ -1778,7 +1787,7 @@ fn field_help_for(id: FieldId, language: crate::config::UiLanguage) -> &'static 
                     .field
                     .help
             }
-            crate::config::UiLanguage::En => {
+            crate::shared::startup::UiLanguage::En => {
                 "Target size after proactive compaction, as a percentage (integer 1-100) of this Thread's configured input-token threshold. This is not a summary-output character ratio. An empty CLI value returns to the connection or [compaction] value. Separate from the absolute manual summary character cap (max_chars)."
             }
         },
@@ -1870,12 +1879,18 @@ fn field_help_for(id: FieldId, language: crate::config::UiLanguage) -> &'static 
             "Include descendant Threads in deletion, its impact preview, or archiving."
         ),
         FieldId::ThreadListState => match language {
-            crate::config::UiLanguage::Ja => crate::shared::operations::THREAD_LIST_STATE_HELP_JA,
-            crate::config::UiLanguage::En => "Filter by the current state shown in list rows.",
+            crate::shared::startup::UiLanguage::Ja => {
+                crate::shared::operations::THREAD_LIST_STATE_HELP_JA
+            }
+            crate::shared::startup::UiLanguage::En => {
+                "Filter by the current state shown in list rows."
+            }
         },
         FieldId::ThreadListOrder => match language {
-            crate::config::UiLanguage::Ja => crate::shared::operations::THREAD_LIST_ORDER_HELP_JA,
-            crate::config::UiLanguage::En => {
+            crate::shared::startup::UiLanguage::Ja => {
+                crate::shared::operations::THREAD_LIST_ORDER_HELP_JA
+            }
+            crate::shared::startup::UiLanguage::En => {
                 "Choose created (default, newest first) or updated. Awaiting lists always use creation order."
             }
         },
@@ -2202,7 +2217,7 @@ fn field_help_for(id: FieldId, language: crate::config::UiLanguage) -> &'static 
     }
 }
 
-fn discovery_for(id: Discovery, language: crate::config::UiLanguage) -> &'static str {
+fn discovery_for(id: Discovery, language: crate::shared::startup::UiLanguage) -> &'static str {
     match id {
         Discovery::None => local!(
             language,
@@ -2326,7 +2341,7 @@ fn discovery_for(id: Discovery, language: crate::config::UiLanguage) -> &'static
     }
 }
 
-fn term_for(id: Term, language: crate::config::UiLanguage) -> &'static str {
+fn term_for(id: Term, language: crate::shared::startup::UiLanguage) -> &'static str {
     match id {
         Term::Run => local!(
             language,
@@ -2354,7 +2369,7 @@ fn term_for(id: Term, language: crate::config::UiLanguage) -> &'static str {
     }
 }
 
-pub(super) fn text_for(value: Text, language: crate::config::UiLanguage) -> &'static str {
+pub(super) fn text_for(value: Text, language: crate::shared::startup::UiLanguage) -> &'static str {
     use crate::shared::operations::{EnterVerb, TextKey};
     let rendered = match value.key {
         TextKey::Label(id) => operation_label_for(id, language),
@@ -2385,13 +2400,13 @@ pub(super) fn text_for(value: Text, language: crate::config::UiLanguage) -> &'st
         TextKey::Term(term) => term_for(term, language),
         TextKey::Discovery(discovery) => discovery_for(discovery, language),
     };
-    debug_assert!(language != crate::config::UiLanguage::Ja || rendered == value.fallback);
+    debug_assert!(language != crate::shared::startup::UiLanguage::Ja || rendered == value.fallback);
     rendered
 }
 
 fn global_argument_text(
     argument: &crate::shared::operations::GlobalArgument,
-    language: crate::config::UiLanguage,
+    language: crate::shared::startup::UiLanguage,
 ) -> String {
     let rendered = match argument.spelling {
         "--data-dir" => Some(local!(
@@ -2421,11 +2436,11 @@ fn global_argument_text(
         None => {
             let sep = crate::ui::text_width::glyphs::separator();
             match language {
-                crate::config::UiLanguage::Ja => format!(
+                crate::shared::startup::UiLanguage::Ja => format!(
                     "{}{sep}{}: {}",
                     argument.spelling, argument.label, argument.meaning
                 ),
-                crate::config::UiLanguage::En => {
+                crate::shared::startup::UiLanguage::En => {
                     format!("{}{sep}See CLI help for this option", argument.spelling)
                 }
             }
@@ -2436,7 +2451,7 @@ fn global_argument_text(
 #[cfg(test)]
 mod paired_message_tests {
     use super::*;
-    use crate::config::UiLanguage;
+    use crate::shared::startup::UiLanguage;
 
     #[test]
     fn catalogue_display_preserves_separator_when_terminal_measures_one_cell() {

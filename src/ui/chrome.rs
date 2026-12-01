@@ -93,9 +93,9 @@ pub(super) fn header_line(
 fn frozen_header_label(
     width: u16,
     frozen_at: Option<&str>,
-    language: crate::config::UiLanguage,
+    language: crate::shared::startup::UiLanguage,
 ) -> String {
-    use crate::config::UiLanguage::{En, Ja};
+    use crate::shared::startup::UiLanguage::{En, Ja};
     let separator = glyphs::separator();
     let time = frozen_at
         .and_then(|stamp| stamp.get(11..19))
@@ -204,7 +204,7 @@ impl ContextBar {
                 .input_tokens
                 .is_some_and(|input| u128::from(input) * 100 >= u128::from(self.auto_at) * 80)
     }
-    fn variants(&self, plain: bool, language: crate::config::UiLanguage) -> Vec<String> {
+    fn variants(&self, plain: bool, language: crate::shared::startup::UiLanguage) -> Vec<String> {
         let u = &self.usage;
         let mark = if plain && self.warn() { "!" } else { "" };
         if u.input_tokens.is_none() && u.output_tokens.is_none() && u.cached_tokens.is_none() {
@@ -228,8 +228,8 @@ impl ContextBar {
                     / u128::from(input))
                 .min(100);
                 Some(match language {
-                    crate::config::UiLanguage::Ja => format!("キャッシュ{percent}%"),
-                    crate::config::UiLanguage::En => format!("Cache {percent}%"),
+                    crate::shared::startup::UiLanguage::Ja => format!("キャッシュ{percent}%"),
+                    crate::shared::startup::UiLanguage::En => format!("Cache {percent}%"),
                 })
             }
             _ => None,
@@ -247,13 +247,13 @@ impl ContextBar {
     /// Drop order on narrow widths: cache, output, denominator, then input.
     #[cfg(test)]
     pub(super) fn text(&self, width: usize, plain: bool) -> Option<String> {
-        self.text_for(width, plain, crate::config::UiLanguage::Ja)
+        self.text_for(width, plain, crate::shared::startup::UiLanguage::Ja)
     }
     fn text_for(
         &self,
         width: usize,
         plain: bool,
-        language: crate::config::UiLanguage,
+        language: crate::shared::startup::UiLanguage,
     ) -> Option<String> {
         self.variants(plain, language)
             .into_iter()
@@ -278,7 +278,7 @@ pub(super) fn footer_lines(
     let phase = view.footer_phase();
     let mut facts = Vec::new();
     if let Some(reason) = view.activity.snapshot.as_ref().and_then(|s| s.index_pause) {
-        use crate::{config::UiLanguage, index::PauseReason};
+        use crate::{index::PauseReason, shared::startup::UiLanguage};
         let reason = match (view.language, reason) {
             (UiLanguage::Ja, PauseReason::Transport) => "通信失敗",
             (UiLanguage::Ja, PauseReason::Authentication) => "認証・利用枠",
@@ -416,8 +416,12 @@ pub(super) fn footer_lines(
     }
     if view.pending_messages.total > 0 {
         facts.push(match view.language {
-            crate::config::UiLanguage::Ja => format!("待ち {}", view.pending_messages.total),
-            crate::config::UiLanguage::En => format!("Pending {}", view.pending_messages.total),
+            crate::shared::startup::UiLanguage::Ja => {
+                format!("待ち {}", view.pending_messages.total)
+            }
+            crate::shared::startup::UiLanguage::En => {
+                format!("Pending {}", view.pending_messages.total)
+            }
         });
     }
     if view.tool_calls > 0 || view.counts_capped {
@@ -494,8 +498,10 @@ pub(super) fn footer_lines(
         && view.navigation.request().is_some()
         && !error)
         .then(|| match view.language {
-            crate::config::UiLanguage::Ja => format!("履歴読込中{}{hint}", glyphs::separator()),
-            crate::config::UiLanguage::En => {
+            crate::shared::startup::UiLanguage::Ja => {
+                format!("履歴読込中{}{hint}", glyphs::separator())
+            }
+            crate::shared::startup::UiLanguage::En => {
                 format!("Loading history{}{hint}", glyphs::separator())
             }
         });
@@ -543,8 +549,12 @@ pub(super) fn welcome(
             .collect();
     }
     let (cwd_label, waiting, prompt) = match config.ui.language {
-        crate::config::UiLanguage::Ja => ("作業場所: ", "取得待ち", "依頼を入力してください"),
-        crate::config::UiLanguage::En => ("Working directory: ", "Waiting", "Enter a request"),
+        crate::shared::startup::UiLanguage::Ja => {
+            ("作業場所: ", "取得待ち", "依頼を入力してください")
+        }
+        crate::shared::startup::UiLanguage::En => {
+            ("Working directory: ", "Waiting", "Enter a request")
+        }
     };
     let cwd = if view.cwd.as_os_str().is_empty() {
         waiting.to_owned()
@@ -559,13 +569,13 @@ pub(super) fn welcome(
         return welcome_with_logo(view, config, palette, width, waiting);
     }
     let bindings = match config.ui.language {
-        crate::config::UiLanguage::Ja => glyphs::formatted!(
+        crate::shared::startup::UiLanguage::Ja => glyphs::formatted!(
             "送信: {} · 改行: {}",
             "送信: {} | 改行: {}",
             config.ui.send_key,
             config.ui.newline_keys.join(" / ")
         ),
-        crate::config::UiLanguage::En => glyphs::formatted!(
+        crate::shared::startup::UiLanguage::En => glyphs::formatted!(
             "Send: {} · Newline: {}",
             "Send: {} | Newline: {}",
             config.ui.send_key,
@@ -588,18 +598,18 @@ pub(super) fn welcome(
             )
         )),
         Line::from(match (config.ui.language, width >= 55) {
-            (crate::config::UiLanguage::Ja, true) => glyphs::select(
+            (crate::shared::startup::UiLanguage::Ja, true) => glyphs::select(
                 "/ コマンド · /image 画像を添付 · F1 操作ガイド",
                 "/ コマンド | /image 画像を添付 | F1 操作ガイド",
             ),
-            (crate::config::UiLanguage::Ja, false) => {
+            (crate::shared::startup::UiLanguage::Ja, false) => {
                 glyphs::select("/ コマンド · F1 操作ガイド", "/ コマンド | F1 操作ガイド")
             }
-            (crate::config::UiLanguage::En, true) => glyphs::select(
+            (crate::shared::startup::UiLanguage::En, true) => glyphs::select(
                 "/ Commands · /image Attach image · F1 Guide",
                 "/ Commands | /image Attach image | F1 Guide",
             ),
-            (crate::config::UiLanguage::En, false) => {
+            (crate::shared::startup::UiLanguage::En, false) => {
                 glyphs::select("/ Commands · F1 Guide", "/ Commands | F1 Guide")
             }
         }),
@@ -635,8 +645,8 @@ fn welcome_with_logo(
     };
     let info = usize::from(width) - LOGO_WIDTH - LOGO_GAP;
     let labels = match config.ui.language {
-        crate::config::UiLanguage::Ja => ["モデル", "作業場所", "設定", "データ"],
-        crate::config::UiLanguage::En => ["model", "cwd", "config", "data"],
+        crate::shared::startup::UiLanguage::Ja => ["モデル", "作業場所", "設定", "データ"],
+        crate::shared::startup::UiLanguage::En => ["model", "cwd", "config", "data"],
     };
     let label_width = labels.iter().map(|label| label.width()).max().unwrap_or(0) + 2;
     let muted = Style::default().fg(palette.muted());
@@ -754,8 +764,8 @@ mod tests {
     #[test]
     fn index_pause_and_automatic_compaction_coexist_in_the_footer() {
         use crate::{
-            config::UiLanguage,
             index::PauseReason,
+            shared::startup::UiLanguage,
             ui::{
                 UiState,
                 activity::{ActivityPhase, ActivitySnapshot, AutomaticCompactionSnapshot},
@@ -868,8 +878,8 @@ mod tests {
     #[test]
     fn index_pause_footer_is_bilingual_bounded_and_clears() {
         use crate::{
-            config::UiLanguage,
             index::PauseReason,
+            shared::startup::UiLanguage,
             ui::{UiState, activity::ActivitySnapshot},
         };
         use std::path::PathBuf;
@@ -969,7 +979,7 @@ mod tests {
     }
     #[test]
     fn localized_status_surfaces_preserve_width_policies_and_attachment_data() {
-        use crate::config::UiLanguage;
+        use crate::shared::startup::UiLanguage;
         use crate::{shared::draft::UiAttachment, ui::text_width};
         for (language, image, cache) in [
             (UiLanguage::Ja, "画像を添付しました", "キャッシュ86%"),
@@ -1029,7 +1039,7 @@ mod tests {
 
     #[test]
     fn localized_welcome_hints_cover_long_and_short_widths() {
-        use crate::config::UiLanguage;
+        use crate::shared::startup::UiLanguage;
         use crate::ui::text_width;
         for language in [UiLanguage::Ja, UiLanguage::En] {
             for policy in [Some(1), Some(2), None] {
@@ -1070,7 +1080,7 @@ mod tests {
     }
 
     fn logo_welcome(
-        language: crate::config::UiLanguage,
+        language: crate::shared::startup::UiLanguage,
         mode: crate::config::PaletteMode,
         no_color: bool,
         width: u16,
@@ -1112,7 +1122,7 @@ mod tests {
 
     #[test]
     fn welcome_logo_renders_in_both_languages_and_palettes() {
-        use crate::config::{PaletteMode, UiLanguage};
+        use crate::{config::PaletteMode, shared::startup::UiLanguage};
         for language in [UiLanguage::En, UiLanguage::Ja] {
             let lines = logo_welcome(language, PaletteMode::Dark, false, 90, 20);
             assert_eq!(lines.len(), 5);
@@ -1167,7 +1177,7 @@ mod tests {
 
     #[test]
     fn welcome_falls_back_when_narrow_or_short() {
-        use crate::config::{PaletteMode, UiLanguage};
+        use crate::{config::PaletteMode, shared::startup::UiLanguage};
         for language in [UiLanguage::En, UiLanguage::Ja] {
             let at_min = logo_welcome(language, PaletteMode::Dark, false, LOGO_MIN_WIDTH, 20);
             assert_eq!(at_min.len(), 5);
@@ -1205,22 +1215,25 @@ mod tests {
     #[test]
     fn frozen_banner_identifies_entry_and_resume_without_inventing_a_time() {
         let at = "2026-10-30T12:34:56Z";
-        let wide = frozen_header_label(100, Some(at), crate::config::UiLanguage::Ja);
+        let wide = frozen_header_label(100, Some(at), crate::shared::startup::UiLanguage::Ja);
         assert!(wide.contains(at) && wide.contains("F2/Esc解除") && wide.contains("Ctrl+L更新"));
-        let compact = frozen_header_label(40, Some(at), crate::config::UiLanguage::Ja);
+        let compact = frozen_header_label(40, Some(at), crate::shared::startup::UiLanguage::Ja);
         assert!(compact.contains("12:34:56Z") && compact.contains("F2/Esc解除"));
         for width in [8, 16, 24, 40, 80, 120] {
-            let label = frozen_header_label(width, Some(at), crate::config::UiLanguage::Ja);
+            let label =
+                frozen_header_label(width, Some(at), crate::shared::startup::UiLanguage::Ja);
             assert!(label.width() <= usize::from(width));
             assert!(label.contains("表示固定"));
         }
         assert!(
-            frozen_header_label(100, None, crate::config::UiLanguage::Ja).contains("時刻未記録")
+            frozen_header_label(100, None, crate::shared::startup::UiLanguage::Ja)
+                .contains("時刻未記録")
         );
-        let english = frozen_header_label(100, Some(at), crate::config::UiLanguage::En);
+        let english = frozen_header_label(100, Some(at), crate::shared::startup::UiLanguage::En);
         assert!(english.contains("Pinned since") && english.contains("to unpin"));
         assert!(english.is_ascii(), "{english}");
-        let english_no_time = frozen_header_label(100, None, crate::config::UiLanguage::En);
+        let english_no_time =
+            frozen_header_label(100, None, crate::shared::startup::UiLanguage::En);
         assert!(english_no_time.contains("time unavailable"));
         assert!(english_no_time.is_ascii(), "{english_no_time}");
     }
@@ -1228,7 +1241,7 @@ mod tests {
     fn empty_conversation_uses_measured_separators_without_changing_bindings() {
         use crate::ui::text_width;
         let mut config = Config::parse("default_connection='fixture'\ndefault_model='fixture'\n[connections.fixture]\nbase_url='http://127.0.0.1:1/v1'").unwrap();
-        config.ui.language = crate::config::UiLanguage::Ja;
+        config.ui.language = crate::shared::startup::UiLanguage::Ja;
         config.ui.send_key = "Ctrl+Enter".into();
         config.ui.newline_keys = vec!["Enter".into()];
         for (policy, separator) in [(Some(1), " · "), (Some(2), " | "), (None, " | ")] {
@@ -1253,7 +1266,7 @@ mod tests {
     #[test]
     fn empty_conversation_explains_actual_bindings_cwd_and_unobserved_agents() {
         let mut config = Config::parse("default_connection='fixture'\ndefault_model='fixture'\n[connections.fixture]\nbase_url='http://127.0.0.1:1/v1'").unwrap();
-        config.ui.language = crate::config::UiLanguage::Ja;
+        config.ui.language = crate::shared::startup::UiLanguage::Ja;
         config.ui.send_key = "Ctrl+Enter".into();
         config.ui.newline_keys = vec!["Enter".into()];
         let cwd = PathBuf::from("/synthetic/missing-workspace");
@@ -1276,13 +1289,13 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("chosen.toml");
         let mut config = Config::default();
-        config.ui.language = crate::config::UiLanguage::En;
+        config.ui.language = crate::shared::startup::UiLanguage::En;
         let mut english_ui = UiState::new(&config, root.path().into());
         let english = frame_text(&mut english_ui, 150, 32);
         assert!(english.contains("Configuration required:"));
         assert!(!english.contains("設定が必要です:"));
         // This fixture also asserts the legacy Japanese first-run copy explicitly.
-        config.ui.language = crate::config::UiLanguage::Ja;
+        config.ui.language = crate::shared::startup::UiLanguage::Ja;
         config.source = Some(crate::config::ConfigSource {
             path: path.clone(),
             present: false,
@@ -1445,7 +1458,7 @@ mod tests {
         use ratatui::style::{Modifier, Style};
         use ratatui::text::Span;
         let mut config = Config::default();
-        config.ui.language = crate::config::UiLanguage::Ja;
+        config.ui.language = crate::shared::startup::UiLanguage::Ja;
         let mut ui = UiState::new(&config, PathBuf::from("/long/synthetic/project"));
         ui.view_mut().title = "Important conversation".into();
         ui.view_mut().connection = Some("fixture-link".into());
@@ -1522,7 +1535,7 @@ mod tests {
     #[test]
     fn descendant_count_stays_visible_when_other_footer_facts_fill_the_row() {
         let mut config = Config::default();
-        config.ui.language = crate::config::UiLanguage::Ja;
+        config.ui.language = crate::shared::startup::UiLanguage::Ja;
         let mut ui = UiState::new(&config, PathBuf::from("/synthetic"));
         ui.select_thread("t".into());
         ui.view_mut().navigation.set_loading(false);
@@ -1717,7 +1730,7 @@ mod context_wait_footer_tests {
     #[test]
     fn footer_shows_saved_boundary_owner_and_removes_it_on_fresh_empty_snapshot() {
         let mut config = crate::config::Config::default();
-        config.ui.language = crate::config::UiLanguage::Ja;
+        config.ui.language = crate::shared::startup::UiLanguage::Ja;
         let mut view = crate::ui::view::ThreadView::new(&config, std::path::PathBuf::from("/"));
         let reason = crate::protocol::RunWaitReason {
             kind: "context_edit_boundary".into(),

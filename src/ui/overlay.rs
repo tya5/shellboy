@@ -619,20 +619,20 @@ impl UiState {
     }
 }
 
-pub(super) fn shutdown_title(language: crate::config::UiLanguage) -> &'static str {
+pub(super) fn shutdown_title(language: crate::shared::startup::UiLanguage) -> &'static str {
     local!(language, "終了処理", "Shutdown")
 }
-pub(super) fn shutdown_context(language: crate::config::UiLanguage) -> &'static str {
+pub(super) fn shutdown_context(language: crate::shared::startup::UiLanguage) -> &'static str {
     local!(language, "保存と実行停止の状態", "Save and stop status")
 }
-pub(super) fn shutdown_footer(language: crate::config::UiLanguage) -> &'static str {
+pub(super) fn shutdown_footer(language: crate::shared::startup::UiLanguage) -> &'static str {
     local!(
         language,
         "W / Enter 待機継続 | F 強制終了を選択",
         "W / Enter Keep waiting | F Choose force quit"
     )
 }
-pub(super) fn shutdown_starting(language: crate::config::UiLanguage) -> &'static str {
+pub(super) fn shutdown_starting(language: crate::shared::startup::UiLanguage) -> &'static str {
     local!(
         language,
         "終了処理を開始しています。保存・停止を待っています",
@@ -640,12 +640,12 @@ pub(super) fn shutdown_starting(language: crate::config::UiLanguage) -> &'static
     )
 }
 pub(super) fn shutdown_progress(
-    language: crate::config::UiLanguage,
+    language: crate::shared::startup::UiLanguage,
     elapsed_ms: u64,
     detail: &str,
     force: bool,
 ) -> String {
-    use crate::config::UiLanguage;
+    use crate::shared::startup::UiLanguage;
     match (language, force) {
         (UiLanguage::Ja, true) => format!(
             "終了処理中 {elapsed_ms}ms\n{detail}\nW/Enter: 待機継続  F: 強制終了を選択（保存/回収未完了の可能性）"
@@ -665,7 +665,7 @@ pub(super) fn shutdown_progress(
 // The shared confirmation dispatcher falls back for force quit and other owners.
 pub(super) fn confirmation_title(
     confirmation: &Confirmation,
-    language: crate::config::UiLanguage,
+    language: crate::shared::startup::UiLanguage,
 ) -> Option<&'static str> {
     (!matches!(confirmation, Confirmation::ForceQuit)).then_some(local!(
         language,
@@ -675,7 +675,7 @@ pub(super) fn confirmation_title(
 }
 pub(super) fn confirmation_context(
     confirmation: &Confirmation,
-    language: crate::config::UiLanguage,
+    language: crate::shared::startup::UiLanguage,
 ) -> Option<&'static str> {
     (!matches!(confirmation, Confirmation::ForceQuit)).then_some(local!(
         language,
@@ -685,7 +685,7 @@ pub(super) fn confirmation_context(
 }
 pub(super) fn confirmation_footer(
     confirmation: &Confirmation,
-    language: crate::config::UiLanguage,
+    language: crate::shared::startup::UiLanguage,
 ) -> Option<&'static str> {
     match confirmation {
         Confirmation::ThreadDeletion(_) | Confirmation::ForceQuit => None,
@@ -700,9 +700,9 @@ pub(super) fn confirmation_footer(
 }
 pub(super) fn confirmation_text(
     confirmation: &Confirmation,
-    language: crate::config::UiLanguage,
+    language: crate::shared::startup::UiLanguage,
 ) -> Option<String> {
-    use crate::config::UiLanguage;
+    use crate::shared::startup::UiLanguage;
     match confirmation {
         Confirmation::Watch(target) if target.kind == watch::WatchActionKind::Stop => {
             Some(match language {
@@ -769,11 +769,11 @@ mod tests {
         use ratatui::{Terminal, backend::TestBackend};
         for (language, expected) in [
             (
-                crate::config::UiLanguage::Ja,
+                crate::shared::startup::UiLanguage::Ja,
                 "対象が変わったため確認を取り消しました。選び直してください",
             ),
             (
-                crate::config::UiLanguage::En,
+                crate::shared::startup::UiLanguage::En,
                 "The target changed, so confirmation was cancelled. Select it again",
             ),
         ] {
@@ -936,7 +936,7 @@ mod tests {
         use ratatui::{Terminal, backend::TestBackend};
         for (width, height) in [(80, 24), (140, 40)] {
             let mut config = state().config;
-            config.ui.language = crate::config::UiLanguage::Ja;
+            config.ui.language = crate::shared::startup::UiLanguage::Ja;
             let mut ui = UiState::new(&config, PathBuf::from("/"));
             let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
             ui.event(key(KeyCode::F(8), KeyModifiers::NONE));
@@ -1303,10 +1303,10 @@ mod tests {
             ui.event(Event::Paste("PRIVATE-PASTE".into()));
             assert!(!ui.view().draft.text.contains("PRIVATE-PASTE"));
         }
-        fn expected(language: crate::config::UiLanguage) -> &'static [&'static str] {
+        fn expected(language: crate::shared::startup::UiLanguage) -> &'static [&'static str] {
             match language {
-                crate::config::UiLanguage::En => &["Denied:"],
-                crate::config::UiLanguage::Ja => &["未反映:"],
+                crate::shared::startup::UiLanguage::En => &["Denied:"],
+                crate::shared::startup::UiLanguage::Ja => &["未反映:"],
             }
         }
         super::super::i18n::verify_screen(configure, expected);
@@ -1315,7 +1315,7 @@ mod tests {
     fn english_rejection_keeps_its_outcome_at_eight_columns() {
         use ratatui::{Terminal, backend::TestBackend};
         let mut ui = state();
-        ui.config.ui.language = crate::config::UiLanguage::En;
+        ui.config.ui.language = crate::shared::startup::UiLanguage::En;
         ui.show_help(help::Page::guide(&ui.config.clone()));
         let draft = ui.view().draft.clone();
         ui.event(Event::Resize(8, 5));
@@ -1344,7 +1344,7 @@ mod tests {
         ] {
             for (width, height) in [(8, 5), (100, 25)] {
                 let mut ui = state();
-                ui.config.ui.language = crate::config::UiLanguage::Ja;
+                ui.config.ui.language = crate::shared::startup::UiLanguage::Ja;
                 ui.insert("retained draft", false);
                 install(&mut ui, owner);
                 let draft = ui.view().draft.clone();
@@ -1376,7 +1376,7 @@ mod tests {
         use ratatui::{Terminal, backend::TestBackend};
         for (width, height) in [(8, 5), (12, 8), (40, 12), (80, 24), (160, 60)] {
             let mut ui = state();
-            ui.config.ui.language = crate::config::UiLanguage::Ja;
+            ui.config.ui.language = crate::shared::startup::UiLanguage::Ja;
             ui.show_help(help::Page::info(
                 "fixture reader",
                 "fixture",
@@ -1529,7 +1529,7 @@ mod tests {
 #[cfg(test)]
 mod confirmation_language_tests {
     use super::*;
-    use crate::config::UiLanguage;
+    use crate::shared::startup::UiLanguage;
 
     #[test]
     fn index_confirmation_screen_preserves_external_preview_in_both_languages() {

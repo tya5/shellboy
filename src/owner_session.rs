@@ -99,7 +99,12 @@ async fn initialize_localized_reporting(
     data: Option<PathBuf>,
     cancel: CancellationToken,
     migration_progress: Option<watch::Sender<crate::shared::startup::StartupProgress>>,
-    progress: impl Fn(StartupStage, crate::config::UiLanguage, crate::config::MotionMode) + Send + Sync,
+    progress: impl Fn(
+        StartupStage,
+        crate::shared::startup::UiLanguage,
+        crate::shared::startup::MotionMode,
+    ) + Send
+    + Sync,
 ) -> Result<Option<Prepared>, ApiError> {
     let cwd = tokio::task::spawn_blocking(std::env::current_dir)
         .await
@@ -254,7 +259,7 @@ mod tests {
 
     #[tokio::test]
     async fn localized_progress_keeps_loaded_language_through_cancel_and_watch_coalescing() {
-        use crate::{config::UiLanguage, shared::startup::StartupProgress};
+        use crate::{shared::startup::StartupProgress, shared::startup::UiLanguage};
         for language in [UiLanguage::En, UiLanguage::Ja] {
             let (_root, config, data) = fixture().await;
             std::fs::write(
@@ -307,7 +312,7 @@ mod tests {
                 StartupProgress {
                     stage: StartupStage::Closing,
                     language,
-                    motion: crate::config::MotionMode::On,
+                    motion: crate::shared::startup::MotionMode::On,
                     migration: None,
                 }
             );
@@ -317,7 +322,7 @@ mod tests {
     }
     #[tokio::test]
     async fn localized_progress_stays_english_if_configuration_cannot_be_loaded() {
-        use crate::{config::UiLanguage, shared::startup::StartupProgress};
+        use crate::{shared::startup::StartupProgress, shared::startup::UiLanguage};
         let root = tempfile::tempdir().unwrap();
         let config = root.path().join("invalid.toml");
         std::fs::write(&config, "[ui]\nlanguage = \"not-a-language\"\n").unwrap();
@@ -335,7 +340,7 @@ mod tests {
             StartupProgress {
                 stage: StartupStage::Configuration,
                 language: UiLanguage::En,
-                motion: crate::config::MotionMode::On,
+                motion: crate::shared::startup::MotionMode::On,
                 migration: None,
             }
         );
@@ -446,13 +451,16 @@ mod tests {
     }
     #[tokio::test]
     async fn failed_recovery_rolls_back_and_closes_writer_before_failure_delivery() {
-        for language in [crate::config::UiLanguage::En, crate::config::UiLanguage::Ja] {
+        for language in [
+            crate::shared::startup::UiLanguage::En,
+            crate::shared::startup::UiLanguage::Ja,
+        ] {
             let (_root, config, data) = fixture().await;
             std::fs::write(
                 &config,
                 format!(
                     "[ui]\nlanguage = \"{}\"\n",
-                    if language == crate::config::UiLanguage::Ja {
+                    if language == crate::shared::startup::UiLanguage::Ja {
                         "ja"
                     } else {
                         "en"
@@ -484,7 +492,7 @@ mod tests {
                 crate::shared::startup::StartupProgress {
                     stage: StartupStage::Closing,
                     language,
-                    motion: crate::config::MotionMode::On,
+                    motion: crate::shared::startup::MotionMode::On,
                     migration: None,
                 }
             );

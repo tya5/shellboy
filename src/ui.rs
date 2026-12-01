@@ -66,7 +66,7 @@ mod operations;
 
 pub(crate) fn operation_catalogue_label(
     id: crate::shared::operations::OperationId,
-    language: crate::config::UiLanguage,
+    language: crate::shared::startup::UiLanguage,
 ) -> String {
     operations::catalogue_label(id, language)
 }
@@ -1302,15 +1302,15 @@ pub enum UiExitReason {
     Forced,
 }
 
-fn details_refresh_failure(language: crate::config::UiLanguage, message: &str) -> String {
+fn details_refresh_failure(language: crate::shared::startup::UiLanguage, message: &str) -> String {
     match language {
-        crate::config::UiLanguage::En => {
+        crate::shared::startup::UiLanguage::En => {
             text_width::glyphs::formatted!(
                 "Refresh failed · Previous observation: {message}",
                 "Refresh failed | Previous observation: {message}"
             )
         }
-        crate::config::UiLanguage::Ja => text_width::glyphs::formatted!(
+        crate::shared::startup::UiLanguage::Ja => text_width::glyphs::formatted!(
             "更新失敗 · 前回の観測値: {message}",
             "更新失敗 | 前回の観測値: {message}"
         ),
@@ -1332,7 +1332,7 @@ impl UiUpdate {
     pub fn original_page_localized(
         request_id: u64,
         body: crate::protocol::HistoryBody,
-        language: crate::config::UiLanguage,
+        language: crate::shared::startup::UiLanguage,
     ) -> Self {
         let display = details::original_page_lines_for(&body, language);
         Self::OriginalPage {
@@ -1347,7 +1347,7 @@ impl UiUpdate {
 // bodies. Normal input/status drawing therefore does no history-body scan.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct HistoryLayoutKey {
-    language: crate::config::UiLanguage,
+    language: crate::shared::startup::UiLanguage,
     terminal_width: Option<u8>,
     view: String,
     thread: Option<String>,
@@ -1371,7 +1371,7 @@ struct HistoryLayout {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct RenderUnitKey {
     thread: Option<String>,
-    language: crate::config::UiLanguage,
+    language: crate::shared::startup::UiLanguage,
     terminal_width: Option<u8>,
     start: usize,
     end: usize,
@@ -1681,7 +1681,7 @@ impl Confirmation {
             Self::ForceQuit => 0,
         }
     }
-    fn sized_area(&self, area: Rect, language: crate::config::UiLanguage) -> Rect {
+    fn sized_area(&self, area: Rect, language: crate::shared::startup::UiLanguage) -> Rect {
         if matches!(self, Self::ForceQuit) {
             popup::text_viewport(
                 area,
@@ -1696,7 +1696,7 @@ impl Confirmation {
             area
         }
     }
-    fn footer(&self, language: crate::config::UiLanguage) -> String {
+    fn footer(&self, language: crate::shared::startup::UiLanguage) -> String {
         if let Some(footer) = overlay::confirmation_footer(self, language) {
             return text_width::glyphs::decorate(footer);
         }
@@ -1708,23 +1708,23 @@ impl Confirmation {
             _ => unreachable!("confirmation footer is localized by overlay"),
         }
     }
-    fn context(&self, language: crate::config::UiLanguage) -> String {
+    fn context(&self, language: crate::shared::startup::UiLanguage) -> String {
         overlay::confirmation_context(self, language)
             .map(str::to_owned)
             .unwrap_or_else(|| i18n::Message::ForceQuitContext.render(language))
     }
-    fn title(&self, language: crate::config::UiLanguage) -> String {
+    fn title(&self, language: crate::shared::startup::UiLanguage) -> String {
         overlay::confirmation_title(self, language)
             .map(str::to_owned)
             .unwrap_or_else(|| i18n::Message::ForceQuitTitle.render(language))
     }
-    fn lines(&self, language: crate::config::UiLanguage) -> Vec<Line<'static>> {
+    fn lines(&self, language: crate::shared::startup::UiLanguage) -> Vec<Line<'static>> {
         self.text(language)
             .lines()
             .map(|line| Line::from(line.to_owned()))
             .collect()
     }
-    fn text(&self, language: crate::config::UiLanguage) -> String {
+    fn text(&self, language: crate::shared::startup::UiLanguage) -> String {
         if let Some(text) = overlay::confirmation_text(self, language) {
             return text;
         }
@@ -1735,7 +1735,7 @@ impl Confirmation {
             _ => unreachable!("confirmation text is localized by overlay"),
         }
     }
-    fn layout(&self, area: Rect, language: crate::config::UiLanguage) -> (String, u16) {
+    fn layout(&self, area: Rect, language: crate::shared::startup::UiLanguage) -> (String, u16) {
         let area = self.sized_area(area, language);
         let text = self.text(language);
         let width = popup::reader_width(popup::body_area(
@@ -1753,7 +1753,7 @@ impl Confirmation {
         let height = rows.saturating_add(overhead).clamp(8, u16::MAX as usize) as u16;
         (text, height)
     }
-    fn page(&self, area: Rect, language: crate::config::UiLanguage) -> u16 {
+    fn page(&self, area: Rect, language: crate::shared::startup::UiLanguage) -> u16 {
         let (_, height) = self.layout(area, language);
         let area = self.sized_area(area, language);
         popup::body_area(
@@ -3838,8 +3838,8 @@ impl UiState {
                         command,
                         attempt,
                         detail: match self.config.ui.language {
-                            crate::config::UiLanguage::En => format!("{label}\n{text}\nExternal embedding API charges apply. Y to execute / N to cancel"),
-                            crate::config::UiLanguage::Ja => format!("{label}\n{text}\n外部embedding APIの費用が発生します。Yで実行 / Nで取消"),
+                            crate::shared::startup::UiLanguage::En => format!("{label}\n{text}\nExternal embedding API charges apply. Y to execute / N to cancel"),
+                            crate::shared::startup::UiLanguage::Ja => format!("{label}\n{text}\n外部embedding APIの費用が発生します。Yで実行 / Nで取消"),
                         },
                     });
                 }
@@ -4609,7 +4609,7 @@ impl UiState {
             demand,
             visible,
             self.config.ui.max_fps,
-            self.config.ui.motion == crate::config::MotionMode::On,
+            self.config.ui.motion == crate::shared::startup::MotionMode::On,
         ) {
             self.dirty = true;
         }
@@ -5267,7 +5267,7 @@ impl UiState {
                     .attachments
                     .iter()
                     .map(|a| match language {
-                        crate::config::UiLanguage::Ja => text_width::glyphs::formatted!(
+                        crate::shared::startup::UiLanguage::Ja => text_width::glyphs::formatted!(
                             "下書き: {} · {} · {}\n{}",
                             "下書き: {} | {} | {}\n{}",
                             a.id,
@@ -5275,7 +5275,7 @@ impl UiState {
                             a.state,
                             a.path.display()
                         ),
-                        crate::config::UiLanguage::En => text_width::glyphs::formatted!(
+                        crate::shared::startup::UiLanguage::En => text_width::glyphs::formatted!(
                             "Draft: {} · {} · {}\n{}",
                             "Draft: {} | {} | {}\n{}",
                             a.id,
@@ -5791,10 +5791,10 @@ cursor: None,
         self.management.open_text(ManagementView {
             title: operations::catalogue_label(id, language),
             text: match language {
-                crate::config::UiLanguage::Ja => {
+                crate::shared::startup::UiLanguage::Ja => {
                     format!("{meaning}\n処理しています。閉じても受付済みの処理は続行します。")
                 }
-                crate::config::UiLanguage::En => format!(
+                crate::shared::startup::UiLanguage::En => format!(
                     "{meaning}\nProcessing. Accepted work continues even if this screen is closed."
                 ),
             },
@@ -5865,11 +5865,11 @@ cursor: None,
                 self.set_confirmation(Confirmation::Operation {
                     command: command.clone(),
                     detail: match self.config.ui.language {
-                        crate::config::UiLanguage::En => format!(
+                        crate::shared::startup::UiLanguage::En => format!(
                             "Deleting index {} for good. Recreating it means paid embedding.",
                             args.space_id
                         ),
-                        crate::config::UiLanguage::Ja => format!(
+                        crate::shared::startup::UiLanguage::Ja => format!(
                             "索引 {} を完全に削除します。作り直すには埋め込みの費用がかかります。",
                             args.space_id
                         ),
@@ -5881,8 +5881,8 @@ cursor: None,
                 self.set_confirmation(Confirmation::Operation {
                     command: command.clone(),
                     detail: match self.config.ui.language {
-                        crate::config::UiLanguage::En => format!("Requesting collection of stored data. category={:?}. Review the collection results, including protected data.", args.category),
-                        crate::config::UiLanguage::Ja => format!("保存データの回収を要求します。category={:?}。保護されたデータを含む回収結果を確認してください", args.category),
+                        crate::shared::startup::UiLanguage::En => format!("Requesting collection of stored data. category={:?}. Review the collection results, including protected data.", args.category),
+                        crate::shared::startup::UiLanguage::Ja => format!("保存データの回収を要求します。category={:?}。保護されたデータを含む回収結果を確認してください", args.category),
                     },
                 });
                 return vec![];
@@ -6586,16 +6586,16 @@ fn rendered_node_text(
     expanded: bool,
     start: usize,
     limit: usize,
-    language: crate::config::UiLanguage,
+    language: crate::shared::startup::UiLanguage,
 ) -> String {
     if node.presentation.body_evicted || (node.text.is_empty() && node.total_chars > 0) {
         return match language {
-            crate::config::UiLanguage::Ja => text_width::glyphs::select(
+            crate::shared::startup::UiLanguage::Ja => text_width::glyphs::select(
                 "[本文未キャッシュ · スクロールで原文を再取得]",
                 "[本文未キャッシュ | スクロールで原文を再取得]",
             )
             .into(),
-            crate::config::UiLanguage::En => {
+            crate::shared::startup::UiLanguage::En => {
                 "[Body not cached; scroll to reload the original]".into()
             }
         };
@@ -6630,16 +6630,18 @@ fn rendered_node_text(
             && global < end
         {
             let label = match language {
-                crate::config::UiLanguage::Ja => text_width::glyphs::formatted!(
+                crate::shared::startup::UiLanguage::Ja => text_width::glyphs::formatted!(
                     "[推論 {}文字 · 折りたたみ /reasoning]\n",
                     "[推論 {}文字 | 折りたたみ /reasoning]\n",
                     end.saturating_sub(begin)
                 ),
-                crate::config::UiLanguage::En => crate::ui::text_width::glyphs::formatted!(
-                    "[Reasoning · {} chars · collapsed /reasoning]\n",
-                    "[Reasoning | {} chars | collapsed /reasoning]\n",
-                    end.saturating_sub(begin)
-                ),
+                crate::shared::startup::UiLanguage::En => {
+                    crate::ui::text_width::glyphs::formatted!(
+                        "[Reasoning · {} chars · collapsed /reasoning]\n",
+                        "[Reasoning | {} chars | collapsed /reasoning]\n",
+                        end.saturating_sub(begin)
+                    )
+                }
             };
             out.push_str(&label);
             displayed += label.chars().count();
@@ -6656,7 +6658,7 @@ fn draw_recovery(
     area: Rect,
     snapshot: &activity::ActivitySnapshot,
     actions: &presentation::RecoveryActions,
-    language: crate::config::UiLanguage,
+    language: crate::shared::startup::UiLanguage,
 ) {
     if snapshot.recovery.is_none() {
         return;
@@ -6843,8 +6845,8 @@ fn draw_status(frame: &mut Frame<'_>, area: Rect, state: &UiState) {
         {
             vec![Span::styled(
                 match state.config.ui.language {
-                    crate::config::UiLanguage::Ja => "状態を確認中",
-                    crate::config::UiLanguage::En => "Observing state",
+                    crate::shared::startup::UiLanguage::Ja => "状態を確認中",
+                    crate::shared::startup::UiLanguage::En => "Observing state",
                 },
                 Style::default().fg(state.palette.muted()),
             )]
@@ -7230,18 +7232,18 @@ pub fn draw(frame: &mut Frame<'_>, state: &mut UiState) {
 pub const HELP: &str = "操作するときはEscで会話へ戻る | / でコマンド候補を表示";
 pub const HELP_EN: &str = "Press Esc to return to the conversation | / lists commands";
 
-pub fn help_for(language: crate::config::UiLanguage) -> &'static str {
+pub fn help_for(language: crate::shared::startup::UiLanguage) -> &'static str {
     match language {
-        crate::config::UiLanguage::Ja => HELP,
-        crate::config::UiLanguage::En => HELP_EN,
+        crate::shared::startup::UiLanguage::Ja => HELP,
+        crate::shared::startup::UiLanguage::En => HELP_EN,
     }
 }
 #[cfg(test)]
 mod help_copy_tests {
     #[test]
     fn global_help_copy_follows_language() {
-        assert!(super::help_for(crate::config::UiLanguage::Ja).contains("会話へ戻る"));
-        let english = super::help_for(crate::config::UiLanguage::En);
+        assert!(super::help_for(crate::shared::startup::UiLanguage::Ja).contains("会話へ戻る"));
+        let english = super::help_for(crate::shared::startup::UiLanguage::En);
         assert!(english.contains("conversation") && english.is_ascii());
     }
 }
@@ -7522,11 +7524,11 @@ mod layout_cache_tests {
     fn details_refresh_failure_preserves_raw_reason_in_both_languages() {
         let reason = "provider: 更新失敗 | opaque error";
         assert_eq!(
-            super::details_refresh_failure(crate::config::UiLanguage::En, reason),
+            super::details_refresh_failure(crate::shared::startup::UiLanguage::En, reason),
             format!("Refresh failed | Previous observation: {reason}")
         );
         assert_eq!(
-            super::details_refresh_failure(crate::config::UiLanguage::Ja, reason),
+            super::details_refresh_failure(crate::shared::startup::UiLanguage::Ja, reason),
             format!("更新失敗 | 前回の観測値: {reason}")
         );
     }
@@ -7538,7 +7540,10 @@ mod layout_cache_tests {
         let raw = "user | · → │ detail";
         for policy in [Some(1), Some(2), None] {
             text_width::set_terminal_width(policy);
-            for language in [crate::config::UiLanguage::En, crate::config::UiLanguage::Ja] {
+            for language in [
+                crate::shared::startup::UiLanguage::En,
+                crate::shared::startup::UiLanguage::Ja,
+            ] {
                 let confirmation = Confirmation::Operation {
                     command: Command::ThreadGet(crate::protocol::ThreadGetArgs {
                         thread_id: Some("fixture".into()),
@@ -7573,17 +7578,33 @@ mod layout_cache_tests {
                 value.role = role.into();
                 value.reasoning_ranges = vec![(0, raw.chars().count())];
                 assert_eq!(
-                    rendered_node_text(&value, true, 0, 256, crate::config::UiLanguage::Ja),
+                    rendered_node_text(
+                        &value,
+                        true,
+                        0,
+                        256,
+                        crate::shared::startup::UiLanguage::Ja
+                    ),
                     raw
                 );
-                let hidden =
-                    rendered_node_text(&value, false, 0, 256, crate::config::UiLanguage::Ja);
+                let hidden = rendered_node_text(
+                    &value,
+                    false,
+                    0,
+                    256,
+                    crate::shared::startup::UiLanguage::Ja,
+                );
                 assert!(
                     hidden.contains(text_width::glyphs::separator()),
                     "{policy:?}: {hidden}"
                 );
-                let hidden_en =
-                    rendered_node_text(&value, false, 0, 256, crate::config::UiLanguage::En);
+                let hidden_en = rendered_node_text(
+                    &value,
+                    false,
+                    0,
+                    256,
+                    crate::shared::startup::UiLanguage::En,
+                );
                 assert!(hidden_en.contains("Reasoning") && hidden_en.contains("chars"));
                 assert!(!hidden_en.contains("推論"), "{hidden_en}");
                 assert_eq!(value.text, raw);
@@ -7591,8 +7612,20 @@ mod layout_cache_tests {
         }
         let mut evicted = node("evicted", "");
         evicted.presentation.body_evicted = true;
-        let ja = rendered_node_text(&evicted, true, 0, 256, crate::config::UiLanguage::Ja);
-        let en = rendered_node_text(&evicted, true, 0, 256, crate::config::UiLanguage::En);
+        let ja = rendered_node_text(
+            &evicted,
+            true,
+            0,
+            256,
+            crate::shared::startup::UiLanguage::Ja,
+        );
+        let en = rendered_node_text(
+            &evicted,
+            true,
+            0,
+            256,
+            crate::shared::startup::UiLanguage::En,
+        );
         assert!(ja.contains("本文未キャッシュ"));
         assert_eq!(en, "[Body not cached; scroll to reload the original]");
         assert!(en.is_ascii());
@@ -7690,10 +7723,12 @@ mod layout_cache_tests {
                 detail: "INDEX-ID".into(),
             });
         }
-        fn expected(language: crate::config::UiLanguage) -> &'static [&'static str] {
+        fn expected(language: crate::shared::startup::UiLanguage) -> &'static [&'static str] {
             match language {
-                crate::config::UiLanguage::En => &["Confirm action", "INDEX-ID", "Y Execute"],
-                crate::config::UiLanguage::Ja => &["実行の確認", "INDEX-ID", "Y 実行"],
+                crate::shared::startup::UiLanguage::En => {
+                    &["Confirm action", "INDEX-ID", "Y Execute"]
+                }
+                crate::shared::startup::UiLanguage::Ja => &["実行の確認", "INDEX-ID", "Y 実行"],
             }
         }
         i18n::verify_screen(configure, expected);
@@ -7703,7 +7738,7 @@ mod layout_cache_tests {
     fn long_confirmation_can_be_read_without_accepting_it() {
         use ratatui::{Terminal, backend::TestBackend};
         let mut config = Config::default();
-        config.ui.language = crate::config::UiLanguage::Ja;
+        config.ui.language = crate::shared::startup::UiLanguage::Ja;
         let mut ui = UiState::new(&config, std::env::temp_dir());
         ui.set_confirmation(Confirmation::Operation {
             command: Command::ThreadGet(crate::protocol::ThreadGetArgs {
@@ -8085,8 +8120,11 @@ mod layout_cache_tests {
     #[test]
     fn attachment_unavailable_notice_is_localized_and_not_repeated_for_same_attempt() {
         for (language, expected) in [
-            (crate::config::UiLanguage::Ja, "形式未対応"),
-            (crate::config::UiLanguage::En, "format is unsupported"),
+            (crate::shared::startup::UiLanguage::Ja, "形式未対応"),
+            (
+                crate::shared::startup::UiLanguage::En,
+                "format is unsupported",
+            ),
         ] {
             let mut config = Config::default();
             config.ui.language = language;
@@ -8127,7 +8165,7 @@ mod layout_cache_tests {
                 .iter()
                 .map(|cell| cell.symbol())
                 .collect::<String>();
-            let visible = if language == crate::config::UiLanguage::Ja {
+            let visible = if language == crate::shared::startup::UiLanguage::Ja {
                 screen.replace(' ', "")
             } else {
                 screen.clone()
@@ -8224,7 +8262,7 @@ mod layout_cache_tests {
         use crate::ui::text_width::UnicodeWidthStr;
         use ratatui::{Terminal, backend::TestBackend};
         let mut config = Config::default();
-        config.ui.language = crate::config::UiLanguage::Ja;
+        config.ui.language = crate::shared::startup::UiLanguage::Ja;
         let mut ui = UiState::new(&config, std::env::temp_dir());
         ui.select_thread("t".into());
         let generation = ui.view().generation;
@@ -8505,7 +8543,7 @@ mod layout_cache_tests {
     #[test]
     fn draft_and_status_reuse_layout_but_same_length_source_and_reload_invalidate() {
         let mut config = Config::default();
-        config.ui.language = crate::config::UiLanguage::Ja;
+        config.ui.language = crate::shared::startup::UiLanguage::Ja;
         let mut ui = UiState::new(&config, std::env::temp_dir());
         ui.select_thread("t".into());
         history(&mut ui, "t", "aaaa 日本語");
@@ -8880,7 +8918,7 @@ mod layout_cache_tests {
     fn evicted_empty_tool_and_event_windows_reload_without_prose_blocks() {
         use crate::presentation::{BlockKind, PresentationBlock, PresentationKind};
         let mut config = Config::default();
-        config.ui.language = crate::config::UiLanguage::Ja;
+        config.ui.language = crate::shared::startup::UiLanguage::Ja;
         let mut ui = UiState::new(&config, std::env::temp_dir());
         ui.select_thread("t".into());
         let generation = ui.view().generation;
@@ -10743,7 +10781,7 @@ mod band_extent_tests {
 #[cfg(test)]
 mod initial_management_language_tests {
     use super::*;
-    use crate::config::UiLanguage;
+    use crate::shared::startup::UiLanguage;
 
     #[test]
     fn initial_pages_preserve_raw_attachment_fields_and_localize_copy() {
@@ -10830,7 +10868,7 @@ mod initial_management_language_tests {
 #[cfg(test)]
 mod command_diagnostics_screen_tests {
     use super::*;
-    use crate::config::UiLanguage;
+    use crate::shared::startup::UiLanguage;
 
     #[test]
     fn unknown_command_uses_configured_language() {

@@ -667,7 +667,7 @@ impl<'a> NativeBrowser<'a> {
 pub(super) async fn observe_native(
     owner: &super::native_history::Owner<'_>,
     ticket: &Ticket,
-    language: crate::config::UiLanguage,
+    language: crate::shared::startup::UiLanguage,
 ) -> Result<(Observation, u64), ApiError> {
     let native = NativeBrowser::new(owner.data_dir, owner.instance);
     let patch = if ticket.ids.is_empty() {

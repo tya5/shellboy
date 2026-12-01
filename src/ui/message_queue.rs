@@ -1,6 +1,6 @@
 //! Current saved input, separate from immutable selected conversation history.
 use super::*;
-use crate::config::UiLanguage;
+use crate::shared::startup::UiLanguage;
 impl PendingMessages {
     pub(super) fn retained_bytes(&self) -> usize {
         use std::mem::size_of;

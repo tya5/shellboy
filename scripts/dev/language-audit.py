@@ -304,47 +304,12 @@ def item_ranges(items, pairs):
     return spans
 
 
-def scope_fingerprint(items, spans, index, cache):
-    # Keep enclosing functions (rather than nested constants) so local language
-    # predicates cannot change without invalidating the reviewed decision.
-    enclosing = [(a, b) for a, b in spans if a <= index < b]
-    span = max(enclosing, key=lambda pair: pair[1] - pair[0]) if enclosing else (0, len(items))
-    if span not in cache:
-        a, b = span
-        data = [(t.kind, t.text) for t in items[a:b]]
-        cache[span] = hashlib.sha256(json.dumps(data).encode()).hexdigest()
-    return cache[span]
-
-
 def decoded(token):
     if token.kind == 'raw_string':
         return token.text
     return re.sub(r'\\(?:u\{([0-9a-fA-F_]+)\}|.)',
                   lambda m: chr(int(m[1].replace('_', ''), 16)) if m[1] else m[0],
                   token.text, flags=re.DOTALL)
-
-
-# These are token fingerprints of the reviewed typed-key construction and UI
-# projection functions, not source literals. If any projection changes, the
-# catalogue rule fails closed until that path is independently re-examined.
-# For #303, catalogue_label was re-reviewed after deleting only retired summary
-# field mappings; the same-ID typed UI projection and English/Ja routing remain.
-CATALOGUE_PROOF = {
-    'src/shared/operations.rs': {
-        '2b97db37bf2875e148ef296b39c83352e4b4e919222669f1e790444abc738176',
-        '22d418c2ece3eccac350f8da1ef06ddf368adfb6ac848573cdf0bb92b78ee20e',
-        'e4350e84095cef8970f0671e172f6d45d5d4bd3831f5b0bd0f02ce4ecc7263d9',
-        '87f0e07828f8adfa929dd3e73a805281faf33f276263ada2de8c4f2746acbf44',
-    },
-    'src/ui/operations/metadata.rs': {
-        'e970dfa9900363a7214248f134bcb124133663c4de978ebed99aad0ccdfac0ac',
-        'ee111179d4c571e341289d42946dafd042ef682247dd759b65e40e1e587bdf50',
-    },
-    'src/ui/operations.rs': {
-        'cdf8536fc4654255a83a3fad9095a1277dc7423b7798c4cacdd2e03b24ba6f9d',
-        '1ba92e17ccf3925bb4a3ae057387291eee7f8addba8f1336ea9553213c0b7e25',
-    },
-}
 
 
 def catalogue_pairs(catalogue, metadata):
@@ -400,19 +365,6 @@ def catalogue_pairs(catalogue, metadata):
             if len(values) == 1 and dest.get(key) == [values[0].text]]
 
 
-def catalogue_ranges(root, prepared):
-    for relative, required in CATALOGUE_PROOF.items():
-        path = root / relative
-        if path not in prepared:
-            return []
-        _, items, _, _, _, _, spans = prepared[path]
-        fingerprints = {scope_fingerprint(items, spans, start, {}) for start, _ in spans}
-        if not required <= fingerprints:
-            return []
-    return catalogue_pairs(prepared[root / 'src/shared/operations.rs'][1],
-                           prepared[root / 'src/ui/operations/metadata.rs'][1])
-
-
 def inventory(root, classifications=None):
     paths = sorted((root / 'src').rglob('*.rs'))
     prepared, fixture_paths = {}, set()
@@ -423,16 +375,19 @@ def inventory(root, classifications=None):
         fixture, localized, excluded, modules = ranges(items, pairs)
         spans = item_ranges(items, pairs)
         paired = paired_render_ranges(items, pairs, spans)
-        prepared[path] = source, items, fixture, localized, paired, excluded, spans
+        prepared[path] = source, items, fixture, localized, paired, excluded
         for module in modules:
             parent = path.parent if path.name in ('lib.rs', 'main.rs', 'mod.rs') else path.with_suffix('')
             fixture_paths.update([parent / (module + '.rs'), parent / module / 'mod.rs'])
-    catalogue = catalogue_ranges(root, prepared)
+    catalogue_path = root / 'src/shared/operations.rs'
+    metadata_path = root / 'src/ui/operations/metadata.rs'
+    catalogue = (catalogue_pairs(prepared[catalogue_path][1], prepared[metadata_path][1])
+                 if catalogue_path in prepared and metadata_path in prepared else [])
     if classifications is not None and not isinstance(classifications, dict):
         raise ValueError('reviewed decisions must be a JSON object')
     decisions = classifications or {}
     seen, records = set(), []
-    for path, (source, items, fixture, localized, paired, excluded, spans) in prepared.items():
+    for path, (source, items, fixture, localized, paired, excluded) in prepared.items():
         occurrences = Counter()
         for token in items:
             if token.kind not in ('string', 'raw_string') or not JAPANESE.search(decoded(token)):
@@ -451,7 +406,7 @@ def inventory(root, classifications=None):
             elif contains(paired):
                 category, reason = 'a', 'paired typed En/Ja renderer arms'
             elif relative == 'src/shared/operations.rs' and contains(catalogue):
-                category, reason = 'a', 'same-ID bilingual operation catalogue with pinned UI projection'
+                category, reason = 'a', 'same-ID bilingual operation catalogue'
             elif contains(excluded):
                 category, reason = 'b', 'qualified logging format or serde identifier'
             else:

@@ -12,9 +12,9 @@ pub(crate) fn label(reason: &crate::protocol::RunWaitReason) -> String {
 
 pub(crate) fn label_localized(
     reason: &crate::protocol::RunWaitReason,
-    language: crate::config::UiLanguage,
+    language: crate::shared::startup::UiLanguage,
 ) -> String {
-    if language == crate::config::UiLanguage::Ja {
+    if language == crate::shared::startup::UiLanguage::Ja {
         return label(reason);
     }
     match reason.action.as_str() {
@@ -53,11 +53,11 @@ mod tests {
         ] {
             reason.action = action.into();
             assert_eq!(
-                label_localized(&reason, crate::config::UiLanguage::En),
+                label_localized(&reason, crate::shared::startup::UiLanguage::En),
                 expected
             );
             assert_eq!(
-                label_localized(&reason, crate::config::UiLanguage::Ja),
+                label_localized(&reason, crate::shared::startup::UiLanguage::Ja),
                 label(&reason)
             );
             assert_eq!(reason.action, action);
@@ -77,11 +77,11 @@ mod tests {
         };
         assert_eq!(label(&reason), "会話要約の完了待ち");
         assert_eq!(
-            label_localized(&reason, crate::config::UiLanguage::En),
+            label_localized(&reason, crate::shared::startup::UiLanguage::En),
             "Waiting for conversation summary"
         );
         assert_eq!(
-            label_localized(&reason, crate::config::UiLanguage::Ja),
+            label_localized(&reason, crate::shared::startup::UiLanguage::Ja),
             "会話要約の完了待ち"
         );
         reason.action = "compact".into();

@@ -1,6 +1,6 @@
 //! Bounded frontend deletion observations; Core remains the mutation authority.
 use super::*;
-use crate::config::UiLanguage;
+use crate::shared::startup::UiLanguage;
 use futures_util::FutureExt;
 
 /// Keep request ownership intact if the operation future panics. The existing

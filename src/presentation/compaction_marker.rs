@@ -1,8 +1,8 @@
 //! One-row compaction marker (#230): what a compaction did, from saved facts of
 //! a `compact list` event. Display only; nothing is estimated, an absent or
 //! unreported value is named as unknown.
-use crate::config::UiLanguage;
 use crate::shared::compaction_marker::{After, Amount, MarkerFacts, Outcome};
+use crate::shared::startup::UiLanguage;
 use crate::ui::text_width::glyphs;
 #[cfg(test)]
 use serde_json::Value;

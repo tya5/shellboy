@@ -1,8 +1,8 @@
 //! One-row branch marker (#237): where this conversation's branches diverge.
 //! Display only, from the saved facts of `thread branches`. The row names the
 //! alternative being previewed (`2/3`); previewing never switches Threads.
-use crate::config::UiLanguage;
 use crate::protocol::HistoryWindowBranch;
+use crate::shared::startup::UiLanguage;
 use crate::ui::text_width::{UnicodeWidthStr, glyphs};
 
 /// Characters of an alternative's last request shown in the row.

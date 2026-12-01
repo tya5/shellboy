@@ -53,9 +53,12 @@ fn field(key: &str, value: String) -> PresentationField {
         omission: None,
         display: None,
         key: key.into(),
-        label: crate::presentation::fields::attempt_label(key, crate::config::UiLanguage::Ja)
-            .expect("request size field")
-            .into(),
+        label: crate::presentation::fields::attempt_label(
+            key,
+            crate::shared::startup::UiLanguage::Ja,
+        )
+        .expect("request size field")
+        .into(),
         value,
     }
 }

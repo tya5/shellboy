@@ -218,7 +218,7 @@ fn prepare(
     raw: RawBatch,
     sequence: u64,
     tickets: &Tickets,
-    _language: crate::config::UiLanguage,
+    _language: crate::shared::startup::UiLanguage,
 ) -> Prepared {
     Prepared {
         cold_lineage: raw.cold_lineage,
@@ -244,7 +244,7 @@ fn prepare(
 pub(super) async fn read(
     owner: &super::native_history::Owner<'_>,
     tickets: &Tickets,
-    language: crate::config::UiLanguage,
+    language: crate::shared::startup::UiLanguage,
     progress_slots: std::sync::Arc<tokio::sync::Semaphore>,
     stop: tokio_util::sync::CancellationToken,
 ) -> Result<(Prepared, u64), ApiError> {
@@ -305,7 +305,7 @@ mod cancellation_tests {
             let stop=CancellationToken::new();
             let empty=Tickets::default();
             let empty_ready={
-                let mut pending=std::pin::pin!(read(&selected,&empty,crate::config::UiLanguage::En,slots.clone(),stop.clone()));
+                let mut pending=std::pin::pin!(read(&selected,&empty,crate::shared::startup::UiLanguage::En,slots.clone(),stop.clone()));
                 matches!(pending.as_mut().poll(&mut Context::from_waker(Waker::noop())),Poll::Ready(Err(error)) if error.code==crate::protocol::ErrorCode::InvalidState)
             };
             let mut browser=browser::Browser::default();
@@ -314,7 +314,7 @@ mod cancellation_tests {
             descendants.observe(1,vec!["t".into()]).unwrap();
             let tickets=Tickets { browser:Some(browser.take(tokio::time::Instant::now()).unwrap()), descendants:Some(descendants.take(tokio::time::Instant::now()).unwrap()) };
             let (single_stays_pending,all_closed_ready)={
-                let mut pending=std::pin::pin!(read(&selected,&tickets,crate::config::UiLanguage::En,slots.clone(),stop));
+                let mut pending=std::pin::pin!(read(&selected,&tickets,crate::shared::startup::UiLanguage::En,slots.clone(),stop));
                 assert!(pending.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending());
                 tickets.browser.as_ref().unwrap().stop.cancel();
                 let single=pending.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending();
@@ -356,7 +356,7 @@ mod cancellation_tests {
         tickets.browser.as_ref().unwrap().stop.cancel();
         let raw = read_tx(&db, &tickets).unwrap();
         assert!(raw.browser.is_none());
-        let prepared = prepare(raw, 7, &tickets, crate::config::UiLanguage::Ja);
+        let prepared = prepare(raw, 7, &tickets, crate::shared::startup::UiLanguage::Ja);
         assert!(prepared.browser.is_none());
         let counts = prepared.descendants.unwrap().unwrap();
         assert_eq!(counts.queried_roots, 1);

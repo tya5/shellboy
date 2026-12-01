@@ -32,8 +32,8 @@ impl RewindFacts {
         })
     }
 
-    pub(super) fn text(&self, language: crate::config::UiLanguage) -> String {
-        use crate::config::UiLanguage;
+    pub(super) fn text(&self, language: crate::shared::startup::UiLanguage) -> String {
+        use crate::shared::startup::UiLanguage;
         let none = |n: i64, unit: &str, zero: &str| {
             if n == 0 {
                 zero.to_owned()
@@ -252,10 +252,10 @@ impl UiState {
                     base_revision,
                 });
                 let mut status = match language {
-                    crate::config::UiLanguage::Ja => format!(
+                    crate::shared::startup::UiLanguage::Ja => format!(
                         "依頼の手前まで戻しました。{UNDO_BINDING} で元に戻す（切り取った枝を開く）"
                     ),
-                    crate::config::UiLanguage::En => format!(
+                    crate::shared::startup::UiLanguage::En => format!(
                         "Rewound to before the request. {UNDO_BINDING} undoes it (opens the removed branch)"
                     ),
                 };
@@ -265,11 +265,11 @@ impl UiState {
                         != (real.removed_nodes, real.removed_turns)
                 {
                     status.push_str(&match language {
-                        crate::config::UiLanguage::Ja => format!(
+                        crate::shared::startup::UiLanguage::Ja => format!(
                             " · 確認時と範囲が異なります: {} Turn、{} ノード",
                             real.removed_turns, real.removed_nodes
                         ),
-                        crate::config::UiLanguage::En => format!(
+                        crate::shared::startup::UiLanguage::En => format!(
                             " · The range differs from the preview: {} turns, {} nodes",
                             real.removed_turns, real.removed_nodes
                         ),
@@ -322,7 +322,7 @@ impl UiState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::UiLanguage;
+    use crate::shared::startup::UiLanguage;
     use ratatui::{Terminal, backend::TestBackend};
     use serde_json::json;
 

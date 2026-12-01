@@ -1,5 +1,5 @@
 //! Complete UI messages, separate from CLI JSON and model/provider payloads.
-use crate::{config::UiLanguage, ui::CopyScope};
+use crate::{shared::startup::UiLanguage, ui::CopyScope};
 use std::fmt::Display;
 pub(super) fn cli_stopped(language: UiLanguage, error: impl Display) -> String {
     match language {

@@ -125,7 +125,7 @@ fn japanese_receipts_keep_existing_text_for_every_status() {
     for (status, label, retained, restore) in cases {
         for message in [None, Some("raw-日本語")] {
             let mut config = Config::default();
-            config.ui.language = shellboy::config::UiLanguage::Ja;
+            config.ui.language = shellboy::shared::startup::UiLanguage::Ja;
             let mut ui = UiState::new(&config, cwd());
             text(&mut ui, "first");
             let (draft_id, revision) = sent(&enter(&mut ui));
@@ -178,7 +178,7 @@ fn english_receipt_retains_edited_draft_and_raw_message() {
 #[test]
 fn acceptance_clears_only_its_captured_draft() {
     let mut config = Config::default();
-    config.ui.language = shellboy::config::UiLanguage::Ja;
+    config.ui.language = shellboy::shared::startup::UiLanguage::Ja;
     let mut ui = UiState::new(&config, cwd());
     text(&mut ui, "first");
     let actions = enter(&mut ui);
@@ -463,7 +463,7 @@ fn clipboard_result_is_bound_to_draft_revision_and_does_not_follow_switch() {
 #[test]
 fn test_backend_renders_status_modes_and_native_unicode_cursor() {
     let mut config = Config::default();
-    config.ui.language = shellboy::config::UiLanguage::Ja;
+    config.ui.language = shellboy::shared::startup::UiLanguage::Ja;
     let mut ui = UiState::new(&config, cwd());
     ui.insert("日本語😀", false);
     let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
@@ -1638,8 +1638,11 @@ fn typed_conversation_has_inline_markers_and_details_copy_full_urls_without_chan
         tombstone_reason: None,
     };
     for (language, heading) in [
-        (shellboy::config::UiLanguage::En, "Original reclaimed"),
-        (shellboy::config::UiLanguage::Ja, "原文回収済み"),
+        (
+            shellboy::shared::startup::UiLanguage::En,
+            "Original reclaimed",
+        ),
+        (shellboy::shared::startup::UiLanguage::Ja, "原文回収済み"),
     ] {
         let mut raw = body.clone();
         raw.tombstone_reason = Some("opaque reason".into());
@@ -3809,7 +3812,7 @@ fn recovery_reason_survives_transient_results_and_retry_targets_the_current_run(
     use shellboy::presentation::PresentationField;
     use shellboy::ui::activity::{ActivityPhase, ActivitySnapshot, RecoverySnapshot};
     let mut config = Config::default();
-    config.ui.language = shellboy::config::UiLanguage::Ja;
+    config.ui.language = shellboy::shared::startup::UiLanguage::Ja;
     let mut ui = UiState::new(&config, cwd());
     ui.select_thread("current-thread".into());
     ui.view_mut().run_id = Some("stale-view-run".into());
@@ -3879,7 +3882,7 @@ fn recovery_reason_survives_transient_results_and_retry_targets_the_current_run(
 fn stopped_recovery_keeps_the_original_reason_and_requires_a_new_explicit_choice() {
     use shellboy::ui::activity::{ActivityPhase, ActivitySnapshot, RecoverySnapshot};
     let mut config = Config::default();
-    config.ui.language = shellboy::config::UiLanguage::Ja;
+    config.ui.language = shellboy::shared::startup::UiLanguage::Ja;
     let mut ui = UiState::new(&config, cwd());
     ui.select_thread("thread".into());
     ui.apply(UiUpdate::Activity {
@@ -4047,7 +4050,7 @@ fn shellboy_provenance_fixture() -> shellboy::protocol::NodeProvenance {
 fn index_management_shows_preview_states_and_global_retry_requires_confirmation() {
     use shellboy::protocol::{Command, IndexArgs};
     let mut config = Config::default();
-    config.ui.language = shellboy::config::UiLanguage::Ja;
+    config.ui.language = shellboy::shared::startup::UiLanguage::Ja;
     let mut ui = UiState::new(&config, cwd());
     text(&mut ui, "/index");
     enter(&mut ui);
@@ -4108,7 +4111,7 @@ fn index_management_shows_preview_states_and_global_retry_requires_confirmation(
 fn structured_index_status_cannot_hide_ready_preview() {
     use shellboy::protocol::IndexArgs;
     let mut config = Config::default();
-    config.ui.language = shellboy::config::UiLanguage::Ja;
+    config.ui.language = shellboy::shared::startup::UiLanguage::Ja;
     let mut ui = UiState::new(&config, cwd());
     text(&mut ui, "/index all");
     let actions = enter(&mut ui);

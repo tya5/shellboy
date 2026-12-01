@@ -11,7 +11,7 @@ pub(super) fn apply(nodes: &mut [UiNode], markers: &[HistoryWindowCompaction]) {
             continue;
         };
         if node.presentation.kind == PresentationKind::Summary {
-            node.presentation.title = marker.facts.render(crate::config::UiLanguage::Ja);
+            node.presentation.title = marker.facts.render(crate::shared::startup::UiLanguage::Ja);
             node.presentation.ui_messages.title =
                 Some(Message::CompactionMarker(marker.facts.clone()));
         } else if !marker.facts.has_summary {
@@ -23,8 +23,8 @@ pub(super) fn apply(nodes: &mut [UiNode], markers: &[HistoryWindowCompaction]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::UiLanguage;
     use crate::history::window_facts::compactions::facts;
+    use crate::shared::startup::UiLanguage;
     use rusqlite::Connection;
     use rusqlite::params;
     use serde_json::{Value, json};

@@ -1,6 +1,6 @@
 //! One-shot initialization screen. No file/DB operations or worker waits.
 use super::{TerminalSession, i18n, theme};
-use crate::config::UiLanguage;
+use crate::shared::startup::UiLanguage;
 use crate::{
     protocol::{ApiError, ErrorCode},
     shared::startup::StartupStage,
@@ -24,7 +24,7 @@ use tokio_util::sync::CancellationToken;
 #[derive(Default)]
 struct Screen {
     language: UiLanguage,
-    motion: crate::config::MotionMode,
+    motion: crate::shared::startup::MotionMode,
     elapsed_seconds: u64,
     migration: Option<(u32, u32)>,
     blink_dim: bool,
@@ -161,7 +161,7 @@ fn draw(frame: &mut Frame<'_>, screen: &Screen, stage: StartupStage, tick: usize
         )
         .0
     } else {
-        let tick = if screen.motion == crate::config::MotionMode::Off {
+        let tick = if screen.motion == crate::shared::startup::MotionMode::Off {
             0
         } else {
             tick
@@ -381,11 +381,12 @@ fn wait_inner<T>(
                 demand,
                 true,
                 10,
-                screen.motion == crate::config::MotionMode::On,
+                screen.motion == crate::shared::startup::MotionMode::On,
             );
             screen.blink_dim = animation.blink_dim(now);
             let stage = progress.stage;
-            let tick = if screen.error.is_some() || screen.motion == crate::config::MotionMode::Off
+            let tick = if screen.error.is_some()
+                || screen.motion == crate::shared::startup::MotionMode::Off
             {
                 0
             } else {
@@ -547,7 +548,7 @@ mod tests {
         for policy in [Some(1), None] {
             crate::ui::text_width::set_terminal_width(policy);
             let screen = Screen {
-                motion: crate::config::MotionMode::Off,
+                motion: crate::shared::startup::MotionMode::Off,
                 ..Default::default()
             };
             let mut snapshots = Vec::new();
@@ -635,7 +636,7 @@ mod tests {
                         for mode in 0..4 {
                             let screen = Screen {
                                 language,
-                                motion: crate::config::MotionMode::On,
+                                motion: crate::shared::startup::MotionMode::On,
                                 elapsed_seconds: 0,
                                 migration: None,
                                 blink_dim: false,

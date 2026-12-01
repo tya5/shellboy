@@ -469,13 +469,17 @@ impl DataOwner {
         data_dir: Option<PathBuf>,
         cwd: PathBuf,
         migration_progress: Option<tokio::sync::watch::Sender<StartupProgress>>,
-        progress: impl Fn(StartupStage, crate::config::UiLanguage, crate::config::MotionMode) + Send,
+        progress: impl Fn(
+            StartupStage,
+            crate::shared::startup::UiLanguage,
+            crate::shared::startup::MotionMode,
+        ) + Send,
     ) -> Result<Self, ApiError> {
         let configuration_started = std::time::Instant::now();
         progress(
             StartupStage::Configuration,
-            crate::config::UiLanguage::En,
-            crate::config::MotionMode::On,
+            crate::shared::startup::UiLanguage::En,
+            crate::shared::startup::MotionMode::On,
         );
         let loaded = tokio::task::spawn_blocking(move || {
             let env = PathEnvironment::current();

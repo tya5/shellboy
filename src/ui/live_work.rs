@@ -4,7 +4,7 @@
 use super::region::fit;
 use super::region::{RegionHit, RegionState};
 use super::*;
-use crate::config::UiLanguage;
+use crate::shared::startup::UiLanguage;
 use crate::ui::text_width::glyphs;
 
 fn phase_label(state: &str, language: UiLanguage) -> Option<&'static str> {
@@ -1344,7 +1344,7 @@ mod tests {
     }
     #[test]
     fn quiet_heading_blink_is_one_frame_per_second_and_static_when_motion_or_color_is_off() {
-        use crate::config::{MotionMode, PaletteMode};
+        use crate::{config::PaletteMode, shared::startup::MotionMode};
         let at = Instant::now();
         for (motion, no_color, expected) in [
             (MotionMode::On, false, 60),

@@ -1,7 +1,7 @@
 //! UI-local management content, request lifetime, index selection and drawing.
 use super::i18n::local;
 use super::*;
-use crate::config::UiLanguage;
+use crate::shared::startup::UiLanguage;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ManagementMode {
     General,
@@ -975,7 +975,7 @@ impl ManagementPopup {
         frame: &mut Frame<'_>,
         area: Rect,
         status: &str,
-        language: crate::config::UiLanguage,
+        language: crate::shared::startup::UiLanguage,
         budget: usize,
     ) {
         self.set_language(language);
@@ -1321,8 +1321,11 @@ mod preview_notice_tests {
         use ratatui::{Terminal, backend::TestBackend};
         super::super::text_width::set_terminal_width(Some(2));
         for (language, expected) in [
-            (crate::config::UiLanguage::En, "differs from Ratatui"),
-            (crate::config::UiLanguage::Ja, "Ratatui既定値"),
+            (
+                crate::shared::startup::UiLanguage::En,
+                "differs from Ratatui",
+            ),
+            (crate::shared::startup::UiLanguage::Ja, "Ratatui既定値"),
         ] {
             let mut popup = ManagementPopup::default();
             popup.open_structured(
@@ -1371,7 +1374,7 @@ mod preview_notice_tests {
 #[cfg(test)]
 mod initial_management_screen_tests {
     use super::*;
-    use crate::config::UiLanguage;
+    use crate::shared::startup::UiLanguage;
     use std::path::PathBuf;
 
     #[test]

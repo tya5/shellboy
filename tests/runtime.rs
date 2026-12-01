@@ -2665,7 +2665,7 @@ async fn assert_background_notice(has_remaining_call: bool) {
     }
     assert_eq!(
         control.store.config.ui.language,
-        shellboy::config::UiLanguage::En
+        shellboy::shared::startup::UiLanguage::En
     );
     let notice_call = if has_remaining_call {
         "second-call"
@@ -2692,7 +2692,7 @@ async fn assert_background_notice(has_remaining_call: bool) {
                                     == shellboy::presentation::messages::tool_heading(
                                         tool,
                                         false,
-                                        shellboy::config::UiLanguage::En,
+                                        shellboy::shared::startup::UiLanguage::En,
                                     )
                         })
                 })

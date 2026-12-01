@@ -224,7 +224,7 @@ pub(super) struct DisplayExtent {
 impl DisplayExtent {
     pub(super) fn project(
         &self,
-        _language: crate::config::UiLanguage,
+        _language: crate::shared::startup::UiLanguage,
     ) -> crate::presentation::NodePresentation {
         let mut projection = crate::presentation::project_display(
             &self.kind,
@@ -241,7 +241,7 @@ impl DisplayExtent {
         self,
         node_id: String,
         width: u16,
-        language: crate::config::UiLanguage,
+        language: crate::shared::startup::UiLanguage,
     ) -> crate::ui::UiNode {
         use crate::protocol::HistoryDisplayNode as Node;
         if matches!(self.outline.node, Node::HiddenAdmission) {
@@ -357,7 +357,7 @@ impl DisplayExtent {
 pub(super) fn apply_observation(
     nodes: &mut [crate::ui::UiNode],
     observation: &HistoryWindowObservation,
-    language: crate::config::UiLanguage,
+    language: crate::shared::startup::UiLanguage,
 ) {
     super::tools::apply_window(nodes, &observation.tools);
     super::recovery::apply_window(nodes, &observation.recovery, language);
@@ -426,7 +426,7 @@ mod tests {
             self,
             position: Option<super::super::NodePosition>,
             width: u16,
-            language: crate::config::UiLanguage,
+            language: crate::shared::startup::UiLanguage,
         ) -> crate::ui::UiNode {
             use crate::ui::UiNode;
             if crate::history::is_legacy_admission_node(&self.id, &self.kind) {
@@ -536,7 +536,7 @@ mod tests {
         };
         let extent = &window.nodes[0].display;
         assert_eq!(extent.text, text);
-        let projection = extent.project(crate::config::UiLanguage::En);
+        let projection = extent.project(crate::shared::startup::UiLanguage::En);
         assert_eq!(projection.blocks.len(), 1);
         assert_eq!(
             projection.blocks[0].kind,
@@ -710,7 +710,7 @@ mod tests {
             data_dir: &data_dir,
             instance: &control.store.instance_id,
         };
-        let language = crate::config::UiLanguage::En;
+        let language = crate::shared::startup::UiLanguage::En;
         let saved_node = |id: &str| {
             let id = id.to_owned();
             data.db.call(move |db| {
@@ -851,7 +851,7 @@ mod tests {
             data_dir: &data_dir,
             instance: &control.store.instance_id,
         };
-        let language = crate::config::UiLanguage::En;
+        let language = crate::shared::startup::UiLanguage::En;
         let window = owner
             .selected(
                 serde_json::from_value(json!({"thread_id":"t","excerpt_chars":0})).unwrap(),

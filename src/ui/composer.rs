@@ -11,7 +11,7 @@ enum ComposerText {
     RetypeCommandHint,
 }
 impl ComposerText {
-    fn text(self, language: crate::config::UiLanguage) -> &'static str {
+    fn text(self, language: crate::shared::startup::UiLanguage) -> &'static str {
         match self {
             Self::LiteralPasteWarning => local!(
                 language,
@@ -45,7 +45,7 @@ impl DraftSnapshot {
     }
 }
 
-fn recalled_input_status(language: crate::config::UiLanguage) -> &'static str {
+fn recalled_input_status(language: crate::shared::startup::UiLanguage) -> &'static str {
     crate::ui::text_width::glyphs::select(
         local!(
             language,
@@ -60,7 +60,7 @@ fn recalled_input_status(language: crate::config::UiLanguage) -> &'static str {
     )
 }
 
-fn completion_hint(language: crate::config::UiLanguage) -> &'static str {
+fn completion_hint(language: crate::shared::startup::UiLanguage) -> &'static str {
     crate::ui::text_width::glyphs::select(
         local!(
             language,
@@ -75,10 +75,10 @@ fn completion_hint(language: crate::config::UiLanguage) -> &'static str {
     )
 }
 
-fn input_history_error(language: crate::config::UiLanguage, error: &str) -> String {
+fn input_history_error(language: crate::shared::startup::UiLanguage, error: &str) -> String {
     match language {
-        crate::config::UiLanguage::Ja => format!("入力履歴エラー: {error}"),
-        crate::config::UiLanguage::En => format!("Input history error: {error}"),
+        crate::shared::startup::UiLanguage::Ja => format!("入力履歴エラー: {error}"),
+        crate::shared::startup::UiLanguage::En => format!("Input history error: {error}"),
     }
 }
 
@@ -86,7 +86,7 @@ struct CommandHint {
     name: &'static str,
 }
 impl CommandHint {
-    fn help(&self, language: crate::config::UiLanguage) -> &'static str {
+    fn help(&self, language: crate::shared::startup::UiLanguage) -> &'static str {
         match self.name {
             "/agents" => local!(
                 language,
@@ -785,8 +785,8 @@ mod contract_tests {
     #[test]
     fn command_hints_are_localized_without_changing_command_names() {
         for hint in COMMANDS {
-            let ja = hint.help(crate::config::UiLanguage::Ja);
-            let en = hint.help(crate::config::UiLanguage::En);
+            let ja = hint.help(crate::shared::startup::UiLanguage::Ja);
+            let en = hint.help(crate::shared::startup::UiLanguage::En);
             assert!(!ja.is_empty(), "{}", hint.name);
             assert!(!en.is_empty(), "{}", hint.name);
             assert!(en.is_ascii(), "{}: {}", hint.name, en);
@@ -800,14 +800,14 @@ mod contract_tests {
     #[test]
     fn recall_and_completion_hints_follow_language_without_changing_glyph_fallbacks() {
         for (language, expected) in [
-            (crate::config::UiLanguage::Ja, "入力履歴"),
-            (crate::config::UiLanguage::En, "Input history"),
+            (crate::shared::startup::UiLanguage::Ja, "入力履歴"),
+            (crate::shared::startup::UiLanguage::En, "Input history"),
         ] {
             assert!(recalled_input_status(language).contains(expected));
         }
         for (language, expected) in [
-            (crate::config::UiLanguage::Ja, "選択"),
-            (crate::config::UiLanguage::En, "Select"),
+            (crate::shared::startup::UiLanguage::Ja, "選択"),
+            (crate::shared::startup::UiLanguage::En, "Select"),
         ] {
             assert!(completion_hint(language).contains(expected));
         }
@@ -817,11 +817,11 @@ mod contract_tests {
     fn dynamic_input_history_error_is_complete_in_both_languages() {
         let error = "synthetic reason";
         assert_eq!(
-            input_history_error(crate::config::UiLanguage::Ja, error),
+            input_history_error(crate::shared::startup::UiLanguage::Ja, error),
             "入力履歴エラー: synthetic reason"
         );
         assert_eq!(
-            input_history_error(crate::config::UiLanguage::En, error),
+            input_history_error(crate::shared::startup::UiLanguage::En, error),
             "Input history error: synthetic reason"
         );
     }
@@ -832,8 +832,8 @@ mod contract_tests {
             ComposerText::LiteralPasteWarning,
             ComposerText::RetypeCommandHint,
         ] {
-            assert!(!text.text(crate::config::UiLanguage::Ja).is_empty());
-            assert!(text.text(crate::config::UiLanguage::En).is_ascii());
+            assert!(!text.text(crate::shared::startup::UiLanguage::Ja).is_empty());
+            assert!(text.text(crate::shared::startup::UiLanguage::En).is_ascii());
         }
     }
 

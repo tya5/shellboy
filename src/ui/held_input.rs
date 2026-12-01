@@ -1,9 +1,9 @@
 //! Saved input presentation. Receipt admission, source loading and I/O stay outside.
 use super::region::{RegionHit, RegionLayout};
 use super::*;
-use crate::config::UiLanguage;
 use crate::presentation::rows::RowKind;
 use crate::protocol::SenderKind;
+use crate::shared::startup::UiLanguage;
 use crate::ui::text_width::{UnicodeWidthStr, glyphs};
 #[cfg(test)]
 use ratatui::style::Modifier;

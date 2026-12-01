@@ -64,7 +64,7 @@ fn finish_labeled(
     if let Some(shapes) = shapes {
         for field in &mut p.fields {
             if let Some(shape) = shapes.get(field.key.as_str()) {
-                field.label = fields::shape_label(shape, crate::config::UiLanguage::Ja);
+                field.label = fields::shape_label(shape, crate::shared::startup::UiLanguage::Ja);
             }
         }
     }

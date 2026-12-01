@@ -54,7 +54,7 @@ pub(super) enum Action {
 }
 impl Action {
     // Bindings remain input identities, independent of translated descriptions.
-    fn static_binding(self, language: crate::config::UiLanguage) -> &'static str {
+    fn static_binding(self, language: crate::shared::startup::UiLanguage) -> &'static str {
         match self {
             Self::Help => "F1",
             Self::Commands => "/",
@@ -84,11 +84,11 @@ impl Action {
     }
     pub fn spec(self) -> (&'static str, &'static str) {
         (
-            self.static_binding(crate::config::UiLanguage::Ja),
-            self.short_label(crate::config::UiLanguage::Ja),
+            self.static_binding(crate::shared::startup::UiLanguage::Ja),
+            self.short_label(crate::shared::startup::UiLanguage::Ja),
         )
     }
-    pub fn description(self, language: crate::config::UiLanguage) -> &'static str {
+    pub fn description(self, language: crate::shared::startup::UiLanguage) -> &'static str {
         match self {
             Self::Help => local!(language, "操作ガイド", "Open the operation guide"),
             Self::Commands => crate::ui::text_width::glyphs::localized!(
@@ -155,7 +155,7 @@ impl Action {
             ),
         }
     }
-    fn short_label(self, language: crate::config::UiLanguage) -> &'static str {
+    fn short_label(self, language: crate::shared::startup::UiLanguage) -> &'static str {
         match self {
             Self::Help => local!(language, "操作ガイド", "Open the operation guide"),
             Self::Commands => local!(language, "コマンド", "Commands"),
@@ -284,7 +284,7 @@ pub(super) fn detail_footer(context: Context) -> &'static str {
     fn build(narrow: bool) -> [String; 5] {
         use Action::*;
         let mut config = Config::default();
-        config.ui.language = crate::config::UiLanguage::Ja;
+        config.ui.language = crate::shared::startup::UiLanguage::Ja;
         [
             vec![Refresh, Original, Copy, Operations],
             vec![Refresh, Original, Copy, Fields, Operations],
@@ -326,9 +326,9 @@ pub(super) fn detail_footer(context: Context) -> &'static str {
 
 pub(super) fn detail_footer_for(
     context: Context,
-    language: crate::config::UiLanguage,
+    language: crate::shared::startup::UiLanguage,
 ) -> &'static str {
-    use crate::config::UiLanguage;
+    use crate::shared::startup::UiLanguage;
     if language == UiLanguage::Ja {
         return detail_footer(context);
     }
@@ -363,7 +363,7 @@ struct Entry {
     width: u16,
     send: String,
     newline: Vec<String>,
-    language: crate::config::UiLanguage,
+    language: crate::shared::startup::UiLanguage,
     variable_width: Option<u8>,
     text: String,
 }
@@ -485,7 +485,7 @@ mod tests {
     use super::*;
     #[test]
     fn hint_glyphs_follow_width_without_changing_bindings() {
-        use crate::config::UiLanguage;
+        use crate::shared::startup::UiLanguage;
         use crate::ui::text_width::{self, UnicodeWidthStr};
         let cache = Cache::default();
         let mut config = Config::default();
@@ -560,7 +560,7 @@ mod tests {
         }
         let mut config = Config::default();
         assert_eq!(Action::LongCopy.binding(&config), "History c");
-        config.ui.language = crate::config::UiLanguage::Ja;
+        config.ui.language = crate::shared::startup::UiLanguage::Ja;
         assert_eq!(Action::LongCopy.binding(&config), "会話の履歴で c");
     }
     #[test]
@@ -595,17 +595,18 @@ mod tests {
         let cache = Cache::default();
         let mut config = Config::default();
         assert!(cache.text(Context::Typing, 120, &config).contains("Send"));
-        config.ui.language = crate::config::UiLanguage::Ja;
+        config.ui.language = crate::shared::startup::UiLanguage::Ja;
         assert!(cache.text(Context::Typing, 120, &config).contains("送信"));
         assert!(
-            detail_footer_for(Context::Details, crate::config::UiLanguage::En).contains("Back")
+            detail_footer_for(Context::Details, crate::shared::startup::UiLanguage::En)
+                .contains("Back")
         );
     }
     #[test]
     fn binding_changes_invalidate_but_clock_repaints_reuse_the_string() {
         let cache = Cache::default();
         let mut config = Config::default();
-        config.ui.language = crate::config::UiLanguage::Ja;
+        config.ui.language = crate::shared::startup::UiLanguage::Ja;
         let pointer = cache.text(Context::Typing, 120, &config).as_ptr();
         assert_eq!(pointer, cache.text(Context::Typing, 120, &config).as_ptr());
         config.ui.send_key = "Ctrl+Enter".into();
@@ -619,7 +620,7 @@ mod tests {
         use crate::shared::operations::EnterVerb;
         let cache = Cache::default();
         let mut config = Config::default();
-        config.ui.language = crate::config::UiLanguage::Ja;
+        config.ui.language = crate::shared::startup::UiLanguage::Ja;
         config.ui.send_key = "Ctrl+Enter".into();
         for (verb, expected) in [
             (EnterVerb::Display, "Enter 表示"),
@@ -686,7 +687,7 @@ mod owner_tests {
             Context::Original { next: false },
             Context::OriginalPending,
         ] {
-            let footer = detail_footer_for(context, crate::config::UiLanguage::En);
+            let footer = detail_footer_for(context, crate::shared::startup::UiLanguage::En);
             assert!(footer.contains("Back"), "{footer}");
             assert!(
                 !footer
@@ -731,7 +732,7 @@ mod selection_tests {
     fn selection_tip_does_not_toggle_an_existing_history_focus_back_to_composer() {
         let cache = Cache::default();
         let mut config = Config::default();
-        config.ui.language = crate::config::UiLanguage::Ja;
+        config.ui.language = crate::shared::startup::UiLanguage::Ja;
         let text = cache.text(Context::Selection, 100, &config);
         assert!(text.contains("F2/Esc 戻る"));
         assert!(text.contains("会話の履歴で c"));

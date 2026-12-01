@@ -1,7 +1,7 @@
 //! Pending replies for the active Thread, separated by the existing person/model marks.
 use super::region::{RegionHit, RegionLayout, RegionRow};
 use super::*;
-use crate::config::UiLanguage;
+use crate::shared::startup::UiLanguage;
 use crate::ui::text_width::glyphs;
 use ratatui::style::Style;
 

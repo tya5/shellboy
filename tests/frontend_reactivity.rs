@@ -57,13 +57,19 @@ impl Fixture {
         Self::build(url, hold, false).await
     }
     async fn build(url: &str, hold: bool, long_usage: bool) -> Self {
-        Self::build_in(url, hold, long_usage, shellboy::config::UiLanguage::En).await
+        Self::build_in(
+            url,
+            hold,
+            long_usage,
+            shellboy::shared::startup::UiLanguage::En,
+        )
+        .await
     }
     async fn build_in(
         url: &str,
         hold: bool,
         long_usage: bool,
-        language: shellboy::config::UiLanguage,
+        language: shellboy::shared::startup::UiLanguage,
     ) -> Self {
         let root = tempfile::tempdir().unwrap();
         let config = root.path().join("config.toml");
@@ -74,7 +80,7 @@ impl Fixture {
             format!(
                 "{}\n[indexing]\nauto_kinds=[\"user\",\"summary\",\"assistant_response\"]\n[ui]\nlanguage=\"{}\"\n",
                 std::fs::read_to_string(&config).unwrap(),
-                if language == shellboy::config::UiLanguage::Ja {
+                if language == shellboy::shared::startup::UiLanguage::Ja {
                     "ja"
                 } else {
                     "en"
@@ -679,7 +685,13 @@ async fn failing_proxy() -> (
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn foreign_cli_queue_cancel_recovery_and_run_stop_repaint_without_input() {
     let (url, mut requests, proxy) = failing_proxy().await;
-    let mut fixture = Fixture::build_in(&url, false, false, shellboy::config::UiLanguage::Ja).await;
+    let mut fixture = Fixture::build_in(
+        &url,
+        false,
+        false,
+        shellboy::shared::startup::UiLanguage::Ja,
+    )
+    .await;
     fixture
         .cli(&[
             "message",
@@ -772,7 +784,7 @@ async fn real_cli_raw_gc_updates_open_f6_without_input_or_source_rewrite() {
         "http://127.0.0.1:9/v1",
         false,
         false,
-        shellboy::config::UiLanguage::Ja,
+        shellboy::shared::startup::UiLanguage::Ja,
     )
     .await;
     let stamp = chrono::Utc::now().to_rfc3339();
@@ -1185,7 +1197,7 @@ async fn history_gc_f7_ordering(hint_first: bool) {
         "http://127.0.0.1:9/v1",
         false,
         false,
-        shellboy::config::UiLanguage::Ja,
+        shellboy::shared::startup::UiLanguage::Ja,
     )
     .await;
     const CALL: &str = "f7-shared-call";
@@ -2274,9 +2286,15 @@ async fn model_observation_retains_success_after_one_failed_explicit_refresh() {
             stream.write_all(format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
         }
     });
-    let mut fixture = Fixture::build_in(&url, false, false, shellboy::config::UiLanguage::Ja).await;
+    let mut fixture = Fixture::build_in(
+        &url,
+        false,
+        false,
+        shellboy::shared::startup::UiLanguage::Ja,
+    )
+    .await;
     let mut config = Config::parse(&std::fs::read_to_string(&fixture.config).unwrap()).unwrap();
-    config.ui.language = shellboy::config::UiLanguage::Ja;
+    config.ui.language = shellboy::shared::startup::UiLanguage::Ja;
     fixture.ui = UiState::new(&config, fixture.root.path().into());
     for action in fixture.ui.select_thread("reactive".into()) {
         fixture.actions.send(action).await.unwrap();
@@ -2325,7 +2343,7 @@ async fn index_observation_retains_success_after_one_failed_explicit_refresh() {
         "http://127.0.0.1:9/v1",
         false,
         false,
-        shellboy::config::UiLanguage::Ja,
+        shellboy::shared::startup::UiLanguage::Ja,
     )
     .await;
     fixture.command("/index thread").await;
@@ -2382,7 +2400,7 @@ async fn unrelated_owner_changed_keeps_index_confirmation_and_preview_usable() {
         "http://127.0.0.1:9/v1",
         false,
         false,
-        shellboy::config::UiLanguage::Ja,
+        shellboy::shared::startup::UiLanguage::Ja,
     )
     .await;
     let cwd = fixture.root.path().to_str().unwrap().to_owned();
@@ -2440,7 +2458,7 @@ async fn unrelated_owner_changed_does_not_block_a_reviewed_deletion() {
         "http://127.0.0.1:9/v1",
         false,
         false,
-        shellboy::config::UiLanguage::Ja,
+        shellboy::shared::startup::UiLanguage::Ja,
     )
     .await;
     for action in fixture.ui.event(Event::Key(KeyEvent::new(

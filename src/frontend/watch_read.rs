@@ -40,7 +40,7 @@ fn distinct<'a>(ids: impl Iterator<Item = &'a String>) -> Vec<String> {
 pub(super) async fn read_native(
     owner: &super::native_history::Owner<'_>,
     rows: &[ThreadSummary],
-    language: crate::config::UiLanguage,
+    language: crate::shared::startup::UiLanguage,
 ) -> WatchFacts {
     let parent_ids = distinct(rows.iter().filter_map(|row| row.parent_thread_id.as_ref()));
     let runs = distinct(rows.iter().filter_map(|row| {
@@ -177,7 +177,7 @@ pub(super) async fn read_native(
 pub(super) fn prepare_native(
     row: &crate::protocol::ThreadSummary,
     evidence: &WatchFacts,
-    language: crate::config::UiLanguage,
+    language: crate::shared::startup::UiLanguage,
 ) -> PreparedWatchDetail {
     use crate::activity::ActivityPhase;
     use crate::ui::{i18n::local, watch::WatchReader};
@@ -333,8 +333,8 @@ pub(super) fn prepare_native(
         saved_turn
             .and_then(|t| t.recovery_error.as_ref())
             .map(|error| match language {
-                crate::config::UiLanguage::Ja => crate::config_setup::tui_error(error),
-                crate::config::UiLanguage::En => error.message.clone(),
+                crate::shared::startup::UiLanguage::Ja => crate::config_setup::tui_error(error),
+                crate::shared::startup::UiLanguage::En => error.message.clone(),
             })
     };
     let refused_readers = [

@@ -280,8 +280,8 @@ mod tests {
                 }
             );
             assert_eq!(
-                notice.text_in(crate::config::UiLanguage::Ja),
-                notice.text_in(crate::config::UiLanguage::Ja)
+                notice.text_in(crate::shared::startup::UiLanguage::Ja),
+                notice.text_in(crate::shared::startup::UiLanguage::Ja)
             );
             assert!(!notice.confirmation_enabled);
             assert!(observation.metadata_bytes() <= MAX_METADATA_BYTES);

@@ -262,8 +262,12 @@ fn english_key(value: &str) -> String {
         .join(" ")
 }
 
-pub(crate) fn display_label(key: &str, label: &str, language: crate::config::UiLanguage) -> String {
-    if language == crate::config::UiLanguage::Ja || label.is_ascii() {
+pub(crate) fn display_label(
+    key: &str,
+    label: &str,
+    language: crate::shared::startup::UiLanguage,
+) -> String {
+    if language == crate::shared::startup::UiLanguage::Ja || label.is_ascii() {
         return label.to_owned();
     }
     let segments: Vec<_> = key.trim_start_matches('/').split(['/', '.']).collect();
@@ -321,9 +325,9 @@ pub(crate) fn display_value(
     key: &str,
     value: &str,
     displayed: &str,
-    language: crate::config::UiLanguage,
+    language: crate::shared::startup::UiLanguage,
 ) -> String {
-    use crate::config::UiLanguage::{En, Ja};
+    use crate::shared::startup::UiLanguage::{En, Ja};
     if language == Ja {
         return displayed.to_owned();
     }
@@ -344,13 +348,13 @@ pub(crate) fn display_value(
 }
 
 pub(crate) fn human_label(pointer: &str, root: &Value) -> String {
-    human_label_for(pointer, root, crate::config::UiLanguage::Ja)
+    human_label_for(pointer, root, crate::shared::startup::UiLanguage::Ja)
 }
 
 pub(crate) fn human_label_for(
     pointer: &str,
     root: &Value,
-    language: crate::config::UiLanguage,
+    language: crate::shared::startup::UiLanguage,
 ) -> String {
     let segments: Vec<_> = pointer
         .trim_start_matches('/')
@@ -366,8 +370,8 @@ pub(crate) fn human_label_for(
         {
             value = items.get(position).unwrap_or(&Value::Null);
             let name = match language {
-                crate::config::UiLanguage::Ja => item_name(value, collection).to_owned(),
-                crate::config::UiLanguage::En => match collection {
+                crate::shared::startup::UiLanguage::Ja => item_name(value, collection).to_owned(),
+                crate::shared::startup::UiLanguage::En => match collection {
                     "answers" => "Answer".into(),
                     "items" | "output" => "Item".into(),
                     "messages" => "Message".into(),
@@ -387,16 +391,16 @@ pub(crate) fn human_label_for(
         collection = key;
         if !matches!(value, Value::Array(_)) || index + 1 == segments.len() {
             labels.push(match language {
-                crate::config::UiLanguage::Ja => field_name(key).to_owned(),
-                crate::config::UiLanguage::En => english_key(key),
+                crate::shared::startup::UiLanguage::Ja => field_name(key).to_owned(),
+                crate::shared::startup::UiLanguage::En => english_key(key),
             });
         }
     }
     let mut label = labels.join(" › ");
     if value.is_array() {
         label.push_str(match language {
-            crate::config::UiLanguage::Ja => "（件数）",
-            crate::config::UiLanguage::En => " (count)",
+            crate::shared::startup::UiLanguage::Ja => "（件数）",
+            crate::shared::startup::UiLanguage::En => " (count)",
         });
     }
     label
@@ -406,7 +410,7 @@ pub(crate) fn human_label_for(
 /// from the payload. Item names use the collection, not the item's contents.
 pub(crate) fn shape_label(
     shape: &[crate::protocol::HistoryDisplayPathSegment],
-    language: crate::config::UiLanguage,
+    language: crate::shared::startup::UiLanguage,
 ) -> String {
     use crate::protocol::HistoryDisplayPathSegment as Segment;
     let steps = shape
@@ -420,8 +424,10 @@ pub(crate) fn shape_label(
         match segment {
             Segment::Index { index: item } => {
                 let name = match language {
-                    crate::config::UiLanguage::Ja => item_name(&Value::Null, collection).to_owned(),
-                    crate::config::UiLanguage::En => match collection {
+                    crate::shared::startup::UiLanguage::Ja => {
+                        item_name(&Value::Null, collection).to_owned()
+                    }
+                    crate::shared::startup::UiLanguage::En => match collection {
                         "answers" => "Answer".into(),
                         "items" | "output" => "Item".into(),
                         "messages" => "Message".into(),
@@ -441,8 +447,8 @@ pub(crate) fn shape_label(
                 let collection_value = matches!(shape.get(index + 1), Some(Segment::Count));
                 if !collection_value || position + 1 == steps.len() {
                     labels.push(match language {
-                        crate::config::UiLanguage::Ja => field_name(key).to_owned(),
-                        crate::config::UiLanguage::En => english_key(key),
+                        crate::shared::startup::UiLanguage::Ja => field_name(key).to_owned(),
+                        crate::shared::startup::UiLanguage::En => english_key(key),
                     });
                 }
             }
@@ -452,8 +458,8 @@ pub(crate) fn shape_label(
     let mut label = labels.join(" › ");
     if matches!(shape.last(), Some(Segment::Count)) {
         label.push_str(match language {
-            crate::config::UiLanguage::Ja => "（件数）",
-            crate::config::UiLanguage::En => " (count)",
+            crate::shared::startup::UiLanguage::Ja => "（件数）",
+            crate::shared::startup::UiLanguage::En => " (count)",
         });
     }
     label
@@ -462,12 +468,12 @@ pub(crate) fn shape_label(
 /// Stable semantic sections; presentation labels are never parsed as machine keys.
 pub(crate) fn group_label(
     pointer: &str,
-    language: crate::config::UiLanguage,
+    language: crate::shared::startup::UiLanguage,
 ) -> (u8, &'static str) {
     let (id, japanese) = group(pointer);
     let label = match language {
-        crate::config::UiLanguage::Ja => japanese,
-        crate::config::UiLanguage::En => match id {
+        crate::shared::startup::UiLanguage::Ja => japanese,
+        crate::shared::startup::UiLanguage::En => match id {
             0 => "Key facts",
             1 => "Execution",
             2 => "Output",
@@ -580,9 +586,9 @@ pub(crate) const NOT_REPORTED_AMBIGUOUS: &str = "未報告（要求との対応�
 /// The label of a request size field in `language`, if `key` is one.
 pub(crate) fn attempt_label(
     key: &str,
-    language: crate::config::UiLanguage,
+    language: crate::shared::startup::UiLanguage,
 ) -> Option<&'static str> {
-    use crate::config::UiLanguage::{En, Ja};
+    use crate::shared::startup::UiLanguage::{En, Ja};
     Some(match (key, language) {
         (ATTEMPT_INPUT_BYTES, Ja) => "入力のバイト数（UTF-8）",
         (ATTEMPT_INPUT_BYTES, En) => "Input bytes (UTF-8)",
@@ -601,9 +607,9 @@ pub(crate) fn attempt_label(
 pub(crate) fn attempt_value(
     key: &str,
     value: &str,
-    language: crate::config::UiLanguage,
+    language: crate::shared::startup::UiLanguage,
 ) -> Option<String> {
-    use crate::config::UiLanguage::En;
+    use crate::shared::startup::UiLanguage::En;
     let unknown = |text: &str| -> Option<String> {
         Some(
             match (text, language) {
@@ -638,9 +644,9 @@ pub(crate) fn attempt_value(
 /// `合計 5,452 / システム 1,491 / ...`: the total, then every nonzero source.
 pub(crate) fn input_bytes_text(
     bytes: &crate::shared::wire_bytes::InputBytes,
-    language: crate::config::UiLanguage,
+    language: crate::shared::startup::UiLanguage,
 ) -> String {
-    use crate::config::UiLanguage::{En, Ja};
+    use crate::shared::startup::UiLanguage::{En, Ja};
     use crate::shared::wire_bytes::Category::*;
     let mut parts = vec![format!(
         "{} {}",
@@ -701,8 +707,8 @@ fn digits(count: u64) -> String {
     out
 }
 
-pub(crate) fn state_label_for(value: &str, language: crate::config::UiLanguage) -> &str {
-    use crate::config::UiLanguage::Ja;
+pub(crate) fn state_label_for(value: &str, language: crate::shared::startup::UiLanguage) -> &str {
+    use crate::shared::startup::UiLanguage::Ja;
     if language == Ja {
         return state_label(value);
     }
@@ -855,7 +861,7 @@ pub(crate) fn prioritized_fields(value: &Value, roots: &[&str]) -> Vec<Presentat
 pub(crate) fn index_recovery_value(
     key: &str,
     value: &str,
-    language: crate::config::UiLanguage,
+    language: crate::shared::startup::UiLanguage,
 ) -> Option<String> {
     if key.rsplit('/').next() != Some("reason") {
         return None;
@@ -866,10 +872,10 @@ pub(crate) fn index_recovery_value(
         return None;
     }
     let label = match language {
-        crate::config::UiLanguage::Ja => {
+        crate::shared::startup::UiLanguage::Ja => {
             "古い索引データを復旧できませんでした。このプロファイルの手動再構築が必要です"
         }
-        crate::config::UiLanguage::En => {
+        crate::shared::startup::UiLanguage::En => {
             "Legacy index work could not be recovered; manual rebuild required for this profile"
         }
     };
@@ -887,7 +893,7 @@ mod tests {
     use super::*;
     #[test]
     fn group_labels_follow_language_without_changing_group_identity() {
-        use crate::config::UiLanguage::{En, Ja};
+        use crate::shared::startup::UiLanguage::{En, Ja};
         for (pointer, japanese, english) in [
             ("/state", "要点", "Key facts"),
             ("/command", "実行", "Execution"),
@@ -904,7 +910,7 @@ mod tests {
     }
     #[test]
     fn grouped_usage_sections_are_distinct_and_localized() {
-        use crate::config::UiLanguage::{En, Ja};
+        use crate::shared::startup::UiLanguage::{En, Ja};
         for (pointer, japanese, english) in [
             (
                 "/items/0/model_attempts/completed/count",
@@ -928,7 +934,7 @@ mod tests {
     }
     #[test]
     fn generated_field_labels_follow_language_without_changing_pointers_or_values() {
-        use crate::config::UiLanguage::{En, Ja};
+        use crate::shared::startup::UiLanguage::{En, Ja};
         let raw = serde_json::json!({"thread_id":"thread-full-id","created_at":"opaque-time","items":[{"run_id":"run-full-id"}]});
         assert_eq!(human_label_for("/thread_id", &raw, Ja), "会話ID");
         assert_eq!(human_label_for("/thread_id", &raw, En), "Thread ID");

@@ -426,7 +426,7 @@ mod tests {
     #[test]
     fn motion_off_freezes_every_region_on_static_marks() {
         let mut config = Config::default();
-        config.ui.motion = crate::config::MotionMode::Off;
+        config.ui.motion = crate::shared::startup::MotionMode::Off;
         let mut ui = running_ui(&config, false);
         let now = Instant::now();
         for tick in 0..=100u64 {
@@ -445,6 +445,9 @@ mod tests {
         assert_eq!(spans.len(), 1, "footer shows its static mark and label");
         assert!(crate::config::Config::parse("[ui]\nmotion='off'").is_ok());
         assert!(crate::config::Config::parse("[ui]\nmotion='slow'").is_err());
-        assert_eq!(Config::default().ui.motion, crate::config::MotionMode::On);
+        assert_eq!(
+            Config::default().ui.motion,
+            crate::shared::startup::MotionMode::On
+        );
     }
 }

@@ -7,7 +7,7 @@ pub(super) use navigation::{NavEvent, ReadEvent};
 
 #[derive(Debug)]
 pub struct ThreadView {
-    pub(super) language: crate::config::UiLanguage,
+    pub(super) language: crate::shared::startup::UiLanguage,
     pub(super) palette: theme::Palette,
     pub(super) describe_calls: bool,
     pub(super) items: history_items::ItemState,
@@ -790,8 +790,10 @@ impl ThreadView {
                 Ok(error) => {
                     let message = crate::config_setup::tui_error(&error);
                     match self.language {
-                        crate::config::UiLanguage::Ja => format!("復旧待ち: {message}"),
-                        crate::config::UiLanguage::En => format!("Recovery pending: {message}"),
+                        crate::shared::startup::UiLanguage::Ja => format!("復旧待ち: {message}"),
+                        crate::shared::startup::UiLanguage::En => {
+                            format!("Recovery pending: {message}")
+                        }
                     }
                 }
                 Err(_) => super::i18n::local!(
@@ -1682,7 +1684,7 @@ impl ThreadView {
                 self.status.push_str(": ");
                 self.status.push_str(message);
             }
-        } else if self.language == crate::config::UiLanguage::En {
+        } else if self.language == crate::shared::startup::UiLanguage::En {
             self.status = receipt_english(&status, revision, message.as_deref(), retained);
         } else {
             self.status = format!(
@@ -1766,8 +1768,8 @@ impl ThreadView {
             self.draft.insert_attachment(attachment, position);
             self.draft.revision += 1;
             self.status = match self.language {
-                crate::config::UiLanguage::Ja => "画像を添付しました",
-                crate::config::UiLanguage::En => "Image attached",
+                crate::shared::startup::UiLanguage::Ja => "画像を添付しました",
+                crate::shared::startup::UiLanguage::En => "Image attached",
             }
             .into();
             true
@@ -2125,28 +2127,37 @@ mod owner_tests {
     #[test]
     fn language_follows_config_for_new_views_and_separates_render_caches() {
         let mut config = Config::default();
-        config.ui.language = crate::config::UiLanguage::Ja;
+        config.ui.language = crate::shared::startup::UiLanguage::Ja;
         let mut state = UiState::new(&config, std::env::temp_dir());
-        assert_eq!(state.view().language, crate::config::UiLanguage::Ja);
+        assert_eq!(
+            state.view().language,
+            crate::shared::startup::UiLanguage::Ja
+        );
         let whole_ja = HistoryLayoutKey::new("owner", state.view(), 80, 20);
         let unit_ja = RenderUnitKey::new(state.view(), 0, 0, 80, &[]).unwrap();
         state.new_chat();
-        assert_eq!(state.view().language, crate::config::UiLanguage::Ja);
+        assert_eq!(
+            state.view().language,
+            crate::shared::startup::UiLanguage::Ja
+        );
         state.select_thread("saved-thread".into());
-        assert_eq!(state.view().language, crate::config::UiLanguage::Ja);
+        assert_eq!(
+            state.view().language,
+            crate::shared::startup::UiLanguage::Ja
+        );
 
         let mut english = ThreadView::new(&Config::default(), std::env::temp_dir());
-        english.language = crate::config::UiLanguage::Ja;
+        english.language = crate::shared::startup::UiLanguage::Ja;
         let whole_same = HistoryLayoutKey::new("owner", &english, 80, 20);
         let unit_same = RenderUnitKey::new(&english, 0, 0, 80, &[]).unwrap();
-        english.language = crate::config::UiLanguage::En;
+        english.language = crate::shared::startup::UiLanguage::En;
         assert_ne!(whole_same, HistoryLayoutKey::new("owner", &english, 80, 20));
         assert_ne!(
             unit_same,
             RenderUnitKey::new(&english, 0, 0, 80, &[]).unwrap()
         );
-        assert_eq!(whole_ja.language, crate::config::UiLanguage::Ja);
-        assert_eq!(unit_ja.language, crate::config::UiLanguage::Ja);
+        assert_eq!(whole_ja.language, crate::shared::startup::UiLanguage::Ja);
+        assert_eq!(unit_ja.language, crate::shared::startup::UiLanguage::Ja);
     }
 
     #[test]
@@ -3408,8 +3419,8 @@ mod received_tests {
     #[test]
     fn unsaved_conversation_title_follows_language_without_creating_a_thread() {
         for (language, title) in [
-            (crate::config::UiLanguage::Ja, "新しい会話"),
-            (crate::config::UiLanguage::En, "New conversation"),
+            (crate::shared::startup::UiLanguage::Ja, "新しい会話"),
+            (crate::shared::startup::UiLanguage::En, "New conversation"),
         ] {
             let mut config = Config::default();
             config.ui.language = language;
@@ -3421,7 +3432,7 @@ mod received_tests {
 
     #[test]
     fn settled_stream_titles_are_localized_without_changing_raw_text_or_identity() {
-        use crate::config::UiLanguage::{En, Ja};
+        use crate::shared::startup::UiLanguage::{En, Ja};
         use crate::ui::text_width;
         for language in [Ja, En] {
             for policy in [Some(1), Some(2), None] {
@@ -3472,7 +3483,7 @@ mod received_tests {
     #[test]
     fn terminal_failure_keeps_visible_paid_text_and_fresh_generations_own_saved_previews() {
         let mut config = Config::default();
-        config.ui.language = crate::config::UiLanguage::Ja;
+        config.ui.language = crate::shared::startup::UiLanguage::Ja;
         let mut ui = UiState::new(&config, std::env::temp_dir());
         ui.select_thread("t".into());
         let generation = ui.view().generation;

@@ -370,7 +370,7 @@ async fn watch_detail_composes_saved_owner_facts_over_ipc() {
         data_dir: &owner.loaded.data_dir,
         instance: &control.store.instance_id,
     };
-    let language = crate::config::UiLanguage::En;
+    let language = crate::shared::startup::UiLanguage::En;
     let mut browser = super::browser::Browser::default();
     browser
         .observe_view(
@@ -527,7 +527,7 @@ async fn running_composes_typed_wait_targets_without_the_shell_bundle() {
     };
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-    use crate::config::UiLanguage::Ja;
+    use crate::shared::startup::UiLanguage::Ja;
     use crate::ui::live_work::{LiveWorkTarget, WaitTarget};
 
     let (_root, owner, control) = unbound_fixture("ja").await;
@@ -2804,12 +2804,14 @@ async fn native_display_header_keeps_typed_title_omission_and_default_contract()
         .await
         .unwrap();
     assert_eq!(
-        bounded.prepare_for_ui(crate::config::UiLanguage::En).title,
+        bounded
+            .prepare_for_ui(crate::shared::startup::UiLanguage::En)
+            .title,
         "Untitled (original text is outside the captured range)"
     );
     assert_eq!(
         bounded
-            .prepare_inspection_in(crate::config::UiLanguage::Ja)
+            .prepare_inspection_in(crate::shared::startup::UiLanguage::Ja)
             .1,
         ["title"]
     );
@@ -3155,7 +3157,7 @@ async fn external_refresh_failure_keeps_exact_accepted_result_and_reports_failur
     let first = inspection_external::request_identity("thread:a", &"same request", 1).unwrap();
     let mut slot = None;
     let (reply, report) = super::prepare_external(
-        crate::config::UiLanguage::Ja,
+        crate::shared::startup::UiLanguage::Ja,
         Ok(serde_json::json!({"ok":true,"fact":"original"})),
         65536,
         Some((first.clone(), kind, None)),
@@ -3177,7 +3179,7 @@ async fn external_refresh_failure_keeps_exact_accepted_result_and_reports_failur
     let second = inspection_external::request_identity("thread:a", &"same request", 2).unwrap();
     let previous = inspection_external::retained_result(&slot, &second, kind).unwrap();
     let (reply, report) = super::prepare_external(
-        crate::config::UiLanguage::Ja,
+        crate::shared::startup::UiLanguage::Ja,
         Ok(serde_json::json!({"ok":false,"error":"failed"})),
         65536,
         Some((second.clone(), kind, Some(previous))),
@@ -3204,7 +3206,7 @@ async fn external_refresh_failure_keeps_exact_accepted_result_and_reports_failur
     assert_eq!(notice.captured_at, Some(captured_at));
     assert!(
         notice
-            .text_in(crate::config::UiLanguage::Ja)
+            .text_in(crate::shared::startup::UiLanguage::Ja)
             .contains("再取得に失敗")
     );
     let other = inspection_external::request_identity("thread:b", &"same request", 3).unwrap();

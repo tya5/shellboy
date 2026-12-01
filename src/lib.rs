@@ -72,7 +72,7 @@ pub(crate) mod thread_observation;
 
 #[cfg(test)]
 mod shared_ui_message_tests {
-    use crate::{config::UiLanguage, ui::i18n::local};
+    use crate::{shared::startup::UiLanguage, ui::i18n::local};
 
     #[test]
     fn fixed_messages_are_available_outside_ui_and_evaluate_language_once() {
