@@ -281,7 +281,7 @@ waits for nor stops it. See [Delegation](delegation.md).
 
 Register every output meant for the person as a Thread artifact rather than only pasting its path in a reply. Clients show registered artifacts to the person. Register each result once and update that artifact when you revise it, rather than creating duplicates. Mention the artifact in your final reply.
 
-Register an output explicitly with `shellboy artifact add --thread "$SHELLBOY_THREAD_ID" --uri URI --title TITLE`. Add `--mime MIME` if needed. Use the URI format your client or system prompt specifies. For both `artifact add` and `artifact update`, you can pass a relative file path: the CLI joins it to your current directory before sending it, without checking that the target exists. Absolute paths and URIs with a scheme are sent unchanged, with one exception: in `shellboy-app:./dir` the CLI joins the relative folder to your current directory too. For either relative form, the CLI drops `.` components lexically; it does not resolve symlinks or collapse `..`. `shellboy artifact update --artifact A --uri URI` appends a version and retains the title and MIME unless replaced. Use `artifact list --thread T`, `artifact get --artifact A` (optionally `--version N`), and `artifact remove --artifact A`. Lists and version history default to 50 items and accept `--limit` from 1 to 200. Pass `next_cursor` back as `--cursor` to continue either page. Use `shellboy artifact list` to discover artifacts across the owner, newest-created first, or add `--scheme shellboy-app` to filter to published apps. Supply the same filters with the returned cursor to continue.
+Register an output explicitly with `shellboy artifact add --thread "$SHELLBOY_THREAD_ID" --uri URI --title TITLE`. Add `--mime MIME` if needed. Use the URI format your client or system prompt specifies. For both `artifact add` and `artifact update`, you can pass a relative file path: the CLI joins it to your current directory before sending it, without checking that the target exists. Absolute paths and URIs with a scheme are sent unchanged, with one exception: in `shellboy-app:./dir` the CLI joins the relative folder to your current directory too. For either relative form, the CLI drops `.` components lexically; it does not resolve symlinks or collapse `..`. `shellboy artifact update --artifact A --uri URI` appends a version and retains the title and MIME unless replaced. Use `artifact list --thread T`, `artifact get --artifact A` (optionally `--version N`), and `artifact remove --artifact A`. Lists and version history default to 50 items and accept `--limit` from 1 to 200. Pass `next_cursor` back as `--cursor` to continue either page. Use `shellboy artifact list` to discover artifacts across the owner in newest-created order, with ties by ascending artifact ID. Rows give `thread_id`; owner-wide results do not include `owner_title`. Add `--scheme shellboy-app` to filter by the latest URI scheme. Continue with `next_cursor` (`--cursor`) and the same scope and scheme; a cursor from another scope or scheme is refused.
 
 To publish a web app, write it into its own folder with an `index.html` entry, refer to its other files by relative URLs, and register the folder: `shellboy artifact add --thread "$SHELLBOY_THREAD_ID" --uri shellboy-app:./kanban --title Kanban`. The CLI turns `./kanban` into an absolute folder. Clients then read `index.html` and the files it loads through the owner, which serves only regular files inside that folder; links or paths that leave it are refused. Keep everything the app needs inside the folder. After changing it, `shellboy artifact update --artifact A --uri shellboy-app:./kanban` publishes a new version reference; how and when a client shows it is up to the client. A single file is shared with a plain path or `file:` URI instead.
 
@@ -302,7 +302,7 @@ would also stop correct long commands.
   timeout, and a timeout leaves the shell running. The timeout includes time
   waiting for admission: the CLI retries capacity refusals itself and reports
   `admission_wait_ms` and `admission_refusals` in the result. If the deadline
-  expires before admission, the snapshot is empty and `cursor` stays at the
+  expires before admission, the snapshot is empty and `settlement_cursor`, if supplied, stays at the
   supplied `--settlement-cursor` position.
 - Do not wait for other work (another process, a build, a child) by polling
   `pgrep`, `ps`, or similar. Wait on the Shellboy target: the shell's
@@ -326,10 +326,10 @@ The wait process exiting successfully is not the work process succeeding.
 Find the exact `execution_id` in `result.snapshot.conditions`. For a matched
 `shell_ended`, inspect `state`, `exit_code`, and `output_complete`; the
 `output_tail` is a bounded `shell read --tail` result, not the full output.
-`output_tail_unavailable` means the output expired or the shared 16 KiB raw
-byte budget was exhausted by earlier conditions. Use `shell get` for exit
+`output_tail_unavailable` is `output_expired` or `wait_budget_exhausted`
+(the shared 16 KiB raw-byte budget was used by earlier conditions). Use `shell get` for exit
 signal or details, and `shell read` for more output. When an observed target
-is still live, its snapshot says `wait ended, target still running`. A wait
+is still live, its snapshot has `notice: "wait ended, target still running"`. A wait
 that never reached the owner cannot report target state.
 
 ### Omitted output: read it, do not re-run
@@ -478,9 +478,11 @@ after `timeout`. While `more:true`, call again immediately with the returned
 cursor and the same filters, then reread the indicated saved facts. On
 `resync_required`, drop tentative previews, reread everything you track, and
 continue from the returned cursor. Hints coalesce; they are not a full timeline.
-`shell_placement_changes` names executions explicitly released to background.
-For each affected execution, use `shellboy shell get --execution EXECUTION_ID` to read current
-placement rather than treating the background acknowledgment as state.
+`shell_placement_changes` gives up to 64 `{thread_id, execution_id, seq}` hints
+for successful explicit foreground releases to background. Hints share the
+Thread filter and cursor and are not replayed on baseline, timeout, or resync.
+Use `shellboy shell get --execution EXECUTION_ID` to read current placement;
+these hints carry no Shell state.
 Details:
 [CLI reference](cli-reference.md#change-hints-events-wait-243).
 
@@ -1557,9 +1559,13 @@ not establish success. No bounded completion time or owner handover/reconnect is
 promised. Native ownership/recovery qualification
 is tracked in issue #5; use disposable data for experiments.
 
-An `owner_lock_held` startup failure may show the last recorded owner's PID,
-command, version, and UTC start time. Treat this as a troubleshooting hint, not proof of process identity
-or liveness. Do not kill a process or remove `owner.lock` based on the hint.
+On `serve` contention, `details.reason` is `owner_lock_held` and
+`details.last_recorded_owner`, when present, gives `pid`, `command`,
+`core_version` and `started_at` (UTC). Use a different `--data-dir` for a
+separate owner. A TUI that could not attach by its startup deadline may show
+the record if it was already available. This is a troubleshooting hint,
+not proof of the current lock holder or process liveness. Do not kill a
+process or remove `owner.lock` based on the record.
 
 Headless owners remain owned descendants of their launching background shell;
 parent shell/Run/owner stop can terminate them and their tools. Do not detach or
