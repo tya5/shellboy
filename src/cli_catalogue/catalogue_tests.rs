@@ -121,6 +121,7 @@ fn explicit_cli_only_paths_do_not_require_generated_form_bindings() {
     for name in [
         "config get",
         "config set",
+        "config adopt",
         "credentials set",
         "credentials clear",
         "connection test",

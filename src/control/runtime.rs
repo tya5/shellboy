@@ -567,7 +567,14 @@ impl Control {
                 self.layer_command(super::layers::Action::Remove, args, caller.as_ref())
                     .await
             }
-            Command::ConfigSet(args) => self.config_set(args, caller.as_ref()).await,
+            Command::ConfigSet(args) => {
+                self.config_write(args.expected_hash, Some(args.changes), caller.as_ref())
+                    .await
+            }
+            Command::ConfigAdopt(args) => {
+                self.config_write(Some(args.expected_hash), None, caller.as_ref())
+                    .await
+            }
             Command::DocsSourceList(_) => self.docs_source_list(disconnected).await,
             Command::DocsSourceAdd(args) => {
                 self.docs_source_write(

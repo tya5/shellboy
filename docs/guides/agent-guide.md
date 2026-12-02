@@ -1207,7 +1207,7 @@ the action automatically.
 
 | Operation | Precondition | Read it from |
 | --- | --- | --- |
-| `config.set` | `expected_hash` (`--expected-hash`) | `config.get` → `file.content_hash` |
+| `config.set`, `config.adopt` | `expected_hash` (`--expected-hash`) | `config.get` → `file.content_hash` |
 | `run.stop` by Thread, `run.retry` | `expected_turn` | The selected Run's current Turn ID and generation |
 | `draft.save`, `draft.submit` | `expected_thread_revision` | Selected history or `message.get` source `selection_revision` |
 | `draft.save`, edited `draft.submit` | `expected_source_message` | The original user message ID returned by `message.get` on the selected path |
@@ -1218,6 +1218,7 @@ the action automatically.
 Read settings with `shellboy config get`; it never returns a credential value. Change them with
 `shellboy config set` only when the user asked for that change, not to work around a problem you met. Before
 writing, show the current and new values of each field. Pass `result.file.content_hash` as `--expected-hash`.
+For hand-edited TOML, read `config get`: compare `file.values` with `loaded.values` and check `field_state` for pending changes and their application boundary. Only adopt when the user asked to apply the reviewed hand edits: `shellboy config adopt --expected-hash HASH` uses `file.content_hash`. It never rewrites the file and does not apply startup settings. `config set` does not adopt unrelated edits.
 Afterwards, distinguish the returned `changes`, `restart_required`, and
 `applied_to_running_owner`; the last can be true even if the file did not change.
 `restart_required` flags a change not applied live. For TUI-only fields, reopen the TUI even if the `hint` suggests an owner restart.

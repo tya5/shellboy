@@ -296,6 +296,12 @@ pub enum ConfigCliCommand {
         after_help = "Needs a running owner; --config does not select the file.\n  shellboy config set --expected-hash HASH --set default_model=my-model --set ui.bell=false\n\nFIELD is a TOML dotted key, e.g. connections.proxy.base_url or connections.\"my.proxy\".base_url. For a dotted connection name, preserve the TOML quotes: --set 'connections.\"my.proxy\".base_url=https://example.test/v1'. VALUE is JSON when it parses as JSON and a plain string otherwise; write '\"123\"' for the string 123. Credentials stay in the environment: api_key_env takes a variable name."
     )]
     Set(ConfigSetOptions),
+    /// Adopt hand edits for future work; startup settings still require a restart.
+    Adopt {
+        /// The current file.content_hash from config get.
+        #[arg(long)]
+        expected_hash: String,
+    },
 }
 #[derive(Debug, Parser)]
 #[command(name = "/config", disable_help_subcommand = true)]
@@ -2370,7 +2376,7 @@ impl Cli {
             }
             CliCommand::Config { .. } if self.config.is_some() => {
                 return Err(invalid(
-                    "config get and config set act on the file the running owner loaded; --config cannot select another file. Choose the owner with --data-dir",
+                    "config get, config set and config adopt act on the running owner's file; --config cannot select another file. Choose the owner with --data-dir",
                 ));
             }
             CliCommand::Config {
@@ -2379,6 +2385,9 @@ impl Cli {
             CliCommand::Config {
                 command: ConfigCliCommand::Set(a),
             } => C::ConfigSet(a.into_args()?),
+            CliCommand::Config {
+                command: ConfigCliCommand::Adopt { expected_hash },
+            } => C::ConfigAdopt(wire::ConfigAdoptArgs { expected_hash }),
             CliCommand::Model {
                 command: ModelCommand::List(a),
             } => C::ModelList(wire::ModelListArgs {

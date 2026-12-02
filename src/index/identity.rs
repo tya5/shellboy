@@ -806,7 +806,7 @@ mod tests {
             },
         ];
         let applied =
-            config_edit::apply_live(&path, Some(&hash), &changes, &config, &clients).unwrap();
+            config_edit::apply_live(&path, Some(&hash), Some(&changes), &config, &clients).unwrap();
         assert_eq!(applied.result["restart_required"], true);
         assert_eq!(applied.result["applied_to_running_owner"], true);
         for entry in applied.result["changes"].as_array().unwrap() {
@@ -848,7 +848,7 @@ mod tests {
         let error = config_edit::apply_live(
             &path,
             Some(hash),
-            &[
+            Some(&[
                 ConfigChange {
                     field: "embedding.connection".into(),
                     value: None,
@@ -861,7 +861,7 @@ mod tests {
                     field: "connections.\"embed.dot\"".into(),
                     value: None,
                 },
-            ],
+            ]),
             &config,
             &clients,
         )

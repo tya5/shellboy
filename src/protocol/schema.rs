@@ -145,6 +145,7 @@ fn operation_result_schemas(
     result!("docs.source.add", DocsSourceAddResult);
     result!("docs.source.remove", DocsSourceRemoveResult);
     result!("config.set", ConfigSetResult);
+    result!("config.adopt", ConfigSetResult);
     result!("credentials.set", CredentialsSetResult);
     result!("credentials.clear", CredentialsClearResult);
     opaque!("connection.test");

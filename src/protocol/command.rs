@@ -134,6 +134,7 @@ impl Command {
             Self::StorageCollect(_) => ("storage.collect", CommandRoute::Runtime),
             Self::ConfigGet(_) => ("config.get", CommandRoute::Runtime),
             Self::ConfigSet(_) => ("config.set", CommandRoute::Runtime),
+            Self::ConfigAdopt(_) => ("config.adopt", CommandRoute::Runtime),
             Self::DocsSourceList(_) => ("docs.source.list", CommandRoute::Runtime),
             Self::DocsSourceAdd(_) => ("docs.source.add", CommandRoute::Runtime),
             Self::DocsSourceRemove(_) => ("docs.source.remove", CommandRoute::Runtime),
@@ -274,6 +275,7 @@ impl Command {
             | Self::DocsSourceAdd(_)
             | Self::DocsSourceRemove(_)
             | Self::ConfigSet(_)
+            | Self::ConfigAdopt(_)
             | Self::CredentialsSet(_)
             | Self::CredentialsClear(_) => false,
         }
@@ -393,6 +395,7 @@ impl Command {
             | Self::DocsSourceAdd(_)
             | Self::DocsSourceRemove(_)
             | Self::ConfigSet(_)
+            | Self::ConfigAdopt(_)
             | Self::CredentialsSet(_)
             | Self::CredentialsClear(_) => false,
         }
@@ -512,6 +515,7 @@ impl Command {
             | Self::DocsSourceAdd(_)
             | Self::DocsSourceRemove(_)
             | Self::ConfigSet(_)
+            | Self::ConfigAdopt(_)
             | Self::CredentialsSet(_)
             | Self::CredentialsClear(_) => false,
         }
@@ -629,6 +633,7 @@ impl Command {
             | Self::DocsSourceAdd(_)
             | Self::DocsSourceRemove(_)
             | Self::ConfigSet(_)
+            | Self::ConfigAdopt(_)
             | Self::CredentialsSet(_)
             | Self::CredentialsClear(_) => false,
         }

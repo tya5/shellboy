@@ -910,3 +910,93 @@ async fn thread_layer_file_is_listed_and_sent_after_project_instructions() {
     owner.shutdown().await.unwrap();
     server.abort();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn hand_edited_instructions_apply_only_after_hash_checked_adoption() {
+    crate::test_watchdog::watchdog("adopt saved instructions", async {
+        let root = tempfile::tempdir().unwrap();
+        let (url, mut receive, server) = proxy().await;
+        let owner = owner(root.path(), &url).await;
+        let control = Control::new(&owner, root.path().into());
+        let target = thread(&control).await;
+        let config_path = root.path().join("config.toml");
+        let common = root.path().join("hand-edit.md");
+        let marker = "adopted synthetic instructions marker";
+        std::fs::write(&common, marker).unwrap();
+        let get = || request(&control, Command::ConfigGet(ConfigGetArgs {}));
+        let before = get().await;
+        let edited = shellboy::config_edit::edit_text(
+            &std::fs::read_to_string(&config_path).unwrap(),
+            &[
+                change("extra_instructions", json!([common])),
+                change("ui.bell", json!(true)),
+            ],
+        )
+        .unwrap();
+        std::fs::write(&config_path, edited).unwrap();
+        let pending = get().await;
+        assert_eq!(pending["has_unadopted_changes"], true);
+        assert_eq!(
+            pending["field_state"]["extra_instructions"]["applies_at"],
+            "next Turn"
+        );
+        assert_eq!(
+            pending["field_state"]["extra_instructions"]["pending_in_file"],
+            true
+        );
+        assert_eq!(pending["loaded"]["values"]["extra_instructions"], json!([]));
+        assert_eq!(
+            pending["file"]["values"]["extra_instructions"],
+            json!([common])
+        );
+
+        edit(&control, vec![change("default_model", json!("other"))]).await;
+        assert_eq!(
+            get().await["field_state"]["extra_instructions"]["pending_in_file"],
+            true
+        );
+        let adopt = |value: &Value| {
+            Command::ConfigAdopt(shellboy::protocol::ConfigAdoptArgs {
+                expected_hash: value["file"]["content_hash"].as_str().unwrap().into(),
+            })
+        };
+        let stale = control
+            .request(Request::new(
+                format!(
+                    "{}:{}",
+                    control.store.operation_epoch.current(),
+                    uuid::Uuid::new_v4()
+                ),
+                adopt(&before),
+            ))
+            .await;
+        assert_eq!(stale.error.unwrap().code, ErrorCode::OperationConflict);
+        send(&control, &target, "before explicit adoption").await;
+        let first = incoming(&control, &mut receive).await;
+        assert!(!first.body.to_string().contains(marker));
+        first.reply.send((200, answer("done"))).unwrap();
+        completed_run(&control, &target).await;
+
+        let saved = get().await;
+        let receipt = request(&control, adopt(&saved)).await;
+        assert_eq!(receipt["written"], false);
+        assert_eq!(receipt["applied_to_running_owner"], true);
+        let after = get().await;
+        assert_eq!(after["has_unadopted_changes"], false);
+        assert_eq!(after["field_state"]["ui.bell"]["applies_at"], "at start");
+        assert_eq!(
+            after["loaded"]["values"]["ui"]["bell"],
+            before["loaded"]["values"]["ui"]["bell"]
+        );
+        send(&control, &target, "after explicit adoption").await;
+        let second = incoming(&control, &mut receive).await;
+        assert!(second.body.to_string().contains(marker));
+        second.reply.send((200, answer("done"))).unwrap();
+        completed_run(&control, &target).await;
+        control.shutdown().await.unwrap();
+        owner.shutdown().await.unwrap();
+        server.abort();
+    })
+    .await
+    .unwrap();
+}
