@@ -33,9 +33,9 @@ impl NoticeText {
     }
 }
 
-use crate::protocol::HistoryWindowNotice;
 #[cfg(test)]
 use crate::history::window_facts::notices::*;
+use crate::protocol::HistoryWindowNotice;
 
 fn clean(text: &str) -> String {
     crate::presentation::sanitize_plain(text, 0)

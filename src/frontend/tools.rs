@@ -4,11 +4,11 @@ use crate::{
     ui::UiNode,
 };
 
-use crate::protocol::HistoryWindowToolCall;
 #[cfg(test)]
 pub(super) use crate::history::window_facts::tools::*;
 #[cfg(test)]
 use crate::protocol::ErrorCode;
+use crate::protocol::HistoryWindowToolCall;
 #[cfg(test)]
 use crate::{control::Control, protocol::ApiError};
 #[cfg(test)]
