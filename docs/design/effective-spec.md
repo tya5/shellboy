@@ -236,6 +236,7 @@ UIは既存のイベント・世代付き応答へリアクティブに追従し
 
 | 採用対象 | 適用する設計 | 境界 |
 |---|---|---|
+| 設定と状態 (#534) | [状態の保存先と反映時期](state-policy.md) | 変更者で保存先を、途中で変わる影響で反映時期を決め、理由を表に記録する |
 | Markdown、コード強調、リンク、構造化出力 | [TUI表示](tui-presentation.md)、[popup共通基盤](tui-popup-framework.md) | OSSを利用。会話欄へ管理JSONを流さず、原文/完全値は別導線で保持 |
 | 親子Thread一覧・一覧からの削除・タイトル・モデル選択・入力補完 | [Thread一覧](thread-browser.md)、[models](models.md)、[composer](composer.md) | 系譜とRun所有は別。Threadとモデルの取得/変更は既存操作を共用 |
 | activityとスクロール | [activity](tui-activity-indicator.md)、[scroll](tui-scrolling.md) | Turn/Run/背景処理を区別。自動圧縮中は既存app_metaの一時witnessを投影し、新規lifecycle・表・workerは追加しない (#165) |

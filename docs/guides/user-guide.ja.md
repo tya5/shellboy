@@ -125,7 +125,7 @@ shellboy
 送りません。`base_url`は`https://proxy.example/v1`のようなAPI rootまでで、
 `.../v1/responses`までは書きません。[初回設定](configuration.md#first-setup-without-an-owner)
 にOS別の場所、資格情報とkeyなしのローカル接続の例があります。起動済みownerには
-設定が自動反映されないため、設定やkeyの環境変数を直したらownerを起動し直します。
+設定は自動反映されません。[保存先と反映時期](#保存先と反映時期)を参照してください。
 
 
 作業中の処理をまとめて見るにはTUIで`/status`、別の端末で`shellboy status`を使います。background shell、依頼の保留、モデル要求を保存済みIDから追跡できます。終了済みも見る場合は`/status all`又は`shellboy status --all`です。詳しくは[画面操作](tui.md#slash-commands)と[CLIの作業状態](cli-reference.md#common-syntax-and-connection)を参照してください。
@@ -148,6 +148,33 @@ shellboy --config /path/to/config.toml --data-dir /path/to/shellboy-data
 ```
 
 引数なしの起動には対話端末が必要です。同じdata-dirではownerを二重起動できません。別ターミナルからのサブコマンドは起動済みownerを使い、ownerを自動起動しません。独立した環境が必要なら別のdata-dirを選びます。
+
+### 保存先と反映時期
+
+**誰が変えるか**で保存先を、**途中で変わると何が壊れるか**で反映時期を判断します。人や管理者の方針は原則TOML、コマンドで増える個別の記録はデータベースです。外部の入力は必要な境界で読み取り、Coreの設定としては管理しません。keyの値は資格情報ファイルか環境変数に置き、`config.toml`や会話データベースには書きません。キャッシュや索引は原本ではありません。
+
+| 誰が変える → 保存先 | いつ使うか | 対象 | 理由 |
+|---|---|---|---|
+| 人・管理者 → TOML | ownerの起動時 | `data_dir`、`embedding.*`、`shell.*`、`retention.*`、`limits.*`、`io.*`、`workers.*`、`indexing.*`、`logging.*`、`recovery.*`、`compaction.*`、`cache.history_bytes`、`cache.attachment_base64_bytes` | ownerは起動時に動作環境を構成します。起動中のデータ先は切り替えません。全体のcompactionは例外(c)。 |
+| 人・管理者 → TOML | TUIの起動時 | `ui.*`、`cache.body_bytes`、`cache.layout_bytes` | 編集したファイルでTUIを開き直します。ownerの再起動は不要です。 |
+| 人・管理者 → TOML | 作成時にコピー | `default_connection`、`default_model` | ownerが取り込んだ値は新規ルートThreadの初期値です。既存Threadや分岐には適用しません。 |
+| 人・管理者 → TOML | 次のRunまたは新しいTurn | `connections.<name>`の登録と各項目、`extra_instructions` | 取り込み済みの接続設定は次のRunから使います（例外(b)あり）。準備済みTurnの指示は再試行でも変えません。 |
+| ファイル編集・Docsコマンド → TOML | 保存後、次の読み取り | `[[docs.sources]]`の登録 | 単独Docsとownerの登録一覧はファイルを読みます。会話設定への取り込みやRAGへの登録とは別です。 |
+| コマンド → データベース | 作成時にコピー | Threadの作成・分岐・巻き戻し | 新しいルートは既定値を使い、子は設定を一度だけコピーします。巻き戻し前の経路は子に残ります。 |
+| コマンド → データベース | 次のRun・Turnまたは該当する処理の境界 | Threadの接続・モデル・effort・cwd・AGENTS参照・出力上限・compaction/spill、contextコマンド、全体およびThreadの動的レイヤー | 進行中の処理を上書きしません。contextは次に新規準備する要求、AGENTSとレイヤーは新しいTurn、compactionは該当する判定で使います。 |
+| コマンド・owner → データベース | 保存・確定時 | タイトル・親・タグ・アーカイブ・削除、スケジュール・サービス・アーティファクト・添付・メッセージと返信義務・下書き、履歴経路・pruneの保持解除・回収、Run/Turn/shellの状態・履歴索引・容量計数と操作記録、`rag.db`の登録と索引、管理対象のコピー、TUIの再開位置 | 保存と実行・配信・索引完了は別です。pruneは保持を解除し、回収は対象の原本だけを処理します。コピーの実体はファイルにあり、DBが管理します。索引は派生データです。 |
+| 外部の入力 → Coreの状態とは別 | 起動時または処理で取り込む時 | 資格情報ファイルと環境変数、AGENTSと指示ファイル、Docsフォルダーの内容、アーティファクトURIの内容と外部添付 | 要求ごとに起動時の環境または資格情報ストアを参照します。`credentials set`は次の要求から、資格情報ファイルの手編集はownerの再起動後に反映します。指示は新しいTurn、Docsは検索・閲覧、添付は準備・明示的な再読み込みで読みます。 |
+| 他アプリまたは派生データ → Core設定の外 | 保存・読み取り時、または保持中 | StudioのGuide無効化・参照ファイル・ブラウザー設定、キャッシュとpin、診断・エクスポート | Studioが自身のファイルとブラウザー状態を管理します。登録済み参照はCoreが指示入力として読みます。キャッシュ破棄や出力は設定の原本を変えません。 |
+
+**現在の例外（修正は未実装）：**
+
+- **(a) TOMLの手編集：** 起動中のownerはファイルを監視しません。後の`config set`が受理されると、ファイルを書き直さなくても、それ以前の手編集のうち起動中に適用可能な設定を取り込むことがあります。`config get`は読み取りだけです。起動時の設定は利用側の起動し直しが必要です。
+- **(b) embeddingと共用の接続：** owner起動時のembedding接続と同じ名前を会話にも使うと、接続定義全体がowner再起動まで固定されます。他の接続で取り込まれた変更は原則として次のRunから使い、継続や再試行は捕捉済みの定義を使います。
+- **(c) compactionの既定値：** 全体の`compaction.*`はowner起動時に読み込まれます。接続やThreadの値は次の該当するRun・要求・compactionの境界から使われ、全体の既定値は書き換わりません。
+
+**保存値・実効値・反映時期を分けて確認します。** 現在の`config get`はファイルとownerが読み込んだ値を表示します。値の差は`differing_fields`を参照してください。`differs`にはファイルのバイト差も含まれ、それだけでは再起動が必要か分かりません。`config set`は取り込みと再起動の要否を返しますが、準備済みのRunやTurnが何を保持しているかまでは返しません。反映時期は表で、Threadの状態・現在のレイヤー・保存済み試行はそれぞれ`thread get`、`layer list`、`thread request`で確認してください。すべての設定の保存値・実効値・反映時期を一括で返す機能はまだありません。
+
+[状態ポリシー](../design/state-policy.md)と[全項目の調査](../design/state-policy-inventory-534.md)も参照してください。
 
 ### オーナーを別の端末で起動する（任意）
 

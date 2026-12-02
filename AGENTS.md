@@ -12,6 +12,7 @@ This file contains instructions for developing Shellboy itself. Product users sh
 
 ## Implementation boundaries
 
+- 設定・テーブルなどの状態を追加するときは、[状態ポリシー](docs/design/state-policy.md)の二つの問いで保存先と反映時期を決め、表に追記する。
 - Use Rust, Ratatui, Crossterm, Tokio, bundled SQLite, and sqlite-vec. Record the reason and validation for changes to the pinned toolchain or dependencies.
 - Keep I/O, database work, joins, and waits for queue capacity off the UI's main OS thread. Use the shared async runtime, dedicated database worker, and bounded blocking file workers.
 - Expose only the shell tool to models. Use the `shellboy` CLI for history, messaging, children, waiting, and attachments.
