@@ -133,7 +133,7 @@ pub(super) async fn choices(
     })
     .await?
 }
-pub(super) async fn text(
+pub(crate) async fn text(
     language: UiLanguage,
     owner: &native_history::Owner<'_>,
     node_id: String,
