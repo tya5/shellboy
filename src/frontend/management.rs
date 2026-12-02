@@ -1354,8 +1354,8 @@ mod content_filter_tests {
     use super::*;
     #[test]
     fn turn_and_run_recovery_details_keep_raw_hint_and_localize_only_generated_advice() {
-        use crate::{shared::content_filter::ContentFilterFacts, shared::startup::UiLanguage};
-        let facts = ContentFilterFacts::from_response(&serde_json::json!({
+        use crate::shared::startup::UiLanguage;
+        let facts = crate::model::content_filter::from_response(&serde_json::json!({
             "incomplete_details":{"reason":"content_filter"},
             "content_filter_results":{"protected_material_code":{"filtered":true,"detected":true}}
         }));
@@ -1403,7 +1403,7 @@ mod opaque_filter_string_tests {
     #[test]
     fn content_filter_json_looking_string_values_are_not_decoded() {
         let raw = r#"{"provider":"still opaque"}"#;
-        let facts = crate::shared::content_filter::ContentFilterFacts::from_response(
+        let facts = crate::model::content_filter::from_response(
             &serde_json::json!({"incomplete_details":{"reason":"content_filter"},"content_filter_results":{"protected_material_code":{"filtered":true,"diagnostic":raw}}}),
         );
         let hint = serde_json::to_string(

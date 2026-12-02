@@ -114,7 +114,7 @@ mod tests {
 
     #[test]
     fn both_languages_keep_provider_names_values_and_unknown_evidence() {
-        let facts = ContentFilterFacts::from_response(&json!({
+        let facts = crate::model::content_filter::from_response(&json!({
             "incomplete_details":{"reason":"content_filter"},
             "content_filter_results":{"protected_material_code":{"filtered":true,"detected":true}}
         }));
@@ -180,7 +180,7 @@ mod readback_tests {
 
     #[test]
     fn display_projection_never_changes_raw_hint_copied_bytes_or_pointer() {
-        let facts = ContentFilterFacts::from_response(&json!({
+        let facts = crate::model::content_filter::from_response(&json!({
             "incomplete_details":{"reason":"content_filter"},
             "content_filter_results":{"protected_material_code":{"filtered":true}}
         }));
@@ -226,7 +226,7 @@ mod summary_tests {
     use serde_json::json;
     #[test]
     fn explicitly_filtered_category_precedes_unfiltered_opaque_verdicts() {
-        let facts = ContentFilterFacts::from_response(
+        let facts = crate::model::content_filter::from_response(
             &json!({"incomplete_details":{"reason":"content_filter"},"content_filter_results":{
                 "aaa_unfiltered":{"filtered":false,"severity":"future-low"},
                 "protected_material_code":{"filtered":true,"detected":true}
