@@ -3168,7 +3168,7 @@ async fn recovery_rewind_terminal_reply_creates_run_after_path_rewrite() {
         execution_id: "synthetic-reply-sender".into(),
         token: "synthetic-token".into(),
     };
-    let sender = crate::protocol::MessageSender::recorded(Some(&origin), None, false);
+    let sender = crate::protocol::sender::recorded(Some(&origin), None, false);
     let sender_json = serde_json::to_string(&sender).unwrap();
     let reply_node = id();
     let reply_id = reply_node.clone();

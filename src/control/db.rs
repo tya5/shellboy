@@ -857,7 +857,7 @@ impl Store {
                         SendContent {
                             reply: ReplyIntent::None,
                             elements: content.new_source_elements(files.len())?,
-                            sender: MessageSender::recorded(None, None, true),
+                            sender: crate::protocol::sender::recorded(None, None, true),
                         },
                     )?;
                     let node = result
@@ -1124,7 +1124,7 @@ impl Store {
                 if args.connection.is_some()||args.model.is_some()||args.effort.is_some(){store.set_thread(&tx,&ThreadSetArgs{ auto_compact_target_percent:None,summary_max_chars:None,max_tokens:None,spill:None,agents: None,thread_id:Some(fork.clone()),connection:args.connection,model:args.model,effort:args.effort,cwd:None,title:None,auto_compact_at:None,parent_thread_id: None},None,&now)?;}
                 let revision:i64=history::selection_revision(&tx, &fork, history::ThreadScope::Any).map_err(sql_error)?;
                 let mut result=store.send_content(&tx,&MessageSendArgs { max_model_requests: None, human: true, resume_recovery: false,
-  sender_label: None,thread_id:Some(fork),text:content.text.clone(),deliver:options.deliver},None,&operation_id,&now,SendContent { reply: ReplyIntent::None, elements: content.new_source_elements(files.len())?, sender: MessageSender::recorded(None, None, true) })?;
+  sender_label: None,thread_id:Some(fork),text:content.text.clone(),deliver:options.deliver},None,&operation_id,&now,SendContent { reply: ReplyIntent::None, elements: content.new_source_elements(files.len())?, sender: crate::protocol::sender::recorded(None, None, true) })?;
                 let message=result.result.get("message_id").and_then(Value::as_str).ok_or_else(||error(ErrorCode::InvalidState,"Accepted edit has no source node"))?;
                 crate::attachments::add_tx(&tx,&crate::attachments::AddPlan{thread_id:result.result["thread_id"].as_str().unwrap().into(),selection_revision:revision,files},Some(message))?;
                 result.result["source_thread_id"]=json!(thread);result.result["replaced_request_id"]=json!(node);
@@ -1237,7 +1237,7 @@ impl Store {
                         SendContent {
                             reply: ReplyIntent::None,
                             elements: vec![json!({"type":"input_text","text":text.as_str()})],
-                            sender: MessageSender::recorded(None, None, true),
+                            sender: crate::protocol::sender::recorded(None, None, true),
                         },
                     )
                 },
@@ -2222,7 +2222,11 @@ impl Store {
             SendContent {
                 reply: ReplyIntent::None,
                 elements: vec![json!({"type":"input_text","text":args.text})],
-                sender: MessageSender::recorded(caller, args.sender_label.clone(), args.human),
+                sender: crate::protocol::sender::recorded(
+                    caller,
+                    args.sender_label.clone(),
+                    args.human,
+                ),
             },
         )
     }
@@ -2271,7 +2275,11 @@ impl Store {
             now,
             SendContent {
                 elements: vec![json!({"type":"input_text","text":args.text})],
-                sender: MessageSender::recorded(caller, args.sender_label.clone(), args.human),
+                sender: crate::protocol::sender::recorded(
+                    caller,
+                    args.sender_label.clone(),
+                    args.human,
+                ),
                 reply,
             },
         )
@@ -2293,7 +2301,7 @@ impl Store {
             SendContent {
                 reply: ReplyIntent::None,
                 elements: vec![json!({"type":"input_text","text":args.text})],
-                sender: MessageSender::recorded(None, args.sender_label.clone(), false),
+                sender: crate::protocol::sender::recorded(None, args.sender_label.clone(), false),
             },
         )
     }
@@ -3115,7 +3123,7 @@ pub fn message_details(connection: &Connection, id: &str) -> Result<MessageDetai
         held_by: None,
         to_human: metadata["to_human"] == true,
         named_recipient: metadata["ask_name"].as_str().map(str::to_owned),
-        sender: MessageSender::from_saved(Some(&row.6)),
+        sender: crate::protocol::sender::from_saved(Some(&row.6)),
         context,
         hint,
         message_id: id.into(),

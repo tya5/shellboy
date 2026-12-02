@@ -21,7 +21,7 @@ pub(super) fn preamble(
     Ok(row.and_then(|(sender, expect, reply)| {
         render(
             node,
-            MessageSender::from_saved(Some(&sender)),
+            crate::protocol::sender::from_saved(Some(&sender)),
             expect,
             reply.as_deref(),
         )

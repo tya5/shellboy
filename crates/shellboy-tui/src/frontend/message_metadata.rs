@@ -84,7 +84,7 @@ fn project(raw: &RawSource, viewed: Option<&str>, parent: Option<&str>) -> Metad
     Metadata {
         created_at: raw.created_at.clone(),
         source,
-        sender_label: crate::protocol::MessageSender::from_saved(raw.sender.as_deref())
+        sender_label: crate::protocol::sender::from_saved(raw.sender.as_deref())
             .label
             .filter(|label| !label.trim().is_empty()),
     }
@@ -503,7 +503,7 @@ mod tests {
             "historical null retains only its band convention"
         );
         assert_eq!(
-            crate::protocol::MessageSender::from_saved(Some("null")).kind,
+            crate::protocol::sender::from_saved(Some("null")).kind,
             crate::protocol::SenderKind::Unknown,
             "explicit sender inspection remains unknown for legacy null"
         );

@@ -362,7 +362,7 @@ fn pending(
         let (sender, expect_reply, admission_uncertain, completion_scheduled) =
             receipt.query_row([rowid], |row| {
                 Ok((
-                    crate::protocol::MessageSender::from_saved(
+                    crate::protocol::sender::from_saved(
                         row.get::<_, Option<String>>(0)?.as_deref(),
                     ),
                     row.get(1)?,
