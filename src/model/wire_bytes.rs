@@ -14,35 +14,32 @@ use std::{
 
 use crate::shared::wire_bytes::{Category, InputBytes};
 
-impl Category {
-    /// The category of one replayed history item, from its saved node kind
-    /// and its own shape. Spill nodes hold tool results as placeholders.
-    pub fn of_history(kind: &str, spill: bool, item: &Value) -> Self {
-        match kind {
-            "context" => return Category::Context,
-            "summary" | "compact_summary" => return Category::Summary,
-            "event" => return Category::Notice,
-            _ => {}
-        }
-        if crate::model::opaque::is_opaque(item) {
-            return Category::Reasoning;
-        }
-        match item.get("type").and_then(Value::as_str) {
-            Some("reasoning") => Category::Reasoning,
-            Some("function_call") => Category::ToolCall,
-            Some("function_call_output") if spill => Category::SpillPlaceholder,
-            Some("function_call_output") => Category::ToolResult,
-            Some("message") | None => match item.get("role").and_then(Value::as_str) {
-                Some("user") => Category::User,
-                Some("assistant") => Category::Assistant,
-                Some("system" | "developer") => Category::Notice,
-                _ => Category::Other,
-            },
+/// The category of one replayed history item, from its saved node kind
+/// and its own shape. Spill nodes hold tool results as placeholders.
+pub(crate) fn category_of_history(kind: &str, spill: bool, item: &Value) -> Category {
+    match kind {
+        "context" => return Category::Context,
+        "summary" | "compact_summary" => return Category::Summary,
+        "event" => return Category::Notice,
+        _ => {}
+    }
+    if crate::model::opaque::is_opaque(item) {
+        return Category::Reasoning;
+    }
+    match item.get("type").and_then(Value::as_str) {
+        Some("reasoning") => Category::Reasoning,
+        Some("function_call") => Category::ToolCall,
+        Some("function_call_output") if spill => Category::SpillPlaceholder,
+        Some("function_call_output") => Category::ToolResult,
+        Some("message") | None => match item.get("role").and_then(Value::as_str) {
+            Some("user") => Category::User,
+            Some("assistant") => Category::Assistant,
+            Some("system" | "developer") => Category::Notice,
             _ => Category::Other,
-        }
+        },
+        _ => Category::Other,
     }
 }
-
 /// The source of one canonical input item, with per-content-part overrides
 /// (expanded attachment content inside a user message).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -149,8 +146,7 @@ pub fn measure(wire: &Value, labels: &[(String, Label)]) -> Option<InputBytes> {
     let mut counts = [0u64; 13];
     walk(wire, Category::Other, &resolved, &mut counts)?;
     let total = serialized_len(wire);
-    let sum = counts.iter().sum::<u64>();
-    (sum == total).then_some(InputBytes { total, counts })
+    InputBytes::from_counts(total, counts)
 }
 
 fn walk(
