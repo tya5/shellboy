@@ -7,7 +7,6 @@ use shellboy::{
     app::DataOwner,
     config::Config,
     control::{Control, EngineEvent},
-    frontend,
     ipc::LocalServer,
     protocol::ApiError,
     ui::{UiAction, UiState, UiUpdate},
@@ -26,6 +25,7 @@ struct Fixture {
     actions: mpsc::Sender<UiAction>,
     updates: mpsc::Receiver<UiUpdate>,
     update_forwarder: std::thread::JoinHandle<()>,
+    attached: crate::attached_frontend::AttachedOwner,
     bridge: tokio::task::JoinHandle<Result<(), ApiError>>,
     ui: UiState,
     terminal: Terminal<TestBackend>,
@@ -125,14 +125,15 @@ impl Fixture {
                 }
             }
         });
-        let bridge = tokio::spawn(frontend::run(
+        let (attached, bridge) = crate::attached_frontend::AttachedOwner::attach(
+            owner,
             control.clone(),
+            server,
+            root.path().into(),
             receive,
             update_send,
-            root.path().into(),
-            owner,
-            server,
-        ));
+        )
+        .await;
         let mut config_ui = Config::default();
         config_ui.ui.language = language;
         let mut ui = UiState::new(&config_ui, root.path().into());
@@ -148,6 +149,7 @@ impl Fixture {
             updates,
             update_forwarder,
             bridge,
+            attached,
             ui,
             terminal: Terminal::new(TestBackend::new(180, 40)).unwrap(),
             source_snapshots: Vec::new(),
@@ -554,6 +556,7 @@ impl Fixture {
         })
         .await
         .expect("frontend shutdown watchdog");
+        self.attached.shutdown().await;
         self.updates.close();
         tokio::task::spawn_blocking(move || self.update_forwarder.join().unwrap())
             .await

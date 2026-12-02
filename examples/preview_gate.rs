@@ -9,45 +9,11 @@ use shellboy::{
     frontend,
     history::append_node,
     ipc::LocalServer,
-    protocol::{ApiError, ErrorCode},
     ui::{self, UiAction, actions::ActionStream},
 };
-use std::{
-    net::{TcpListener, TcpStream},
-    sync::Arc,
-};
+use std::net::{TcpListener, TcpStream};
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
-struct NoClipboard;
-impl frontend::ClipboardBackend for NoClipboard {
-    fn capture(
-        &self,
-        _: u64,
-        _: CancellationToken,
-    ) -> frontend::ClipboardFuture<'_, shellboy::attachments::clipboard::ClipboardPixels> {
-        Box::pin(async {
-            Err(ApiError::new(
-                ErrorCode::InvalidState,
-                "fixture does not acquire the clipboard",
-            ))
-        })
-    }
-    fn copy(
-        &self,
-        _: String,
-        _: shellboy::config::CopyBackend,
-        _: usize,
-        _: u64,
-        _: CancellationToken,
-    ) -> frontend::ClipboardFuture<'_, shellboy::attachments::clipboard::CopyOutcome> {
-        Box::pin(async {
-            Err(ApiError::new(
-                ErrorCode::InvalidState,
-                "fixture does not copy to the clipboard",
-            ))
-        })
-    }
-}
 #[tokio::main(flavor = "multi_thread", worker_threads = 2)]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cli = Cli::parse();
@@ -97,7 +63,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let server = LocalServer::bind(&owner, rpc).await?;
     tokio::spawn(control.clone().serve(requests));
     let (input, mut intercepted) = ui::actions::channel(32);
-    input.close_tool_starts_on_quit(&control);
     let (forward, actions) = mpsc::channel(32);
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
     let (release, held) = std::sync::mpsc::sync_channel(1);
@@ -147,20 +112,34 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     });
-    let bridge = tokio::spawn(frontend::run_with_clipboard(
-        control,
+    let loaded = shellboy::config::LoadedConfig {
+        config: owner.loaded.config.clone(),
+        config_path: owner.loaded.config_path.clone(),
+        data_dir: owner.loaded.data_dir.clone(),
+    };
+    let welcome = shellboy::serve::attach_or_start(&loaded, &CancellationToken::new())
+        .await?
+        .ok_or("fixture attachment cancelled")?;
+    if welcome.instance_id != owner.instance_id {
+        return Err("fixture attached to another owner".into());
+    }
+    let bridge = tokio::spawn(frontend::run_attached(
+        loaded,
+        welcome,
+        std::env::current_dir()?,
         actions,
         updates,
-        std::env::current_dir()?,
-        owner,
-        server,
-        Arc::new(NoClipboard),
     ));
     let result = ui::run(&settings, input, incoming);
     let _ = TcpStream::connect(address);
     proxy.abort();
     gate_server.join().map_err(|_| "gate thread panicked")?;
-    bridge.await??;
+    let joined = bridge.await;
+    let core = control.shutdown().await;
+    let transport = server.shutdown().await;
+    let database = owner.shutdown().await;
+    joined??;
+    core.and(transport).and(database)?;
     result?;
     Ok(())
 }

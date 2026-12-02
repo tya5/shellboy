@@ -1,7 +1,7 @@
 //! Real UI -> frontend -> receipt/source -> HTTP ordered human inputs.
 use serde_json::{Value, json};
 use shellboy::shared::draft::{DraftSnapshot, UiAttachment, ViewAnchor};
-use shellboy::{app::DataOwner, control::Control, frontend, ipc::LocalServer, protocol::*, ui::*};
+use shellboy::{app::DataOwner, control::Control, ipc::LocalServer, protocol::*, ui::*};
 use std::{sync::Arc, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -227,14 +227,15 @@ async fn human_chips_keep_source_positions_through_followups_edit_restore_and_ow
     tokio::spawn(control.clone().serve(rpcs));
     let (actions, receiver) = mpsc::channel(16);
     let (updates, events) = std::sync::mpsc::sync_channel(256);
-    let bridge = tokio::spawn(frontend::run(
+    let (attached, bridge) = crate::attached_frontend::AttachedOwner::attach(
+        owner,
         control,
+        local,
+        root.path().into(),
         receiver,
         updates,
-        root.path().into(),
-        owner,
-        local,
-    ));
+    )
+    .await;
     let mut ui = UiState::new(&shellboy::config::Config::default(), root.path().into());
     ui.insert("前", false);
     for (id, path, kind, text) in [
@@ -451,6 +452,7 @@ async fn human_chips_keep_source_positions_through_followups_edit_restore_and_ow
         .unwrap()
         .unwrap()
         .unwrap();
+    attached.shutdown().await;
     drop(observer);
     let owner = DataOwner::start(Some(config), Some(data), root.path().into())
         .await

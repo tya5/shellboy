@@ -1,7 +1,6 @@
 use shellboy::{
     app::DataOwner,
     control::Control,
-    frontend,
     ipc::{Invocation, LocalServer},
     protocol::Command,
     ui::{RecalledPrompt, UiAction, UiUpdate},
@@ -92,14 +91,15 @@ async fn persisted_recall_uses_db_worker_and_errors_do_not_fail_viewport_loading
             }
         }
     });
-    let bridge = tokio::spawn(frontend::run(
+    let (attached, bridge) = crate::attached_frontend::AttachedOwner::attach(
+        owner,
         control,
+        server,
+        root.path().into(),
         receive,
         updates,
-        root.path().into(),
-        owner,
-        server,
-    ));
+    )
+    .await;
     let request =
         |request_id, before_ordinal, before_node_id: Option<&str>| UiAction::RecallInput {
             thread_id: "saved".into(),
@@ -174,6 +174,7 @@ async fn persisted_recall_uses_db_worker_and_errors_do_not_fail_viewport_loading
         .unwrap()
         .unwrap()
         .unwrap();
+    attached.shutdown().await;
     relay.await.unwrap();
     assert!(
         admissions.recv().await.is_none(),

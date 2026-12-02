@@ -273,7 +273,6 @@ async fn activity_delivery_observes_the_new_selection() {
     use shellboy::{
         app::DataOwner,
         control::Control,
-        frontend,
         ipc::LocalServer,
         ui::{UiAction, UiUpdate},
     };
@@ -295,14 +294,15 @@ async fn activity_delivery_observes_the_new_selection() {
     tokio::spawn(control.clone().serve(receive));
     let (send, receive) = tokio::sync::mpsc::channel(16);
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
-    let bridge = tokio::spawn(frontend::run(
+    let (attached, bridge) = crate::attached_frontend::AttachedOwner::attach(
+        owner,
         control,
+        server,
+        root.path().into(),
         receive,
         updates,
-        root.path().into(),
-        owner,
-        server,
-    ));
+    )
+    .await;
     send.send(UiAction::SelectThread {
         thread_id: "a".into(),
         generation: 1,
@@ -370,6 +370,7 @@ async fn activity_delivery_observes_the_new_selection() {
     .unwrap()
     .unwrap()
     .unwrap();
+    attached.shutdown().await;
 }
 
 #[tokio::test]
@@ -499,7 +500,6 @@ async fn failed_activity_read_stops_the_real_frontend_with_storage_error() {
     use shellboy::{
         app::DataOwner,
         control::Control,
-        frontend,
         ipc::LocalServer,
         ui::{UiAction, UiUpdate},
     };
@@ -525,14 +525,15 @@ async fn failed_activity_read_stops_the_real_frontend_with_storage_error() {
     let db = owner.db.clone();
     let (send, receive) = tokio::sync::mpsc::channel(16);
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
-    let bridge = tokio::spawn(frontend::run(
-        control,
+    let (attached, bridge) = crate::attached_frontend::AttachedOwner::attach(
+        owner,
+        control.clone(),
+        server,
+        root.path().into(),
         receive,
         updates,
-        root.path().into(),
-        owner,
-        server,
-    ));
+    )
+    .await;
     send.send(UiAction::SelectThread {
         thread_id: "a".into(),
         generation: 1,
@@ -569,25 +570,24 @@ async fn failed_activity_read_stops_the_real_frontend_with_storage_error() {
     })
     .await
     .unwrap();
-    // A failed activity read is fatal to the owner; it does not promise that a
-    // nonterminal ActivityUnavailable update reaches the bounded UI channel.
-    // Keep the action sender open and drain updates until the real frontend joins.
-    let ended = crate::test_watchdog::watchdog(
-        "tests/frontend_activity.rs: failed_activity_read_stops_the_real_frontend_with_storage_error",
-        crate::test_watchdog::drain_to_completion(
-            bridge,
-            &incoming,
-            crate::test_watchdog::WATCHDOG,
-        ),
-    )
-    .await
-    .unwrap()
-    .unwrap();
-    assert!(ended.unwrap_err().is_storage_failure());
-    assert!(
-        send.is_closed(),
-        "frontend teardown closes its action receiver"
-    );
+    // The selected owner's Activity read marks storage failed. Observe the
+    // owner refusal separately; the attached client remains independently owned.
+    crate::test_watchdog::watchdog("activity storage failure closes owner admission", async {
+        loop {
+            let reply = shellboy::ipc::call(&root.path().join("data"), shellboy::protocol::Command::Status(Default::default()), None, None).await;
+            if matches!(reply, Ok(response) if response.error.is_some_and(|e| e.code == shellboy::protocol::ErrorCode::InvalidState)) {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    }).await.unwrap();
+    send.send(UiAction::Quit).await.unwrap();
+    crate::test_watchdog::drain_to_completion(bridge, &incoming, crate::test_watchdog::WATCHDOG)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(attached.close().await.unwrap_err().is_storage_failure());
+    assert!(send.is_closed());
 }
 
 #[tokio::test]

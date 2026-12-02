@@ -3,7 +3,6 @@ use crate::test_watchdog::watchdog;
 use shellboy::{
     app::DataOwner,
     control::Control,
-    frontend,
     ipc::LocalServer,
     presentation::PresentationField,
     protocol::{AttachmentListArgs, Command, OperationTarget},
@@ -107,14 +106,15 @@ async fn attachment_reference_reads_exact_foreign_selection_outside_list_then_or
             }
         }
     });
-    let bridge = tokio::spawn(frontend::run(
+    let (attached, bridge) = crate::attached_frontend::AttachedOwner::attach(
+        owner,
         control,
+        server,
+        root.path().into(),
         receiver,
         updates,
-        root.path().into(),
-        owner,
-        server,
-    ));
+    )
+    .await;
     actions
         .send(UiAction::Manage(Command::AttachmentList(
             AttachmentListArgs {
@@ -187,6 +187,7 @@ async fn attachment_reference_reads_exact_foreign_selection_outside_list_then_or
     tokio::task::spawn_blocking(move || forwarder.join().unwrap())
         .await
         .unwrap();
+    attached.shutdown().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -239,14 +240,15 @@ async fn foreign_observation_shows_its_latest_answer_and_attachments_without_ret
             }
         }
     });
-    let bridge = tokio::spawn(frontend::run(
+    let (attached, bridge) = crate::attached_frontend::AttachedOwner::attach(
+        owner,
         control,
+        server,
+        root.path().into(),
         receiver,
         updates,
-        root.path().into(),
-        owner,
-        server,
-    ));
+    )
+    .await;
     async fn selected(incoming: &mut tokio::sync::mpsc::Receiver<UiUpdate>, title: &str) {
         watchdog("current conversation remains viewer", async {
                 while let Some(update) = incoming.recv().await {
@@ -333,6 +335,7 @@ async fn foreign_observation_shows_its_latest_answer_and_attachments_without_ret
     tokio::task::spawn_blocking(move || forwarder.join().unwrap())
         .await
         .unwrap();
+    attached.shutdown().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
