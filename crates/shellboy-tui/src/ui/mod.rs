@@ -7267,17 +7267,31 @@ pub struct TerminalSession {
     capabilities: terminal_input::SessionInput,
     diagnostics: Option<crate::diagnostics::Diagnostics>,
 }
+fn poll_session_input(
+    capabilities: &mut terminal_input::SessionInput,
+    guard: &TerminalGuard,
+    diagnostics: Option<&crate::diagnostics::Diagnostics>,
+    wait: Duration,
+) -> std::io::Result<Option<Event>> {
+    capabilities.poll(
+        wait,
+        || guard.push_keyboard_enhancement(),
+        |width| {
+            text_width::set_process_terminal_width(Some(width));
+            if let Some(diagnostics) = diagnostics {
+                record_terminal_width(diagnostics, Some(width));
+            }
+        },
+    )
+}
+
 impl TerminalSession {
     fn poll_input(&mut self, wait: Duration) -> std::io::Result<Option<Event>> {
-        self.capabilities.poll(
+        poll_session_input(
+            &mut self.capabilities,
+            &self._guard,
+            self.diagnostics.as_ref(),
             wait,
-            || self._guard.push_keyboard_enhancement(),
-            |width| {
-                text_width::set_process_terminal_width(Some(width));
-                if let Some(diagnostics) = self.diagnostics.as_ref() {
-                    record_terminal_width(diagnostics, Some(width));
-                }
-            },
         )
     }
 
@@ -7478,7 +7492,12 @@ fn run_session(
             let wait = state
                 .deferred_action_wait(Instant::now())
                 .map_or(wait, |remaining| wait.min(remaining));
-            let event = session.poll_input(wait)?;
+            let event = poll_session_input(
+                &mut session.capabilities,
+                &session._guard,
+                session.diagnostics.as_ref(),
+                wait,
+            )?;
             if session.capabilities.take_changed() {
                 state.config.ui.newline_keys = input::available_newline_keys(
                     &requested_newline_keys,
