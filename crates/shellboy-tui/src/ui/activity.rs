@@ -62,19 +62,10 @@ impl FooterText {
 #[cfg(test)]
 pub(super) use wait::label as context_wait_label;
 pub(super) use wait::label_localized as context_wait_label_localized;
-pub(crate) fn phase_is_active(phase: ActivityPhase) -> bool {
-    phase_motion(phase) != Motion::Still
-}
 fn phase_motion(phase: ActivityPhase) -> Motion {
     match phase {
-        ActivityPhase::Sending
-        | ActivityPhase::Reflecting
-        | ActivityPhase::Preparing
-        | ActivityPhase::AwaitingModel
-        | ActivityPhase::Receiving
-        | ActivityPhase::Tools
-        | ActivityPhase::Running => Motion::Shimmer,
         ActivityPhase::Retrying | ActivityPhase::Waiting | ActivityPhase::Stopping => Motion::Pulse,
+        _ if phase.is_active() => Motion::Shimmer,
         _ => Motion::Still,
     }
 }
@@ -777,7 +768,7 @@ impl MotionDemand {
         }
     }
     fn fast(self) -> bool {
-        phase_is_active(self.footer) || self.spinner
+        self.footer.is_active() || self.spinner
     }
 }
 
@@ -1146,7 +1137,7 @@ mod tests {
             at + Duration::from_secs(74),
         );
         assert_eq!(view.phase(), ActivityPhase::Completed);
-        assert!(!phase_is_active(view.phase()));
+        assert!(!view.phase().is_active());
         assert!(
             view.receive_gap_note(at + Duration::from_secs(900))
                 .is_none()

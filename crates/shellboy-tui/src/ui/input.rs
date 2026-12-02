@@ -274,7 +274,7 @@ pub(super) fn hints(
     let action = match phase {
         Some(ActivityPhase::Recovery) => "新しい指示で再開",
         Some(ActivityPhase::Stopping) => "保留送信",
-        Some(phase) if crate::ui::activity::phase_is_active(phase) => "追加指示（次の区切り）",
+        Some(phase) if phase.is_active() => "追加指示（次の区切り）",
         _ => "送信",
     };
     let mut primary = format!("{} {action}", config.send_key);
@@ -287,7 +287,7 @@ pub(super) fn hints(
         ));
     }
     let mut secondary = Vec::new();
-    if phase.is_some_and(crate::ui::activity::phase_is_active) {
+    if phase.is_some_and(crate::activity::ActivityPhase::is_active) {
         secondary.push("Ctrl+C 中断");
         if phase == Some(ActivityPhase::Tools) {
             secondary.push("Ctrl+B 背景化");
