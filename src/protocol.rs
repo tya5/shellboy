@@ -1610,9 +1610,14 @@ impl EventCursor {
         URL_SAFE_NO_PAD.encode(serde_json::to_vec(self).expect("event cursor serializes"))
     }
     pub fn decode(token: &str) -> Result<Self, ApiError> {
-        let bad = || invalid("change_cursor is malformed; restart without --change-cursor");
+        let bad = || {
+            ApiError::new(
+                ErrorCode::CursorExpired,
+                "change_cursor is malformed; restart without --change-cursor",
+            )
+        };
         if token.len() > 1024 {
-            return Err(bad());
+            return Err(invalid("change_cursor exceeds 1024 bytes"));
         }
         let bytes = URL_SAFE_NO_PAD.decode(token).map_err(|_| bad())?;
         let value: Self = serde_json::from_slice(&bytes).map_err(|_| bad())?;

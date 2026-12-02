@@ -133,7 +133,8 @@ pub(crate) fn list(db: &Connection, a: &ShellListArgs, instance: &str) -> Result
         .map(|c| PageCursor::decode(c, "shell.list", &filter, 0, None))
         .transpose()?;
     let watermark = match &cursor {
-        Some(c) => i64::try_from(c.watermark).map_err(|_| invalid("invalid cursor watermark"))?,
+        Some(c) => i64::try_from(c.watermark)
+            .map_err(|_| ApiError::new(ErrorCode::CursorExpired, "invalid cursor watermark"))?,
         None => db
             .query_row(
                 "SELECT COALESCE(max(rowid),0) FROM shell_execution",
