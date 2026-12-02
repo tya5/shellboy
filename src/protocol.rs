@@ -10,13 +10,10 @@ pub use sender::{MessageSender, SenderKind, validate_sender_label};
 
 pub use shellboy_protocol::origin::{Origin, OriginIdentity};
 pub use shellboy_protocol::states::{
-    Assignment, AttachmentKind, AttemptState, ContextEditAction, DeliveryStatus, ErrorCode,
-    EventsWaitStatus, HistoryDisplayOmission, HistoryExportReferenceScope, HistoryExportRole,
-    HistoryItemUnavailableReason, HistoryNodeAvailability, HistoryRelation, IdKind, IndexJobState,
-    IndexScope, IndexUnverifiedReason, ManagedFileState, MessageCancelOutcome,
-    MessageListReplyState, RunState, RunStopSettlementFailure, ShellState, ShellWriteStatus,
-    StorageAdvisoryReason, StorageCategory, ThreadActivityErrorKind, ThreadAvailability, TurnState,
-    WaitStatus,
+    Assignment, AttemptState, ContextEditAction, DeliveryStatus, ErrorCode, HistoryDisplayOmission,
+    HistoryItemUnavailableReason, IdKind, IndexJobState, IndexUnverifiedReason, ManagedFileState,
+    MessageCancelOutcome, RunState, ShellState, ShellWriteStatus, StorageAdvisoryReason,
+    ThreadActivityErrorKind, TurnState, WaitStatus,
 };
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -24,6 +21,43 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+
+macro_rules! states {
+    ($name:ident { $($variant:ident => $wire:literal),+ $(,)? }) => {
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+        pub enum $name { $(#[serde(rename = $wire)] $variant),+ }
+        impl $name {
+            pub const VALUES: &'static [Self] = &[$(Self::$variant),+];
+            pub const NAMES: &'static [&'static str] = &[$($wire),+];
+            pub const fn as_str(self) -> &'static str {
+                match self { $(Self::$variant => $wire),+ }
+            }
+            pub fn parse(value: &str) -> Option<Self> {
+                match value { $($wire => Some(Self::$variant)),+, _ => None }
+            }
+        }
+    };
+}
+
+states!(EventsWaitStatus {
+    Baseline => "baseline", Changed => "changed", Text => "text", Timeout => "timeout", ResyncRequired => "resync_required"
+});
+states!(AttachmentKind { Image => "image", File => "file" });
+states!(StorageCategory {
+    Raw => "raw", ManagedImages => "managed_images", History => "history", Index => "index", All => "all"
+});
+states!(IndexScope { Threads => "threads", All => "all" });
+states!(MessageListReplyState { Awaiting => "awaiting", Replied => "replied", Withdrawn => "withdrawn", Ignored => "ignored" });
+states!(HistoryRelation {
+    Previous => "previous", Next => "next", Sources => "sources", Replacements => "replacements"
+});
+states!(HistoryExportReferenceScope { Internal => "internal", External => "external", Missing => "missing" });
+states!(HistoryExportRole { Current => "current", ReplacedSource => "replaced_source" });
+states!(ThreadAvailability { Available => "available", Deleted => "deleted", Missing => "missing" });
+states!(RunStopSettlementFailure { Storage => "storage", Invariant => "invariant" });
+states!(HistoryNodeAvailability {
+    Available => "available", Tombstoned => "tombstoned", ThreadDeleted => "thread_deleted"
+});
 
 pub const PROTOCOL_VERSION: u32 = 79;
 pub const PROTOCOL_CAPABILITIES: &[&str] = &[
