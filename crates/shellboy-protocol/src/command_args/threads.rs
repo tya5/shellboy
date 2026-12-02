@@ -114,3 +114,72 @@ args!(DraftSaveArgs {
     anchor: crate::shared::draft::ViewAnchor,
     follow_tail: bool,
 });
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum DraftImageAction {
+    Begin {
+        encoded_bytes: u64,
+    },
+    Append {
+        upload_id: String,
+        offset: u64,
+        base64: String,
+    },
+    Commit {
+        upload_id: String,
+    },
+    Release {
+        attachment_id: String,
+    },
+}
+
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema, clap::ValueEnum,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum DraftListKind {
+    #[default]
+    Restorable,
+    Submitted,
+}
+
+/// Which Threads `thread list` returns with respect to archiving (#222).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ArchivedFilter {
+    #[default]
+    Exclude,
+    Include,
+    Only,
+}
+
+/// Thread list ordering: created (newest first) by default and always with awaiting; updated is available explicitly.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ThreadListOrder {
+    Updated,
+    #[default]
+    Created,
+}
+
+/// The current state reported by a Thread list row, not its activity phase.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum ThreadListState {
+    Idle,
+    Live,
+    Stopping,
+    Preparing,
+    Running,
+    Waiting,
+    RecoveryWait,
+    Completed,
+    Stopped,
+    Failed,
+    AwaitingYou,
+    ActiveWork,
+    OtherWork,
+}
