@@ -144,7 +144,7 @@ differ. `shellboy config set` changes named fields in that file. Both need a run
 ```sh
 shellboy config get    # note result.file.content_hash
 shellboy config set --expected-hash HASH --set default_model=my-model --set ui.bell=false --unset ui.language
-# default_model applies now; restart the owner to apply the UI fields.
+# default_model applies live; reopen the TUI to read the UI startup fields.
 ```
 
 - **Connections and defaults apply live.** `connections.*`, `default_connection` and `default_model` apply from the
@@ -677,6 +677,15 @@ See [reqwest proxy behavior](https://docs.rs/reqwest/0.13.5/reqwest/#proxies) an
 
 ## Startup settings and Thread settings
 
+### Decide whether to reopen the TUI or restart the owner
+
+After `config set`, check each change's `restart_required` and `applied_to_running_owner`.
+For client startup preferences, reopen the TUI; that does not require stopping
+the owner. Restart the owner only to adopt changed owner startup settings.
+Reopening the TUI does not adopt those settings. To change the model for an existing Thread, use `thread set`, not a
+startup default.
+
+
 `default_connection` / `default_model` apply to new root Threads. Existing Threads store connection/model/effort/cwd. Explicit `shellboy thread create` arguments override inheritance/defaults; children inherit their parent's settings. `thread set` changes a target: an in-flight HTTP result uses the settings at request start, and new settings apply at the next safe boundary. Model changes advance the reasoning epoch, preventing resend of the old model's reasoning items. Changing effort alone does not revive old reasoning.
 
 `--effort ''` explicitly clears effort; omission inherits it. TOML `default_effort = ""` is rejected. When passing an empty string from PowerShell, check that the native argument-passing mode preserves it.
@@ -981,6 +990,11 @@ guessed result. When no observation is available, it uses conservative
 fallback glyphs and reserves wider character widths.
 
 ## Configured instructions and dynamic layers
+
+Use `extra_instructions` for an ordered environment-level file list. Use the
+[layer commands](cli-reference.md#manage-instructions-for-future-turns) to add,
+replace, or remove a separate global or exact-Thread declaration without
+editing configuration.
 
 `extra_instructions = ["/absolute/path/to/team-guide.md"]` is the ordered,
 environment-configured list. It defaults to empty and accepts up to eight absolute
