@@ -1,10 +1,12 @@
 //! Fenced transport and finite assembly for selected-history display sources.
+use super::host::Host;
 use crate::protocol::{
     ApiError, Command, ErrorCode, HistoryBody, HistoryDisplayOutline, HistoryDisplayPage,
     HistoryDisplayPosition, HistoryDisplayRange, HistoryDisplayRead, HistoryDisplaySelection,
     HistoryReadArgs, HistorySnippet, HistoryWindow, HistoryWindowArgs, HistoryWindowObservation,
     MAX_BODY_BYTES,
 };
+pub(super) use crate::tui_host::invalid_response;
 use std::path::Path;
 
 const PAGE_BYTES: usize = 8 * 1024;
@@ -22,14 +24,7 @@ impl Owner<'_> {
         &self,
         command: Command,
     ) -> Result<T, ApiError> {
-        let response =
-            crate::ipc::call_selected_operation(self.data_dir, self.instance, command, None)
-                .await?;
-        if !response.ok {
-            return Err(response.error.unwrap_or_else(invalid_response));
-        }
-        serde_json::from_value(response.result.ok_or_else(invalid_response)?)
-            .map_err(|_| invalid_response())
+        crate::tui_host::Native::selected_call(self.data_dir, self.instance, command).await
     }
 
     pub(super) async fn window(
@@ -398,13 +393,6 @@ fn validate_outline(
 
 fn source_changed() -> ApiError {
     ApiError::new(ErrorCode::CursorExpired, "Selected history source changed")
-}
-
-pub(super) fn invalid_response() -> ApiError {
-    ApiError::new(
-        ErrorCode::ProtocolMismatch,
-        "Invalid selected history response",
-    )
 }
 
 #[cfg(test)]
