@@ -441,8 +441,8 @@ fn scan_logs<B>(
                 emit(ScanEvent::InvalidLine)?;
             } else {
                 match parse_record(line) {
-                    Ok(Some(row)) => emit(ScanEvent::Row(row, truncated))?,
-                    Ok(None) => {}
+                    Ok(LogRow::Stage(row)) => emit(ScanEvent::Row(row, truncated))?,
+                    Ok(LogRow::Diagnostic) => {}
                     Err(()) => emit(ScanEvent::InvalidLine)?,
                 }
             }
@@ -480,24 +480,49 @@ fn read_tail(mut file: File, budget: usize) -> std::io::Result<(Vec<u8>, usize, 
     Ok((bytes, count, truncated))
 }
 
-/// Parse only an allowlisted timestamp, stage, duration, and migration version.
-fn parse_record(line: &[u8]) -> Result<Option<Record>, ()> {
+enum LogRow {
+    Stage(Record),
+    Diagnostic,
+}
+
+// The safety writer uses the startup envelope for recovery subphase timings.
+// These are diagnostic names, not progress stages or launch evidence.
+const RECOVERY_TIMING_NAMES: &[&str] = &[
+    "interrupted_work_discovery",
+    "interrupted_work_capture",
+    "interrupted_work_settlement",
+    "interrupted_work_tool_repair",
+    "interrupted_work_delivery_repair",
+];
+
+fn parse_record(line: &[u8]) -> Result<LogRow, ()> {
     let value: Value = serde_json::from_slice(line).map_err(|_| ())?;
     let Some(stage_value) = value.get("startup_stage") else {
         return if value.get("event").and_then(Value::as_str) == Some("startup_stage") {
             Err(())
         } else {
-            Ok(None)
+            Ok(LogRow::Diagnostic)
         };
     };
     let at = value.get("at").and_then(Value::as_str).ok_or(())?;
     chrono::DateTime::parse_from_rfc3339(at).map_err(|_| ())?;
     let details = stage_value.as_object().ok_or(())?;
-    let stage = StartupStage::deserialize(details.get("stage").ok_or(())?).map_err(|_| ())?;
     let elapsed_ms = details
         .get("elapsed_ms")
         .and_then(Value::as_u64)
         .ok_or(())?;
+    let name = details.get("stage").ok_or(())?;
+    let stage = match StartupStage::deserialize(name) {
+        Ok(stage) => stage,
+        Err(_)
+            if name
+                .as_str()
+                .is_some_and(|name| RECOVERY_TIMING_NAMES.contains(&name)) =>
+        {
+            return Ok(LogRow::Diagnostic);
+        }
+        Err(_) => return Err(()),
+    };
     let app_version = details
         .get("app_version")
         .and_then(Value::as_str)
@@ -514,7 +539,7 @@ fn parse_record(line: &[u8]) -> Result<Option<Record>, ()> {
         .and_then(Value::as_str)
         .and_then(|id| uuid::Uuid::parse_str(id).ok())
         .filter(|id| !id.is_nil());
-    Ok(Some(Record {
+    Ok(LogRow::Stage(Record {
         completed_check,
         instance_id,
         at: at.to_owned(),
@@ -713,6 +738,62 @@ mod tests {
         let oversized = "x".repeat(5 * 1024 * 1024) + "\n" + &rows(&["interrupted_work"], instance);
         fs::write(directory.join("shellboy.log.1"), oversized).unwrap();
         assert_eq!(prior_durations(root.path()).stage(Database), None);
+    }
+
+    #[test]
+    fn recovery_diagnostics_do_not_break_or_inflate_a_completed_launch() {
+        use StartupStage::{Database, InterruptedWork};
+        let root = tempdir().unwrap();
+        let directory = root.path().join("logs");
+        fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("shellboy.log");
+        let instance = uuid::Uuid::new_v4();
+        let at = "2026-12-02T00:00:00Z";
+        let stages = |names: &[&str]| {
+            names
+                .iter()
+                .map(|name| {
+                    let mut row: Value = serde_json::from_str(&line(at, name, 7, None)).unwrap();
+                    row["startup_stage"]["instance_id"] = json!(instance);
+                    row.to_string() + "\n"
+                })
+                .collect::<String>()
+        };
+        let before = stages(&["configuration", "owner_lock", "database"]);
+        let after = stages(&["interrupted_work", "control", "endpoint"]);
+        // These rows match #543's writer: same envelope, but no startup instance ID.
+        let recovery = [
+            "interrupted_work_discovery",
+            "interrupted_work_capture",
+            "interrupted_work_settlement",
+            "interrupted_work_tool_repair",
+            "interrupted_work_delivery_repair",
+        ]
+        .into_iter()
+        .map(|name| line(at, name, 100, None) + "\n")
+        .collect::<String>();
+        fs::write(&path, format!("{before}{recovery}{after}")).unwrap();
+        let prior = read_prior(root.path(), None);
+        assert_eq!(prior.stage(Database), Some(7));
+        assert_eq!(prior.stage(InterruptedWork), Some(7));
+        let summary = summarize(root.path(), 1).unwrap();
+        assert_eq!(summary["invalid_lines_seen"], false);
+        assert_eq!(summary["launches"][0]["total_elapsed_ms"], 42);
+
+        let mut malformed: Value =
+            serde_json::from_str(&line(at, "interrupted_work_capture", 100, None)).unwrap();
+        malformed["startup_stage"]["elapsed_ms"] = json!("invalid");
+        for bad in [
+            malformed.to_string(),
+            line(at, "interrupted_work_unknown", 100, None),
+        ] {
+            fs::write(&path, format!("{before}{bad}\n{after}")).unwrap();
+            assert_eq!(read_prior(root.path(), None).stage(Database), None);
+            assert_eq!(
+                summarize(root.path(), 1).unwrap()["invalid_lines_seen"],
+                true
+            );
+        }
     }
 
     #[test]
@@ -916,11 +997,10 @@ mod tests {
     #[test]
     fn startup_stage_field_is_authoritative_and_malformed_startup_event_is_flagged() {
         let without_event = json!({"at":"2026-01-01T00:00:00Z","startup_stage":{"stage":"configuration","elapsed_ms":1}});
-        assert!(
-            parse_record(&serde_json::to_vec(&without_event).unwrap())
-                .unwrap()
-                .is_some()
-        );
+        assert!(matches!(
+            parse_record(&serde_json::to_vec(&without_event).unwrap()),
+            Ok(LogRow::Stage(_))
+        ));
         let malformed = json!({"event":"startup_stage","at":"2026-01-01T00:00:00Z"});
         assert!(parse_record(&serde_json::to_vec(&malformed).unwrap()).is_err());
     }
