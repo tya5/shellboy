@@ -240,11 +240,17 @@ async fn crash_before_or_inside_migration_checks_old_database_again() {
             pending
         );
         drop(db);
+        let log = data.join("logs/shellboy.log");
+        match std::fs::remove_file(&log) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => panic!("cannot isolate restart diagnostics: {error}"),
+        }
         let owner = DataOwner::start(Some(config), Some(data.clone()), root.path().into())
             .await
             .unwrap();
         owner.shutdown().await.unwrap();
-        let logs = std::fs::read_to_string(data.join("logs/shellboy.log")).unwrap();
+        let logs = std::fs::read_to_string(log).unwrap();
         let stages: Vec<_> = logs
             .lines()
             .filter_map(|line| {
