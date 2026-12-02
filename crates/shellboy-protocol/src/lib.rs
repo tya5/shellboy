@@ -9,6 +9,8 @@ pub mod payload;
 pub mod plain_text;
 pub mod receipt;
 pub mod service;
+pub mod startup;
+
 pub mod states;
 pub mod thread_filter;
 
