@@ -331,18 +331,25 @@ impl RecoveryTimings {
             "interrupted_work_delivery_repair",
         ];
         for (name, elapsed) in NAMES.into_iter().zip(self.0) {
-            diagnostics.record_startup_stage_named(StartupStageName::Recovery(name), elapsed, None);
+            diagnostics.record_startup_stage_named(
+                StartupStageName::Recovery(name),
+                elapsed,
+                None,
+                None,
+            );
         }
     }
 }
 
-#[derive(Debug, Clone, Copy, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub(crate) struct StartupStageTrace {
     stage: StartupStageName,
     pub elapsed_ms: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub migration_version: Option<u32>,
     pub app_version: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    boot_identity: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -1109,7 +1116,25 @@ impl Diagnostics {
         elapsed: std::time::Duration,
         migration_version: Option<u32>,
     ) {
-        self.record_startup_stage_named(StartupStageName::Stage(stage), elapsed, migration_version);
+        self.record_startup_stage_named(
+            StartupStageName::Stage(stage),
+            elapsed,
+            migration_version,
+            None,
+        );
+    }
+
+    pub(crate) fn record_startup_owner_lock(
+        &self,
+        elapsed: std::time::Duration,
+        boot_identity: Option<String>,
+    ) {
+        self.record_startup_stage_named(
+            StartupStageName::Stage(crate::shared::startup::StartupStage::OwnerLock),
+            elapsed,
+            None,
+            boot_identity,
+        );
     }
 
     fn record_startup_stage_named(
@@ -1117,6 +1142,7 @@ impl Diagnostics {
         stage: StartupStageName,
         elapsed: std::time::Duration,
         migration_version: Option<u32>,
+        boot_identity: Option<String>,
     ) {
         self.enqueue_record(Record {
             event: DiagnosticEvent::StartupStage,
@@ -1140,6 +1166,7 @@ impl Diagnostics {
                 stage,
                 elapsed_ms: millis(elapsed),
                 migration_version,
+                boot_identity,
                 app_version: env!("CARGO_PKG_VERSION"),
             }),
         });

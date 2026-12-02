@@ -1,4 +1,5 @@
 //! Data-directory ownership and asynchronous startup/shutdown.
+mod boot_identity;
 pub(crate) mod lock_holder;
 #[cfg(test)]
 pub(crate) mod startup_crash_tests;
@@ -506,13 +507,13 @@ impl DataOwner {
         let lock_started = std::time::Instant::now();
         progress(StartupStage::OwnerLock, language, motion);
         let directory = loaded.data_dir.clone();
-        let (lock, clean) = tokio::task::spawn_blocking(move || {
+        let (lock, clean, boot_identity) = tokio::task::spawn_blocking(move || {
             let lock = OwnerLock::acquire_file(&directory)?;
             let clean = lock.begin_session()?;
             let directory = lock.resolved_directory(&directory);
             prepare_owner_directories(directory)?;
             startup_stage::publish(directory, StartupStage::Database);
-            Ok::<_, ApiError>((lock, clean))
+            Ok::<_, ApiError>((lock, clean, boot_identity::read()))
         })
         .await
         .map_err(|_| ApiError::new(ErrorCode::IoFailed, "Owner lock worker failed"))
@@ -529,7 +530,7 @@ impl DataOwner {
             loaded.config.logging.clone(),
         );
         diagnostics.record_startup_stage(StartupStage::Configuration, configuration_elapsed, None);
-        diagnostics.record_startup_stage(StartupStage::OwnerLock, lock_started.elapsed(), None);
+        diagnostics.record_startup_owner_lock(lock_started.elapsed(), boot_identity);
         progress(StartupStage::Database, language, motion);
         let db = DbWorker::open_owned_reporting(
             loaded.data_dir.join("shellboy.db"),
