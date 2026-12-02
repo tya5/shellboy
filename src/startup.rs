@@ -121,8 +121,7 @@ fn summarize(data_dir: &Path, last: usize) -> std::io::Result<Value> {
         |path| File::open(path).map(Some),
         |event| {
             match event {
-                ScanEvent::Row(record, truncated_tail) => {
-                    hit_read_limit |= truncated_tail;
+                ScanEvent::Row(record) => {
                     let start = record.stage == StartupStage::Configuration;
                     current_launch.push(record);
                     if start {
@@ -135,7 +134,7 @@ fn summarize(data_dir: &Path, last: usize) -> std::io::Result<Value> {
                     }
                 }
                 ScanEvent::InvalidLine => invalid_line_seen = true,
-                ScanEvent::Truncated => hit_read_limit = true,
+                ScanEvent::ReadLimit => hit_read_limit = true,
                 ScanEvent::Gap(Some(error)) => return ControlFlow::Break(Err(error)),
                 ScanEvent::Gap(None) => {}
             }
@@ -181,6 +180,7 @@ pub(crate) enum CheckScope {
 pub(crate) struct CompletedCheck {
     pub scope: CheckScope,
     pub activity: u64,
+    pub scan_elapsed_ms: u64,
     pub page_count: u64,
     pub database: DatabaseIdentity,
 }
@@ -247,7 +247,7 @@ pub(crate) fn database_identity(path: &Path) -> Option<DatabaseIdentity> {
 pub(crate) struct PriorDurations {
     stages: StageTotals,
     migrations: BTreeMap<u32, u64>,
-    checks: [Option<(CompletedCheck, u64)>; 2],
+    checks: [Option<CompletedCheck>; 2],
 }
 
 type StageTotals = Vec<(StartupStage, u64)>;
@@ -277,8 +277,8 @@ impl PriorDurations {
         &self,
         scope: CheckScope,
         database: DatabaseIdentity,
-    ) -> Option<(CompletedCheck, u64)> {
-        self.checks[scope.slot()].filter(|(sample, _)| sample.database == database)
+    ) -> Option<CompletedCheck> {
+        self.checks[scope.slot()].filter(|sample| sample.database == database)
     }
     pub(crate) fn migration(&self, version: u32) -> Option<u64> {
         self.migrations.get(&version).copied()
@@ -319,16 +319,20 @@ fn read_prior(data_dir: &Path, database: Option<DatabaseIdentity>) -> PriorDurat
         },
         |path| Ok(crate::app::startup_stage::bounded_open(path, u64::MAX)),
         |event| {
-            let ScanEvent::Row(row, _) = event else {
-                launch = None;
-                return ControlFlow::Continue(());
+            let row = match event {
+                ScanEvent::Row(row) => row,
+                ScanEvent::ReadLimit => return ControlFlow::Continue(()),
+                ScanEvent::Gap(_) | ScanEvent::InvalidLine => {
+                    launch = None;
+                    return ControlFlow::Continue(());
+                }
             };
             if let Some(sample) = row.completed_check
                 && Some(sample.database) == database
                 && sample.page_count > 0
                 && sample.scope.stage() == row.stage
             {
-                result.checks[sample.scope.slot()].get_or_insert((sample, row.elapsed_ms));
+                result.checks[sample.scope.slot()].get_or_insert(sample);
             }
             if row.stage == StartupStage::Endpoint {
                 launch = row.instance_id.map(|instance| LaunchTimings {
@@ -388,9 +392,9 @@ struct ScanBounds {
 }
 
 enum ScanEvent {
-    Row(Record, bool),
+    Row(Record),
     Gap(Option<std::io::Error>),
-    Truncated,
+    ReadLimit,
     InvalidLine,
 }
 
@@ -402,9 +406,13 @@ fn scan_logs<B>(
     mut emit: impl FnMut(ScanEvent) -> ControlFlow<B>,
 ) -> ControlFlow<B> {
     let mut budget = bounds.total_bytes;
+    let mut limit_reported = false;
     for index in 0..bounds.files {
         if budget == 0 {
-            return emit(ScanEvent::Truncated);
+            if !limit_reported {
+                emit(ScanEvent::ReadLimit)?;
+            }
+            break;
         }
         let path = if index == 0 {
             directory.join("shellboy.log")
@@ -434,6 +442,10 @@ fn scan_logs<B>(
             }
         };
         budget -= used;
+        if truncated && !limit_reported {
+            emit(ScanEvent::ReadLimit)?;
+            limit_reported = true;
+        }
         for line in bytes
             .rsplit(|byte| *byte == b'\n')
             .filter(|line| !line.is_empty())
@@ -442,14 +454,14 @@ fn scan_logs<B>(
                 emit(ScanEvent::InvalidLine)?;
             } else {
                 match parse_record(line) {
-                    Ok(LogRow::Stage(row)) => emit(ScanEvent::Row(row, truncated))?,
+                    Ok(LogRow::Stage(row)) => emit(ScanEvent::Row(row))?,
                     Ok(LogRow::Diagnostic) => {}
                     Err(()) => emit(ScanEvent::InvalidLine)?,
                 }
             }
         }
         if truncated {
-            emit(ScanEvent::Truncated)?;
+            emit(ScanEvent::Gap(None))?;
         }
     }
     ControlFlow::Continue(())
@@ -605,10 +617,12 @@ mod tests {
         };
         let row = |stage, scope, duration, activity, database| {
             let mut row: Value =
-                serde_json::from_str(&line("2026-12-02T00:00:00Z", stage, duration, None)).unwrap();
+                serde_json::from_str(&line("2026-12-02T00:00:00Z", stage, duration + 1000, None))
+                    .unwrap();
             row["startup_stage"]["completed_check"] = json!(CompletedCheck {
                 scope,
                 activity,
+                scan_elapsed_ms: duration,
                 page_count: 900,
                 database
             });
@@ -666,10 +680,16 @@ mod tests {
         ));
         fs::write(directory.join("shellboy.log"), current).unwrap();
         let prior = read_prior(root.path(), Some(database));
-        let (quick, duration) = prior.check(Quick, database).unwrap();
-        assert_eq!((quick.activity, quick.page_count, duration), (150, 900, 20));
-        let (foreign_keys, duration) = prior.check(ForeignKeysFull, database).unwrap();
-        assert_eq!((foreign_keys.activity, duration), (200, 30));
+        let quick = prior.check(Quick, database).unwrap();
+        assert_eq!(
+            (quick.activity, quick.page_count, quick.scan_elapsed_ms),
+            (150, 900, 20)
+        );
+        let foreign_keys = prior.check(ForeignKeysFull, database).unwrap();
+        assert_eq!(
+            (foreign_keys.activity, foreign_keys.scan_elapsed_ms),
+            (200, 30)
+        );
         assert!(prior.check(Quick, replaced).is_none());
         let unknown = read_prior(root.path(), None);
         assert!(unknown.check(Quick, database).is_none());
@@ -719,9 +739,19 @@ mod tests {
         assert_eq!(prior_durations(root.path()).stage(Database), None);
         // The older edge of this rotation is cut. Its intact recent rows
         // cannot complete a launch using the preceding rotation.
-        let oversized = "x".repeat(5 * 1024 * 1024) + "\n" + &rows(&["interrupted_work"], instance);
-        fs::write(directory.join("shellboy.log.1"), oversized).unwrap();
+        let cut_prefix = "x".repeat(5 * 1024 * 1024) + "\n";
+        fs::write(
+            directory.join("shellboy.log.1"),
+            format!("{cut_prefix}{}", rows(&["interrupted_work"], instance)),
+        )
+        .unwrap();
         assert_eq!(prior_durations(root.path()).stage(Database), None);
+        fs::write(
+            directory.join("shellboy.log.1"),
+            format!("{cut_prefix}{}", rows(&early, instance)),
+        )
+        .unwrap();
+        assert_eq!(prior_durations(root.path()).stage(Database), Some(1));
     }
 
     #[tokio::test]
