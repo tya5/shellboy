@@ -17,7 +17,8 @@ pub(crate) fn crash_at(point: &str) {
 
 async fn abort_owner(root: &Path, point: &str) {
     let mut command = tokio::process::Command::new(std::env::current_exe().unwrap());
-    command.kill_on_drop(true)
+    command
+        .kill_on_drop(true)
         .args([
             "--exact",
             "app::startup_crash_tests::startup_crash_child",

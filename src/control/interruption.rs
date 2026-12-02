@@ -432,7 +432,14 @@ pub(crate) fn capture_startup_interrupted_context(
         error.details = Some(json!({"stage":"startup_global_metadata"}));
         return Err(error.into());
     }
-    capture_context(tx, at, "previous_instance_interrupted", "startup", true, Some(timings))
+    capture_context(
+        tx,
+        at,
+        "previous_instance_interrupted",
+        "startup",
+        true,
+        Some(timings),
+    )
 }
 
 // Staging is linear in existing interrupted work, with at most one capture per
@@ -448,10 +455,9 @@ fn capture_context(
 ) -> Result<Vec<crate::diagnostics::ToolRepairFailure>, StorageError> {
     let mut failures = Vec::new();
     let discover = || -> rusqlite::Result<Vec<String>> {
-        tx
-        .prepare(THREADS_WITH_INTERRUPTED_WORK)?
-        .query_map([], |r| r.get::<_, String>(0))?
-        .collect()
+        tx.prepare(THREADS_WITH_INTERRUPTED_WORK)?
+            .query_map([], |r| r.get::<_, String>(0))?
+            .collect()
     };
     let threads = if let Some(timings) = timings.as_deref_mut() {
         timings.measure(crate::diagnostics::RecoveryStage::Discovery, discover)?
@@ -591,7 +597,10 @@ fn capture_context(
         }
     }
     if let (Some(timings), Some(started)) = (timings, capture_started) {
-        timings.add(crate::diagnostics::RecoveryStage::Capture, started.elapsed());
+        timings.add(
+            crate::diagnostics::RecoveryStage::Capture,
+            started.elapsed(),
+        );
     }
     Ok(failures)
 }
@@ -1072,9 +1081,10 @@ mod tool_snapshot_tests {
         db.execute("DELETE FROM app_meta WHERE key='root_revision'", [])
             .unwrap();
         let tx = db.transaction().unwrap();
-        let error = capture_startup_interrupted_context(&tx, "fatal-startup", &mut Default::default())
-            .unwrap_err()
-            .into_api_error();
+        let error =
+            capture_startup_interrupted_context(&tx, "fatal-startup", &mut Default::default())
+                .unwrap_err()
+                .into_api_error();
         assert_eq!(error.code, crate::protocol::ErrorCode::SaveFailed);
         let details = error.details.unwrap();
         assert_eq!(details["stage"], "startup_global_metadata");
@@ -1083,10 +1093,14 @@ mod tool_snapshot_tests {
             .unwrap();
         let tx = db.transaction().unwrap();
         assert_eq!(
-            capture_startup_interrupted_context(&tx, "all-skipped-without-global-root", &mut Default::default())
-                .unwrap_err()
-                .into_api_error()
-                .code,
+            capture_startup_interrupted_context(
+                &tx,
+                "all-skipped-without-global-root",
+                &mut Default::default()
+            )
+            .unwrap_err()
+            .into_api_error()
+            .code,
             crate::protocol::ErrorCode::SaveFailed
         );
         tx.rollback().unwrap();
