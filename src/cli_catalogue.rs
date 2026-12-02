@@ -4,6 +4,13 @@ mod cli_bindings;
 pub(crate) static CLI_BINDINGS: std::sync::LazyLock<Vec<CliBinding>> =
     std::sync::LazyLock::new(cli_bindings::build);
 
+pub(crate) fn alias_paths(id: OperationId) -> impl Iterator<Item = String> {
+    CLI_BINDINGS
+        .iter()
+        .filter(move |binding| binding.operation == id && binding.alias_of.is_some())
+        .map(|binding| binding.path.join(" "))
+}
+
 pub(crate) fn experimental_operations() -> std::collections::BTreeMap<String, Stability> {
     EXPERIMENTAL
         .iter()
