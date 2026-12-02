@@ -142,7 +142,7 @@ mod tests {
     }
     fn render(event: &Value, language: UiLanguage, unicode: bool) -> String {
         set_terminal_width(unicode.then_some(1));
-        let text = render(&MarkerFacts::from_event(event).unwrap(), language);
+        let text = super::render(&MarkerFacts::from_event(event).unwrap(), language);
         clear_terminal_width();
         text
     }
