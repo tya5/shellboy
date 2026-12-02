@@ -1036,27 +1036,73 @@ async fn config_reports_startup_consumer_and_does_not_adopt_saved_only_unset() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn whole_definition_set_publishes_a_saved_only_connection() {
-    crate::test_watchdog::watchdog("set a saved-only connection", async {
+async fn whole_definition_set_uses_the_saved_target_and_effective_membership() {
+    crate::test_watchdog::watchdog("whole connection definition eligibility", async {
         let root = tempfile::tempdir().unwrap();
-        let (url, _, server) = proxy().await;
-        let owner = owner(root.path(), &url).await;
+        let owner = owner(root.path(), "http://127.0.0.1:1/v1").await;
         let control = Control::new(&owner, root.path().into());
         let path = root.path().join("config.toml");
-        let saved = format!(
-            "{}\n[connections.saved]\nbase_url='https://saved.example/v1'\n",
-            std::fs::read_to_string(&path).unwrap()
-        );
-        std::fs::write(&path, saved).unwrap();
-        edit(
-            &control,
-            vec![change("connections.saved", json!({"base_url": url}))],
-        )
-        .await;
-        let got = request(&control, Command::ConfigGet(ConfigGetArgs {})).await;
+        let original = std::fs::read_to_string(&path).unwrap();
+        let get = || request(&control, Command::ConfigGet(ConfigGetArgs {}));
+        let replacement = |url| change("connections.saved", json!({"base_url": url}));
+        let table_url = "https://table.example/v1";
+        let set_url = "https://set.example/v1";
+        let with_table = format!("{original}\n[connections.saved]\nbase_url={table_url:?}\n");
+
+        // A saved-only table can be replaced and published.
+        std::fs::write(&path, &with_table).unwrap();
+        edit(&control, vec![replacement(set_url)]).await;
+        let got = get().await;
         assert_eq!(
             got["loaded"]["values"]["connections"]["saved"]["base_url"],
-            url
+            set_url
+        );
+        assert_eq!(
+            got["field_state"]["connections.saved.base_url"]["pending_in_file"],
+            false
+        );
+
+        // The same table cannot be replaced wholesale once the name is live.
+        let bytes = std::fs::read(&path).unwrap();
+        let response = control
+            .request(Request::new(
+                format!(
+                    "{}:{}",
+                    control.store.operation_epoch.current(),
+                    uuid::Uuid::new_v4()
+                ),
+                Command::ConfigSet(ConfigSetArgs {
+                    expected_hash: Some(got["file"]["content_hash"].as_str().unwrap().into()),
+                    changes: vec![replacement(table_url)],
+                }),
+            ))
+            .await;
+        assert_eq!(response.error.unwrap().code, ErrorCode::InvalidArgument);
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        assert_eq!(
+            get().await["loaded"]["values"]["connections"]["saved"]["base_url"],
+            set_url
+        );
+
+        // The saved syntax, not staging's canonical table, permits this edit.
+        let mut inline: toml_edit::DocumentMut = original.parse().unwrap();
+        let mut definition = toml_edit::InlineTable::new();
+        definition.insert("base_url", toml_edit::Value::from(set_url));
+        inline["connections"]["saved"] = toml_edit::value(definition);
+        std::fs::write(&path, inline.to_string()).unwrap();
+        edit(&control, vec![replacement(table_url)]).await;
+        assert_eq!(
+            get().await["loaded"]["values"]["connections"]["saved"]["base_url"],
+            table_url
+        );
+
+        // A hand deletion can be undone by an explicit whole-definition Set.
+        std::fs::write(&path, original).unwrap();
+        edit(&control, vec![replacement(set_url)]).await;
+        let got = get().await;
+        assert_eq!(
+            got["loaded"]["values"]["connections"]["saved"]["base_url"],
+            set_url
         );
         assert_eq!(
             got["field_state"]["connections.saved.base_url"]["pending_in_file"],
@@ -1064,7 +1110,6 @@ async fn whole_definition_set_publishes_a_saved_only_connection() {
         );
         control.shutdown().await.unwrap();
         owner.shutdown().await.unwrap();
-        server.abort();
     })
     .await
     .unwrap();
