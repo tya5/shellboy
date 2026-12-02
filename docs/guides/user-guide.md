@@ -159,28 +159,13 @@ a symbolic link. For model-shell behavior, see [Windows shell notes](shell.md#wi
 
 Ask **who changes it** to find where it is stored, then **what would break if it changed midway** to find when it takes effect. People and administrators normally set policy in TOML; commands save growing, per-resource state in a database. Shellboy reads externally owned inputs at their capture boundary rather than treating them as configuration. Keep secret values in the credentials file or environment, never in `config.toml` or the conversation database. Caches and indexes are not sources of truth.
 
-| Who changes it → where it lives | When it takes effect | What | Why |
-|---|---|---|---|
-| People/admin → TOML | Owner start | `data_dir`; `embedding.*`, `shell.*`, `retention.*`, `limits.*`, `io.*`, `workers.*`, `indexing.*`, `logging.*`, `recovery.*`, `compaction.*`; `cache.history_bytes`, `cache.attachment_base64_bytes` | The owner builds its runtime from these inputs; it cannot retarget its data directory. Global compaction is exception (c). |
-| People/admin → TOML | TUI start | `ui.*`, `cache.body_bytes`, `cache.layout_bytes` | Reopen the TUI with the edited file; its layout and cache settings do not require an owner restart. |
-| People/admin → TOML | Copied at creation | `default_connection`, `default_model` | Once adopted by the owner, they initialize new root Threads, not existing Threads or forks. |
-| People/admin → TOML | Next Run or fresh Turn | `connections.<name>` registry and fields; `extra_instructions` | An adopted connection generation starts with a new Run, except (b); prepared instructions are fixed for the Turn, including retries. |
-| File editor or Docs commands → TOML | At save; read on next lookup | `[[docs.sources]]` registrations | Standalone Docs and owner registry reads use the file; it is not loaded conversation policy or the RAG registry. |
-| Commands → database | Copied at creation | Thread creation, fork and rewind | New roots take current defaults; descendants copy settings once. Rewind preserves the former path in a child. |
-| Commands → database | Next Run/Turn or applicable work boundary | Thread connection, model, effort, cwd, AGENTS reference, output limit and compaction/spill overrides; context commands; dynamic global and Thread layers | Saved choices do not rewrite live work. Context is captured on the next newly prepared request, AGENTS and layers on a fresh Turn, and compaction overrides at the applicable check. |
-| Commands or owner → database | At save or settlement | Title, parent, tags, archive, deletion; schedules, services, artifacts, attachments, messages/duties, drafts; history path, prune holds and collection; Run/Turn/shell state, history index, quota/receipts; `rag.db` registry and indexed revisions; managed copies; TUI resume view | Committed state is visible before execution, delivery or indexing finishes. Prune releases a hold; collection reclaims eligible originals. Managed bytes live in files under database lifecycle control; indexes are derived. |
-| External inputs → read outside Core state | At start or when captured for work | Credential file/environment; AGENTS and instruction files; Docs folder contents; artifact URI bytes and external attachments | Requests use credentials from the launch environment or the credential store. `credentials set` applies on the next request; restart after a hand edit of the credential file. Instruction files are read on a fresh Turn; Docs on lookup; attachments on preparation or explicit reload. |
-| Other app or derived → outside Core settings | At save, lookup or while retained | Studio Guide opt-out, Guide pointer file and browser preferences; caches/pins; diagnostics and exports | Studio owns its files and browser state; Core captures a registered pointer as an instruction input. Cache eviction and output files do not change authoritative settings. |
+| After changing something… | What to check and why |
+|---|---|
+| Edited `config.toml` | Run `config get` to compare saved and loaded values. The owner does not watch the file; reading it does not apply the edit. |
+| Used `config set` | Check `applied_to_running_owner` and `restart_required`. Adoption is not the same as changing the inputs of work already in progress. For TUI-only settings, reopen the TUI. |
+| Tested a named connection | `connection test` checks the saved definition first. Success after a hand edit does not show that conversations are using the edit. |
 
-**Current exceptions (not fixes):**
-
-- **(a) Hand-edited TOML:** the running owner does not watch the file. A later accepted `config set` can adopt earlier hand edits to live fields even if it writes no new bytes. `config get` only reads. Restart-only settings still need their consumer restarted.
-- **(b) Shared embedding connection:** conversation use of the owner's startup embedding connection name keeps that whole definition until owner restart. Other adopted connection edits normally apply to the next Run; continuations and retries retain the captured generation.
-- **(c) Compaction fallback:** global `compaction.*` is loaded at owner start. Per-connection or per-Thread values take effect from the next applicable Run or compaction/request boundary; setting one does not update the global fallback.
-
-**Check saved, effective, and applies-at separately.** Today `config get` shows the file and loaded owner values. Use `differing_fields` for value differences; `differs` also reflects file bytes and alone does not tell you to restart. `config set` reports `applied_to_running_owner`, `restart_required`, and changes, not what every already-prepared Run or Turn captured. Use the table for the first-effect boundary and `thread get`, `layer list`, or `thread request` when you need Thread state, current declarations, or saved attempt evidence. There is no general per-setting saved/effective/applies-at report yet.
-
-See the [standing policy](../design/state-policy.md) and [full inventory](../design/state-policy-inventory-534.md).
+For exact activation boundaries and current exceptions, see the [standing state policy](../design/state-policy.md). Adopted connection edits normally apply to the next **conversation Run**, not to an already captured Run. No command reports saved, effective, and applies-at values for every setting.
 
 ### Run the owner separately (optional)
 
