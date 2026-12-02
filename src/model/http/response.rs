@@ -137,7 +137,9 @@ impl HttpModelClient {
     ) -> Result<ModelResponse, AttemptFailure> {
         let mut result = match &admission {
             _ if cancel.is_cancelled() => Err(cancelled().into()),
-            RateAdmission::QuotaBlocked(fact) => Err(fact.error().into()),
+            RateAdmission::QuotaBlocked(fact) => {
+                Err(crate::model::usage_limit::error(*fact).into())
+            }
             RateAdmission::Lease(_) => {
                 self.response_inner(
                     || self.prepare_response(request, thread),
@@ -205,7 +207,7 @@ impl HttpModelClient {
                     && active.limit_window_minutes == expected.limit_window_minutes
             });
             if !is_scheduled_retry {
-                return Err(active.error().into());
+                return Err(crate::model::usage_limit::error(active).into());
             }
         }
         let mut deadline = Deadline::new(
@@ -482,17 +484,14 @@ impl HttpModelClient {
                         .get(reqwest::header::RETRY_AFTER)
                         .and_then(|v| v.to_str().ok())
                         .and_then(|v| {
-                            crate::shared::usage_limit::UsageLimit::retry_after_header(
-                                v,
-                                chrono::Utc::now(),
-                            )
+                            crate::model::usage_limit::retry_after_header(v, chrono::Utc::now())
                         })
                 })
                 .flatten();
             if let Some(fact) = limit {
                 // The header already establishes the cooldown; do not wait for
                 // an error body that may be stalled or arbitrarily large.
-                let mut error = fact.error();
+                let mut error = crate::model::usage_limit::error(fact);
                 error.status = Some(429);
                 return Err(error.into());
             }

@@ -75,7 +75,7 @@ pub(super) async fn retry_or_recover(
             .is_some_and(|o| o["outcome"] != "adopted");
     let usage_limit = failure.error.usage_limit.as_deref().copied();
     let message = if let Some(fact) = usage_limit {
-        fact.error().message
+        crate::model::usage_limit::error(fact).message
     } else if reduction_unavailable {
         format!(
             "{} (no further automatic input reduction available)",
@@ -117,7 +117,7 @@ pub(super) async fn retry_or_recover(
             "Wait until the reported reset or select another connection/model with /model. No automatic switch or resume."
         }.into());
         if let Some(details) = &mut error.details {
-            details["usage_limit"] = fact.details();
+            details["usage_limit"] = crate::model::usage_limit::details(&fact);
         }
     }
     if failure.error.kind == "incomplete" {

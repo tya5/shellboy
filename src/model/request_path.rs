@@ -53,7 +53,7 @@ async fn send_attempt(
         _ if cancel.is_cancelled() => {
             Err(ModelError::new("cancelled", "Model request was cancelled").into())
         }
-        RateAdmission::QuotaBlocked(fact) => Err(fact.error().into()),
+        RateAdmission::QuotaBlocked(fact) => Err(crate::model::usage_limit::error(*fact).into()),
         RateAdmission::Lease(_) => send.await,
     };
     let succeeded = outcome.is_ok();
