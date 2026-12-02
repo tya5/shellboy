@@ -846,3 +846,10 @@ holds the owner lock and synchronizes a dirty marker before opening SQLite
 writable. An inherited dirty marker requires a successful `quick_check` before
 the first explicit checkpoint or rewrite. Errors or inherited dirtiness never
 publish clean. Inherited clean is restored only after successful SQLite close.
+
+## Existing dirty database startup (#543 F1)
+
+Validate the version and ledger, then run the existing `quick_check` on a
+non-clean existing DB before changing journal mode or writing migration intent
+or schema. Pending migration FK verification still follows migration; a fresh
+database keeps its post-bootstrap check.

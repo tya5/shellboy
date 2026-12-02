@@ -154,3 +154,18 @@ fn artifact_scheme_migration_backfills_latest_version() {
         assert!(result.next_cursor.is_none());
     }
 }
+
+#[test]
+fn dirty_old_database_is_refused_before_migration_writes() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("db");
+    let mut db = Connection::open(&path).unwrap();
+    build_historical_schema(&mut db, 69);
+    db.execute_batch("CREATE TABLE bad(n CHECK(n>0)); PRAGMA ignore_check_constraints=ON; INSERT INTO bad VALUES(-1)").unwrap();
+    drop(db);
+    let error = open_connection(&path, None, None, false).unwrap_err();
+    assert!(error.to_string().contains("quick_check"));
+    let db = Connection::open(&path).unwrap();
+    assert_eq!(schema_version(&db).unwrap(), 69);
+    assert_eq!(pending(&db).unwrap(), None);
+}
