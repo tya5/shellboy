@@ -1,8 +1,9 @@
+//! Static capabilities supplied by the binary composition root.
 use serde::de::DeserializeOwned;
 use shellboy_protocol::Command;
 use std::{future::Future, path::Path};
 
-pub(crate) trait Host {
+pub trait Host {
     type Error;
     type OperationId;
 
