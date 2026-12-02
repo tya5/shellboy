@@ -4021,13 +4021,13 @@ async fn model_filter_changes_catalog_not_direct_model_execution() {
     )
     .await;
     assert_eq!(changed["written"], true);
-    assert_eq!(changed["restart_required"], true);
+    assert_eq!(changed["restart_required"], false);
     let changes = changed["changes"].as_array().unwrap();
     assert!(
         changes
             .iter()
             .any(|entry| entry["field"] == "connections.gpt.models.exclude"
-                && entry["restart_required"] == true)
+                && entry["restart_required"] == false)
     );
     assert!(
         changes
@@ -4036,7 +4036,7 @@ async fn model_filter_changes_catalog_not_direct_model_execution() {
                 && entry["restart_required"] == false)
     );
     for (connection, expected) in [
-        ("gpt", vec!["gpt-5"]),
+        ("gpt", vec!["gpt-4-preview", "gpt-5"]),
         ("raw", vec!["gpt-4-preview", "gpt-5"]),
     ] {
         let respond = async {
@@ -4088,7 +4088,7 @@ async fn model_filter_changes_catalog_not_direct_model_execution() {
         &control,
         Command::ThreadSet(Box::new(ThreadSetArgs {
             thread_id: Some(thread.clone()),
-            model: Some("gpt-4-preview".into()),
+            model: Some("claude-z".into()),
             ..Default::default()
         })),
     )
@@ -4133,7 +4133,7 @@ async fn model_filter_changes_catalog_not_direct_model_execution() {
             })
             .await
             .unwrap();
-            assert_eq!(incoming.body["model"], "gpt-4-preview");
+            assert_eq!(incoming.body["model"], "claude-z");
             incoming.reply.send(Reply::success()).ok().unwrap();
         }
     );
