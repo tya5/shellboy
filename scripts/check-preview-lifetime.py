@@ -6,7 +6,7 @@ import json, socket, subprocess, sys, tempfile
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'scripts/dev'))
 from pty_capture import Terminal, WATCHDOG_SECONDS
-parser=argparse.ArgumentParser(description="Real-TUI DB-gated preview lifetime check; synthetic roots and no clipboard/provider")
+parser=argparse.ArgumentParser(description="Real-TUI IPC-gated preview lifetime check; synthetic roots and no clipboard/provider")
 parser.add_argument('--binary', type=Path, required=True)
 parser.add_argument('--fixture', type=Path, required=True)
 parser.add_argument('--out', type=Path, required=True)
@@ -22,8 +22,9 @@ for cols in [80,140]:
         with tempfile.TemporaryDirectory(prefix='shellboy-preview-') as scratch:
             root=Path(scratch)
             (root/'.preview-fixture').write_text('synthetic-preview-v1\n')
-            (root/'config.toml').write_text('default_connection="fixture"\ndefault_model="offline-fixture"\n[connections.fixture]\nbase_url="http://127.0.0.1:9/v1"\n[ui]\ncopy_backend="osc52"\nbell=false\npalette='+json.dumps(palette)+'\n')
-            t=Terminal(FIXTURE,root,cols,palette,term,plain)
+            (root/'config.toml').write_text('default_connection="fixture"\ndefault_model="offline-fixture"\n[connections.fixture]\nbase_url="http://127.0.0.1:9/v1"\n[ui]\ncopy_backend="osc52"\nbell=false\nlanguage="ja"\npalette='+json.dumps(palette)+'\n')
+            # The example starts the gated owner itself and attaches its TUI to it.
+            t=Terminal(FIXTURE,root,cols,palette,term,plain,synthetic_child=True)
             released=False
             def release():
                 address=(root/'preview-gate-address').read_text().split(':')
@@ -31,20 +32,22 @@ for cols in [80,140]:
             def scene(label,predicate):
                 text=t.expect(predicate,label);(case/f'{label}.txt').write_text(text+'\n');return text
             try:
-                scene('ready',lambda s:'F1 help' in s)
+                scene('ready',lambda s:'F1' in s)
                 t.send('/switch preview-thread\r')
-                pending=scene('blocked-open',lambda s:'出力を取得中' in s and (root/'preview-gate-entered').exists())
+                counter=root/'preview-read-requests'
+                def requested(count):
+                    return counter.exists() and counter.read_text() == str(count)
+                pending=scene('blocked-open',lambda s:'出力を取得中' in s and requested(1))
                 assert '時間内' not in pending and '出力取得に失敗' not in pending
                 y=next(i+1 for i,line in enumerate(pending.splitlines()) if 'printf GATED_OUTPUT_END' in line)
                 t.send(f'\x1b[<0;5;{y}M\x1b[<0;5;{y}m')
                 scene('closed-during-delay',lambda s:'出力を取得中' not in s and '出力取得に失敗' not in s and 'printf GATED_OUTPUT_END' in s)
                 t.send(' ')
-                second=scene('reopened-during-delay',lambda s:'出力を取得中' in s)
+                second=scene('reopened-during-delay',lambda s:'出力を取得中' in s and requested(2))
                 assert '時間内' not in second and '出力取得に失敗' not in second
                 release();released=True
                 observed=scene('released-output',lambda s:'| GATED_OUTPUT_END' in s and '取得 ' in s and '出力を取得中' not in s)
                 notice=next(line.strip() for line in observed.splitlines() if '取得 ' in line)
-                counter=root/'preview-read-requests'
                 requests=counter.read_text()
                 assert requests=='2',requests
                 for n in range(3):
