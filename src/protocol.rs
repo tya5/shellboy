@@ -1,4 +1,5 @@
 //! Versioned local-operation contracts shared by CLI, Control, and TUI.
+pub use shellboy_protocol::layer::{LayerArgs, LayerListArgs, LayerResult};
 pub use shellboy_protocol::notification::{
     InstructionObservation, NotificationDescriptor, NotificationSetting, NotificationTerminal,
 };
@@ -37,7 +38,7 @@ pub const MAX_CONNECTION_NAME_BYTES: usize = 256;
 pub const MAX_PENDING_REPLY_DUTIES: u64 = 16;
 pub const MAX_SYNC_DELETION_REPLY_DUTIES: u64 = 16;
 pub const MAX_HUMAN_REPLY_SUMMARY_DUTIES: u64 = 16;
-pub const DEFAULT_LIST_LIMIT: u32 = 50;
+pub use shellboy_protocol::DEFAULT_LIST_LIMIT;
 pub const MAX_LIST_LIMIT: u32 = 200;
 pub const DEFAULT_HISTORY_EXCERPT_CHARS: u32 = 512;
 pub const MAX_HISTORY_EXCERPT_CHARS: u32 = 4096;
@@ -1743,36 +1744,6 @@ args!(DraftSaveArgs {
 
 args!(OwnerShutdownArgs {
     instance_id: String
-});
-
-args!(LayerArgs {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    thread_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    owner: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    file: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    text: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    order: Option<i64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    registration_id: Option<String>,
-});
-args!(LayerListArgs {
-    #[serde(default)] thread_id: Option<String>,
-    #[serde(default = "list_limit")] limit: u32,
-    #[serde(default)] cursor: Option<String>,
-});
-record!(LayerResult {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    layer: Option<Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    removed: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    changed_by: Option<OriginIdentity>,
 });
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]

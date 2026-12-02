@@ -1090,7 +1090,7 @@ impl Command {
                     if a.registration_id.is_some() {
                         return Err(invalid("A registration selector is only for removal"));
                     }
-                    a.source()?.validate().map_err(invalid)
+                    layer_source(a)?.validate().map_err(invalid)
                 } else if a.text.is_some()
                     || a.file.is_some()
                     || a.order.is_some()
@@ -1618,15 +1618,15 @@ impl AttachmentListArgs {
     }
 }
 
-impl super::LayerArgs {
-    pub(crate) fn source(&self) -> Result<crate::instructions::LayerSource, ApiError> {
-        use crate::instructions::LayerSource;
-        match (&self.file, &self.text) {
-            (Some(path), None) => Ok(LayerSource::File { path: path.into() }),
-            (None, Some(text)) => Ok(LayerSource::Text { text: text.clone() }),
-            _ => Err(invalid(
-                "Supply exactly one instruction file or inline text",
-            )),
-        }
+pub(crate) fn layer_source(
+    args: &super::LayerArgs,
+) -> Result<crate::instructions::LayerSource, ApiError> {
+    use crate::instructions::LayerSource;
+    match (&args.file, &args.text) {
+        (Some(path), None) => Ok(LayerSource::File { path: path.into() }),
+        (None, Some(text)) => Ok(LayerSource::Text { text: text.clone() }),
+        _ => Err(invalid(
+            "Supply exactly one instruction file or inline text",
+        )),
     }
 }
