@@ -1088,6 +1088,7 @@ async fn run_client(
             },
             _=tokio::time::sleep_until(refresh_deadline.unwrap_or_else(||tokio::time::Instant::now()+Duration::from_secs(86400))),
                 if refresh_deadline.is_some() && !updates.backpressured() && read_slots.available_permits()>0=>{},
+            _=tokio::task::yield_now(),if receipt_batch.active() && updates.main_slot()=> {},
             completed=control_tasks.join_next(),if !control_tasks.is_empty()=> {
                 actions.complete_cancel();
                 match completed {
