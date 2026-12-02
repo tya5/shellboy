@@ -442,7 +442,7 @@ mod tests {
             let (release, waiting) = std::sync::mpsc::channel();
             holds.0.push(release);
             tokio::spawn(async move {
-                crate::presentation::work(move || {
+                crate::blocking_projection::work(move || {
                     let _ = started.send(());
                     let _ = waiting.recv();
                 })
