@@ -366,10 +366,8 @@ async fn watch_detail_composes_saved_owner_facts_over_ipc() {
             }
         }
     });
-    let client = super::native_history::Owner {
-        data_dir: &owner.loaded.data_dir,
-        instance: &control.store.instance_id,
-    };
+    let client =
+        super::native_history::Owner::new(&owner.loaded.data_dir, &control.store.instance_id);
     let language = crate::shared::startup::UiLanguage::En;
     let mut browser = super::browser::Browser::default();
     browser
@@ -643,10 +641,8 @@ async fn running_composes_typed_wait_targets_without_the_shell_bundle() {
             }
         }
     });
-    let client = super::native_history::Owner {
-        data_dir: &owner.loaded.data_dir,
-        instance: &control.store.instance_id,
-    };
+    let client =
+        super::native_history::Owner::new(&owner.loaded.data_dir, &control.store.instance_id);
     let read = || async {
         thread_batches.store(0, Ordering::Relaxed);
         let raw = super::live_work::read(&client, "thread", "target-run", 7, 7)
@@ -977,10 +973,10 @@ async fn recurring_management_mutations_use_selected_listener_without_fallback()
     ];
     for (command, result_key) in commands.into_iter().zip(["schedule_id", "service_id"]) {
         let refused = super::management_request(
-            super::native_history::Owner {
-                data_dir: &root.path().join("without-listener"),
-                instance: &control.store.instance_id,
-            },
+            super::native_history::Owner::new(
+                &root.path().join("without-listener"),
+                &control.store.instance_id,
+            ),
             command.clone(),
             CancellationToken::new(),
         )
@@ -989,10 +985,7 @@ async fn recurring_management_mutations_use_selected_listener_without_fallback()
         assert!(refused["error"].is_object(), "{refused}");
         assert!(refused.get("request_operation_id").is_none());
         let applied = super::management_request(
-            super::native_history::Owner {
-                data_dir: &selected.loaded.data_dir,
-                instance: &selected.instance_id,
-            },
+            super::native_history::Owner::new(&selected.loaded.data_dir, &selected.instance_id),
             command,
             CancellationToken::new(),
         )
@@ -1066,10 +1059,7 @@ async fn recurring_management_reads_are_instance_fenced_without_fallback() {
     ];
     for (add, list, key) in pairs {
         let added = super::management_request(
-            super::native_history::Owner {
-                data_dir: dir,
-                instance: &control.store.instance_id,
-            },
+            super::native_history::Owner::new(dir, &control.store.instance_id),
             add,
             CancellationToken::new(),
         )
@@ -1077,10 +1067,7 @@ async fn recurring_management_reads_are_instance_fenced_without_fallback() {
         .unwrap();
         assert!(added[key].is_string(), "{added}");
         let seen = super::management_request(
-            super::native_history::Owner {
-                data_dir: dir,
-                instance: &control.store.instance_id,
-            },
+            super::native_history::Owner::new(dir, &control.store.instance_id),
             list.clone(),
             CancellationToken::new(),
         )
@@ -1098,10 +1085,7 @@ async fn recurring_management_reads_are_instance_fenced_without_fallback() {
             ),
         ] {
             let result = super::management_request(
-                super::native_history::Owner {
-                    data_dir: &directory,
-                    instance: &control.store.instance_id,
-                },
+                super::native_history::Owner::new(&directory, &control.store.instance_id),
                 list.clone(),
                 CancellationToken::new(),
             )
@@ -1111,10 +1095,7 @@ async fn recurring_management_reads_are_instance_fenced_without_fallback() {
         let stop = CancellationToken::new();
         stop.cancel();
         let result = super::management_request(
-            super::native_history::Owner {
-                data_dir: dir,
-                instance: &control.store.instance_id,
-            },
+            super::native_history::Owner::new(dir, &control.store.instance_id),
             list,
             stop,
         )

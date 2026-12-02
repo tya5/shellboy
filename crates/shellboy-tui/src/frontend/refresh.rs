@@ -141,10 +141,7 @@ pub(super) async fn run(
         known,
     } = query;
     let _permit = permit;
-    let owner = Owner {
-        data_dir: &data_dir,
-        instance: &instance_id,
-    };
+    let owner = Owner::new(&data_dir, &instance_id);
     tokio::select! {biased;_=stop.cancelled()=>{},_=async {
         let receipts = native_page::receipts(&owner, &ids).await;
         if !visible || generation.is_none() {
@@ -658,10 +655,7 @@ mod tests {
         let server = crate::ipc::LocalServer::bind(&owner, rpc).await.unwrap();
         let dispatcher = tokio::spawn(control.clone().serve(dispatcher));
         control.start().await.unwrap();
-        let native = Owner {
-            data_dir: &owner.loaded.data_dir,
-            instance: &control.store.instance_id,
-        };
+        let native = Owner::new(&owner.loaded.data_dir, &control.store.instance_id);
         let cancelled = CancellationToken::new();
         cancelled.cancel();
         let error = activity::read_cancellable(&control.store.config.ui, &native, "t", cancelled)

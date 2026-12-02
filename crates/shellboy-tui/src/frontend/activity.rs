@@ -316,7 +316,7 @@ pub async fn read(
     ui: &crate::config::Ui,
     thread: &str,
 ) -> Result<Projection, ApiError> {
-    let owner = super::native_history::Owner { data_dir, instance };
+    let owner = super::native_history::Owner::new(data_dir, instance);
     read_cancellable(
         ui,
         &owner,
