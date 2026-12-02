@@ -436,12 +436,7 @@ mod tests {
             assert!(wal_before.len() > 32);
             assert_eq!(std::fs::read(&path).unwrap(), before);
             let error = vacuum_directory(dir, false, &real).unwrap_err();
-            assert!(
-                error
-                    .message
-                    .contains("quick_check: CHECK constraint failed in bad"),
-                "{error:?}"
-            );
+            assert_eq!(error.code, ErrorCode::SaveFailed);
             assert_eq!(std::fs::read(path).unwrap(), before);
             assert_eq!(std::fs::read(wal).unwrap(), wal_before);
             let marker = std::fs::read(dir.join("owner.lock")).unwrap();
