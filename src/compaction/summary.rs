@@ -346,7 +346,7 @@ pub(super) fn locate_r(path: &[String], ids: &[String]) -> Result<usize, Storage
 }
 
 pub(super) struct FinalAdoption<'a> {
-    pub(super) config: &'a Config,
+    pub(super) admission: &'a ReplacementAdmission,
     pub(super) cancel: &'a CancellationToken,
     pub(super) thread: &'a str,
     pub(super) sources: &'a [FinalRSource],
@@ -477,7 +477,7 @@ pub(super) fn adopt_current_rs_tx(
             .collect::<Vec<_>>();
         nodes.push(super::store_replacement_material_tx(
             tx,
-            request.config,
+            request.admission,
             super::ReplacementMaterial {
                 thread,
                 input_key: request.input_key,
@@ -622,7 +622,7 @@ impl SummaryAdoption {
     pub(super) fn adopt_tx(
         mut self,
         tx: &rusqlite::Transaction<'_>,
-        config: &Config,
+        admission: &ReplacementAdmission,
         cancel: &CancellationToken,
     ) -> Result<CompactResult, StorageError> {
         let expected = manual_r_sources(&self.snapshot, self.start, self.count, &self.sources)?;
@@ -637,7 +637,7 @@ impl SummaryAdoption {
         let node = adopt_current_r_tx(
             tx,
             FinalAdoption {
-                config,
+                admission,
                 cancel,
                 thread: &self.snapshot.thread,
                 sources: &expected,
@@ -684,7 +684,7 @@ impl SummaryAdoption {
 /// inside the coordinator's strict original-token FINISH transaction.
 pub(super) fn adopt_gc_result_tx(
     tx: &rusqlite::Transaction<'_>,
-    config: &Config,
+    admission: &ReplacementAdmission,
     captured: &super::gc_capture::CapturedSummaryInput,
     generated: &single_request::Dispatched,
     usage: &SummaryUsage,
@@ -764,7 +764,7 @@ pub(super) fn adopt_gc_result_tx(
     adopt_current_r_tx(
         tx,
         FinalAdoption {
-            config,
+            admission,
             cancel,
             thread: &captured.thread,
             sources: &expected,
@@ -881,11 +881,11 @@ mod final_r_adoption_tests {
         let second_payload = json!({"spill_tools":[],"output":[],"reasoning_epoch":1,"spill_version":1,"source_node_ids":["r2"]});
         db.call(move |db| {
             let tx = db.transaction()?;
-            let config = Config::default();
+            let admission = test_replacement_admission(Config::default());
             let cancel = CancellationToken::new();
             let requests = [
                 FinalAdoption {
-                    config: &config,
+                    admission: &admission,
                     cancel: &cancel,
                     thread: "t",
                     sources: &first_sources,
@@ -895,7 +895,7 @@ mod final_r_adoption_tests {
                     format: "spill-v1",
                 },
                 FinalAdoption {
-                    config: &config,
+                    admission: &admission,
                     cancel: &cancel,
                     thread: "t",
                     sources: &second_sources,
@@ -987,13 +987,13 @@ mod final_r_adoption_tests {
         let payload = json!({"spill_tools":[],"output":[],"reasoning_epoch":0,"spill_version":1,"source_node_ids":["r1","r2"]});
         db.call(move |db| {
             let tx = db.transaction()?;
-            let config = Config::default();
+            let admission = test_replacement_admission(Config::default());
             let cancel = CancellationToken::new();
             let sources = [source("r1", true, false), source("r2", true, false)];
             let node = adopt_current_r_tx(
                 &tx,
                 FinalAdoption {
-                    config: &config,
+                    admission: &admission,
                     cancel: &cancel,
                     thread: "t",
                     sources: &sources,
@@ -1241,14 +1241,14 @@ mod final_r_adoption_tests {
         .unwrap();
         db.call(|db| {
             let tx = db.transaction()?;
-            let config = Config::default();
+            let admission = test_replacement_admission(Config::default());
             let cancel = CancellationToken::new();
             let sources = [source("r1", true, false), source("r2", true, false)];
             let payload = summary_payload();
             let node = adopt_current_r_tx(
                 &tx,
                 FinalAdoption {
-                    config: &config,
+                    admission: &admission,
                     cancel: &cancel,
                     thread: "t",
                     sources: &sources,
@@ -1330,7 +1330,7 @@ mod final_r_adoption_tests {
             let result = adopt_current_r_tx(
                 &tx,
                 FinalAdoption {
-                    config: &Config::default(),
+                    admission: &test_replacement_admission(Config::default()),
                     cancel: &CancellationToken::new(),
                     thread: "t",
                     sources: &[grouped_source("call-node", "g")],
@@ -1405,12 +1405,12 @@ mod final_r_adoption_tests {
             if kind == "cancel" {
                 cancel.cancel();
             }
-            let config = Config::default();
+            let admission = test_replacement_admission(Config::default());
             let payload = summary_payload();
             let result = adopt_current_r_tx(
                 &tx,
                 FinalAdoption {
-                    config: &config,
+                    admission: &admission,
                     cancel: &cancel,
                     thread: "t",
                     sources: &[source("r1", true, false), source("r2", true, false)],

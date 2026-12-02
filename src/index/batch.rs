@@ -30,29 +30,41 @@ impl IndexService {
         let first = claims
             .first()
             .ok_or_else(|| err(ErrorCode::InvalidState, "Empty embedding claim"))?;
+        let configured = self.configured_profile.as_ref().ok_or_else(|| {
+            err(
+                ErrorCode::ConfigInvalid,
+                "Embedding connection/model is not configured",
+            )
+        })?;
         let requested_dimensions = first.requested_dimensions;
-        let connection_name = first
-            .space
-            .as_ref()
-            .map(|space| space.profile.as_str())
-            .or(self.config.embedding.connection.as_deref())
-            .ok_or_else(|| err(ErrorCode::ConfigInvalid, "Embedding connection missing"))?
-            .to_owned();
-        let model = first
-            .space
-            .as_ref()
-            .map(|space| space.model.as_str())
-            .or(self.config.embedding.model.as_deref())
-            .ok_or_else(|| err(ErrorCode::ConfigInvalid, "Embedding model missing"))?
-            .to_owned();
+        let (connection_name, model) = first.space.as_ref().map_or(
+            (configured.name.as_str(), configured.model.as_str()),
+            |space| (space.profile.as_str(), space.model.as_str()),
+        );
+        // A retained space supplies routing, not permission to adopt its vectors
+        // under a different configured profile. This name resolves at startup.
+        if connection_name != configured.name || model != configured.model {
+            return self
+                .handle_request_failure(
+                    key,
+                    claims,
+                    ModelError::new(
+                        "config_invalid",
+                        "Embedding space differs from the configured connection or model",
+                    ),
+                )
+                .await;
+        }
+        let model = model.to_owned();
         let client = match self
             .embedding_connections()
-            .resolve(&connection_name)
+            .resolve(connection_name)
             .and_then(|selected| selected.client)
         {
             Ok(client) => client,
             Err(error) => return self.handle_request_failure(key, claims, error).await,
         };
+        let embedding = configured.adoption(key.to_owned(), requested_dimensions);
         let lease = match client.acquire_rate(&cancel).await {
             Ok(lease) => lease,
             Err(error) => return self.defer_before_send(claims, &error.kind).await,
@@ -63,9 +75,7 @@ impl IndexService {
         let checked_key = key.to_owned();
         let mut pause_keys = self.identity_keys();
         pause_keys.push(checked_key.clone());
-        if let Some(family) = self.failure_key() {
-            pause_keys.push(family.to_owned());
-        }
+        pause_keys.push(configured.family.clone());
         let (retained, changed) = self
             .database
             .call(move |db| {
@@ -178,22 +188,7 @@ impl IndexService {
                 .await;
         }
         let recovery = claims.clone();
-        let failure_key = self.failure_key().unwrap_or(key).to_owned();
-        let embedding = identity::EmbeddingIdentity {
-            key: key.to_owned(),
-            profile: self
-                .clients
-                .startup_embedding()
-                .expect("configured embedding identity")
-                .name
-                .clone(),
-            model: self.config.embedding.model.clone().unwrap_or_default(),
-            query_key: self
-                .failure_key()
-                .expect("configured embedding identity")
-                .to_owned(),
-            requested_dimensions,
-        };
+        let failure_key = &configured.family;
         let adoptions = claims
             .into_iter()
             .zip(response.vectors)

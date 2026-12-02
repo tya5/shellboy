@@ -177,7 +177,7 @@ pub struct IndexService {
     /// The owner's change clock; an index mark covers saved state and the pause.
     change_clock: OnceLock<Arc<crate::control::ChangeClock>>,
     profile_key: Option<String>,
-    endpoint_family_key: Option<String>,
+    configured_profile: Option<identity::ConfiguredProfile>,
     started: AtomicBool,
     /// Last capacity check held new work for low disk (no pause is saved).
     disk_held: AtomicBool,
@@ -233,18 +233,36 @@ pub(crate) fn authorize_new_nodes_tx(
     }
     Ok(())
 }
-/// Compaction stores summaries/spills without an `IndexService`; this applies the
-/// same kind filter for the config's own profile.
-pub(crate) fn authorize_new_nodes_for_config_tx(
-    tx: &Transaction<'_>,
-    config: &Config,
-    node_ids: &[String],
-) -> Result<(), ApiError> {
-    match identity::profile_key(config) {
-        Some(key) => authorize_new_nodes_tx(tx, config, &key, node_ids),
-        None => Ok(()),
+/// Compaction admits replacement nodes under the owner's startup profile,
+/// even when its conversation client is pinned to a later generation.
+#[derive(Clone)]
+pub(crate) struct ReplacementAdmission {
+    config: Arc<Config>,
+    profile_key: Option<String>,
+}
+
+impl ReplacementAdmission {
+    pub(crate) fn new(config: Arc<Config>, clients: &crate::model::http::HttpClients) -> Self {
+        let profile_key =
+            identity::startup_profile(&config, clients).map(|profile| profile.split_key(&config));
+        Self {
+            config,
+            profile_key,
+        }
+    }
+
+    pub(crate) fn authorize(
+        &self,
+        tx: &Transaction<'_>,
+        node_ids: &[String],
+    ) -> Result<(), ApiError> {
+        match &self.profile_key {
+            Some(key) => authorize_new_nodes_tx(tx, &self.config, key, node_ids),
+            None => Ok(()),
+        }
     }
 }
+
 /// Outcome of the shared capacity gate for the index worker. Only the logical
 /// limit saves a pause; a low-disk hold is transient and saves nothing.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -341,18 +359,10 @@ impl IndexService {
         instance: String,
         clients: Arc<crate::model::http::HttpClients>,
     ) -> Arc<Self> {
-        let endpoint_family_key = clients.startup_embedding().and_then(|startup| {
-            let definition = &startup.selection.as_ref()?.definition;
-            let model = config.embedding.model.as_deref()?;
-            Some(identity::endpoint_key(
-                &startup.name,
-                &definition.base_url,
-                model,
-            ))
-        });
-        let profile_key = endpoint_family_key
+        let configured_profile = identity::startup_profile(&config, &clients);
+        let profile_key = configured_profile
             .as_ref()
-            .map(|family| identity::split_key(family, config.indexing.split_chars));
+            .map(|profile| profile.split_key(&config));
         Arc::new(Self {
             clients,
             reader: ShellOutputReader::new(database.clone(), instance),
@@ -367,7 +377,7 @@ impl IndexService {
             disk_held: AtomicBool::new(false),
             change_clock: OnceLock::new(),
             profile_key,
-            endpoint_family_key,
+            configured_profile,
             started: AtomicBool::new(false),
             storage_diagnostic_stop: OnceLock::new(),
             diagnostics: OnceLock::new(),
@@ -933,7 +943,7 @@ impl IndexService {
         self.write_space(&args).await?;
         let requested = args.dimensions;
         let full_rebuild = args.scope == Some(IndexScope::All) && args.space_id.is_none();
-        let config = self.config.clone();
+        let configured = self.configured_profile.clone();
         let kinds = self.selected_kinds(&args);
         let selection = self
             .select_sources(&args, source::KindFilter::Selected)
@@ -989,16 +999,11 @@ impl IndexService {
                             .flatten()
                         {
                             let marker = meta(&tx, &IndexKeys::query_profile(&space.id))?;
-                            if config.embedding.connection.as_deref()
-                                == Some(space.profile.as_str())
-                                && config.embedding.model.as_deref() == Some(space.model.as_str())
-                                && identity::query_profile_key(
-                                    &config,
-                                    &space.profile,
-                                    &space.model,
-                                    marker.as_deref().unwrap_or(""),
-                                )
-                                .is_some()
+                            if configured.as_ref().is_some_and(|profile| {
+                                profile.name == space.profile
+                                    && profile.model == space.model
+                                    && marker.as_ref() == Some(&profile.family)
+                            })
                             {
                                 space.requested_dimensions
                             } else {
@@ -1813,13 +1818,13 @@ mod display_pause_tests {
             .unwrap();
         let disabled = IndexService::new(db.clone(), Arc::new(configured(false)));
         assert!(disabled.profile_key.is_some());
-        assert!(disabled.endpoint_family_key.is_some());
+        assert!(disabled.failure_key().is_some());
         assert_eq!(shown(&disabled).await, None);
         let service = IndexService::new(db.clone(), Arc::new(configured(true)));
         let clock = crate::control::ChangeClock::standalone();
         service.set_change_clock(clock.clone());
         let mut seen = 0;
-        let family = service.endpoint_family_key.clone().unwrap();
+        let family = service.failure_key().unwrap().to_owned();
         let profile = service.profile_key.clone().unwrap();
         for key in [family, profile] {
             save_pause(&db, key, r#"{"kind":"transport","message":"private"}"#).await;
@@ -1844,7 +1849,7 @@ mod display_pause_tests {
             .await
             .unwrap();
         let service = IndexService::new(db.clone(), Arc::new(configured(true)));
-        let family = service.endpoint_family_key.clone().unwrap();
+        let family = service.failure_key().unwrap().to_owned();
         let profile = service.profile_key.clone().unwrap();
         assert_ne!(family, profile);
         save_pause(&db, "other".into(), "{}").await;
