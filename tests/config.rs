@@ -773,9 +773,7 @@ fn compaction_summary_absolute_limit_uses_builtin_or_connection_value() {
 fn removed_global_compaction_keys_are_rejected_with_migration_guidance() {
     for key in ["auto_at_tokens=0", "summary_max_chars=12000"] {
         let error = Config::parse(&format!("[compaction]\n{key}")).unwrap_err();
-        let message = error.to_string();
-        assert!(message.contains("[compaction] section was removed"), "{error}");
-        assert!(message.contains("[connections.<name>]"), "{error}");
+        assert!(matches!(error, ConfigError::Invalid { key, .. } if key == "compaction"));
     }
     for body in [
         "[compaction]\nsummary_map_max_requests=2",

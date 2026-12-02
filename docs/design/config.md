@@ -185,16 +185,16 @@ index design for where it is applied.
 
 ## Automatic spill override (S6a)
 
-`connections.<name>.spill` は省略可能なnative TOML boolean。global `[compaction].spill` は存在しない。未指定ならThread overrideを継承し、両方unsetなら組込みtrue。Threadとconnectionの実効値は `[compaction]` の既存limitsとは独立で、provider/model clientを差し替えない。`config.get` / `config.set` は既存のconnection leaf fieldとして表示・編集でき、connection設定変更は既存のcurrent Config snapshot境界に従う。
+`connections.<name>.spill` は省略可能なnative TOML boolean。global `[compaction].spill` は存在しない。未指定ならThread overrideを継承し、両方unsetなら組込みtrue。Threadとconnectionの実効値は自動要約の閾値や文字数上限とは独立で、provider/model clientを差し替えない。`config.get` / `config.set` は既存のconnection leaf fieldとして表示・編集でき、connection設定変更は既存のcurrent Config snapshot境界に従う。
 
-## Explicit summary limits (#73)
+## Compaction settings
 
-The optional `[compaction]` section follows D-015 and the
-[bounded summary contract](compaction.md#limits-and-readback).
-Unlike sections with independent defaults, an explicitly present section uses
-only its specified limit keys; omission of the whole section selects both
-20,000 characters and 5%. Config parsing and config check enforce the same
-numeric validation and expose resolved limits without a paid conversation call.
+`connections.<name>.auto_at_tokens` and `connections.<name>.summary_max_chars`
+apply according to the existing connection-generation rules. Thread overrides
+win; when neither level sets a value, the built-in defaults are 200,000 input
+tokens and 20,000 summary characters. Manual `--max-chars` overrides the summary
+limit for that invocation. The former `[compaction]` table is rejected, not
+silently ignored. See the [compaction contract](compaction.md#limits-and-readback).
 
 ## Responses cache diagnostics (#142 part 1)
 
