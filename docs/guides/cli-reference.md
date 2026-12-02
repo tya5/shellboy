@@ -4,6 +4,15 @@
 
 `chat` is the interactive line client (see [Interactive chat client](#interactive-chat-client-242)). Conversation/execution-control subcommands send local RPC to an already running owner; they never start it automatically. `shellboy` without arguments attaches its TUI to the selected local owner in an interactive terminal, or starts detached `serve` if no owner is running. The owner tables below describe the current operations and `attach` alias in `src/cli.rs` / `src/protocol.rs`. `protocol schema`, `docs`, `startup` and `rag` are standalone commands requiring no owner; see [retrieving guides](docs.md) and [document/history search](rag.md) for syntax/results. The model has one tool, shell; these commands run inside that shell.
 
+## Output framing
+
+| Mode | What to read |
+| --- | --- |
+| Ordinary owner RPC | One JSON response on stdout per invocation, including typed errors. Check `ok` before consuming `result`; there is no `--json` switch to enable this. |
+| `chat` / `chat --json` | Human-readable text by default; with `--json`, a stream of one JSON event per line, not one RPC response for the session. |
+| `protocol schema` | The JSON schema itself on stdout, not a `result` envelope. |
+| `exec` | The validated result on stdout when available, JSON diagnostics on stderr, and `exec`-specific exit codes. Do not look for an RPC envelope in its output. |
+
 ## Standalone commands
 
 ```bash
@@ -30,6 +39,8 @@ shellboy status --run RUN --all
 shellboy status --thread THREAD --state failed --since 2026-10-25T00:00:00Z
 ```
 
+`--since` is an inclusive lower bound on saved `activity_at`, not the time of the latest live state transition. `status` has no `--until` flag.
+
 `items[].targets` contains typed operations to get/read targets. `filters` contains normalized conditions; `next_cursor` continues the same conditions. State updates/deletion alone do not expire the cursor. Items created after the initial watermark require a fresh list without a cursor. Reordering after updates can duplicate or miss entries. Different owner instance, scope, conditions, or cursor version produces `cursor_expired`: restart from the beginning. Mid-pagination limit changes within 1–200 are allowed. `fingerprint` identifies the normalized query and returned durable page, not an immutable multipage snapshot. `observed_at` is query time, not guaranteed simultaneous observation of live OS processes or standalone RAG. `activity_at` is the maximum saved creation/start/end/request-update time, not an unrecorded state-transition timestamp. Thread `current_model` is current configuration; attempt `attempt_model` is what that request actually used.
 
 The default reads pending work through partial indexes; terminal history is not scanned. Zero items does not mean Threads or history disappeared. `--all` and terminal `--state` requests still compute ordering keys across matching work before paging; key-scan work grows with the matching set. Use `shellboy index status` for indexes, `shellboy rag status` for standalone stores, and `shellboy docs get --id shellboy/agent-guide` for instructions.
@@ -44,6 +55,22 @@ shellboy --version
 Global flags may also follow subcommands. `--data-dir` selects owner storage, not work cwd; `--config` selects TUI startup settings, standalone config init/check, or standalone RAG embedding connection settings. CLI connection resolution is `--data-dir` > `SHELLBOY_DATA_DIR` > OS default; it does not read TOML. See [OS paths](configuration.md#locations-and-precedence).
 
 The CLI automatically uses `SHELLBOY_*` context injected into the model shell. Do not display, copy, or manually generate origin tokens. Choosing another data directory does not inherit this context. Even when `--thread` is optional, external terminals have no current Thread: specify it. Omission resolves to the authenticated caller's Thread, never silently to the TUI's selected Thread.
+
+### List scope and continuation
+
+| Command | Default scope and how to change it | Completion |
+| --- | --- | --- |
+| `artifact list`, `shell list` | Whole owner, even in a model shell; pass `--thread THREAD` to narrow to one Thread. | Follow `result.next_cursor`. |
+| `status` (saved work) | Calling Thread from a model, whole owner from an ordinary external terminal. Use `--thread THREAD` for an exact Thread or `--run RUN` for an exact Run. For an owner-wide read use the external terminal without either selector; `--all` is not a scope switch. | Follow `result.next_cursor`. |
+| `schedule list`, `service list` | Calling Thread from a model; explicit `--thread THREAD` required externally. Supply another Thread ID to switch; no owner-wide mode. | Complete `result.items` array for that kind. Admission caps schedules and services at 64 combined per Thread; no cursor. |
+| `context list`, `compact list`, attachment discovery (`attachment list`) | Calling Thread from a model; explicit `--thread THREAD` required externally. Supply another Thread ID to switch; no owner-wide mode. | `context list` and `attachment list` continue with `result.next_cursor`. `compact list` is a bounded observation, not an exhaustive scan. |
+| `history list` | Explicit `--thread THREAD` is required even in a model shell. Reads that Thread's selected path; no owner-wide mode. `--since` compares saved node creation time inclusively, not when the node joined this path. No `--until`. | Follow `result.next_cursor`. |
+| `message list --reply-state awaiting` | Whole owner's pending requests without a direction selector. Narrow with `--owed-by-thread THREAD`, `--to NAME`, or `--asked-by-thread THREAD` as described under Messages. | Follow `result.next_cursor`. |
+| `run list`, `turn list` | Exact IDs, not a Thread listing. Use `status` to discover saved work. | One bounded batch in request order, omitting missing IDs; no cursor. |
+
+Where a list provides `next_cursor`, repeat the request with the same target and
+filters and pass that value as `--cursor`, even if the page is empty. Stop when
+it is absent or null. Do not mistake a bounded observation for a complete list.
 
 ### When an owner must be running
 
@@ -290,7 +317,7 @@ Archive means finished work can stay out of the default Thread list. New work ma
 | Operation and all specific flags | Main result and conditions |
 |---|---|
 | `thread list [--order updated\|created] [--parent THREAD_ID] [--limit N] [--cursor C] [--query TEXT] [--state STATE] [--awaiting NAME] [--archived exclude\|include\|only] [--tag TAG]... [--cwd PATH]` | `items` (thread_id/title/cwd/parent_thread_id/has_children/state/latest_run_stop_reason/optional revisit/created_at/updated_at/optional `archived_at`/optional `tags`/excerpt/`last_end_message`/`last_input`/`awaiting_named_count`/`awaiting_named_count_exact`/optional `awaiting_named_oldest_at`/`awaiting_thread_count`/`awaiting_thread_count_exact`/`awaiting_replies_count_exact`; legacy fields `awaiting_reply`, `awaiting_thread_replies`, `awaiting_replies` are still emitted), optional `next_cursor`; default 50, range 1–200. `--awaiting NAME` pages only Threads with pending replies to NAME; each item reports counts through 16 exactly; count 17 with `awaiting_named_count_exact=false` means 17 or more. `awaiting_replies_count_exact` applies to the total `awaiting_replies`; `awaiting_thread_count_exact` applies to `awaiting_thread_count` and `awaiting_thread_replies`. The exactness flags are explicit: `true` means exact; `false` means the count is a lower bound (17 or more). Legacy receipts are retained and read with a 17-row bound. `awaiting_named_oldest_at` is the minimum saved timestamp only for exact counts; it is absent for 17-or-more. It always uses creation order and combines with `--query`, `--tag`, and `--cwd`, but not `--state`. Restart without a cursor if continuing an older Awaiting listing gives `cursor_expired`. Archived Threads are hidden by default (`--archived exclude`); `include` lists both and `only` lists just the archived ones. A cursor is bound to its archived mode: using it with another `--archived` value fails with `cursor_expired`. The default order is newest-created first (unknown creation times last), then descending ID. Activity does not change this order. Outside Awaiting lists, `--order updated` explicitly orders by `updated_at` then ID. Restart without a cursor when switching orders, including from the former implicit updated order. Archiving does not change `updated_at`. `--tag TAG` keeps only Threads that carry the tag; repeat it to require every tag (AND, at most 64). `--cwd PATH` keeps only Threads whose saved working directory is PATH after the same lexical cleanup as saved cwds (`.`, `..`, trailing `/`; no symlink resolution). The CLI resolves a relative PATH against the current directory; a wire client must send an absolute path (a relative one is `invalid_argument`). A parent directory does not match. Matching uses the saved spelling: on Windows, a differently cased spelling of the same folder is a different value. Use the spelling returned by `thread cwds`. Both combine with `--query` and `--archived`, and a cursor is bound to the whole filter (`cursor_expired` if it changes). `--state STATE` matches the row's current `state`, not historical work as `status --state` does; it combines with either order, `--query`, `--tag`, `--cwd` and `--archived`, rejects `--awaiting`, and binds the cursor to the state. Discovery pages examine up to 200 candidate Threads plus one lookahead. The scan seeks within the selected archive mode, and in updated order also within the optional cwd. Tag order does not affect membership or paging. Even when `items` is short or empty, follow `next_cursor` with the same filters; only an absent cursor ends the scan. For list rows, `excerpt_complete: false` means no prose was found among the latest 32 selected nodes and older history was not examined. An absent flag means the excerpt is complete. |
-| `thread get [--thread THREAD]` | thread_id/title/cwd/connection/model/effort/parent_thread_id, optional `archived_at`, optional `tags` (sorted), `auto_compact_at` (this Thread's own compaction threshold, null if none) and `effective_auto_compact_at` (the value in use), current run_id/turn_id, `summarizing` (boolean; automatic compaction witnessed for the current live Run and Turn), shells_count, recovery_reason, `last_end_message`, `last_input`, and `pending_replies` `{owed_by, asked_by}`, each `{count, exact}` (exact through 16; list the items with `message list --awaiting`) |
+| `thread get [--thread THREAD]` | thread_id/title/cwd/connection/model/effort/parent_thread_id, optional `archived_at`, optional `tags` (sorted), `auto_compact_at` (this Thread's own compaction threshold, null if none) and `effective_auto_compact_at` (the value in use), current run_id/turn_id, `summarizing` (boolean; automatic compaction witnessed for the current live Run and Turn), shells_count, recovery_reason, `last_end_message`, `last_input`, and `pending_replies` `{owed_by, asked_by}`, each `{count, exact}` (exact through 16; list the items with `message list --reply-state awaiting`) |
 | `thread create [--agents PATH] [--cwd PATH] [--connection NAME] [--model ID] [--effort VALUE] [--parent-thread THREAD]` | New Thread details, without starting instructions or a Run. Parent establishes Thread ancestry only, not execution ownership. Normally inherits parent settings |
 | `thread fork --thread THREAD --node NODE [--agents PATH] [--cwd PATH]` | New Thread sharing the selected path through NODE inclusive, without changing the original; invalid boundaries such as incomplete tool groups rejected |
 | `thread delete-preview --thread THREAD [--descendants]` | Read-only impact: deletable_now, blocking Run count/details (max 50), target/descendant counts, direct sharing/replacement-source/attachment-reference counts, update time; reclaimable_bytes null with reason. Rechecked on deletion |
@@ -366,8 +393,8 @@ not `layer`, to change the static `extra_instructions` list.
 | `message ask [--to NAME or --thread THREAD] [--sender-label TEXT] [--deliver complete] (--text TEXT or --text-stdin)` | Returns `MessageAccepted` and opens one reply duty. A named recipient defaults to `human` and requires model origin. Delivery timing applies only to Thread recipients. |
 | `message pending --thread THREAD [--thread THREAD ...]` | Count messages awaiting delivery to exact target Threads, not reply duties. A limited count is a lower bound. |
 | `message recipients [--limit N] [--cursor C]` | Page named recipients in name order, excluding Threads; each `pending` count is exact through 16, or a lower bound of 17. |
-| `message list --awaiting [--owed-by-thread THREAD or --to NAME] [--asked-by-thread THREAD] [--limit N] [--cursor C]` | Bounded read of pending replies by direction. Without a direction it lists all pending requests. Items include the credential-free saved `sender` (`MessageSender`); `asked_by` is the model Thread ID or null. `--asked-by-thread` matches only model Thread senders and combines with either other filter using AND. `--owed-by-thread` excludes named questions and cannot combine with `--to`. `thread get` returns bounded directional counts, not the list. |
-| `message list --reply-state STATE [--owed-by-thread THREAD or --to NAME] [--asked-by-thread THREAD] [--limit N] [--cursor C]` | `awaiting` is equivalent to `--awaiting`. `replied`, `withdrawn`, and `ignored` require a received inbox (`--owed-by-thread` or `--to`). Each row carries the saved `reply` object as in `message get`; `withdrawn` matches `reply.state: cancelled`. |
+| `message list --reply-state awaiting [--owed-by-thread THREAD or --to NAME] [--asked-by-thread THREAD] [--limit N] [--cursor C]` | Bounded read of pending replies by direction. Without a direction it lists all pending requests. Items include the credential-free saved `sender` (`MessageSender`); `asked_by` is the model Thread ID or null. `--asked-by-thread` matches only model Thread senders and combines with either other filter using AND. `--owed-by-thread` excludes named questions and cannot combine with `--to`. `thread get` returns bounded directional counts, not the list. |
+| `message list --reply-state STATE [--owed-by-thread THREAD or --to NAME] [--asked-by-thread THREAD] [--limit N] [--cursor C]` | `--awaiting` remains a shorthand for `--reply-state awaiting`. `replied`, `withdrawn`, and `ignored` require a received inbox (`--owed-by-thread` or `--to`). Each row carries the saved `reply` object as in `message get`; `withdrawn` matches `reply.state: cancelled`. |
 | `message reply --message MESSAGE (--text TEXT \| --text-stdin)` | Reply once to an applied pending reply request; returns `reply_to`/reply message ID and optional delivery |
 | `message get --message MESSAGE` | Original immutable assignment, current delivery_status, `hint` and optional live `held_by` when held, sender facts, and `expect_reply`, `reply` state/node, or `reply_to` when applicable; `end_message_node_id` remains available when present |
 | `message cancel --message MESSAGE [--message MESSAGE ...]` | Cancel 1..128 fixed message IDs. Queued input can be archived; an admitted pending reply duty returns `reply_cancelled` without removing history. Other outcomes are `cancelled`/`already_cancelled`/`already_admitted`/`not_found`/`forbidden`/`unavailable`. Does not wake the model |
@@ -467,10 +494,11 @@ shellboy message get --message MESSAGE
 
 PowerShell can use `--text '...'` or pipeline `--text-stdin`. Native stdin encoding and empty arguments depend on shell settings. UTF-8 files can help preserve quoting in complex JSON examples.
 
-### Run / Turn (6 operations)
+### Run / Turn
 
 | Operation and all specific flags | Main result and conditions |
 |---|---|
+| `run list --run RUN [--run RUN ...]` | Exact saved Run summaries in request order, omitting missing IDs; no cursor |
 | `run get --run RUN` | run_id/thread_id/state/turn_id/end_message_node_id, owned_execution_ids, recovery_hint; optional waiting_reason identifies a saved in-flight context edit at the safe request boundary. Owned execution IDs reference current live shells, not other Runs |
 | `run retry --run RUN` | Recovery Run/Turn references; release the oldest at most 128 recoverable held receipts per operation, retaining recovery_wait while more remain. Existing recovery_hint includes remaining_held; repeat with a new operation ID for the next unit. Once drained, reprepare the same Turn without blindly rerunning executed shells. Any caller may retry (no authority check); the owner Run still receives the recovery notice. Concurrent retries are safe: one resumes the Turn, the others fail with `invalid_state` |
 | `run stop --run RUN` | Confirmed stopping/Run state; stops the target Run and its owned shells without affecting independent Runs. Any caller may target any Run (no authority check; check the ID first). Check get/wait for completed resource cleanup |
@@ -663,7 +691,7 @@ empty body or deletion.
 
 ## Cursors
 
-List/get/read cursors are opaque continuation tokens. Pass the exact returned string to the same operation, target, filters, and encoding; never construct, edit, or reuse elsewhere. Continue even on an empty page while `next_cursor` is present. An absent or null `next_cursor` ends that enumeration. Shell read returns an observation cursor for subsequent reads until output_complete.
+List/get/read cursors are opaque continuation tokens. Pass the exact returned string to the same operation, target, filters, and encoding; never construct, edit, or reuse elsewhere. Continue even on an empty page while `next_cursor` is present. An absent or null `next_cursor` ends that enumeration. `history read` is a finite saved-body read: follow `next_cursor` until absent. `shell read` returns a checkpoint in `cursor` even when no bytes are available yet. Keep that checkpoint for the next observation until `output_complete` is true; an empty live read is not EOF.
 
 Changed history path/revision or target can cause `cursor_expired`; encoding mismatch yields `cursor_encoding_mismatch`. Restart from the beginning. Shell cursors bind execution, raw retention generation, sequence/byte position, and decoder state. An evicted cursor or reclaimed raw yields `output_expired`, not empty output. After rotation, read without a cursor and check `oldest_sequence` and the retained stream offsets. Explicitly changing read encoding invalidates the old cursor. `decode_errors=true` indicates invalid bytes during conversion; consider rereading raw with the correct encoding.
 
@@ -1094,7 +1122,7 @@ and retained replacements, newest first. Automatic records carry `reason`:
 `failure` (failure-driven reduction) or `proactive_threshold` (#125, with
 `trigger.auto_at_tokens` and the reported `trigger.input_tokens`). Replacement creation is the timestamp
 when available; otherwise operation completion or attempt end/start is identified
-by timestamp_basis. Each adopted summary event (manual or automatic) also has
+by `timestamp_basis`. The observation time `at` is what `--since` and `--until` compare. Each adopted summary event (manual or automatic) also has
 `post_compaction_input_tokens` and `post_compaction_attempt_id` (#230): the
 provider-reported input tokens of the first model request of the Thread that
 started after the adoption, and that request's ID. Both are read from saved
@@ -1120,7 +1148,12 @@ bounded source-candidate limit; narrow the time range if it was reached. thread 
 includes its latest retained observation, including failed/no-target observations
 with their state, rather than claiming every observation changed input.
 
-Shell list defaults to all saved conversations; --thread restricts ownership.
+CLI `shell list` discovers executions, owner-wide unless narrowed by `--thread`.
+Its inclusive `--since` and exclusive `--until` compare saved execution start
+(`started_at`), not the end time or the time of the latest output. Native
+`shell.list` also accepts an exact `execution_ids` batch (request order, no
+continuation); the CLI does not expose that selector. Use `shell get --execution
+ID` for one known execution.
 Filters are literal/case-sensitive command substring, native state and signed
 exit code. Pages return at most 200 rows and inspect at most 2,000 candidates;
 filtered pages can be empty with next_cursor. Follow that cursor until absent,
@@ -1227,7 +1260,11 @@ tracked separately in #85; use run get/the existing recovery reason for now.
 
 `schedule add` and `service add` take `--command STRING`. Pass one quoted
 shell program; it is stored as written and run by the owner's configured shell.
-Positional command arguments are not supported.
+Positional command arguments are not supported. `schedule_id` identifies a
+schedule; its description is editable text, not a name or selector. Inspect
+schedule definitions through `schedule list`. `service_id` identifies a service
+independently of its optional mutable name. Only `service endpoint` supports
+Thread/name lookup instead of an ID.
 
 For command examples and execution IDs, see the Agent Guide's
 [scheduled checks](agent-guide.md#scheduled-checks) and
@@ -1478,7 +1515,7 @@ with `reply is already terminal`. The asking model gets `invalid_argument`
 with `cannot reply to a request you sent`, regardless of the duty state.
 
 For the external `reply_received` wait example and result meanings, see
-[Reply-expected delegation](#reply-expected-delegation). `thread get` includes `pending_replies` `{owed_by, asked_by}` counts (`{count, exact}`, exact through 16); `message list --awaiting` pages the duties oldest first. Cancelling a queued request cancels both input and duty;
+[Reply-expected delegation](#reply-expected-delegation). `thread get` includes `pending_replies` `{owed_by, asked_by}` counts (`{count, exact}`, exact through 16); `message list --reply-state awaiting` pages the duties oldest first. Cancelling a queued request cancels both input and duty;
 cancelling an admitted duty returns `reply_cancelled`, retains history, and
 notifies the recipient without waking it.
 
@@ -1519,7 +1556,7 @@ timing override; Reply routes through the original request.
 
 A person answers in the TUI or another client; the answer
 arrives in this Thread with `reply_to` and starts a Run if needed. Your questions
-are listed by `message list --awaiting --to human` and counted in
+are listed by `message list --reply-state awaiting --to human` and counted in
 `thread get` under `pending_replies.asked_by`. `--deliver` is only for Thread
 recipients. Never reply to your own question;
 withdraw it with `message cancel`.
@@ -1594,6 +1631,8 @@ Recovery rewind is available as `shellboy thread rewind --thread THREAD_ID --nod
 - `shellboy artifact update --artifact ARTIFACT_ID --uri URI [--title TITLE] [--mime MIME]` appends a version, inheriting omitted title and MIME.
 - `shellboy artifact list [--thread THREAD_ID] [--scheme SCHEME] [--limit N] [--cursor CURSOR]` lists latest metadata. Without `--thread`, it lists the owner's artifacts in creation order, newest first, with ties by ascending artifact ID. With `--thread`, it keeps the existing most-recently-updated order. `--scheme shellboy-app` filters to artifacts whose latest version uses that scheme. Each row carries its `thread_id`; `owner_title` is returned only with a Thread and scheme filter. Scheme names are case-insensitive and have no trailing colon. An invalid scheme returns `invalid_argument`. Pass `next_cursor` with the same scope and scheme to continue, even if a page is empty or short; reusing a cursor with a different scope or scheme returns `cursor_expired`.
 
+- `shellboy artifact get --artifact ARTIFACT_ID [--limit N] [--cursor CURSOR]` returns the current artifact metadata in `result.artifact` and version stamps in `result.versions.items`, newest version first. Pass `result.versions.next_cursor` as `--cursor` on the same artifact, not as a token for `artifact list`. `--version N` is a separate exact metadata read and cannot be combined with `--limit` or `--cursor`. The artifact ID is stable across versions; a title is metadata, not a selector.
+
 - `shellboy artifact read --thread THREAD_ID --artifact ARTIFACT_ID --version N [--path RELATIVE_PATH]` reads one file of that exact version. The result carries the bytes as `base64` with their count in `raw_bytes`; decode it yourself, for example by extracting `.result.base64` from the reply with `jq -r` and passing it to `base64 -d`.
 
 On add and update, the CLI joins a relative file path, and the relative folder of `shellboy-app:./dir`, to its own current working directory before sending it. It drops `.` components lexically after joining. It does not check file existence, resolve symlinks, or normalize `..` beyond the path join. Absolute paths, URLs and other custom-scheme URIs are left unchanged. The owner stores the resulting string without resolving it against its own working directory.
@@ -1606,6 +1645,10 @@ On add and update, the CLI joins a relative file path, and the relative folder o
 - Whatever the form, the resolved path must be local: a network share (`\\server\share`, `//server/share`), a control character, or on Windows a device name such as `NUL` or `COM1` is refused (`path_not_local`).
 
 A file is returned only up to `limits.attachment_file_bytes`, and never beyond what fits base64-encoded in one 8 MiB reply (a little under 6 MiB); a larger file fails with `input_limit` (`file_too_large`), whose `details.limit_bytes` is the effective limit for that request. A missing or unreadable file is `target_unavailable`.
+
+Attachments use attachment IDs, not display names, for exact selection. Use
+`attachment list --thread THREAD --attachment ID` (repeat `--attachment` for a
+batch); this is an exact lookup with no cursor, not another discovery page.
 
 ### Next actions for shell, attachment and search failures
 
@@ -1627,7 +1670,9 @@ Use `context list --thread THREAD [--limit N] [--cursor TOKEN]`, `context get --
 `context set --thread THREAD --name NAME [--command STRING] [--timeout-ms N]`,
 or `context remove --thread THREAD --name NAME`. Set changes command or timeout
 without changing execution order. A model shell may omit `--thread` for its own
-Thread. Names are unique within each Thread; resources are not inherited. The list
+Thread. The Thread ID and required context name form the primary identity;
+`set` changes the definition, not the name. Names are unique within each Thread;
+resources are not inherited. The list
 is live, in registration order. Follow `next_cursor` on the same Thread until it
 is null; a page can be shorter than `--limit` to fit the response. Restart without
 a cursor after a definition change to read a fresh list.

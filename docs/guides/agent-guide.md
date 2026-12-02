@@ -83,7 +83,15 @@ IDs to determine what the original operation did.
 
 ## Walk a record list
 
-Read `result.limit` and `result.filters` to check the effective selection.
+Check scope before reading. `artifact list` and CLI `shell list` are owner-wide
+unless you pass `--thread THREAD`. `schedule list`, `service list`, and
+`context list` default to your calling Thread; select another explicitly with
+`--thread THREAD`. Schedule and service lists return all definitions of that
+kind for one Thread without a cursor (64 combined per Thread); context lists
+page. `status` discovers work in your own Thread by default. `run list` and
+`turn list` only look up IDs you already have. See [list scope and continuation](cli-reference.md#list-scope-and-continuation).
+
+For paged discovery, read `result.limit` and `result.filters` to check the effective selection.
 An `*_omitted: true` filter marker means the selector was applied but its text
 was not echoed. Pass `next_cursor` as `--cursor` on the same owner, with the
 same target and filters, even if `items` is empty; stop when the token is absent
@@ -218,9 +226,9 @@ request, so send interim status with `shellboy message send`, not `message reply
 Reply only to a request this Thread received, never on behalf of a child or to
 a request you sent. To withdraw your own
 request, use `message cancel`. Do not reply after cancellation.
-Use `shellboy message recipients` to page through named recipients with pending asks, then `shellboy message list --awaiting --to NAME` for one recipient’s asks.
+Use `shellboy message recipients` to page through named recipients with pending asks, then `shellboy message list --reply-state awaiting --to NAME` for one recipient’s asks.
 
-After context loss, run `shellboy message list --awaiting --owed-by-thread THREAD_ID`
+After context loss, run `shellboy message list --reply-state awaiting --owed-by-thread THREAD_ID`
 to find duties this Thread owes; `thread get` shows the `pending_replies` counts
 and lists duties in `pending_replies.awaiting_own_ask`.
 
