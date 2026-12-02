@@ -33,6 +33,10 @@ and [effective specification](../design/effective-spec.md).
   are explicitly refused. See the #542 implementation branch and acceptance
   record for check status.
 
+- **Windows headless shutdown (#545):** `serve` routes delivered console
+  controls through the existing owner close path. Detached children still use
+  IPC; the TUI's keyboard and native close handling are unchanged.
+
 ## Restart point
 
 Start from published `origin/main` and use [#463](https://github.com/tya5/shellboy/issues/463)

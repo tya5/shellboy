@@ -8,6 +8,15 @@
 | Default proactive threshold | Covered by automated tests | Temporary owner and loopback model | `proactive_threshold_compacts_once_at_the_next_boundary`, `proactive_threshold_does_not_fire_below_threshold_or_when_disabled` | No trigger at 199,999; one adopted attempt at 200,000 with no numeric override. |
 | Installed or live-provider verification | Not run | Real owner or provider | — | Synthetic tests do not establish a production upgrade or provider result. |
 
+## Windows console control (#545)
+
+The Windows-only `headless_console_break_closes_owner_cleanly` integration test
+uses an isolated console and targets the owner process group with Ctrl+Break.
+It checks the normal stopped receipt, zero exit, endpoint removal, and the clean
+stamp that the next startup reads. Hosted Windows execution is pending. This
+case does not exercise Ctrl+C or native console close. Real logoff, system
+shutdown, and an OS deadline interrupting startup or close are not verified.
+
 ## Core v0.21.0 release readiness
 
 Record verification results against the immutable candidate SHA. Passing checks do

@@ -101,6 +101,23 @@ console session. Microsoft's [HandlerRoutine contract](https://learn.microsoft.c
 and [SetConsoleCtrlHandler limits](https://learn.microsoft.com/en-us/windows/console/setconsolectrlhandler)
 are the basis for this boundary. No success is inferred from cross-compilation.
 
+## Headless Windows owners (#545)
+
+`serve` subscribes to Ctrl+C, Ctrl+Break, close, logoff and shutdown before
+initialization. If Windows delivers one during startup, `serve` requests
+cancellation and awaits initialization's existing cleanup path. After readiness,
+the same signal wakes the existing admission freeze and owner close path. Only
+successful owner close writes the clean marker; termination before that leaves
+the dirty marker for startup recovery.
+
+The pinned Tokio handler allows an async close to run for as long as the OS
+permits for close, logoff and shutdown. No new timeout or callback is installed
+by Core. Delivery and time budgets follow Microsoft's
+[HandlerRoutine contract](https://learn.microsoft.com/en-us/windows/console/handlerroutine#timeouts).
+Logoff and shutdown are not guaranteed for interactive processes. Detached
+children cannot observe their launcher's console events; use the existing IPC
+stop instead. The TUI hook and keyboard handling are unchanged.
+
 Validation uses temporary data, local Responses fixtures and actual Unix binary
 PTY processes: TERM, HUP, real bash/zsh parent-shell master loss with a
 TERM-ignoring native group, EOF without a controlling-session HUP, configured
