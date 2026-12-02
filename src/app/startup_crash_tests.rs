@@ -134,8 +134,17 @@ async fn crash_at_each_recovery_step_reopens_and_settles_exactly_once() {
         let before = observe(root.path());
         abort_owner(root.path(), point);
         let after_abort = observe(root.path());
+        let settled = (
+            "stopped".into(),
+            "stopped".into(),
+            "incomplete".into(),
+            "completed".into(),
+            "held".into(),
+            0,
+            1,
+        );
         if point == "after_recovery_commit" {
-            assert_ne!(after_abort, before);
+            assert_eq!(after_abort, settled);
         } else {
             assert_eq!(after_abort, before, "uncommitted work escaped at {point}");
         }
@@ -147,19 +156,7 @@ async fn crash_at_each_recovery_step_reopens_and_settles_exactly_once() {
             )
             .await
             .unwrap();
-            assert_eq!(
-                observe(root.path()),
-                (
-                    "stopped".into(),
-                    "stopped".into(),
-                    "incomplete".into(),
-                    "completed".into(),
-                    "held".into(),
-                    0,
-                    1
-                ),
-                "{point}"
-            );
+            assert_eq!(observe(root.path()), settled, "{point}");
             owner.shutdown().await.unwrap();
         }
     }

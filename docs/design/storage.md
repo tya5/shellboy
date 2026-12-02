@@ -860,3 +860,21 @@ DB slices `interrupted_work_discovery`, `interrupted_work_capture` (including
 publication), `interrupted_work_settlement` (including commit),
 `interrupted_work_tool_repair`, and `interrupted_work_delivery_repair`. These
 are diagnostic names, not new client progress stages.
+
+#### Crash boundaries for recovery and offline VACUUM (#543)
+
+| Boundary | Process abort immediately before | Process abort immediately after |
+|---|---|---|
+| Owner or VACUUM dirty marker write and sync | The inherited stamp is unchanged, or the partial record is unclean; no writable DB operation has started. | Startup sees the dirty record and checks before interrupted-work recovery. |
+| Recovery discovery and capture staging | Discovery reads the unresolved facts; there are no partial committed effects. | The capture is still private to the writer transaction; the next start repeats it from the same committed facts. |
+| Each recovery step (Turn, shell, schedule, tool, Run, attempt, attachment, receipt, Revisit, delivery, capture publication, compaction, Wait, pin) | No progress inside the transaction is durable on its own. | Same: the next start settles the original unresolved set; tool savepoint release is not an external commit. |
+| Recovery commit | SQLite rolls back the incomplete transaction; the next owner discovers and settles the unresolved facts. | The next start sees the settled states and committed capture, not another capture or uncertain side-effect replay. |
+| Ordinary WAL commits; auto, idle PASSIVE, and close TRUNCATE checkpoints | The marker remains dirty; only fully committed SQLite work is recovered. | The marker stays dirty; completed database work or checkpointing alone does not prove a clean close. |
+| VACUUM's pre-checkpoint, rewrite, post-checkpoint, check, and SQLite close | After dirty publication, retain the startup check even if maintenance has not started. | The next owner still checks until successful maintenance publishes the inherited clean stamp. Errors and an inherited dirty marker never publish clean. |
+| Clean marker write and sync | The next start checks if the record is still dirty or partial. | An exact clean record means close completed; the next start may omit the automatic check. |
+
+VACUUM previews use a read-only connection and leave the marker alone.
+Boot identity is diagnostic only: the `owner_lock` startup row can include the
+Linux or macOS kernel boot UUID; Windows has no documented source that meets
+this diagnostic's contract and omits it. Equality is never a reason to skip a
+check. There is no in-DB quiet-time clean point.
