@@ -1,6 +1,7 @@
 //! Bounded model-authored labels; these never authorize or change commands.
 use serde::{Deserialize, Deserializer};
-pub const MAX_CHARS: usize = 80;
+pub use shellboy_protocol::tool_description::MAX_CHARS;
+pub(crate) use shellboy_protocol::tool_description::label;
 
 #[derive(schemars::JsonSchema)]
 #[schemars(transparent)]
@@ -9,13 +10,6 @@ pub(crate) struct DescriptionSchema(#[schemars(length(max = 80))] String);
 
 pub(crate) fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
     Option::<String>::deserialize(d).map(|s| s.map(|s| s.chars().take(MAX_CHARS).collect()))
-}
-pub(crate) fn label(raw: Option<&str>) -> Option<String> {
-    let safe = crate::plain_text::sanitize_plain(raw?, 0)
-        .0
-        .replace(['\n', '\r', '\t', '\u{2028}', '\u{2029}'], " ");
-    let safe = safe.trim();
-    (!safe.is_empty()).then(|| safe.chars().take(MAX_CHARS).collect())
 }
 #[cfg(test)]
 mod tests {

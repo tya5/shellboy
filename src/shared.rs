@@ -1,5 +1,5 @@
 pub use shellboy_protocol::compaction_marker;
-pub mod content_filter;
+pub use shellboy_protocol::content_filter;
 pub use shellboy_protocol::draft;
 pub(crate) mod operations;
 pub mod startup {
