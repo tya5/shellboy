@@ -1,5 +1,6 @@
 use super::*;
 use crate::compaction::edit::tests::Fixture;
+use crate::protocol::CommandPolicy;
 use clap::Parser;
 
 fn config() -> Config {

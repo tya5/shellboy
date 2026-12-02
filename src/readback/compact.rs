@@ -1,4 +1,5 @@
 use super::*;
+use crate::protocol::ValidateArgument;
 use rusqlite::OptionalExtension;
 use std::collections::BTreeMap;
 mod bounded;

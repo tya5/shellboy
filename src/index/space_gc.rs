@@ -3,6 +3,7 @@
 //! inactive spaces without vectors. A retained space goes only through `index remove`.
 use super::*;
 use crate::protocol::IndexRemoveArgs;
+use crate::protocol::Validate;
 
 /// All guards are checked only when committing removal, never while reclaiming.
 fn removal_blocker(db: &Connection, id: &str) -> Result<Option<&'static str>, StorageError> {

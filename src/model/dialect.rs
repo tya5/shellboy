@@ -372,3 +372,56 @@ mod tests {
         assert_eq!(encode(Api::Responses, plain.clone()).unwrap(), plain);
     }
 }
+
+/// Top-level request-body fields Shellboy itself owns for this dialect.
+/// `extra_body` may not contain them; there is no precedence rule to learn.
+pub(crate) fn reserved_body_fields(api: Api) -> &'static [&'static str] {
+    match api {
+        Api::Responses => &[
+            "model",
+            "input",
+            "tools",
+            "stream",
+            "store",
+            "include",
+            "reasoning",
+            "previous_response_id",
+            "prompt_cache_key",
+            "prompt_cache_options",
+        ],
+        Api::ChatCompletions => &[
+            "model",
+            "messages",
+            "tools",
+            "stream",
+            "stream_options",
+            "reasoning_effort",
+        ],
+        Api::AnthropicMessages => &[
+            "model",
+            "max_tokens",
+            "stream",
+            "messages",
+            "system",
+            "tools",
+            "output_config",
+            "cache_control",
+        ],
+    }
+}
+pub(crate) fn unavailable_features(api: Api) -> Vec<String> {
+    match api {
+        Api::Responses => vec![],
+        Api::ChatCompletions => [
+            "reasoning_item_replay",
+            "encrypted_reasoning",
+            "reasoning_content",
+            "prompt_cache_key",
+        ]
+        .map(str::to_owned)
+        .to_vec(),
+        Api::AnthropicMessages => ["reasoning_item_replay", "prompt_cache_key"]
+            .map(str::to_owned)
+            .to_vec(),
+    }
+}

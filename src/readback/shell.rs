@@ -1,4 +1,5 @@
 use super::*;
+use crate::protocol::ValidateArgument;
 use crate::protocol::{PageCursor, RecordPage, ShellListFilters};
 use sha2::{Digest, Sha256};
 pub(super) const SCAN_LIMIT: usize = 2000;

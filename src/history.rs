@@ -1,4 +1,5 @@
 //! Immutable conversation nodes and exact, versioned Thread selection paths.
+use crate::protocol::ValidateArgument;
 use std::collections::HashSet;
 
 use rusqlite::{Connection, OptionalExtension, Transaction, params};

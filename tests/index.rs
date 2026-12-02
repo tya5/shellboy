@@ -1,6 +1,7 @@
 use rusqlite::params;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use shellboy::protocol::Validate;
 use shellboy::{
     config::{Config, Connection},
     index::{IndexService, retire_index_source_tx, split_text},

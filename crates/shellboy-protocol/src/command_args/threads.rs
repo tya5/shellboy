@@ -85,7 +85,7 @@ args!(DraftSubmitArgs {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     expected_source_message: Option<String>,
     create: ThreadCreateArgs,
-    draft: Box<crate::shared::draft::DraftSnapshot>,
+    draft: Box<crate::draft::DraftSnapshot>,
     #[serde(default)] #[schemars(with = "NewDelivery")] deliver: Deliver,
 });
 args!(DraftImageArgs {
@@ -110,8 +110,8 @@ args!(DraftSaveArgs {
     expected_source_message: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     expected_thread_revision: Option<u64>,
-    draft: Box<crate::shared::draft::DraftSnapshot>,
-    anchor: crate::shared::draft::ViewAnchor,
+    draft: Box<crate::draft::DraftSnapshot>,
+    anchor: crate::draft::ViewAnchor,
     follow_tail: bool,
 });
 
@@ -134,9 +134,7 @@ pub enum DraftImageAction {
     },
 }
 
-#[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema, clap::ValueEnum,
-)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum DraftListKind {
     #[default]
@@ -182,4 +180,65 @@ pub enum ThreadListState {
     AwaitingYou,
     ActiveWork,
     OtherWork,
+}
+
+impl ThreadSetArgs {
+    pub fn summary_settings(
+        thread_id: String,
+        target_percent: Option<String>,
+        summary_max_chars: Option<String>,
+    ) -> Self {
+        Self {
+            thread_id: Some(thread_id),
+            auto_compact_target_percent: target_percent,
+            summary_max_chars,
+            ..Default::default()
+        }
+    }
+}
+
+impl ArchivedFilter {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Exclude => "exclude",
+            Self::Include => "include",
+            Self::Only => "only",
+        }
+    }
+    pub fn parse(value: &str) -> Option<Self> {
+        [Self::Exclude, Self::Include, Self::Only]
+            .into_iter()
+            .find(|mode| mode.as_str() == value)
+    }
+    pub fn is_exclude(&self) -> bool {
+        *self == Self::Exclude
+    }
+}
+
+impl ThreadListOrder {
+    fn is_created(&self) -> bool {
+        *self == Self::Created
+    }
+}
+
+impl Default for ThreadListArgs {
+    fn default() -> Self {
+        Self {
+            parent: None,
+            root: None,
+            include_descendant_count: false,
+            include_activity: false,
+            include_availability: false,
+            thread_ids: None,
+            state: None,
+            order: ThreadListOrder::default(),
+            limit: list_limit(),
+            cursor: None,
+            query: None,
+            awaiting: None,
+            archived: ArchivedFilter::Exclude,
+            tags: Vec::new(),
+            cwd: None,
+        }
+    }
 }

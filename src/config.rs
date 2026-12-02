@@ -83,74 +83,11 @@ impl Default for Recovery {
     }
 }
 
-#[path = "../crates/shellboy-protocol/src/api.rs"]
-mod api;
-pub use api::Api;
+pub use shellboy_protocol::Api;
 /// Default `max_tokens` for `anthropic_messages`, which requires one. Below the
 /// documented 128K output cap of current models, and large enough that routine
 /// turns do not stop at the limit.
 pub const DEFAULT_MESSAGES_MAX_TOKENS: u64 = 32_768;
-impl Api {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Responses => "responses",
-            Self::ChatCompletions => "chat_completions",
-            Self::AnthropicMessages => "anthropic_messages",
-        }
-    }
-    /// Top-level request-body fields Shellboy itself owns for this dialect.
-    /// `extra_body` may not contain them; there is no precedence rule to learn.
-    pub fn reserved_body_fields(self) -> &'static [&'static str] {
-        match self {
-            Self::Responses => &[
-                "model",
-                "input",
-                "tools",
-                "stream",
-                "store",
-                "include",
-                "reasoning",
-                "previous_response_id",
-                "prompt_cache_key",
-                "prompt_cache_options",
-            ],
-            Self::ChatCompletions => &[
-                "model",
-                "messages",
-                "tools",
-                "stream",
-                "stream_options",
-                "reasoning_effort",
-            ],
-            Self::AnthropicMessages => &[
-                "model",
-                "max_tokens",
-                "stream",
-                "messages",
-                "system",
-                "tools",
-                "output_config",
-                "cache_control",
-            ],
-        }
-    }
-    pub fn unavailable_features(self) -> Vec<String> {
-        match self {
-            Self::Responses => vec![],
-            Self::ChatCompletions => [
-                "reasoning_item_replay",
-                "encrypted_reasoning",
-                "reasoning_content",
-                "prompt_cache_key",
-            ]
-            .map(str::to_owned)
-            .to_vec(),
-            Self::AnthropicMessages => ["reasoning_item_replay", "prompt_cache_key"]
-                .map(str::to_owned)
-                .to_vec(),
-        }
-    }
-}
 
 /// Role used on the wire for context Shellboy inserts into a conversation
 /// (event notices, context changes, instructions). Saved history is unchanged.

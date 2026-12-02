@@ -1,5 +1,6 @@
 //! One bounded read-only snapshot; canonical policy without adoption or model calls.
 use super::*;
+use crate::protocol::Validate;
 use crate::protocol::{CompactPreviewArgs, ContextEditAction};
 use rusqlite::types::ValueRef;
 use std::collections::BTreeMap;

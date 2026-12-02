@@ -7,6 +7,7 @@
 //! progress; every unit commits with it, so an interruption resumes at the cursor.
 //! The existing index workers drive it through the background lane.
 use super::*;
+use crate::protocol::Validate;
 use crate::protocol::{IndexShrinkArgs, IndexShrinkStatus};
 
 /// Vectors read or converted per background unit. Measured on 3,072 dimensions;

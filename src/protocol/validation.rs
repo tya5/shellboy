@@ -1,6 +1,15 @@
 //! Argument-local validation. Command retains variant-dependent dispatch rules.
 use super::*;
 
+/// Apply Core's current request admission rules to a typed wire value.
+pub trait Validate {
+    fn validate(&self) -> Result<(), ApiError>;
+}
+
+pub(crate) trait ValidateArgument {
+    fn validate(&self) -> Result<(), ApiError>;
+}
+
 fn limit(value: u32, max: u32) -> Result<(), ApiError> {
     if value == 0 || value > max {
         Err(invalid(format!("limit must be in 1..={max}")))
@@ -15,7 +24,7 @@ pub(crate) fn rfc3339(
     chrono::DateTime::parse_from_rfc3339(value).map_err(|_| error())
 }
 
-impl StatusArgs {
+impl ValidateArgument for StatusArgs {
     fn validate(&self) -> Result<(), ApiError> {
         limit(self.limit, MAX_LIST_LIMIT)?;
         if self.memory
@@ -52,7 +61,7 @@ impl StatusArgs {
     }
 }
 
-impl ModelListArgs {
+impl ValidateArgument for ModelListArgs {
     fn validate(&self) -> Result<(), ApiError> {
         optional_nonempty(self.connection.as_deref(), "connection")?;
         optional_nonempty(self.thread_id.as_deref(), "thread_id")
@@ -81,7 +90,7 @@ fn validate_recipient_name(name: &str) -> Result<(), ApiError> {
     Ok(())
 }
 
-impl ThreadListArgs {
+impl ValidateArgument for ThreadListArgs {
     fn validate(&self) -> Result<(), ApiError> {
         limit(self.limit, MAX_LIST_LIMIT)?;
         optional_nonempty(self.parent.as_deref(), "parent")?;
@@ -92,7 +101,7 @@ impl ThreadListArgs {
         {
             return Err(invalid("parent exceeds the Thread identity bound"));
         }
-        if self.parent.is_some() && (!self.order.is_created() || self.cwd.is_some()) {
+        if self.parent.is_some() && (self.order != ThreadListOrder::Created || self.cwd.is_some()) {
             return Err(invalid(
                 "parent requires creation order and cannot be combined with cwd",
             ));
@@ -118,7 +127,7 @@ impl ThreadListArgs {
                 ));
             }
             if self.cursor.is_some()
-                || !self.order.is_created()
+                || self.order != ThreadListOrder::Created
                 || self.query.is_some()
                 || self.awaiting.is_some()
                 || self.archived != ArchivedFilter::Exclude
@@ -163,14 +172,14 @@ impl ThreadListArgs {
     }
 }
 
-impl ThreadTagsArgs {
+impl ValidateArgument for ThreadTagsArgs {
     fn validate(&self) -> Result<(), ApiError> {
         limit(self.limit, MAX_LIST_LIMIT)?;
         optional_nonempty(self.cursor.as_deref(), "cursor")
     }
 }
 
-impl ThreadCwdsArgs {
+impl ValidateArgument for ThreadCwdsArgs {
     fn validate(&self) -> Result<(), ApiError> {
         limit(self.limit, MAX_LIST_LIMIT)?;
         optional_nonempty(self.cursor.as_deref(), "cursor")
@@ -202,7 +211,7 @@ pub(crate) fn normalize_tag(raw: &str) -> Result<String, ApiError> {
     Ok(tag.to_owned())
 }
 
-impl ThreadTagArgs {
+impl ValidateArgument for ThreadTagArgs {
     fn validate(&self) -> Result<(), ApiError> {
         if self.thread_ids.len() > MAX_ARCHIVE_THREADS {
             return Err(ApiError::new(
@@ -240,8 +249,8 @@ impl ThreadTagArgs {
     }
 }
 
-impl ContextEditArgs {
-    pub fn validate(&self) -> Result<(), ApiError> {
+impl Validate for ContextEditArgs {
+    fn validate(&self) -> Result<(), ApiError> {
         if let Some(chars) = self.max_chars
             && (self.action != ContextEditAction::Summary || chars == 0 || chars > i64::MAX as u64)
         {
@@ -291,8 +300,8 @@ impl ContextEditArgs {
     }
 }
 
-impl CompactPreviewArgs {
-    pub fn validate(&self) -> Result<(), ApiError> {
+impl Validate for CompactPreviewArgs {
+    fn validate(&self) -> Result<(), ApiError> {
         if let Some(action) = self.action {
             if action == ContextEditAction::Restore {
                 return Err(invalid("compact --dry-run does not support restore"));
@@ -321,7 +330,7 @@ impl CompactPreviewArgs {
     }
 }
 
-impl ThreadCreateArgs {
+impl ValidateArgument for ThreadCreateArgs {
     fn validate(&self) -> Result<(), ApiError> {
         for (name, value) in [
             ("connection", &self.connection),
@@ -336,7 +345,7 @@ impl ThreadCreateArgs {
     }
 }
 
-impl ThreadForkArgs {
+impl ValidateArgument for ThreadForkArgs {
     fn validate(&self) -> Result<(), ApiError> {
         nonempty(&self.thread_id, "thread_id")?;
         nonempty(&self.node_id, "node_id")?;
@@ -345,14 +354,14 @@ impl ThreadForkArgs {
     }
 }
 
-impl ThreadPruneArgs {
+impl ValidateArgument for ThreadPruneArgs {
     fn validate(&self) -> Result<(), ApiError> {
         optional_nonempty(self.thread_id.as_deref(), "thread_id")?;
         nonempty(&self.before_node_id, "before_node_id")
     }
 }
 
-impl ThreadBranchesArgs {
+impl ValidateArgument for ThreadBranchesArgs {
     fn validate(&self) -> Result<(), ApiError> {
         optional_nonempty(self.thread_id.as_deref(), "thread_id")?;
         optional_nonempty(self.cursor.as_deref(), "cursor")?;
@@ -363,7 +372,7 @@ impl ThreadBranchesArgs {
     }
 }
 
-impl ThreadRewindArgs {
+impl ValidateArgument for ThreadRewindArgs {
     fn validate(&self) -> Result<(), ApiError> {
         optional_nonempty(self.thread_id.as_deref(), "thread_id")?;
         optional_nonempty(self.recovery_run_id.as_deref(), "run_id")?;
@@ -386,7 +395,7 @@ impl ThreadRewindArgs {
 /// Most explicit Thread IDs one archive or unarchive call accepts.
 pub(crate) const MAX_ARCHIVE_THREADS: usize = 200;
 
-impl ThreadArchiveArgs {
+impl ValidateArgument for ThreadArchiveArgs {
     fn validate(&self) -> Result<(), ApiError> {
         if self.thread_ids.len() > MAX_ARCHIVE_THREADS {
             return Err(ApiError::new(
@@ -455,7 +464,7 @@ pub(crate) fn parse_max_tokens(value: &str) -> Result<Option<i64>, ApiError> {
     parse_bounded_override(value, "max_tokens", &(1..=i64::MAX as usize))
 }
 
-impl ThreadSetArgs {
+impl ValidateArgument for ThreadSetArgs {
     fn validate(&self) -> Result<(), ApiError> {
         optional_nonempty(self.connection.as_deref(), "connection")?;
         optional_nonempty(self.thread_id.as_deref(), "thread_id")?;
@@ -512,7 +521,7 @@ impl ThreadSetArgs {
     }
 }
 
-impl WaitArgs {
+impl ValidateArgument for WaitArgs {
     fn validate(&self) -> Result<(), ApiError> {
         crate::thread_observation::validate(&self.conditions, self.settlement_cursor.as_deref())?;
         if self.conditions.is_empty() {
@@ -561,7 +570,7 @@ fn validate_docs_config_hash(hash: &str) -> Result<(), ApiError> {
     }
     Ok(())
 }
-impl ConfigSetArgs {
+impl ValidateArgument for ConfigSetArgs {
     fn validate(&self) -> Result<(), ApiError> {
         if self
             .expected_hash
@@ -601,14 +610,14 @@ impl ConfigSetArgs {
         Ok(())
     }
 }
-impl CredentialsSetArgs {
+impl ValidateArgument for CredentialsSetArgs {
     fn validate(&self) -> Result<(), ApiError> {
         crate::credential_store::check_connection_name(&self.connection)?;
         crate::credential_store::check_key(&self.value)
     }
 }
 const MAX_TEST_URL_BYTES: usize = 2048;
-impl ConnectionTestArgs {
+impl ValidateArgument for ConnectionTestArgs {
     fn validate(&self) -> Result<(), ApiError> {
         if let Some(model) = &self.post_model
             && (model.trim().is_empty() || model.len() > 256 || model.chars().any(char::is_control))
@@ -664,7 +673,7 @@ impl ConnectionTestArgs {
         }
     }
 }
-impl EventsWaitArgs {
+impl ValidateArgument for EventsWaitArgs {
     fn validate(&self) -> Result<(), ApiError> {
         if let Some(after) = &self.change_cursor {
             EventCursor::decode(after)?;
@@ -681,8 +690,14 @@ impl EventsWaitArgs {
     }
 }
 
-impl HistoryListArgs {
-    pub(crate) fn validate_excerpt(&self) -> Result<(), ApiError> {
+pub(crate) trait HistoryListValidation {
+    fn validate_excerpt(&self) -> Result<(), ApiError>;
+    fn validate_state(&self) -> Result<(), ApiError>;
+    fn parsed_since(&self) -> Result<Option<chrono::DateTime<chrono::FixedOffset>>, ApiError>;
+    fn validate(&self) -> Result<(), ApiError>;
+}
+impl HistoryListValidation for HistoryListArgs {
+    fn validate_excerpt(&self) -> Result<(), ApiError> {
         if self.excerpt_chars > MAX_HISTORY_EXCERPT_CHARS {
             return Err(super::invalid("excerpt-chars must be in 0..=4096"));
         }
@@ -701,7 +716,7 @@ impl HistoryListArgs {
     }
     // Shared with the direct reader to preserve its native-state-before-time
     // precedence while moving rejection ahead of operation admission.
-    pub(crate) fn validate_state(&self) -> Result<(), ApiError> {
+    fn validate_state(&self) -> Result<(), ApiError> {
         if self.shell_state.as_deref().is_some_and(|state| {
             !matches!(
                 state,
@@ -714,9 +729,7 @@ impl HistoryListArgs {
         }
         Ok(())
     }
-    pub(crate) fn parsed_since(
-        &self,
-    ) -> Result<Option<chrono::DateTime<chrono::FixedOffset>>, ApiError> {
+    fn parsed_since(&self) -> Result<Option<chrono::DateTime<chrono::FixedOffset>>, ApiError> {
         self.since
             .as_deref()
             .map(|value| rfc3339(value, || invalid("since must be RFC3339 with timezone")))
@@ -724,8 +737,8 @@ impl HistoryListArgs {
     }
 }
 
-impl HistoryReadArgs {
-    pub(crate) fn validate(&self) -> Result<(), ApiError> {
+impl ValidateArgument for HistoryReadArgs {
+    fn validate(&self) -> Result<(), ApiError> {
         if let Some(ids) = &self.node_ids {
             if self.limit_bytes != MAX_BODY_BYTES
                 || !self.encoding.eq_ignore_ascii_case("UTF-8")
@@ -774,7 +787,7 @@ impl HistoryReadArgs {
     }
 }
 
-impl HistorySearchArgs {
+impl ValidateArgument for HistorySearchArgs {
     fn validate(&self) -> Result<(), ApiError> {
         nonempty(&self.query, "query")?;
         limit(self.limit, MAX_SEARCH_LIMIT)?;
@@ -809,7 +822,7 @@ impl HistorySearchArgs {
     }
 }
 
-impl HistoryWindowArgs {
+impl ValidateArgument for HistoryWindowArgs {
     fn validate(&self) -> Result<(), ApiError> {
         nonempty(&self.thread_id, "thread_id")?;
         optional_nonempty(self.node_id.as_deref(), "node_id")?;
@@ -843,7 +856,7 @@ impl HistoryWindowArgs {
     }
 }
 
-impl HistoryRelationsArgs {
+impl ValidateArgument for HistoryRelationsArgs {
     fn validate(&self) -> Result<(), ApiError> {
         nonempty(&self.node_id, "node_id")?;
         limit(self.limit, MAX_LIST_LIMIT)?;
@@ -851,8 +864,8 @@ impl HistoryRelationsArgs {
     }
 }
 
-impl ShellReadArgs {
-    pub(crate) fn validate(&self) -> Result<(), ApiError> {
+impl ValidateArgument for ShellReadArgs {
+    fn validate(&self) -> Result<(), ApiError> {
         if self.tail && self.cursor.is_some() {
             return Err(ApiError::new(
                 ErrorCode::InvalidArgument,
@@ -870,14 +883,14 @@ impl ShellReadArgs {
     }
 }
 
-impl ShellWriteArgs {
+impl ValidateArgument for ShellWriteArgs {
     fn validate(&self) -> Result<(), ApiError> {
         nonempty(&self.execution_id, "execution_id")?;
         nonempty(&self.encoding, "encoding")
     }
 }
 
-impl AttachmentAddArgs {
+impl ValidateArgument for AttachmentAddArgs {
     fn validate(&self) -> Result<(), ApiError> {
         optional_nonempty(self.thread_id.as_deref(), "thread_id")?;
         if self.paths.is_empty() {
@@ -890,14 +903,17 @@ impl AttachmentAddArgs {
     }
 }
 
-impl AttachmentRemoveArgs {
+impl ValidateArgument for AttachmentRemoveArgs {
     fn validate(&self) -> Result<(), ApiError> {
         optional_nonempty(self.thread_id.as_deref(), "thread_id")?;
         nonempty(&self.attachment_id, "attachment_id")
     }
 }
 
-impl IndexArgs {
+trait IndexTargetsValidation {
+    fn validate_targets(&self) -> Result<(), ApiError>;
+}
+impl IndexTargetsValidation for IndexArgs {
     fn validate_targets(&self) -> Result<(), ApiError> {
         optional_nonempty(self.space_id.as_deref(), "space_id")?;
         for id in self.thread_ids.iter().chain(self.source_ids.iter()) {
@@ -923,8 +939,11 @@ impl IndexArgs {
         Ok(())
     }
 }
-impl Command {
-    pub(crate) fn context_thread(&self) -> Option<&str> {
+pub(crate) trait ContextThread {
+    fn context_thread(&self) -> Option<&str>;
+}
+impl ContextThread for Command {
+    fn context_thread(&self) -> Option<&str> {
         match self {
             Self::ContextAdd(a) => a.thread_id.as_deref(),
             Self::ContextSet(a) => a.thread_id.as_deref(),
@@ -933,8 +952,10 @@ impl Command {
             _ => None,
         }
     }
+}
 
-    pub fn validate(&self) -> Result<(), ApiError> {
+impl Validate for Command {
+    fn validate(&self) -> Result<(), ApiError> {
         match self {
             Self::DraftImage(a) => {
                 nonempty(&a.instance_id, "instance_id")?;
@@ -1127,9 +1148,9 @@ impl Command {
                 if a.description.is_none() && a.notify.is_none() {
                     return Err(invalid("schedule set needs description or notify"));
                 }
-                a.notify
-                    .as_deref()
-                    .map_or(Ok(()), |notify| ScheduleNotify::saved(notify).map(drop))
+                a.notify.as_deref().map_or(Ok(()), |notify| {
+                    crate::protocol::saved_schedule_notices(notify).map(drop)
+                })
             }
             Self::ScheduleEnable(a) | Self::ScheduleDisable(a) | Self::ScheduleRemove(a) => {
                 nonempty(&a.schedule_id, "schedule_id")
@@ -1186,7 +1207,7 @@ impl Command {
             },
             Self::ScheduleAdd(a) => {
                 optional_nonempty(a.thread_id.as_deref(), "thread_id")?;
-                ScheduleNotify::saved(&a.notify).map(drop)
+                crate::protocol::saved_schedule_notices(&a.notify).map(drop)
             }
             Self::ContextAdd(_)
             | Self::ContextSet(_)
@@ -1598,8 +1619,8 @@ fn validate_run_selection(value: Option<&super::ExpectedRunSelection>) -> Result
     Ok(())
 }
 
-impl AttachmentListArgs {
-    pub(crate) fn validate(&self) -> Result<(), ApiError> {
+impl ValidateArgument for AttachmentListArgs {
+    fn validate(&self) -> Result<(), ApiError> {
         optional_nonempty(self.thread_id.as_deref(), "thread_id")?;
         limit(self.limit, MAX_LIST_LIMIT)?;
         if let Some(ids) = &self.attachment_ids {

@@ -18,6 +18,9 @@ args!(StorageArgs { #[serde(default)] category: Option<StorageCategory> });
 args!(StatusArgs { #[serde(default)] memory: bool, #[serde(default)] thread_id: Option<String>, #[serde(default)] run_id: Option<String>, #[serde(default)] since: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] ended_after: Option<String>, #[serde(default)] state: Vec<String>, #[serde(default)] all: bool, #[serde(default = "list_limit")] limit: u32, #[serde(default)] cursor: Option<String> });
 // Receipt-free long-poll over the owner's in-memory change clock (#243).
 args!(ConfigGetArgs {});
+args!(ConfigAdoptArgs {
+    expected_hash: String
+});
 args!(DocsSourceListArgs {});
 args!(DocsSourceAddArgs {
     name: String,
@@ -37,7 +40,8 @@ args!(CredentialsClearArgs { connection: String });
 args!(OwnerShutdownArgs {
     instance_id: String
 });
-args!(#[derive(Default)] IndexProbeArgs { #[serde(default, skip_serializing_if = "Option::is_none")] dimensions: Option<usize> });
+args!(/// A value may be a header or environment value, so Debug shows only its name.
+#[derive(Default)] IndexProbeArgs { #[serde(default, skip_serializing_if = "Option::is_none")] dimensions: Option<usize> });
 args!(IndexRemoveArgs {
     space_id: String,
     #[serde(default)]
@@ -84,7 +88,7 @@ pub struct ConnectionTestArgs {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base_url: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub api: Option<crate::config::Api>,
+    pub api: Option<crate::Api>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_key: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -96,4 +100,80 @@ pub struct ConnectionTestArgs {
     /// Opt in to one paid synthetic conversation POST after the catalog GET.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub post_model: Option<String>,
+}
+
+impl IndexStatusArgs {
+    /// The index selection the coverage window is scoped to.
+    pub fn selection(&self) -> IndexArgs {
+        IndexArgs {
+            dimensions: None,
+            scope: self.scope,
+            space_id: self.space_id.clone(),
+            thread_ids: self.thread_ids.clone(),
+            source_ids: self.source_ids.clone(),
+            kinds: Vec::new(),
+        }
+    }
+}
+
+impl From<IndexArgs> for IndexStatusArgs {
+    fn from(value: IndexArgs) -> Self {
+        Self {
+            scope: value.scope,
+            space_id: value.space_id,
+            thread_ids: value.thread_ids,
+            source_ids: value.source_ids,
+            coverage: false,
+            coverage_cursor: None,
+        }
+    }
+}
+
+impl Default for StatusArgs {
+    fn default() -> Self {
+        Self {
+            memory: false,
+            thread_id: None,
+            run_id: None,
+            since: None,
+            ended_after: None,
+            state: Vec::new(),
+            all: false,
+            limit: DEFAULT_LIST_LIMIT,
+            cursor: None,
+        }
+    }
+}
+
+impl std::fmt::Debug for ConfigChange {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ConfigChange")
+            .field("field", &self.field)
+            .field("value", &self.value.as_ref().map(|_| "[redacted]"))
+            .finish()
+    }
+}
+
+impl std::fmt::Debug for CredentialsSetArgs {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CredentialsSetArgs")
+            .field("connection", &self.connection)
+            .field("value", &"[redacted]")
+            .finish()
+    }
+}
+
+impl std::fmt::Debug for ConnectionTestArgs {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ConnectionTestArgs")
+            .field("connection", &self.connection)
+            .field("base_url", &self.base_url.as_ref().map(|_| "[redacted]"))
+            .field("api", &self.api)
+            .field("api_key", &self.api_key.as_ref().map(|_| "[redacted]"))
+            .field("api_key_env", &self.api_key_env)
+            .field("api_key_header", &self.api_key_header)
+            .field("ssl_verify", &self.ssl_verify)
+            .field("post_model", &self.post_model)
+            .finish()
+    }
 }

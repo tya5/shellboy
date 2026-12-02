@@ -1,5 +1,6 @@
 //! Reactive terminal UI. Files, database, network, and clipboard work are routed
 //! through finite action queues; only terminal event/drawing I/O runs here.
+use self::{composer::TypedCommandDraft, draft::DraftEditing};
 pub mod actions;
 mod autosave;
 mod update_batch;

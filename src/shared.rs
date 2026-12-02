@@ -1,7 +1,6 @@
 pub mod compaction_marker;
 pub mod content_filter;
-#[path = "../crates/shellboy-protocol/src/draft.rs"]
-pub mod draft;
+pub use shellboy_protocol::draft;
 pub(crate) mod operations;
 pub mod startup {
     pub use shellboy_protocol::startup::{MotionMode, StartupProgress, StartupStage, UiLanguage};

@@ -27,8 +27,11 @@ impl ComposerText {
     }
 }
 
-impl DraftSnapshot {
-    pub(super) fn command_is_typed(&self) -> bool {
+pub(super) trait TypedCommandDraft {
+    fn command_is_typed(&self) -> bool;
+}
+impl TypedCommandDraft for DraftSnapshot {
+    fn command_is_typed(&self) -> bool {
         if !self.literal_paste {
             return true;
         }

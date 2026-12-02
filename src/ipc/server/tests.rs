@@ -1,6 +1,7 @@
-#[cfg(unix)]
 use super::endpoint::SocketFile;
 use super::*;
+#[cfg(unix)]
+use crate::protocol::CommandPolicy;
 use crate::protocol::{Command, MessageSendArgs, Response};
 use crate::{app::Endpoint, protocol::PROTOCOL_VERSION};
 use std::sync::{

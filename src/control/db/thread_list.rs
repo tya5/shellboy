@@ -63,7 +63,7 @@ pub(crate) fn thread_list(
             .cloned()
             .collect::<Vec<_>>();
         if let Some(state) = args.state {
-            let state = state.as_str();
+            let state = crate::protocol::thread_list_state_name(state);
             let group = matches!(state, "awaiting_you" | "active_work" | "other_work");
             let mut query = connection
                 .prepare_cached(&thread_summary::state_sql(group))
@@ -141,7 +141,7 @@ pub(crate) fn thread_list(
                 .expect("serializable parent filter"),
         );
     }
-    let state = args.state.map(crate::protocol::ThreadListState::as_str);
+    let state = args.state.map(crate::protocol::thread_list_state_name);
     let scope = match (order, state) {
         (ThreadListOrder::Updated, Some(state)) => {
             format!("{}.state_scan.{state}", list_scope(args.archived))

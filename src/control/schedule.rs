@@ -509,7 +509,7 @@ fn add_definition(
         ));
     }
     let now = Utc::now();
-    let notify = serde_json::to_string(&ScheduleNotify::saved(
+    let notify = serde_json::to_string(&crate::protocol::saved_schedule_notices(
         input.timing.map_or(&[][..], |a| &a.notify),
     )?)
     .expect("notice kinds encode");
@@ -729,8 +729,9 @@ pub(super) fn change(
                 .map_err(sql)?;
             }
             if let Some(notify) = notify {
-                let saved = serde_json::to_string(&ScheduleNotify::saved(notify)?)
-                    .expect("notice kinds encode");
+                let saved =
+                    serde_json::to_string(&crate::protocol::saved_schedule_notices(notify)?)
+                        .expect("notice kinds encode");
                 tx.execute(
                     "UPDATE schedule SET notify_json=?2 WHERE id=?1",
                     params![id, saved],

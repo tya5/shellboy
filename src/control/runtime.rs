@@ -802,7 +802,7 @@ impl Control {
         encode_result(
             ModelListResult {
                 api: profile.api.as_str().into(),
-                unavailable_features: profile.api.unavailable_features(),
+                unavailable_features: crate::model::dialect::unavailable_features(profile.api),
                 connection,
                 models,
             },

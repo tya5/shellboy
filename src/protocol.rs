@@ -3,6 +3,8 @@ pub use shellboy_protocol::layer::{LayerArgs, LayerListArgs, LayerResult};
 pub use shellboy_protocol::notification::{
     InstructionObservation, NotificationDescriptor, NotificationSetting, NotificationTerminal,
 };
+use shellboy_protocol::wire_defaults::is_false;
+use shellboy_protocol::wire_defaults::utf8;
 mod schema;
 pub use schema::schema_json;
 mod sender;
@@ -76,13 +78,13 @@ pub const MAX_SYNC_DELETION_REPLY_DUTIES: u64 = 16;
 pub const MAX_HUMAN_REPLY_SUMMARY_DUTIES: u64 = 16;
 pub use shellboy_protocol::DEFAULT_LIST_LIMIT;
 pub const MAX_LIST_LIMIT: u32 = 200;
-pub const DEFAULT_HISTORY_EXCERPT_CHARS: u32 = 512;
+pub use shellboy_protocol::wire_defaults::DEFAULT_HISTORY_EXCERPT_CHARS;
 pub const MAX_HISTORY_EXCERPT_CHARS: u32 = 4096;
-pub const MAX_BODY_BYTES: u32 = 64 * 1024;
-pub const DEFAULT_SEARCH_LIMIT: u32 = 10;
+pub use shellboy_protocol::wire_defaults::DEFAULT_SEARCH_LIMIT;
+pub use shellboy_protocol::wire_defaults::MAX_BODY_BYTES;
 pub const MAX_SEARCH_LIMIT: u32 = 50;
-pub const DEFAULT_WAIT_TIMEOUT_MS: u64 = 30_000;
-pub const DEFAULT_ENCODING: &str = "UTF-8";
+pub use shellboy_protocol::wire_defaults::DEFAULT_ENCODING;
+pub use shellboy_protocol::wire_defaults::DEFAULT_WAIT_TIMEOUT_MS;
 
 #[derive(
     Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema, thiserror::Error,
@@ -253,28 +255,6 @@ impl Request {
             origin: None,
         }
     }
-    pub fn validate(&self) -> Result<(), ApiError> {
-        if self.protocol_version != PROTOCOL_VERSION {
-            return Err(ApiError::new(
-                ErrorCode::ProtocolMismatch,
-                "unsupported local protocol version",
-            ));
-        }
-        nonempty(&self.operation_id, "operation_id")?;
-        if let Some(origin) = &self.origin {
-            for (name, value) in [
-                ("instance_id", &origin.instance_id),
-                ("thread_id", &origin.thread_id),
-                ("run_id", &origin.run_id),
-                ("turn_id", &origin.turn_id),
-                ("execution_id", &origin.execution_id),
-                ("token", &origin.token),
-            ] {
-                nonempty(value, name)?;
-            }
-        }
-        self.command.validate()
-    }
     /// Decode a request frame that was already parsed as JSON. On failure the
     /// caller gets the request's own non-empty `operation_id` (when it has one)
     /// and a typed `invalid_argument` naming the unknown command or field, so
@@ -369,6 +349,31 @@ impl Request {
     }
 }
 
+impl Validate for Request {
+    fn validate(&self) -> Result<(), ApiError> {
+        if self.protocol_version != PROTOCOL_VERSION {
+            return Err(ApiError::new(
+                ErrorCode::ProtocolMismatch,
+                "unsupported local protocol version",
+            ));
+        }
+        nonempty(&self.operation_id, "operation_id")?;
+        if let Some(origin) = &self.origin {
+            for (name, value) in [
+                ("instance_id", &origin.instance_id),
+                ("thread_id", &origin.thread_id),
+                ("run_id", &origin.run_id),
+                ("turn_id", &origin.turn_id),
+                ("execution_id", &origin.execution_id),
+                ("token", &origin.token),
+            ] {
+                nonempty(value, name)?;
+            }
+        }
+        self.command.validate()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Response<T> {
     pub protocol_version: u32,
@@ -426,30 +431,6 @@ macro_rules! args {
         pub struct $name { $($(#[$meta])* pub $field: $ty),* }
     };
 }
-#[path = "../crates/shellboy-protocol/src/command_args/inputs.rs"]
-mod inputs;
-pub use inputs::*;
-
-#[path = "../crates/shellboy-protocol/src/command_args/history.rs"]
-mod history;
-pub use history::*;
-
-#[path = "../crates/shellboy-protocol/src/command_args/threads.rs"]
-mod threads;
-pub use threads::*;
-
-#[path = "../crates/shellboy-protocol/src/command_args/messages.rs"]
-mod messages;
-pub use messages::*;
-
-#[path = "../crates/shellboy-protocol/src/command_args/administrative.rs"]
-mod administrative;
-pub use administrative::*;
-
-#[path = "../crates/shellboy-protocol/src/command_args/context.rs"]
-mod context;
-pub use context::*;
-
 macro_rules! record {
     ($(#[$struct_meta:meta])* $name:ident { $($(#[$meta:meta])* $field:ident : $ty:ty),* $(,)? }) => {
         $(#[$struct_meta])*
@@ -518,107 +499,15 @@ pub struct AttachmentReloadResult {
     pub sent: bool,
 }
 
-impl ContextEditArgs {
-    /// The single construction point for optional request controls. Builders
-    /// and fixtures set only their explicit overrides after constructing it.
-    pub fn for_range(
-        action: ContextEditAction,
-        thread_id: Option<String>,
-        from_node_id: Option<String>,
-        to_node_id: Option<String>,
-    ) -> Self {
-        Self {
-            thread_id,
-            action,
-            from_node_id,
-            to_node_id,
-            max_chars: None,
-        }
-    }
-}
-
 record!(ModelListResult { connection: String, models: Vec<String>, api: String, unavailable_features: Vec<String> });
 record!(ThreadImportResult { thread_id: String });
-impl ScheduleNotify {
-    pub const VALUES: &'static [Self] = &[Self::Skipped, Self::None];
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Skipped => "skipped",
-            Self::None => "none",
-        }
-    }
-    /// The saved form: sorted, without duplicates or `none`.
-    pub fn saved(values: &[Self]) -> Result<Vec<Self>, ApiError> {
-        if values.contains(&Self::None) && values.iter().any(|value| *value != Self::None) {
-            return Err(invalid("notify none cannot be combined with other values"));
-        }
-        let mut saved: Vec<Self> = values
-            .iter()
-            .copied()
-            .filter(|value| *value != Self::None)
-            .collect();
-        saved.sort_unstable();
-        saved.dedup();
-        Ok(saved)
-    }
-}
-impl ThreadSetArgs {
-    pub fn summary_settings(
-        thread_id: String,
-        target_percent: Option<String>,
-        summary_max_chars: Option<String>,
-    ) -> Self {
-        Self {
-            thread_id: Some(thread_id),
-            auto_compact_target_percent: target_percent,
-            summary_max_chars,
-            ..Default::default()
-        }
-    }
-}
 record!(MessagePendingItem {
     thread_id: String,
     total: u64,
     total_exact: bool
 });
 record!(MessagePendingResult { items: Vec<MessagePendingItem> });
-// Decode legacy arguments unchanged for exact persisted replay. The public
-// schema advertises only values admitted for fresh operations.
-#[allow(dead_code)]
-#[derive(JsonSchema)]
-#[serde(rename_all = "snake_case")]
-enum NewDelivery {
-    Next,
-    Complete,
-}
 
-impl Deliver {
-    pub(crate) fn validate_new(self) -> Result<(), ApiError> {
-        if self == Self::Now {
-            return Err(ApiError::new(
-                ErrorCode::InvalidArgument,
-                "deliver now has been removed",
-            ));
-        }
-        Ok(())
-    }
-
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Next => "next",
-            Self::Now => "now",
-            Self::Complete => "complete",
-        }
-    }
-    pub fn parse(value: &str) -> Option<Self> {
-        [Self::Next, Self::Now, Self::Complete]
-            .into_iter()
-            .find(|deliver| deliver.as_str() == value)
-    }
-    pub fn is_next(&self) -> bool {
-        *self == Self::Next
-    }
-}
 record!(MessageCancelItem { message_id: String, outcome: MessageCancelOutcome,
     #[serde(default, skip_serializing_if = "Option::is_none")] thread_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")] archive_draft_id: Option<String>,
@@ -637,104 +526,6 @@ record!(OperationCancelResult {
     operation_id: String,
     cancel_requested: bool
 });
-fn list_limit() -> u32 {
-    DEFAULT_LIST_LIMIT
-}
-fn history_excerpt_chars() -> u32 {
-    DEFAULT_HISTORY_EXCERPT_CHARS
-}
-fn body_limit() -> u32 {
-    MAX_BODY_BYTES
-}
-fn search_limit() -> u32 {
-    DEFAULT_SEARCH_LIMIT
-}
-fn timeout_ms() -> u64 {
-    DEFAULT_WAIT_TIMEOUT_MS
-}
-fn utf8() -> String {
-    DEFAULT_ENCODING.to_owned()
-}
-impl ArchivedFilter {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Exclude => "exclude",
-            Self::Include => "include",
-            Self::Only => "only",
-        }
-    }
-    pub fn parse(value: &str) -> Option<Self> {
-        [Self::Exclude, Self::Include, Self::Only]
-            .into_iter()
-            .find(|mode| mode.as_str() == value)
-    }
-    pub fn is_exclude(&self) -> bool {
-        *self == Self::Exclude
-    }
-}
-impl ThreadListOrder {
-    fn is_created(&self) -> bool {
-        *self == Self::Created
-    }
-}
-impl ThreadListState {
-    pub(crate) const ALL: &[Self] = &[
-        Self::Idle,
-        Self::Live,
-        Self::Stopping,
-        Self::Preparing,
-        Self::Running,
-        Self::Waiting,
-        Self::RecoveryWait,
-        Self::Completed,
-        Self::Stopped,
-        Self::Failed,
-        Self::AwaitingYou,
-        Self::ActiveWork,
-        Self::OtherWork,
-    ];
-    pub(crate) fn as_str(self) -> &'static str {
-        match self {
-            Self::Idle => "idle",
-            Self::Live => "live",
-            Self::Stopping => "stopping",
-            Self::Preparing => "preparing",
-            Self::Running => "running",
-            Self::Waiting => "waiting",
-            Self::RecoveryWait => "recovery_wait",
-            Self::Completed => "completed",
-            Self::Stopped => "stopped",
-            Self::Failed => "failed",
-            Self::AwaitingYou => "awaiting_you",
-            Self::ActiveWork => "active_work",
-            Self::OtherWork => "other_work",
-        }
-    }
-}
-impl Default for ThreadListArgs {
-    fn default() -> Self {
-        Self {
-            parent: None,
-            root: None,
-            include_descendant_count: false,
-            include_activity: false,
-            include_availability: false,
-            thread_ids: None,
-            state: None,
-            order: ThreadListOrder::default(),
-            limit: list_limit(),
-            cursor: None,
-            query: None,
-            awaiting: None,
-            archived: ArchivedFilter::Exclude,
-            tags: Vec::new(),
-            cwd: None,
-        }
-    }
-}
-fn window_side() -> u32 {
-    20
-}
 // Items carry their own `selection.ordinal`. `total` is one past the last
 // ordinal; `revision` is the Thread's selected-path revision (it also advances
 // on append, which keeps every earlier position valid).
@@ -873,10 +664,6 @@ record!(HistoryReceivedPage { items: Vec<HistoryReceivedRow>,
 record!(HistoryReceivedRow { node_id: String, turn_id: String, kind: String, at: String,
     state: String, request: Option<String>, request_limited: bool, excerpt: Option<String>, excerpt_limited: bool
 });
-record!(HistoryRecallAnchor {
-    ordinal: u64,
-    node_id: String
-});
 record!(HistoryRecalledInput {
     ordinal: u64,
     node_id: String,
@@ -894,40 +681,11 @@ pub enum HistoryRecallResult {
     },
     End,
 }
-fn is_false(value: &bool) -> bool {
-    !*value
-}
 fn is_true(value: &bool) -> bool {
     *value
 }
 fn default_true() -> bool {
     true
-}
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum HistoryDisplayPosition {
-    Tail,
-    Absolute { offset: u64 },
-    FromEnd { offset: u64 },
-}
-args!(HistoryDisplaySelection { thread_id: String });
-args!(HistoryDisplayRead {
-    position: HistoryDisplayPosition,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    selection: Option<HistoryDisplaySelection>
-});
-impl Default for HistorySearchArgs {
-    fn default() -> Self {
-        Self {
-            query: String::new(),
-            limit: search_limit(),
-            thread_id: None,
-            kinds: Vec::new(),
-            exclude_kinds: Vec::new(),
-            from: None,
-            to: None,
-        }
-    }
 }
 record!(HistoryExportPage {items: Vec<HistoryExportRecord>, next_cursor: Option<String>, change_position: u64});
 record!(HistoryExportNode {id: String, order: i64, current_ordinal: Option<i64>, #[serde(skip_serializing_if = "Option::is_none")] payload_json: Option<String>, #[serde(default, skip_serializing_if = "Vec::is_empty")] import_origins: Vec<ImportOrigin>, provenance: NodeProvenance});
@@ -989,80 +747,6 @@ record!(NodeProvenance {
     #[serde(default, skip_serializing_if = "Option::is_none")] origin_thread_id: Option<String>
 });
 record!(RelationItem { node_id: String, provenance: NodeProvenance, #[serde(default, skip_serializing_if = "Option::is_none")] replacement_id: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] source_revision: Option<i64>, #[serde(default, skip_serializing_if = "Option::is_none")] source_hash: Option<String> });
-impl IndexStatusArgs {
-    /// The index selection the coverage window is scoped to.
-    pub fn selection(&self) -> IndexArgs {
-        IndexArgs {
-            dimensions: None,
-            scope: self.scope,
-            space_id: self.space_id.clone(),
-            thread_ids: self.thread_ids.clone(),
-            source_ids: self.source_ids.clone(),
-            kinds: Vec::new(),
-        }
-    }
-}
-impl From<IndexArgs> for IndexStatusArgs {
-    fn from(value: IndexArgs) -> Self {
-        Self {
-            scope: value.scope,
-            space_id: value.space_id,
-            thread_ids: value.thread_ids,
-            source_ids: value.source_ids,
-            coverage: false,
-            coverage_cursor: None,
-        }
-    }
-}
-impl Default for StatusArgs {
-    fn default() -> Self {
-        Self {
-            memory: false,
-            thread_id: None,
-            run_id: None,
-            since: None,
-            ended_after: None,
-            state: Vec::new(),
-            all: false,
-            limit: DEFAULT_LIST_LIMIT,
-            cursor: None,
-        }
-    }
-}
-args!(ConfigAdoptArgs {
-    expected_hash: String
-});
-/// A value may be a header or environment value, so Debug shows only its name.
-impl std::fmt::Debug for ConfigChange {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ConfigChange")
-            .field("field", &self.field)
-            .field("value", &self.value.as_ref().map(|_| "[redacted]"))
-            .finish()
-    }
-}
-impl std::fmt::Debug for CredentialsSetArgs {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("CredentialsSetArgs")
-            .field("connection", &self.connection)
-            .field("value", &"[redacted]")
-            .finish()
-    }
-}
-impl std::fmt::Debug for ConnectionTestArgs {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ConnectionTestArgs")
-            .field("connection", &self.connection)
-            .field("base_url", &self.base_url.as_ref().map(|_| "[redacted]"))
-            .field("api", &self.api)
-            .field("api_key", &self.api_key.as_ref().map(|_| "[redacted]"))
-            .field("api_key_env", &self.api_key_env)
-            .field("api_key_header", &self.api_key_header)
-            .field("ssl_verify", &self.ssl_verify)
-            .field("post_model", &self.post_model)
-            .finish()
-    }
-}
 record!(EventChange {
     thread_id: String,
     seq: u64
@@ -1168,10 +852,7 @@ impl EventCursor {
     }
 }
 
-
 pub const DRAFT_IMAGE_CHUNK_BYTES: usize = 1024 * 1024;
-
-
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -1230,15 +911,13 @@ record!(DraftSaveResult {
     anchor_refusal: Option<DraftAnchorRefusal>,
 });
 
-
-#[path = "../crates/shellboy-protocol/src/command.rs"]
-mod wire_command;
-pub use wire_command::Command;
+pub use shellboy_protocol::{Command, command_args::*};
 mod command;
-pub(crate) use command::CommandRoute;
+pub(crate) use command::{CommandPolicy, CommandRoute};
 
 pub(crate) mod validation;
-pub(crate) use validation::rfc3339;
+pub use validation::Validate;
+pub(crate) use validation::{ContextThread, HistoryListValidation, ValidateArgument, rfc3339};
 
 args!(ShellToolArgs { command: String, #[serde(default, deserialize_with = "crate::tool_description::deserialize", skip_serializing_if = "Option::is_none")] #[schemars(with = "Option<crate::tool_description::DescriptionSchema>")] description: Option<String>, #[serde(default)] background: bool, #[serde(default)] stdin_open: bool, #[serde(default)] initial_stdin: Option<String>, #[serde(default = "utf8")] input_encoding: String, #[serde(default = "utf8")] output_encoding: String });
 impl ShellToolArgs {
@@ -2842,5 +2521,67 @@ mod recovery_rewind_args_tests {
             ErrorCode::InvalidArgument
         );
         request(Some("thread"), false).validate().unwrap();
+    }
+}
+
+pub(crate) fn validate_new_delivery(deliver: Deliver) -> Result<(), ApiError> {
+    if deliver == Deliver::Now {
+        return Err(ApiError::new(
+            ErrorCode::InvalidArgument,
+            "deliver now has been removed",
+        ));
+    }
+    Ok(())
+}
+
+/// The saved form: sorted, without duplicates or `none`.
+pub(crate) fn saved_schedule_notices(
+    values: &[ScheduleNotify],
+) -> Result<Vec<ScheduleNotify>, ApiError> {
+    if values.contains(&ScheduleNotify::None)
+        && values.iter().any(|value| *value != ScheduleNotify::None)
+    {
+        return Err(invalid("notify none cannot be combined with other values"));
+    }
+    let mut saved: Vec<ScheduleNotify> = values
+        .iter()
+        .copied()
+        .filter(|value| *value != ScheduleNotify::None)
+        .collect();
+    saved.sort_unstable();
+    saved.dedup();
+    Ok(saved)
+}
+
+pub(crate) const THREAD_LIST_STATES: &[ThreadListState] = &[
+    ThreadListState::Idle,
+    ThreadListState::Live,
+    ThreadListState::Stopping,
+    ThreadListState::Preparing,
+    ThreadListState::Running,
+    ThreadListState::Waiting,
+    ThreadListState::RecoveryWait,
+    ThreadListState::Completed,
+    ThreadListState::Stopped,
+    ThreadListState::Failed,
+    ThreadListState::AwaitingYou,
+    ThreadListState::ActiveWork,
+    ThreadListState::OtherWork,
+];
+pub(crate) fn thread_list_state_name(state: ThreadListState) -> &'static str {
+    match state {
+        ThreadListState::Idle => "idle",
+        ThreadListState::Live => "live",
+        ThreadListState::Stopping => "stopping",
+        ThreadListState::Preparing => "preparing",
+        ThreadListState::Running => "running",
+        ThreadListState::Waiting => "waiting",
+        ThreadListState::RecoveryWait => "recovery_wait",
+        ThreadListState::Completed => "completed",
+        ThreadListState::Stopped => "stopped",
+        ThreadListState::Failed => "failed",
+        ThreadListState::AwaitingYou => "awaiting_you",
+        ThreadListState::ActiveWork => "active_work",
+        ThreadListState::OtherWork => "other_work",
     }
 }

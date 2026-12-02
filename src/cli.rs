@@ -1,6 +1,7 @@
 //! Human/model CLI syntax. Conversion produces the same typed operations as TUI.
+use crate::protocol::Validate;
 use crate::protocol::{self as wire, ApiError, ErrorCode};
-use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum};
+use clap::{Args, CommandFactory, Parser, Subcommand};
 use std::{
     future::Future,
     path::{Component, Path, PathBuf},
@@ -625,7 +626,7 @@ pub enum DraftCommand {
     List {
         #[arg(long)]
         thread: Option<String>,
-        #[arg(long, value_enum, default_value = "restorable")]
+        #[arg(long, value_parser = draft_list_kind_parser(), default_value = "restorable")]
         kind: wire::DraftListKind,
         #[arg(long, default_value_t = 50, value_parser = clap::value_parser!(u32).range(1..=200))]
         limit: u32,
@@ -853,7 +854,7 @@ pub enum ScheduleCommand {
         #[arg(long)]
         description: Option<String>,
         /// Owner notice to send to the Thread, repeatable; `none` clears them.
-        #[arg(long, value_enum)]
+        #[arg(long, value_parser = schedule_notify_parser())]
         notify: Vec<wire::ScheduleNotify>,
     },
     Enable {
@@ -895,7 +896,7 @@ pub struct ScheduleAddOptions {
     #[arg(long)]
     description: Option<String>,
     /// Owner notice to send to the Thread, repeatable; `skipped` sends one ordinary message per skipped occurrence.
-    #[arg(long, value_enum)]
+    #[arg(long, value_parser = schedule_notify_parser())]
     notify: Vec<wire::ScheduleNotify>,
     /// A single shell command string, interpreted by the owner's configured shell.
     #[arg(long, allow_hyphen_values = true)]
@@ -1199,7 +1200,7 @@ pub struct ListOptions {
     pub parent: Option<String>,
     /// Sort by created (default, newest first) or updated; --awaiting always uses created order.
     /// Created pages are live: refresh page 1 for Threads above the cursor. A new Thread below the cursor, for example after a clock rollback, can appear once on a later page.
-    #[arg(long, value_enum, default_value = "created")]
+    #[arg(long, value_parser = thread_list_order_parser(), default_value = "created")]
     pub order: wire::ThreadListOrder,
     #[arg(long,default_value_t=wire::DEFAULT_LIST_LIMIT)]
     pub limit: u32,
@@ -1211,10 +1212,10 @@ pub struct ListOptions {
     #[arg(long)]
     pub awaiting: Option<String>,
     /// Only Threads whose current list state matches; cannot be combined with --awaiting.
-    #[arg(long, value_enum)]
+    #[arg(long, value_parser = thread_list_state_parser())]
     pub state: Option<wire::ThreadListState>,
     /// Archived Threads: exclude (default, hidden), include, or only.
-    #[arg(long, value_enum, default_value_t = wire::ArchivedFilter::Exclude)]
+    #[arg(long, value_parser = archived_filter_parser(), default_value = "exclude")]
     pub archived: wire::ArchivedFilter,
     /// Only Threads carrying this tag; repeat for AND (at most 64). Follow the cursor even if a filtered page is empty.
     #[arg(long = "tag")]
@@ -1512,7 +1513,7 @@ pub struct MessageSendOptions {
     pub thread_id: Option<String>,
     /// Omitted: the next safe boundary. complete: when the Thread's live Run
     /// would complete, or immediately if none is live.
-    #[arg(long, value_enum)]
+    #[arg(long, value_parser = deliver_parser())]
     pub deliver: Option<wire::Deliver>,
     #[command(flatten)]
     pub text: TextOptions,
@@ -1527,7 +1528,7 @@ pub struct MessageListOptions {
     )]
     pub awaiting: bool,
     /// Select asks by reply state. Terminal states require --owed-by-thread or --to.
-    #[arg(long, value_enum)]
+    #[arg(long, value_parser = message_reply_state_parser())]
     pub reply_state: Option<wire::MessageListReplyState>,
     /// Requests received by this Thread (excludes named questions).
     #[arg(long = "owed-by-thread", conflicts_with = "to")]
@@ -1554,7 +1555,7 @@ pub struct MessageAskOptions {
     /// Thread whose reply you want (not your own). Omit to ask a person (--to human is the default).
     #[arg(long = "thread")]
     pub thread_id: Option<String>,
-    #[arg(long, value_enum, requires = "thread_id")]
+    #[arg(long, value_parser = deliver_parser(), requires = "thread_id")]
     pub deliver: Option<wire::Deliver>,
     #[command(flatten)]
     pub text: TextOptions,
@@ -1746,70 +1747,58 @@ pub struct HistoryReadOptions {
     #[arg(long)]
     pub encoding: Option<String>,
 }
-impl ValueEnum for wire::MessageListReplyState {
-    fn value_variants<'a>() -> &'a [Self] {
-        Self::VALUES
-    }
-    fn to_possible_value(&self) -> Option<clap::builder::PossibleValue> {
-        Some(clap::builder::PossibleValue::new(self.as_str()))
-    }
+fn wire_values<T: Copy + Send + Sync + 'static>(
+    values: &'static [T],
+    name: fn(T) -> &'static str,
+) -> impl clap::builder::TypedValueParser<Value = T> {
+    use clap::builder::{PossibleValuesParser, TypedValueParser};
+    PossibleValuesParser::new(values.iter().copied().map(name)).map(move |value| {
+        values
+            .iter()
+            .copied()
+            .find(|&candidate| name(candidate) == value)
+            .expect("possible values parser admits only mapped values")
+    })
 }
-impl ValueEnum for wire::ThreadListOrder {
-    fn value_variants<'a>() -> &'a [Self] {
-        &[Self::Updated, Self::Created]
-    }
-    fn to_possible_value(&self) -> Option<clap::builder::PossibleValue> {
-        Some(clap::builder::PossibleValue::new(match self {
-            Self::Updated => "updated",
-            Self::Created => "created",
-        }))
-    }
+fn message_reply_state_parser()
+-> impl clap::builder::TypedValueParser<Value = wire::MessageListReplyState> {
+    use wire::MessageListReplyState as T;
+    wire_values(T::VALUES, T::as_str)
 }
-impl ValueEnum for wire::ThreadListState {
-    fn value_variants<'a>() -> &'a [Self] {
-        Self::ALL
-    }
-    fn to_possible_value(&self) -> Option<clap::builder::PossibleValue> {
-        Some(clap::builder::PossibleValue::new(self.as_str()))
-    }
+fn thread_list_order_parser() -> impl clap::builder::TypedValueParser<Value = wire::ThreadListOrder>
+{
+    use wire::ThreadListOrder as T;
+    wire_values(&[T::Updated, T::Created], |value| match value {
+        T::Updated => "updated",
+        T::Created => "created",
+    })
 }
-impl ValueEnum for wire::ArchivedFilter {
-    fn value_variants<'a>() -> &'a [Self] {
-        &[Self::Exclude, Self::Include, Self::Only]
-    }
-    fn to_possible_value(&self) -> Option<clap::builder::PossibleValue> {
-        Some(clap::builder::PossibleValue::new(self.as_str()))
-    }
+fn thread_list_state_parser() -> impl clap::builder::TypedValueParser<Value = wire::ThreadListState>
+{
+    wire_values(wire::THREAD_LIST_STATES, wire::thread_list_state_name)
 }
-impl ValueEnum for wire::Deliver {
-    fn value_variants<'a>() -> &'a [Self] {
-        &[Self::Complete]
-    }
-    fn to_possible_value(&self) -> Option<clap::builder::PossibleValue> {
-        Some(clap::builder::PossibleValue::new(self.as_str()))
-    }
+fn archived_filter_parser() -> impl clap::builder::TypedValueParser<Value = wire::ArchivedFilter> {
+    use wire::ArchivedFilter as T;
+    wire_values(&[T::Exclude, T::Include, T::Only], T::as_str)
 }
-impl ValueEnum for wire::ScheduleNotify {
-    fn value_variants<'a>() -> &'a [Self] {
-        Self::VALUES
-    }
-    fn to_possible_value(&self) -> Option<clap::builder::PossibleValue> {
-        Some(clap::builder::PossibleValue::new(self.as_str()))
-    }
+fn deliver_parser() -> impl clap::builder::TypedValueParser<Value = wire::Deliver> {
+    use wire::Deliver as T;
+    wire_values(&[T::Complete], T::as_str)
 }
-impl ValueEnum for wire::HistoryRelation {
-    fn value_variants<'a>() -> &'a [Self] {
-        Self::VALUES
-    }
-    fn to_possible_value(&self) -> Option<clap::builder::PossibleValue> {
-        Some(clap::builder::PossibleValue::new(self.as_str()))
-    }
+fn schedule_notify_parser() -> impl clap::builder::TypedValueParser<Value = wire::ScheduleNotify> {
+    use wire::ScheduleNotify as T;
+    wire_values(T::VALUES, T::as_str)
+}
+fn history_relation_parser() -> impl clap::builder::TypedValueParser<Value = wire::HistoryRelation>
+{
+    use wire::HistoryRelation as T;
+    wire_values(T::VALUES, T::as_str)
 }
 #[derive(Debug, Clone, Args)]
 pub struct HistoryRelationsOptions {
     #[arg(long = "node")]
     pub node_id: String,
-    #[arg(long, value_enum)]
+    #[arg(long, value_parser = history_relation_parser())]
     pub relation: wire::HistoryRelation,
     #[arg(long, default_value_t = wire::DEFAULT_LIST_LIMIT)]
     pub limit: u32,
@@ -1863,13 +1852,9 @@ pub struct ShellWriteOptions {
 }
 // CLI spelling belongs here; protocol owns the vocabulary and wire names.
 pub type AttachmentType = wire::AttachmentKind;
-impl ValueEnum for wire::AttachmentKind {
-    fn value_variants<'a>() -> &'a [Self] {
-        Self::VALUES
-    }
-    fn to_possible_value(&self) -> Option<clap::builder::PossibleValue> {
-        Some(clap::builder::PossibleValue::new(self.as_str()))
-    }
+fn attachment_kind_parser() -> impl clap::builder::TypedValueParser<Value = wire::AttachmentKind> {
+    use wire::AttachmentKind as T;
+    wire_values(T::VALUES, T::as_str)
 }
 #[derive(Debug, Clone, Args)]
 pub struct AttachmentAddOptions {
@@ -1878,7 +1863,7 @@ pub struct AttachmentAddOptions {
     /// Paths to register together; repeat --path for each file.
     #[arg(long = "path", required = true)]
     pub paths: Vec<PathBuf>,
-    #[arg(long, value_enum)]
+    #[arg(long, value_parser = attachment_kind_parser())]
     pub kind: AttachmentType,
 }
 #[derive(Debug, Clone, Args)]
@@ -1886,7 +1871,7 @@ pub struct AttachOptions {
     #[arg(long = "thread")]
     pub thread_id: Option<String>,
     pub path: PathBuf,
-    #[arg(long, value_enum)]
+    #[arg(long, value_parser = attachment_kind_parser())]
     pub kind: AttachmentType,
 }
 #[derive(Debug, Clone, Args)]
@@ -1898,17 +1883,13 @@ pub struct AttachmentRemoveOptions {
 }
 // CLI spelling belongs here; protocol owns the vocabulary and wire names.
 pub type Scope = wire::IndexScope;
-impl ValueEnum for wire::IndexScope {
-    fn value_variants<'a>() -> &'a [Self] {
-        Self::VALUES
-    }
-    fn to_possible_value(&self) -> Option<clap::builder::PossibleValue> {
-        Some(clap::builder::PossibleValue::new(self.as_str()))
-    }
+fn index_scope_parser() -> impl clap::builder::TypedValueParser<Value = wire::IndexScope> {
+    use wire::IndexScope as T;
+    wire_values(T::VALUES, T::as_str)
 }
 #[derive(Debug, Clone, Args)]
 pub struct IndexOptions {
-    #[arg(long, value_enum)]
+    #[arg(long, value_parser = index_scope_parser())]
     pub scope: Option<Scope>,
     #[arg(long = "space")]
     pub space_id: Option<String>,
@@ -1925,7 +1906,7 @@ pub struct IndexOptions {
 }
 #[derive(Debug, Clone, Args)]
 pub struct IndexTargetOptions {
-    #[arg(long, value_enum)]
+    #[arg(long, value_parser = index_scope_parser())]
     pub scope: Option<Scope>,
     #[arg(long = "space")]
     pub space_id: Option<String>,
@@ -2024,16 +2005,13 @@ impl From<IndexOptions> for wire::IndexArgs {
 }
 // CLI spelling belongs here; protocol owns the vocabulary and wire names.
 pub type Category = wire::StorageCategory;
-impl ValueEnum for wire::StorageCategory {
-    fn value_variants<'a>() -> &'a [Self] {
-        Self::VALUES
-    }
-    fn to_possible_value(&self) -> Option<clap::builder::PossibleValue> {
-        Some(clap::builder::PossibleValue::new(match self {
-            Self::ManagedImages => "managed-images",
-            _ => self.as_str(),
-        }))
-    }
+fn storage_category_parser() -> impl clap::builder::TypedValueParser<Value = wire::StorageCategory>
+{
+    use wire::StorageCategory as T;
+    wire_values(T::VALUES, |value| match value {
+        T::ManagedImages => "managed-images",
+        _ => value.as_str(),
+    })
 }
 #[derive(Debug, Clone, Args)]
 pub struct VacuumOptions {
@@ -2044,7 +2022,7 @@ pub struct VacuumOptions {
 #[derive(Debug, Clone, Args)]
 pub struct StorageOptions {
     /// Category for collection; status always reports all categories.
-    #[arg(long, value_enum)]
+    #[arg(long, value_parser = storage_category_parser())]
     pub category: Option<Category>,
 }
 impl From<StorageOptions> for wire::StorageArgs {
@@ -3151,4 +3129,12 @@ impl From<ContextCommand> for wire::Command {
             }
         }
     }
+}
+
+fn draft_list_kind_parser() -> impl clap::builder::TypedValueParser<Value = wire::DraftListKind> {
+    use wire::DraftListKind as T;
+    wire_values(&[T::Restorable, T::Submitted], |value| match value {
+        T::Restorable => "restorable",
+        T::Submitted => "submitted",
+    })
 }

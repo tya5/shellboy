@@ -1,4 +1,12 @@
-use super::*;
+use crate::{
+    command_args::*,
+    execution::*,
+    layer::{LayerArgs, LayerListArgs},
+    receipt::OperationTarget,
+    service::*,
+};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "command", content = "args")]
@@ -244,4 +252,250 @@ pub enum Command {
     CredentialsClear(CredentialsClearArgs),
     #[serde(rename = "connection.test")]
     ConnectionTest(ConnectionTestArgs),
+}
+
+impl Command {
+    /// Canonical protocol name, independent from translated UI titles.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::DraftImage(_) => "draft.image",
+            Self::OwnerShutdown(_) => "owner.shutdown",
+            Self::DraftSave(_) => "draft.save",
+            Self::DraftGet(_) => "draft.get",
+            Self::DraftList(_) => "draft.list",
+            Self::DraftRestore(_) => "draft.restore",
+            Self::DraftSubmit(_) => "draft.submit",
+            Self::Status(_) => "status",
+            Self::ModelList(_) => "model.list",
+            Self::ThreadList(_) => "thread.list",
+            Self::ThreadGet(_) => "thread.get",
+            Self::LayerAdd(_) => "layer.add",
+            Self::LayerList(_) => "layer.list",
+            Self::LayerGet(_) => "layer.get",
+            Self::LayerUpdate(_) => "layer.update",
+            Self::LayerRemove(_) => "layer.remove",
+            Self::ThreadBranches(_) => "thread.branches",
+            Self::UsageGet(_) => "usage.get",
+            Self::CompactList(_) => "compact.list",
+            Self::ShellList(_) => "shell.list",
+            Self::ThreadCreate(_) => "thread.create",
+            Self::ThreadImport(_) => "thread.import",
+            Self::ThreadFork(_) => "thread.fork",
+            Self::ThreadDelete(_) => "thread.delete",
+            Self::ThreadDeletePreview(_) => "thread.delete_preview",
+            Self::ThreadDeleteSetPreview(_) => "thread.delete_set_preview",
+            Self::ThreadDeleteSet(_) => "thread.delete_set",
+            Self::ThreadPrune(_) => "thread.prune",
+            Self::ThreadRewind(_) => "thread.rewind",
+            Self::ThreadArchive(_) => "thread.archive",
+            Self::ThreadUnarchive(_) => "thread.unarchive",
+            Self::ThreadTag(_) => "thread.tag",
+            Self::ArtifactAdd(_) => "artifact.add",
+            Self::ArtifactUpdate(_) => "artifact.update",
+            Self::ArtifactList(_) => "artifact.list",
+            Self::ArtifactGet(_) => "artifact.get",
+            Self::ArtifactRemove(_) => "artifact.remove",
+            Self::ArtifactRead(_) => "artifact.read",
+            Self::ServiceAdd(_) => "service.add",
+            Self::ServiceList(_) => "service.list",
+            Self::ServiceGet(_) => "service.get",
+            Self::ServiceSet(_) => "service.set",
+            Self::ServiceEndpoint(_) => "service.endpoint",
+            Self::ServiceStart(_) => "service.start",
+            Self::ServiceStop(_) => "service.stop",
+            Self::ServiceRemove(_) => "service.remove",
+            Self::ContextAdd(_) => "context.add",
+            Self::ContextList(_) => "context.list",
+            Self::ContextGet(_) => "context.get",
+            Self::ContextSet(_) => "context.set",
+            Self::ContextRemove(_) => "context.remove",
+            Self::ScheduleAdd(_) => "schedule.add",
+            Self::ScheduleList(_) => "schedule.list",
+            Self::ScheduleSet(_) => "schedule.set",
+            Self::ScheduleEnable(_) => "schedule.enable",
+            Self::ScheduleDisable(_) => "schedule.disable",
+            Self::ScheduleRemove(_) => "schedule.remove",
+            Self::ThreadTags(_) => "thread.tags",
+            Self::ThreadCwds(_) => "thread.cwds",
+            Self::ThreadSet(_) => "thread.set",
+            Self::IdResolve(_) => "id.resolve",
+            Self::MessageReply(_) => "message.reply",
+            Self::MessageAsk(_) => "message.ask",
+            Self::MessageSend(_) => "message.send",
+            Self::MessageGet(_) => "message.get",
+            Self::MessageList(_) => "message.list",
+            Self::MessageRecipients(_) => "message.recipients",
+            Self::MessagePending(_) => "message.pending",
+            Self::MessageCancel(_) => "message.cancel",
+            Self::OperationGet(_) => "operation.get",
+            Self::OperationCancel(_) => "operation.cancel",
+            Self::RunGet(_) => "run.get",
+            Self::RunList(_) => "run.list",
+            Self::RunRetry(_) => "run.retry",
+            Self::RunStop(_) => "run.stop",
+            Self::TurnGet(_) => "turn.get",
+            Self::TurnList(_) => "turn.list",
+            Self::TurnInterrupt(_) => "turn.interrupt",
+            Self::Wait(_) => "wait",
+            Self::EventsWait(_) => "events.wait",
+            Self::HistoryList(_) => "history.list",
+            Self::HistoryWindow(_) => "history.window",
+            Self::HistoryRecall(_) => "history.recall",
+            Self::HistoryReceived(_) => "history.received",
+            Self::HistoryRead(_) => "history.read",
+            Self::HistorySearch(_) => "history.search",
+            Self::HistoryExport(_) => "history.export",
+            Self::HistoryRelations(_) => "history.relations",
+            Self::ShellGet(_) => "shell.get",
+            Self::ShellRead(_) => "shell.read",
+            Self::ShellWrite(_) => "shell.write",
+            Self::ShellEof(_) => "shell.eof",
+            Self::ShellBackground(_) => "shell.background",
+            Self::ShellStop(_) => "shell.stop",
+            Self::AttachmentAdd(_) => "attachment.add",
+            Self::AttachmentList(_) => "attachment.list",
+            Self::AttachmentReload(_) => "attachment.reload",
+            Self::AttachmentRemove(_) => "attachment.remove",
+            Self::CompactPreview(_) => "compact.preview",
+            Self::Compact(_) => "compact",
+            Self::ContextEdit(_) => "context.edit",
+            Self::IndexStatus(_) => "index.status",
+            Self::IndexPreview(_) => "index.preview",
+            Self::IndexBackfill(_) => "index.backfill",
+            Self::IndexRetry(_) => "index.retry",
+            Self::IndexRebuild(_) => "index.rebuild",
+            Self::IndexProbe(_) => "index.probe",
+            Self::IndexShrink(_) => "index.shrink",
+            Self::IndexRemove(_) => "index.remove",
+            Self::StorageStatus(_) => "storage.status",
+            Self::StorageCollect(_) => "storage.collect",
+            Self::ConfigGet(_) => "config.get",
+            Self::ConfigSet(_) => "config.set",
+            Self::ConfigAdopt(_) => "config.adopt",
+            Self::DocsSourceList(_) => "docs.source.list",
+            Self::DocsSourceAdd(_) => "docs.source.add",
+            Self::DocsSourceRemove(_) => "docs.source.remove",
+            Self::CredentialsSet(_) => "credentials.set",
+            Self::CredentialsClear(_) => "credentials.clear",
+            Self::ConnectionTest(_) => "connection.test",
+        }
+    }
+    /// Observes targets without changing their state; receipt metadata and API cost are separate.
+    pub fn is_read_only(&self) -> bool {
+        match self {
+            Self::LayerList(_) | Self::LayerGet(_) => true,
+            Self::LayerAdd(_) | Self::LayerUpdate(_) | Self::LayerRemove(_) => false,
+            Self::OperationCancel(_) => false,
+            Self::TurnInterrupt(_) | Self::ShellBackground(_) => false,
+            Self::DraftGet(_) | Self::DraftList(_) | Self::DraftRestore(_) => true,
+            Self::DraftSave(_) | Self::DraftSubmit(_) => false,
+            Self::ArtifactAdd(_)
+            | Self::ArtifactUpdate(_)
+            | Self::ArtifactRemove(_)
+            | Self::ContextAdd(_)
+            | Self::ContextSet(_)
+            | Self::ContextRemove(_)
+            | Self::ScheduleAdd(_)
+            | Self::ScheduleSet(_)
+            | Self::ScheduleEnable(_)
+            | Self::ScheduleDisable(_)
+            | Self::ScheduleRemove(_)
+            | Self::ServiceSet(_)
+            | Self::ServiceAdd(_)
+            | Self::ServiceStart(_)
+            | Self::ServiceStop(_)
+            | Self::ServiceRemove(_) => false,
+            Self::Status(_)
+            | Self::ModelList(_)
+            | Self::ThreadList(_)
+            | Self::ThreadGet(_)
+            | Self::ThreadBranches(_)
+            | Self::ArtifactList(_)
+            | Self::ArtifactGet(_)
+            | Self::ArtifactRead(_)
+            | Self::ServiceEndpoint(_)
+            | Self::ContextList(_)
+            | Self::ContextGet(_)
+            | Self::ScheduleList(_)
+            | Self::ServiceList(_)
+            | Self::ServiceGet(_)
+            | Self::ThreadTags(_)
+            | Self::ThreadCwds(_)
+            | Self::CompactList(_)
+            | Self::CompactPreview(_)
+            | Self::ShellList(_)
+            | Self::UsageGet(_)
+            | Self::ThreadDeletePreview(_)
+            | Self::ThreadDeleteSetPreview(_)
+            | Self::MessageGet(_)
+            | Self::MessageList(_)
+            | Self::MessageRecipients(_)
+            | Self::MessagePending(_)
+            | Self::IdResolve(_)
+            | Self::OperationGet(_)
+            | Self::RunGet(_)
+            | Self::RunList(_)
+            | Self::TurnGet(_)
+            | Self::TurnList(_)
+            | Self::HistoryList(_)
+            | Self::HistoryWindow(_)
+            | Self::HistoryRecall(_)
+            | Self::HistoryReceived(_)
+            | Self::HistoryRead(_)
+            | Self::HistorySearch(_)
+            | Self::HistoryExport(_)
+            | Self::HistoryRelations(_)
+            | Self::ShellGet(_)
+            | Self::ShellRead(_)
+            | Self::AttachmentReload(_)
+            | Self::AttachmentList(_)
+            | Self::EventsWait(_)
+            | Self::IndexStatus(_)
+            | Self::IndexPreview(_)
+            | Self::StorageStatus(_)
+            | Self::ConnectionTest(_)
+            | Self::DocsSourceList(_)
+            | Self::ConfigGet(_) => true,
+            Self::DraftImage(_) => false,
+            Self::OwnerShutdown(_)
+            | Self::ThreadImport(_)
+            | Self::ThreadCreate(_)
+            | Self::ThreadFork(_)
+            | Self::ThreadDelete(_)
+            | Self::ThreadDeleteSet(_)
+            | Self::ThreadPrune(_)
+            | Self::ThreadRewind(_)
+            | Self::ThreadArchive(_)
+            | Self::ThreadTag(_)
+            | Self::ThreadUnarchive(_)
+            | Self::ThreadSet(_)
+            | Self::MessageReply(_)
+            | Self::MessageSend(_)
+            | Self::MessageAsk(_)
+            | Self::MessageCancel(_)
+            | Self::RunRetry(_)
+            | Self::RunStop(_)
+            | Self::Wait(_)
+            | Self::ShellWrite(_)
+            | Self::ShellEof(_)
+            | Self::ShellStop(_)
+            | Self::AttachmentAdd(_)
+            | Self::AttachmentRemove(_)
+            | Self::Compact(_)
+            | Self::ContextEdit(_)
+            | Self::IndexBackfill(_)
+            | Self::IndexRetry(_)
+            | Self::IndexRebuild(_)
+            | Self::IndexProbe(_)
+            | Self::IndexShrink(_)
+            | Self::IndexRemove(_)
+            | Self::StorageCollect(_)
+            | Self::DocsSourceAdd(_)
+            | Self::DocsSourceRemove(_)
+            | Self::ConfigSet(_)
+            | Self::ConfigAdopt(_)
+            | Self::CredentialsSet(_)
+            | Self::CredentialsClear(_) => false,
+        }
+    }
 }

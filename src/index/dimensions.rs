@@ -1,5 +1,6 @@
 //! Explicit request modes and one-input candidate validation on existing metadata.
 use super::*;
+use crate::protocol::Validate;
 use crate::protocol::{IndexProbeArgs, IndexProbeObservation};
 
 #[derive(Clone, Serialize, Deserialize)]
