@@ -2,16 +2,16 @@
 use serde_json::Value;
 use std::collections::HashSet;
 
-pub(crate) struct Part<'a> {
+pub struct Part<'a> {
     pub text: &'a str,
     pub start: usize,
     pub end: usize,
 }
-pub(crate) struct Decoded<'a> {
+pub struct Decoded<'a> {
     pub body: &'a str,
     pub parts: Vec<Part<'a>>,
 }
-pub(crate) fn decode(payload: &Value) -> Option<Decoded<'_>> {
+pub fn decode(payload: &Value) -> Option<Decoded<'_>> {
     if payload.get("summary_format")?.as_str()? != "shellboy-summary-v1" {
         return None;
     }
@@ -42,7 +42,7 @@ pub(crate) fn decode(payload: &Value) -> Option<Decoded<'_>> {
     let body = content[0].get("text")?.as_str()?;
     let mut leaves = 0;
     let mut same = true;
-    crate::shared::payload::visit(payload, |leaf| {
+    crate::payload::visit(payload, |leaf| {
         leaves += 1;
         same &= leaf.text == body;
     });

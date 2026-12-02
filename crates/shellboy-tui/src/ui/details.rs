@@ -1698,7 +1698,7 @@ impl Details {
                                 } else {
                                     ": "
                                 },
-                                safe(&field.localized_value(language))
+                                safe(&crate::presentation::localized_value(&field, language))
                             ),
                             body.width,
                         )
@@ -3052,7 +3052,7 @@ mod tests {
         let mut rendered = Vec::new();
         for language in [En, Ja] {
             set_terminal_width(Some(2));
-            let label = field.localized_value(language);
+            let label = crate::presentation::localized_value(&field, language);
             let mut terminal = Terminal::new(TestBackend::new(120, 32)).unwrap();
             terminal
                 .draw(|frame| {
