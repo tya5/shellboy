@@ -2,8 +2,21 @@
 pub use shellboy_protocol::notification::{
     InstructionObservation, NotificationDescriptor, NotificationSetting, NotificationTerminal,
 };
+mod schema;
+pub use schema::schema_json;
 mod sender;
 pub use sender::{MessageSender, SenderKind, validate_sender_label};
+
+pub use shellboy_protocol::origin::{Origin, OriginIdentity};
+pub use shellboy_protocol::states::{
+    Assignment, AttachmentKind, AttemptState, ContextEditAction, DeliveryStatus, ErrorCode,
+    EventsWaitStatus, HistoryDisplayOmission, HistoryExportReferenceScope, HistoryExportRole,
+    HistoryItemUnavailableReason, HistoryNodeAvailability, HistoryRelation, IdKind, IndexJobState,
+    IndexScope, IndexUnverifiedReason, ManagedFileState, MessageCancelOutcome,
+    MessageListReplyState, RunState, RunStopSettlementFailure, ShellState, ShellWriteStatus,
+    StorageAdvisoryReason, StorageCategory, ThreadActivityErrorKind, ThreadAvailability, TurnState,
+    WaitStatus,
+};
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use schemars::JsonSchema;
@@ -33,156 +46,6 @@ pub const DEFAULT_SEARCH_LIMIT: u32 = 10;
 pub const MAX_SEARCH_LIMIT: u32 = 50;
 pub const DEFAULT_WAIT_TIMEOUT_MS: u64 = 30_000;
 pub const DEFAULT_ENCODING: &str = "UTF-8";
-
-/// JSON Schema document for the stable RPC envelope and its generated wire types.
-fn operation_result_schemas(
-    generator: &mut schemars::generate::SchemaGenerator,
-) -> serde_json::Value {
-    let mut results = serde_json::Map::new();
-    macro_rules! opaque {
-        ($name:literal) => {
-            results.insert($name.to_owned(), serde_json::Value::Bool(true));
-        };
-    }
-    macro_rules! result {
-        ($name:literal, $ty:ty) => {
-            results.insert(
-                $name.to_owned(),
-                serde_json::to_value(generator.root_schema_for::<$ty>())
-                    .expect("schema serializes"),
-            );
-        };
-    }
-    result!("draft.image", DraftImageResult);
-    result!("owner.shutdown", Accepted);
-    result!("draft.save", DraftSaveResult);
-    result!("draft.get", DraftState);
-    result!("draft.list", DraftListPage);
-    result!("draft.restore", crate::shared::draft::DraftSnapshot);
-    result!("draft.submit", MessageAccepted);
-    result!("status", StatusResult);
-    result!("model.list", ModelListResult);
-    result!("thread.list", ThreadListPage);
-    result!("history.export", HistoryExportPage);
-    result!("thread.get", ThreadDetails);
-    result!("layer.add", LayerResult);
-    result!("layer.list", Page<Value>);
-    result!("layer.get", LayerResult);
-    result!("layer.update", LayerResult);
-    result!("layer.remove", LayerResult);
-    result!(
-        "thread.branches",
-        crate::history::branches::BranchListResult
-    );
-    result!("usage.get", UsageGetResult);
-    result!("compact.list", CompactListResult);
-    result!("shell.list", ShellListResult);
-    opaque!("thread.create");
-    result!("thread.import", ThreadImportResult);
-    opaque!("thread.fork");
-    result!("thread.delete", ThreadDeleteResult);
-    opaque!("thread.delete_preview");
-    opaque!("thread.delete_set_preview");
-    result!("thread.delete_set", Accepted);
-    opaque!("thread.prune");
-    opaque!("thread.rewind");
-    result!("thread.archive", ThreadArchiveResult);
-    result!("thread.unarchive", ThreadUnarchiveResult);
-    opaque!("thread.tag");
-    result!("thread.tags", RecordPage<String, NoListFilters>);
-    result!("artifact.add", ArtifactSelected);
-    result!("artifact.update", ArtifactSelected);
-    result!("artifact.list", RecordPage<ArtifactSummary, ArtifactListFilter>);
-    result!("artifact.get", ArtifactGetResult);
-    result!("artifact.remove", Accepted);
-    result!("artifact.read", ArtifactContent);
-    opaque!("service.get");
-    opaque!("service.set");
-    result!("service.endpoint", ServiceEndpoint);
-    opaque!("schedule.add");
-    opaque!("schedule.list");
-    opaque!("service.add");
-    opaque!("service.list");
-    opaque!("service.start");
-    opaque!("service.stop");
-    opaque!("service.remove");
-    opaque!("schedule.set");
-    opaque!("schedule.enable");
-    opaque!("schedule.disable");
-    opaque!("schedule.remove");
-    opaque!("service.add");
-    opaque!("service.list");
-    opaque!("service.start");
-    opaque!("service.stop");
-    opaque!("service.remove");
-
-    result!("thread.cwds", RecordPage<String, NoListFilters>);
-    result!("thread.set", ThreadDetails);
-    result!("id.resolve", IdResolveResult);
-    result!("message.ask", MessageAccepted);
-    result!("message.reply", MessageReplied);
-    result!("message.send", MessageAccepted);
-    result!("message.get", MessageGetResult);
-    result!("message.list", MessageListPage);
-    result!("message.pending", MessagePendingResult);
-    result!("message.recipients", MessageRecipientsPage);
-    result!("message.cancel", MessageCancelResult);
-    result!("operation.get", OperationReceiptDetails);
-    result!("operation.cancel", OperationCancelResult);
-    result!("run.get", RunDetails);
-    result!("run.list", RunListResult);
-    opaque!("run.retry");
-    opaque!("run.stop");
-    result!("turn.get", TurnDetails);
-    result!("turn.list", TurnListResult);
-    result!("turn.interrupt", TurnInterruptResult);
-    result!("wait", WaitResult);
-    result!("events.wait", EventsWaitResult);
-    result!("history.list", HistoryListPage);
-    result!("history.window", HistoryWindow);
-    result!("history.recall", HistoryRecallResult);
-    result!("history.received", HistoryReceivedPage);
-    result!("history.read", HistoryReadResult);
-    result!("history.search", Page<SearchMatch>);
-    result!("history.relations", RelationListPage);
-    result!("shell.get", ShellDetails);
-    result!("shell.read", ShellOutput);
-    result!("shell.write", ShellWriteResult);
-    result!("shell.eof", Accepted);
-    result!("shell.background", ShellBackgroundResult);
-    result!("shell.stop", ShellStopResult);
-    result!("attachment.add", Vec<AttachmentDetails>);
-    result!("attachment.list", RecordPage<AttachmentDetails, ThreadScopeFilter>);
-    result!("attachment.reload", AttachmentReloadResult);
-    result!("attachment.remove", AttachmentRemoveResult);
-    opaque!("compact.preview");
-    opaque!("compact");
-    opaque!("context.add");
-    opaque!("context.edit");
-    opaque!("context.get");
-    opaque!("context.list");
-    opaque!("context.remove");
-    opaque!("context.set");
-    result!("index.status", IndexStatus);
-    opaque!("index.preview");
-    opaque!("index.backfill");
-    opaque!("index.retry");
-    opaque!("index.rebuild");
-    result!("index.probe", IndexProbeObservation);
-    result!("index.shrink", IndexShrinkStatus);
-    opaque!("index.remove");
-    result!("storage.status", StorageStatus);
-    opaque!("storage.collect");
-    result!("config.get", ConfigGetResult);
-    result!("docs.source.list", DocsSourceListResult);
-    result!("docs.source.add", DocsSourceAddResult);
-    result!("docs.source.remove", DocsSourceRemoveResult);
-    result!("config.set", ConfigSetResult);
-    result!("credentials.set", CredentialsSetResult);
-    result!("credentials.clear", CredentialsClearResult);
-    opaque!("connection.test");
-    serde_json::Value::Object(results)
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct ShellBackgroundResult {
@@ -250,291 +113,6 @@ pub enum OperationReceiptDownstream {
         result_uncertain: Option<bool>,
     },
 }
-
-pub fn schema_json() -> String {
-    let mut settings = schemars::generate::SchemaSettings::draft2020_12();
-    settings.definitions_path = "/definitions".into();
-    let mut generator = settings.into_generator();
-    let mut definitions = serde_json::Map::new();
-    macro_rules! add_root {
-        ($name:literal, $ty:ty) => {
-            definitions.insert(
-                $name.to_owned(),
-                serde_json::to_value(generator.root_schema_for::<$ty>())
-                    .expect("schema serializes"),
-            );
-        };
-    }
-    let command_schema = generator.root_schema_for::<Command>();
-    let command_schema_value = serde_json::to_value(&command_schema).expect("schema serializes");
-    definitions.insert("Command".into(), command_schema_value.clone());
-    let mut request_options = command_schema_value
-        .as_object()
-        .and_then(|object| object.get("oneOf"))
-        .and_then(serde_json::Value::as_array)
-        .expect("command is an adjacently tagged enum")
-        .clone();
-    for option in &mut request_options {
-        let variant = option
-            .as_object_mut()
-            .expect("command variant is an object");
-        let properties = variant
-            .get_mut("properties")
-            .and_then(serde_json::Value::as_object_mut)
-            .expect("command variant has properties");
-        properties.insert(
-            "protocol_version".into(),
-            serde_json::json!({"type":"integer","format":"uint32","minimum":0}),
-        );
-        properties.insert(
-            "operation_id".into(),
-            serde_json::json!({"type":"string","minLength":1}),
-        );
-        properties.insert("origin".into(), serde_json::Value::Bool(true));
-        variant.insert(
-            "additionalProperties".into(),
-            serde_json::Value::Bool(false),
-        );
-        let required = variant
-            .get_mut("required")
-            .and_then(serde_json::Value::as_array_mut)
-            .expect("command variant has required fields");
-        required.extend(
-            ["protocol_version", "operation_id"]
-                .into_iter()
-                .map(serde_json::Value::from),
-        );
-        required.sort_by(|a, b| a.as_str().cmp(&b.as_str()));
-        required.dedup();
-    }
-    let request = serde_json::json!({"oneOf": request_options});
-    definitions.insert("Request".into(), request);
-    add_root!("Response", Response<Value>);
-    definitions.insert("Command".into(), command_schema_value);
-    add_root!("Error", ApiError);
-    add_root!("Origin", Origin);
-    add_root!("PageCursor", PageCursor);
-    add_root!("EventCursor", EventCursor);
-    add_root!("EventsWaitResult", EventsWaitResult);
-    add_root!("Hello", crate::ipc::Hello);
-    add_root!("Welcome", crate::ipc::Welcome);
-    add_root!("Endpoint", crate::app::Endpoint);
-    add_root!("Accepted", Accepted);
-    add_root!("ModelListResult", ModelListResult);
-    add_root!("MessageAccepted", MessageAccepted);
-    add_root!("MessageCancelResult", MessageCancelResult);
-    add_root!("Page", ThreadListPage);
-    add_root!("ThreadSummary", ThreadSummary);
-    add_root!("ThreadDetails", ThreadDetails);
-    add_root!("ThreadActivity", ThreadActivity);
-    add_root!("MessageDetails", MessageDetails);
-    add_root!("RunDetails", RunDetails);
-    add_root!("TurnDetails", TurnDetails);
-    add_root!("WaitResult", WaitResult);
-    add_root!("HistorySnippet", HistorySnippet);
-    add_root!("HistoryWindow", HistoryWindow);
-    add_root!("HistoryRecallResult", HistoryRecallResult);
-    add_root!("HistoryBody", HistoryBody);
-    add_root!("SearchMatch", SearchMatch);
-    add_root!("RelationItem", RelationItem);
-    add_root!("ShellDetails", ShellDetails);
-    add_root!("ShellOutput", ShellOutput);
-    add_root!("ShellWriteStatus", ShellWriteStatus);
-    add_root!("ShellWriteResult", ShellWriteResult);
-    add_root!("AttachmentDetails", AttachmentDetails);
-    add_root!("IndexStatus", IndexStatus);
-    add_root!("IndexProbeObservation", IndexProbeObservation);
-    add_root!("IndexShrinkStatus", IndexShrinkStatus);
-    add_root!("StorageStatus", StorageStatus);
-    add_root!("StatusSnapshot", crate::status::StatusSnapshot);
-    add_root!("WorkItem", crate::status::WorkItem);
-    add_root!("ResponseNodeRef", crate::status::ResponseNodeRef);
-    add_root!("StatusFilters", crate::status::StatusFilters);
-    add_root!("StatusTarget", StatusTarget);
-    add_root!("StatusReply", StatusReply);
-    add_root!("ReceiptBudget", ReceiptBudget);
-    add_root!("StatusResult", StatusResult);
-    add_root!("StatusMemoryResult", StatusMemoryResult);
-    add_root!("StatusMemoryProcess", StatusMemoryProcess);
-    add_root!("StatusMemoryCache", StatusMemoryCache);
-    add_root!("StatusMemoryMetric", StatusMemoryMetric);
-    add_root!("ShellListItem", ShellListItem);
-    add_root!("ShellWait", ShellWait);
-    add_root!("ShellListResult", ShellListResult);
-    add_root!("TimeWindowResult", TimeWindowResult);
-    add_root!("UsageNumber", UsageNumber);
-    add_root!("UsageAttemptTotals", UsageAttemptTotals);
-    add_root!("UsageAttemptPeriod", UsageAttemptPeriod);
-    add_root!("UsageCoverage", UsageCoverage);
-    add_root!("UsageTiming", UsageTiming);
-    add_root!("UsageActiveAttempt", UsageActiveAttempt);
-    add_root!("UsageActive", UsageActive);
-    add_root!("CompactionUsageResult", CompactionUsageResult);
-    add_root!("UsageAggregateResult", UsageAggregateResult);
-    add_root!("PromptCacheDiagnostics", PromptCacheDiagnostics);
-    add_root!("UsageAttemptPayload", UsageAttemptPayload);
-    add_root!("UsageInputTokenDetails", UsageInputTokenDetails);
-    add_root!("UsageOutputTokenDetails", UsageOutputTokenDetails);
-    add_root!("UsageInputBytes", UsageInputBytes);
-    add_root!("UsageAttemptResult", UsageAttemptResult);
-    add_root!("UsageBreakdownCoverage", UsageBreakdownCoverage);
-    add_root!("UsageBreakdownCache", UsageBreakdownCache);
-    add_root!("UsageBreakdownItem", UsageBreakdownItem);
-    add_root!("UsageBreakdownResult", UsageBreakdownResult);
-    add_root!("UsageGetResult", UsageGetResult);
-    add_root!("ConfigLoadedView", ConfigLoadedView);
-    add_root!("ConfigFileView", ConfigFileView);
-    add_root!("ConfigCredentialsFileView", ConfigCredentialsFileView);
-    add_root!("ConfigRestartView", ConfigRestartView);
-    add_root!("ConfigGetResult", ConfigGetResult);
-    add_root!("OperationStability", crate::shared::operations::Stability);
-    let operation_results = operation_result_schemas(&mut generator);
-    for (name, schema) in generator.take_definitions(false) {
-        definitions.entry(name).or_insert(schema);
-    }
-    // Every fragment shares the document root, so keep referenced definitions there.
-    fn remove_nested_definitions(value: &mut serde_json::Value) {
-        match value {
-            serde_json::Value::Object(object) => {
-                object.remove("definitions");
-                for child in object.values_mut() {
-                    remove_nested_definitions(child);
-                }
-            }
-            serde_json::Value::Array(items) => {
-                for child in items {
-                    remove_nested_definitions(child);
-                }
-            }
-            _ => {}
-        }
-    }
-    for schema in definitions.values_mut() {
-        remove_nested_definitions(schema);
-    }
-    let mut operation_results = operation_results;
-    remove_nested_definitions(&mut operation_results);
-    let document = serde_json::json!({
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "$id": format!("https://shellboy.dev/schema/protocol-v{PROTOCOL_VERSION}.json"),
-        "title": format!("Shellboy local RPC protocol v{PROTOCOL_VERSION}"),
-        "protocol_version": PROTOCOL_VERSION,
-        "capabilities": PROTOCOL_CAPABILITIES,
-        "operation_results": operation_results,
-        "operation_stability": crate::cli_catalogue::experimental_operations(),
-        "opaque_result_note": "A true operation schema means the result is opaque JSON, not yet represented by a stable Rust result record.",
-        "definitions": definitions
-    });
-    serde_json::to_string_pretty(&document).expect("schema document serializes")
-}
-
-macro_rules! states {
-    ($name:ident { $($variant:ident => $wire:literal),+ $(,)? }) => {
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-        pub enum $name { $(#[serde(rename = $wire)] $variant),+ }
-        impl $name {
-            pub const VALUES: &'static [Self] = &[$(Self::$variant),+];
-            pub const NAMES: &'static [&'static str] = &[$($wire),+];
-            pub const fn as_str(self) -> &'static str {
-                match self { $(Self::$variant => $wire),+ }
-            }
-            pub fn parse(value: &str) -> Option<Self> {
-                match value { $($wire => Some(Self::$variant)),+, _ => None }
-            }
-        }
-    };
-    ($name:ident { $($variant:ident),+ $(,)? }) => {
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-        #[serde(rename_all = "snake_case")]
-        pub enum $name { $($variant),+ }
-    };
-}
-states!(ErrorCode {
-    InvalidArgument,
-    SelfWait,
-    ConfigInvalid,
-    AppNotRunning,
-    ProtocolMismatch,
-    ThreadNotFound,
-    TargetUnavailable,
-    NotFound,
-    OperationConflict,
-    OperationExpired,
-    OperationNotFound,
-    InvalidState,
-    PreviewStale,
-    CursorExpired,
-    CursorEncodingMismatch,
-    OutputExpired,
-    InputLimit,
-    ReplyLimit,
-    StorageLimit,
-    SaveFailed,
-    IoFailed,
-    ModelAuth,
-    ModelRequestRejected,
-    ModelRequestFailed
-});
-states!(RunState {
-    Live,
-    Stopping,
-    Stopped,
-    Completed,
-    Failed
-});
-states!(TurnState {
-    Preparing,
-    Running,
-    Waiting,
-    RecoveryWait,
-    Completed,
-    Stopped,
-    Failed
-});
-states!(AttemptState {
-    Preparing,
-    Inflight,
-    Completed,
-    Failed,
-    Incomplete,
-    Cancelled
-});
-states!(ShellState {
-    Starting,
-    Running,
-    Stopping,
-    Exited,
-    Failed,
-    Stopped
-});
-states!(DeliveryStatus {
-    Accepted,
-    Held,
-    Applied,
-    Cancelled
-});
-states!(Assignment {
-    NewRun,
-    NewTurn,
-    ExistingTurn,
-    Pending
-});
-states!(WaitStatus {
-    Satisfied,
-    Cancelled,
-    Timeout,
-    Interrupted,
-    RecoveryWait,
-    Unavailable
-});
-states!(EventsWaitStatus {
-    Baseline => "baseline", Changed => "changed", Text => "text", Timeout => "timeout", ResyncRequired => "resync_required"
-});
-states!(AttachmentKind { Image => "image", File => "file" });
-states!(StorageCategory {
-    Raw => "raw", ManagedImages => "managed_images", History => "history", Index => "index", All => "all"
-});
-states!(IndexScope { Threads => "threads", All => "all" });
 
 #[derive(
     Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema, thiserror::Error,
@@ -636,47 +214,6 @@ fn nonempty(value: &str, field: &str) -> Result<(), ApiError> {
 }
 fn optional_nonempty(value: Option<&str>, field: &str) -> Result<(), ApiError> {
     value.map_or(Ok(()), |v| nonempty(v, field))
-}
-
-/// Token is deliberately excluded from Debug to avoid logging shell credentials.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct Origin {
-    pub instance_id: String,
-    pub thread_id: String,
-    pub run_id: String,
-    pub turn_id: String,
-    pub execution_id: String,
-    pub token: String,
-}
-/// Credential-free provenance for persistence and human/model projections.
-/// This is not an authentication credential: only `Origin` can cross the IPC
-/// authentication boundary, where its token is checked against issued origins.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct OriginIdentity {
-    pub instance_id: String,
-    pub thread_id: String,
-    pub run_id: String,
-    pub turn_id: String,
-    pub execution_id: String,
-}
-impl Origin {
-    pub fn identity(&self) -> OriginIdentity {
-        OriginIdentity {
-            instance_id: self.instance_id.clone(),
-            thread_id: self.thread_id.clone(),
-            run_id: self.run_id.clone(),
-            turn_id: self.turn_id.clone(),
-            execution_id: self.execution_id.clone(),
-        }
-    }
-}
-impl std::fmt::Debug for Origin {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Origin")
-            .field("instance_id", &self.instance_id)
-            .field("execution_id", &self.execution_id)
-            .finish_non_exhaustive()
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
@@ -1005,14 +542,6 @@ args!(AttachmentListArgs { #[serde(default, skip_serializing_if = "Option::is_no
 args!(#[derive(Default)] UsageGetArgs { #[serde(default)] attempt_id: Option<Box<str>>, #[serde(default)] since: Option<Box<str>>, #[serde(default)] since_node_id: Option<Box<str>>, #[serde(default)] until: Option<String>, #[serde(default)] thread_id: Option<Box<str>>, #[serde(default)] run_id: Option<String>, #[serde(default)] turn_id: Option<String>, #[serde(default)] include_children: bool, #[serde(default)] group_by: Option<Box<str>>, #[serde(default)] timezone: Option<Box<str>>, #[serde(default)] limit: Option<u32>, #[serde(default)] cursor: Option<Box<str>> });
 args!(CompactListArgs { #[serde(default)] thread_id:Option<String>, #[serde(default)] since:Option<String>, #[serde(default)] until:Option<String>, #[serde(default="list_limit")] limit:u32 });
 args!(ShellListArgs { #[serde(default, skip_serializing_if = "Option::is_none")] execution_ids: Option<Vec<String>>, #[serde(default, skip_serializing_if = "Option::is_none")] active_run_ids: Option<Vec<String>>, #[serde(default)] thread_id:Option<String>, #[serde(default)] since:Option<String>, #[serde(default)] until:Option<String>, #[serde(default)] command_contains:Option<String>, #[serde(default)] state:Option<String>, #[serde(default)] exit_code:Option<i32>, #[serde(default="list_limit")] limit:u32, #[serde(default)] cursor:Option<String> });
-states!(ContextEditAction {
-    Spill,
-    Summary,
-    Trim,
-    Omit,
-    Restore,
-    Maximal
-});
 args!(ContextEditArgs {
     #[serde(default)] thread_id: Option<String>,
     action: ContextEditAction,
@@ -1225,7 +754,6 @@ args!(MessageRecipientsArgs {
     #[serde(default = "list_limit")] limit: u32,
     #[serde(default)] cursor: Option<String>,
 });
-states!(MessageListReplyState { Awaiting => "awaiting", Replied => "replied", Withdrawn => "withdrawn", Ignored => "ignored" });
 args!(MessageListArgs { #[serde(default, skip_serializing_if = "Option::is_none")] reply_state: Option<MessageListReplyState>, #[serde(default)] owed_by_thread_id: Option<String>, #[serde(default)] asked_by_thread_id: Option<String>, #[serde(default)] to: Option<String>, #[serde(default = "list_limit")] limit: u32, #[serde(default)] cursor: Option<String> });
 args!(MessageAskArgs {
     #[serde(default, skip_serializing_if = "is_false")] human: bool,
@@ -1290,27 +818,12 @@ args!(MessageReplyArgs {
     #[serde(default, skip_serializing_if = "Option::is_none")] sender_label: Option<String>,
 });
 args!(MessageCancelArgs { message_ids: Vec<String> });
-states!(MessageCancelOutcome {
-    ReplyCancelled,
-    Cancelled,
-    AlreadyCancelled,
-    AlreadyAdmitted,
-    NotFound,
-    Forbidden,
-    Unavailable
-});
 record!(MessageCancelItem { message_id: String, outcome: MessageCancelOutcome,
     #[serde(default, skip_serializing_if = "Option::is_none")] thread_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")] archive_draft_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")] archive_order: Option<u32>
 });
 record!(MessageCancelResult { items: Vec<MessageCancelItem> });
-states!(IdKind {
-    Thread,
-    Message,
-    Run,
-    ShellExecution
-});
 args!(IdResolveArgs {
     kind: IdKind,
     prefix: String,
@@ -1766,9 +1279,6 @@ impl Default for HistorySearchArgs {
         }
     }
 }
-states!(HistoryRelation {
-    Previous => "previous", Next => "next", Sources => "sources", Replacements => "replacements"
-});
 args!(HistoryExportArgs {thread_id: String, #[serde(default = "list_limit")] limit: u32, #[serde(default)] cursor: Option<String> });
 record!(HistoryExportPage {items: Vec<HistoryExportRecord>, next_cursor: Option<String>, change_position: u64});
 record!(HistoryExportNode {id: String, order: i64, current_ordinal: Option<i64>, #[serde(skip_serializing_if = "Option::is_none")] payload_json: Option<String>, #[serde(default, skip_serializing_if = "Vec::is_empty")] import_origins: Vec<ImportOrigin>, provenance: NodeProvenance});
@@ -1783,7 +1293,6 @@ record!(HistoryExportReference {
     id: String,
     scope: HistoryExportReferenceScope
 });
-states!(HistoryExportReferenceScope { Internal => "internal", External => "external", Missing => "missing" });
 record!(HistoryExportGroup {id: String, state: String, sources: Vec<HistoryExportSource>});
 record!(HistoryExportSource {
     ordinal: i64,
@@ -1794,7 +1303,6 @@ record!(HistoryExportMembership {
     ordinal: i64,
     output: HistoryExportReference
 });
-states!(HistoryExportRole { Current => "current", ReplacedSource => "replaced_source" });
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum HistoryExportRecord {
@@ -2598,7 +2106,6 @@ record!(ThreadListFilters {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")] cwd_omitted: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")] query_omitted: bool,
 });
-states!(ThreadAvailability { Available => "available", Deleted => "deleted", Missing => "missing" });
 record!(ThreadAvailabilityEntry {
     thread_id: String,
     availability: ThreadAvailability
@@ -2938,10 +2445,6 @@ record!(ThreadActivityRetryExhausted {
     limit: u32
 });
 // The Turn's saved recovery reason is exactly this attempt's model error.
-states!(ThreadActivityErrorKind {
-    ModelRequest,
-    ModelContextLimit
-});
 record!(ThreadActivityCompaction {
     input_tokens: u64,
     threshold: u64,
@@ -2989,7 +2492,6 @@ args!(
 pub enum RunStopReason {
     ModelRequestCeilingReached { requests_used: u32 },
 }
-states!(RunStopSettlementFailure { Storage => "storage", Invariant => "invariant" });
 record!(RunModelRequests {
     ceiling: u32,
     used: u32
@@ -3130,13 +2632,6 @@ record!(ShellOutput {
     #[serde(default, skip_serializing_if = "is_false")]
     decode_uncertain: bool,
 });
-states!(ShellWriteStatus {
-    Complete,
-    Timeout,
-    Closed,
-    Stopped,
-    Failed
-});
 record!(ShellWriteResult {
     bytes_written: u64,
     status: ShellWriteStatus,
@@ -3216,14 +2711,6 @@ impl JsonSchema for HistoryNodeItems {
         ]}).try_into().expect("static item projection schema")
     }
 }
-states!(HistoryItemUnavailableReason {
-    SourceBudget,
-    ResponseBudget,
-    Legacy,
-    Pruned,
-    Opaque,
-    Unsupported
-});
 /// Availability of a single exact structural tool field, never body completeness.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -3339,7 +2826,6 @@ record!(HistoryDisplayText {
     text: String,
     truncated: bool
 });
-states!(HistoryDisplayOmission { DeepStructure });
 record!(HistoryDisplayTool {
     call_id: Option<String>,
     ordinal: Option<u32>,
@@ -3401,9 +2887,6 @@ pub enum HistoryReadResult {
     Selection(HistoryNodeSelection),
     Body(Box<HistoryBody>),
 }
-states!(HistoryNodeAvailability {
-    Available => "available", Tombstoned => "tombstoned", ThreadDeleted => "thread_deleted"
-});
 record!(HistoryNodeSelection {
     read_sequence: u64, observed_at: String, items: Vec<HistoryNodeObservation>
 });
@@ -3420,19 +2903,6 @@ record!(SearchMatch {
     distance: f64
 });
 record!(AttachmentDetails { source_node_id: String, delivery_status: String, attachment_id: String, thread_id: String, path: String, kind: AttachmentKind, selected: bool, managed: bool, #[serde(default, skip_serializing_if = "Option::is_none")] unavailable_reason: Option<String> });
-states!(IndexJobState {
-    Pending,
-    Running,
-    Done,
-    Failed
-});
-states!(ManagedFileState {
-    Creating,
-    Ready,
-    Deleting,
-    Deleted,
-    Failed
-});
 args!(#[derive(Default)] IndexProbeArgs { #[serde(default, skip_serializing_if = "Option::is_none")] dimensions: Option<usize> });
 record!(IndexStatus { #[serde(default)] auto_history: bool, auto_kinds: Vec<String>, #[serde(default)] held_auto_history: u64, #[serde(default, skip_serializing_if = "Option::is_none")] space_id: Option<String>, pending: u64, running: u64, done: u64, failed: u64, paused: bool, #[serde(default, skip_serializing_if = "Option::is_none")] #[schemars(description = "Owner classification of the saved index pause; absent when no pause is saved.")] pause_kind: Option<crate::index::PauseReason>, #[serde(default, skip_serializing_if = "Option::is_none")] reason: Option<String>, paused_at: Option<String>, pause_id: Option<String>, spaces: Vec<IndexSpaceStatus>, spaces_total: u64, spaces_truncated: bool, probes: Vec<IndexProbeObservation>, #[serde(default, skip_serializing_if = "Option::is_none")] shrink: Option<IndexShrinkStatus>, #[serde(default, skip_serializing_if = "Option::is_none")] retained_vector_payload_bytes: Option<u64>, #[serde(default, skip_serializing_if = "Option::is_none")] coverage_window: Option<IndexCoverageWindow> });
 record!(
@@ -3460,11 +2930,6 @@ record!(IndexUnverifiedSource {
     source_id: String,
     reason: IndexUnverifiedReason
 });
-states!(IndexUnverifiedReason {
-    BodyOverBudget,
-    MalformedSource,
-    Unprovable
-});
 record!(IndexSpaceStatus { space_id: String, connection: String, model: String, dimension: usize, requested_dimensions: Option<usize>, segments: u64, vector_payload_bytes: u64, state: String, selected: bool, #[serde(default, skip_serializing_if = "Option::is_none")] int8_scale: Option<f64>, #[serde(default, skip_serializing_if = "Option::is_none")] retained_remove_with: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] partial: Option<bool> });
 args!(IndexRemoveArgs {
     space_id: String,
@@ -3484,13 +2949,6 @@ args!(
     }
 );
 record!(IndexProbeObservation { connection: String, model: String, requested_dimensions: Option<usize>, dimension: Option<usize>, checked_at: String, success: bool, error: Option<Value> });
-states!(StorageAdvisoryReason {
-    LogicalWarning,
-    LogicalLimit,
-    DiskWarning,
-    DiskHeld,
-    DiskFreeUnknown
-});
 record!(StorageAdvisory {
     reason: StorageAdvisoryReason,
     hint: String

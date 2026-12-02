@@ -2,8 +2,10 @@
 
 pub mod input_source;
 pub mod notification;
+pub mod origin;
 pub mod payload;
 pub mod plain_text;
+pub mod states;
 pub mod thread_filter;
 
 pub fn valid_link_target(url: &str) -> bool {
