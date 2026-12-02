@@ -576,7 +576,11 @@ fn node_lines_inner(
         out.extend(indented_wrap(
             vec![Line::from(Span::styled(
                 // NBSP keeps the mark with the first word when the row wraps.
-                format!("{}\u{a0}{}", RowKind::Notice.mark(), note.render(language)),
+                format!(
+                    "{}\u{a0}{}",
+                    RowKind::Notice.mark(),
+                    crate::presentation::compaction_marker::render(note, language)
+                ),
                 Style::default().fg(theme::MUTED),
             ))],
             width,
@@ -585,8 +589,7 @@ fn node_lines_inner(
     if let Some(marker) = &node.presentation.branch_marker {
         out.extend(indented_wrap(
             vec![Line::from(Span::styled(
-                crate::presentation::compaction_marker::render(marker, language)
-                    .replacen(' ', "\u{a0}", 1),
+                marker.render(language).replacen(' ', "\u{a0}", 1),
                 Style::default().fg(theme::MUTED),
             ))],
             width,
