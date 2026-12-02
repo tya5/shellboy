@@ -1,4 +1,5 @@
 //! Data-directory ownership and asynchronous startup/shutdown.
+mod boot_identity;
 pub(crate) mod lock_holder;
 pub mod startup_stage;
 
@@ -504,13 +505,13 @@ impl DataOwner {
         let lock_started = std::time::Instant::now();
         progress(StartupStage::OwnerLock, language, motion);
         let directory = loaded.data_dir.clone();
-        let (lock, clean) = tokio::task::spawn_blocking(move || {
+        let (lock, clean, boot_id, uptime) = tokio::task::spawn_blocking(move || {
             let lock = OwnerLock::acquire_file(&directory)?;
             let clean = lock.begin_session()?;
             let directory = lock.resolved_directory(&directory);
             prepare_owner_directories(directory)?;
             startup_stage::publish(directory, StartupStage::Database);
-            Ok::<_, ApiError>((lock, clean))
+            Ok::<_, ApiError>((lock, clean, boot_identity::read(), boot_identity::uptime_estimate_seconds()))
         })
         .await
         .map_err(|_| ApiError::new(ErrorCode::IoFailed, "Owner lock worker failed"))
@@ -527,7 +528,7 @@ impl DataOwner {
             loaded.config.logging.clone(),
         );
         diagnostics.record_startup_stage(StartupStage::Configuration, configuration_elapsed, None);
-        diagnostics.record_startup_stage(StartupStage::OwnerLock, lock_started.elapsed(), None);
+        diagnostics.record_startup_owner_lock(lock_started.elapsed(), boot_id, uptime);
         progress(StartupStage::Database, language, motion);
         let db = DbWorker::open_owned_reporting(
             loaded.data_dir.join("shellboy.db"),
@@ -569,16 +570,22 @@ impl DataOwner {
         progress(StartupStage::InterruptedWork, language, motion);
         let preserve_usage_waits = loaded.config.recovery.auto_retry_usage_limit;
         let recovery = db.call(move |connection| {
+            use crate::diagnostics::{RecoveryStage, RecoveryTimings};
+            let mut timings = RecoveryTimings::default();
             let tx=connection.transaction()?;
-            let capture_failures = crate::control::interruption::capture_startup_interrupted_context(&tx,&now)?;
-            let mut report = crate::control::state::interrupt_previous_work(&tx, &now, preserve_usage_waits)?;
-            let capture_threads = crate::control::interruption::staged_capture_threads(&tx)?;
-            for thread in capture_threads {
-                crate::control::interruption::consume_staged_captures(&tx,&thread,&now)?;
-            }
+            let capture_failures = crate::control::interruption::capture_startup_interrupted_context(&tx,&now,&mut timings)?;
+            let mut report = crate::control::state::interrupt_previous_work(&tx, &now, preserve_usage_waits, &mut timings)?;
+            timings.measure(RecoveryStage::Capture, || -> Result<(), StorageError> {
+                let capture_threads = crate::control::interruption::staged_capture_threads(&tx)?;
+                for thread in capture_threads {
+                    crate::control::interruption::consume_staged_captures(&tx,&thread,&now)?;
+                }
+                Ok(())
+            })?;
             let repair_failures = std::mem::take(&mut report.failures);
             report.failures = capture_failures;
             report.failures.extend(repair_failures.into_iter().take(32-report.failures.len()));
+            timings.measure(RecoveryStage::Settlement, || -> Result<(), StorageError> {
             let queued=tx.prepare(STARTUP_QUEUED_SELECT)?.query_map([],|r|r.get::<_,String>(0))?.collect::<Result<Vec<_>,_>>()?;
             let cancelled=serde_json::json!({"kind":"compact","state":"failed","result_uncertain":true,"ended_at":now,"outcome":{"error":ApiError::new(ErrorCode::InvalidState,"Previous instance ended; compaction was cancelled without replay")}}).to_string();
             for body in queued{if let Ok(ids)=serde_json::from_str::<Vec<String>>(&body){for operation in ids{tx.execute("INSERT OR REPLACE INTO app_meta(key,value) VALUES(?1,?2)",rusqlite::params![crate::compaction::CompactionKeys::result(&operation),cancelled])?;}}}
@@ -586,14 +593,16 @@ impl DataOwner {
             tx.execute(STARTUP_WAIT_DELETE,[])?;
             tx.execute("DELETE FROM runtime_pin",[])?;
             tx.commit()?;
-            Ok(report)
+            Ok(())
+            })?;
+            Ok((report,timings))
         }).await;
         diagnostics.record_startup_stage(
             StartupStage::InterruptedWork,
             recovery_started.elapsed(),
             None,
         );
-        let report = match recovery {
+        let (report, timings) = match recovery {
             Ok(report) => report,
             Err(error) => {
                 progress(StartupStage::Closing, language, motion);
@@ -609,6 +618,7 @@ impl DataOwner {
                 ));
             }
         };
+        timings.record(&diagnostics);
         for failure in report.failures {
             diagnostics.record_tool_repair_failure(failure);
         }

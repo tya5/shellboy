@@ -853,3 +853,12 @@ Validate the version and ledger, then run the existing `quick_check` on a
 non-clean existing DB before changing journal mode or writing migration intent
 or schema. Pending migration FK verification still follows migration; a fresh
 database keeps its post-bootstrap check.
+
+## Startup diagnostics (#543)
+
+The owner-lock row can include a Linux/macOS kernel boot UUID and an OS uptime
+estimate (also available on Windows). These fields never affect verification.
+The existing `interrupted_work` aggregate remains. Its diagnostic slices measure
+main's existing capture Thread discovery, capture/publication, settlement/commit,
+tool repair, and delivery repair in their original order and transaction. No
+new client stages or recovery queries are introduced.
