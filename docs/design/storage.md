@@ -838,3 +838,16 @@ reasoning as exact Thread/epoch/node memberships; Replay checks only decoded
 nodes, not the previously validated prefix. The replacement owner maintains
 an indexed creation key on Thread memberships, so deciding whether a selected
 attempt predates a replacement is an exact range seek.
+
+### Interrupted-work discovery (#543)
+
+Before admitting a client or starting Control workers, the owner captures and
+settles prior work in the existing writer transaction. Discovery starts from
+unresolved Run/Turn and tool-group facts, staged capture headers, and the
+pending-Wait key range, not from the list of Threads. Wait targets are resolved
+by identity. Lifecycle updates seek unresolved rows via partial indexes; SQLite
+maintains those indexes with their source writes and initializes them once on
+upgrade. There is no second work registry or worker. Finalized history does not
+become startup work merely because it is retained. Outstanding deliveries and
+enabled services still need settlement; real tool-group repair may touch an
+affected path suffix, which must be repaired before reads or writes can see it.

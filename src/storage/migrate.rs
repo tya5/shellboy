@@ -443,6 +443,11 @@ pub(super) const MIGRATIONS: &[Migration] = &[
         sql: include_str!("../../migrations/0084_thread_instruction_layers.sql"),
         foreign_keys: Some(Impact::Tables(&["instruction_layer"])),
     },
+    Migration {
+        version: 85,
+        sql: include_str!("../../migrations/next_startup_recovery_indexes.sql"),
+        foreign_keys: Some(Impact::IndexOnly),
+    },
 ];
 
 pub(super) fn run(
