@@ -508,21 +508,29 @@ impl DataOwner {
         let lock_started = std::time::Instant::now();
         progress(StartupStage::OwnerLock, language, motion);
         let directory = loaded.data_dir.clone();
-        let (lock, clean, startup_progress, instance_id, boot_id, uptime) = tokio::task::spawn_blocking(move || {
-            let lock = OwnerLock::acquire_file(&directory)?;
-            let clean = lock.begin_session()?;
-            let directory = lock.resolved_directory(&directory);
-            prepare_owner_directories(directory)?;
-            startup_stage::publish(directory, StartupStage::Database);
-            let instance_id = uuid::Uuid::new_v4();
-            let startup_progress =
-                startup_stage::Publisher::new(lock.clone(), directory.into(), instance_id);
-            Ok::<_, ApiError>((lock, clean, startup_progress, instance_id, boot_identity::read(), boot_identity::uptime_estimate_seconds()))
-        })
-        .await
-        .map_err(|_| ApiError::new(ErrorCode::IoFailed, "Owner lock worker failed"))
-        .and_then(|result| result)
-        .map_err(|error| startup_failure(StartupStage::OwnerLock, error))?;
+        let (lock, clean, startup_progress, instance_id, boot_id, uptime) =
+            tokio::task::spawn_blocking(move || {
+                let lock = OwnerLock::acquire_file(&directory)?;
+                let clean = lock.begin_session()?;
+                let directory = lock.resolved_directory(&directory);
+                prepare_owner_directories(directory)?;
+                startup_stage::publish(directory, StartupStage::Database);
+                let instance_id = uuid::Uuid::new_v4();
+                let startup_progress =
+                    startup_stage::Publisher::new(lock.clone(), directory.into(), instance_id);
+                Ok::<_, ApiError>((
+                    lock,
+                    clean,
+                    startup_progress,
+                    instance_id,
+                    boot_identity::read(),
+                    boot_identity::uptime_estimate_seconds(),
+                ))
+            })
+            .await
+            .map_err(|_| ApiError::new(ErrorCode::IoFailed, "Owner lock worker failed"))
+            .and_then(|result| result)
+            .map_err(|error| startup_failure(StartupStage::OwnerLock, error))?;
         // Keep database and endpoint I/O on the same resolved directory as the lock.
         #[cfg(windows)]
         let loaded = LoadedConfig {
