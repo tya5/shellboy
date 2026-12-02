@@ -3013,6 +3013,13 @@ async fn headless_stop_boundaries_preserve_saved_tool_effects_and_recovery_count
                 let accepted=headless_cli(&data,&["shutdown"]).await;
                 assert_eq!(accepted["state"],"accepted");
                 assert_eq!(accepted["shutdown_complete"],false);
+                // ACK follows the owner admission fence. Offer a tool response to
+                // the held provider request only now; cancellation can discard it.
+                let late = held.take().expect("live model request at owner stop");
+                late.reply.send((200,json!({"id":"after-owner-stop","status":"completed","output":[{
+                    "type":"function_call","call_id":"after-owner-stop","name":"shell",
+                    "arguments":json!({"command":"echo must-not-start"}).to_string()
+                }]}))).unwrap();
             } else if mode=="disconnect" {
                 #[cfg(unix)] {
                     let endpoint:shellboy::app::Endpoint=serde_json::from_slice(&std::fs::read(data.join("endpoint.json")).unwrap()).unwrap();
@@ -3029,6 +3036,11 @@ async fn headless_stop_boundaries_preserve_saved_tool_effects_and_recovery_count
             } else { process.child.kill().await.unwrap(); }
             process.finish(normal,&root.path().join("first-stdout.jsonl")).await;
             drop(held);
+            if mode=="rpc" {
+                let db=headless_db(&data);
+                assert_eq!(db.query_row("SELECT count(*) FROM shell_execution",[],|r|r.get::<_,i64>(0)).unwrap(),1,
+                    "the saved tool is the only execution after the owner accepts stop");
+            }
             let restarted=HeadlessOwner::start(&data,&config).await;
             assert_ne!(restarted.ready["instance_id"],first_instance);
             let db=headless_db(&data);
