@@ -37,6 +37,32 @@ fn invalid(key: impl Into<String>, message: impl Into<String>) -> ConfigError {
         message: message.into(),
     }
 }
+fn reject_removed_compaction_keys(source: &str) -> Result<(), ConfigError> {
+    let Ok(value) = toml::from_str::<toml::Value>(source) else {
+        return Ok(());
+    };
+    let Some(table) = value.get("compaction").and_then(toml::Value::as_table) else {
+        return Ok(());
+    };
+    for (key, replacement) in [
+        (
+            "auto_at_tokens",
+            "connections.<name>.auto_at_tokens or the built-in default",
+        ),
+        (
+            "summary_max_chars",
+            "connections.<name>.summary_max_chars or the built-in default",
+        ),
+    ] {
+        if table.contains_key(key) {
+            return Err(invalid(
+                format!("compaction.{key}"),
+                format!("removed; use {replacement}"),
+            ));
+        }
+    }
+    Ok(())
+}
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -66,7 +92,6 @@ pub struct Config {
     pub indexing: Indexing,
     pub ui: Ui,
     pub logging: Logging,
-    pub compaction: Compaction,
     pub recovery: Recovery,
     pub docs: crate::docs::DocsConfig,
 }
@@ -231,7 +256,7 @@ pub struct Connection {
     pub response_max_retries: u32,
     pub response_retry_max_delay_ms: u64,
     pub auto_trim_on_disconnect: bool,
-    /// Overrides `[compaction] auto_at_tokens` for this connection; 0 disables.
+    /// Overrides the built-in proactive threshold for this connection; 0 disables.
     pub auto_at_tokens: Option<u64>,
     #[serde(default, deserialize_with = "target_percent_option")]
     pub auto_compact_target_percent: Option<u64>,
@@ -745,6 +770,7 @@ impl Config {
         current
     }
     pub fn parse(source: &str) -> Result<Self, ConfigError> {
+        reject_removed_compaction_keys(source)?;
         // Do not embed TOML's rendered error: it can quote secret header values.
         let config: Self = toml::from_str(source).map_err(|error: toml::de::Error| {
             let location = error
@@ -1097,28 +1123,12 @@ pub fn resolve_cli_data_dir(
     resolve_data_dir(cli, env, None, startup_cwd, startup_cwd)
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(from = "CompactionFields")]
+#[derive(Clone, Debug)]
 pub struct Compaction {
+    /// Built-in output instruction when neither Thread nor connection sets one.
     pub summary_max_chars: Option<u64>,
-    /// Proactive compaction threshold on the provider-reported input tokens of
-    /// the last adopted attempt. 0 disables; connections may override it.
+    /// Built-in proactive threshold. 0 is only available as a connection/Thread override.
     pub auto_at_tokens: u64,
-}
-#[derive(Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-struct CompactionFields {
-    #[serde(deserialize_with = "summary_chars_option")]
-    summary_max_chars: Option<u64>,
-    auto_at_tokens: Option<u64>,
-}
-impl From<CompactionFields> for Compaction {
-    fn from(fields: CompactionFields) -> Self {
-        Self {
-            summary_max_chars: fields.summary_max_chars.or(Some(20_000)),
-            auto_at_tokens: fields.auto_at_tokens.unwrap_or(DEFAULT_AUTO_AT_TOKENS),
-        }
-    }
 }
 impl Default for Compaction {
     fn default() -> Self {
@@ -1175,9 +1185,6 @@ impl SummarySettings {
 }
 pub const DEFAULT_AUTO_AT_TOKENS: u64 = 200_000;
 impl Compaction {
-    pub fn valid(&self) -> bool {
-        self.summary_max_chars != Some(0)
-    }
     /// The Thread override wins, then the connection; 0 means proactive compaction is off.
     pub fn auto_at_tokens_for(&self, thread: Option<u64>, connection: Option<&Connection>) -> u64 {
         thread

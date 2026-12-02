@@ -92,10 +92,11 @@ or test presence alone is not qualification.
 
 ## Limits and readback
 
-Automatic thresholds and explicit summary bounds are configured independently:
-`auto_at_tokens`, target percentage, and `summary_max_chars` affect the automatic
-path; manual `compact --summary` supports its own validated bounded-summary
-options. Spill policy is the per-Thread override, then connection setting, then
+Automatic thresholds and explicit summary bounds come from Thread overrides,
+then connection settings, then built-in defaults (200,000 tokens and 20,000
+summary characters). No owner-wide compaction setting exists; connection edits
+apply from the next Run. Manual `compact --summary` supports its own validated
+bounded-summary options. Spill policy is the per-Thread override, then connection setting, then
 the built-in default. There is no global spill setting.
 
 `compact list` and `usage get` report persisted summary usage and post-compaction

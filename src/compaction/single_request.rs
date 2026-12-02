@@ -388,7 +388,7 @@ impl Compactor {
             requested_limit,
             thread_limit,
             self.config.connections.get(&snapshot.profile),
-            &self.config.compaction,
+            &crate::config::Compaction::default(),
         );
         let identity = failure_identity(&snapshot.thread, &snapshot, original.clone(), limit)
             .ok_or_else(|| invalid("No summary range"))?;
@@ -1403,7 +1403,7 @@ mod tests {
             None,
             changed_thread_limit,
             config.connections.get(&changed_settings.profile),
-            &config.compaction,
+            &crate::config::Compaction::default(),
         );
         let changed_limit_e =
             failure_identity("t", &changed_settings, 0..1, changed_limit).unwrap();

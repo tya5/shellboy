@@ -259,8 +259,7 @@ async fn check_only_gets_catalog_and_preserves_status_and_base_root_hint_without
         assert_eq!(ok, status == 200 && body.starts_with('{'), "{text}");
         if ok {
             assert_eq!(value["result"]["auto_history"], false);
-            assert_eq!(value["result"]["compaction"]["summary_max_chars"], 20000);
-            assert_eq!(value["result"]["compaction"]["auto_at_tokens"], 200000);
+            assert!(value["result"].get("compaction").is_none());
         }
         if ok && !advertised {
             assert_eq!(value["result"]["model_advertised"], false);

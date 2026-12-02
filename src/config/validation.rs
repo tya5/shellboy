@@ -6,12 +6,6 @@ impl Config {
     pub fn validate(&self) -> Result<(), ConfigError> {
         // Keep first-error precedence: numeric bounds, local relationships,
         // connection contents/references, then environment/path/key checks.
-        if !self.compaction.valid() {
-            return Err(invalid(
-                "compaction",
-                "summary_max_chars must be a positive integer when set",
-            ));
-        }
         if self.extra_instructions.len() > 8
             || self.extra_instructions.iter().any(|path| {
                 !path.is_absolute() || path.to_str().is_none() || path.as_os_str().len() > 4096

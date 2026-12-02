@@ -368,7 +368,7 @@ async fn summary_forecast_reports_single_request_limit_and_stopping_errors() {
     f.text("b", &"b".repeat(40_000)).await;
     f.text("tail", "current").await;
     let mut c = config();
-    c.compaction.summary_max_chars = Some(12_000);
+    c.connections.get_mut("p").unwrap().summary_max_chars = Some(12_000);
     let p = forecast_config(
         &f,
         &args(Some(ContextEditAction::Summary), Some("a"), Some("b")),
@@ -901,10 +901,9 @@ async fn dry_run_reflects_output_limit_from_each_level_without_map_forecast() {
         12000
     );
     c.connections.get_mut("p").unwrap().summary_max_chars = None;
-    c.compaction.summary_max_chars = Some(9_000);
     assert_eq!(
         forecast_config(&f, &summary, &c).unwrap()["summary"]["summary_character_limit"],
-        9_000
+        20_000
     );
     f.db.call(|db| {
         db.execute("UPDATE thread SET summary_max_chars=6000 WHERE id='t'", [])?;

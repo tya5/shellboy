@@ -944,7 +944,7 @@ impl Compactor {
             let captured=Arc::new(captured);
             let material_groups=gc_request_groups(&captured);
             let material=single_request::SummaryMaterial{thread:&captured.thread,profile:&captured.profile,model:&captured.model,effort:captured.effort.as_deref(),groups:&material_groups};
-            let output_limit=single_request::resolved_limit(None,captured.thread_summary_max_chars,config.connections.get(&captured.profile),&config.compaction);
+            let output_limit=single_request::resolved_limit(None,captured.thread_summary_max_chars,config.connections.get(&captured.profile),&crate::config::Compaction::default());
             let failure_setup=compactor.prepare_gc_failure_setup(&captured,output_limit).await;
             let mut ledger=usage::SummaryRequests::new(captured.origin_turn.clone());
             let eligible_capture=captured.clone();

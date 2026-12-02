@@ -404,8 +404,8 @@ per-Thread segment/reduce columns without archiving or translating their saved
 values. Existing history, receipts and usage JSON are not rewritten. Values
 already removed by that migration are not recoverable from the current schema
 alone; any preservation or recovery change requires a separate authorized
-forward migration. Migrations 40–43 remain immutable. The global auto-compaction
-target setting is independent and retained. Historical `history read --parts` remains read-only for existing saved
+forward migration. Migrations 40–43 remain immutable. The former owner-wide automatic threshold and summary-size fallbacks are removed;
+connections and Threads use their existing next-Run precedence over built-in defaults. Historical `history read --parts` remains read-only for existing saved
 cache records; current summaries neither create nor consume map/reduce parts.
 
 

@@ -2023,7 +2023,7 @@ impl Store {
         if !include_limits {
             return;
         }
-        let compaction = &config.compaction;
+        let compaction = &crate::config::Compaction::default();
         details.effective_auto_compact_at =
             Some(compaction.auto_at_tokens_for(details.auto_compact_at, connection));
         let settings = crate::config::SummarySettings::resolve(
@@ -2031,7 +2031,7 @@ impl Store {
             details.summary_max_chars,
             connection,
             None,
-            &config.compaction,
+            &crate::config::Compaction::default(),
         );
         details.effective_auto_compact_target_percent = Some(settings.target_percent);
         details.effective_summary_max_chars = Some(settings.output_characters);

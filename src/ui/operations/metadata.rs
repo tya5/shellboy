@@ -1806,7 +1806,7 @@ fn field_help_for(id: FieldId, language: crate::shared::startup::UiLanguage) -> 
         ),
         FieldId::AutoCompactAt => local!(
             language,
-            "このThreadだけの自動要約の閾値（トークン）です。0で停止、CLIの空文字（フォームではnone）で接続または[compaction]の値へ戻します。",
+            "このThreadだけの自動要約の閾値（トークン）です。0で停止、CLIの空文字（フォームではnone）で接続設定または組み込み既定値へ戻します。",
             "Proactive compaction threshold in tokens for this Thread only. 0 turns it off; an empty CLI value returns to the connection value."
         ),
         FieldId::SpillPolicy => match language {
@@ -1832,7 +1832,7 @@ fn field_help_for(id: FieldId, language: crate::shared::startup::UiLanguage) -> 
                     .help
             }
             crate::shared::startup::UiLanguage::En => {
-                "Target size after proactive compaction, as a percentage (integer 1-100) of this Thread's configured input-token threshold. This is not a summary-output character ratio. An empty CLI value returns to the connection or [compaction] value. Separate from the absolute manual summary character cap (max_chars)."
+                "Target size after proactive compaction, as a percentage (integer 1-100) of this Thread's configured input-token threshold. This is not a summary-output character ratio. An empty CLI value returns to the connection value or built-in default. Separate from the absolute manual summary character cap (max_chars)."
             }
         },
         FieldId::MaxTokens => local!(

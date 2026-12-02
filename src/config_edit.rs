@@ -108,7 +108,6 @@ fn fields(config: &Config) -> BTreeMap<String, Leaf> {
         indexing,
         ui,
         logging,
-        compaction,
         recovery,
         docs,
     } = config;
@@ -133,7 +132,6 @@ fn fields(config: &Config) -> BTreeMap<String, Leaf> {
     out.section("indexing", indexing);
     out.section("ui", ui);
     out.section("logging", logging);
-    out.section("compaction", compaction);
     out.section("recovery", recovery);
     out.plain(&["docs", "sources"], &docs.sources);
     out.0

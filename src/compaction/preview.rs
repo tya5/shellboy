@@ -67,7 +67,7 @@ struct Loaded {
     hidden: Option<(usize, Vec<Group>)>,
     kinds: HashMap<String, String>,
     stopping: bool,
-    /// The Thread's own overrides; the connection and `[compaction]` fill in the rest.
+    /// The Thread's own overrides; the connection and built-in defaults fill in the rest.
     thread_summary_chars: Option<u64>,
 }
 pub(crate) struct RawPreview {
@@ -752,7 +752,7 @@ fn make_plan(loaded: &Loaded, args: &CompactPreviewArgs, config: &Config) -> Pla
             loaded.thread_summary_chars,
             connection,
             args.max_chars,
-            &config.compaction,
+            &crate::config::Compaction::default(),
         )
         .output_characters;
         plan.summary = Some(Summary {
