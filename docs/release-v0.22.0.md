@@ -10,9 +10,10 @@ A newly prepared Turn captures instructions in this order: Core preamble, config
 
 Unreadable, missing, nonregular, oversized, or invalid-UTF-8 instruction files are skipped. Inspect `instruction_warnings` in `status` or `thread get`, use `layer list` for declarations and observations, and use `thread get` or `thread request` for captured metadata and request evidence. Do not put secrets in instructions sent to the provider.
 
-## Core/protocol separation and guides
+## Shell results, Core/protocol separation, and guides
 
-- **Continue Core's one-binary architecture while separating protocol types (#533, work in progress):** Since v0.21.0, protocol-only types and operations have moved into a workspace protocol crate in a sequence of behavior-preserving extraction commits. Core still builds the Shellboy binary; this work does not add a second binary or a new user command.
+- **See a smaller result for ordinary successful Shell calls (#532):** The model-facing result now omits `command`, `cwd`, `thread_id`, `run_id`, `turn_id`, `started_at`, and `elapsed_ms` from an ordinary successful foreground Shell result. The result still includes its execution status, exit outcome, completion/cleanup facts, execution ID, output, and any retained output instructions. This projection does not change saved History or the full facts returned by exact-ID Shell reads such as `shellboy shell get` and `shellboy shell read` (or waits). Use those reads when the omitted launch or timing details are needed.
+- **Continue Core's one-binary architecture while separating shared protocol types (#533, work in progress):** Since v0.21.0, shared protocol types and pure helpers have moved into a workspace protocol crate in a sequence of behavior-preserving extraction commits. Core still owns operation dispatch and validation and builds the Shellboy binary; this work does not add a second binary or a new user command.
 - **Find task-oriented command guidance (#536):** Existing guides now explain shipped commands through user tasks and link to command-specific reference material. This is documentation; command behavior is unchanged.
 - **Keep the input-history admission witness independent (#537):** The recall refusal test now observes admission at the IPC boundary rather than relying on a database-worker barrier to imply frontend queue saturation. This changes test evidence, not runtime behavior. The separate Windows queue-saturation issue remains unresolved and is not claimed as fixed.
 - **State ownership inventory (#534):** The commits add an inventory and proposal about where mutable state is stored and when changes take effect. This is design documentation only; the proposed state-policy changes are not implemented.
@@ -39,7 +40,8 @@ The release-note facts above were checked against commits on `main` after tag `v
 
 ### Core/protocol の分離とガイド
 
-- **単一バイナリのまま protocol 型を分離する（#533、作業継続中）：** v0.21.0 以降、動作を変えない段階的な抽出により、protocol 専用の型と operation を workspace の protocol crate に移しました。Core は引き続き Shellboy バイナリを構成します。第2のバイナリや新しいユーザーコマンドは追加していません。
+- **通常の成功した Shell 呼び出しの結果を小さくする（#532）：** モデル向けの通常の成功した foreground Shell 結果から `command`、`cwd`、`thread_id`、`run_id`、`turn_id`、`started_at`、`elapsed_ms` を省くようになりました。実行状態、終了結果、完了・cleanup の事実、実行 ID、出力、および保持される出力読み取り案内は引き続き含まれます。この projection は保存済み History や、`shellboy shell get`、`shellboy shell read`（および wait）による ID 指定の完全な読み取りを変更しません。省略された起動時や時間情報が必要な場合は、これらの読み取りコマンドを使ってください。
+- **単一バイナリのまま共有 protocol 型を分離する（#533、作業継続中）：** v0.21.0 以降、動作を変えない段階的な抽出により、共有 protocol 型と純粋な helper を workspace の protocol crate に移しました。operation の dispatch と validation は引き続き Core が所有し、Shellboy バイナリも Core が構成します。第2のバイナリや新しいユーザーコマンドは追加していません。
 - **タスク別のコマンド説明を見つける（#536）：** 既存ガイドが、タスクから利用可能なコマンドとリファレンスへのリンクを説明するようになりました。これはドキュメントの変更で、コマンドの動作は変わりません。
 - **input-history admission のテスト根拠を独立させる（#537）：** recall 拒否のテストは、database worker の barrier から frontend queue の飽和を推測せず、IPC 境界で admission を確認するようになりました。実行時の動作変更ではありません。別途残っている Windows の queue-saturation 課題を解決したとは主張しません。
 - **状態の保存場所に関する inventory（#534）：** 変更可能な状態の保存場所と反映時点に関する inventory と提案が追加されました。設計ドキュメントのみで、提案された状態ポリシーの変更は実装されていません。
