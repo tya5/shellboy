@@ -1480,10 +1480,13 @@ async fn the_cli_reads_and_changes_a_headless_owner_end_to_end() {
         .await;
         assert_eq!(changed["ok"], true, "{changed}");
         assert_eq!(changed["result"]["restart_required"], true);
-        assert_eq!(
-            changed["result"]["hint"],
-            "The saved changes apply after the owner for this data directory restarts."
-        );
+        let changes = changed["result"]["changes"].as_array().unwrap();
+        let fps = changes
+            .iter()
+            .find(|row| row["field"] == "ui.max_fps")
+            .unwrap();
+        assert_eq!(fps["restart_required"], true);
+        assert_eq!(fps["startup_consumer"], "tui");
         let text = std::fs::read_to_string(&config).unwrap();
         assert!(text.contains("default_model = \"model-z\""));
         assert!(text.contains("max_fps = 20"));
