@@ -165,7 +165,7 @@ fn format_char(c: char) -> bool {
     ) || matches!(c as u32,0x600..=0x605|0x890..=0x891|0x115f..=0x1160|0x17b4..=0x17b5|0x180b..=0x180f|0x200b..=0x200f|0x2028..=0x202e|0x2060..=0x206f|0xfe00..=0xfe0f|0xfff9..=0xfffb|0x13430..=0x1345f|0x1bca0..=0x1bca3|0x1d173..=0x1d17a|0xe0000..=0xe0fff)
 }
 pub fn clean(text: &str, limit: usize) -> String {
-    let plain = crate::presentation::sanitize_plain(text, 0).0;
+    let plain = crate::plain_text::sanitize_plain(text, 0).0;
     let mut out = String::new();
     for c in plain
         .chars()

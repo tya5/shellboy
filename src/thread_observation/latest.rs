@@ -93,7 +93,7 @@ fn excerpt_parts(db: &Connection, node: &str) -> Result<Vec<String>> {
 }
 fn prepare_excerpt(parts: Vec<String>) -> String {
     let text = parts.join("\n").chars().take(512).collect::<String>();
-    crate::presentation::sanitize_plain(&text, 0).0
+    crate::plain_text::sanitize_plain(&text, 0).0
 }
 #[cfg(test)]
 fn excerpt(db: &Connection, node: &str) -> Result<String> {
