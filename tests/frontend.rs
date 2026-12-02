@@ -798,7 +798,7 @@ async fn public_history_read_distinguishes_reasoning_from_visible_text() {
 async fn attached_quit_does_not_wait_for_the_owner_read() {
     let root = tempfile::tempdir().unwrap();
     let config = root.path().join("config.toml");
-    std::fs::write(&config, "[io]\nshutdown_grace_ms=20\n").unwrap();
+    std::fs::write(&config, "[ui]\ncopy_backend=\"osc52\"\n").unwrap();
     let owner = DataOwner::start(
         Some(config),
         Some(root.path().join("data")),
@@ -807,23 +807,31 @@ async fn attached_quit_does_not_wait_for_the_owner_read() {
     .await
     .unwrap();
     let control = Control::new(&owner, root.path().into());
-    let (rpc_send, rpc_receive) = tokio::sync::mpsc::channel(8);
+    const FILTER: &str = "held-list-read";
+    let (rpc_send, mut rpc_receive) = tokio::sync::mpsc::channel::<shellboy::ipc::Invocation>(8);
     let server = LocalServer::bind(&owner, rpc_send).await.unwrap();
-    tokio::spawn(control.clone().serve(rpc_receive));
-    let db = owner.db.clone();
-    let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
-    let (release_tx, release_rx) = std::sync::mpsc::channel();
-    let blocked = tokio::spawn(async move {
-        db.call(move |_| {
-            let _ = entered_tx.send(());
-            crate::test_watchdog::blocking_recv("release fixture barrier", &release_rx).unwrap();
-            Ok(())
-        })
-        .await
+    let (dispatch, requests) = tokio::sync::mpsc::channel(8);
+    let dispatcher = tokio::spawn(control.clone().serve(requests));
+    let (admitted, read) = tokio::sync::oneshot::channel();
+    let relay = tokio::spawn(async move {
+        let mut admitted = Some(admitted);
+        while let Some(invocation) = rpc_receive.recv().await {
+            if matches!(&invocation.request.command,
+                shellboy::protocol::Command::ThreadList(args)
+                    if args.query.as_deref() == Some(FILTER) && args.cursor.is_none())
+            {
+                admitted
+                    .take()
+                    .expect("one fixture page request")
+                    .send(invocation)
+                    .expect("test receives the admitted list read");
+            } else {
+                dispatch.send(invocation).await.unwrap();
+            }
+        }
     });
-    entered_rx.await.unwrap();
     let (send, receive) = tokio::sync::mpsc::channel(16);
-    let (updates, _incoming) = std::sync::mpsc::sync_channel(128);
+    let (updates, incoming) = std::sync::mpsc::sync_channel(128);
     let (attached, bridge) = crate::attached_frontend::AttachedOwner::attach(
         owner,
         control,
@@ -835,7 +843,7 @@ async fn attached_quit_does_not_wait_for_the_owner_read() {
     .await;
     send.send(UiAction::LoadThreads {
         cursor: None,
-        filter: String::new(),
+        filter: FILTER.into(),
         generation: 1,
         mode: Default::default(),
         archived: Default::default(),
@@ -843,22 +851,30 @@ async fn attached_quit_does_not_wait_for_the_owner_read() {
     })
     .await
     .unwrap();
+    let held = watchdog("list read is admitted over IPC", read)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!held.disconnected.is_cancelled());
     send.send(UiAction::Quit).await.unwrap();
-    crate::test_watchdog::watchdog(
-        "queued database query does not delay quit grace notification",
-        bridge,
+    crate::test_watchdog::drain_to_completion(bridge, &incoming, crate::test_watchdog::WATCHDOG)
+        .await
+        .unwrap()
+        .unwrap();
+    watchdog(
+        "owner sees the held list read disconnect",
+        held.disconnected.cancelled(),
     )
     .await
-    .unwrap()
-    .unwrap()
     .unwrap();
-    assert!(
-        !blocked.is_finished(),
-        "client joined without waiting for the owner DB"
-    );
-    release_tx.send(()).unwrap();
-    blocked.await.unwrap().unwrap();
+    drop(held);
     attached.shutdown().await;
+    watchdog("list read fixture retires", async {
+        relay.await.unwrap();
+        dispatcher.await.unwrap();
+    })
+    .await
+    .unwrap();
 }
 
 #[cfg(unix)]
