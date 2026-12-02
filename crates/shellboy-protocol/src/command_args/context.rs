@@ -54,3 +54,32 @@ pub enum ScheduleNotify {
     Skipped,
     None,
 }
+
+impl ContextEditArgs {
+    /// The single construction point for optional request controls. Builders
+    /// and fixtures set only their explicit overrides after constructing it.
+    pub fn for_range(
+        action: ContextEditAction,
+        thread_id: Option<String>,
+        from_node_id: Option<String>,
+        to_node_id: Option<String>,
+    ) -> Self {
+        Self {
+            thread_id,
+            action,
+            from_node_id,
+            to_node_id,
+            max_chars: None,
+        }
+    }
+}
+
+impl ScheduleNotify {
+    pub const VALUES: &'static [Self] = &[Self::Skipped, Self::None];
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Skipped => "skipped",
+            Self::None => "none",
+        }
+    }
+}

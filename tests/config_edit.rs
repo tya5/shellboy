@@ -1,6 +1,7 @@
 //! `config.get` / `config.set` (#266). Temporary files and data directories only.
 use crate::runtime_features::{owner, request};
 use serde_json::{Value, json};
+use shellboy::protocol::Validate;
 use shellboy::{
     config::Config,
     config_edit::{

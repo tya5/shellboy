@@ -1,6 +1,7 @@
 //! Recovery guidance uses recorded IDs and read-only inspection before side effects.
 use clap::Parser;
 use serde_json::{Value, json};
+use shellboy::protocol::Validate;
 use shellboy::{
     app::DataOwner,
     cli::Cli,

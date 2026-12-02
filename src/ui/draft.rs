@@ -4,8 +4,18 @@ use crossterm::event::KeyCode;
 use unicode_segmentation::UnicodeSegmentation;
 
 pub(crate) use crate::draft::MARKER;
-impl DraftSnapshot {
-    pub(super) fn insert_text(&mut self, text: &str, pasted: bool, fold_id: Option<u64>) {
+pub(super) trait DraftEditing {
+    fn insert_text(&mut self, text: &str, pasted: bool, fold_id: Option<u64>);
+    fn delete_at_cursor(&mut self, backwards: bool);
+    fn move_cursor(&mut self, key: KeyCode);
+    fn snap_cursor(&mut self, forward: bool);
+    fn clear_text(&mut self);
+    fn adjust_attachments(&mut self, start: usize, end: usize, added: usize);
+    fn insert_attachment(&mut self, attachment: UiAttachment, position: usize);
+    fn remove_attachment(&mut self, id: &str);
+}
+impl DraftEditing for DraftSnapshot {
+    fn insert_text(&mut self, text: &str, pasted: bool, fold_id: Option<u64>) {
         self.snap_cursor(true);
         let start = self.cursor;
         adjust_folds(&mut self.folds, start, start, text.len());
@@ -31,7 +41,7 @@ impl DraftSnapshot {
             self.typed_prefix = 0;
         }
     }
-    pub(super) fn delete_at_cursor(&mut self, backwards: bool) {
+    fn delete_at_cursor(&mut self, backwards: bool) {
         let (mut start, mut end) = if backwards {
             (prev_grapheme(&self.text, self.cursor), self.cursor)
         } else {
@@ -58,7 +68,7 @@ impl DraftSnapshot {
             }
         }
     }
-    pub(super) fn move_cursor(&mut self, key: KeyCode) {
+    fn move_cursor(&mut self, key: KeyCode) {
         match key {
             KeyCode::Left => self.cursor = prev_grapheme(&self.text, self.cursor),
             KeyCode::Right => self.cursor = next_grapheme(&self.text, self.cursor),
@@ -86,7 +96,7 @@ impl DraftSnapshot {
         }
     }
 
-    pub(super) fn clear_text(&mut self) {
+    fn clear_text(&mut self) {
         self.attachments
             .sort_by_key(|a| a.position.unwrap_or(self.text.len()));
         self.text.clear();
@@ -100,7 +110,7 @@ impl DraftSnapshot {
         self.cursor = self.text.len();
         self.folds.clear();
     }
-    pub(super) fn adjust_attachments(&mut self, start: usize, end: usize, added: usize) {
+    fn adjust_attachments(&mut self, start: usize, end: usize, added: usize) {
         self.attachments.retain_mut(|attachment| {
             let Some(position) = attachment.position.as_mut() else {
                 return true;
@@ -113,7 +123,7 @@ impl DraftSnapshot {
             }
         });
     }
-    pub(super) fn insert_attachment(&mut self, mut attachment: UiAttachment, position: usize) {
+    fn insert_attachment(&mut self, mut attachment: UiAttachment, position: usize) {
         adjust_folds(&mut self.folds, position, position, MARKER.len());
         self.adjust_attachments(position, position, MARKER.len());
         self.typed_prefix = self.typed_prefix.min(position);
@@ -124,7 +134,7 @@ impl DraftSnapshot {
         attachment.position = Some(position);
         self.attachments.push(attachment);
     }
-    pub(super) fn remove_attachment(&mut self, id: &str) {
+    fn remove_attachment(&mut self, id: &str) {
         let position = self
             .attachments
             .iter()

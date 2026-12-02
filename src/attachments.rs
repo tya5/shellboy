@@ -1,5 +1,6 @@
 //! Path references, bounded preparation, selection CAS, and managed image lifecycle.
 //! All filesystem/clipboard work runs on bounded blocking workers, never the UI.
+use crate::protocol::ValidateArgument;
 pub mod clipboard;
 mod draft;
 mod draft_image;

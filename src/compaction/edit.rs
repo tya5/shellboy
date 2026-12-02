@@ -1,6 +1,7 @@
 //! Explicit selected-path edits and deterministic recovery share the same
 //! immutable sources, range validation, and transactional adoption machinery.
 use super::*;
+use crate::protocol::Validate;
 use crate::protocol::{ContextEditAction, ContextEditArgs};
 #[cfg(test)]
 pub(in crate::compaction) mod tests;

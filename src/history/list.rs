@@ -1,5 +1,6 @@
 //! Selected-path list filters, cursor binding and row projection.
 use super::*;
+use crate::protocol::HistoryListValidation;
 use sha2::{Digest, Sha256};
 
 pub fn list_nodes(

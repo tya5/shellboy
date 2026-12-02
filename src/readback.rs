@@ -45,8 +45,8 @@ fn limit(n: u32) -> Result<(), ApiError> {
         Err(invalid("limit must be in 1..=200"))
     }
 }
-impl CompactListArgs {
-    pub(crate) fn validate(&self) -> Result<(), ApiError> {
+impl crate::protocol::ValidateArgument for CompactListArgs {
+    fn validate(&self) -> Result<(), ApiError> {
         limit(self.limit)?;
         Window::new(self.since.as_deref(), self.until.as_deref())?;
         if self
@@ -59,8 +59,8 @@ impl CompactListArgs {
         Ok(())
     }
 }
-impl ShellListArgs {
-    pub(crate) fn validate(&self) -> Result<(), ApiError> {
+impl crate::protocol::ValidateArgument for ShellListArgs {
+    fn validate(&self) -> Result<(), ApiError> {
         limit(self.limit)?;
         if self.execution_ids.is_some() && self.active_run_ids.is_some() {
             return Err(invalid(

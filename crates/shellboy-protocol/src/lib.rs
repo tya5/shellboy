@@ -1,5 +1,13 @@
 //! Shared data and pure projections for Shellboy.
 
+mod api;
+mod command;
+pub mod command_args;
+pub mod draft;
+pub mod wire_defaults;
+pub use api::Api;
+pub use command::Command;
+
 pub mod execution;
 pub mod input_source;
 pub mod layer;

@@ -1,5 +1,6 @@
 //! Explicit query embedding and eligible-source vector search.
 use super::*;
+use crate::protocol::Validate;
 mod reader;
 
 impl IndexService {

@@ -1,4 +1,5 @@
 //! One-owner local IPC. Observer cancellation never cancels accepted mutations.
+use crate::protocol::{CommandPolicy, Validate};
 use crate::{
     app::Endpoint,
     protocol::{

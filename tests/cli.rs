@@ -1,4 +1,5 @@
 use clap::{Parser, error::ErrorKind};
+use shellboy::protocol::Validate;
 use shellboy::{
     cli::{Cli, MAX_STDIN_TEXT_BYTES},
     protocol::{Command, Deliver, ErrorCode, MessageSendArgs},

@@ -1,5 +1,6 @@
 //! Bounded raw-output retrieval with per-stream incremental decoding. Decoder
 //! state is rebuilt from retained raw pages, never serialized or guessed.
+use crate::protocol::ValidateArgument;
 pub(crate) mod preview;
 pub(super) use preview::MAX_TAIL_BYTES;
 

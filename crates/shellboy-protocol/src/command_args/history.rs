@@ -62,3 +62,37 @@ args!(ShellWriteArgs {
     #[serde(default = "utf8")]
     encoding: String
 });
+
+impl Default for HistorySearchArgs {
+    fn default() -> Self {
+        Self {
+            query: String::new(),
+            limit: search_limit(),
+            thread_id: None,
+            kinds: Vec::new(),
+            exclude_kinds: Vec::new(),
+            from: None,
+            to: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct HistoryRecallAnchor {
+    pub ordinal: u64,
+    pub node_id: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum HistoryDisplayPosition {
+    Tail,
+    Absolute { offset: u64 },
+    FromEnd { offset: u64 },
+}
+args!(HistoryDisplaySelection { thread_id: String });
+args!(HistoryDisplayRead {
+    position: HistoryDisplayPosition,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    selection: Option<HistoryDisplaySelection>
+});

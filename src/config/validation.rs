@@ -309,7 +309,7 @@ impl Connection {
             ));
         }
         for key in self.extra_body.keys() {
-            if self.api.reserved_body_fields().contains(&key.as_str()) {
+            if crate::model::dialect::reserved_body_fields(self.api).contains(&key.as_str()) {
                 return Err(invalid(
                     body_key,
                     format!(

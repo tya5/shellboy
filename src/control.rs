@@ -967,7 +967,7 @@ impl Control {
         {
             return Ok(saved.result);
         }
-        options.deliver.validate_new()?;
+        crate::protocol::validate_new_delivery(options.deliver)?;
         options.request_fingerprint = Some(fingerprint);
         self.start().await?;
         if let Some(submission) = &options.submission {

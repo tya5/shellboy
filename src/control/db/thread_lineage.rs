@@ -167,10 +167,10 @@ pub(crate) fn read_roots_tx(
     Ok(result)
 }
 fn list_state(value: &str) -> Result<ThreadListState, StorageError> {
-    ThreadListState::ALL
+    crate::protocol::THREAD_LIST_STATES
         .iter()
         .copied()
-        .find(|state| state.as_str() == value)
+        .find(|state| crate::protocol::thread_list_state_name(*state) == value)
         .ok_or_else(|| ApiError::new(ErrorCode::InvalidState, "Unknown saved Thread state").into())
 }
 

@@ -837,6 +837,7 @@ fn unverified(source_id: String, reason: IndexUnverifiedReason) -> IndexUnverifi
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::protocol::Validate;
     async fn fixture() -> (tempfile::TempDir, DbWorker, Arc<IndexService>) {
         let root = tempfile::tempdir().unwrap();
         let db = DbWorker::open(root.path().join("view.db")).await.unwrap();

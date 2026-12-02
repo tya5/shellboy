@@ -69,3 +69,21 @@ pub enum WaitCondition {
         cursor: String,
     },
 }
+
+impl Deliver {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Next => "next",
+            Self::Now => "now",
+            Self::Complete => "complete",
+        }
+    }
+    pub fn parse(value: &str) -> Option<Self> {
+        [Self::Next, Self::Now, Self::Complete]
+            .into_iter()
+            .find(|deliver| deliver.as_str() == value)
+    }
+    pub fn is_next(&self) -> bool {
+        *self == Self::Next
+    }
+}

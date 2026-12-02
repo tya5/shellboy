@@ -1,4 +1,5 @@
 //! Durable Control operations. Runtime effects are returned only after commit.
+use crate::protocol::ContextThread;
 pub(super) mod archive;
 mod compose;
 mod execute_kind;
@@ -2325,7 +2326,7 @@ impl Store {
         now: &str,
         content: SendContent<'_>,
     ) -> Result<MutationResult> {
-        args.deliver.validate_new()?;
+        crate::protocol::validate_new_delivery(args.deliver)?;
         let named = matches!(content.reply, ReplyIntent::Named(_));
         let expects_reply = !matches!(content.reply, ReplyIntent::None);
         let id = target(args.thread_id.as_deref(), caller)?;
