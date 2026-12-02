@@ -179,20 +179,30 @@ impl IndexService {
         }
         let recovery = claims.clone();
         let failure_key = self.failure_key().unwrap_or(key).to_owned();
+        let embedding = identity::EmbeddingIdentity {
+            key: key.to_owned(),
+            profile: self
+                .clients
+                .startup_embedding()
+                .expect("configured embedding identity")
+                .name
+                .clone(),
+            model: self.config.embedding.model.clone().unwrap_or_default(),
+            query_key: self
+                .failure_key()
+                .expect("configured embedding identity")
+                .to_owned(),
+            requested_dimensions,
+        };
         let adoptions = claims
             .into_iter()
             .zip(response.vectors)
-            .map(|(claimed, vector)| {
-                let mut embedding =
-                    identity::EmbeddingIdentity::configured(&self.config, key.to_owned());
-                embedding.requested_dimensions = requested_dimensions;
-                store::EmbeddingAdoption {
-                    failure_key: failure_key.clone(),
-                    claimed,
-                    embedding,
-                    dimension: response.dimension,
-                    vector,
-                }
+            .map(|(claimed, vector)| store::EmbeddingAdoption {
+                failure_key: failure_key.clone(),
+                claimed,
+                embedding: embedding.clone(),
+                dimension: response.dimension,
+                vector,
             })
             .collect::<Vec<_>>();
         let adopted = self

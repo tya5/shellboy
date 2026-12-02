@@ -612,6 +612,11 @@ impl DataOwner {
         for failure in report.failures {
             diagnostics.record_tool_repair_failure(failure);
         }
+        loaded
+            .config
+            .live_connections
+            .clients(&loaded.config)
+            .set_diagnostics(diagnostics.clone());
         let instance_id = uuid::Uuid::new_v4().to_string();
         Ok(Self {
             operation_epoch: crate::control::OperationEpoch::new(&instance_id),

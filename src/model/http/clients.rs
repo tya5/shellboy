@@ -23,37 +23,70 @@ impl ClientSnapshot {
         })
     }
 }
+#[derive(Clone)]
+pub(crate) struct EmbeddingSelection {
+    pub(crate) definition: Connection,
+    pub(crate) client: Result<HttpModelClient, ModelError>,
+}
+
+impl ClientSnapshot {
+    pub(crate) fn embedding_selection(&self, name: &str) -> Option<EmbeddingSelection> {
+        Some(EmbeddingSelection {
+            definition: self.connections.get(name)?.clone(),
+            client: self.get(name),
+        })
+    }
+}
+
+pub(crate) struct StartupEmbedding {
+    pub(crate) name: String,
+    pub(crate) selection: Option<EmbeddingSelection>,
+}
+
 pub(crate) struct HttpClients {
     current: RwLock<Arc<ClientSnapshot>>,
+    startup_embedding: Option<Arc<StartupEmbedding>>,
     diagnostics: OnceLock<crate::diagnostics::Diagnostics>,
 }
 impl HttpClients {
     pub(crate) fn new(config: &Config) -> Self {
+        let initial = Arc::new(ClientSnapshot {
+            connections: config.connections.clone(),
+            default_connection: config.default_connection.clone(),
+            default_model: config.default_model.clone(),
+            extra_instructions: config.extra_instructions.clone(),
+            entries: config
+                .connections
+                .iter()
+                .map(|(name, connection)| {
+                    (
+                        name.clone(),
+                        HttpModelClient::for_connection(name, connection.clone()),
+                    )
+                })
+                .collect(),
+        });
+        let startup_embedding = config.embedding.connection.as_ref().map(|name| {
+            Arc::new(StartupEmbedding {
+                name: name.clone(),
+                selection: initial.embedding_selection(name),
+            })
+        });
         Self {
-            current: RwLock::new(Arc::new(ClientSnapshot {
-                connections: config.connections.clone(),
-                default_connection: config.default_connection.clone(),
-                default_model: config.default_model.clone(),
-                extra_instructions: config.extra_instructions.clone(),
-                entries: config
-                    .connections
-                    .iter()
-                    .map(|(name, connection)| {
-                        (
-                            name.clone(),
-                            HttpModelClient::for_connection(name, connection.clone()),
-                        )
-                    })
-                    .collect(),
-            })),
+            current: RwLock::new(initial),
+            startup_embedding,
             diagnostics: OnceLock::new(),
         }
     }
     pub(crate) fn pinned(snapshot: Arc<ClientSnapshot>) -> Arc<Self> {
         Arc::new(Self {
             current: RwLock::new(snapshot),
+            startup_embedding: None,
             diagnostics: OnceLock::new(),
         })
+    }
+    pub(crate) fn startup_embedding(&self) -> Option<&Arc<StartupEmbedding>> {
+        self.startup_embedding.as_ref()
     }
     pub(crate) fn snapshot(&self) -> Arc<ClientSnapshot> {
         self.current.read().unwrap().clone()

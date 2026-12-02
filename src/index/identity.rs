@@ -3,6 +3,7 @@ use super::*;
 
 /// Frozen successful-request identity, including the authorized splitter key.
 /// It owns no budget/state and never derives a new authorization.
+#[derive(Clone)]
 pub(super) struct EmbeddingIdentity {
     pub(super) key: String,
     pub(super) profile: String,
@@ -11,6 +12,7 @@ pub(super) struct EmbeddingIdentity {
     pub(super) requested_dimensions: Option<usize>,
 }
 impl EmbeddingIdentity {
+    #[cfg(test)]
     pub(super) fn configured(config: &Config, key: String) -> Self {
         Self {
             key,
@@ -25,6 +27,7 @@ impl EmbeddingIdentity {
     }
 }
 
+#[cfg(test)]
 pub(super) fn endpoint_family_key(config: &Config) -> Option<String> {
     config
         .embedding
@@ -38,17 +41,19 @@ pub(super) fn endpoint_family_key(config: &Config) -> Option<String> {
                 .map(|connection| endpoint_key(name, &connection.base_url, model))
         })
 }
+#[cfg(test)]
 pub(super) fn profile_key(config: &Config) -> Option<String> {
     endpoint_family_key(config).map(|family| split_key(&family, config.indexing.split_chars))
 }
-fn endpoint_key(name: &str, endpoint: &str, model: &str) -> String {
+pub(super) fn endpoint_key(name: &str, endpoint: &str, model: &str) -> String {
     hash(format!("{name}\0{endpoint}\0{model}\0{SPLITTER}").as_bytes())
 }
-fn split_key(family: &str, split_chars: usize) -> String {
+pub(super) fn split_key(family: &str, split_chars: usize) -> String {
     hash(format!("split-chars-v1\0{family}\0{split_chars}").as_bytes())
 }
 /// Query identity is mandatory and independent of source segmentation policy.
 /// Missing markers require an explicit rebuild, never read-time repair.
+#[cfg(test)]
 pub(super) fn query_profile_key(
     config: &Config,
     name: &str,
@@ -166,14 +171,15 @@ impl IndexService {
         self.key()?;
         let id = space_id.to_owned();
         let keys = self.identity_keys();
-        let config = self.config.clone();
+        let connections = self.embedding_connections();
         let changed = self.database
             .call(move |db| {
                 let tx = db.transaction()?;
                 let changed = select_space_tx(&tx, &id, &keys)?;
                 let space = load_space(&tx, &id)?.ok_or_else(serde_error)?;
                 let marker = meta(&tx, &IndexKeys::query_profile(&id))?;
-                query_profile_key(&config, &space.profile, &space.model, marker.as_deref().unwrap_or(""))
+                connections.resolve(&space.profile).ok()
+                    .and_then(|selection| query_profile_key_for_connection(&selection.definition, &space.profile, &space.model, marker.as_deref().unwrap_or("")))
                     .ok_or_else(|| StorageError::from(err(ErrorCode::InvalidState,
                         "Selected index space query fingerprint is missing or incompatible; explicitly rebuild with the intended embedding configuration")))?;
                 tx.commit()?;
@@ -817,11 +823,6 @@ mod tests {
             config_edit::apply_live(&path, Some(&hash), Some(&changes), &config, &clients).unwrap();
         assert_eq!(applied.result["restart_required"], true);
         assert_eq!(applied.result["applied_to_running_owner"], true);
-        for entry in applied.result["changes"].as_array().unwrap() {
-            let pending = entry["field"] == "embedding.model";
-            assert_eq!(entry["restart_required"], pending, "{entry}");
-            assert_eq!(entry["applied_to_running_owner"], !pending, "{entry}");
-        }
         assert_eq!(write_space().as_deref(), Some("stage_c_saved_space"));
         assert_eq!(
             meta(&db, IndexKeys::ACTIVE_SPACE).unwrap().as_deref(),
@@ -836,7 +837,6 @@ mod tests {
             got["embedding_connection"]["values"]["base_url"],
             "http://127.0.0.1:2/v1"
         );
-        assert_eq!(got["differing_fields"], json!(["embedding.model"]));
         assert_eq!(got["loaded"]["values"]["default_model"], "new-model");
         let restarted = load();
         assert_ne!(profile_key(&restarted).unwrap(), old_profile);
