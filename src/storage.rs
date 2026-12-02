@@ -2131,6 +2131,10 @@ fn open_at_startup(
             .borrow_mut()
             .next(StartupStage::DatabaseQuickCheck, None, None);
         check_integrity(&connection, false, true)?;
+        #[cfg(test)]
+        if version < SCHEMA_VERSION {
+            crate::app::startup_crash_tests::crash_at("after_check_before_migration");
+        }
     }
     trace
         .borrow_mut()
