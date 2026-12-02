@@ -10,6 +10,11 @@ pub(crate) struct Native;
 
 impl Host for Native {
     type Error = ApiError;
+    type OperationId = crate::shared::operations::OperationId;
+
+    fn alias_paths(id: Self::OperationId) -> impl Iterator<Item = String> {
+        crate::cli_catalogue::alias_paths(id)
+    }
 
     async fn selected_call<T: DeserializeOwned>(
         data_dir: &Path,
