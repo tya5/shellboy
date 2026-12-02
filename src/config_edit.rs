@@ -14,7 +14,7 @@ use crate::{
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     io::{Read, Write},
     path::{Path, PathBuf},
 };
@@ -474,22 +474,23 @@ pub fn read(loaded: &Config) -> Result<Value, ApiError> {
     }
     let effective_fields = fields(loaded);
     let saved_fields = parsed.as_ref().ok().map(fields);
-    let differing_fields = saved_fields.as_ref().map(|saved| {
-        changed_names(&effective_fields, saved)
-            .into_iter()
-            .filter(|name| name != "data_dir")
-            .collect::<Vec<_>>()
-    });
+    let mut differences = Vec::new();
+    let mut unadopted = false;
     let mut field_state = BTreeMap::new();
     for name in effective_fields
         .keys()
         .chain(saved_fields.iter().flat_map(|f| f.keys()))
+        .collect::<BTreeSet<_>>()
     {
         let applies_at = applies_at(name, loaded.embedding.connection.as_deref());
-        let pending_in_file = differing_fields.as_ref().and_then(|names| {
-            // The selected data directory can be overridden by the startup caller.
-            (name != "data_dir").then(|| names.binary_search(name).is_ok())
-        });
+        let pending_in_file = saved_fields
+            .as_ref()
+            .filter(|_| name.as_str() != "data_dir")
+            .map(|saved| differs(effective_fields.get(name), saved.get(name)));
+        if pending_in_file == Some(true) {
+            differences.push(name);
+            unadopted |= is_live(applies_at);
+        }
         field_state.insert(
             name,
             ConfigFieldState {
@@ -499,11 +500,8 @@ pub fn read(loaded: &Config) -> Result<Value, ApiError> {
             },
         );
     }
-    let has_unadopted_changes = differing_fields.as_ref().map(|names| {
-        names
-            .iter()
-            .any(|name| live_field(name, loaded.embedding.connection.as_deref()))
-    });
+    let differing_fields = saved_fields.as_ref().map(|_| differences);
+    let has_unadopted_changes = saved_fields.as_ref().map(|_| unadopted);
     let loaded_hash = source.content_hash.as_deref();
     let file_hash = state.present.then_some(state.hash.as_str());
     let (file_values, file_hidden, error) = match &parsed {
@@ -569,15 +567,15 @@ fn changed_names(before: &BTreeMap<String, Leaf>, after: &BTreeMap<String, Leaf>
     let mut names: Vec<String> = before.keys().chain(after.keys()).cloned().collect();
     names.sort();
     names.dedup();
-    names.retain(|name| {
-        let old = before.get(name).map_or(&Value::Null, |leaf| &leaf.value);
-        let new = after.get(name).map_or(&Value::Null, |leaf| &leaf.value);
-        let nothing = |value: &Value| {
-            value.is_null() || value.as_object().is_some_and(serde_json::Map::is_empty)
-        };
-        old != new && !(nothing(old) && nothing(new))
-    });
+    names.retain(|name| differs(before.get(name), after.get(name)));
     names
+}
+
+fn differs(before: Option<&Leaf>, after: Option<&Leaf>) -> bool {
+    let old = before.map_or(&Value::Null, |leaf| &leaf.value);
+    let new = after.map_or(&Value::Null, |leaf| &leaf.value);
+    let nothing = |value: &Value| value.is_null() || value.as_object().is_some_and(Map::is_empty);
+    old != new && !(nothing(old) && nothing(new))
 }
 /// What a finished `config.set` reports. `fields` holds names only, for the record.
 #[derive(Debug)]
@@ -586,6 +584,7 @@ pub struct Applied {
     pub written: bool,
     pub applied_to_running_owner: bool,
     pub fields: Vec<String>,
+    pub(crate) hint: Option<&'static str>,
 }
 /// Blocking. Reads, compares the hash, validates the whole result, then replaces the file.
 pub fn apply(
@@ -658,7 +657,10 @@ fn apply_runtime(
         )
         .details(json!({"written":false}))
     })?;
-    let edited = changes.map_or_else(|| Ok(text.to_owned()), |changes| edit_text(text, changes))?;
+    let plan = changes.map(parse_edits).transpose()?;
+    let edited = plan
+        .as_deref()
+        .map_or_else(|| Ok(text.to_owned()), |edits| edit_saved(text, edits))?;
     // A bigger file could no longer be read back here, which would lock this out.
     if edited.len() as u64 > MAX_FILE_BYTES {
         return Err(ApiError::new(
@@ -670,20 +672,26 @@ fn apply_runtime(
         .details(json!({"written":false})));
     }
     let after = parse_candidate(edited.as_bytes(), path)?;
-    let before = parse_file(&state.bytes, path).ok();
     let written = edited != text
         && (runtime.is_none()
             || toml::from_str::<toml::Value>(text).ok()
                 != toml::from_str::<toml::Value>(&edited).ok());
     let edited = if written { edited.as_str() } else { text };
     let after_fields = fields(&after);
-    let before_fields = before.as_ref().map(fields);
+    let before_fields = plan
+        .as_ref()
+        .and_then(|_| parse_file(&state.bytes, path).ok())
+        .as_ref()
+        .map(fields);
     let empty = BTreeMap::new();
-    let mut names = changed_names(before_fields.as_ref().unwrap_or(&empty), &after_fields);
-    let mut owner_fields = None;
-    let mut effective_fields = None;
+    let disk_names = plan
+        .as_ref()
+        .map(|_| changed_names(before_fields.as_ref().unwrap_or(&empty), &after_fields))
+        .unwrap_or_default();
+    let mut owner_fields = BTreeMap::new();
+    let mut effective_fields = BTreeMap::new();
+    let mut effective_names = Vec::new();
     let mut candidate = None;
-    let mut live_names = Vec::new();
     if let Some((loaded, clients)) = runtime {
         let snapshot = clients.snapshot();
         let mut owner = loaded.clone();
@@ -692,85 +700,69 @@ fn apply_runtime(
         owner.default_model = snapshot.default_model.clone();
         owner.extra_instructions = snapshot.extra_instructions.clone();
         validate_required_connections(&owner, &after)?;
-        let mut effective = match changes {
-            Some(changes) => stage_live(&owner, changes, path)?,
-            None => after.clone(),
+        let mut effective = match &plan {
+            Some(edits) => stage_live(&owner, edits, path)?,
+            None => after,
         };
         validate_required_connections(&owner, &effective)?;
         for connection in effective.connections.values_mut() {
             connection.credentials_file = Some(crate::credential_store::path_beside(path));
             connection.stored_keys = loaded.stored_keys.clone();
         }
-        let previous = fields(&owner);
-        let next = fields(&effective);
-        if changes.is_none() {
-            names = changed_names(&previous, &next);
-            names.retain(|name| name != "data_dir" && name != "docs.sources");
+        owner_fields = fields(&owner);
+        effective_fields = fields(&effective);
+        effective_names = changed_names(&owner_fields, &effective_fields);
+        if plan.is_none() {
+            effective_names.retain(|name| name != "data_dir" && name != "docs.sources");
         }
-        live_names = changed_names(&previous, &next)
-            .into_iter()
-            .filter(|name| live_field(name, loaded.embedding.connection.as_deref()))
-            .collect();
-        owner_fields = Some(previous);
-        effective_fields = Some(next);
         candidate = Some(effective);
     }
-    let disk_names = names.clone();
-    names.extend(live_names.iter().cloned());
-    names.sort();
-    names.dedup();
-    let entries: Vec<Value> = names
+    let embedding = runtime.and_then(|(loaded, _)| loaded.embedding.connection.as_deref());
+    let mut hints = StartupHints::default();
+    let mut applied = false;
+    let mut entries = Vec::new();
+    let mut names = Vec::new();
+    for name in disk_names
         .iter()
-        .map(|name| {
-            change_entry(
-                name,
-                if changes.is_some() && disk_names.binary_search(name).is_ok() {
-                    before_fields.as_ref().map(|all| all.get(name))
-                } else {
-                    owner_fields.as_ref().map(|all| all.get(name))
-                },
-                if disk_names.binary_search(name).is_ok() {
-                    after_fields.get(name)
-                } else {
-                    effective_fields.as_ref().and_then(|all| all.get(name))
-                },
-            )
-        })
-        .collect();
-    let new_hash = sha256_hex(edited);
-    let mut result = json!({
-        "config_path": path,
-        "written": written,
-        "previous_hash": state.hash,
-        "content_hash": new_hash,
-        "changes": entries,
-        "restart_required": written,
-        "applied_to_running_owner": false,
-    });
-    if let Some((loaded, _)) = runtime {
-        let entries = result["changes"].as_array_mut().expect("change entries");
-        for entry in entries.iter_mut() {
-            let field = entry["field"].as_str().expect("field name");
-            let applied = live_names
-                .binary_search_by(|name| name.as_str().cmp(field))
-                .is_ok();
-            let consumer = startup_consumer(
-                field,
-                applies_at(field, loaded.embedding.connection.as_deref()),
-            );
-            entry["restart_required"] = json!(consumer.is_some());
-            entry["startup_consumer"] = json!(consumer);
-            entry["applied_to_running_owner"] = json!(applied);
+        .chain(&effective_names)
+        .collect::<BTreeSet<_>>()
+    {
+        let when = applies_at(name, embedding);
+        let live = is_live(when) && effective_names.binary_search(name).is_ok();
+        let saved = disk_names.binary_search(name).is_ok();
+        if !saved && !live && plan.is_some() {
+            continue;
         }
-        let restart = entries.iter().any(|e| e["restart_required"] == true);
-        let live = entries
-            .iter()
-            .any(|e| e["applied_to_running_owner"] == true);
-        result["restart_required"] = json!(restart);
-        result["applied_to_running_owner"] = json!(live);
+        let consumer = runtime.and_then(|_| startup_consumer(name, when));
+        hints.record(consumer);
+        applied |= live;
+        let pair = if saved {
+            (
+                before_fields.as_ref().map(|all| all.get(name)),
+                after_fields.get(name),
+            )
+        } else {
+            (Some(owner_fields.get(name)), effective_fields.get(name))
+        };
+        names.push(name.clone());
+        entries.push(ChangeRow::new(
+            name,
+            pair,
+            runtime.map(|_| (live, consumer)),
+        ));
     }
+    let mut receipt = EditReceipt {
+        config_path: path,
+        written,
+        previous_hash: &state.hash,
+        content_hash: sha256_hex(edited),
+        changes: entries,
+        restart_required: runtime.map_or(written, |_| hints.owner || hints.tui),
+        applied_to_running_owner: applied,
+        warning: None,
+    };
     // Checked before the replace: a saved outcome must never hide a finished write.
-    if serde_json::to_vec(&result).map_or(usize::MAX, |bytes| bytes.len()) > MAX_RESULT_BYTES {
+    if serde_json::to_vec(&receipt).map_or(usize::MAX, |bytes| bytes.len()) > MAX_RESULT_BYTES {
         return Err(ApiError::new(
             ErrorCode::InputLimit,
             "This change would report more than the result bound; nothing was written. Change fewer fields at once",
@@ -784,14 +776,12 @@ fn apply_runtime(
         )
         .details(json!({"config_path":path,"written":false})));
     }
-    if written
-        && let Some(warning) =
-            replace_atomically(path, &state, edited.as_bytes(), before_replace, replace)?
-    {
-        result["warning"] = json!(warning);
+    if written {
+        receipt.warning =
+            replace_atomically(path, &state, edited.as_bytes(), before_replace, replace)?;
     }
     if let (Some((loaded, clients)), Some(candidate)) = (runtime, candidate)
-        && !live_names.is_empty()
+        && applied
     {
         if !written {
             let current = read_state(path)?;
@@ -802,10 +792,11 @@ fn apply_runtime(
         clients.adopt(&candidate, loaded.embedding.connection.as_deref());
     }
     Ok(Applied {
-        result,
+        result: json!(receipt),
         written,
-        applied_to_running_owner: !live_names.is_empty(),
+        applied_to_running_owner: applied,
         fields: names,
+        hint: hints.hint(),
     })
 }
 fn parse_candidate(bytes: &[u8], path: &Path) -> Result<Config, ApiError> {
@@ -835,7 +826,7 @@ fn validate_required_connections(owner: &Config, candidate: &Config) -> Result<(
     Ok(())
 }
 
-fn stage_live(owner: &Config, changes: &[ConfigChange], path: &Path) -> Result<Config, ApiError> {
+fn stage_live(owner: &Config, edits: &[ParsedEdit<'_>], path: &Path) -> Result<Config, ApiError> {
     #[derive(Serialize)]
     struct Live<'a> {
         default_connection: &'a Option<String>,
@@ -874,41 +865,15 @@ fn stage_live(owner: &Config, changes: &[ConfigChange], path: &Path) -> Result<C
             }
         }
     }
-    let mut live = Vec::new();
-    let mut connection_names: std::collections::BTreeSet<_> =
-        owner.connections.keys().cloned().collect();
-    for change in changes {
-        let keys = Key::parse(&change.field).map_err(|_| staging_error())?;
-        let parts: Vec<_> = keys.iter().map(Key::get).collect();
-        let name = field_name(
-            &parts
-                .iter()
-                .map(|part| (*part).to_owned())
-                .collect::<Vec<_>>(),
-        );
-        if !live_field(&name, owner.embedding.connection.as_deref()) {
-            continue;
+    for edit in edits {
+        if is_live(applies_at(
+            &edit.name,
+            owner.embedding.connection.as_deref(),
+        )) {
+            edit.apply(&mut doc, true)?;
         }
-        if let ["connections", connection, tail @ ..] = parts.as_slice() {
-            if tail.is_empty() {
-                if change.value.is_some() {
-                    connection_names.insert((*connection).to_owned());
-                } else {
-                    connection_names.remove(*connection);
-                }
-            } else if change.value.is_some() && !connection_names.contains(*connection) {
-                return Err(ApiError::new(
-                    ErrorCode::ConfigInvalid,
-                    "The connection is not in effect",
-                )
-                .hint("Use config adopt first or explicitly set the whole connection definition")
-                .details(json!({"written": false})));
-            }
-        }
-        live.push(change.clone());
     }
-    let staged = edit_text(&doc.to_string(), &live)?;
-    parse_candidate(staged.as_bytes(), path)
+    parse_candidate(doc.to_string().as_bytes(), path)
 }
 
 fn applies_at(name: &str, embedding: Option<&str>) -> ConfigAppliesAt {
@@ -944,9 +909,9 @@ fn startup_consumer(field: &str, when: ConfigAppliesAt) -> Option<ConfigStartupC
     })
 }
 
-fn live_field(name: &str, embedding: Option<&str>) -> bool {
+fn is_live(when: ConfigAppliesAt) -> bool {
     matches!(
-        applies_at(name, embedding),
+        when,
         ConfigAppliesAt::Creation | ConfigAppliesAt::NextRun | ConfigAppliesAt::NextTurn
     )
 }
@@ -968,22 +933,80 @@ pub(crate) fn same_connection(a: &Connection, b: &Connection) -> bool {
     changed_names(&left.0, &right.0).is_empty()
 }
 
-fn change_entry(name: &str, before: Option<Option<&Leaf>>, after: Option<&Leaf>) -> Value {
-    let hidden = |leaf: Option<&Leaf>| leaf.is_some_and(|leaf| shown(leaf).1);
-    let sensitive = before.is_some_and(hidden) || hidden(after);
-    let mut entry = json!({
-        "field": name,
-        "sensitive": sensitive,
-        "restart_required": true,
-    });
-    if !sensitive {
-        // Effective values, so removing a key shows the default that now applies.
-        if let Some(before) = before {
-            entry["previous"] = before.map_or(Value::Null, |leaf| shown(leaf).0);
+#[derive(Serialize)]
+struct EditReceipt<'a> {
+    config_path: &'a Path,
+    written: bool,
+    previous_hash: &'a str,
+    content_hash: String,
+    changes: Vec<ChangeRow<'a>>,
+    restart_required: bool,
+    applied_to_running_owner: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    warning: Option<&'static str>,
+}
+
+#[derive(Serialize)]
+struct ChangeRow<'a> {
+    field: &'a str,
+    sensitive: bool,
+    restart_required: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    applied_to_running_owner: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    startup_consumer: Option<Option<ConfigStartupConsumer>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    previous: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    value: Option<Value>,
+}
+
+impl<'a> ChangeRow<'a> {
+    fn new(
+        field: &'a str,
+        (before, after): (Option<Option<&Leaf>>, Option<&Leaf>),
+        activation: Option<(bool, Option<ConfigStartupConsumer>)>,
+    ) -> Self {
+        let project = |leaf: Option<&Leaf>| leaf.map_or((Value::Null, false), shown);
+        let previous = before.map(project);
+        let (value, hidden) = project(after);
+        let sensitive = hidden || previous.as_ref().is_some_and(|(_, hidden)| *hidden);
+        Self {
+            field,
+            sensitive,
+            restart_required: activation.is_none_or(|(_, consumer)| consumer.is_some()),
+            applied_to_running_owner: activation.map(|(live, _)| live),
+            startup_consumer: activation.map(|(_, consumer)| consumer),
+            previous: if sensitive {
+                None
+            } else {
+                previous.map(|(value, _)| value)
+            },
+            value: (!sensitive).then_some(value),
         }
-        entry["value"] = after.map_or(Value::Null, |leaf| shown(leaf).0);
     }
-    entry
+}
+
+#[derive(Default)]
+struct StartupHints {
+    owner: bool,
+    tui: bool,
+}
+impl StartupHints {
+    fn record(&mut self, consumer: Option<ConfigStartupConsumer>) {
+        self.owner |= consumer == Some(ConfigStartupConsumer::Owner);
+        self.tui |= consumer == Some(ConfigStartupConsumer::Tui);
+    }
+    fn hint(&self) -> Option<&'static str> {
+        match (self.owner, self.tui) {
+            (true, true) => {
+                Some("Restart the owner and reopen the TUI to apply their saved startup settings.")
+            }
+            (true, false) => Some("Restart the owner to apply its saved startup settings."),
+            (false, true) => Some("Reopen the TUI to apply its saved startup settings."),
+            (false, false) => None,
+        }
+    }
 }
 pub(crate) fn conflict(current: &str) -> ApiError {
     ApiError::precondition_changed("hash", Some(json!(current)),
@@ -1362,42 +1385,86 @@ fn table_at(table: &mut Table, position: isize) -> Option<&mut Table> {
     None
 }
 /// Comments, order and untouched formatting survive. Pure; no file access.
-pub fn edit_text(text: &str, changes: &[ConfigChange]) -> Result<String, ApiError> {
-    let mut doc: DocumentMut = text.parse().map_err(|_| {
-        ApiError::new(
-            ErrorCode::ConfigInvalid,
-            "The configuration file has a TOML syntax error, so it cannot be edited; fix it by hand first",
-        )
-        .details(json!({"written":false}))
-    })?;
-    for (index, change) in changes.iter().enumerate() {
-        let path: Vec<String> = Key::parse(&change.field)
-            .map_err(|_| change_error(index, "field must be a TOML dotted key"))?
-            .iter()
-            .map(|key| key.get().to_owned())
-            .collect();
+struct ParsedEdit<'a> {
+    index: usize,
+    path: Vec<String>,
+    name: String,
+    value: Option<&'a Value>,
+}
+
+fn parse_edits(changes: &[ConfigChange]) -> Result<Vec<ParsedEdit<'_>>, ApiError> {
+    changes
+        .iter()
+        .enumerate()
+        .map(|(index, change)| {
+            let path: Vec<String> = Key::parse(&change.field)
+                .map_err(|_| change_error(index, "field must be a TOML dotted key"))?
+                .iter()
+                .map(|key| key.get().to_owned())
+                .collect();
+            Ok(ParsedEdit {
+                index,
+                name: field_name(&path),
+                path,
+                value: change.value.as_ref(),
+            })
+        })
+        .collect()
+}
+
+impl ParsedEdit<'_> {
+    fn apply(&self, doc: &mut DocumentMut, staging: bool) -> Result<(), ApiError> {
+        let path = &self.path;
+        let index = self.index;
         if path.first().is_some_and(|part| part == "data_dir") {
             return Err(change_error(
                 index,
                 "data_dir cannot be changed here: after a restart the owner would open another, possibly empty, data directory. Edit the file by hand and move the data yourself",
             ));
         }
-        match &change.value {
-            Some(value) => {
-                // A form posting back what config.get showed would destroy the secret.
-                if has_placeholder(value) || path.iter().any(|part| part.contains(REDACTED_MARK)) {
-                    return Err(ApiError::new(
-                        ErrorCode::InvalidArgument,
-                        "This value is the placeholder config.get shows for a hidden value; writing it would replace the real one, so nothing was written",
-                    )
-                    .hint("Send only the fields you are changing, with their real values")
-                    .details(json!({"reason":"redacted_placeholder_refused","change_index":index,"written":false})));
-                }
-                check_names(&path, value, index)?;
-                set_field(&mut doc, &path, value, index)?;
-            }
-            None => remove_field(&mut doc, &path, index)?,
+        let Some(value) = self.value else {
+            return remove_field(doc, path, index);
+        };
+        if has_placeholder(value) || path.iter().any(|part| part.contains(REDACTED_MARK)) {
+            return Err(ApiError::new(ErrorCode::InvalidArgument,
+                "This value is the placeholder config.get shows for a hidden value; writing it would replace the real one, so nothing was written")
+                .hint("Send only the fields you are changing, with their real values")
+                .details(json!({"reason":"redacted_placeholder_refused","change_index":index,"written":false})));
         }
+        check_names(path, value, index)?;
+        if staging
+            && path.len() > 2
+            && path[0] == "connections"
+            && doc
+                .get("connections")
+                .and_then(Item::as_table_like)
+                .and_then(|table| table.get(&path[1]))
+                .is_none()
+        {
+            return Err(
+                ApiError::new(ErrorCode::ConfigInvalid, "The connection is not in effect")
+                    .hint(
+                        "Use config adopt first or explicitly set the whole connection definition",
+                    )
+                    .details(json!({"written": false})),
+            );
+        }
+        set_field(doc, path, value, index)
+    }
+}
+
+pub fn edit_text(text: &str, changes: &[ConfigChange]) -> Result<String, ApiError> {
+    edit_saved(text, &parse_edits(changes)?)
+}
+
+fn edit_saved(text: &str, edits: &[ParsedEdit<'_>]) -> Result<String, ApiError> {
+    let mut doc: DocumentMut = text.parse().map_err(|_| {
+        ApiError::new(ErrorCode::ConfigInvalid,
+            "The configuration file has a TOML syntax error, so it cannot be edited; fix it by hand first")
+            .details(json!({"written":false}))
+    })?;
+    for edit in edits {
+        edit.apply(&mut doc, false)?;
     }
     let edited = doc.to_string();
     // The parser normalizes line endings; a consistently CRLF file stays CRLF.
