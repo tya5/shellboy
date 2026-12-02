@@ -767,7 +767,8 @@ async fn thread_layer_file_is_listed_and_sent_after_project_instructions() {
     let thread = thread(&control).await;
     let project = "Project marker for Thread layer test";
     let note = "Thread file marker for layer test";
-    std::fs::write(root.path().join("AGENTS.md"), project).unwrap();
+    let agents = root.path().join("AGENTS.md");
+    std::fs::write(&agents, project).unwrap();
     let file = root.path().join("thread-notes.md");
     std::fs::write(&file, note).unwrap();
     let args = LayerArgs {
@@ -800,7 +801,7 @@ async fn thread_layer_file_is_listed_and_sent_after_project_instructions() {
         &control,
         Command::LayerList(LayerListArgs {
             cursor: Some(first["next_cursor"].as_str().unwrap().into()),
-            ..page_args
+            ..page_args.clone()
         }),
     )
     .await;
@@ -816,15 +817,31 @@ async fn thread_layer_file_is_listed_and_sent_after_project_instructions() {
         ..args.clone()
     };
     let project_read = request(&control, Command::LayerGet(project_key.clone())).await;
-    let project_hash = crate::request_inspect::sha256(project.as_bytes());
     for entry in [&project_read["layer"], &first["items"][0]] {
         assert_eq!(entry["thread_id"], thread);
         assert_eq!(entry["owner"], "user");
         assert_eq!(entry["id"], "agents");
         assert_eq!(entry["read_only"], true);
         assert_eq!(entry["bytes"], project.len());
-        assert_eq!(entry["hash"], project_hash);
     }
+    fn fingerprint(entry: &Value) -> &str {
+        entry["hash"]
+            .as_str()
+            .filter(|hash| !hash.is_empty())
+            .expect("observed fingerprint")
+    }
+    std::fs::write(&agents, "x".repeat(project.len())).unwrap();
+    let edited_get = request(&control, Command::LayerGet(project_key.clone())).await;
+    let edited_list = request(&control, Command::LayerList(page_args)).await;
+    for (before, after) in [
+        (&project_read["layer"], &edited_get["layer"]),
+        (&first["items"][0], &edited_list["items"][0]),
+    ] {
+        assert_eq!(after["id"], "agents");
+        assert_eq!(after["bytes"], project.len());
+        assert_ne!(fingerprint(before), fingerprint(after));
+    }
+    std::fs::write(&agents, project).unwrap();
     for command in [
         Command::LayerGet(LayerArgs {
             thread_id: None,
@@ -852,19 +869,22 @@ async fn thread_layer_file_is_listed_and_sent_after_project_instructions() {
             .await;
         assert_eq!(response.error.unwrap().code, ErrorCode::InvalidArgument);
     }
-    let inspected = request(
-        &control,
-        Command::LayerGet(LayerArgs {
-            id: Some("notes".into()),
-            ..args
-        }),
-    )
-    .await;
-    assert_eq!(inspected["layer"]["bytes"], note.len());
-    assert_eq!(
-        inspected["layer"]["hash"],
-        crate::request_inspect::sha256(note.as_bytes())
+    let note_key = LayerArgs {
+        id: Some("notes".into()),
+        ..args
+    };
+    let inspected = request(&control, Command::LayerGet(note_key.clone())).await;
+    std::fs::write(&file, "x".repeat(note.len())).unwrap();
+    let edited_note = request(&control, Command::LayerGet(note_key)).await;
+    for entry in [&inspected["layer"], &edited_note["layer"]] {
+        assert_eq!(entry["id"], "notes");
+        assert_eq!(entry["bytes"], note.len());
+    }
+    assert_ne!(
+        fingerprint(&inspected["layer"]),
+        fingerprint(&edited_note["layer"])
     );
+    std::fs::write(&file, note).unwrap();
     send(&control, &thread, "observe the exact Thread file layer").await;
     let call = incoming(&control, &mut receive).await;
     let developer = call.body["input"]

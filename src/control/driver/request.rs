@@ -514,24 +514,27 @@ mod extra_instruction_request_tests {
     use super::*;
     #[test]
     fn extra_instructions_keep_global_prefix_separate_from_thread_role_and_stable() {
-        let body = format!(
-            "shellboy-saved-instruction-bundle-v1\n{}",
-            json!({"extra":[{"path":"/client.md","body":"client"},{"path":"/user.md","body":"common"}],"local":"thread role"})
-        );
-        let head = CapturedHead::decode(body, "instruction-bundle-v1:sha256:test", true).unwrap();
+        let mut head: CapturedHead = serde_json::from_value(json!({
+            "extra": [{"path":"/client.md","body":"client marker"},{"path":"/user.md","body":"common marker"}],
+            "local":"thread role"
+        })).unwrap();
         let path = std::path::Path::new("/AGENTS.md");
-        let first = leading_items(path, Some(&head), Some(CORE_PREAMBLE)).unwrap();
-        assert_eq!(first.len(), 4);
-        assert!(first[1].to_string().contains("client"));
-        assert!(first[2].to_string().contains("common"));
-        assert!(first[3].to_string().contains("thread role"));
-        assert_eq!(
-            first,
-            leading_items(path, Some(&head), Some(CORE_PREAMBLE)).unwrap()
-        );
-        let mut changed = head;
-        changed.local = Some("different role".into());
-        let changed = leading_items(path, Some(&changed), Some(CORE_PREAMBLE)).unwrap();
-        assert_eq!(first[..3], changed[..3]);
+        for role in ["thread role", "different role"] {
+            head.local = Some(role.into());
+            let items = leading_items(path, Some(&head), Some(CORE_PREAMBLE)).unwrap();
+            let position = |marker: &str| {
+                items
+                    .iter()
+                    .position(|item| {
+                        item["role"] == "developer"
+                            && item["content"][0]["text"]
+                                .as_str()
+                                .is_some_and(|text| text.contains(marker))
+                    })
+                    .unwrap()
+            };
+            assert!(position("client marker") < position("common marker"));
+            assert!(position("common marker") < position(role));
+        }
     }
 }

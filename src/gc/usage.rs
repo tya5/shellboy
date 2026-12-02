@@ -117,7 +117,7 @@ pub(super) fn physical_usage(directory: &Path) -> Result<(u64, u64, u64, u64, Op
 mod tests {
     use super::*;
 
-    const REFERENCE_QUERIES: [&str; 16] = [
+    const HISTORY_REFERENCE_QUERIES: &[&str] = &[
         "SELECT COALESCE(SUM(COALESCE(octet_length(token),0)+COALESCE(octet_length(reason),0)+COALESCE(octet_length(trigger_json),0)+COALESCE(octet_length(closed_spill),0)+COALESCE(octet_length(active_spill),0)+COALESCE(octet_length(closed_summary),0)+COALESCE(octet_length(active_summary),0)+COALESCE(octet_length(failure_json),0)+COALESCE(octet_length(outcome),0)+COALESCE(octet_length(result_json),0)+COALESCE(octet_length(ended_at),0)),0) FROM automatic_compaction",
         "SELECT COALESCE(SUM(length(CAST(payload_json AS BLOB))),0) FROM node",
         "SELECT COALESCE(SUM(length(CAST(payload_json AS BLOB))),0) FROM output_item",
@@ -130,8 +130,8 @@ mod tests {
         "SELECT COALESCE(SUM(length(CAST(arguments_json AS BLOB))),0) FROM tool_call",
         "SELECT COALESCE(SUM(length(CAST(value AS BLOB))),0) FROM app_meta WHERE key LIKE 'summary.part.%' OR key LIKE 'wait.pending.%' OR key LIKE 'compact.result.%' OR key LIKE 'revisit.%'",
         "SELECT COALESCE(SUM(octet_length(owner)+octet_length(id)+octet_length(registration_id)+octet_length(source_json)),0) FROM instruction_layer",
-        "SELECT COALESCE(SUM(length(bytes)),0) FROM output_chunk",
-        "SELECT COALESCE(SUM(raw_size),0) FROM managed_file WHERE state<>'deleted'",
+    ];
+    const INDEX_REFERENCE_QUERIES: &[&str] = &[
         "SELECT COALESCE(SUM(s.dimension*(CASE WHEN s.int8_scale IS NULL THEN 4 ELSE 1 END)),0) FROM embedding_chunk c JOIN index_space s ON s.id=c.space_id",
         "SELECT COALESCE(SUM(length(CAST(value AS BLOB))),0) FROM app_meta WHERE key LIKE 'index.%'",
     ];
@@ -171,14 +171,17 @@ INSERT INTO app_meta(key,value)VALUES('summary.part.fixture','summary 日本語'
 
     fn assert_reference(db: &Connection) {
         let actual = logical_usage(db).unwrap();
-        let expected: Vec<_> = REFERENCE_QUERIES
-            .iter()
-            .map(|q| sum(db, q).unwrap())
-            .collect();
-        assert_eq!(actual.history, expected[..12].iter().sum::<u64>());
-        assert_eq!(actual.raw, expected[12]);
-        assert_eq!(actual.managed, expected[13]);
-        assert_eq!(actual.index, expected[14] + expected[15]);
+        let measure = |queries: &[&str]| queries.iter().map(|q| sum(db, q).unwrap()).sum::<u64>();
+        assert_eq!(actual.history, measure(HISTORY_REFERENCE_QUERIES));
+        assert_eq!(
+            actual.raw,
+            measure(&["SELECT COALESCE(SUM(length(bytes)),0) FROM output_chunk"])
+        );
+        assert_eq!(
+            actual.managed,
+            measure(&["SELECT COALESCE(SUM(raw_size),0) FROM managed_file WHERE state<>'deleted'"])
+        );
+        assert_eq!(actual.index, measure(INDEX_REFERENCE_QUERIES));
     }
 
     #[test]

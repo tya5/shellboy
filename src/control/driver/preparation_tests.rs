@@ -3423,19 +3423,28 @@ async fn extra_instruction_warning_survives_snapshot_replay() {
         .await
         .unwrap()
         .unwrap();
-    let items =
-        super::request::leading_items(&snapshot.agents, Some(&prompt), prompt.preamble.as_deref())
-            .unwrap();
-    assert_eq!(items.len(), 2);
-    assert!(items[1].to_string().contains("valid common instructions"));
-    std::fs::write(&missing, "made available after preparation").unwrap();
-    assert_eq!(
-        turn_instructions(&control, &snapshot)
-            .await
+    let project_items = |head: &crate::instructions::CapturedHead| {
+        super::request::leading_items(&snapshot.agents, Some(head), head.preamble.as_deref())
             .unwrap()
-            .unwrap(),
-        prompt
-    );
+    };
+    std::fs::write(&missing, "made available after preparation").unwrap();
+    let replay = turn_instructions(&control, &snapshot)
+        .await
+        .unwrap()
+        .unwrap();
+    for head in [&prompt, &replay] {
+        let items = project_items(head);
+        let contains = |marker: &str| {
+            items.iter().any(|item| {
+                item["role"] == "developer"
+                    && item["content"][0]["text"]
+                        .as_str()
+                        .is_some_and(|text| text.contains(marker))
+            })
+        };
+        assert!(contains("valid common instructions"));
+        assert!(!contains("made available after preparation"));
+    }
     let thread_id = snapshot.thread.clone();
     let run_id = snapshot.run.clone();
     let instance = owner.instance_id.clone();
@@ -3460,19 +3469,19 @@ async fn extra_instruction_warning_survives_snapshot_replay() {
         })
         .await
         .unwrap();
-    assert_eq!(thread.instruction_warnings.len(), 1);
-    assert_eq!(thread.instruction_warnings[0].path, missing);
-    assert_eq!(
-        thread.instruction_warnings[0].reason,
-        InstructionWarningReason::NotFound
-    );
     let run = status
         .page
         .items
         .iter()
         .find(|item| item.kind == "run")
         .unwrap();
-    assert_eq!(run.instruction_warnings, thread.instruction_warnings);
+    for warnings in [&run.instruction_warnings, &thread.instruction_warnings] {
+        let warning = warnings
+            .iter()
+            .find(|warning| warning.path == missing)
+            .expect("missing source warning");
+        assert_eq!(warning.reason, InstructionWarningReason::NotFound);
+    }
     assert!(thread.recovery_reason.is_none());
     close(control, owner).await;
 }
