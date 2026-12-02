@@ -3571,7 +3571,7 @@ mod entry_tests {
             parent_id: String::new(),
             title: String::new(),
             summary: String::new(),
-            text: include_str!("../../docs/guides/user-guide.ja.md").into(),
+            text: include_str!("../../../../docs/guides/user-guide.ja.md").into(),
         });
         let mut quoted = 0;
         for guide in documents {
