@@ -525,7 +525,7 @@ for snapshot states, pre-retry cursor tracking, unknown/expired epochs and held-
 | `index remove --space ID --dry-run` | Changes nothing. space_id, connection, model, dimension, element_type, state, partial, segments, unfinished_jobs_deleted, vector_payload_bytes_freed, removable, blocked_by, effects. `target_unavailable` for an unknown space |
 | `index remove --space ID` | Deletes that one inactive space. Refused with `invalid_state` for the active index or a space a conversion, rebuild or running request is using |
 
-`index status [--scope all | --thread ID... | --source NODE_ID...] [--space ID] [--coverage [--coverage-cursor CURSOR]]` reports job counts, spaces, pause and shrink state. `--coverage` adds `coverage_window` for one bounded window of the selection: `coverage` counts, `evaluated_sources`, `inspected_memberships`, `unverified_sources[{source_id,reason}]`, `window_complete`, `scope_exhausted`, `next_cursor`, `selection` and `read_at`. Continue with `--coverage-cursor` and the same selection; a cursor for another selection or embedding profile is `invalid_argument`. Windows are separate reads and are never summed. See [coverage windows](history-and-search.md#coverage-windows).
+`index status [--scope all | --thread ID... | --source NODE_ID...] [--space ID] [--coverage [--coverage-cursor CURSOR]]` reports job counts, spaces, pause and shrink state. `--coverage` adds `coverage_window` for one bounded window of the selection: `coverage` counts, `evaluated_sources`, `inspected_memberships`, `unverified_sources[{source_id,reason}]`, `window_complete`, `scope_exhausted`, `next_cursor`, `selection` and `read_at`. Continue with `--coverage-cursor` and the same selection; a cursor for another selection or embedding profile is `cursor_expired`. Windows are separate reads and are never summed. See [coverage windows](history-and-search.md#coverage-windows).
 
 Each space in `index status` adds `int8_scale` when it is int8: stored value = round(element × int8_scale), clipped to ±127. `vector_payload_bytes` is then `segments × dimension × 1`. A retained space (inactive, with vectors) adds `retained_remove_with`, a replaced rebuild candidate adds `partial` and cannot be selected, and the status adds `retained_vector_payload_bytes`, the exact logical payload total across all inactive spaces, even when `spaces_truncated` is true. `distance` is L2 between stored values within that space, not comparable across spaces.
 
@@ -728,13 +728,13 @@ not commands to execute or permission to retry.
 | `config_invalid` | Check connection/model/credential environment/settings; restart owner as needed |
 | `app_not_running` | Check owner for the same data directory; CLI never autostarts it |
 | `protocol_mismatch` | Align owner and CLI versions |
-| `thread_not_found` | Check ID/deletion state |
+| `thread_not_found` | Check the Thread ID and deletion state, including the parent passed to `schedule add` or `service add` |
 | `target_unavailable` | Missing/unavailable Run/Turn/shell; requery original state |
-| `operation_conflict` | ID reused for different content; inspect original receipt |
+| `operation_conflict` | For a saved name collision, inspect the Thread's definitions and choose an unused name. For an operation ID reused with different content, inspect the original receipt |
 | `operation_expired` | Mutation replay with an unsaved old-instance ID or an expired outcome, including a collected current-instance result; inspect retained operation metadata and target state before deciding on duplicate execution |
 | `operation_not_found` | Receipt missing; after disconnect also inspect target state |
 | `invalid_state` | Current state/ownership disallows it; inspect details/hint/get |
-| `cursor_expired` | Restart paging the same target from the beginning |
+| `cursor_expired` | Restart the same read without the old cursor; already seen items or bytes may repeat |
 | `cursor_encoding_mismatch` | Restore encoding or reread without cursor |
 | `output_expired` | For rotation, read without the cursor to resume at the retained boundary; use saved excerpts/history for raw bytes no longer retained |
 | `input_limit` | Body/attachment/stdin/frame limit; split or revise selection |
@@ -745,6 +745,8 @@ not commands to execute or permission to retry.
 | `model_auth` | Missing local credentials or provider/gateway authorization refusal. Check the selected connection with `shellboy connection test --connection NAME`. |
 | `model_request_rejected` | Provider rejected the request (not a rate, timeout or context limit). Inspect the selected connection and model with `shellboy config get`. |
 | `model_request_failed` | Other saved model failures. Inspect `shellboy turn get --turn ID` before retrying, or follow the more specific hint when present. |
+
+For continuation refusals, use one error per recovery action: restart without an unusable cursor (`cursor_expired`), restore the requested encoding (`cursor_encoding_mismatch`), or read the retained range after output loss (`output_expired`). An invalid initial selector is `invalid_argument`; size limits keep their own refusals. `events wait` still returns a successful `resync_required` with a fresh cursor when the owner changes.
 
 Saved model request failures use these three codes instead of `io_failed`. Provider text is evidence, not guidance.
 
@@ -1273,7 +1275,7 @@ For command examples and execution IDs, see the Agent Guide's
 `service add --name NAME` optionally names a service within its Thread; use
 `service set --service ID --name NAME` to rename it, or `--name ''` to clear it.
 Names use 1–64 lowercase ASCII letters, digits or hyphens, and duplicates in
-one Thread return `service_name_conflict`. `service get --service ID` and
+one Thread return `operation_conflict` with `details.reason: service_name_conflict`; invalid name syntax returns `invalid_argument`. `service get --service ID` and
 `service list --thread THREAD` show the name but not credentials.
 `service endpoint --service ID` or `service endpoint --thread THREAD --name NAME`
 reads the live port and secret token for one service. An authenticated local
