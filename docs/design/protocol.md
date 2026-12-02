@@ -1427,4 +1427,4 @@ row changes. The client drops that obsolete autosave without treating it as
 a shutdown failure. Newer, unconsumed snapshots still use the normal save
 fence. `draft.submit` keeps its separate selected-revision fence.
 
-See [instruction layers](protocol-versions/next-531.md) for runtime resources and precedence.
+See [instruction layers](protocol-versions/79.md) for runtime resources and precedence.

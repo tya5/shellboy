@@ -98,4 +98,4 @@ text for a JSON marker. Raw/legacy SHA-256 snapshots are escaped as literal loca
 bundles have a tagged digest; their body framing is internal and is not a user-file directive. See the configuration
 guide's broken-file recovery procedure; model-independent `config get/set` remains available when preparation fails.
 
-See [instruction layers](protocol-versions/next-531.md) for runtime resources and precedence.
+See [instruction layers](protocol-versions/79.md) for runtime resources and precedence.

@@ -1142,5 +1142,5 @@ END;
 CREATE TRIGGER logical_history_instruction_layer_delete AFTER DELETE ON instruction_layer BEGIN
  UPDATE quota_counter SET logical_bytes=logical_bytes+(-(octet_length(OLD.owner)+octet_length(OLD.id)+octet_length(OLD.registration_id)+octet_length(OLD.source_json))),revision=revision+1 WHERE category='logical.history';
 END;
-INSERT INTO schema_migration(version,name) VALUES(84,'next_thread_instruction_layers');
+INSERT INTO schema_migration(version,name) VALUES(84,'0084_thread_instruction_layers');
 PRAGMA user_version=84;

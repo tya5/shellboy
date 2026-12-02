@@ -671,4 +671,4 @@ failure rolls conversion and its migration checkpoint back together. This does
 not authorize installed data migration or solve the separate ordinary-response
 failure-domain isolation work.
 
-See [instruction layers](protocol-versions/next-531.md) for runtime resources and precedence.
+See [instruction layers](protocol-versions/79.md) for runtime resources and precedence.
