@@ -1000,3 +1000,26 @@ async fn hand_edited_instructions_apply_only_after_hash_checked_adoption() {
     .await
     .unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn config_reports_startup_consumer_and_does_not_adopt_saved_only_unset() {
+    crate::test_watchdog::watchdog("saved-only unset and TUI activation", async {
+        let root = tempfile::tempdir().unwrap();
+        let (url, _, server) = proxy().await;
+        let owner = owner(root.path(), &url).await;
+        let control = Control::new(&owner, root.path().into());
+        let path = root.path().join("config.toml");
+        let saved = format!("{}\n[ui]\nbell=true\n[connections.saved]\nbase_url={url:?}\napi_key_env='SYNTHETIC_KEY'\n", std::fs::read_to_string(&path).unwrap());
+        std::fs::write(&path, saved).unwrap();
+        let result = edit(&control, vec![ConfigChange {field: "connections.saved.api_key_env".into(), value: None}]).await;
+        assert_eq!(result["written"], true);
+        assert_eq!(result["applied_to_running_owner"], false);
+        let got = request(&control, Command::ConfigGet(ConfigGetArgs {})).await;
+        assert_eq!(got["field_state"]["ui.bell"]["startup_consumer"], "tui");
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("SYNTHETIC_KEY"));
+        assert!(got["loaded"]["values"]["connections"]["saved"].is_null());
+        control.shutdown().await.unwrap();
+        owner.shutdown().await.unwrap();
+        server.abort();
+    }).await.unwrap();
+}

@@ -3089,6 +3089,16 @@
             "boolean",
             "null"
           ]
+        },
+        "startup_consumer": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ConfigStartupConsumer"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -3282,6 +3292,13 @@
         "changes"
       ],
       "type": "object"
+    },
+    "ConfigStartupConsumer": {
+      "enum": [
+        "owner",
+        "tui"
+      ],
+      "type": "string"
     },
     "ConnectionTestArgs": {
       "additionalProperties": false,
