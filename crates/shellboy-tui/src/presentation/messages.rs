@@ -531,7 +531,9 @@ impl Message {
                     "要約 | 出典{count}件 | F6>O 原文"
                 ),
             },
-            Self::CompactionMarker(facts) => facts.render(language),
+            Self::CompactionMarker(facts) => {
+                crate::presentation::compaction_marker::render(facts, language)
+            }
             Self::SourceCount { count } => match (en, count) {
                 (true, 1) => crate::ui::text_width::glyphs::select(
                     "  1 original · F6 Details",

@@ -585,7 +585,8 @@ fn node_lines_inner(
     if let Some(marker) = &node.presentation.branch_marker {
         out.extend(indented_wrap(
             vec![Line::from(Span::styled(
-                marker.render(language).replacen(' ', "\u{a0}", 1),
+                crate::presentation::compaction_marker::render(marker, language)
+                    .replacen(' ', "\u{a0}", 1),
                 Style::default().fg(theme::MUTED),
             ))],
             width,
@@ -3095,7 +3096,7 @@ fn marker_summary_node(event: &serde_json::Value) -> UiNode {
     let text = crate::history::text_of_payload(&payload);
     let facts = crate::shared::compaction_marker::MarkerFacts::from_event(event).unwrap();
     let mut presentation = crate::presentation::project("summary", &payload, &text, 0);
-    presentation.title = facts.render(UiLanguage::Ja);
+    presentation.title = crate::presentation::compaction_marker::render(&facts, UiLanguage::Ja);
     presentation.ui_messages.title = Some(Message::CompactionMarker(facts));
     UiNode {
         node_id: "sum".into(),
