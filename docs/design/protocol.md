@@ -911,8 +911,10 @@ wait graph or Turn `waiting` state. Args: `after` (optional opaque cursor), `thr
 
 The cursor is base64url JSON `{v:1, instance_id, seq}`. A cursor from another owner instance
 or with `seq` below the clock's eviction floor returns `resync_required` with a current
-cursor; a malformed cursor, or one ahead of the clock for this instance, is
-`invalid_argument`. Without `after` the call returns `baseline` immediately. When `more` is
+cursor. A malformed cursor within the size bound, or one ahead of the clock for this
+instance, returns `cursor_expired`; omit the cursor for a fresh baseline. A token over
+1024 bytes returns `invalid_argument`. Without `after` the call returns `baseline`
+immediately. When `more` is
 true `cursor` is the last returned seq; otherwise it is the clock head read in the same lock.
 
 The clock lives in `Control` (`src/control/change_clock.rs`): one sequence number per

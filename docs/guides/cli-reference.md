@@ -575,8 +575,10 @@ Rules:
   baseline. Do not claim to have recovered every intermediate change.
 - A cursor moves past changes to Threads your `--thread` filter excluded. When you add a Thread
   to the filter later, read it once yourself; the old cursor will not report its earlier changes.
-- `--thread` accepts up to 64 IDs (omit for all Threads). A cursor ahead of the owner or
-  malformed is `invalid_argument`; start again without `--change-cursor`.
+- `--thread` accepts up to 64 IDs (omit for all Threads). A malformed cursor or one ahead
+  of the owner returns `cursor_expired`; omit `--change-cursor` for a fresh baseline.
+  A token over 1024 bytes is instead refused with `invalid_argument`.
+  On a successful `resync_required`, use the returned cursor after rereading saved facts.
 - At owner shutdown a pending poll ends with an error (`read_only: true`, `request_may_have_been_applied: false`); the next poll on the restarted owner returns `resync_required`.
 - No receipt is kept; after a lost reply simply ask again with the same cursor.
   The owner keeps no per-client buffer. The call holds one [wait permit](../design/protocol.md#ipc-admission) while it
