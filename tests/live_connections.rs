@@ -1062,27 +1062,34 @@ async fn whole_definition_set_uses_the_saved_target_and_effective_membership() {
             false
         );
 
+        let assert_refused = async |change, expected| {
+            let before = get().await;
+            let bytes = std::fs::read(&path).unwrap();
+            let response = control
+                .request(Request::new(
+                    format!(
+                        "{}:{}",
+                        control.store.operation_epoch.current(),
+                        uuid::Uuid::new_v4()
+                    ),
+                    Command::ConfigSet(ConfigSetArgs {
+                        expected_hash: Some(
+                            before["file"]["content_hash"].as_str().unwrap().into(),
+                        ),
+                        changes: vec![change],
+                    }),
+                ))
+                .await;
+            assert_eq!(response.error.unwrap().code, expected);
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+            assert_eq!(
+                get().await["loaded"]["values"]["connections"]["saved"]["base_url"],
+                set_url
+            );
+        };
+
         // The same table cannot be replaced wholesale once the name is live.
-        let bytes = std::fs::read(&path).unwrap();
-        let response = control
-            .request(Request::new(
-                format!(
-                    "{}:{}",
-                    control.store.operation_epoch.current(),
-                    uuid::Uuid::new_v4()
-                ),
-                Command::ConfigSet(ConfigSetArgs {
-                    expected_hash: Some(got["file"]["content_hash"].as_str().unwrap().into()),
-                    changes: vec![replacement(table_url)],
-                }),
-            ))
-            .await;
-        assert_eq!(response.error.unwrap().code, ErrorCode::InvalidArgument);
-        assert_eq!(std::fs::read(&path).unwrap(), bytes);
-        assert_eq!(
-            get().await["loaded"]["values"]["connections"]["saved"]["base_url"],
-            set_url
-        );
+        assert_refused(replacement(table_url), ErrorCode::InvalidArgument).await;
 
         // The saved syntax, not staging's canonical table, permits this edit.
         let mut inline: toml_edit::DocumentMut = original.parse().unwrap();
@@ -1090,6 +1097,11 @@ async fn whole_definition_set_uses_the_saved_target_and_effective_membership() {
         definition.insert("base_url", toml_edit::Value::from(set_url));
         inline["connections"]["saved"] = toml_edit::value(definition);
         std::fs::write(&path, inline.to_string()).unwrap();
+        assert_refused(
+            change("connections.saved", json!({"base_url": 42})),
+            ErrorCode::ConfigInvalid,
+        )
+        .await;
         edit(&control, vec![replacement(table_url)]).await;
         assert_eq!(
             get().await["loaded"]["values"]["connections"]["saved"]["base_url"],
@@ -1116,8 +1128,8 @@ async fn whole_definition_set_uses_the_saved_target_and_effective_membership() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn restoring_saved_owner_setting_to_loaded_value_does_not_require_restart() {
-    crate::test_watchdog::watchdog("restore saved startup setting", async {
+async fn restoring_saved_owner_setting_with_tui_edit_only_requires_tui_reopen() {
+    crate::test_watchdog::watchdog("restore owner setting alongside TUI edit", async {
         let root = tempfile::tempdir().unwrap();
         let (url, _, server) = proxy().await;
         let owner = owner(root.path(), &url).await;
@@ -1125,9 +1137,11 @@ async fn restoring_saved_owner_setting_to_loaded_value_does_not_require_restart(
         let path = root.path().join("config.toml");
         let field = "indexing.auto_history";
         let get = || request(&control, Command::ConfigGet(ConfigGetArgs {}));
-        let loaded = get().await["loaded"]["values"]["indexing"]["auto_history"]
+        let initial = get().await;
+        let loaded = initial["loaded"]["values"]["indexing"]["auto_history"]
             .as_bool()
             .unwrap();
+        let bell = initial["loaded"]["values"]["ui"]["bell"].as_bool().unwrap();
         let hand_edit = shellboy::config_edit::edit_text(
             &std::fs::read_to_string(&path).unwrap(),
             &[change(field, json!(!loaded))],
@@ -1136,17 +1150,26 @@ async fn restoring_saved_owner_setting_to_loaded_value_does_not_require_restart(
         std::fs::write(path, hand_edit).unwrap();
         assert_eq!(get().await["field_state"][field]["pending_in_file"], true);
 
-        let receipt = edit(&control, vec![change(field, json!(loaded))]).await;
-        let row = receipt["changes"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|row| row["field"] == field)
-            .unwrap();
-        assert_eq!(row["startup_consumer"], "owner");
-        assert_eq!(row["restart_required"], false);
-        assert_eq!(receipt["restart_required"], false);
-        assert!(receipt["hint"].is_null());
+        let receipt = edit(
+            &control,
+            vec![
+                change(field, json!(loaded)),
+                change("ui.bell", json!(!bell)),
+            ],
+        )
+        .await;
+        let changes = receipt["changes"].as_array().unwrap();
+        let row = |field| changes.iter().find(|row| row["field"] == field).unwrap();
+        assert_eq!(row(field)["startup_consumer"], "owner");
+        assert_eq!(row(field)["restart_required"], false);
+        assert_eq!(row("ui.bell")["startup_consumer"], "tui");
+        assert_eq!(row("ui.bell")["restart_required"], true);
+        assert_eq!(receipt["restart_required"], true);
+        let hint = receipt["hint"].as_str().unwrap().to_ascii_lowercase();
+        assert!(
+            hint.contains("reopen") && hint.contains("tui") && !hint.contains("owner"),
+            "{hint}"
+        );
         assert_eq!(get().await["field_state"][field]["pending_in_file"], false);
         control.shutdown().await.unwrap();
         owner.shutdown().await.unwrap();
