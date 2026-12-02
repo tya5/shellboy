@@ -4103,7 +4103,7 @@ fn tool_preview_at(
 async fn presentation_work<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, ApiError> {
-    crate::presentation::work(work).await
+    crate::blocking_projection::work(work).await
 }
 #[derive(Clone, Copy)]
 enum NodePosition {
@@ -4312,7 +4312,7 @@ mod stream_tests {
         );
         let anchor = source.find("[link]").unwrap();
         let payload = serde_json::to_string(&serde_json::json!({"text":source})).unwrap();
-        let worker = crate::presentation::work(move || {
+        let worker = crate::blocking_projection::work(move || {
             // The owner's display extent, projected and laid out like the client.
             let make = |offset: Option<usize>| {
                 let (value, text, _) =

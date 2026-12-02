@@ -409,7 +409,7 @@ impl GcService {
         let path = self.database.path().to_path_buf();
         let raw_cutoff =
             cutoff(Utc::now(), self.config.retention.tool_raw_days).map(|v| v.to_rfc3339());
-        let (logical, raw) = crate::presentation::work(move || -> Result<_> {
+        let (logical, raw) = crate::blocking_projection::work(move || -> Result<_> {
             let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
                 .map_err(sql_error)?;
             db.busy_timeout(std::time::Duration::from_millis(250))
