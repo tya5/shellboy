@@ -1290,7 +1290,7 @@ mod tests {
         let invalid = service
             .prepare_coverage_request(&IndexArgs::default(), Some("{"), SavedReadLimits::default())
             .unwrap_err();
-        assert_eq!(invalid.code, ErrorCode::InvalidArgument);
+        assert_eq!(invalid.code, ErrorCode::CursorExpired);
         let cursor = "x".repeat(4097);
         assert_eq!(
             service
@@ -1338,7 +1338,7 @@ mod tests {
                 )
                 .unwrap_err()
                 .code,
-            ErrorCode::InvalidArgument
+            ErrorCode::CursorExpired
         );
     }
 

@@ -2349,8 +2349,10 @@ async fn named_service_endpoints_follow_the_exact_execution() {
         conflict.code,
         shellboy::protocol::ErrorCode::OperationConflict
     );
-    let invalid = rpc(add(&first, "INVALID!", 32104)).await.error.unwrap();
-    assert_eq!(invalid.code, shellboy::protocol::ErrorCode::InvalidArgument);
+    let invalid = ipc::call(&data, add(&first, "INVALID!", 32104), None, None)
+        .await
+        .unwrap_err();
+    assert_eq!(invalid.code, ErrorCode::InvalidArgument);
     assert_eq!(conflict.details.unwrap()["reason"], "service_name_conflict");
     let set = |id: &str, name: &str| {
         Command::ServiceSet(ServiceSetArgs {
@@ -2555,27 +2557,20 @@ async fn wait_cursor_families_are_distinct_over_public_cli() {
     let settlement = settled["result"]["settlement_cursor"].as_str().unwrap();
     assert!(baseline["result"].get("cursor").is_none());
     assert!(settled["result"].get("cursor").is_none());
-    for (base, flag, good, wrong, error) in [
-        (
-            event_args.as_slice(),
-            "--change-cursor",
-            change,
-            settlement,
-            "invalid_argument",
-        ),
+    for (base, flag, good, wrong) in [
+        (event_args.as_slice(), "--change-cursor", change, settlement),
         (
             wait_args.as_slice(),
             "--settlement-cursor",
             settlement,
             change,
-            "cursor_expired",
         ),
     ] {
         let (ok, continued) = cli(&data, &[base, &[flag, good]].concat()).await;
         assert!(ok, "{continued}");
         let (ok, refused) = cli(&data, &[base, &[flag, wrong]].concat()).await;
         assert!(!ok, "{refused}");
-        assert_eq!(refused["error"]["code"], error, "{refused}");
+        assert_eq!(refused["error"]["code"], "cursor_expired", "{refused}");
         assert!(!cli(&data, &[base, &["--after", good]].concat()).await.0);
     }
     server.shutdown().await.unwrap();
