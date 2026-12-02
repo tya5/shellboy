@@ -302,7 +302,7 @@ async fn more_pages_resume_without_a_gap_and_bad_cursors_are_rejected() {
     let mut seen = ids(&first);
     seen.extend(ids(&second));
     assert_eq!(seen, created);
-    // Malformed, forged-ahead and oversize filters are invalid arguments.
+    // An unusable position differs from an invalid initial filter or oversized token.
     for bad in [
         raw(&control, Some("not-a-cursor"), &[], 0).await,
         raw(
@@ -319,6 +319,11 @@ async fn more_pages_resume_without_a_gap_and_bad_cursors_are_rejected() {
             0,
         )
         .await,
+    ] {
+        assert_eq!(bad.unwrap_err().code, ErrorCode::CursorExpired);
+    }
+    for bad in [
+        raw(&control, Some(&"x".repeat(1025)), &[], 0).await,
         raw(&control, None, &vec!["t"; 65], 0).await,
         raw(&control, None, &[""], 0).await,
     ] {
@@ -1158,5 +1163,32 @@ async fn owner_artifact_scheme_list_includes_archived_and_follows_current_versio
         first["artifact_id"]
     );
     drop(receive);
+    close(control, owner, server).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn coverage_continuation_refusals_distinguish_size_and_initial_selection() {
+    let (_root, owner, control, _receive, server) = fixture().await;
+    for (coverage, token, code) in [
+        (true, "not a cursor".into(), ErrorCode::CursorExpired),
+        (true, "x".repeat(4097), ErrorCode::InputLimit),
+        (false, "not a cursor".into(), ErrorCode::InvalidArgument),
+    ] {
+        let response = control
+            .request(Request::new(
+                format!(
+                    "{}:{}",
+                    control.store.operation_epoch.current(),
+                    uuid::Uuid::new_v4()
+                ),
+                Command::IndexStatus(shellboy::protocol::IndexStatusArgs {
+                    coverage,
+                    coverage_cursor: Some(token),
+                    ..Default::default()
+                }),
+            ))
+            .await;
+        assert_eq!(response.error.unwrap().code, code);
+    }
     close(control, owner, server).await;
 }

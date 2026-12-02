@@ -933,7 +933,7 @@ impl Control {
             ) {
                 None => {
                     return Err(ApiError::new(
-                        ErrorCode::InvalidArgument,
+                        ErrorCode::CursorExpired,
                         "Change cursor is ahead of this owner; omit --change-cursor to take a fresh baseline",
                     ));
                 }

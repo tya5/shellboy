@@ -229,7 +229,7 @@ impl IndexService {
                     ));
                 }
                 let value: CoverageCursor = serde_json::from_str(cursor)
-                    .map_err(|_| err(ErrorCode::InvalidArgument, "Invalid coverage cursor JSON"))?;
+                    .map_err(|_| err(ErrorCode::CursorExpired, "Invalid coverage cursor JSON"))?;
                 if value.version != 2
                     || value.phase > 3
                     || value.ordinal < -1
@@ -239,7 +239,7 @@ impl IndexService {
                     || value.thread > args.thread_ids.len()
                 {
                     return Err(err(
-                        ErrorCode::InvalidArgument,
+                        ErrorCode::CursorExpired,
                         "Invalid coverage cursor position or scope",
                     ));
                 }
@@ -335,7 +335,7 @@ impl IndexService {
         let mut position = if let Some(cursor) = &request.position {
             if cursor.scope != scope {
                 return Err(StorageError::from(err(
-                    ErrorCode::InvalidArgument,
+                    ErrorCode::CursorExpired,
                     "Coverage scope changed; restart from its first observation window",
                 )));
             }
@@ -1416,8 +1416,7 @@ mod tests {
             .await
             .unwrap();
         let error = result.unwrap_err();
-        assert_eq!(error.code, ErrorCode::InvalidArgument);
-        assert!(error.message.contains("scope changed"));
+        assert_eq!(error.code, ErrorCode::CursorExpired);
         // Only explicit first-window preparation adopts the new saved space.
         let fresh = window(&db, service, IndexArgs::default(), None, limits).await;
         assert_eq!(fresh.selected.as_deref(), Some("other"));
@@ -1468,7 +1467,7 @@ mod tests {
             })
             .await
             .unwrap_err();
-        assert_eq!(changed.code, ErrorCode::InvalidArgument);
+        assert_eq!(changed.code, ErrorCode::CursorExpired);
         let cursor_only = crate::protocol::Command::IndexStatus(IndexStatusArgs {
             coverage_cursor: Some("{}".into()),
             ..Default::default()
