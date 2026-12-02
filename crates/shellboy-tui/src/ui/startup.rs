@@ -196,7 +196,7 @@ fn draw(frame: &mut Frame<'_>, screen: &Screen, stage: StartupStage, tick: usize
         let mut line = Vec::new();
         if needed + 2 + label.as_str().width() <= zones[1].width as usize {
             if narrow {
-                let palette = theme::Palette::detect(crate::config::PaletteMode::Dark);
+                let palette = super::detect_palette(crate::config::PaletteMode::Dark);
                 for step in 1..=total {
                     if step > 1 {
                         line.push(Span::raw(" "));
@@ -364,7 +364,7 @@ fn wait_inner<T>(
             screen.motion = progress.motion;
             screen.elapsed_seconds = start.elapsed().as_secs();
             screen.migration = progress.migration;
-            let palette = theme::Palette::detect(crate::config::PaletteMode::Dark);
+            let palette = super::detect_palette(crate::config::PaletteMode::Dark);
             let now = Instant::now();
             let demand = super::activity::MotionDemand {
                 footer: super::activity::ActivityPhase::Idle,
