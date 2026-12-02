@@ -2573,3 +2573,35 @@ async fn wait_cursor_families_are_distinct_over_public_cli() {
     owner.shutdown().await.unwrap();
     serving.await.unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn schedule_and_service_add_report_a_missing_parent_thread() {
+    use shellboy::protocol::{Command, ErrorCode, Request};
+
+    let root = tempfile::tempdir().unwrap();
+    let owner = crate::runtime_features::owner(root.path(), "http://127.0.0.1:1/v1").await;
+    let control = Control::new(&owner, root.path().into());
+    for (command, args) in [
+        ("schedule.add", serde_json::json!({"in_seconds": 60})),
+        ("service.add", serde_json::json!({})),
+    ] {
+        let mut args = args;
+        args["thread_id"] = "missing-thread".into();
+        args["command"] = "exit 0".into();
+        let command: Command =
+            serde_json::from_value(serde_json::json!({"command":command,"args":args})).unwrap();
+        let response = control
+            .request(Request::new(
+                format!(
+                    "{}:{}",
+                    control.store.operation_epoch.current(),
+                    uuid::Uuid::new_v4()
+                ),
+                command,
+            ))
+            .await;
+        assert_eq!(response.error.unwrap().code, ErrorCode::ThreadNotFound);
+    }
+    control.shutdown().await.unwrap();
+    owner.shutdown().await.unwrap();
+}
