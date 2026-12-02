@@ -1,6 +1,7 @@
 //! Shared data and pure projections for Shellboy.
 
 pub mod input_source;
+pub mod notification;
 pub mod payload;
 pub mod plain_text;
 pub mod thread_filter;

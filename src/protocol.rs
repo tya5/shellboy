@@ -1,6 +1,5 @@
 //! Versioned local-operation contracts shared by CLI, Control, and TUI.
-mod notification;
-pub use notification::{
+pub use shellboy_protocol::notification::{
     InstructionObservation, NotificationDescriptor, NotificationSetting, NotificationTerminal,
 };
 mod sender;
