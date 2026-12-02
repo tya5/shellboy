@@ -1,4 +1,5 @@
 //! Read-only display of saved failed responses; never a model replay source.
+use super::native_history::DisplayLayout;
 use super::*;
 #[cfg(test)]
 use crate::history::display_source::received_body as body;

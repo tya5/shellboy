@@ -1,15 +1,14 @@
 //! Fenced transport and finite assembly for selected-history display sources.
 use super::host::Host;
 use crate::protocol::{
-    ApiError, Command, ErrorCode, HistoryBody, HistoryDisplayOutline, HistoryDisplayPage,
-    HistoryDisplayPosition, HistoryDisplayRange, HistoryDisplayRead, HistoryDisplaySelection,
-    HistoryReadArgs, HistorySnippet, HistoryWindow, HistoryWindowArgs, HistoryWindowObservation,
-    MAX_BODY_BYTES,
+    ApiError, Command, ErrorCode, HistoryBody, HistoryDisplayPosition, HistoryDisplayRead,
+    HistoryDisplaySelection, HistoryReadArgs, HistorySnippet, HistoryWindow, HistoryWindowArgs,
+    HistoryWindowObservation, MAX_BODY_BYTES,
 };
 pub(super) use crate::tui_host::invalid_response;
 use std::path::Path;
 
-const PAGE_BYTES: usize = 8 * 1024;
+use shellboy_tui::history_extent::{DisplayExtent, PAGE_BYTES, validate_outline};
 // A page can end up to three bytes early at a UTF-8 boundary.
 const MAX_PAGES: usize = (MAX_BODY_BYTES as usize).div_ceil(PAGE_BYTES - 3);
 
@@ -168,7 +167,7 @@ impl Owner<'_> {
                 Some(_) => return Err(invalid_response()),
                 None => {
                     let outline = page.outline.take().ok_or_else(invalid_response)?;
-                    validate_outline(&page.extent, &outline)?;
+                    validate_outline(&page.extent, &outline).map_err(|_| invalid_response())?;
                     extent.insert(DisplayExtent::new(
                         body.kind.clone(),
                         body.provenance.source_revision,
@@ -178,7 +177,9 @@ impl Owner<'_> {
                 }
             };
             let more = body.next_cursor.is_some();
-            display.push(&body.kind, &page, &body.text, more)?;
+            display
+                .push(&body.kind, &page, &body.text, more)
+                .map_err(|_| invalid_response())?;
             if !more {
                 return Ok(extent.expect("page installed"));
             }
@@ -203,21 +204,21 @@ pub(super) struct SelectedNode {
     pub display: DisplayExtent,
 }
 
-pub(super) struct DisplayExtent {
-    pub kind: String,
-    pub source_revision: i64,
-    pub outline: HistoryDisplayOutline,
-    pub text: String,
-    pub range: HistoryDisplayRange,
-    pub total_chars: u64,
-    pub reasoning: Vec<HistoryDisplayRange>,
-    pub output_limited: bool,
-    pub received_recovery_wait: bool,
-    end: u64,
+pub(super) trait DisplayLayout {
+    fn project(
+        &self,
+        language: crate::shared::startup::UiLanguage,
+    ) -> crate::presentation::NodePresentation;
+    fn into_ui_node(
+        self,
+        node_id: String,
+        width: u16,
+        language: crate::shared::startup::UiLanguage,
+    ) -> crate::ui::UiNode;
 }
 
-impl DisplayExtent {
-    pub(super) fn project(
+impl DisplayLayout for DisplayExtent {
+    fn project(
         &self,
         _language: crate::shared::startup::UiLanguage,
     ) -> crate::presentation::NodePresentation {
@@ -232,7 +233,7 @@ impl DisplayExtent {
     }
 
     /// Client layout of one verified extent; only width and language are local.
-    pub(super) fn into_ui_node(
+    fn into_ui_node(
         self,
         node_id: String,
         width: u16,
@@ -282,70 +283,6 @@ impl DisplayExtent {
             reasoning_ranges,
         }
     }
-
-    fn new(
-        kind: String,
-        source_revision: i64,
-        page: &HistoryDisplayPage,
-        outline: HistoryDisplayOutline,
-    ) -> Self {
-        Self {
-            kind,
-            source_revision,
-            outline,
-            text: String::new(),
-            range: page.extent.clone(),
-            total_chars: page.total_chars,
-            reasoning: Vec::new(),
-            output_limited: page.output_limited,
-            received_recovery_wait: page.received_recovery_wait,
-            end: page.extent.start,
-        }
-    }
-
-    fn push(
-        &mut self,
-        kind: &str,
-        page: &HistoryDisplayPage,
-        text: &str,
-        more: bool,
-    ) -> Result<(), ApiError> {
-        if self.kind != kind
-            || self.range != page.extent
-            || self.total_chars != page.total_chars
-            || self.output_limited != page.output_limited
-            || self.received_recovery_wait != page.received_recovery_wait
-            || self.range.end > self.total_chars
-            || self.end != page.page.start
-            || page.page.start.checked_add(text.chars().count() as u64) != Some(page.page.end)
-            || page.page.end > self.range.end
-            || more != (page.page.end < self.range.end)
-            || (more && text.is_empty())
-            || text.len() > PAGE_BYTES
-            || self.text.len() + text.len() > MAX_BODY_BYTES as usize
-        {
-            return Err(invalid_response());
-        }
-        let mut previous = page.page.start;
-        for range in &page.reasoning {
-            if range.start < previous || range.start >= range.end || range.end > page.page.end {
-                return Err(invalid_response());
-            }
-            previous = range.end;
-        }
-        for range in &page.reasoning {
-            if let Some(last) = self.reasoning.last_mut()
-                && last.end == range.start
-            {
-                last.end = range.end;
-            } else {
-                self.reasoning.push(range.clone());
-            }
-        }
-        self.text.push_str(text);
-        self.end = page.page.end;
-        Ok(())
-    }
 }
 
 /// Mutable selected-window facts from the same owner transaction as the window.
@@ -369,26 +306,6 @@ pub(super) fn apply_observation(
                 Some(crate::presentation::branch_marker::BranchMarker::from_facts(marker));
         }
     }
-}
-
-fn validate_outline(
-    extent: &HistoryDisplayRange,
-    outline: &HistoryDisplayOutline,
-) -> Result<(), ApiError> {
-    let in_extent = |range: &HistoryDisplayRange| {
-        range.start >= extent.start && range.start < range.end && range.end <= extent.end
-    };
-    let mut previous = extent.start;
-    for block in &outline.blocks {
-        if !in_extent(&block.range) || block.range.start < previous {
-            return Err(invalid_response());
-        }
-        previous = block.range.end;
-    }
-    if outline.links.iter().any(|link| !in_extent(&link.range)) {
-        return Err(invalid_response());
-    }
-    Ok(())
 }
 
 fn source_changed() -> ApiError {
@@ -1036,96 +953,5 @@ mod tests {
             ));
         }
         parts.join("; ")
-    }
-
-    fn outline() -> HistoryDisplayOutline {
-        HistoryDisplayOutline {
-            node: crate::protocol::HistoryDisplayNode::Ordinary,
-            blocks: Vec::new(),
-            fields: Vec::new(),
-            links: Vec::new(),
-            limited: false,
-        }
-    }
-
-    fn page(start: u64, end: u64) -> HistoryDisplayPage {
-        HistoryDisplayPage {
-            outline: None,
-            extent: HistoryDisplayRange { start: 40, end: 44 },
-            page: HistoryDisplayRange { start, end },
-            total_chars: 50,
-            reasoning: vec![HistoryDisplayRange { start, end }],
-            output_limited: false,
-            received_recovery_wait: false,
-        }
-    }
-
-    #[test]
-    fn native_display_assembles_contiguous_unicode_and_reasoning_coordinates() {
-        let first = page(40, 42);
-        let mut extent = DisplayExtent::new("assistant_response".into(), 1, &first, outline());
-        extent
-            .push("assistant_response", &first, "a\u{1f980}", true)
-            .unwrap();
-        extent
-            .push("assistant_response", &page(42, 44), "bc", false)
-            .unwrap();
-        assert_eq!(extent.text, "a\u{1f980}bc");
-        assert_eq!(
-            extent.reasoning,
-            [HistoryDisplayRange { start: 40, end: 44 }]
-        );
-    }
-
-    #[test]
-    fn native_display_rejects_outline_outside_its_extent() {
-        use crate::protocol::{HistoryDisplayBlock, HistoryDisplayRole};
-        let mut outline = outline();
-        let extent = HistoryDisplayRange { start: 14, end: 20 };
-        for (start, end) in [(14, 16), (16, 20)] {
-            outline.blocks.push(HistoryDisplayBlock {
-                range: HistoryDisplayRange { start, end },
-                role: HistoryDisplayRole::Prose,
-                tool: None,
-                event_kind: None,
-                fields: Vec::new(),
-            });
-        }
-        validate_outline(&extent, &outline).unwrap();
-        outline.blocks[1].range.start = 15;
-        assert_eq!(
-            validate_outline(&extent, &outline).unwrap_err().code,
-            ErrorCode::ProtocolMismatch
-        );
-        outline.blocks[1].range.start = 16;
-        outline.blocks[1].range.end = 21;
-        assert_eq!(
-            validate_outline(&extent, &outline).unwrap_err().code,
-            ErrorCode::ProtocolMismatch
-        );
-    }
-
-    #[test]
-    fn native_display_refuses_partial_or_discontinuous_extent() {
-        let first = page(40, 42);
-        let mut extent = DisplayExtent::new("assistant_response".into(), 1, &first, outline());
-        assert_eq!(
-            extent
-                .push("assistant_response", &first, "ab", false)
-                .unwrap_err()
-                .code,
-            ErrorCode::ProtocolMismatch
-        );
-        extent
-            .push("assistant_response", &first, "ab", true)
-            .unwrap();
-        assert_eq!(
-            extent
-                .push("assistant_response", &page(43, 44), "d", false)
-                .unwrap_err()
-                .code,
-            ErrorCode::ProtocolMismatch
-        );
-        assert_eq!(extent.text, "ab");
     }
 }
