@@ -8,7 +8,9 @@ pub(crate) mod fields;
 mod markdown_links;
 pub mod messages;
 mod projection;
-pub mod rows;
+pub use shellboy_tui::rows;
+#[cfg(test)]
+mod row_tests;
 pub use projection::project;
 pub(crate) use projection::project_display;
 pub mod branch_marker;

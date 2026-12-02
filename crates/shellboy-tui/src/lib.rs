@@ -9,3 +9,8 @@ pub mod terminal_guard;
 pub mod terminal_input;
 #[path = "presentation/time_text.rs"]
 pub mod time_text;
+
+#[path = "presentation/rows.rs"]
+pub mod rows;
+#[path = "ui/theme.rs"]
+pub mod theme;
