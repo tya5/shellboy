@@ -9,7 +9,9 @@ pub(crate) struct PreviewLimits {
     pub bytes: usize,
 }
 
+#[cfg(test)]
 #[derive(Clone, Debug)]
+
 pub(crate) struct PreviewPage {
     pub stdout: String,
     pub stderr: String,
