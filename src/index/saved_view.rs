@@ -621,7 +621,7 @@ impl IndexService {
             paths_more,
             raw_more,
             all_phase,
-            split_chars: self.config.indexing.split_chars,
+            split_chars: self.split_chars(),
             rebuild_group,
         })
     }

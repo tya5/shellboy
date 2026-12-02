@@ -414,13 +414,13 @@ impl Control {
         store.index.set_diagnostics(owner.diagnostics.clone());
         let index = store.index.clone();
         let owner_lifetime = CancellationToken::new();
-        let compactor = crate::compaction::Compactor::with_owner_instance(
+        let compactor = crate::compaction::Compactor::with_clients(
             owner.db.clone(),
             config.clone(),
             store.clients.clone(),
-            owner.instance_id.clone(),
-            owner_lifetime.clone(),
-        );
+            index.replacement_admission(),
+        )
+        .with_owner_instance(owner.instance_id.clone(), owner_lifetime.clone());
         let attachments = Arc::new(crate::attachments::AttachmentService::new(
             owner.db.clone(),
             &config,

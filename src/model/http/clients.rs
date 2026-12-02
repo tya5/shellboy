@@ -39,13 +39,16 @@ impl ClientSnapshot {
 }
 
 pub(crate) struct StartupEmbedding {
-    pub(crate) name: String,
+    pub(crate) name: Option<String>,
+    pub(crate) model: Option<String>,
+    pub(crate) split_chars: usize,
+    pub(crate) profile: Option<crate::index::ConfiguredProfile>,
     pub(crate) selection: Option<EmbeddingSelection>,
 }
 
 pub(crate) struct HttpClients {
     current: RwLock<Arc<ClientSnapshot>>,
-    startup_embedding: Option<Arc<StartupEmbedding>>,
+    startup_embedding: Arc<StartupEmbedding>,
     diagnostics: OnceLock<crate::diagnostics::Diagnostics>,
 }
 impl HttpClients {
@@ -66,11 +69,30 @@ impl HttpClients {
                 })
                 .collect(),
         });
-        let startup_embedding = config.embedding.connection.as_ref().map(|name| {
-            Arc::new(StartupEmbedding {
-                name: name.clone(),
-                selection: initial.embedding_selection(name),
-            })
+        let name = config.embedding.connection.clone();
+        let model = config.embedding.model.clone();
+        let split_chars = config.indexing.split_chars;
+        let selection = name
+            .as_deref()
+            .and_then(|name| initial.embedding_selection(name));
+        let profile = name
+            .as_deref()
+            .zip(model.as_deref())
+            .zip(selection.as_ref())
+            .map(|((name, model), selection)| {
+                crate::index::ConfiguredProfile::new(
+                    name,
+                    model,
+                    &selection.definition.base_url,
+                    split_chars,
+                )
+            });
+        let startup_embedding = Arc::new(StartupEmbedding {
+            name,
+            model,
+            split_chars,
+            profile,
+            selection,
         });
         Self {
             current: RwLock::new(initial),
@@ -78,15 +100,15 @@ impl HttpClients {
             diagnostics: OnceLock::new(),
         }
     }
-    pub(crate) fn pinned(snapshot: Arc<ClientSnapshot>) -> Arc<Self> {
+    pub(crate) fn pinned(&self, snapshot: Arc<ClientSnapshot>) -> Arc<Self> {
         Arc::new(Self {
             current: RwLock::new(snapshot),
-            startup_embedding: None,
+            startup_embedding: self.startup_embedding.clone(),
             diagnostics: OnceLock::new(),
         })
     }
-    pub(crate) fn startup_embedding(&self) -> Option<&Arc<StartupEmbedding>> {
-        self.startup_embedding.as_ref()
+    pub(crate) fn startup_embedding(&self) -> &Arc<StartupEmbedding> {
+        &self.startup_embedding
     }
     pub(crate) fn snapshot(&self) -> Arc<ClientSnapshot> {
         self.current.read().unwrap().clone()

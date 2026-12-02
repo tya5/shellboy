@@ -30,35 +30,11 @@ impl IndexService {
         let first = claims
             .first()
             .ok_or_else(|| err(ErrorCode::InvalidState, "Empty embedding claim"))?;
-        let configured = self.configured_profile.as_ref().ok_or_else(|| {
-            err(
-                ErrorCode::ConfigInvalid,
-                "Embedding connection/model is not configured",
-            )
-        })?;
+        let configured = self.configured_profile()?;
         let requested_dimensions = first.requested_dimensions;
-        let (connection_name, model) = first.space.as_ref().map_or(
-            (configured.name.as_str(), configured.model.as_str()),
-            |space| (space.profile.as_str(), space.model.as_str()),
-        );
-        // A retained space supplies routing, not permission to adopt its vectors
-        // under a different configured profile. This name resolves at startup.
-        if connection_name != configured.name || model != configured.model {
-            return self
-                .handle_request_failure(
-                    key,
-                    claims,
-                    ModelError::new(
-                        "config_invalid",
-                        "Embedding space differs from the configured connection or model",
-                    ),
-                )
-                .await;
-        }
-        let model = model.to_owned();
         let client = match self
             .embedding_connections()
-            .resolve(connection_name)
+            .resolve(&configured.name)
             .and_then(|selected| selected.client)
         {
             Ok(client) => client,
@@ -151,7 +127,7 @@ impl IndexService {
             .collect::<Vec<_>>();
         let result = client
             .embeddings_admitted(
-                &model,
+                &configured.model,
                 &input,
                 first.space.as_ref().map(|space| space.dimension),
                 requested_dimensions,

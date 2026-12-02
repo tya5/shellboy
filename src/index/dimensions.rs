@@ -135,9 +135,9 @@ impl IndexService {
     }
     pub async fn probe(&self, args: IndexProbeArgs) -> Result<IndexProbeObservation, ApiError> {
         crate::protocol::Command::IndexProbe(args.clone()).validate()?;
-        self.key()?;
-        let connection = self.config.embedding.connection.clone().unwrap();
-        let model = self.config.embedding.model.clone().unwrap();
+        let configured = self.configured_profile()?;
+        let connection = configured.name.clone();
+        let model = configured.model.clone();
         if connection.len() > 4096 || model.len() > 4096 {
             return Err(err(
                 ErrorCode::ConfigInvalid,

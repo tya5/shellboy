@@ -1244,13 +1244,8 @@ mod tests {
         let config = Arc::new(Config::default());
         let owner_lifetime = CancellationToken::new();
         let owner = String::from("synthetic-owner-lifetime");
-        let compactor = Compactor::with_owner_instance(
-            db.clone(),
-            config.clone(),
-            Arc::new(crate::model::http::HttpClients::new(&config)),
-            owner.clone(),
-            owner_lifetime.clone(),
-        );
+        let compactor = Compactor::new(db.clone(), config.clone())
+            .with_owner_instance(owner.clone(), owner_lifetime.clone());
         let first = compactor.snapshot("t", true).await.unwrap();
         let limit = OutputLimit(20_000);
         let first_e = failure_identity("t", &first, 0..1, limit).expect("actual stored source");
