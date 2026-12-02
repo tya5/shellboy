@@ -280,6 +280,9 @@ async fn clipboard_image_is_leased_then_sent_atomically_and_copy_uses_original_b
             .code,
         ErrorCode::InputLimit
     );
+    // Attached Quit does not stop the owner's live Run. End this fixture's
+    // Wait observation explicitly before draining the client.
+    send.send(UiAction::CancelWait).await.unwrap();
     send.send(UiAction::Quit).await.unwrap();
     crate::test_watchdog::watchdog(
         "clipboard client drains final updates and owner retires",
