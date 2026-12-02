@@ -1,8 +1,8 @@
 //! JSON Pointer segment quoting. Splitting/traversal remains with each caller.
-pub(crate) fn escape_segment(segment: &str) -> String {
+pub fn escape_segment(segment: &str) -> String {
     segment.replace('~', "~0").replace('/', "~1")
 }
-pub(crate) fn unescape_segment(segment: &str) -> String {
+pub fn unescape_segment(segment: &str) -> String {
     segment.replace("~1", "/").replace("~0", "~")
 }
 #[cfg(test)]
