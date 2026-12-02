@@ -717,24 +717,7 @@ async fn released_bundle_compares_equal_until_a_file_changes() {
     std::fs::write(&global, common).unwrap();
     let db = rusqlite::Connection::open_in_memory().unwrap();
     db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
-    // Released bundles contain the original project bytes but no local fingerprint.
-    let released = format!(
-        "{BUNDLE_BODY_PREFIX}{}",
-        serde_json::json!({
-            "local": original,
-            "extra": [{"path":global,"hash":crate::digest::sha256_hex(common),"bytes":common.len(),"body":common}]
-        })
-    );
-    let release_hash = format!(
-        "{BUNDLE_HASH_PREFIX}{}",
-        crate::digest::sha256_hex(&released)
-    );
     let path = local.to_str().unwrap();
-    db.execute("INSERT INTO instruction_snapshot(id,source_path,content_hash,body,observed_size,created_at) VALUES('released',?1,?2,?3,?4,'1')",
-        (path, release_hash, &released, released.len() as i64)).unwrap();
-    let before = saved_file_facts(&db, "released", path.into())
-        .unwrap()
-        .unwrap();
     let loader = InstructionLoader::new(&Config::default());
     let capture = || {
         loader.prepare_head(
@@ -754,41 +737,60 @@ async fn released_bundle_compares_equal_until_a_file_changes() {
         )
     };
     let (same, _) = capture().await.unwrap();
+    // Reproduce the released omission through the codec owner, not handwritten JSON.
+    let mut released = same.clone();
+    released.local_hash = None;
+    released.preamble = None;
+    let (body, hash) = released.encode();
+    db.execute("INSERT INTO instruction_snapshot(id,source_path,content_hash,body,observed_size,created_at) VALUES('released',?1,?2,?3,?4,'1')",
+        (path, hash, &body, body.len() as i64)).unwrap();
+    let before = saved_file_facts(&db, "released", path.into())
+        .unwrap()
+        .unwrap();
     assert!(before == same.file_facts(path.into()));
     std::fs::write(&local, "edited project instructions").unwrap();
     let (edited, _) = capture().await.unwrap();
     assert!(before != edited.file_facts(path.into()));
 }
 
-#[test]
-fn thread_details_project_the_latest_global_file_metadata_without_bodies() {
+#[tokio::test]
+async fn thread_details_project_the_latest_global_file_metadata_without_bodies() {
     let db = rusqlite::Connection::open_in_memory().unwrap();
     db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
     db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('thread','/','/AGENTS.md','fixture','fixture','1');
         INSERT INTO run(id,thread_id,state,created_at) VALUES('run','thread','completed','1');").unwrap();
-    let prepare = |turn: &str, document: &str| {
-        db.execute("INSERT INTO instruction_snapshot(id,source_path,content_hash,body,created_at) VALUES(?1,'/AGENTS.md',?2,?3,?1)",
-            (turn, format!("{BUNDLE_HASH_PREFIX}{turn}"), format!("{BUNDLE_BODY_PREFIX}{document}"))).unwrap();
+    let prepare = |turn: &str, body: &str, hash: &str| {
+        db.execute("INSERT INTO instruction_snapshot(id,source_path,content_hash,body,created_at) VALUES(?1,'/AGENTS.md',?2,?3,?1)", (turn, hash, body)).unwrap();
         db.execute("INSERT INTO turn(id,thread_id,run_id,state,created_at,instruction_snapshot_id) VALUES(?1,'thread','run','completed',?1,?1)", [turn]).unwrap();
     };
-    prepare(
-        "1",
-        r#"{"extra":[{"path":"common.md","hash":"fixture","bytes":12,"body":"private body"}]}"#,
-    );
+    let root = tempfile::tempdir().unwrap();
+    let common = root.path().join("common.md");
+    std::fs::write(&common, "private body").unwrap();
+    let (head, _) = InstructionLoader::new(&Config::default())
+        .prepare_head(
+            root.path().into(),
+            root.path().join("AGENTS.md"),
+            static_layers(std::slice::from_ref(&common)),
+            vec![],
+            "preamble",
+        )
+        .await
+        .unwrap();
+    let (body, hash) = head.encode();
+    prepare("1", &body, &hash);
     let details = crate::control::db::thread_details(&db, "thread").unwrap();
     let sources = details.instruction_sources.unwrap();
     let file = sources["extra"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|file| file["path"] == "common.md")
+        .find(|file| file["path"] == common.to_str().unwrap())
         .unwrap();
     assert!(file.get("body").is_none());
 
-    prepare(
-        "2",
-        r#"{"extra":[{"path":[1],"hash":"fixture","bytes":12}]}"#,
-    );
+    // A truncated saved record must not leak the previous Turn's metadata.
+    let truncated = &body[..body.len() - 1];
+    prepare("2", truncated, &hash);
     let details = crate::control::db::thread_details(&db, "thread").unwrap();
     assert!(details.instruction_sources.is_none());
 }
