@@ -5592,7 +5592,7 @@ mod conversation_item_tests {
                 UiLanguage::Ja,
                 &value,
                 120,
-                super::detect_palette(crate::config::PaletteMode::Dark),
+                crate::ui::detect_palette(crate::config::PaletteMode::Dark),
             )
             .to_string();
             assert!(text.contains(&value.command), "{text}");
@@ -5601,7 +5601,7 @@ mod conversation_item_tests {
     #[test]
     fn compact_tool_rows_hide_ids_and_only_label_factual_background_work() {
         use crate::presentation::ToolReasonKind;
-        let palette = super::detect_palette(crate::config::PaletteMode::Dark);
+        let palette = crate::ui::detect_palette(crate::config::PaletteMode::Dark);
         for status in [
             "running",
             "running_current",
@@ -5691,7 +5691,7 @@ mod conversation_item_tests {
 
     #[test]
     fn compact_tool_metadata_never_enters_body_and_yields_to_body_before_attention() {
-        let palette = super::detect_palette(crate::config::PaletteMode::Dark);
+        let palette = crate::ui::detect_palette(crate::config::PaletteMode::Dark);
         let mut value = tool("parts", "completed");
         value.background = true;
         value.elapsed_ms = Some(12_400);
