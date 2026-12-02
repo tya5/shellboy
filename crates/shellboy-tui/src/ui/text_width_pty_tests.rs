@@ -30,11 +30,7 @@ fn probe_fixture() {
     let deadline = crate::test_watchdog::Deadline::new("terminal capability input");
     loop {
         assert!(!deadline.expired(), "input stalled: {typed:?}");
-        if let Some(event) = session
-            .capabilities
-            .poll(&session._guard, None, Duration::from_millis(25))
-            .unwrap()
-        {
+        if let Some(event) = session.poll_input(Duration::from_millis(25)).unwrap() {
             match event {
                 Event::Key(KeyEvent {
                     code: KeyCode::Char('q'),
