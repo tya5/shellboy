@@ -1,6 +1,6 @@
 //! Bounded source metadata read in the selected owner's observation transaction.
 use crate::{
-    protocol::{ApiError, ErrorCode, HistoryWindowSource, MessageSender},
+    protocol::{ApiError, ErrorCode, HistoryWindowSource},
     storage::StorageError,
 };
 use rusqlite::{Connection, OptionalExtension, params};
@@ -250,7 +250,7 @@ pub(crate) fn pinned(
     for chunk in selected.chunks(MAX_NODES) {
         let facts = read_tx(db, Some(viewed), chunk)?;
         sources.extend(facts.rows.into_iter().map(|row| {
-            let sender = MessageSender::from_saved(row.sender.as_deref());
+            let sender = crate::protocol::sender::from_saved(row.sender.as_deref());
             let relationship = relationship(&row, facts.viewed.as_deref(), facts.parent.as_deref());
             HistoryWindowSource {
                 node_id: row.node_id,

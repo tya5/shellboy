@@ -287,7 +287,7 @@ pub(super) fn list_asks(
             let id: String = row.get(1)?;
             let thread: String = row.get(3)?;
             let name: Option<String> = row.get(4)?;
-            let sender = crate::protocol::MessageSender::from_saved(Some(&row.get::<_,String>(5)?));
+            let sender = crate::protocol::sender::from_saved(Some(&row.get::<_,String>(5)?));
             let payload: Option<String> = row.get(6)?;
             let excerpt = payload.and_then(|v|serde_json::from_str::<Value>(&v).ok()).map(|v|crate::history::conversation_excerpt(&v,512)).unwrap_or_default();
             let item = json!({"message_id":row.get::<_,String>(2)?,"created_at":time,"asked_by":model_thread_identity(&sender),"sender":sender,"recipient":match name {Some(name)=>json!({"kind":"name","name":name}),None=>json!({"kind":"thread","thread_id":thread})},"reply":row.get::<_,Option<String>>(7)?.and_then(|v|serde_json::from_str::<Value>(&v).ok()),"excerpt":crate::plain_text::sanitize_plain(excerpt.lines().next().unwrap_or(""),0).0});
@@ -432,7 +432,7 @@ impl super::db::Store {
             .as_deref()
             .and_then(|s| serde_json::from_str(s).ok())
             .unwrap_or_else(|| json!({}));
-        let sender = MessageSender::from_saved(Some(&row.4));
+        let sender = crate::protocol::sender::from_saved(Some(&row.4));
         let target = model_thread_identity(&sender);
         if let Some(origin) = caller {
             if target == Some(origin.thread_id.as_str()) {
@@ -479,15 +479,17 @@ impl super::db::Store {
             ));
         }
         let by = match saved["ask_name"].as_str() {
-            Some("human") => MessageSender::recorded(None, args.sender_label.clone(), true),
-            Some(name) => MessageSender::named_reply(name),
+            Some("human") => {
+                crate::protocol::sender::recorded(None, args.sender_label.clone(), true)
+            }
+            Some(name) => crate::protocol::sender::named_reply(name),
             None if saved["to_human"] == true => {
-                MessageSender::recorded(None, args.sender_label.clone(), true)
+                crate::protocol::sender::recorded(None, args.sender_label.clone(), true)
             }
             None if caller.is_none() => {
-                MessageSender::recorded(None, args.sender_label.clone(), false)
+                crate::protocol::sender::recorded(None, args.sender_label.clone(), false)
             }
-            None => MessageSender::recorded(caller, None, false),
+            None => crate::protocol::sender::recorded(caller, None, false),
         };
         if let Some(sender_thread) = target
             && tx
@@ -674,7 +676,7 @@ pub(crate) fn complete_tx(
                 { keys.push(Key::Reply(message.clone())); if let Some(thread) = outcome_tx(db, &message, &sender, "ignored", at)? { wakes.push(thread); } }
         } else {
             db.execute("UPDATE receipt SET result_json=json_set(result_json,'$.reply.reminded_at',?2,'$.reply.reminded_run_id',?3),updated_at=?2 WHERE message_node_id=?1 AND json_extract(result_json,'$.reply.state')='pending'",params![message,at,run])?;
-            pending.push(json!({"message_id":message,"sender":crate::protocol::MessageSender::from_saved(Some(&sender))}));
+            pending.push(json!({"message_id":message,"sender":crate::protocol::sender::from_saved(Some(&sender))}));
         }
     }
     if pending.is_empty() {
@@ -887,7 +889,7 @@ fn outcome_tx(
     state: &str,
     at: &str,
 ) -> rusqlite::Result<Option<String>> {
-    let sender = crate::protocol::MessageSender::from_saved(Some(raw_sender));
+    let sender = crate::protocol::sender::from_saved(Some(raw_sender));
     if sender.kind != crate::protocol::SenderKind::Model {
         return Ok(None);
     }
@@ -1056,7 +1058,7 @@ pub(crate) fn deleted_sender_receipt_tx(
     let Some((message, target, sender, admission)) = row else {
         return Ok(());
     };
-    let actor = json!({"kind":"thread_deletion","thread_id":crate::protocol::MessageSender::from_saved(Some(&sender)).thread_id});
+    let actor = json!({"kind":"thread_deletion","thread_id":crate::protocol::sender::from_saved(Some(&sender)).thread_id});
     if db.execute(concat!("UPDATE receipt SET result_json=json_set(result_json,'$.reply',json(?2)),updated_at=?3 WHERE id=?1 AND ", open_reply!("")),params![receipt,json!({"state":"cancelled","at":at,"cancelled_by":actor,"cancel_reason":"sender_deleted"}).to_string(),at])? == 1 {
         keys.push(Key::Reply(message.clone()));
         if admission == "admitted" { cancelled_notice_tx(db,&target,&message,at)?; }
