@@ -273,8 +273,7 @@ because those fields hold them today; they then appear only as `sensitive` entri
 **Restart and live connections (#269 stage C).** `default_connection`, `default_model` and connection definitions
 apply to the next Run without restarting. Each Run retains one immutable connection generation through idle/tool
 continuations, admission refresh, retry policy and automatic summaries. Defaults govern newly created root Threads and default catalog selection;
-existing Threads retain their selected connection/model IDs. The connection named by the running `embedding.connection` stays at
-its startup definition until restart, preserving the index profile key. All other settings, including `embedding.*`,
+existing Threads retain their selected connection/model IDs. Startup settings, including `embedding.*`,
 `compaction.*` and `retention.*`, retain restart semantics. Standalone commands that load the file themselves see
 changes on their next invocation. Hand edits do not reload the owner. Use `config adopt --expected-hash HASH` to publish the reviewed live values without rewriting TOML. It shares the configuration write guard, validation, hash fence and generation publication with `config.set`. Set stages only the named edits against both the file and the live configuration; it cannot publish unrelated hand edits. Readback reports pending fields and whether each applies at start, at creation, next Run, next Turn, or at save.
 
