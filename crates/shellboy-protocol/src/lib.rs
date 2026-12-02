@@ -9,6 +9,7 @@ pub use api::Api;
 pub use command::Command;
 
 pub mod execution;
+pub mod history_display;
 pub mod input_path;
 pub mod input_source;
 pub mod json_pointer;
