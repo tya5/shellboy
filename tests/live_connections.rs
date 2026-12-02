@@ -1192,18 +1192,20 @@ async fn backfill_and_wait_for_space(
             Command::EventsWait(EventsWaitArgs {
                 change_cursor: cursor,
                 thread_ids: Vec::new(),
-                timeout_ms: 1000,
+                timeout_ms: crate::test_watchdog::WATCHDOG.as_millis() as u64,
                 include_text: false,
                 include_reasoning_activity: false,
                 include_output: false,
             }),
         )
-        .await["change_cursor"]
+        .await
+    };
+    let mut change_cursor = Some(
+        wait(None).await["change_cursor"]
             .as_str()
             .unwrap()
-            .to_owned()
-    };
-    let mut change_cursor = Some(wait(None).await);
+            .to_owned(),
+    );
     request(control, Command::IndexBackfill(args.clone())).await;
     let embedding = incoming(control, requests).await;
     assert_eq!(embedding.body["model"], "embedding");
@@ -1212,11 +1214,15 @@ async fn backfill_and_wait_for_space(
         .send((200, json!({"data":[{"index":0,"embedding":[0.5,0.5]}]})))
         .unwrap();
     loop {
+        let page = wait(change_cursor).await;
+        change_cursor = Some(page["change_cursor"].as_str().unwrap().to_owned());
+        if page["index_changed"] != true {
+            continue;
+        }
         let status = request(control, Command::IndexStatus(args.clone().into())).await;
         if status["done"].as_u64().is_some_and(|done| done > 0) {
             return status["space_id"].as_str().unwrap().to_owned();
         }
-        change_cursor = Some(wait(change_cursor).await);
     }
 }
 
