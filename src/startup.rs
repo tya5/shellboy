@@ -174,8 +174,17 @@ fn summarize(data_dir: &Path, last: usize) -> std::io::Result<Value> {
     }))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum CheckScope {
+    Quick,
+    ForeignKeysFull,
+    ForeignKeysScoped,
+}
+
 #[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct CompletedCheck {
+    pub scope: CheckScope,
     pub activity: u64,
     pub page_count: u64,
     pub database: DatabaseIdentity,
@@ -185,7 +194,7 @@ pub(crate) struct CompletedCheck {
 pub(crate) struct DatabaseIdentity {
     volume: u64,
     file: u64,
-    created_ms: Option<u64>,
+    created: std::time::Duration,
 }
 
 pub(crate) fn database_identity(path: &Path) -> Option<DatabaseIdentity> {
@@ -200,9 +209,15 @@ pub(crate) fn database_identity(path: &Path) -> Option<DatabaseIdentity> {
     if !metadata.is_file() {
         return None;
     }
-    let created_ms = metadata.created().ok().and_then(|time| {
-        u64::try_from(time.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis()).ok()
-    });
+    // Reusable inode/file-index alone cannot establish the same generation.
+    let created = metadata
+        .created()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?;
+    if created.is_zero() {
+        return None;
+    }
     #[cfg(unix)]
     let (volume, file) = {
         use std::os::unix::fs::MetadataExt;
@@ -228,7 +243,7 @@ pub(crate) fn database_identity(path: &Path) -> Option<DatabaseIdentity> {
     (file != 0).then_some(DatabaseIdentity {
         volume,
         file,
-        created_ms,
+        created,
     })
 }
 
@@ -244,15 +259,13 @@ impl PriorDurations {
         let key = serde_json::to_value(stage).ok()?;
         self.stages.get(key.as_str()?).copied()
     }
-    pub(crate) fn check(
-        &self,
-        stage: crate::shared::startup::StartupStage,
-    ) -> Option<(CompletedCheck, u64)> {
-        use crate::shared::startup::StartupStage::*;
-        match stage {
-            DatabaseForeignKeys => self.checks[0],
-            DatabaseQuickCheck => self.checks[1],
-            _ => None,
+    pub(crate) fn check(&self, scope: CheckScope) -> Option<(CompletedCheck, u64)> {
+        match scope {
+            CheckScope::ForeignKeysFull => self.checks[0],
+            CheckScope::Quick => self.checks[1],
+            // The actual table closure depends on the schema. A generic scoped
+            // sample does not prove that another scoped check ran the same work.
+            CheckScope::ForeignKeysScoped => None,
         }
     }
     pub(crate) fn migration(&self, version: u32) -> Option<u64> {
@@ -296,9 +309,11 @@ pub(crate) fn prior_durations(data_dir: &Path) -> PriorDurations {
                 && Some(check.database) == database
                 && check.page_count > 0
             {
-                let slot = match record.stage.as_str() {
-                    "database_foreign_keys" => Some(&mut result.checks[0]),
-                    "database_quick_check" => Some(&mut result.checks[1]),
+                let slot = match (record.stage.as_str(), check.scope) {
+                    ("database_foreign_keys", CheckScope::ForeignKeysFull) => {
+                        Some(&mut result.checks[0])
+                    }
+                    ("database_quick_check", CheckScope::Quick) => Some(&mut result.checks[1]),
                     _ => None,
                 };
                 if let Some(slot) = slot {
@@ -514,18 +529,20 @@ mod tests {
     use tempfile::tempdir;
 
     #[test]
-    fn newest_completed_check_matches_database_and_kind_without_a_ready_endpoint() {
-        use crate::shared::startup::StartupStage::{DatabaseForeignKeys, DatabaseQuickCheck};
+    fn newest_completed_check_matches_generation_and_scope_without_a_ready_endpoint() {
+        use crate::shared::startup::StartupStage::DatabaseQuickCheck;
+        use CheckScope::{ForeignKeysFull, ForeignKeysScoped, Quick};
         let root = tempdir().unwrap();
         let directory = root.path().join("logs");
         fs::create_dir_all(&directory).unwrap();
         let db = root.path().join("shellboy.db");
         fs::write(&db, b"fixture identity").unwrap();
         let database = database_identity(&db).unwrap();
-        let row = |stage, duration, activity, database| {
+        let row = |stage, scope, duration, activity, database| {
             let mut row: Value =
                 serde_json::from_str(&line("2026-12-02T00:00:00Z", stage, duration, None)).unwrap();
             row["startup_stage"]["completed_check"] = json!(CompletedCheck {
+                scope,
                 activity,
                 page_count: 900,
                 database
@@ -536,13 +553,43 @@ mod tests {
         fs::write(&other, b"different identity").unwrap();
         fs::write(
             directory.join("shellboy.log.1"),
-            row("database_quick_check", 10, 100, database),
+            row("database_quick_check", Quick, 10, 100, database),
         )
         .unwrap();
-        let mut current = row("database_quick_check", 20, 150, database);
-        current.push_str(&row("database_foreign_keys", 30, 200, database));
+        let mut current = row("database_quick_check", Quick, 20, 150, database);
+        current.push_str(&row(
+            "database_foreign_keys",
+            ForeignKeysFull,
+            30,
+            200,
+            database,
+        ));
+        current.push_str(&row(
+            "database_foreign_keys",
+            ForeignKeysScoped,
+            32,
+            4,
+            database,
+        ));
         current.push_str(&row(
             "database_quick_check",
+            ForeignKeysFull,
+            33,
+            201,
+            database,
+        ));
+        let mut replaced = database;
+        replaced.created += std::time::Duration::from_nanos(1);
+        current.push_str(&row("database_quick_check", Quick, 34, 202, replaced));
+        let mut legacy: Value =
+            serde_json::from_str(&row("database_quick_check", Quick, 35, 203, database)).unwrap();
+        legacy["startup_stage"]["completed_check"]["database"] = json!({
+            "volume": database.volume, "file": database.file, "created_ms": null
+        });
+        current.push_str(&(legacy.to_string() + "\n"));
+        current.push_str(&row(
+            "database_quick_check",
+            Quick,
             40,
             300,
             database_identity(&other).unwrap(),
@@ -555,10 +602,11 @@ mod tests {
         ));
         fs::write(directory.join("shellboy.log"), current).unwrap();
         let prior = prior_durations(root.path());
-        let (quick, duration) = prior.check(DatabaseQuickCheck).unwrap();
+        let (quick, duration) = prior.check(Quick).unwrap();
         assert_eq!((quick.activity, quick.page_count, duration), (150, 900, 20));
-        let (foreign_keys, duration) = prior.check(DatabaseForeignKeys).unwrap();
+        let (foreign_keys, duration) = prior.check(ForeignKeysFull).unwrap();
         assert_eq!((foreign_keys.activity, duration), (200, 30));
+        assert!(prior.check(ForeignKeysScoped).is_none());
         assert_eq!(prior.stage(DatabaseQuickCheck), None);
     }
 

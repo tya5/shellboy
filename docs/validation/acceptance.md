@@ -116,6 +116,7 @@ Focused fixtures cover same-connection SQLite cache-miss activity during both
 integrity checks, an atomically published progress record after abrupt process
 exit, missing/malformed records, unavailable estimates, and selection of prior
 completed-start diagnostics. Separate fixtures cover same-database and same-kind
-selection of a completed check, page-count scaling, and estimate bounds.
+selection by check scope and file generation, page-count scaling, minimum
+progress for remaining time, and omission when the historical baseline is exhausted.
 These are synthetic fixtures; end-to-end Studio
 presentation and real force-quit behavior on each OS require separate acceptance.
