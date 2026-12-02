@@ -557,11 +557,7 @@ impl Form {
             Confirmation::StorageCollect => local!(language, "指定した保存データの種類について回収を要求します。保護された参照は既存の回収規則に従います。", "Request collection of the specified saved data. Existing rules protect referenced data."),
             Confirmation::ContextEditPreview => local!(language, "編集する保存範囲と保護された作業を確認します。", "Review the saved range to edit and protected work before continuing."),
         }));
-        for binding in crate::cli_catalogue::CLI_BINDINGS
-            .iter()
-            .filter(|binding| binding.operation == id && binding.alias_of.is_some())
-        {
-            let path = binding.path.join(" ");
+        for path in crate::cli_catalogue::alias_paths(id) {
             lines.push(Line::from(match language {
                 UiLanguage::Ja => format!("同じ操作の短縮形: shellboy {path}"),
                 UiLanguage::En => format!("Alias for the same operation: shellboy {path}"),
