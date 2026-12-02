@@ -824,7 +824,7 @@ async fn attached_quit_does_not_wait_for_the_owner_read() {
                     .take()
                     .expect("one fixture page request")
                     .send(invocation)
-                    .expect("test receives the admitted list read");
+                    .unwrap_or_else(|_| panic!("test receives the admitted list read"));
             } else {
                 dispatch.send(invocation).await.unwrap();
             }
