@@ -43,6 +43,7 @@ pub mod plain_text {
     pub(crate) use shellboy_protocol::plain_text::{MAX_LINKS, add_link};
     pub use shellboy_protocol::plain_text::{MAX_METADATA_BYTES, PresentationLink, sanitize_plain};
 }
+#[path = "../crates/shellboy-tui/src/presentation/mod.rs"]
 pub mod presentation;
 pub mod program_status;
 pub mod protocol;
@@ -54,6 +55,7 @@ pub mod shell;
 pub mod startup;
 pub mod status;
 pub mod storage;
+#[path = "../crates/shellboy-tui/src/terminal_links.rs"]
 pub mod terminal_links;
 pub mod thread_export;
 pub mod thread_import;
