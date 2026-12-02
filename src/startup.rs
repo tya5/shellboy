@@ -2,15 +2,18 @@
 use crate::{
     config::{Config, PathEnvironment},
     protocol::PROTOCOL_VERSION,
+    shared::startup::StartupStage,
 };
 use clap::Args;
 use semver::Version;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     cmp::Ordering,
+    collections::BTreeMap,
     fs::File,
     io::{Read, Seek, SeekFrom},
+    ops::ControlFlow,
     path::{Path, PathBuf},
 };
 
@@ -39,7 +42,7 @@ fn parse_last(value: &str) -> Result<usize, String> {
 #[derive(Debug, Serialize)]
 struct Stage {
     at: String,
-    stage: String,
+    stage: StartupStage,
     elapsed_ms: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     migration_version: Option<u32>,
@@ -62,7 +65,7 @@ struct Launch {
 #[derive(Debug)]
 struct Record {
     at: String,
-    stage: String,
+    stage: StartupStage,
     elapsed_ms: u64,
     migration_version: Option<u32>,
     app_version: Option<String>,
@@ -100,54 +103,46 @@ pub async fn execute(
 }
 
 fn summarize(data_dir: &Path, last: usize) -> std::io::Result<Value> {
-    let directory = data_dir.join("logs");
-    let mut budget = MAX_READ_BYTES;
     let scan_limit = last.saturating_add(1);
     let mut hit_read_limit = false;
     let mut invalid_line_seen = false;
     let mut current_launch: Vec<Record> = Vec::new();
     let mut launches_newest_first = Vec::new();
 
-    for index in 0..MAX_LOG_FILES {
-        if budget == 0 {
-            hit_read_limit = true;
-            break;
-        }
-        let path = if index == 0 {
-            directory.join("shellboy.log")
-        } else {
-            directory.join(format!("shellboy.log.{index}"))
-        };
-        let (lines, used, was_truncated) = match read_tail_lines(&path, budget) {
-            Ok(Some(value)) => value,
-            Ok(None) => continue,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(error) => return Err(error),
-        };
-        budget = budget.saturating_sub(used);
-        hit_read_limit |= was_truncated;
-        for line in lines {
-            match parse_record(line) {
-                Ok(Some(record)) => {
-                    if record.stage == "configuration" {
-                        current_launch.push(record);
+    let scan = scan_logs(
+        &data_dir.join("logs"),
+        ScanBounds {
+            files: MAX_LOG_FILES,
+            total_bytes: MAX_READ_BYTES,
+            file_bytes: MAX_READ_BYTES,
+            line_bytes: MAX_READ_BYTES,
+        },
+        |path| File::open(path).map(Some),
+        |event| {
+            match event {
+                ScanEvent::Row(record, truncated_tail) => {
+                    hit_read_limit |= truncated_tail;
+                    let start = record.stage == StartupStage::Configuration;
+                    current_launch.push(record);
+                    if start {
                         current_launch.reverse();
                         launches_newest_first
                             .push(build_launch(std::mem::take(&mut current_launch)));
                         if launches_newest_first.len() >= scan_limit {
-                            break;
+                            return ControlFlow::Break(Ok(()));
                         }
-                    } else {
-                        current_launch.push(record);
                     }
                 }
-                Ok(None) => {}
-                Err(()) => invalid_line_seen = true,
+                ScanEvent::InvalidLine => invalid_line_seen = true,
+                ScanEvent::Truncated => hit_read_limit = true,
+                ScanEvent::Gap(Some(error)) => return ControlFlow::Break(Err(error)),
+                ScanEvent::Gap(None) => {}
             }
-        }
-        if launches_newest_first.len() >= scan_limit {
-            break;
-        }
+            ControlFlow::Continue(())
+        },
+    );
+    if let ControlFlow::Break(result) = scan {
+        result?;
     }
 
     if !current_launch.is_empty() && launches_newest_first.len() < scan_limit {
@@ -179,7 +174,6 @@ fn summarize(data_dir: &Path, last: usize) -> std::io::Result<Value> {
 pub(crate) enum CheckScope {
     Quick,
     ForeignKeysFull,
-    ForeignKeysScoped,
 }
 
 #[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
@@ -247,164 +241,248 @@ pub(crate) fn database_identity(path: &Path) -> Option<DatabaseIdentity> {
     })
 }
 
-/// Only diagnostic facts from starts ending in a successful endpoint bind.
+/// Check samples are separate from timings that require a successful bind.
 #[derive(Default)]
 pub(crate) struct PriorDurations {
-    stages: std::collections::BTreeMap<String, u64>,
-    migrations: std::collections::BTreeMap<u32, u64>,
+    stages: StageTotals,
+    migrations: BTreeMap<u32, u64>,
     checks: [Option<(CompletedCheck, u64)>; 2],
 }
-impl PriorDurations {
-    pub(crate) fn stage(&self, stage: crate::shared::startup::StartupStage) -> Option<u64> {
-        let key = serde_json::to_value(stage).ok()?;
-        self.stages.get(key.as_str()?).copied()
-    }
-    pub(crate) fn check(&self, scope: CheckScope) -> Option<(CompletedCheck, u64)> {
-        match scope {
-            CheckScope::ForeignKeysFull => self.checks[0],
-            CheckScope::Quick => self.checks[1],
-            // The actual table closure depends on the schema. A generic scoped
-            // sample does not prove that another scoped check ran the same work.
-            CheckScope::ForeignKeysScoped => None,
+
+type StageTotals = Vec<(StartupStage, u64)>;
+
+impl CheckScope {
+    fn slot(self) -> usize {
+        match self {
+            Self::ForeignKeysFull => 0,
+            Self::Quick => 1,
         }
+    }
+    fn stage(self) -> StartupStage {
+        match self {
+            Self::ForeignKeysFull => StartupStage::DatabaseForeignKeys,
+            Self::Quick => StartupStage::DatabaseQuickCheck,
+        }
+    }
+}
+
+impl PriorDurations {
+    pub(crate) fn stage(&self, stage: StartupStage) -> Option<u64> {
+        self.stages
+            .iter()
+            .find_map(|&(key, ms)| (key == stage).then_some(ms))
+    }
+    pub(crate) fn check(
+        &self,
+        scope: CheckScope,
+        database: DatabaseIdentity,
+    ) -> Option<(CompletedCheck, u64)> {
+        self.checks[scope.slot()].filter(|(sample, _)| sample.database == database)
     }
     pub(crate) fn migration(&self, version: u32) -> Option<u64> {
         self.migrations.get(&version).copied()
     }
 }
 
+const REQUIRED_STAGES: &[StartupStage] = &[
+    StartupStage::Configuration,
+    StartupStage::OwnerLock,
+    StartupStage::Database,
+    StartupStage::InterruptedWork,
+    StartupStage::Control,
+    StartupStage::Endpoint,
+];
+
+struct LaunchTimings {
+    instance: uuid::Uuid,
+    stages: StageTotals,
+    migrations: BTreeMap<u32, u64>,
+}
+
 pub(crate) fn prior_durations(data_dir: &Path) -> PriorDurations {
-    const PER_FILE: usize = 5 * 1024 * 1024;
-    let directory = data_dir.join("logs");
+    read_prior(data_dir, database_identity(&data_dir.join("shellboy.db")))
+}
+
+fn read_prior(data_dir: &Path, database: Option<DatabaseIdentity>) -> PriorDurations {
+    const FILE_BYTES: usize = 5 * 1024 * 1024;
+    const FILES: usize = 3;
     let mut result = PriorDurations::default();
-    let database = database_identity(&data_dir.join("shellboy.db"));
-    let mut records = Vec::new();
-    let mut tainted = false;
-    for name in ["shellboy.log", "shellboy.log.1", "shellboy.log.2"] {
-        let Some(file) = crate::app::startup_stage::bounded_open(&directory.join(name), u64::MAX)
-        else {
-            records.clear();
-            tainted = false;
-            continue;
-        };
-        let Ok(Some((lines, _, truncated))) = read_tail(file, PER_FILE) else {
-            records.clear();
-            tainted = false;
-            continue;
-        };
-        for line in lines {
-            if line.len() > 4096 {
-                tainted = true;
-                continue;
-            }
-            let record = match parse_record(line) {
-                Ok(Some(record)) => record,
-                Ok(None) => continue,
-                Err(()) => {
-                    tainted = true;
-                    continue;
-                }
+    let mut launch: Option<LaunchTimings> = None;
+    let _: ControlFlow<()> = scan_logs(
+        &data_dir.join("logs"),
+        ScanBounds {
+            files: FILES,
+            total_bytes: FILE_BYTES * FILES,
+            file_bytes: FILE_BYTES,
+            line_bytes: 4096,
+        },
+        |path| Ok(crate::app::startup_stage::bounded_open(path, u64::MAX)),
+        |event| {
+            let ScanEvent::Row(row, _) = event else {
+                launch = None;
+                return ControlFlow::Continue(());
             };
-            if let Some(check) = record.completed_check
-                && Some(check.database) == database
-                && check.page_count > 0
+            if let Some(sample) = row.completed_check
+                && Some(sample.database) == database
+                && sample.page_count > 0
+                && sample.scope.stage() == row.stage
             {
-                let slot = match (record.stage.as_str(), check.scope) {
-                    ("database_foreign_keys", CheckScope::ForeignKeysFull) => {
-                        Some(&mut result.checks[0])
-                    }
-                    ("database_quick_check", CheckScope::Quick) => Some(&mut result.checks[1]),
-                    _ => None,
-                };
-                if let Some(slot) = slot {
-                    slot.get_or_insert((check, record.elapsed_ms));
-                }
+                result.checks[sample.scope.slot()].get_or_insert((sample, row.elapsed_ms));
             }
-            let start = record.stage == "configuration";
-            if records.len() < (crate::storage::SCHEMA_VERSION as usize + 20) {
-                records.push(record);
+            if row.stage == StartupStage::Endpoint {
+                launch = row.instance_id.map(|instance| LaunchTimings {
+                    instance,
+                    stages: Vec::new(),
+                    migrations: BTreeMap::new(),
+                });
+            }
+            let Some(timings) = launch.as_mut() else {
+                return ControlFlow::Continue(());
+            };
+            if row.instance_id != Some(timings.instance) {
+                launch = None;
+                return ControlFlow::Continue(());
+            }
+            if let Some((_, ms)) = timings
+                .stages
+                .iter_mut()
+                .find(|(stage, _)| *stage == row.stage)
+            {
+                *ms = ms.saturating_add(row.elapsed_ms);
             } else {
-                tainted = true;
+                timings.stages.push((row.stage, row.elapsed_ms));
             }
-            if !start {
-                continue;
-            }
-            if !tainted
-                && records.first().is_some_and(|r| r.stage == "endpoint")
-                && records
-                    .first()
-                    .and_then(|r| r.instance_id)
-                    .is_some_and(|id| records.iter().all(|r| r.instance_id == Some(id)))
+            if row.stage == StartupStage::DatabaseMigration
+                && let Some(version) = row.migration_version
             {
-                records.reverse();
-                let launch = build_launch(std::mem::take(&mut records));
-                if !launch.incomplete {
-                    let newest = result.stages.is_empty();
-                    for stage in launch.stages {
-                        if stage.stage == "database_migration"
-                            && let Some(version) = stage.migration_version
-                        {
-                            result.migrations.entry(version).or_insert(stage.elapsed_ms);
-                        }
-                        if newest {
-                            let sum = result.stages.entry(stage.stage).or_default();
-                            *sum = sum.saturating_add(stage.elapsed_ms);
-                        }
+                timings.migrations.insert(version, row.elapsed_ms);
+            }
+            if row.stage == StartupStage::Configuration {
+                let Some(timings) = launch.take() else {
+                    return ControlFlow::Continue(());
+                };
+                if REQUIRED_STAGES
+                    .iter()
+                    .all(|stage| timings.stages.iter().any(|(key, _)| key == stage))
+                {
+                    if result.stages.is_empty() {
+                        result.stages = timings.stages;
+                    }
+                    for (version, ms) in timings.migrations {
+                        result.migrations.entry(version).or_insert(ms);
                     }
                 }
             }
-            records.clear();
-            tainted = false;
-        }
-        if truncated {
-            records.clear();
-            tainted = false;
-        }
-    }
+            ControlFlow::Continue(())
+        },
+    );
     result
 }
 
-type TailRead = (Vec<Vec<u8>>, usize, bool);
-
-/// Read at most `budget` bytes from the end, returning lines newest-first.
-fn read_tail_lines(path: &Path, budget: usize) -> std::io::Result<Option<TailRead>> {
-    let file = match File::open(path) {
-        Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error),
-    };
-    read_tail(file, budget)
+struct ScanBounds {
+    files: usize,
+    total_bytes: usize,
+    file_bytes: usize,
+    line_bytes: usize,
 }
 
-fn read_tail(mut file: File, budget: usize) -> std::io::Result<Option<TailRead>> {
+enum ScanEvent {
+    Row(Record, bool),
+    Gap(Option<std::io::Error>),
+    Truncated,
+    InvalidLine,
+}
+
+/// Traverse newest-first. A truncated older edge is emitted after its intact rows.
+fn scan_logs<B>(
+    directory: &Path,
+    bounds: ScanBounds,
+    mut open: impl FnMut(&Path) -> std::io::Result<Option<File>>,
+    mut emit: impl FnMut(ScanEvent) -> ControlFlow<B>,
+) -> ControlFlow<B> {
+    let mut budget = bounds.total_bytes;
+    for index in 0..bounds.files {
+        if budget == 0 {
+            return emit(ScanEvent::Truncated);
+        }
+        let path = if index == 0 {
+            directory.join("shellboy.log")
+        } else {
+            directory.join(format!("shellboy.log.{index}"))
+        };
+        let file = match open(&path) {
+            Ok(Some(file)) => file,
+            Ok(None) => {
+                emit(ScanEvent::Gap(None))?;
+                continue;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                emit(ScanEvent::Gap(None))?;
+                continue;
+            }
+            Err(error) => {
+                emit(ScanEvent::Gap(Some(error)))?;
+                continue;
+            }
+        };
+        let (bytes, used, truncated) = match read_tail(file, budget.min(bounds.file_bytes)) {
+            Ok(tail) => tail,
+            Err(error) => {
+                emit(ScanEvent::Gap(Some(error)))?;
+                continue;
+            }
+        };
+        budget -= used;
+        for line in bytes
+            .rsplit(|byte| *byte == b'\n')
+            .filter(|line| !line.is_empty())
+        {
+            if line.len() > bounds.line_bytes {
+                emit(ScanEvent::InvalidLine)?;
+            } else {
+                match parse_record(line) {
+                    Ok(Some(row)) => emit(ScanEvent::Row(row, truncated))?,
+                    Ok(None) => {}
+                    Err(()) => emit(ScanEvent::InvalidLine)?,
+                }
+            }
+        }
+        if truncated {
+            emit(ScanEvent::Truncated)?;
+        }
+    }
+    ControlFlow::Continue(())
+}
+
+fn read_tail(mut file: File, budget: usize) -> std::io::Result<(Vec<u8>, usize, bool)> {
     let length = usize::try_from(file.metadata()?.len()).unwrap_or(usize::MAX);
     let count = length.min(budget);
     if count == 0 {
-        return Ok(Some((Vec::new(), 0, false)));
+        return Ok((Vec::new(), 0, false));
     }
     let truncated = count < length;
     file.seek(SeekFrom::End(-(count as i64)))?;
     let mut bytes = Vec::with_capacity(count);
     file.take(count as u64).read_to_end(&mut bytes)?;
+    if bytes.len() != count {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::UnexpectedEof,
+            "startup log changed while reading",
+        ));
+    }
     if truncated {
         if let Some(newline) = bytes.iter().position(|byte| *byte == b'\n') {
             bytes.drain(..=newline);
         } else {
-            return Ok(Some((Vec::new(), count, true)));
+            bytes.clear();
         }
     }
-    let lines = bytes
-        .split(|byte| *byte == b'\n')
-        .rev()
-        .filter(|line| !line.is_empty())
-        .map(<[u8]>::to_vec)
-        .collect();
-    Ok(Some((lines, count, truncated)))
+    Ok((bytes, count, truncated))
 }
 
 /// Parse only an allowlisted timestamp, stage, duration, and migration version.
-fn parse_record(line: Vec<u8>) -> Result<Option<Record>, ()> {
-    let value: Value = serde_json::from_slice(&line).map_err(|_| ())?;
+fn parse_record(line: &[u8]) -> Result<Option<Record>, ()> {
+    let value: Value = serde_json::from_slice(line).map_err(|_| ())?;
     let Some(stage_value) = value.get("startup_stage") else {
         return if value.get("event").and_then(Value::as_str) == Some("startup_stage") {
             Err(())
@@ -415,24 +493,7 @@ fn parse_record(line: Vec<u8>) -> Result<Option<Record>, ()> {
     let at = value.get("at").and_then(Value::as_str).ok_or(())?;
     chrono::DateTime::parse_from_rfc3339(at).map_err(|_| ())?;
     let details = stage_value.as_object().ok_or(())?;
-    let stage = details.get("stage").and_then(Value::as_str).ok_or(())?;
-    if !matches!(
-        stage,
-        "configuration"
-            | "owner_lock"
-            | "database"
-            | "database_pragmas"
-            | "database_migration"
-            | "database_validate"
-            | "database_foreign_keys"
-            | "database_quick_check"
-            | "interrupted_work"
-            | "control"
-            | "endpoint"
-            | "closing"
-    ) {
-        return Err(());
-    }
+    let stage = StartupStage::deserialize(details.get("stage").ok_or(())?).map_err(|_| ())?;
     let elapsed_ms = details
         .get("elapsed_ms")
         .and_then(Value::as_u64)
@@ -457,7 +518,7 @@ fn parse_record(line: Vec<u8>) -> Result<Option<Record>, ()> {
         completed_check,
         instance_id,
         at: at.to_owned(),
-        stage: stage.to_owned(),
+        stage,
         elapsed_ms,
         migration_version,
         app_version,
@@ -481,7 +542,7 @@ fn version_increased(previous: &str, current: &str) -> Option<bool> {
 fn build_launch(records: Vec<Record>) -> Launch {
     let started_at = records
         .iter()
-        .find(|record| record.stage == "configuration")
+        .find(|record| record.stage == StartupStage::Configuration)
         .map(|record| record.at.clone());
     let migration_version = records
         .iter()
@@ -491,16 +552,9 @@ fn build_launch(records: Vec<Record>) -> Launch {
     let total_elapsed_ms = records
         .iter()
         .fold(0u64, |sum, record| sum.saturating_add(record.elapsed_ms));
-    let incomplete = [
-        "configuration",
-        "owner_lock",
-        "database",
-        "interrupted_work",
-        "control",
-        "endpoint",
-    ]
-    .iter()
-    .any(|required| !records.iter().any(|record| record.stage == *required));
+    let incomplete = REQUIRED_STAGES
+        .iter()
+        .any(|required| !records.iter().any(|record| record.stage == *required));
     let stages = records
         .into_iter()
         .map(|record| Stage {
@@ -531,13 +585,15 @@ mod tests {
     #[test]
     fn newest_completed_check_matches_generation_and_scope_without_a_ready_endpoint() {
         use crate::shared::startup::StartupStage::DatabaseQuickCheck;
-        use CheckScope::{ForeignKeysFull, ForeignKeysScoped, Quick};
+        use CheckScope::{ForeignKeysFull, Quick};
         let root = tempdir().unwrap();
         let directory = root.path().join("logs");
         fs::create_dir_all(&directory).unwrap();
-        let db = root.path().join("shellboy.db");
-        fs::write(&db, b"fixture identity").unwrap();
-        let database = database_identity(&db).unwrap();
+        let database = DatabaseIdentity {
+            volume: 3,
+            file: 17,
+            created: std::time::Duration::from_secs(42),
+        };
         let row = |stage, scope, duration, activity, database| {
             let mut row: Value =
                 serde_json::from_str(&line("2026-12-02T00:00:00Z", stage, duration, None)).unwrap();
@@ -549,8 +605,10 @@ mod tests {
             });
             row.to_string() + "\n"
         };
-        let other = root.path().join("other.db");
-        fs::write(&other, b"different identity").unwrap();
+        let other = DatabaseIdentity {
+            file: 18,
+            ..database
+        };
         fs::write(
             directory.join("shellboy.log.1"),
             row("database_quick_check", Quick, 10, 100, database),
@@ -564,13 +622,16 @@ mod tests {
             200,
             database,
         ));
-        current.push_str(&row(
+        let mut scoped: Value = serde_json::from_str(&row(
             "database_foreign_keys",
-            ForeignKeysScoped,
+            ForeignKeysFull,
             32,
             4,
             database,
-        ));
+        ))
+        .unwrap();
+        scoped["startup_stage"]["completed_check"]["scope"] = json!("foreign_keys_scoped");
+        current.push_str(&(scoped.to_string() + "\n"));
         current.push_str(&row(
             "database_quick_check",
             ForeignKeysFull,
@@ -587,13 +648,7 @@ mod tests {
             "volume": database.volume, "file": database.file, "created_ms": null
         });
         current.push_str(&(legacy.to_string() + "\n"));
-        current.push_str(&row(
-            "database_quick_check",
-            Quick,
-            40,
-            300,
-            database_identity(&other).unwrap(),
-        ));
+        current.push_str(&row("database_quick_check", Quick, 40, 300, other));
         current.push_str(&line(
             "2026-12-02T00:00:00Z",
             "database_quick_check",
@@ -601,12 +656,15 @@ mod tests {
             None,
         ));
         fs::write(directory.join("shellboy.log"), current).unwrap();
-        let prior = prior_durations(root.path());
-        let (quick, duration) = prior.check(Quick).unwrap();
+        let prior = read_prior(root.path(), Some(database));
+        let (quick, duration) = prior.check(Quick, database).unwrap();
         assert_eq!((quick.activity, quick.page_count, duration), (150, 900, 20));
-        let (foreign_keys, duration) = prior.check(ForeignKeysFull).unwrap();
+        let (foreign_keys, duration) = prior.check(ForeignKeysFull, database).unwrap();
         assert_eq!((foreign_keys.activity, duration), (200, 30));
-        assert!(prior.check(ForeignKeysScoped).is_none());
+        assert!(prior.check(Quick, replaced).is_none());
+        let unknown = read_prior(root.path(), None);
+        assert!(unknown.check(Quick, database).is_none());
+        assert!(unknown.check(ForeignKeysFull, database).is_none());
         assert_eq!(prior.stage(DatabaseQuickCheck), None);
     }
 
@@ -647,6 +705,14 @@ mod tests {
         assert_eq!(prior_durations(root.path()).stage(Database), None);
         fs::write(directory.join("shellboy.log.1"), rows(&early, instance)).unwrap();
         assert_eq!(prior_durations(root.path()).stage(Database), Some(1));
+        let corrupt = rows(&early, instance) + "not a JSON row\n";
+        fs::write(directory.join("shellboy.log.1"), corrupt).unwrap();
+        assert_eq!(prior_durations(root.path()).stage(Database), None);
+        // The older edge of this rotation is cut. Its intact recent rows
+        // cannot complete a launch using the preceding rotation.
+        let oversized = "x".repeat(5 * 1024 * 1024) + "\n" + &rows(&["interrupted_work"], instance);
+        fs::write(directory.join("shellboy.log.1"), oversized).unwrap();
+        assert_eq!(prior_durations(root.path()).stage(Database), None);
     }
 
     #[test]
@@ -851,12 +917,12 @@ mod tests {
     fn startup_stage_field_is_authoritative_and_malformed_startup_event_is_flagged() {
         let without_event = json!({"at":"2026-01-01T00:00:00Z","startup_stage":{"stage":"configuration","elapsed_ms":1}});
         assert!(
-            parse_record(serde_json::to_vec(&without_event).unwrap())
+            parse_record(&serde_json::to_vec(&without_event).unwrap())
                 .unwrap()
                 .is_some()
         );
         let malformed = json!({"event":"startup_stage","at":"2026-01-01T00:00:00Z"});
-        assert!(parse_record(serde_json::to_vec(&malformed).unwrap()).is_err());
+        assert!(parse_record(&serde_json::to_vec(&malformed).unwrap()).is_err());
     }
 
     #[test]
@@ -871,9 +937,9 @@ mod tests {
         let root = tempdir().unwrap();
         let file = root.path().join("log");
         fs::write(&file, "old-record\nnew-record\n").unwrap();
-        let (lines, used, truncated) = read_tail_lines(&file, 12).unwrap().unwrap();
+        let (bytes, used, truncated) = read_tail(File::open(file).unwrap(), 12).unwrap();
         assert_eq!(used, 12);
         assert!(truncated);
-        assert_eq!(lines[0], b"new-record");
+        assert_eq!(bytes, b"new-record\n");
     }
 }

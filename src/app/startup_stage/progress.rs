@@ -122,10 +122,62 @@ struct Shared {
     state: Mutex<State>,
 }
 struct State {
-    record: Record,
-    last_write: Instant,
-    settlement_started: Option<Instant>,
+    instance_id: uuid::Uuid,
+    stage: StartupStage,
+    stage_started_at_ms: i64,
+    last_progress_at_ms: i64,
+    migration: Option<Migration>,
+    work: Option<Work>,
+    captures: CapturePass,
     check: Option<CheckEstimate>,
+    last_write: Instant,
+}
+
+enum CapturePass {
+    NotStarted,
+    Measuring { started: Instant, work: Work },
+    Finished(Work),
+}
+
+impl State {
+    fn snapshot(&self, previous: &crate::startup::PriorDurations) -> Record {
+        let (settlement, settlement_elapsed_ms) = match self.captures {
+            CapturePass::NotStarted => (None, None),
+            CapturePass::Measuring { started, work } => (Some(work), Some(elapsed_ms(started))),
+            CapturePass::Finished(work) => (Some(work), None),
+        };
+        let mut record = Record {
+            version: 1,
+            instance_id: self.instance_id,
+            stage: self.stage,
+            stage_started_at_ms: self.stage_started_at_ms,
+            last_progress_at_ms: self.last_progress_at_ms,
+            interruption: self.stage.into(),
+            migration: self.migration,
+            work: self.work,
+            settlement,
+            previous_stage_ms: previous.stage(self.stage),
+            previous_migration_ms: self.migration.and_then(|m| previous.migration(m.version)),
+            estimated_fraction_done: None,
+            estimated_remaining_ms: None,
+            estimate_source: None,
+            check_inputs: self
+                .check
+                .as_ref()
+                .filter(|_| self.work.is_some())
+                .map(|check| CheckInputs {
+                    elapsed_ms: elapsed_ms(check.started),
+                    ..check.inputs
+                }),
+            settlement_elapsed_ms,
+        };
+        (
+            record.estimated_fraction_done,
+            record.estimated_remaining_ms,
+            record.estimate_source,
+        ) = record.estimates();
+        record
+    }
 }
 
 impl Publisher {
@@ -134,38 +186,26 @@ impl Publisher {
         directory: PathBuf,
         instance_id: uuid::Uuid,
     ) -> Self {
-        let stage = StartupStage::Database;
         let now = chrono::Utc::now().timestamp_millis();
         let previous = crate::startup::prior_durations(&directory);
-        let record = Record {
-            version: 1,
+        let mut state = State {
             instance_id,
-            stage,
+            stage: StartupStage::Database,
             stage_started_at_ms: now,
             last_progress_at_ms: now,
-            interruption: stage.into(),
             migration: None,
             work: None,
-            settlement: None,
-            previous_stage_ms: previous.stage(stage),
-            previous_migration_ms: None,
-            estimated_fraction_done: None,
-            estimated_remaining_ms: None,
-            estimate_source: None,
-            check_inputs: None,
-            settlement_elapsed_ms: None,
+            captures: CapturePass::NotStarted,
+            check: None,
+            last_write: Instant::now(),
         };
-        publish(&directory, &record);
+        publish(&directory, &state.snapshot(&previous));
+        state.last_write = Instant::now();
         Self(Arc::new(Shared {
             _lock: lock,
             directory,
             previous,
-            state: Mutex::new(State {
-                record,
-                last_write: Instant::now(),
-                settlement_started: None,
-                check: None,
-            }),
+            state: Mutex::new(state),
         }))
     }
 
@@ -173,45 +213,37 @@ impl Publisher {
         let Ok(mut state) = self.0.state.lock() else {
             return;
         };
-        let previous_stage = state.record.stage;
-        if previous_stage == stage && state.record.migration == migration {
+        let changed = state.stage != stage;
+        if !changed && state.migration == migration {
             return;
         }
         let now = chrono::Utc::now().timestamp_millis();
-        if previous_stage != stage {
-            state.record.stage_started_at_ms = now;
-            state.record.work = None;
+        if changed {
+            state.stage_started_at_ms = now;
+            state.work = None;
+            state.captures = CapturePass::NotStarted;
+            state.check = None;
         }
-        state.record.last_progress_at_ms = state.record.last_progress_at_ms.max(now);
-        state.record.stage = stage;
-        state.record.interruption = stage.into();
-        state.record.migration = migration;
-        state.record.settlement = None;
-        state.settlement_started = None;
-        state.check = None;
-        state.record.previous_stage_ms = self.0.previous.stage(stage);
-        state.record.previous_migration_ms =
-            migration.and_then(|m| self.0.previous.migration(m.version));
-        refresh_estimate(&mut state);
-        if previous_stage != stage || state.last_write.elapsed() >= THROTTLE {
+        state.last_progress_at_ms = state.last_progress_at_ms.max(now);
+        state.stage = stage;
+        state.migration = migration;
+        if changed || state.last_write.elapsed() >= THROTTLE {
             self.write(&mut state);
         }
     }
 
+    pub(crate) fn history(&self) -> &crate::startup::PriorDurations {
+        &self.0.previous
+    }
+
     pub(crate) fn begin_check(
         &self,
-        database: crate::startup::DatabaseIdentity,
+        prior: crate::startup::CompletedCheck,
+        prior_ms: u64,
         page_count: u64,
-        scope: crate::startup::CheckScope,
+        started: Instant,
     ) {
-        let Ok(mut state) = self.0.state.lock() else {
-            return;
-        };
-        if let Some((prior, prior_ms)) = self.0.previous.check(scope)
-            && prior.database == database
-            && prior.page_count > 0
-            && page_count > 0
-        {
+        if let Ok(mut state) = self.0.state.lock() {
             state.check = Some(CheckEstimate {
                 inputs: CheckInputs {
                     prior_activity: prior.activity,
@@ -220,7 +252,7 @@ impl Publisher {
                     current_pages: page_count,
                     elapsed_ms: 0,
                 },
-                started: Instant::now(),
+                started,
             });
         }
     }
@@ -229,38 +261,44 @@ impl Publisher {
         let Ok(mut state) = self.0.state.lock() else {
             return;
         };
-        if !accepts_work(state.record.stage, work) {
+        if !accepts_work(state.stage, work) {
             return;
         }
         let previous = if work.unit == Unit::StagedCaptureThreads {
-            if state.settlement_started.is_none() {
-                state.settlement_started = Some(Instant::now());
+            match &mut state.captures {
+                CapturePass::NotStarted => {
+                    state.captures = CapturePass::Measuring {
+                        started: Instant::now(),
+                        work,
+                    };
+                    None
+                }
+                CapturePass::Measuring { work: prior, .. } => Some(std::mem::replace(prior, work)),
+                CapturePass::Finished(_) => return,
             }
-            state.record.settlement.replace(work)
         } else {
-            state.record.work.replace(work)
+            state.work.replace(work)
         };
         if previous.is_none_or(|prior| prior.unit != work.unit || work.done > prior.done) {
-            state.record.last_progress_at_ms = state
-                .record
+            state.last_progress_at_ms = state
                 .last_progress_at_ms
                 .max(chrono::Utc::now().timestamp_millis());
         }
         if state.last_write.elapsed() >= THROTTLE {
-            refresh_estimate(&mut state);
             self.write(&mut state);
         }
     }
 
     pub(crate) fn captures_finished(&self) {
-        if let Ok(mut state) = self.0.state.lock() {
-            state.settlement_started = None;
-            state.record.estimated_remaining_ms = None;
+        if let Ok(mut state) = self.0.state.lock()
+            && let CapturePass::Measuring { work, .. } = state.captures
+        {
+            state.captures = CapturePass::Finished(work);
         }
     }
 
     fn write(&self, state: &mut State) {
-        publish(&self.0.directory, &state.record);
+        publish(&self.0.directory, &state.snapshot(&self.0.previous));
         state.last_write = Instant::now();
     }
 }
@@ -295,22 +333,6 @@ fn elapsed_ms(at: Instant) -> u64 {
     u64::try_from(at.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
 
-fn refresh_estimate(state: &mut State) {
-    state.record.check_inputs = state
-        .check
-        .as_ref()
-        .filter(|_| state.record.work.is_some())
-        .map(|check| CheckInputs {
-            elapsed_ms: elapsed_ms(check.started),
-            ..check.inputs
-        });
-    state.record.settlement_elapsed_ms = state.settlement_started.map(elapsed_ms);
-    let (fraction, remaining, source) = state.record.estimates();
-    state.record.estimated_fraction_done = fraction;
-    state.record.estimated_remaining_ms = remaining;
-    state.record.estimate_source = source;
-}
-
 impl Record {
     fn estimates(&self) -> (Option<f64>, Option<u64>, Option<EstimateSource>) {
         if let (Some(check), Some(work)) = (&self.check_inputs, self.work) {
@@ -328,12 +350,11 @@ impl Record {
                 None,
             );
             (fraction, None, None)
-        } else if let Some(work) = self.settlement {
-            let (fraction, remaining) = estimate(
-                work.done,
-                work.total,
-                self.settlement_elapsed_ms.map(Duration::from_millis),
-            );
+        } else if let (Some(work), Some(elapsed)) = (self.settlement, self.settlement_elapsed_ms)
+            && work.total.is_some_and(|total| work.done < total)
+        {
+            let (fraction, remaining) =
+                estimate(work.done, work.total, Some(Duration::from_millis(elapsed)));
             (fraction, remaining, None)
         } else {
             (None, None, None)
@@ -503,6 +524,62 @@ mod tests {
         record["estimated_fraction_done"] = serde_json::json!(0.75);
         std::fs::write(&path, record.to_string()).unwrap();
         assert!(read_progress(directory.path()).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn capture_completion_retains_count_but_not_a_settlement_estimate() {
+        let directory = tempfile::tempdir().unwrap();
+        let lock = super::super::super::OwnerLock::acquire(directory.path()).unwrap();
+        let publisher = Publisher::new(lock, directory.path().into(), uuid::Uuid::new_v4());
+        publisher.stage(StartupStage::InterruptedWork, None);
+        assert!(
+            read_progress(directory.path())
+                .await
+                .unwrap()
+                .settlement
+                .is_none()
+        );
+
+        let work = Work {
+            unit: Unit::StagedCaptureThreads,
+            done: 2,
+            total: Some(3),
+        };
+        let allow_write = || {
+            publisher.0.state.lock().unwrap().last_write = Instant::now() - THROTTLE;
+        };
+        allow_write();
+        publisher.sample(work);
+        let measuring = read_progress(directory.path()).await.unwrap();
+        assert_eq!(measuring.settlement, Some(work));
+        assert_eq!(measuring.estimated_fraction_done, Some(2.0 / 3.0));
+
+        let final_count = Work { done: 3, ..work };
+        allow_write();
+        publisher.sample(final_count);
+        assert!(
+            read_progress(directory.path())
+                .await
+                .unwrap()
+                .estimated_fraction_done
+                .is_none()
+        );
+        let path = directory.path().join(FILE);
+        let before = std::fs::read(&path).unwrap();
+        publisher.captures_finished();
+        assert_eq!(std::fs::read(path).unwrap(), before);
+        allow_write();
+        publisher.sample(Work {
+            unit: Unit::SqliteProgressCallbacks,
+            done: 1,
+            total: None,
+        });
+        let finished = read_progress(directory.path()).await.unwrap();
+        assert_eq!(finished.stage, StartupStage::InterruptedWork);
+        assert_eq!(finished.settlement, Some(final_count));
+        assert!(finished.settlement_elapsed_ms.is_none());
+        assert!(finished.estimated_fraction_done.is_none());
+        assert!(finished.estimated_remaining_ms.is_none());
     }
 
     #[test]
