@@ -40,8 +40,7 @@ args!(CredentialsClearArgs { connection: String });
 args!(OwnerShutdownArgs {
     instance_id: String
 });
-args!(/// A value may be a header or environment value, so Debug shows only its name.
-#[derive(Default)] IndexProbeArgs { #[serde(default, skip_serializing_if = "Option::is_none")] dimensions: Option<usize> });
+args!(#[derive(Default)] IndexProbeArgs { #[serde(default, skip_serializing_if = "Option::is_none")] dimensions: Option<usize> });
 args!(IndexRemoveArgs {
     space_id: String,
     #[serde(default)]
@@ -145,6 +144,7 @@ impl Default for StatusArgs {
     }
 }
 
+/// A value may be a header or environment value, so Debug shows only its name.
 impl std::fmt::Debug for ConfigChange {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ConfigChange")
