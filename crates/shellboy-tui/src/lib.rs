@@ -1,4 +1,5 @@
 //! Terminal client for the Shellboy binary.
+pub mod history_extent;
 pub mod host;
 mod input_decoder;
 #[path = "ui/terminal_input.rs"]

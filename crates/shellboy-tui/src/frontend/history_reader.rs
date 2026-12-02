@@ -1,6 +1,6 @@
 //! Selected-history pages, positioned windows and node hydration from the
 //! native owner: one fenced window observation plus positioned display reads.
-use super::native_history::{Owner, SelectedWindow};
+use super::native_history::{DisplayLayout, Owner, SelectedWindow};
 use super::native_page::KnownSubmission;
 use super::*;
 use crate::protocol::{HistoryDisplayPosition, HistoryWindowArgs};
