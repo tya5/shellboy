@@ -150,9 +150,9 @@ shellboy config set --expected-hash HASH --set default_model=my-model --set ui.b
 - **Connections and defaults apply live.** `connections.*`, `default_connection` and `default_model` apply from the
   next Run. Each Run keeps its start-time connection generation through tool continuations, admission waits,
   automatic summaries and retries. Live defaults govern new root Threads; existing Threads keep their selected IDs.
-  The running embedding connection and other
-  settings still need restart, preserving the index identity. Read each change's `restart_required` and
-  `applied_to_running_owner`; mixed edits may set both result-level flags. `config get.loaded.values` includes live
+  The running embedding connection requires an owner restart to apply changes, preserving the index identity.
+  Mixed edits may report both `restart_required` and `applied_to_running_owner`; see
+  [which process to reopen](#decide-whether-to-reopen-the-tui-or-restart-the-owner). `config get.loaded.values` includes live
   changes and `differing_fields` compares effective values with the file. `differs` and the loaded content hash still
   compare startup file bytes: `differs: true` alone does not mean restart is needed. Standalone `rag` and
   `storage vacuum` read new values on their next invocation.
@@ -679,12 +679,16 @@ See [reqwest proxy behavior](https://docs.rs/reqwest/0.13.5/reqwest/#proxies) an
 
 ### Decide whether to reopen the TUI or restart the owner
 
-After `config set`, check each change's `restart_required` and `applied_to_running_owner`.
-For client startup preferences, reopen the TUI; that does not require stopping
-the owner. Restart the owner only to adopt changed owner startup settings.
-Reopening the TUI does not adopt those settings. To change the model for an existing Thread, use `thread set`, not a
-startup default.
+`config set` can report `restart_required: true` and a generic owner-restart
+hint even for TUI-only edits. The flag marks settings that did not apply live;
+neither the flag nor the hint tells you which process reads a setting at startup.
 
+- **TUI startup settings** such as `ui.bell` and `ui.language`: reopen the TUI.
+  Leave the owner running.
+- **Owner startup settings** such as the active embedding connection: restart
+  the owner. Reopening the TUI alone does not apply them.
+
+To change the model for an existing Thread, use `thread set`, not a startup default.
 
 `default_connection` / `default_model` apply to new root Threads. Existing Threads store connection/model/effort/cwd. Explicit `shellboy thread create` arguments override inheritance/defaults; children inherit their parent's settings. `thread set` changes a target: an in-flight HTTP result uses the settings at request start, and new settings apply at the next safe boundary. Model changes advance the reasoning epoch, preventing resend of the old model's reasoning items. Changing effort alone does not revive old reasoning.
 
