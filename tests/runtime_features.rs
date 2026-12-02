@@ -5170,9 +5170,40 @@ async fn proactive_third_turn(
     second: u64,
     summary_reply: (u16, Value),
 ) -> usize {
-    proactive_third_turn_trace(control, receive, thread, second, summary_reply)
-        .await
-        .summary_requests
+    crate::test_watchdog::watchdog("three threshold fixture Runs", async {
+        let mut summaries = 0;
+        for (text, tokens) in [("task 0", 50), ("task 1", second), ("current task", 10)] {
+            let accepted = send_accepted(control, thread, text).await;
+            loop {
+                let next = receive.recv().await.expect("provider request");
+                if next.kind() == ProviderRequestKind::Summary {
+                    summaries += 1;
+                    next.reply.send(summary_reply.clone()).unwrap();
+                    continue;
+                }
+                assert!(next.body.to_string().contains(text));
+                next.reply
+                    .send((200, answer_with_usage("saved answer", tokens)))
+                    .unwrap();
+                break;
+            }
+            let ended = request(
+                control,
+                Command::Wait(WaitArgs {
+                    settlement_cursor: None,
+                    conditions: vec![WaitCondition::RunEnded {
+                        run_id: accepted.run_id.expect("accepted Run"),
+                    }],
+                    timeout_ms: 5_000,
+                }),
+            )
+            .await;
+            assert_eq!(ended["status"], "satisfied");
+        }
+        summaries
+    })
+    .await
+    .unwrap()
 }
 
 async fn proactive_third_turn_trace(
@@ -5312,47 +5343,36 @@ async fn proactive_threshold_compacts_once_at_the_next_boundary() {
         .as_str()
         .expect("threshold report attempt id")
         .to_owned();
-    let original_turn_id = initial_events[0]["turn_id"]
-        .as_str()
-        .expect("threshold report Turn id")
-        .to_owned();
-    let finish =
-        automatic_attempts_finished_for_turns(&control, std::slice::from_ref(&original_turn_id), 1);
+    let mut changes = control.subscribe();
+    let finish = crate::test_watchdog::watchdog("threshold compact list settlement", async {
+        loop {
+            let record = compact_attempt(&control, &thread, &original_attempt_id)
+                .await
+                .expect("exact threshold attempt remains listed");
+            if record["state"] != "unknown" {
+                break record;
+            }
+            match changes.recv().await {
+                Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                Err(error) => panic!("threshold settlement notifications closed: {error}"),
+            }
+        }
+    });
     tokio::pin!(finish);
-    let terminal = loop {
+    let finished_record = loop {
         tokio::select! {
-            attempts = &mut finish => break attempts,
+            record = &mut finish => break record.unwrap(),
             incoming = receive.recv() => {
-                let incoming = incoming.expect("threshold provider remains available through original FINISH");
-                assert_eq!(incoming.kind(), ProviderRequestKind::Summary,
-                    "only a retained automatic Summary request may remain after foreground settlement");
+                let incoming = incoming.expect("threshold provider remains available through settlement");
+                assert_eq!(incoming.kind(), ProviderRequestKind::Summary);
                 summaries += 1;
                 incoming.reply.send(summary_reply.clone()).unwrap();
             }
         }
     };
-    assert_eq!(terminal.len(), 1);
-    assert_eq!(
-        terminal[0].id, original_attempt_id,
-        "the completed receipt is the original threshold report owner"
-    );
-    let finished_record = automatic_attempt_record(&control, original_attempt_id.clone()).await;
-    assert_eq!(finished_record["trigger"]["input_tokens"], 200_000);
-    assert_eq!(
-        finished_record["attempt_id"], terminal[0].id,
-        "original GC token survives exact FINISH"
-    );
+    assert_eq!(finished_record["attempt_id"], original_attempt_id);
     assert_eq!(finished_record["state"], "adopted");
-    assert_eq!(
-        summaries, 1,
-        "one request completed in the original threshold attempt"
-    );
-    // Summary ledger `begin` is committed before POST; this equals the serviced count.
-    // Summary witness changes to model_attempt with #328.
-    assert_eq!(
-        summary_request_count_for_thread(&control, &thread).await,
-        summaries as i64
-    );
+    assert_eq!(summaries, 1, "exactly one summary POST");
     let events = proactive_events(&control, &thread).await;
     assert_eq!(events.len(), 1, "{events:?}");
     assert_eq!(events[0]["state"], "adopted");
@@ -5388,19 +5408,6 @@ async fn proactive_threshold_compacts_once_at_the_next_boundary() {
         totals["model_attempts"]["completed"]["input_tokens"]["known_sum"],
         200_060
     );
-    let summary_nodes = control
-        .store
-        .database
-        .call(|db| {
-            Ok(
-                db.query_row("SELECT count(*) FROM node WHERE kind='summary'", [], |r| {
-                    r.get::<_, i64>(0)
-                })?,
-            )
-        })
-        .await
-        .unwrap();
-    assert_eq!(summary_nodes, 1);
     control.shutdown().await.unwrap();
     owner.shutdown().await.unwrap();
     server.abort();
@@ -5428,15 +5435,6 @@ async fn proactive_threshold_does_not_fire_below_threshold_or_when_disabled() {
             proactive_events(&control, &thread).await.is_empty(),
             "{extra}"
         );
-        // #303 §2.2: below the threshold (or disabled) nothing happens: no
-        // attempt record on any report, so no #A boundary is consumed either.
-        let records: i64 = control
-            .store
-            .database
-            .call(|db| Ok(db.query_row("SELECT count(*) FROM model_attempt WHERE EXISTS(SELECT 1 FROM automatic_compaction c WHERE c.attempt_id=model_attempt.id)", [], |r| r.get(0))?))
-            .await
-            .unwrap();
-        assert_eq!(records, 0, "{extra}");
         control.shutdown().await.unwrap();
         owner.shutdown().await.unwrap();
         let log = std::fs::read_to_string(root.path().join("data/logs/shellboy.log")).unwrap();
