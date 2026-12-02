@@ -1433,23 +1433,13 @@ mod tests {
             effort: snapshot.effort.as_deref(),
             groups: &groups,
         };
-        let body = request(
-            &input,
-            0..2,
-            resolved_limit(None, None, None),
-        );
+        let body = request(&input, 0..2, resolved_limit(None, None, None));
         let text = body.to_string();
         assert!(text.contains("source0") && text.contains("source1"));
         assert!(!text.contains("source2"));
         assert!(text.contains("20000") && text.contains("User instructions to keep"));
-        assert_eq!(
-            resolved_limit(Some(37), Some(80), None),
-            OutputLimit(37)
-        );
-        assert_eq!(
-            resolved_limit(None, Some(80), None),
-            OutputLimit(80)
-        );
+        assert_eq!(resolved_limit(Some(37), Some(80), None), OutputLimit(37));
+        assert_eq!(resolved_limit(None, Some(80), None), OutputLimit(80));
     }
     #[test]
     fn half_is_whole_prefix_strictly_smaller_and_success_never_schedules_remainder() {
@@ -1789,10 +1779,7 @@ mod tests {
             summary_max_chars: Some(4000),
             ..Default::default()
         };
-        assert_eq!(
-            resolved_limit(None, None, None),
-            OutputLimit(20000)
-        );
+        assert_eq!(resolved_limit(None, None, None), OutputLimit(20000));
         assert_eq!(
             resolved_limit(None, None, Some(&connection)),
             OutputLimit(4000)
