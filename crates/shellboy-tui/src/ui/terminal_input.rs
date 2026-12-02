@@ -1,6 +1,6 @@
 //! One input owner: terminal replies are separated before ordinary key decoding.
+use crate::input_decoder::{Capability, Decoder};
 use crossterm::event::Event;
-use shellboy_tui::input_decoder::{Capability, Decoder};
 use std::{io, time::Duration};
 
 #[cfg(unix)]
@@ -137,7 +137,7 @@ impl Input {
     }
 }
 
-pub(super) struct SessionInput {
+pub struct SessionInput {
     input: Input,
     pub keyboard_enabled: bool,
     pub width_observation: Option<u8>,
@@ -178,13 +178,13 @@ impl SessionInput {
     }
     pub fn poll(
         &mut self,
-        guard: &super::terminal_guard::TerminalGuard,
-        diagnostics: Option<&crate::diagnostics::Diagnostics>,
         timeout: Duration,
+        enable_keyboard: impl FnOnce() -> io::Result<()>,
+        record_width: impl FnOnce(u8),
     ) -> io::Result<Option<Event>> {
         let event = self.input.poll(timeout)?;
         if self.input.decoder.keyboard == Capability::Measured(true) && !self.keyboard_enabled {
-            match guard.push_keyboard_enhancement() {
+            match enable_keyboard() {
                 Ok(()) => {
                     self.keyboard_enabled = true;
                     self.changed = true;
@@ -199,10 +199,7 @@ impl SessionInput {
             self.measured_width = Some(width);
             self.changed |= self.width_observation != Some(width);
             self.width_observation = Some(width);
-            super::text_width::set_process_terminal_width(Some(width));
-            if let Some(diagnostics) = diagnostics {
-                super::record_terminal_width(diagnostics, Some(width));
-            }
+            record_width(width);
             if let Some(observer) = &mut self.observer {
                 observer(width);
             }

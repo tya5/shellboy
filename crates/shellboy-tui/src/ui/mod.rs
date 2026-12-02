@@ -22,10 +22,10 @@ mod bell;
 #[cfg_attr(windows, allow(dead_code))]
 pub(crate) mod chrome;
 mod code_copy;
-#[cfg_attr(windows, allow(dead_code))]
-mod terminal_input;
 pub(crate) use code_copy::caption as code_copy_caption;
 pub use code_copy::{CopyBlock, CopyOffer};
+#[cfg_attr(windows, allow(dead_code))]
+use shellboy_tui::terminal_input;
 mod command_diagnostics;
 mod composer;
 mod details;
@@ -7465,10 +7465,16 @@ fn run_session(
             let wait = state
                 .deferred_action_wait(Instant::now())
                 .map_or(wait, |remaining| wait.min(remaining));
-            let event =
-                session
-                    .capabilities
-                    .poll(&session._guard, session.diagnostics.as_ref(), wait)?;
+            let event = session.capabilities.poll(
+                wait,
+                || session._guard.push_keyboard_enhancement(),
+                |width| {
+                    text_width::set_process_terminal_width(Some(width));
+                    if let Some(diagnostics) = session.diagnostics.as_ref() {
+                        record_terminal_width(diagnostics, Some(width));
+                    }
+                },
+            )?;
             if session.capabilities.take_changed() {
                 state.config.ui.newline_keys = input::available_newline_keys(
                     &requested_newline_keys,
