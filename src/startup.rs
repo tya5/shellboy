@@ -1,6 +1,7 @@
 //! Read-only summary of the owner's bounded startup-stage diagnostic log.
 use crate::{
     config::{Config, PathEnvironment},
+    diagnostics::StartupStageName,
     protocol::PROTOCOL_VERSION,
     shared::startup::StartupStage,
 };
@@ -485,16 +486,6 @@ enum LogRow {
     Diagnostic,
 }
 
-// The safety writer uses the startup envelope for recovery subphase timings.
-// These are diagnostic names, not progress stages or launch evidence.
-const RECOVERY_TIMING_NAMES: &[&str] = &[
-    "interrupted_work_discovery",
-    "interrupted_work_capture",
-    "interrupted_work_settlement",
-    "interrupted_work_tool_repair",
-    "interrupted_work_delivery_repair",
-];
-
 fn parse_record(line: &[u8]) -> Result<LogRow, ()> {
     let value: Value = serde_json::from_slice(line).map_err(|_| ())?;
     let Some(stage_value) = value.get("startup_stage") else {
@@ -512,16 +503,9 @@ fn parse_record(line: &[u8]) -> Result<LogRow, ()> {
         .and_then(Value::as_u64)
         .ok_or(())?;
     let name = details.get("stage").ok_or(())?;
-    let stage = match StartupStage::deserialize(name) {
-        Ok(stage) => stage,
-        Err(_)
-            if name
-                .as_str()
-                .is_some_and(|name| RECOVERY_TIMING_NAMES.contains(&name)) =>
-        {
-            return Ok(LogRow::Diagnostic);
-        }
-        Err(_) => return Err(()),
+    let stage = match StartupStageName::deserialize(name).map_err(|_| ())? {
+        StartupStageName::Stage(stage) => stage,
+        StartupStageName::Recovery(_) => return Ok(LogRow::Diagnostic),
     };
     let app_version = details
         .get("app_version")
@@ -740,8 +724,9 @@ mod tests {
         assert_eq!(prior_durations(root.path()).stage(Database), None);
     }
 
-    #[test]
-    fn recovery_diagnostics_do_not_break_or_inflate_a_completed_launch() {
+    #[tokio::test]
+    async fn recovery_diagnostics_do_not_break_or_inflate_a_completed_launch() {
+        use crate::diagnostics::{Diagnostics, RecoveryStage, RecoveryTimings};
         use StartupStage::{Database, InterruptedWork};
         let root = tempdir().unwrap();
         let directory = root.path().join("logs");
@@ -761,18 +746,22 @@ mod tests {
         };
         let before = stages(&["configuration", "owner_lock", "database"]);
         let after = stages(&["interrupted_work", "control", "endpoint"]);
-        // These rows match #543's writer: same envelope, but no startup instance ID.
-        let recovery = [
-            "interrupted_work_discovery",
-            "interrupted_work_capture",
-            "interrupted_work_settlement",
-            "interrupted_work_tool_repair",
-            "interrupted_work_delivery_repair",
-        ]
-        .into_iter()
-        .map(|name| line(at, name, 100, None) + "\n")
-        .collect::<String>();
-        fs::write(&path, format!("{before}{recovery}{after}")).unwrap();
+        let diagnostics = Diagnostics::start(directory, crate::config::Logging::default());
+        let mut timings = RecoveryTimings::default();
+        timings.add(
+            RecoveryStage::Capture,
+            std::time::Duration::from_millis(100),
+        );
+        timings.record(&diagnostics);
+        diagnostics.shutdown().await;
+        let generated = fs::read_to_string(&path).unwrap();
+        let recovery = generated
+            .lines()
+            .find(|row| {
+                serde_json::from_str::<Value>(row).unwrap()["startup_stage"]["elapsed_ms"] == 100
+            })
+            .unwrap();
+        fs::write(&path, format!("{before}{recovery}\n{after}")).unwrap();
         let prior = read_prior(root.path(), None);
         assert_eq!(prior.stage(Database), Some(7));
         assert_eq!(prior.stage(InterruptedWork), Some(7));
@@ -780,13 +769,9 @@ mod tests {
         assert_eq!(summary["invalid_lines_seen"], false);
         assert_eq!(summary["launches"][0]["total_elapsed_ms"], 42);
 
-        let mut malformed: Value =
-            serde_json::from_str(&line(at, "interrupted_work_capture", 100, None)).unwrap();
+        let mut malformed: Value = serde_json::from_str(recovery).unwrap();
         malformed["startup_stage"]["elapsed_ms"] = json!("invalid");
-        for bad in [
-            malformed.to_string(),
-            line(at, "interrupted_work_unknown", 100, None),
-        ] {
+        for bad in [malformed.to_string(), line(at, "unknown_stage", 100, None)] {
             fs::write(&path, format!("{before}{bad}\n{after}")).unwrap();
             assert_eq!(read_prior(root.path(), None).stage(Database), None);
             assert_eq!(

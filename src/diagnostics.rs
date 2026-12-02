@@ -3,7 +3,7 @@
 //! Request/response bodies and values never enter the writer queue; shell unknown
 //! parameter names are bounded and sanitized before admission.
 use crate::config::Logging;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
     fs::{File, OpenOptions},
     io::Write,
@@ -297,7 +297,7 @@ pub(crate) struct ShutdownTrace {
 }
 macro_rules! recovery_stages {
     ($($variant:ident => $name:literal),+ $(,)?) => {
-        #[derive(Debug, Clone, Copy, Serialize)]
+        #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
         pub(crate) enum RecoveryStage {
             $(#[serde(rename = $name)] $variant),+
         }
@@ -316,9 +316,9 @@ recovery_stages! {
     DeliveryRepair => "interrupted_work_delivery_repair",
 }
 
-#[derive(Debug, Clone, Copy, Serialize)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(untagged)]
-enum StartupStageName {
+pub(crate) enum StartupStageName {
     Stage(crate::shared::startup::StartupStage),
     Recovery(RecoveryStage),
 }
@@ -1150,7 +1150,14 @@ impl Diagnostics {
         migration_version: Option<u32>,
         completed_check: Option<crate::startup::CompletedCheck>,
     ) {
-        self.record_startup_stage_named(StartupStageName::Stage(stage), elapsed, migration_version, None, None, completed_check);
+        self.record_startup_stage_named(
+            StartupStageName::Stage(stage),
+            elapsed,
+            migration_version,
+            None,
+            None,
+            completed_check,
+        );
     }
 
     pub(crate) fn record_startup_owner_lock(
