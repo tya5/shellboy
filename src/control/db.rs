@@ -7316,7 +7316,7 @@ mod inspection_isolation_tests {
         .unwrap();
         let projection = crate::test_watchdog::watchdog(
             "presentation during inspections",
-            crate::presentation::work(|| 42),
+            crate::blocking_projection::work(|| 42),
         )
         .await;
         release_tx.send(()).unwrap();

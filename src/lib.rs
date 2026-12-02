@@ -5,6 +5,7 @@ pub mod app;
 mod artifacts;
 mod atomic_file;
 pub mod attachments;
+mod blocking_projection;
 pub mod chat_client;
 pub mod cli;
 mod cli_catalogue;
