@@ -893,3 +893,7 @@ check still runs before admission. An abort after the quick check cannot change
 the owner marker; an abort inside migration cannot commit that migration or
 clear the persisted FK obligation. Either retry checks the inherited database
 again.
+
+The owner-lock diagnostic can also include an uptime estimate in whole seconds:
+Linux `CLOCK_BOOTTIME`, macOS `CLOCK_MONOTONIC_RAW`, and Windows
+`GetTickCount64`. This estimate is not an identity or a check predicate.

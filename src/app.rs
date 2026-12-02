@@ -530,7 +530,11 @@ impl DataOwner {
             loaded.config.logging.clone(),
         );
         diagnostics.record_startup_stage(StartupStage::Configuration, configuration_elapsed, None);
-        diagnostics.record_startup_owner_lock(lock_started.elapsed(), boot_identity);
+        diagnostics.record_startup_owner_lock(
+            lock_started.elapsed(),
+            boot_identity,
+            boot_identity::uptime_estimate_seconds(),
+        );
         progress(StartupStage::Database, language, motion);
         let db = DbWorker::open_owned_reporting(
             loaded.data_dir.join("shellboy.db"),

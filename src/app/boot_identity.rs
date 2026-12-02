@@ -32,6 +32,40 @@ pub(super) fn read() -> Option<String> {
     None
 }
 
+/// Elapsed kernel uptime, rounded down to seconds. Diagnostic only: clocks
+/// differ in suspend behavior and are not boot/session identifiers.
+pub(super) fn uptime_estimate_seconds() -> Option<u64> {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        #[cfg(target_os = "linux")]
+        let clock = libc::CLOCK_BOOTTIME;
+        #[cfg(target_os = "macos")]
+        let clock = libc::CLOCK_MONOTONIC_RAW;
+        let mut elapsed = libc::timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
+        // SAFETY: elapsed is writable and clock names a supported system clock.
+        (unsafe { libc::clock_gettime(clock, &mut elapsed) } == 0)
+            .then(|| u64::try_from(elapsed.tv_sec).ok())
+            .flatten()
+    }
+    #[cfg(windows)]
+    {
+        // SAFETY: GetTickCount64 takes no arguments and has no preconditions.
+        Some(unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount64() } / 1000)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+    None
+}
+
+#[cfg(all(test, any(target_os = "linux", target_os = "macos", windows)))]
+#[test]
+fn native_uptime_is_available_and_nondecreasing() {
+    let first = uptime_estimate_seconds().expect("system uptime");
+    assert!(uptime_estimate_seconds().expect("system uptime") >= first);
+}
+
 #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
 mod tests {
     #[test]

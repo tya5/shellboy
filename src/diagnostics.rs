@@ -336,6 +336,7 @@ impl RecoveryTimings {
                 elapsed,
                 None,
                 None,
+                None,
             );
         }
     }
@@ -350,6 +351,8 @@ pub(crate) struct StartupStageTrace {
     pub app_version: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     boot_identity: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    uptime_estimate_seconds: Option<u64>,
 }
 
 #[derive(Serialize)]
@@ -1121,6 +1124,7 @@ impl Diagnostics {
             elapsed,
             migration_version,
             None,
+            None,
         );
     }
 
@@ -1128,12 +1132,14 @@ impl Diagnostics {
         &self,
         elapsed: std::time::Duration,
         boot_identity: Option<String>,
+        uptime_estimate_seconds: Option<u64>,
     ) {
         self.record_startup_stage_named(
             StartupStageName::Stage(crate::shared::startup::StartupStage::OwnerLock),
             elapsed,
             None,
             boot_identity,
+            uptime_estimate_seconds,
         );
     }
 
@@ -1143,6 +1149,7 @@ impl Diagnostics {
         elapsed: std::time::Duration,
         migration_version: Option<u32>,
         boot_identity: Option<String>,
+        uptime_estimate_seconds: Option<u64>,
     ) {
         self.enqueue_record(Record {
             event: DiagnosticEvent::StartupStage,
@@ -1167,6 +1174,7 @@ impl Diagnostics {
                 elapsed_ms: millis(elapsed),
                 migration_version,
                 boot_identity,
+                uptime_estimate_seconds,
                 app_version: env!("CARGO_PKG_VERSION"),
             }),
         });
