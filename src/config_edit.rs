@@ -501,37 +501,32 @@ pub fn read(startup: &Config) -> Result<Value, ApiError> {
     }
     let differing_fields = saved_fields.as_ref().map(|_| differences);
     let has_unadopted_changes = saved_fields.as_ref().map(|_| unadopted);
-    let embedding_connection = startup.embedding.connection.as_ref().map(|name| {
-        let (values, _) = view(startup);
+    let clients = startup.live_connections.clients(startup);
+    let embedding_connection = clients.startup_embedding().map(|capture| {
+        let name = &capture.name;
         let prefix = field_name(&["connections".to_owned(), name.clone()]);
         let belongs = |field: &str| {
-            field == prefix
-                || field
-                    .strip_prefix(&prefix)
-                    .is_some_and(|rest| rest.starts_with('.'))
+            field == prefix || field.strip_prefix(&prefix).is_some_and(|rest| rest.starts_with('.'))
         };
-        let initial = fields(startup);
-        let differences = saved_fields
-            .as_ref()
-            .map(|saved| changed_names(&initial, saved));
-        let states: BTreeMap<_, _> = initial
-            .keys()
-            .chain(saved_fields.iter().flat_map(|fields| fields.keys()))
-            .filter(|field| belongs(field))
-            .map(|field| {
-                (
-                    field,
-                    ConfigFieldState {
-                        applies_at: ConfigAppliesAt::Start,
-                        startup_consumer: Some(ConfigStartupConsumer::Owner),
-                        pending_in_file: differences
-                            .as_ref()
-                            .map(|names| names.binary_search(field).is_ok()),
-                    },
-                )
-            })
+        let mut initial = Fields::default();
+        if let Some(selection) = &capture.selection {
+            connection_fields(&mut initial, name, &selection.definition);
+        }
+        let mut values = Map::new();
+        for leaf in initial.0.values() {
+            insert_nested(&mut values, &leaf.path[2..], shown(leaf).0);
+        }
+        let states: BTreeMap<_, _> = initial.0.keys()
+            .chain(saved_fields.iter().flat_map(|fields| fields.keys().filter(|field| belongs(field))))
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .map(|field| (field, ConfigFieldState {
+                applies_at: ConfigAppliesAt::Start,
+                startup_consumer: Some(ConfigStartupConsumer::Owner),
+                pending_in_file: saved_fields.as_ref().map(|saved| differs(initial.0.get(field), saved.get(field))),
+            }))
             .collect();
-        json!({"name": name, "values": values["connections"][name], "field_state": states})
+        json!({"name": name, "values": capture.selection.as_ref().map(|_| values), "field_state": states})
     });
     let loaded_hash = source.content_hash.as_deref();
     let file_hash = state.present.then_some(state.hash.as_str());

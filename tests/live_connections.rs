@@ -1184,15 +1184,15 @@ async fn adopted_shared_connection_updates_conversation_but_not_startup_embeddin
         let config = |url: &str| format!("default_connection='fixture'\ndefault_model='conversation'\n[connections.fixture]\nbase_url={url:?}\n[embedding]\nconnection='fixture'\nmodel='embedding'\n[indexing]\nauto_history=false\n");
         std::fs::write(&path, config(&old)).unwrap();
         let owner = shellboy::app::DataOwner::start(Some(path.clone()), Some(root.path().join("data")), root.path().into()).await.unwrap();
-        let control = Control::new(&owner, root.path().into());
-        let target = thread(&control).await;
+        let initial = Control::new(&owner, root.path().into());
         std::fs::write(&path, config(&new)).unwrap();
-        let get = || request(&control, Command::ConfigGet(ConfigGetArgs {}));
-        let saved = get().await;
-        request(&control, Command::ConfigAdopt(shellboy::protocol::ConfigAdoptArgs {
+        let saved = request(&initial, Command::ConfigGet(ConfigGetArgs {})).await;
+        request(&initial, Command::ConfigAdopt(shellboy::protocol::ConfigAdoptArgs {
             expected_hash: saved["file"]["content_hash"].as_str().unwrap().into(),
         })).await;
-        let effective = get().await;
+        let control = Control::new(&owner, root.path().into());
+        let target = thread(&control).await;
+        let effective = request(&control, Command::ConfigGet(ConfigGetArgs {})).await;
         let field = "connections.fixture.base_url";
         let chat_state = &effective["field_state"][field];
         assert_eq!(chat_state["applies_at"], "next Run");
@@ -1216,6 +1216,7 @@ async fn adopted_shared_connection_updates_conversation_but_not_startup_embeddin
         settled(&control, &target).await;
 
         control.shutdown().await.unwrap();
+        initial.shutdown().await.unwrap();
         owner.shutdown().await.unwrap();
         old_server.abort();
         new_server.abort();

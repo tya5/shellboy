@@ -412,7 +412,6 @@ impl Control {
         store.operation_epoch = owner.operation_epoch.clone();
         store.usage_diagnostics = Some(owner.diagnostics.clone());
         store.index.set_diagnostics(owner.diagnostics.clone());
-        store.clients.set_diagnostics(owner.diagnostics.clone());
         let index = store.index.clone();
         let owner_lifetime = CancellationToken::new();
         let compactor = crate::compaction::Compactor::with_owner_instance(
