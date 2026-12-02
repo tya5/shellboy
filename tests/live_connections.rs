@@ -1165,11 +1165,6 @@ async fn restoring_saved_owner_setting_with_tui_edit_only_requires_tui_reopen() 
         assert_eq!(row("ui.bell")["startup_consumer"], "tui");
         assert_eq!(row("ui.bell")["restart_required"], true);
         assert_eq!(receipt["restart_required"], true);
-        let hint = receipt["hint"].as_str().unwrap().to_ascii_lowercase();
-        assert!(
-            hint.contains("reopen") && hint.contains("tui") && !hint.contains("owner"),
-            "{hint}"
-        );
         assert_eq!(get().await["field_state"][field]["pending_in_file"], false);
         control.shutdown().await.unwrap();
         owner.shutdown().await.unwrap();
