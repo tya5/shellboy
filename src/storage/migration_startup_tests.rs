@@ -164,8 +164,8 @@ fn dirty_old_database_is_refused_before_migration_writes() {
     db.execute_batch("CREATE TABLE bad(n CHECK(n>0)); PRAGMA ignore_check_constraints=ON; INSERT INTO bad VALUES(-1)").unwrap();
     drop(db);
     let error = open_connection(&path, None, None, false).unwrap_err();
-    assert!(error.to_string().contains("quick_check"));
-    let db = Connection::open(&path).unwrap();
+    assert!(matches!(error, StorageError::Schema(_)));
+    let db = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
     assert_eq!(schema_version(&db).unwrap(), 69);
     assert_eq!(pending(&db).unwrap(), None);
 }

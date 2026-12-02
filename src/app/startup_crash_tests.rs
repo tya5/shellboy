@@ -10,7 +10,7 @@ pub(crate) fn crash_selected(point: &str) -> bool {
 
 pub(crate) fn crash_at(point: &str) {
     if crash_selected(point) {
-        eprintln!("reached startup crash point {point}");
+        eprintln!("{point}");
         std::process::abort();
     }
 }
@@ -32,8 +32,7 @@ async fn abort_owner(root: &Path, point: &str) {
         .unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        !output.status.success()
-            && stderr.contains(&format!("reached startup crash point {point}\n")),
+        !output.status.success() && stderr.lines().any(|line| line == point),
         "child did not abort at {point}: {}\n{stderr}",
         output.status
     );

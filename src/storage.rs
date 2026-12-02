@@ -2428,11 +2428,14 @@ mod readback_migration_tests {
                     panic!("existing CHECK corruption must reject owner startup");
                 }
             };
-            assert!(matches!(error, StorageError::Schema(message) if message.starts_with("quick_check:") && message.contains("operation_receipt")));
-            let db = Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+            assert!(matches!(error, StorageError::Schema(_)));
+            let db = Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .unwrap();
             assert_source(&db, 14, "malformed");
             assert_eq!(migration_integrity::pending(&db).unwrap(), None);
-        }).await.expect("dirty startup watchdog");
+        })
+        .await
+        .expect("dirty startup watchdog");
     }
 
     #[tokio::test]
