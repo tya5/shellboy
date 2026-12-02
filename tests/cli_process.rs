@@ -2345,6 +2345,12 @@ async fn named_service_endpoints_follow_the_exact_execution() {
         })
     };
     let conflict = rpc(add(&first, "tracker", 32104)).await.error.unwrap();
+    assert_eq!(
+        conflict.code,
+        shellboy::protocol::ErrorCode::OperationConflict
+    );
+    let invalid = rpc(add(&first, "INVALID!", 32104)).await.error.unwrap();
+    assert_eq!(invalid.code, shellboy::protocol::ErrorCode::InvalidArgument);
     assert_eq!(conflict.details.unwrap()["reason"], "service_name_conflict");
     let set = |id: &str, name: &str| {
         Command::ServiceSet(ServiceSetArgs {
@@ -2353,6 +2359,10 @@ async fn named_service_endpoints_follow_the_exact_execution() {
         })
     };
     let conflict = rpc(set(&other, "tracker")).await.error.unwrap();
+    assert_eq!(
+        conflict.code,
+        shellboy::protocol::ErrorCode::OperationConflict
+    );
     assert_eq!(conflict.details.unwrap()["reason"], "service_name_conflict");
     assert_eq!(ok(set(&other, "")).await["name"], Value::Null);
     assert_eq!(
