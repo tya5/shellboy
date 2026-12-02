@@ -838,3 +838,11 @@ reasoning as exact Thread/epoch/node memberships; Replay checks only decoded
 nodes, not the previously validated prefix. The replacement owner maintains
 an indexed creation key on Thread memberships, so deciding whether a selected
 attempt predates a replacement is an exact range seek.
+
+## Offline VACUUM integrity (#543)
+
+Dry-run opens read-only and leaves the owner marker untouched. Real VACUUM
+holds the owner lock and synchronizes a dirty marker before opening SQLite
+writable. An inherited dirty marker requires a successful `quick_check` before
+the first explicit checkpoint or rewrite. Errors or inherited dirtiness never
+publish clean. Inherited clean is restored only after successful SQLite close.
