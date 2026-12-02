@@ -595,9 +595,10 @@ fn service_name_write_error(error: rusqlite::Error) -> ApiError {
     if matches!(&error, rusqlite::Error::SqliteFailure(e, _) if e.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE)
     {
         return ApiError::new(
-            crate::protocol::ErrorCode::InvalidArgument,
+            crate::protocol::ErrorCode::OperationConflict,
             "A service already has this name in the Thread",
         )
+        .hint("Check service list for the Thread and choose an unused name before submitting a new request")
         .details(serde_json::json!({"reason":"service_name_conflict"}));
     }
     super::storage_error(StorageError::from(error))
