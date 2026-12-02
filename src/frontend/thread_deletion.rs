@@ -380,7 +380,7 @@ mod tests {
         let (root, owner, control, server) = crate::frontend::control_tests::fixture().await;
         let (sender, receiver) = crate::ui::actions::channel(16);
         let (updates, incoming) = std::sync::mpsc::sync_channel(128);
-        let bridge = tokio::spawn(run_with_clipboard_slots(
+        let bridge = tokio::spawn(crate::frontend::control_tests::run_injected_fixture(
             control,
             receiver,
             updates,

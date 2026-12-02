@@ -1,5 +1,5 @@
 use crate::{
-    frontend::{control_tests, run},
+    frontend::control_tests,
     protocol::DEFAULT_LIST_LIMIT,
     ui::{UiAction, UiState, UiUpdate, actions},
 };
@@ -42,7 +42,7 @@ async fn native_gap_retires_the_old_browser_page_and_reloads_one_bounded_page() 
     let (observe_send, mut observed) = mpsc::channel(4);
     let bridge = tokio::spawn(OBSERVE.scope(
         observe_send,
-        run(
+        crate::frontend::control_tests::run_attached_fixture(
             control.clone(),
             receive,
             updates,
@@ -144,7 +144,7 @@ async fn shown_config_result_is_read_again_when_a_saved_credential_change_wakes_
     let (observe_send, mut observed) = mpsc::channel(4);
     let bridge = tokio::spawn(OBSERVE.scope(
         observe_send,
-        crate::frontend::run_with_clipboard_slots(
+        crate::frontend::control_tests::run_injected_fixture(
             control.clone(),
             receive,
             updates,
@@ -303,7 +303,7 @@ async fn preview_gap(still_live: bool) {
     let mut ui = UiState::new(&control.store.config, root.path().into());
     let (send, receive) = actions::channel(32);
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
-    let bridge = tokio::spawn(run(
+    let bridge = tokio::spawn(crate::frontend::control_tests::run_attached_fixture(
         control.clone(),
         receive,
         updates,

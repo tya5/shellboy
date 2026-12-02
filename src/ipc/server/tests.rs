@@ -853,17 +853,13 @@ async fn disconnected_accepted_work_keeps_all_slots_until_consumer_completion() 
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn permanent_listener_failure_reaches_the_frontend_once_while_local_work_stays_live() {
-    use crate::{
-        app::DataOwner,
-        control::Control,
-        frontend,
-        ui::{UiAction, UiUpdate},
-    };
+async fn permanent_listener_failure_stops_serve_and_retires_its_database() {
+    use crate::{app::DataOwner, control::Control};
     let Fixture {
         root,
         server,
         input,
+        incoming,
         ..
     } = Fixture::new();
     let config = root.path().join("config.toml");
@@ -877,131 +873,49 @@ async fn permanent_listener_failure_reaches_the_frontend_once_while_local_work_s
     .unwrap();
     let database = owner.db.clone();
     let control = Control::new(&owner, root.path().into());
-    let (actions, receive) = mpsc::channel(8);
-    let (updates, received) = std::sync::mpsc::sync_channel(128);
-    // The adapter creates its existing worker lazily; this fixture sends no
-    // clipboard action and never reads or changes the host clipboard.
-    let bridge = tokio::spawn(frontend::run(
-        control,
-        receive,
-        updates,
-        root.path().into(),
-        owner,
-        server,
+    let (records, mut read) = mpsc::unbounded_channel();
+    let service = tokio::spawn(crate::serve::run_prepared(
+        crate::owner_session::Prepared {
+            owner,
+            control,
+            server,
+            requests: incoming,
+            cwd: root.path().into(),
+        },
+        std::future::pending(),
+        move |record| records.send(record.clone()).is_ok(),
     ));
+    let ready =
+        crate::test_watchdog::watchdog("owner startup before listener failure", read.recv())
+            .await
+            .unwrap()
+            .unwrap();
+    assert_eq!(ready["event"], "ready");
     input
         .send(Err(io::ErrorKind::PermissionDenied.into()))
         .await
         .unwrap();
-    crate::test_watchdog::watchdog("src/ipc/server/tests.rs: permanent_listener_failure_reaches_the_frontend_once_while_local_work_stays_live", async {
-        loop {
-            match received.try_recv() {
-                Ok(UiUpdate::Status { text, .. }) if text.contains("CLI intake stopped") =>
-                {
-                    break;
-                }
-                Ok(_) => {}
-                Err(std::sync::mpsc::TryRecvError::Empty) => tokio::task::yield_now().await,
-                Err(error) => panic!("frontend stopped before notice: {error}"),
-            }
-        }
-    })
-    .await
-    .unwrap();
     assert!(
-        !bridge.is_finished(),
-        "a transport failure does not stop the TUI backend"
+        !crate::test_watchdog::watchdog("owner stops on fatal listener failure", service)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap()
     );
-    database
-        .call(|connection| {
-            connection.execute("INSERT INTO app_meta VALUES('ipc-ui-live','committed')", [])?;
-            Ok(())
-        })
-        .await
-        .unwrap();
-    actions
-        .send(UiAction::RenderWidth { width: 80 })
-        .await
-        .unwrap();
-    actions.send(UiAction::Quit).await.unwrap();
-    // The 2-second bound above covers the listener-failure notification. The
-    // notification is published only after LocalServer's endpoint cleanup, so
-    // the listener task is already done here. Joining the frontend additionally
-    // drains Control, closes SQLite and shuts down diagnostics (whose default
-    // grace alone is 5 seconds). This is an eventual owner-cleanup assertion,
-    // not another IPC response deadline. Match the existing frontend fixture's
-    // cleanup watchdog while consuming updates like the real UI.
-    let _cleanup_seconds = if cfg!(windows) { 30 } else { 15 };
-    let mut bridge = bridge;
-    let mut duplicates = 0;
-    let mut last_progress = None;
-    let joined = crate::test_watchdog::watchdog("src/ipc/server/tests.rs: permanent_listener_failure_reaches_the_frontend_once_while_local_work_stays_live", async {
-        let mut tick = tokio::time::interval(Duration::from_millis(5));
-        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        loop {
-            while let Ok(update) = received.try_recv() {
-                match update {
-                    UiUpdate::Status { text, .. } if text.contains("CLI intake stopped") =>
-                    {
-                        duplicates += 1;
-                    }
-                    UiUpdate::ShutdownProgress {
-                        elapsed_ms,
-                        detail,
-                        force_available,
-                    } => {
-                        last_progress = Some((elapsed_ms, detail, force_available));
-                    }
-                    _ => {}
-                }
-            }
-            tokio::select! {
-                result = &mut bridge => return result,
-                _ = tick.tick() => {},
-            }
-        }
-    })
-    .await
-    .unwrap_or_else(|_| {
-        panic!("frontend owner-cleanup watchdog expired; last progress: {last_progress:?}")
-    });
-    let error = joined.unwrap().unwrap_err();
-    assert_eq!(error.code, ErrorCode::IoFailed);
-    assert!(
-        matches!(
-            database.call(|_| Ok(())).await.unwrap_err(),
-            crate::storage::StorageError::Closed
-        ),
-        "the owner must actually close its database before the bridge returns"
-    );
-    duplicates += received.try_iter().filter(|update| matches!(update, UiUpdate::Status { text, .. } if text.contains("CLI intake stopped"))).count();
-    assert_eq!(
-        duplicates, 0,
-        "the closed watch must not produce repeated UI notices"
-    );
-    // The normal, low-volume fixture drains the existing diagnostic writer.
-    // Stage times are captured at callers, not delayed writer wall-clock times.
+    let stopped = read.recv().await.unwrap();
+    assert_eq!(stopped["event"], "stopped");
+    assert_eq!(stopped["error"]["code"], "io_failed");
+    assert!(!root.path().join("endpoint.json").exists());
+    assert!(matches!(
+        database.call(|_| Ok(())).await.unwrap_err(),
+        crate::storage::StorageError::Closed
+    ));
     let log = std::fs::read_to_string(root.path().join("data/logs/shellboy.log")).unwrap();
     let records = log
         .lines()
         .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
         .collect::<Vec<_>>();
-    assert!(
-        records.iter().all(|record| record["dropped"] == 0),
-        "normal shutdown dropped diagnostics: {records:?}"
-    );
-    let expected_frontend = [
-        "draft_enqueue",
-        "accepted_sends",
-        "draft_save",
-        "control_tasks",
-        "read_workers",
-        "images",
-        "workers",
-    ]
-    .into_iter()
-    .flat_map(|stage| [(stage, "begin"), (stage, "end")])
-    .collect::<Vec<_>>();
+    assert!(records.iter().all(|record| record["dropped"] == 0));
     let expected_owner = vec![
         ("database", "begin"),
         ("database", "end"),
@@ -1009,40 +923,40 @@ async fn permanent_listener_failure_reaches_the_frontend_once_while_local_work_s
         ("endpoint", "end"),
         ("diagnostics", "begin"),
     ];
-    for (scope, expected) in [("frontend", expected_frontend), ("owner", expected_owner)] {
-        let traces = records
+    let scope = "owner";
+    let expected = expected_owner;
+    let traces = records
+        .iter()
+        .filter(|record| record["event"] == "shutdown" && record["shutdown"]["scope"] == scope)
+        .map(|record| &record["shutdown"])
+        .collect::<Vec<_>>();
+    let stages = traces
+        .iter()
+        .map(|trace| {
+            (
+                trace["stage"].as_str().unwrap(),
+                trace["boundary"].as_str().unwrap(),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        stages, expected,
+        "missing fixed shutdown stages for {scope}"
+    );
+    let elapsed = traces
+        .iter()
+        .map(|trace| trace["elapsed_ms"].as_u64().unwrap())
+        .collect::<Vec<_>>();
+    assert!(
+        elapsed.windows(2).all(|pair| pair[0] <= pair[1]),
+        "non-monotonic caller elapsed time in {scope}: {elapsed:?}"
+    );
+    assert!(
+        traces
             .iter()
-            .filter(|record| record["event"] == "shutdown" && record["shutdown"]["scope"] == scope)
-            .map(|record| &record["shutdown"])
-            .collect::<Vec<_>>();
-        let stages = traces
-            .iter()
-            .map(|trace| {
-                (
-                    trace["stage"].as_str().unwrap(),
-                    trace["boundary"].as_str().unwrap(),
-                )
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(
-            stages, expected,
-            "missing fixed shutdown stages for {scope}"
-        );
-        let elapsed = traces
-            .iter()
-            .map(|trace| trace["elapsed_ms"].as_u64().unwrap())
-            .collect::<Vec<_>>();
-        assert!(
-            elapsed.windows(2).all(|pair| pair[0] <= pair[1]),
-            "non-monotonic caller elapsed time in {scope}: {elapsed:?}"
-        );
-        assert!(
-            traces
-                .iter()
-                .all(|trace| trace.as_object().unwrap().len() == 4),
-            "shutdown traces must contain only fixed scope/stage/boundary and elapsed time"
-        );
-    }
+            .all(|trace| trace.as_object().unwrap().len() == 4),
+        "shutdown traces must contain only fixed scope/stage/boundary and elapsed time"
+    );
 }
 
 #[test]

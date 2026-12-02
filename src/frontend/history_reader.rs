@@ -811,6 +811,7 @@ pub(super) fn stamp_sources(nodes: &mut [UiNode], read_revision: u64) {
 #[cfg(test)]
 mod detail_link_tests {
     use super::*;
+    use crate::app::DataOwner;
     use serde_json::json;
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

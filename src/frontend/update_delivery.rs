@@ -457,33 +457,36 @@ mod tests {
         holds
     }
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn storage_failure_observer_enters_existing_frontend_shutdown_and_propagates_error() {
-        let (_root, owner, control, server) = control_tests::fixture().await;
-        let (tx, _rx) = std::sync::mpsc::sync_channel(256);
-        tx.send(UiUpdate::RecoveryBell).unwrap();
-        let updates = BufferedUpdates::new(tx);
-        let (sender, receiver) = crate::ui::actions::channel(8);
-        let task = tokio::spawn(run_with_delivery(
-            control.clone(),
-            receiver,
-            updates,
-            std::env::current_dir().unwrap(),
-            owner,
-            server,
-            Arc::new(ClipboardAdapter::new().unwrap()),
-            Arc::new(Semaphore::new(32)),
-            Some(receipt_delivery::Startup::default()),
+    async fn serve_storage_failure_stops_and_reports_error() {
+        let (root, owner, control, server) = control_tests::fixture().await;
+        let (requests, dispatch) = mpsc::channel(1);
+        let report = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let emit = report.clone();
+        let task = tokio::spawn(crate::serve::run_prepared(
+            crate::owner_session::Prepared {
+                owner,
+                control: control.clone(),
+                server,
+                requests: dispatch,
+                cwd: root.path().into(),
+            },
+            std::future::pending(),
+            move |value| {
+                emit.lock().unwrap().push(value.clone());
+                true
+            },
         ));
-        tokio::task::yield_now().await;
+        drop(requests);
         control.fail_storage().await;
-        let error =
-            crate::test_watchdog::watchdog("TUI observes fatal Control stop and drains", task)
+        assert!(
+            !crate::test_watchdog::watchdog("serve reports fatal storage stop", task)
                 .await
                 .unwrap()
                 .unwrap()
-                .unwrap_err();
-        assert_eq!(error.code, ErrorCode::SaveFailed);
-        drop(sender);
+                .unwrap()
+        );
+        let records = report.lock().unwrap();
+        assert_eq!(records.last().unwrap()["error"]["code"], "save_failed");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -523,17 +526,23 @@ mod tests {
             .unwrap();
         let closing_cwd = root.path().to_path_buf();
         let observer = out.worker();
-        let bridge = tokio::spawn(run_with_delivery(
-            control.clone(),
-            receiver,
-            out,
-            root.path().into(),
-            owner,
-            server,
-            Arc::new(ClipboardAdapter::new().unwrap()),
-            Arc::new(Semaphore::new(32)),
-            Some(receipt_startup()),
-        ));
+        let bridge_control = control.clone();
+        let cwd = root.path().to_path_buf();
+        let bridge = tokio::spawn(async move {
+            let result = control_tests::run_injected_client(
+                receiver,
+                out,
+                cwd,
+                &owner,
+                Arc::new(ClipboardAdapter::new().unwrap()),
+                Arc::new(Semaphore::new(32)),
+                Some(receipt_startup()),
+            )
+            .await;
+            let closed =
+                crate::owner_session::close(owner, Some(bridge_control), Some(server)).await;
+            result.and(closed)
+        });
         // Saved readback, woken by the public saved-change feed for this Thread.
         let events = |after: Option<String>, thread_ids: Vec<String>| {
             let control = control.clone();

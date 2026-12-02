@@ -1,7 +1,4 @@
-use crate::{
-    frontend,
-    ui::{UiAction, UiState, UiUpdate},
-};
+use crate::ui::{UiAction, UiState, UiUpdate};
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -10,7 +7,7 @@ async fn an_already_queued_management_result_stays_durable_but_cannot_reopen_a_c
     let mut ui = UiState::new(&control.store.config, root.path().into());
     let (sender, receiver) = crate::ui::actions::channel(32);
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
-    let bridge = tokio::spawn(frontend::run(
+    let bridge = tokio::spawn(crate::frontend::control_tests::run_attached_fixture(
         control.clone(),
         receiver,
         updates,

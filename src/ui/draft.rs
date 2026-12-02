@@ -300,7 +300,7 @@ mod tests {
         let (root, owner, control, server) = fixture().await;
         let (send, receive) = crate::ui::actions::channel(16);
         let (updates, incoming) = std::sync::mpsc::sync_channel(128);
-        let bridge = tokio::spawn(crate::frontend::run_with_clipboard(
+        let bridge = tokio::spawn(crate::frontend::control_tests::run_injected_fixture(
             control,
             receive,
             updates,
@@ -308,6 +308,9 @@ mod tests {
             owner,
             server,
             std::sync::Arc::new(Offline),
+            std::sync::Arc::new(tokio::sync::Semaphore::new(
+                crate::frontend::COMMAND_CAPACITY,
+            )),
         ));
         let mut ui = UiState::new(&Config::default(), root.path().into());
         let draft_id = ui.view().draft.draft_id.clone();

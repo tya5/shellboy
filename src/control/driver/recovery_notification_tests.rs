@@ -215,7 +215,7 @@ async fn frontend_delivers_background_and_child_recovery_without_selecting_them(
     let (observation, mut observed) = tokio::sync::mpsc::channel(4);
     let bridge = tokio::spawn(crate::frontend::observe_saved_event_run(
         observation,
-        crate::frontend::run(
+        crate::frontend::control_tests::run_attached_fixture(
             control.clone(),
             receiver,
             updates,

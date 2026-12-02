@@ -796,7 +796,7 @@ async fn normal_refresh_retires_only_the_observed_submission() {
                 }
             }
         });
-        let bridge = tokio::spawn(crate::frontend::run(
+        let bridge = tokio::spawn(crate::frontend::control_tests::run_attached_fixture(
             control,
             receiver,
             updates,
@@ -1180,7 +1180,7 @@ async fn cancel_stops_its_thread_while_all_ordinary_command_slots_are_waiting() 
     let (sender, receiver) = actions::channel(128);
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
     let slots = std::sync::Arc::new(tokio::sync::Semaphore::new(2));
-    let bridge = tokio::spawn(super::run_with_clipboard_slots(
+    let bridge = tokio::spawn(crate::frontend::control_tests::run_injected_fixture(
         control.clone(),
         receiver,
         updates,
@@ -1330,7 +1330,7 @@ async fn saturated_queue_quit_persists_prior_send_and_latest_snapshot_without_st
             .is_empty()
     );
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
-    let bridge = tokio::spawn(crate::frontend::run(
+    let bridge = tokio::spawn(crate::frontend::control_tests::run_attached_fixture(
         control,
         receiver,
         updates,
@@ -1442,7 +1442,7 @@ async fn thread_stop_remains_available_at_full_receipt_budget_and_saves_outcomes
     let (sender, receiver) = actions::channel(4);
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
     let slots = std::sync::Arc::new(tokio::sync::Semaphore::new(2));
-    let bridge = tokio::spawn(super::run_with_clipboard_slots(
+    let bridge = tokio::spawn(crate::frontend::control_tests::run_injected_fixture(
         control.clone(),
         receiver,
         updates,
@@ -1620,7 +1620,7 @@ async fn slash_queue_rejection_and_domain_error_recover_input_but_success_releas
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
     let slots = std::sync::Arc::new(tokio::sync::Semaphore::new(1));
     let mut saturation = Some(slots.clone().acquire_owned().await.unwrap());
-    let bridge = tokio::spawn(super::run_with_clipboard_slots(
+    let bridge = tokio::spawn(crate::frontend::control_tests::run_injected_fixture(
         control.clone(),
         receiver,
         updates,
@@ -1705,7 +1705,7 @@ async fn send_preparation_failure_keeps_newer_input_and_the_original_snapshot() 
     let (root, owner, control, server) = fixture().await;
     let (sender, receiver) = actions::channel(16);
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
-    let bridge = tokio::spawn(super::run_with_clipboard_slots(
+    let bridge = tokio::spawn(crate::frontend::control_tests::run_injected_fixture(
         control.clone(),
         receiver,
         updates,
@@ -1973,7 +1973,7 @@ async fn changed_refreshes_a_pinned_tool_outside_the_latest_fifty_nodes_without_
     let mut ui = UiState::new(&control.store.config, root.path().into());
     let (sender, receiver) = actions::channel(32);
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
-    let bridge = tokio::spawn(super::run(
+    let bridge = tokio::spawn(crate::frontend::control_tests::run_attached_fixture(
         control.clone(),
         receiver,
         updates,
@@ -2245,7 +2245,7 @@ async fn stale_mutation_report_retains_authoritative_outcome_on_its_ui_owner() {
             .unwrap();
         });
         started_rx.await.unwrap();
-        let bridge = tokio::spawn(super::run_with_clipboard_slots(
+        let bridge = tokio::spawn(crate::frontend::control_tests::run_injected_fixture(
             control.clone(),
             receiver,
             updates,
@@ -2380,7 +2380,7 @@ async fn copy_worker_preserves_raw_scope_budget_and_distinguishes_os_completion_
     let clipboard = std::sync::Arc::new(ScopeClipboard::default());
     let (sender, receiver) = actions::channel(16);
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
-    let bridge = tokio::spawn(super::run_with_clipboard_slots(
+    let bridge = tokio::spawn(crate::frontend::control_tests::run_injected_fixture(
         control,
         receiver,
         updates,
@@ -2515,7 +2515,7 @@ async fn quit_preserves_rejected_inactive_and_active_drafts_at_saturated_admissi
             .is_empty()
     );
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
-    let bridge = tokio::spawn(super::run(
+    let bridge = tokio::spawn(crate::frontend::control_tests::run_attached_fixture(
         control,
         receiver,
         updates,
@@ -2576,7 +2576,7 @@ async fn quit_before_initial_draft_restore_cannot_mask_an_existing_saved_draft()
     );
     assert!(sender.try_send_batch(quit).is_empty());
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
-    let bridge = tokio::spawn(super::run(
+    let bridge = tokio::spawn(crate::frontend::control_tests::run_attached_fixture(
         control,
         receiver,
         updates,
@@ -2612,7 +2612,7 @@ async fn f8_usage_shows_the_wire_result_once_and_a_resubmission_reads_again() {
     }).await.unwrap();
     let (send, receive) = actions::channel(32);
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
-    let bridge = tokio::spawn(super::run(
+    let bridge = tokio::spawn(crate::frontend::control_tests::run_attached_fixture(
         control.clone(),
         receive,
         updates,
@@ -3233,7 +3233,7 @@ async fn recovery_enter_with_new_instructions_resumes_the_same_turn() {
     ui.insert("new instructions", false);
     let (sender, receiver) = actions::channel(4);
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
-    let bridge = tokio::spawn(super::run_with_clipboard(
+    let bridge = tokio::spawn(crate::frontend::control_tests::run_injected_fixture(
         control.clone(),
         receiver,
         updates,
@@ -3241,6 +3241,9 @@ async fn recovery_enter_with_new_instructions_resumes_the_same_turn() {
         owner,
         server,
         std::sync::Arc::new(UnusedClipboard),
+        std::sync::Arc::new(tokio::sync::Semaphore::new(
+            crate::frontend::COMMAND_CAPACITY,
+        )),
     ));
     let actions = ui.event(Event::Key(KeyEvent::new(
         KeyCode::Enter,
@@ -3361,3 +3364,95 @@ async fn refused_native_send_restores_the_exact_frozen_draft() {
     control.shutdown().await.unwrap();
     owner.shutdown().await.unwrap();
 }
+
+// Unit fixtures can still use the existing private client seam for clipboard,
+// admission and delivery injection. The client has no owner shutdown hooks.
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn run_injected_client(
+    actions: actions::ActionReceiver,
+    updates: super::BufferedUpdates,
+    cwd: std::path::PathBuf,
+    owner: &crate::app::DataOwner,
+    clipboard: std::sync::Arc<dyn super::ClipboardBackend>,
+    slots: std::sync::Arc<tokio::sync::Semaphore>,
+    startup: Option<super::receipt_delivery::Startup>,
+) -> Result<(), crate::protocol::ApiError> {
+    let loaded = &owner.loaded;
+    let welcome = crate::ipc::probe_selected(&loaded.data_dir)
+        .await?
+        .expect("fixture owner listening");
+    assert_eq!(welcome.instance_id, owner.instance_id);
+    let (_unused, failures) = tokio::sync::watch::channel(None);
+    Box::pin(super::run_client(
+        crate::diagnostics::Diagnostics::disabled(),
+        actions,
+        updates,
+        cwd.clone(),
+        super::client_operations::ClientContext {
+            config_path: loaded.config_path.clone(),
+            data_dir: loaded.data_dir.clone(),
+            cwd,
+        },
+        std::sync::Arc::new(loaded.config.clone()),
+        welcome.instance_id,
+        failures,
+        std::future::pending(),
+        clipboard,
+        slots,
+        std::future::ready(()),
+        std::future::ready(()),
+        std::future::ready(Ok(())),
+        std::future::ready(Ok(())),
+        startup,
+    ))
+    .await
+}
+
+pub(crate) async fn run_attached_fixture(
+    control: std::sync::Arc<crate::control::Control>,
+    actions: impl Into<actions::ActionReceiver>,
+    updates: std::sync::mpsc::SyncSender<crate::ui::UiUpdate>,
+    cwd: std::path::PathBuf,
+    owner: crate::app::DataOwner,
+    server: crate::ipc::LocalServer,
+) -> Result<(), crate::protocol::ApiError> {
+    let welcome = crate::ipc::probe_selected(&owner.loaded.data_dir)
+        .await?
+        .expect("fixture owner listening");
+    assert_eq!(welcome.instance_id, owner.instance_id);
+    let loaded = crate::config::LoadedConfig {
+        config_path: owner.loaded.config_path.clone(),
+        data_dir: owner.loaded.data_dir.clone(),
+        config: owner.loaded.config.clone(),
+    };
+    let result = super::run_attached(loaded, welcome, cwd, actions, updates).await;
+    let cleanup = crate::owner_session::close(owner, Some(control), Some(server)).await;
+    result.and(cleanup)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn run_injected_fixture(
+    control: std::sync::Arc<crate::control::Control>,
+    actions: impl Into<actions::ActionReceiver>,
+    updates: std::sync::mpsc::SyncSender<crate::ui::UiUpdate>,
+    cwd: std::path::PathBuf,
+    owner: crate::app::DataOwner,
+    server: crate::ipc::LocalServer,
+    clipboard: std::sync::Arc<dyn super::ClipboardBackend>,
+    slots: std::sync::Arc<tokio::sync::Semaphore>,
+) -> Result<(), crate::protocol::ApiError> {
+    let result = run_injected_client(
+        actions.into(),
+        super::BufferedUpdates::new(updates),
+        cwd,
+        &owner,
+        clipboard,
+        slots,
+        None,
+    )
+    .await;
+    let cleanup = crate::owner_session::close(owner, Some(control), Some(server)).await;
+    result.and(cleanup)
+}
+
+mod clipboard_image;
