@@ -10,8 +10,8 @@ FIELDS = ('follow', 'loading', 'request', 'pending', 'history_rebase_pending',
           'committed_preview', 'initialized', 'unseen', 'moved_during_read',
           'anchor', 'row', 'within', 'mode', 'read', 'view_revision',
           'width', 'height', 'revision', 'focus', 'origin', 'area', 'intent', 'scroll', 'position')
-FILES = ('src/ui.rs', 'src/ui/view.rs', 'src/ui/history_interaction.rs',
-         'src/ui/overlay.rs', 'src/ui/navigation.rs', 'src/ui/view/navigation.rs', 'src/ui/view/navigation/read.rs', 'src/ui/view/navigation/events.rs')
+FILES = ('crates/shellboy-tui/src/ui/mod.rs', 'crates/shellboy-tui/src/ui/view.rs', 'crates/shellboy-tui/src/ui/history_interaction.rs',
+         'crates/shellboy-tui/src/ui/overlay.rs', 'crates/shellboy-tui/src/ui/navigation.rs', 'crates/shellboy-tui/src/ui/view/navigation.rs', 'crates/shellboy-tui/src/ui/view/navigation/read.rs', 'crates/shellboy-tui/src/ui/view/navigation/events.rs')
 
 
 def masked(text):

@@ -28,8 +28,8 @@ class ScrollMetricsTests(unittest.TestCase):
         import tempfile
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            (root / 'src/ui').mkdir(parents=True)
-            (root / 'src/ui/navigation.rs').write_text('''
+            (root / 'crates/shellboy-tui/src/ui').mkdir(parents=True)
+            (root / 'crates/shellboy-tui/src/ui/navigation.rs').write_text('''
 struct Navigation { read: ReadState, scroll: VisualScroll, }
 impl Navigation { fn start(&mut self) {
  self.read = ReadState::Idle;
@@ -60,8 +60,8 @@ fn after() { self.read = state; }
         import tempfile
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            (root / 'src/ui').mkdir(parents=True)
-            (root / 'src/ui/view.rs').write_text('fn drain(&mut self) { std::mem::take(&mut self.scroll.pending); }')
+            (root / 'crates/shellboy-tui/src/ui').mkdir(parents=True)
+            (root / 'crates/shellboy-tui/src/ui/view.rs').write_text('fn drain(&mut self) { std::mem::take(&mut self.scroll.pending); }')
             result = metrics.measure(root)
             self.assertEqual(result['counts']['pending'], 1)
             self.assertEqual(result['counts']['scroll'], 0)
@@ -70,7 +70,7 @@ fn after() { self.read = state; }
         import tempfile
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            (root / 'src/ui/view/navigation').mkdir(parents=True)
-            (root / 'src/ui/view/navigation/read.rs').write_text('fn reduce(&mut self) { let old = std::mem::take(self);\n*self = old; }')
+            (root / 'crates/shellboy-tui/src/ui/view/navigation').mkdir(parents=True)
+            (root / 'crates/shellboy-tui/src/ui/view/navigation/read.rs').write_text('fn reduce(&mut self) { let old = std::mem::take(self);\n*self = old; }')
             result = metrics.measure(root)
             self.assertEqual(result['counts']['intent'], 2)

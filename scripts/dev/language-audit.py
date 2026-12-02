@@ -366,7 +366,8 @@ def catalogue_pairs(catalogue, metadata):
 
 
 def inventory(root, classifications=None):
-    paths = sorted((root / 'src').rglob('*.rs'))
+    source_roots = [root / 'src', *(root / 'crates').glob('*/src')]
+    paths = sorted(path for source in source_roots for path in source.rglob('*.rs'))
     prepared, fixture_paths = {}, set()
     for path in paths:
         source = path.read_text(encoding='utf-8')
@@ -380,7 +381,7 @@ def inventory(root, classifications=None):
             parent = path.parent if path.name in ('lib.rs', 'main.rs', 'mod.rs') else path.with_suffix('')
             fixture_paths.update([parent / (module + '.rs'), parent / module / 'mod.rs'])
     catalogue_path = root / 'src/shared/operations.rs'
-    metadata_path = root / 'src/ui/operations/metadata.rs'
+    metadata_path = root / 'crates/shellboy-tui/src/ui/operations/metadata.rs'
     catalogue = (catalogue_pairs(prepared[catalogue_path][1], prepared[metadata_path][1])
                  if catalogue_path in prepared and metadata_path in prepared else [])
     if classifications is not None and not isinstance(classifications, dict):
@@ -454,7 +455,7 @@ def main():
     parser.add_argument('--ownership', type=Path, help='Optional path -> owner label JSON map for --table')
     parser.add_argument('--check', action='store_true', help='Fail if any category c remains')
     parser.add_argument('--ui-pending', action='store_true',
-                        help='Report all pending literals in src/ui.rs and src/ui/** (not just status surfaces)')
+                        help='Report all pending literals under the TUI ui module (not just status surfaces)')
     args = parser.parse_args()
     try:
         root = args.repo.resolve(strict=True)
@@ -464,7 +465,7 @@ def main():
         report = inventory(root, decisions)
         if args.ui_pending:
             report['records'] = [r for r in report['records'] if r['category'] == 'c'
-                                 and (r['path'] == 'src/ui.rs' or r['path'].startswith('src/ui/'))]
+                                 and r['path'].startswith('crates/shellboy-tui/src/ui/')]
             report['counts'] = dict(Counter(r['category'] for r in report['records']))
         pending = report['counts'].get('c', 0)
         if args.table:
