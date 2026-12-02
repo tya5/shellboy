@@ -7,7 +7,17 @@ use crate::control::{
 };
 #[cfg(test)]
 use crate::presentation::{BlockKind, OutputStream, PresentationBlock, PresentationField};
-use crate::{control::output::preview::PreviewPage, protocol::*, ui::UiNode};
+use crate::{protocol::*, ui::UiNode};
+
+pub(super) struct PreviewPage {
+    pub stdout: String,
+    pub stderr: String,
+    pub skipped: bool,
+    pub decode_uncertain: bool,
+    pub decode_errors: bool,
+    pub terminal: bool,
+    pub output_complete: bool,
+}
 
 /// Preview-only terminal current-line overwrite. The input has already been
 /// byte-bounded; no terminal execution or unbounded scrollback is involved.
@@ -88,13 +98,22 @@ pub(super) async fn execution_preview(
             .map_err(|error| {
                 crate::storage::save_error(format!("preview read-only setup failed: {error}"))
             })?;
-        let mut page = preview_tail(&db, &execution, PreviewLimits { bytes: limit })?;
+        let page = preview_tail(&db, &execution, PreviewLimits { bytes: limit })?;
         if page.raw_bytes > limit || page.inspected_rows > 128 {
             return Err(ApiError::new(
                 ErrorCode::InvalidState,
                 "Preview exceeded its bounded read allowance",
             ));
         }
+        let mut page = PreviewPage {
+            stdout: page.stdout,
+            stderr: page.stderr,
+            skipped: page.skipped,
+            decode_uncertain: page.decode_uncertain,
+            decode_errors: page.decode_errors,
+            terminal: page.terminal,
+            output_complete: page.output_complete,
+        };
         normalize_page(&mut page, limit);
         Ok(page)
     })
@@ -114,10 +133,6 @@ pub(super) fn from_native_tail(
     let mut page = PreviewPage {
         stdout: String::new(),
         stderr: String::new(),
-        #[cfg(test)]
-        raw_bytes: output.raw_bytes as usize,
-        #[cfg(test)]
-        inspected_rows: 0,
         skipped: output.tail_skipped,
         decode_uncertain: output.decode_uncertain,
         decode_errors: output.decode_errors,
@@ -533,8 +548,6 @@ mod tests {
                 Ok(PreviewPage {
                     stdout: format!("tail-{id}"),
                     stderr: String::new(),
-                    raw_bytes: 6,
-                    inspected_rows: 1,
                     skipped: true,
                     decode_uncertain: false,
                     decode_errors: false,

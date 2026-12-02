@@ -4193,15 +4193,12 @@ fn thread_display_times(threads: &[ThreadSummary]) -> Vec<crate::ui::ThreadDispl
         .collect()
 }
 
-fn tool_preview(
-    page: crate::control::output::preview::PreviewPage,
-    language: UiLanguage,
-) -> ToolPreview {
+fn tool_preview(page: streams::PreviewPage, language: UiLanguage) -> ToolPreview {
     tool_preview_at(page, chrono::Utc::now(), language)
 }
 
 fn tool_preview_at(
-    page: crate::control::output::preview::PreviewPage,
+    page: streams::PreviewPage,
     observed_at: chrono::DateTime<chrono::Utc>,
     language: UiLanguage,
 ) -> ToolPreview {
@@ -4567,8 +4564,8 @@ mod catalogue_glyph_tests {
 #[cfg(test)]
 mod tool_preview_tests {
     use super::*;
-    use crate::control::output::preview::PreviewPage;
     use crate::presentation::OutputStream;
+    use streams::PreviewPage;
 
     #[test]
     fn complete_preview_still_identifies_observation_time_and_refresh() {
@@ -4576,8 +4573,6 @@ mod tool_preview_tests {
             PreviewPage {
                 stdout: "complete".into(),
                 stderr: String::new(),
-                raw_bytes: 8,
-                inspected_rows: 1,
                 skipped: false,
                 decode_uncertain: false,
                 decode_errors: false,
@@ -4600,8 +4595,6 @@ mod tool_preview_tests {
         let page = PreviewPage {
             stdout: "last stdout".into(),
             stderr: "last stderr".into(),
-            raw_bytes: 2048,
-            inspected_rows: 3,
             skipped: true,
             decode_uncertain: true,
             decode_errors: false,
