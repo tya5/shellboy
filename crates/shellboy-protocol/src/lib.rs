@@ -20,6 +20,7 @@ pub mod service;
 pub mod startup;
 pub mod states;
 pub mod thread_filter;
+pub mod usage_limit;
 
 pub fn valid_link_target(url: &str) -> bool {
     !url.chars().any(char::is_control)
