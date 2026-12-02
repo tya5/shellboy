@@ -22,24 +22,23 @@ impl EmbeddingIdentity {
 }
 
 #[derive(Clone)]
-pub(super) struct ConfiguredProfile {
+pub(crate) struct ConfiguredProfile {
     pub(super) name: String,
     pub(super) model: String,
     pub(super) family: String,
+    pub(crate) key: String,
 }
 
 impl ConfiguredProfile {
-    fn new(config: &Config, name: &str, definition: &crate::config::Connection) -> Option<Self> {
-        let model = config.embedding.model.as_deref()?;
-        Some(Self {
+    pub(crate) fn new(name: &str, model: &str, endpoint: &str, split_chars: usize) -> Self {
+        let family = endpoint_key(name, endpoint, model);
+        let key = split_key(&family, split_chars);
+        Self {
             name: name.to_owned(),
             model: model.to_owned(),
-            family: endpoint_key(name, &definition.base_url, model),
-        })
-    }
-
-    pub(super) fn split_key(&self, config: &Config) -> String {
-        split_key(&self.family, config.indexing.split_chars)
+            family,
+            key,
+        }
     }
 
     pub(super) fn adoption(
@@ -60,7 +59,12 @@ impl ConfiguredProfile {
 #[cfg(test)]
 fn configured_profile(config: &Config) -> Option<ConfiguredProfile> {
     let name = config.embedding.connection.as_deref()?;
-    ConfiguredProfile::new(config, name, config.connections.get(name)?)
+    Some(ConfiguredProfile::new(
+        name,
+        config.embedding.model.as_deref()?,
+        &config.connections.get(name)?.base_url,
+        config.indexing.split_chars,
+    ))
 }
 
 #[cfg(test)]
@@ -70,25 +74,13 @@ pub(super) fn endpoint_family_key(config: &Config) -> Option<String> {
 
 #[cfg(test)]
 pub(super) fn profile_key(config: &Config) -> Option<String> {
-    configured_profile(config).map(|profile| profile.split_key(config))
+    configured_profile(config).map(|profile| profile.key)
 }
 
-pub(super) fn startup_profile(
-    config: &Config,
-    clients: &crate::model::http::HttpClients,
-) -> Option<ConfiguredProfile> {
-    let startup = clients.startup_embedding()?;
-    ConfiguredProfile::new(
-        config,
-        &startup.name,
-        &startup.selection.as_ref()?.definition,
-    )
-}
-
-pub(super) fn endpoint_key(name: &str, endpoint: &str, model: &str) -> String {
+fn endpoint_key(name: &str, endpoint: &str, model: &str) -> String {
     hash(format!("{name}\0{endpoint}\0{model}\0{SPLITTER}").as_bytes())
 }
-pub(super) fn split_key(family: &str, split_chars: usize) -> String {
+fn split_key(family: &str, split_chars: usize) -> String {
     hash(format!("split-chars-v1\0{family}\0{split_chars}").as_bytes())
 }
 /// Query identity is mandatory and independent of source segmentation policy.
@@ -134,7 +126,9 @@ impl IndexService {
         self.profile_key.iter().cloned().collect()
     }
     pub(super) fn failure_key(&self) -> Option<&str> {
-        self.configured_profile
+        self.clients
+            .startup_embedding()
+            .profile
             .as_ref()
             .map(|profile| profile.family.as_str())
     }

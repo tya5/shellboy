@@ -5,7 +5,7 @@ use shellboy::{
     control::Control,
     protocol::{
         Command, ConfigChange, ConfigGetArgs, ConfigSetArgs, CredentialsSetArgs, ErrorCode,
-        LayerArgs, LayerListArgs, Request, ThreadCreateArgs,
+        EventsWaitArgs, IndexArgs, LayerArgs, LayerListArgs, Request, ThreadCreateArgs,
     },
 };
 use std::sync::Arc;
@@ -1174,6 +1174,52 @@ async fn restoring_saved_owner_setting_with_tui_edit_only_requires_tui_reopen() 
     .unwrap();
 }
 
+async fn backfill_and_wait_for_space(
+    control: &Arc<Control>,
+    requests: &mut crate::runtime_features::ProxyInbox,
+    thread_id: &str,
+    space_id: Option<String>,
+) -> String {
+    let args = IndexArgs {
+        space_id,
+        thread_ids: vec![thread_id.into()],
+        kinds: vec!["user".into()],
+        ..Default::default()
+    };
+    let wait = async |cursor| {
+        request(
+            control,
+            Command::EventsWait(EventsWaitArgs {
+                change_cursor: cursor,
+                thread_ids: Vec::new(),
+                timeout_ms: 1000,
+                include_text: false,
+                include_reasoning_activity: false,
+                include_output: false,
+            }),
+        )
+        .await["change_cursor"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let mut change_cursor = Some(wait(None).await);
+    request(control, Command::IndexBackfill(args.clone())).await;
+    let embedding = incoming(control, requests).await;
+    assert_eq!(embedding.body["model"], "embedding");
+    embedding
+        .reply
+        .send((200, json!({"data":[{"index":0,"embedding":[0.5,0.5]}]})))
+        .unwrap();
+    loop {
+        let status = request(control, Command::IndexStatus(args.clone().into())).await;
+        if status["done"].as_u64().is_some_and(|done| done > 0) {
+            return status["space_id"].as_str().unwrap().to_owned();
+        }
+        change_cursor = Some(wait(change_cursor).await);
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn adopted_shared_connection_updates_conversation_but_not_startup_embedding() {
     crate::test_watchdog::watchdog("adopt shared connection", async {
@@ -1185,12 +1231,22 @@ async fn adopted_shared_connection_updates_conversation_but_not_startup_embeddin
         std::fs::write(&path, config(&old)).unwrap();
         let owner = shellboy::app::DataOwner::start(Some(path.clone()), Some(root.path().join("data")), root.path().into()).await.unwrap();
         let initial = Control::new(&owner, root.path().into());
+        initial.start().await.unwrap();
+        let seed = thread(&initial).await;
+        send(&initial, &seed, "create a startup index space").await;
+        let chat = incoming(&initial, &mut old_requests).await;
+        chat.reply.send((200, answer("startup seed"))).unwrap();
+        settled(&initial, &seed).await;
+        let startup_space = backfill_and_wait_for_space(&initial, &mut old_requests, &seed, None).await;
+
         std::fs::write(&path, config(&new)).unwrap();
         let saved = request(&initial, Command::ConfigGet(ConfigGetArgs {})).await;
         request(&initial, Command::ConfigAdopt(shellboy::protocol::ConfigAdoptArgs {
             expected_hash: saved["file"]["content_hash"].as_str().unwrap().into(),
         })).await;
+        initial.shutdown().await.unwrap();
         let control = Control::new(&owner, root.path().into());
+        control.start().await.unwrap();
         let target = thread(&control).await;
         let effective = request(&control, Command::ConfigGet(ConfigGetArgs {})).await;
         let field = "connections.fixture.base_url";
@@ -1200,23 +1256,16 @@ async fn adopted_shared_connection_updates_conversation_but_not_startup_embeddin
         let embedding_state = &effective["embedding_connection"]["field_state"][field];
         assert_eq!(embedding_state["applies_at"], "at start");
         assert_eq!(embedding_state["pending_in_file"], true);
-        let probe = request(&control, Command::IndexProbe(Default::default()));
-        let backend = async {
-            let embedding = incoming(&control, &mut old_requests).await;
-            assert_eq!(embedding.body["model"], "embedding");
-            embedding.reply.send((200, json!({"data":[{"index":0,"embedding":[0.5,0.5]}]}))).unwrap();
-        };
-        let (observation, ()) = tokio::join!(probe, backend);
-        assert_eq!(observation["success"], true);
-
         send(&control, &target, "use the adopted endpoint").await;
         let chat = incoming(&control, &mut new_requests).await;
         assert_eq!(chat.body["model"], "conversation");
         chat.reply.send((200, answer("updated conversation"))).unwrap();
         settled(&control, &target).await;
 
+        let maintained = backfill_and_wait_for_space(&control, &mut old_requests, &target, Some(startup_space.clone())).await;
+        assert_eq!(maintained, startup_space);
+
         control.shutdown().await.unwrap();
-        initial.shutdown().await.unwrap();
         owner.shutdown().await.unwrap();
         old_server.abort();
         new_server.abort();

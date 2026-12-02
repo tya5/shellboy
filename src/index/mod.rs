@@ -59,6 +59,7 @@ mod failure;
 use claim::{claim, claim_valid, discard_claim};
 mod dimensions;
 mod identity;
+pub(crate) use identity::ConfiguredProfile;
 mod keys;
 mod observations;
 mod pause;
@@ -150,7 +151,7 @@ struct StorageDiagnosticStop {
     pause_error_code: ErrorCode,
 }
 struct EmbeddingConnections {
-    startup: Option<Arc<crate::model::http::StartupEmbedding>>,
+    startup: Arc<crate::model::http::StartupEmbedding>,
     live: Arc<crate::model::http::ClientSnapshot>,
 }
 
@@ -159,9 +160,10 @@ impl EmbeddingConnections {
         &self,
         name: &str,
     ) -> Result<crate::model::http::EmbeddingSelection, crate::model::ModelError> {
-        let selected = match &self.startup {
-            Some(startup) if startup.name == name => startup.selection.clone(),
-            _ => self.live.embedding_selection(name),
+        let selected = if self.startup.name.as_deref() == Some(name) {
+            self.startup.selection.clone()
+        } else {
+            self.live.embedding_selection(name)
         };
         selected.ok_or_else(|| {
             crate::model::ModelError::new("config_invalid", "Connection is not configured")
@@ -177,7 +179,6 @@ pub struct IndexService {
     /// The owner's change clock; an index mark covers saved state and the pause.
     change_clock: OnceLock<Arc<crate::control::ChangeClock>>,
     profile_key: Option<String>,
-    configured_profile: Option<identity::ConfiguredProfile>,
     started: AtomicBool,
     /// Last capacity check held new work for low disk (no pause is saved).
     disk_held: AtomicBool,
@@ -242,9 +243,7 @@ pub(crate) struct ReplacementAdmission {
 }
 
 impl ReplacementAdmission {
-    pub(crate) fn new(config: Arc<Config>, clients: &crate::model::http::HttpClients) -> Self {
-        let profile_key =
-            identity::startup_profile(&config, clients).map(|profile| profile.split_key(&config));
+    pub(crate) fn new(config: Arc<Config>, profile_key: Option<String>) -> Self {
         Self {
             config,
             profile_key,
@@ -359,10 +358,11 @@ impl IndexService {
         instance: String,
         clients: Arc<crate::model::http::HttpClients>,
     ) -> Arc<Self> {
-        let configured_profile = identity::startup_profile(&config, &clients);
-        let profile_key = configured_profile
+        let profile_key = clients
+            .startup_embedding()
+            .profile
             .as_ref()
-            .map(|profile| profile.split_key(&config));
+            .map(|profile| profile.key.clone());
         Arc::new(Self {
             clients,
             reader: ShellOutputReader::new(database.clone(), instance),
@@ -377,16 +377,23 @@ impl IndexService {
             disk_held: AtomicBool::new(false),
             change_clock: OnceLock::new(),
             profile_key,
-            configured_profile,
             started: AtomicBool::new(false),
             storage_diagnostic_stop: OnceLock::new(),
             diagnostics: OnceLock::new(),
             stop: CancellationToken::new(),
         })
     }
+    pub(crate) fn replacement_admission(&self) -> ReplacementAdmission {
+        ReplacementAdmission::new(self.config.clone(), self.profile_key.clone())
+    }
+
+    fn split_chars(&self) -> usize {
+        self.clients.startup_embedding().split_chars
+    }
+
     fn embedding_connections(&self) -> EmbeddingConnections {
         EmbeddingConnections {
-            startup: self.clients.startup_embedding().cloned(),
+            startup: self.clients.startup_embedding().clone(),
             live: self.clients.snapshot(),
         }
     }
@@ -416,8 +423,12 @@ impl IndexService {
         drop(search);
         Ok(())
     }
+    fn configured_profile(&self) -> Result<&ConfiguredProfile, ApiError> {
+        self.clients.startup_embedding().profile.as_ref().ok_or_else(|| err(ErrorCode::ConfigInvalid,"Embedding connection/model is not configured; conversation continues without indexing"))
+    }
+
     fn key(&self) -> Result<&str, ApiError> {
-        self.profile_key.as_deref().ok_or_else(||err(ErrorCode::ConfigInvalid,"Embedding connection/model is not configured; conversation continues without indexing"))
+        Ok(&self.configured_profile()?.key)
     }
     /// Fatal owner failures cancel HTTP/job work synchronously. Joining remains
     /// the orderly Control shutdown's responsibility.
@@ -750,7 +761,7 @@ impl IndexService {
                     .collect::<Vec<_>>();
                 for (kind, body) in source_bodies(&source) {
                     result.characters += body.chars().count() as u64;
-                    let segments = split_text(&body, self.config.indexing.split_chars, 0);
+                    let segments = split_text(&body, self.split_chars(), 0);
                     let ranges = covered_ranges(&kind, &body, 0, &jobs);
                     result.already_indexed += segments
                         .iter()
@@ -760,8 +771,7 @@ impl IndexService {
                 }
                 if let Some(raw) = &source.witness.raw {
                     let stream = self.reader.stream(&raw.execution).await?;
-                    let mut segments =
-                        source::RawSegments::new(stream, self.config.indexing.split_chars);
+                    let mut segments = source::RawSegments::new(stream, self.split_chars());
                     while let Some((characters, segments)) = segments.next_page().await? {
                         result.characters += characters;
                         for segment in &segments {
@@ -809,11 +819,11 @@ impl IndexService {
         let profile = space
             .as_ref()
             .map(|s| s.profile.clone())
-            .or_else(|| self.config.embedding.connection.clone());
+            .or_else(|| self.clients.startup_embedding().name.clone());
         let model = space
             .as_ref()
             .map(|s| s.model.clone())
-            .or_else(|| self.config.embedding.model.clone());
+            .or_else(|| self.clients.startup_embedding().model.clone());
         let mut pause_keys = self.identity_keys();
         if let Some(family) = self.failure_key() {
             pause_keys.insert(0, family.to_owned());
@@ -943,7 +953,7 @@ impl IndexService {
         self.write_space(&args).await?;
         let requested = args.dimensions;
         let full_rebuild = args.scope == Some(IndexScope::All) && args.space_id.is_none();
-        let configured = self.configured_profile.clone();
+        let configured = self.clients.startup_embedding().profile.clone();
         let kinds = self.selected_kinds(&args);
         let selection = self
             .select_sources(&args, source::KindFilter::Selected)
@@ -1108,7 +1118,7 @@ impl IndexService {
                 }
                 preview.sources += 1;
                 for (body_kind, text) in source_bodies(&source) {
-                    let segments = split_text(&text, self.config.indexing.split_chars, 0);
+                    let segments = split_text(&text, self.split_chars(), 0);
                     preview.characters += text.chars().count() as u64;
                     for batch in segments.chunks(128) {
                         let work: Vec<_> = batch
@@ -1142,8 +1152,7 @@ impl IndexService {
                             "Raw output changed while authorizing index work",
                         ));
                     }
-                    let mut segments =
-                        source::RawSegments::new(stream, self.config.indexing.split_chars);
+                    let mut segments = source::RawSegments::new(stream, self.split_chars());
                     while let Some((characters, segments)) = segments.next_page().await? {
                         preview.characters += characters;
                         let work: Vec<_> = segments

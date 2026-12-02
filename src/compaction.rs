@@ -429,14 +429,22 @@ fn gc_request_groups(captured: &CapturedSummaryInput) -> Vec<single_request::Req
 impl Compactor {
     pub fn new(database: DbWorker, config: Arc<Config>) -> Self {
         let clients = Arc::new(HttpClients::new(&config));
-        Self::with_clients(database, config, clients)
+        let admission = ReplacementAdmission::new(
+            config.clone(),
+            clients
+                .startup_embedding()
+                .profile
+                .as_ref()
+                .map(|profile| profile.key.clone()),
+        );
+        Self::with_clients(database, config, clients, admission)
     }
     pub(crate) fn with_clients(
         database: DbWorker,
         config: Arc<Config>,
         clients: Arc<HttpClients>,
+        replacement_admission: ReplacementAdmission,
     ) -> Self {
-        let replacement_admission = ReplacementAdmission::new(config.clone(), &clients);
         Self {
             database,
             config,
@@ -450,16 +458,13 @@ impl Compactor {
     }
 
     pub(crate) fn with_owner_instance(
-        database: DbWorker,
-        config: Arc<Config>,
-        clients: Arc<HttpClients>,
+        mut self,
         owner_instance_id: String,
         owner_lifetime: CancellationToken,
     ) -> Self {
-        let mut compactor = Self::with_clients(database, config, clients);
-        compactor.owner_instance_id = Some(Arc::from(owner_instance_id));
-        compactor.owner_lifetime = Some(owner_lifetime);
-        compactor
+        self.owner_instance_id = Some(Arc::from(owner_instance_id));
+        self.owner_lifetime = Some(owner_lifetime);
+        self
     }
 
     pub(crate) fn pinned(&self, snapshot: Arc<crate::model::http::ClientSnapshot>) -> Self {
@@ -470,7 +475,7 @@ impl Compactor {
         config.default_model = snapshot.default_model.clone();
         config.live_connections = Default::default();
         pinned.config = Arc::new(config);
-        pinned.clients = HttpClients::pinned(snapshot);
+        pinned.clients = self.clients.pinned(snapshot);
         pinned
     }
 
@@ -1353,7 +1358,14 @@ fn store_replacement(
 #[cfg(test)]
 fn test_replacement_admission(config: Config) -> ReplacementAdmission {
     let clients = HttpClients::new(&config);
-    ReplacementAdmission::new(Arc::new(config), &clients)
+    ReplacementAdmission::new(
+        Arc::new(config),
+        clients
+            .startup_embedding()
+            .profile
+            .as_ref()
+            .map(|profile| profile.key.clone()),
+    )
 }
 
 fn summary_input_key(
@@ -2521,13 +2533,8 @@ mod tests {
             .unwrap()
             .response_max_retries = 2;
         let owner_lifetime = CancellationToken::new();
-        let compactor = Compactor::with_owner_instance(
-            db.clone(),
-            Arc::new(config.clone()),
-            Arc::new(HttpClients::new(&config)),
-            "synthetic-owner".into(),
-            owner_lifetime,
-        );
+        let compactor = Compactor::new(db.clone(), Arc::new(config))
+            .with_owner_instance("synthetic-owner".into(), owner_lifetime);
         let snapshot = compactor.snapshot("t", true).await.unwrap();
         assert_eq!(snapshot.run_fence.as_deref(), Some("live-run"));
         assert_eq!(

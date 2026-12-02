@@ -490,8 +490,8 @@ pub fn read(startup: &Config) -> Result<Value, ApiError> {
             .any(|state| state.pending_in_file == Some(true) && is_live(state.applies_at))
     });
     let clients = startup.live_connections.clients(startup);
-    let embedding_connection = clients.startup_embedding().map(|capture| {
-        let name = &capture.name;
+    let capture = clients.startup_embedding();
+    let embedding_connection = capture.name.as_ref().map(|name| {
         let leaves = |definition: Option<&Connection>| {
             let mut out = Fields::default();
             if let Some(definition) = definition {
