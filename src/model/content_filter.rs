@@ -8,41 +8,44 @@ const MAX_DEPTH: usize = 8;
 const MAX_PATH: usize = 192;
 const MAX_VALUE: usize = 128;
 
-pub fn from_response(raw: &Value) -> ContentFilterFacts {
-    let mut result = FactScan(ContentFilterFacts::default());
-    if let Some(reason) = raw.pointer("/incomplete_details/reason") {
-        if reason.is_object() || reason.is_array() {
-            result.0.limited = true;
-        } else {
-            result.0.reason_recorded = true;
-            result.0.reason = Some(result.scalar(reason));
+impl ContentFilterFacts {
+    pub fn from_response(raw: &Value) -> Self {
+        let mut result = Self::default();
+        if let Some(reason) = raw.pointer("/incomplete_details/reason") {
+            if reason.is_object() || reason.is_array() {
+                result.limited = true;
+            } else {
+                result.reason_recorded = true;
+                result.reason = Some(result.scalar(reason));
+            }
         }
+        if raw
+            .pointer("/incomplete_details/reason")
+            .and_then(Value::as_str)
+            == Some("content_filter")
+        {
+            result.next_actions = [
+                "retry_verdict_may_differ",
+                "rephrase_and_resume",
+                "remove_relevant_tool_output_or_detach_attachments",
+                "copy_existing_files_with_shell_cp_or_curl_without_model_output",
+            ]
+            .map(str::to_owned)
+            .into();
+        }
+        let mut visits = 0;
+        result.scan(raw, "", 0, &mut visits);
+        result
     }
-    if raw
-        .pointer("/incomplete_details/reason")
-        .and_then(Value::as_str)
-        == Some("content_filter")
-    {
-        result.0.next_actions = [
-            "retry_verdict_may_differ",
-            "rephrase_and_resume",
-            "remove_relevant_tool_output_or_detach_attachments",
-            "copy_existing_files_with_shell_cp_or_curl_without_model_output",
-        ]
-        .map(str::to_owned)
-        .into();
-    }
-    let mut visits = 0;
-    result.scan(raw, "", 0, &mut visits);
-    result.0
-}
 
-struct FactScan(ContentFilterFacts);
-impl FactScan {
+    pub fn is_content_filter(&self) -> bool {
+        self.reason.as_ref().and_then(Value::as_str) == Some("content_filter")
+    }
+
     fn bounded(&mut self, text: &str, max: usize) -> String {
         let mut chars = text.chars();
         let result = chars.by_ref().take(max).collect();
-        self.0.limited |= chars.next().is_some();
+        self.limited |= chars.next().is_some();
         result
     }
 
@@ -50,7 +53,7 @@ impl FactScan {
         match value {
             Value::String(text) => Value::String(self.bounded(text, MAX_VALUE)),
             Value::Array(_) | Value::Object(_) => {
-                self.0.limited = true;
+                self.limited = true;
                 Value::Null
             }
             _ => value.clone(),
@@ -58,14 +61,14 @@ impl FactScan {
     }
 
     fn push(&mut self, path: &str, value: Option<&Value>) {
-        if self.0.facts.len() >= MAX_FACTS {
-            self.0.limited = true;
+        if self.facts.len() >= MAX_FACTS {
+            self.limited = true;
             return;
         }
         let path = self.bounded(path, MAX_PATH);
         let recorded = value.is_some();
         let value = value.map(|v| self.scalar(v));
-        self.0.facts.push(FilterFact {
+        self.facts.push(FilterFact {
             path,
             value,
             recorded,
@@ -73,8 +76,8 @@ impl FactScan {
     }
 
     fn enter(&mut self, depth: usize, visits: &mut usize) -> bool {
-        if depth > MAX_DEPTH || *visits >= MAX_VISITS || self.0.facts.len() >= MAX_FACTS {
-            self.0.limited = true;
+        if depth > MAX_DEPTH || *visits >= MAX_VISITS || self.facts.len() >= MAX_FACTS {
+            self.limited = true;
             return false;
         }
         *visits += 1;
@@ -101,7 +104,7 @@ impl FactScan {
                     let next = self.path(path, key);
                     self.verdicts(value, &next, depth + 1, visits);
                 }
-                self.0.limited |= fields.len() > MAX_FACTS;
+                self.limited |= fields.len() > MAX_FACTS;
                 if leaf {
                     for key in ["filtered", "detected", "severity"] {
                         if !fields.contains_key(key) {
@@ -116,7 +119,7 @@ impl FactScan {
                     let next = self.path(path, &index.to_string());
                     self.verdicts(value, &next, depth + 1, visits);
                 }
-                self.0.limited |= items.len() > MAX_FACTS;
+                self.limited |= items.len() > MAX_FACTS;
             }
             _ => self.push(path, Some(value)),
         }
@@ -145,7 +148,7 @@ impl FactScan {
                         let next = self.path(&next, &index.to_string());
                         self.scan(item, &next, depth + 1, visits);
                     }
-                    self.0.limited |= items.len() > MAX_FACTS;
+                    self.limited |= items.len() > MAX_FACTS;
                 }
             }
         }
@@ -163,7 +166,7 @@ mod tests {
             "protected_material_code":{"filtered":true,"detected":true,"provider_extension":"unfamiliar"},
             "violence":{"filtered":false,"severity":"safe","detected":null}
         }});
-        let facts = crate::model::content_filter::from_response(&raw);
+        let facts = ContentFilterFacts::from_response(&raw);
         assert!(facts.is_content_filter());
         assert!(!facts.limited);
         for (path, value) in [
@@ -196,7 +199,7 @@ mod tests {
         }
         assert_eq!(facts.next_actions.len(), 4);
         assert_eq!(
-            crate::model::content_filter::from_response(&json!({})),
+            ContentFilterFacts::from_response(&json!({})),
             ContentFilterFacts::default()
         );
     }
@@ -207,7 +210,7 @@ mod tests {
             "unknown/category":{"filtered":"unknown-value", "severity":"x".repeat(100_000)}
         }}]}]});
         let before = raw.clone();
-        let facts = crate::model::content_filter::from_response(&raw);
+        let facts = ContentFilterFacts::from_response(&raw);
         assert!(facts.limited);
         assert!(
             facts
@@ -237,7 +240,7 @@ mod bounds_tests {
         let source = json!({"incomplete_details":{"reason":null},"content_filter_results":{
             "provider_category":{"detected":null,"filtered":false}
         }});
-        let facts = crate::model::content_filter::from_response(&source);
+        let facts = ContentFilterFacts::from_response(&source);
         let saved = serde_json::to_value(&facts).unwrap();
         let facts: ContentFilterFacts = serde_json::from_value(saved).unwrap();
         assert!(facts.reason_recorded);
@@ -266,9 +269,8 @@ mod bounds_tests {
                 json!({"filtered":true,"extension":"\u{0001}".repeat(1000)}),
             );
         }
-        let facts = crate::model::content_filter::from_response(
-            &json!({"content_filter_results":categories}),
-        );
+        let facts =
+            ContentFilterFacts::from_response(&json!({"content_filter_results":categories}));
         assert!(facts.limited);
         assert!(facts.facts.len() <= MAX_FACTS);
         assert!(

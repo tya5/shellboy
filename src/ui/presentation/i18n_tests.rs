@@ -196,9 +196,11 @@ fn recovery_keeps_unique_saved_guidance_after_typed_facts() {
             phase: crate::activity::ActivityPhase::Recovery,
             recovery: Some(RecoverySnapshot {
                 message: "Saved provider reason".into(),
-                content_filter: Some(crate::model::content_filter::from_response(
-                    &json!({"incomplete_details":{"reason":"content_filter"}}),
-                )),
+                content_filter: Some(
+                    crate::shared::content_filter::ContentFilterFacts::from_response(
+                        &json!({"incomplete_details":{"reason":"content_filter"}}),
+                    ),
+                ),
                 guidance: vec![localized.into(), unique.into()],
                 ..Default::default()
             }),
@@ -738,7 +740,7 @@ fn resumed_saved_failure_count_and_raw_reason_survive_provenance_in_both_languag
 #[test]
 fn content_filter_banner_keeps_provider_category_and_recovery_actions_in_both_languages() {
     use crate::ui::activity::{ActivitySnapshot, RecoverySnapshot};
-    let facts = crate::model::content_filter::from_response(&json!({
+    let facts = crate::shared::content_filter::ContentFilterFacts::from_response(&json!({
         "incomplete_details":{"reason":"content_filter"},
         "content_filter_results":{"protected_material_code":{"filtered":true,"detected":true}}
     }));
