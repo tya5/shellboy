@@ -81,7 +81,7 @@ pub mod startup;
 #[cfg(all(test, unix))]
 #[path = "terminal_guard_tests.rs"]
 mod terminal_guard_tests;
-pub mod termination;
+pub use crate::tui_termination as termination;
 pub(crate) mod text_width;
 #[cfg(all(test, unix))]
 mod text_width_pty_tests;
