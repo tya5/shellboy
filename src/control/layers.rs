@@ -179,7 +179,7 @@ fn point(
             reply.removed = Some(tx.execute("DELETE FROM instruction_layer WHERE thread_id IS ?1 AND owner=?2 AND id=?3 AND (?4 IS NULL OR registration_id=?4)", params![thread,owner,id,args.registration_id]).map_err(storage_failure)? != 0);
         }
         Action::Add | Action::Update => {
-            let source = args.source()?;
+            let source = crate::protocol::validation::layer_source(args)?;
             let source_json = serde_json::to_string(&source).expect("validated source encodes");
             let registration = uuid::Uuid::new_v4().to_string();
             let sql = if action == Action::Add {

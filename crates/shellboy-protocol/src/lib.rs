@@ -1,6 +1,7 @@
 //! Shared data and pure projections for Shellboy.
 
 pub mod input_source;
+pub mod layer;
 pub mod notification;
 pub mod origin;
 pub mod payload;
@@ -14,3 +15,5 @@ pub fn valid_link_target(url: &str) -> bool {
             matches!(parsed.scheme(), "http" | "https") && parsed.host_str().is_some()
         })
 }
+
+pub const DEFAULT_LIST_LIMIT: u32 = 50;
