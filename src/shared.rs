@@ -7,5 +7,5 @@ pub mod startup {
 }
 pub use shellboy_protocol::input_source;
 pub use shellboy_protocol::usage_limit;
-pub mod wire_bytes;
+pub use shellboy_protocol::wire_bytes;
 pub(crate) use shellboy_protocol::{payload, thread_filter};
