@@ -13,4 +13,4 @@ The adopted readback should show **saved value**, **effective value**, and **whe
 - **(b) [#541](https://github.com/tya5/shellboy/issues/541).** Propose taking a separate embedding copy at startup so conversations can adopt changes from the next Run. No live embedding swap or automatic reindex is implied.
 - **(c) [#542](https://github.com/tya5/shellboy/issues/542).** Propose removing the global compaction fallback if unused; otherwise align its activation with the next-Run boundary. The global fallback is still startup-only today.
 
-The three behavior proposals await a separate decision. This update changes no code, settings, watcher, migration, storage location, or protocol.
+The user approved all three behavior changes as separate follow-ups; they are not implemented here. This update changes no code, settings, watcher, migration, storage location, or protocol.
