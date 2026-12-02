@@ -87,6 +87,31 @@ pub(super) fn vacuum_directory(
     // A writable SQLite connection may checkpoint even on last close. Sync
     // the dirty marker before opening it, including failure and busy paths.
     let was_clean = !dry_run && lock.begin_session()?;
+    if !dry_run && !was_clean {
+        // A SQLite read-only open omits CHECK expressions from the schema.
+        // Keep those checks, but prevent SQL writes and last-close checkpointing.
+        let preflight = Connection::open_with_flags(
+            &db_path,
+            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )
+        .map_err(sqlite)?;
+        preflight
+            .set_db_config(
+                rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE,
+                true,
+            )
+            .map_err(sqlite)?;
+        preflight
+            .busy_timeout(std::time::Duration::ZERO)
+            .map_err(sqlite)?;
+        preflight
+            .execute_batch("PRAGMA query_only=ON")
+            .map_err(sqlite)?;
+        super::check_integrity(&preflight, false, true).map_err(crate::app::storage_error)?;
+        preflight.close().map_err(|(_, error)| sqlite(error))?;
+        #[cfg(test)]
+        crate::app::startup_crash_tests::crash_at("vacuum_after_dirty_check");
+    }
     let access = if dry_run {
         OpenFlags::SQLITE_OPEN_READ_ONLY
     } else {
@@ -101,12 +126,6 @@ pub(super) fn vacuum_directory(
         .busy_timeout(std::time::Duration::ZERO)
         .map_err(sqlite)?;
     if !dry_run {
-        if !was_clean {
-            // A rewrite can hide damage that was detectable in the original DB.
-            super::check_integrity(&connection, false, true).map_err(crate::app::storage_error)?;
-            #[cfg(test)]
-            crate::app::startup_crash_tests::crash_at("vacuum_after_dirty_check");
-        }
         // Fold the WAL first so the "before" size is the real file and the
         // WAL does not carry stale frames into the rewrite.
         let (busy, log, done) = checkpoint_truncate(&connection)?;
@@ -395,16 +414,41 @@ mod tests {
     }
 
     #[test]
-    fn dirty_vacuum_refuses_corruption_before_rewrite() {
-        let root = tempfile::tempdir().unwrap();
-        let db = fixture(root.path());
-        db.execute_batch("CREATE TABLE bad(n CHECK(n>0)); PRAGMA ignore_check_constraints=ON; INSERT INTO bad VALUES(-1)").unwrap();
-        drop(db);
-        let path = root.path().join("shellboy.db");
-        let before = std::fs::read(&path).unwrap();
-        let error = vacuum_directory(root.path(), false, &real).unwrap_err();
-        assert!(error.message.contains("quick_check"));
-        assert_eq!(std::fs::read(path).unwrap(), before);
+    fn dirty_vacuum_refuses_corruption_without_checkpointing_wal() {
+        for keep_writer_open in [true, false] {
+            let root = tempfile::tempdir().unwrap();
+            let dir = root.path();
+            let lock = crate::app::OwnerLock::acquire(dir).unwrap();
+            assert!(!lock.begin_session().unwrap());
+            drop(lock);
+            let db = fixture(dir);
+            db.set_db_config(
+                rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE,
+                true,
+            )
+            .unwrap();
+            let path = dir.join("shellboy.db");
+            let wal = dir.join("shellboy.db-wal");
+            let before = std::fs::read(&path).unwrap();
+            db.execute_batch("PRAGMA wal_autocheckpoint=0; CREATE TABLE bad(n CHECK(n>0)); PRAGMA ignore_check_constraints=ON; INSERT INTO bad VALUES(-1)").unwrap();
+            let writer = keep_writer_open.then_some(db);
+            let wal_before = std::fs::read(&wal).unwrap();
+            assert!(wal_before.len() > 32);
+            assert_eq!(std::fs::read(&path).unwrap(), before);
+            let error = vacuum_directory(dir, false, &real).unwrap_err();
+            assert!(
+                error
+                    .message
+                    .contains("quick_check: CHECK constraint failed in bad"),
+                "{error:?}"
+            );
+            assert_eq!(std::fs::read(path).unwrap(), before);
+            assert_eq!(std::fs::read(wal).unwrap(), wal_before);
+            let marker = std::fs::read(dir.join("owner.lock")).unwrap();
+            assert!(!marker.is_empty());
+            assert_ne!(marker, b"shellboy-owner-clean-v1\n");
+            drop(writer);
+        }
     }
 
     #[test]
