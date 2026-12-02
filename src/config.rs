@@ -83,16 +83,9 @@ impl Default for Recovery {
     }
 }
 
-#[derive(
-    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum Api {
-    #[default]
-    Responses,
-    ChatCompletions,
-    AnthropicMessages,
-}
+#[path = "../crates/shellboy-protocol/src/api.rs"]
+mod api;
+pub use api::Api;
 /// Default `max_tokens` for `anthropic_messages`, which requires one. Below the
 /// documented 128K output cap of current models, and large enough that routine
 /// turns do not stop at the limit.
