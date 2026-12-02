@@ -4,6 +4,9 @@ use std::{future::Future, path::Path};
 
 pub(crate) trait Host {
     type Error;
+    type OperationId;
+
+    fn alias_paths(id: Self::OperationId) -> impl Iterator<Item = String>;
 
     fn selected_call<T: DeserializeOwned>(
         data_dir: &Path,
