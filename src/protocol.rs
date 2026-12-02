@@ -53,11 +53,6 @@ macro_rules! states {
 states!(EventsWaitStatus {
     Baseline => "baseline", Changed => "changed", Text => "text", Timeout => "timeout", ResyncRequired => "resync_required"
 });
-states!(StorageCategory {
-    Raw => "raw", ManagedImages => "managed_images", History => "history", Index => "index", All => "all"
-});
-states!(IndexScope { Threads => "threads", All => "all" });
-states!(MessageListReplyState { Awaiting => "awaiting", Replied => "replied", Withdrawn => "withdrawn", Ignored => "ignored" });
 states!(HistoryExportReferenceScope { Internal => "internal", External => "external", Missing => "missing" });
 states!(HistoryExportRole { Current => "current", ReplacedSource => "replaced_source" });
 states!(ThreadAvailability { Available => "available", Deleted => "deleted", Missing => "missing" });
@@ -443,6 +438,18 @@ pub use history::*;
 mod threads;
 pub use threads::*;
 
+#[path = "../crates/shellboy-protocol/src/command_args/messages.rs"]
+mod messages;
+pub use messages::*;
+
+#[path = "../crates/shellboy-protocol/src/command_args/administrative.rs"]
+mod administrative;
+pub use administrative::*;
+
+#[path = "../crates/shellboy-protocol/src/command_args/context.rs"]
+mod context;
+pub use context::*;
+
 macro_rules! record {
     ($(#[$struct_meta:meta])* $name:ident { $($(#[$meta:meta])* $field:ident : $ty:ty),* $(,)? }) => {
         $(#[$struct_meta])*
@@ -511,15 +518,6 @@ pub struct AttachmentReloadResult {
     pub sent: bool,
 }
 
-args!(#[derive(Default)] UsageGetArgs { #[serde(default)] attempt_id: Option<Box<str>>, #[serde(default)] since: Option<Box<str>>, #[serde(default)] since_node_id: Option<Box<str>>, #[serde(default)] until: Option<String>, #[serde(default)] thread_id: Option<Box<str>>, #[serde(default)] run_id: Option<String>, #[serde(default)] turn_id: Option<String>, #[serde(default)] include_children: bool, #[serde(default)] group_by: Option<Box<str>>, #[serde(default)] timezone: Option<Box<str>>, #[serde(default)] limit: Option<u32>, #[serde(default)] cursor: Option<Box<str>> });
-args!(CompactListArgs { #[serde(default)] thread_id:Option<String>, #[serde(default)] since:Option<String>, #[serde(default)] until:Option<String>, #[serde(default="list_limit")] limit:u32 });
-args!(ContextEditArgs {
-    #[serde(default)] thread_id: Option<String>,
-    action: ContextEditAction,
-    #[serde(default)] from_node_id: Option<String>,
-    #[serde(default)] to_node_id: Option<String>,
-    #[serde(default)] max_chars: Option<u64>
-});
 impl ContextEditArgs {
     /// The single construction point for optional request controls. Builders
     /// and fixtures set only their explicit overrides after constructing it.
@@ -539,54 +537,8 @@ impl ContextEditArgs {
     }
 }
 
-args!(#[derive(Default)] CompactPreviewArgs {
-    #[serde(default)] thread_id: Option<String>,
-    #[serde(default)] action: Option<ContextEditAction>,
-    #[serde(default)] from_node_id: Option<String>,
-    #[serde(default)] to_node_id: Option<String>,
-    #[serde(default)] max_chars: Option<u64>
-});
-args!(ModelListArgs { #[serde(default)] connection: Option<String>, #[serde(default)] thread_id: Option<String> });
 record!(ModelListResult { connection: String, models: Vec<String>, api: String, unavailable_features: Vec<String> });
 record!(ThreadImportResult { thread_id: String });
-// Distinct tag names in byte order, paged; no member counts.
-args!(ScheduleTarget {
-    schedule_id: String
-});
-// Changes a timed schedule's description, notices, or both; at least one is present.
-args!(ScheduleSetArgs {
-    schedule_id: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    description: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    notify: Option<Vec<ScheduleNotify>>
-});
-args!(ContextAddArgs { thread_id: Option<String>, name: String, command: String, timeout_ms: u32 });
-args!(ContextListArgs { thread_id: Option<String>, #[serde(default)] cursor: Option<String>, #[serde(default = "list_limit")] limit: u32 });
-args!(ContextTarget { thread_id: Option<String>, name: String });
-args!(ContextSetArgs { thread_id: Option<String>, name: String, command: Option<String>, timeout_ms: Option<u32> });
-args!(ScheduleAddArgs {
-    thread_id: Option<String>,
-    cron: Option<String>,
-    at: Option<String>,
-    in_seconds: Option<u64>,
-    cwd: Option<String>,
-    description: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    notify: Vec<ScheduleNotify>,
-    command: String
-});
-/// An owner notice a timed schedule sends to its Thread (#449). `none` stands alone
-/// and saves an empty list; the saved list never contains it.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum ScheduleNotify {
-    /// One ordinary message per occurrence skipped because the previous execution is still active.
-    Skipped,
-    None,
-}
 impl ScheduleNotify {
     pub const VALUES: &'static [Self] = &[Self::Skipped, Self::None];
     pub const fn as_str(self) -> &'static str {
@@ -624,37 +576,12 @@ impl ThreadSetArgs {
         }
     }
 }
-args!(MessagePendingArgs { thread_ids: Vec<String> });
 record!(MessagePendingItem {
     thread_id: String,
     total: u64,
     total_exact: bool
 });
 record!(MessagePendingResult { items: Vec<MessagePendingItem> });
-args!(MessageRecipientsArgs {
-    #[serde(default = "list_limit")] limit: u32,
-    #[serde(default)] cursor: Option<String>,
-});
-args!(MessageListArgs { #[serde(default, skip_serializing_if = "Option::is_none")] reply_state: Option<MessageListReplyState>, #[serde(default)] owed_by_thread_id: Option<String>, #[serde(default)] asked_by_thread_id: Option<String>, #[serde(default)] to: Option<String>, #[serde(default = "list_limit")] limit: u32, #[serde(default)] cursor: Option<String> });
-args!(MessageAskArgs {
-    #[serde(default, skip_serializing_if = "is_false")] human: bool,
-    /// Self-asserted sender name; at most 64 Unicode characters, without controls or line separators.
-    #[serde(default, skip_serializing_if = "Option::is_none")] sender_label: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")] thread_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")] to: Option<String>,
-    #[serde(default, skip_serializing_if = "Deliver::is_next")] #[schemars(with = "NewDelivery")] deliver: Deliver,
-    text: String,
-});
-args!(MessageSendArgs { #[serde(default, skip_serializing_if = "Option::is_none")] max_model_requests: Option<std::num::NonZeroU32>, #[serde(default, skip_serializing_if = "is_false")] human: bool, #[serde(default, skip_serializing_if = "is_false")] resume_recovery: bool, #[serde(default, skip_serializing_if = "Option::is_none")] sender_label: Option<String>, #[serde(default)] thread_id: Option<String>, text: String, #[serde(default, skip_serializing_if = "Deliver::is_next")] #[schemars(with = "NewDelivery")] deliver: Deliver });
-/// Message delivery timing; `Complete` is Revisit.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum Deliver {
-    #[default]
-    Next,
-    Now,
-    Complete,
-}
 // Decode legacy arguments unchanged for exact persisted replay. The public
 // schema advertises only values admitted for fresh operations.
 #[allow(dead_code)]
@@ -692,31 +619,13 @@ impl Deliver {
         *self == Self::Next
     }
 }
-args!(MessageReplyArgs {
-    message_id: String,
-    text: String,
-    /// Accepted for existing callers; does not override the saved addressee.
-    #[serde(default, skip_serializing_if = "Option::is_none")] sender_label: Option<String>,
-});
-args!(MessageCancelArgs { message_ids: Vec<String> });
 record!(MessageCancelItem { message_id: String, outcome: MessageCancelOutcome,
     #[serde(default, skip_serializing_if = "Option::is_none")] thread_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")] archive_draft_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")] archive_order: Option<u32>
 });
 record!(MessageCancelResult { items: Vec<MessageCancelItem> });
-args!(IdResolveArgs {
-    kind: IdKind,
-    prefix: String,
-    #[serde(default, skip_serializing_if = "is_false")]
-    include_pending_duties: bool
-});
 record!(IdResolveResult { id: String });
-args!(MessageTarget {
-    message_id: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    source_thread_id: Option<String>,
-});
 record!(MessageSource {
     message_id: String,
     thread_id: String,
@@ -746,15 +655,6 @@ fn timeout_ms() -> u64 {
 fn utf8() -> String {
     DEFAULT_ENCODING.to_owned()
 }
-/// Which Threads `thread list` returns with respect to archiving (#222).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum ArchivedFilter {
-    #[default]
-    Exclude,
-    Include,
-    Only,
-}
 impl ArchivedFilter {
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -772,38 +672,10 @@ impl ArchivedFilter {
         *self == Self::Exclude
     }
 }
-/// Thread list ordering: created (newest first) by default and always with awaiting; updated is available explicitly.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum ThreadListOrder {
-    Updated,
-    #[default]
-    Created,
-}
 impl ThreadListOrder {
     fn is_created(&self) -> bool {
         *self == Self::Created
     }
-}
-/// The current state reported by a Thread list row, not its activity phase.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum ThreadListState {
-    Idle,
-    Live,
-    Stopping,
-    Preparing,
-    Running,
-    Waiting,
-    RecoveryWait,
-    Completed,
-    Stopped,
-    Failed,
-    AwaitingYou,
-    ActiveWork,
-    OtherWork,
 }
 impl ThreadListState {
     pub(crate) const ALL: &[Self] = &[
@@ -1117,8 +989,6 @@ record!(NodeProvenance {
     #[serde(default, skip_serializing_if = "Option::is_none")] origin_thread_id: Option<String>
 });
 record!(RelationItem { node_id: String, provenance: NodeProvenance, #[serde(default, skip_serializing_if = "Option::is_none")] replacement_id: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] source_revision: Option<i64>, #[serde(default, skip_serializing_if = "Option::is_none")] source_hash: Option<String> });
-args!(#[derive(Default)] IndexArgs { #[serde(default, skip_serializing_if = "Option::is_none")] dimensions: Option<usize>, #[serde(default)] scope: Option<IndexScope>, #[serde(default)] space_id: Option<String>, #[serde(default)] thread_ids: Vec<String>, #[serde(default)] source_ids: Vec<String>, #[serde(default, skip_serializing_if = "Vec::is_empty")] kinds: Vec<String> });
-args!(#[derive(Default)] IndexStatusArgs { #[serde(default)] scope: Option<IndexScope>, #[serde(default)] space_id: Option<String>, #[serde(default)] thread_ids: Vec<String>, #[serde(default)] source_ids: Vec<String>, #[serde(default, skip_serializing_if = "is_false")] #[schemars(description = "Also report `coverage_window`: one bounded window of per-source coverage for the selected scope.")] coverage: bool, #[serde(default, skip_serializing_if = "Option::is_none")] #[schemars(description = "`coverage_window.next_cursor` of the previous window; requires `coverage` and the same selection.")] coverage_cursor: Option<String> });
 impl IndexStatusArgs {
     /// The index selection the coverage window is scoped to.
     pub fn selection(&self) -> IndexArgs {
@@ -1144,8 +1014,6 @@ impl From<IndexArgs> for IndexStatusArgs {
         }
     }
 }
-args!(StorageArgs { #[serde(default)] category: Option<StorageCategory> });
-args!(StatusArgs { #[serde(default)] memory: bool, #[serde(default)] thread_id: Option<String>, #[serde(default)] run_id: Option<String>, #[serde(default)] since: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] ended_after: Option<String>, #[serde(default)] state: Vec<String>, #[serde(default)] all: bool, #[serde(default = "list_limit")] limit: u32, #[serde(default)] cursor: Option<String> });
 impl Default for StatusArgs {
     fn default() -> Self {
         Self {
@@ -1161,35 +1029,9 @@ impl Default for StatusArgs {
         }
     }
 }
-// Receipt-free long-poll over the owner's in-memory change clock (#243).
-args!(ConfigGetArgs {});
 args!(ConfigAdoptArgs {
     expected_hash: String
 });
-args!(DocsSourceListArgs {});
-args!(DocsSourceAddArgs {
-    name: String,
-    path: String,
-    expected_hash: String
-});
-args!(DocsSourceRemoveArgs {
-    name: String,
-    expected_hash: String
-});
-args!(ConfigSetArgs {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    expected_hash: Option<String>,
-    changes: Vec<ConfigChange>
-});
-/// One named change to the configuration file. `field` is a TOML dotted key;
-/// a missing or null `value` removes the key so its default applies again.
-#[derive(Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ConfigChange {
-    pub field: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub value: Option<Value>,
-}
 /// A value may be a header or environment value, so Debug shows only its name.
 impl std::fmt::Debug for ConfigChange {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -1199,13 +1041,6 @@ impl std::fmt::Debug for ConfigChange {
             .finish()
     }
 }
-/// The key is write-only: Debug and every reply leave it out.
-#[derive(Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct CredentialsSetArgs {
-    pub connection: String,
-    pub value: String,
-}
 impl std::fmt::Debug for CredentialsSetArgs {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("CredentialsSetArgs")
@@ -1213,31 +1048,6 @@ impl std::fmt::Debug for CredentialsSetArgs {
             .field("value", &"[redacted]")
             .finish()
     }
-}
-args!(CredentialsClearArgs { connection: String });
-/// Test a saved connection by `connection`, or a candidate that is not saved by
-/// `base_url` (with optional `api`, `api_key` or `api_key_env`, `api_key_header`,
-/// `ssl_verify`). Exactly one of the two forms.
-#[derive(Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ConnectionTestArgs {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub connection: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub base_url: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub api: Option<crate::config::Api>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub api_key: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub api_key_env: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub api_key_header: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ssl_verify: Option<bool>,
-    /// Opt in to one paid synthetic conversation POST after the catalog GET.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub post_model: Option<String>,
 }
 impl std::fmt::Debug for ConnectionTestArgs {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -1253,7 +1063,6 @@ impl std::fmt::Debug for ConnectionTestArgs {
             .finish()
     }
 }
-args!(EventsWaitArgs { #[serde(default, skip_serializing_if="Option::is_none")] change_cursor: Option<String>, #[serde(default, skip_serializing_if="Vec::is_empty")] thread_ids: Vec<String>, #[serde(default = "timeout_ms")] timeout_ms: u64, #[serde(default, skip_serializing_if="std::ops::Not::not")] include_text: bool, #[serde(default, skip_serializing_if="std::ops::Not::not")] include_reasoning_activity: bool, #[serde(default, skip_serializing_if="std::ops::Not::not")] include_output: bool });
 record!(EventChange {
     thread_id: String,
     seq: u64
@@ -1358,57 +1167,11 @@ impl EventCursor {
         Ok(value)
     }
 }
-args!(WaitArgs { conditions: Vec<WaitCondition>, #[serde(default = "timeout_ms")] timeout_ms: u64, #[serde(default, skip_serializing_if="Option::is_none")] settlement_cursor: Option<String> });
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
-pub enum WaitCondition {
-    MessageDelivered {
-        message_id: String,
-    },
-    ReplyReceived {
-        message_id: String,
-    },
-    ThreadSettled {
-        thread_ids: Vec<String>,
-        states: Vec<String>,
-    },
-    TurnCompleted {
-        turn_id: String,
-    },
-    RunEnded {
-        run_id: String,
-    },
-    ShellEnded {
-        execution_id: String,
-    },
-    ShellOutput {
-        execution_id: String,
-        cursor: String,
-    },
-}
 
 pub const DRAFT_IMAGE_CHUNK_BYTES: usize = 1024 * 1024;
 
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
-pub enum DraftImageAction {
-    Begin {
-        encoded_bytes: u64,
-    },
-    Append {
-        upload_id: String,
-        offset: u64,
-        base64: String,
-    },
-    Commit {
-        upload_id: String,
-    },
-    Release {
-        attachment_id: String,
-    },
-}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -1424,15 +1187,6 @@ record!(DraftImageAttachment {
     path: std::path::PathBuf
 });
 
-#[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema, clap::ValueEnum,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum DraftListKind {
-    #[default]
-    Restorable,
-    Submitted,
-}
 record!(DraftListFilters { thread_id: Option<String>, kind: DraftListKind });
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -1476,9 +1230,6 @@ record!(DraftSaveResult {
     anchor_refusal: Option<DraftAnchorRefusal>,
 });
 
-args!(OwnerShutdownArgs {
-    instance_id: String
-});
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "command", content = "args")]
@@ -2610,7 +2361,6 @@ record!(SearchMatch {
     distance: f64
 });
 record!(AttachmentDetails { source_node_id: String, delivery_status: String, attachment_id: String, thread_id: String, path: String, kind: AttachmentKind, selected: bool, managed: bool, #[serde(default, skip_serializing_if = "Option::is_none")] unavailable_reason: Option<String> });
-args!(#[derive(Default)] IndexProbeArgs { #[serde(default, skip_serializing_if = "Option::is_none")] dimensions: Option<usize> });
 record!(IndexStatus { #[serde(default)] auto_history: bool, auto_kinds: Vec<String>, #[serde(default)] held_auto_history: u64, #[serde(default, skip_serializing_if = "Option::is_none")] space_id: Option<String>, pending: u64, running: u64, done: u64, failed: u64, paused: bool, #[serde(default, skip_serializing_if = "Option::is_none")] #[schemars(description = "Owner classification of the saved index pause; absent when no pause is saved.")] pause_kind: Option<crate::index::PauseReason>, #[serde(default, skip_serializing_if = "Option::is_none")] reason: Option<String>, paused_at: Option<String>, pause_id: Option<String>, spaces: Vec<IndexSpaceStatus>, spaces_total: u64, spaces_truncated: bool, probes: Vec<IndexProbeObservation>, #[serde(default, skip_serializing_if = "Option::is_none")] shrink: Option<IndexShrinkStatus>, #[serde(default, skip_serializing_if = "Option::is_none")] retained_vector_payload_bytes: Option<u64>, #[serde(default, skip_serializing_if = "Option::is_none")] coverage_window: Option<IndexCoverageWindow> });
 record!(
     /// Current per-source coverage for one bounded window of the selected scope.
@@ -2638,23 +2388,7 @@ record!(IndexUnverifiedSource {
     reason: IndexUnverifiedReason
 });
 record!(IndexSpaceStatus { space_id: String, connection: String, model: String, dimension: usize, requested_dimensions: Option<usize>, segments: u64, vector_payload_bytes: u64, state: String, selected: bool, #[serde(default, skip_serializing_if = "Option::is_none")] int8_scale: Option<f64>, #[serde(default, skip_serializing_if = "Option::is_none")] retained_remove_with: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] partial: Option<bool> });
-args!(IndexRemoveArgs {
-    space_id: String,
-    #[serde(default)]
-    dry_run: bool
-});
 record!(IndexShrinkStatus { source_space: String, target_space: Option<String>, phase: String, source_segments: u64, target_segments: u64, started_at: String, error: Option<Value> });
-args!(
-    #[derive(Default)]
-    IndexShrinkArgs {
-        #[serde(default)]
-        dry_run: bool,
-        #[serde(default)]
-        cancel: bool,
-        #[serde(default)]
-        revert: bool
-    }
-);
 record!(IndexProbeObservation { connection: String, model: String, requested_dimensions: Option<usize>, dimension: Option<usize>, checked_at: String, success: bool, error: Option<Value> });
 record!(StorageAdvisory {
     reason: StorageAdvisoryReason,
