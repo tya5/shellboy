@@ -346,6 +346,7 @@ impl RecoveryTimings {
                 None,
                 None,
                 None,
+                None,
             );
         }
     }
@@ -362,6 +363,10 @@ pub(crate) struct StartupStageTrace {
     boot_identity: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     uptime_estimate_seconds: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub instance_id: Option<uuid::Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub completed_check: Option<crate::startup::CompletedCheck>,
 }
 
 #[derive(Serialize)]
@@ -509,10 +514,12 @@ struct Shared {
 #[derive(Clone)]
 pub struct Diagnostics {
     shared: Arc<Shared>,
+    startup_instance: Option<uuid::Uuid>,
 }
 impl Diagnostics {
     pub(crate) fn disabled() -> Self {
         Self {
+            startup_instance: None,
             shared: Arc::new(Shared {
                 sender: Mutex::new(None),
                 join: Mutex::new(None),
@@ -646,6 +653,7 @@ impl Diagnostics {
             health.failed.store(true, Ordering::Release);
         }
         Self {
+            startup_instance: None,
             shared: Arc::new(Shared {
                 sender: Mutex::new(Some(sender)),
                 join: Mutex::new(join),
@@ -1122,19 +1130,27 @@ impl Diagnostics {
             rate_limit: None,
         });
     }
+    pub(crate) fn with_startup_instance(mut self, instance: uuid::Uuid) -> Self {
+        self.startup_instance = Some(instance);
+        self
+    }
     pub(crate) fn record_startup_stage(
         &self,
         stage: crate::shared::startup::StartupStage,
         elapsed: std::time::Duration,
         migration_version: Option<u32>,
     ) {
-        self.record_startup_stage_named(
-            StartupStageName::Stage(stage),
-            elapsed,
-            migration_version,
-            None,
-            None,
-        );
+        self.record_startup_stage_detail(stage, elapsed, migration_version, None);
+    }
+
+    pub(crate) fn record_startup_stage_detail(
+        &self,
+        stage: crate::shared::startup::StartupStage,
+        elapsed: std::time::Duration,
+        migration_version: Option<u32>,
+        completed_check: Option<crate::startup::CompletedCheck>,
+    ) {
+        self.record_startup_stage_named(StartupStageName::Stage(stage), elapsed, migration_version, None, None, completed_check);
     }
 
     pub(crate) fn record_startup_owner_lock(
@@ -1149,6 +1165,7 @@ impl Diagnostics {
             None,
             boot_identity,
             uptime_estimate_seconds,
+            None,
         );
     }
 
@@ -1159,6 +1176,7 @@ impl Diagnostics {
         migration_version: Option<u32>,
         boot_identity: Option<String>,
         uptime_estimate_seconds: Option<u64>,
+        completed_check: Option<crate::startup::CompletedCheck>,
     ) {
         self.enqueue_record(Record {
             event: DiagnosticEvent::StartupStage,
@@ -1185,6 +1203,8 @@ impl Diagnostics {
                 boot_identity,
                 uptime_estimate_seconds,
                 app_version: env!("CARGO_PKG_VERSION"),
+                instance_id: self.startup_instance,
+                completed_check,
             }),
         });
     }

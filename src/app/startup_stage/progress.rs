@@ -68,6 +68,21 @@ pub struct Migration {
     pub total: u32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum EstimateSource {
+    #[serde(rename = "last_check")]
+    LastCheck,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+struct CheckInputs {
+    prior_activity: u64,
+    prior_ms: u64,
+    prior_pages: u64,
+    current_pages: u64,
+    elapsed_ms: u64,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Record {
     pub version: u8,
@@ -90,6 +105,12 @@ pub struct Record {
     pub estimated_fraction_done: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub estimated_remaining_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub estimate_source: Option<EstimateSource>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    check_inputs: Option<CheckInputs>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    settlement_elapsed_ms: Option<u64>,
 }
 
 #[derive(Clone)]
@@ -104,6 +125,7 @@ struct State {
     record: Record,
     last_write: Instant,
     settlement_started: Option<Instant>,
+    check: Option<CheckEstimate>,
 }
 
 impl Publisher {
@@ -129,6 +151,9 @@ impl Publisher {
             previous_migration_ms: None,
             estimated_fraction_done: None,
             estimated_remaining_ms: None,
+            estimate_source: None,
+            check_inputs: None,
+            settlement_elapsed_ms: None,
         };
         publish(&directory, &record);
         Self(Arc::new(Shared {
@@ -139,6 +164,7 @@ impl Publisher {
                 record,
                 last_write: Instant::now(),
                 settlement_started: None,
+                check: None,
             }),
         }))
     }
@@ -162,6 +188,7 @@ impl Publisher {
         state.record.migration = migration;
         state.record.settlement = None;
         state.settlement_started = None;
+        state.check = None;
         state.record.previous_stage_ms = self.0.previous.stage(stage);
         state.record.previous_migration_ms =
             migration.and_then(|m| self.0.previous.migration(m.version));
@@ -171,10 +198,35 @@ impl Publisher {
         }
     }
 
+    pub(crate) fn begin_check(&self, database: crate::startup::DatabaseIdentity, page_count: u64) {
+        let Ok(mut state) = self.0.state.lock() else {
+            return;
+        };
+        if let Some((prior, prior_ms)) = self.0.previous.check(state.record.stage)
+            && prior.database == database
+            && prior.page_count > 0
+            && page_count > 0
+        {
+            state.check = Some(CheckEstimate {
+                inputs: CheckInputs {
+                    prior_activity: prior.activity,
+                    prior_ms,
+                    prior_pages: prior.page_count,
+                    current_pages: page_count,
+                    elapsed_ms: 0,
+                },
+                started: Instant::now(),
+            });
+        }
+    }
+
     pub(crate) fn sample(&self, work: Work) {
         let Ok(mut state) = self.0.state.lock() else {
             return;
         };
+        if !accepts_work(state.record.stage, work) {
+            return;
+        }
         let previous = if work.unit == Unit::StagedCaptureThreads {
             if state.settlement_started.is_none() {
                 state.settlement_started = Some(Instant::now());
@@ -208,25 +260,132 @@ impl Publisher {
     }
 }
 
+struct CheckEstimate {
+    inputs: CheckInputs,
+    started: Instant,
+}
+impl CheckInputs {
+    fn estimate(&self, activity: u64) -> (Option<f64>, u64) {
+        let page_ratio = self.current_pages as f64 / self.prior_pages as f64;
+        let fraction = (self.prior_activity > 0).then(|| {
+            (activity as f64 / (self.prior_activity as f64 * page_ratio)).min(1.0 - f64::EPSILON)
+        });
+        let remaining =
+            (self.prior_ms as f64 * page_ratio - self.elapsed_ms as f64).max(0.0) as u64;
+        (fraction, remaining)
+    }
+}
+
+fn elapsed_ms(at: Instant) -> u64 {
+    u64::try_from(at.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
 fn refresh_estimate(state: &mut State) {
-    let (fraction, remaining) = if let Some(migration) = state.record.migration {
-        // The current migration has not committed; versions are not equal-cost.
-        estimate(
-            u64::from(migration.current - 1),
-            Some(u64::from(migration.total)),
-            None,
-        )
-    } else if let Some(work) = state.record.settlement {
-        estimate(
-            work.done,
-            work.total,
-            state.settlement_started.map(|at| at.elapsed()),
-        )
-    } else {
-        (None, None)
-    };
+    state.record.check_inputs = state
+        .check
+        .as_ref()
+        .filter(|_| state.record.work.is_some())
+        .map(|check| CheckInputs {
+            elapsed_ms: elapsed_ms(check.started),
+            ..check.inputs
+        });
+    state.record.settlement_elapsed_ms = state.settlement_started.map(elapsed_ms);
+    let (fraction, remaining, source) = state.record.estimates();
     state.record.estimated_fraction_done = fraction;
     state.record.estimated_remaining_ms = remaining;
+    state.record.estimate_source = source;
+}
+
+impl Record {
+    fn estimates(&self) -> (Option<f64>, Option<u64>, Option<EstimateSource>) {
+        if let (Some(check), Some(work)) = (&self.check_inputs, self.work) {
+            let (fraction, remaining) = check.estimate(work.done);
+            (fraction, Some(remaining), Some(EstimateSource::LastCheck))
+        } else if let Some(migration) = self.migration {
+            // The current migration has not committed; versions are not equal-cost.
+            let (fraction, _) = estimate(
+                u64::from(migration.current.saturating_sub(1)),
+                Some(u64::from(migration.total)),
+                None,
+            );
+            (fraction, None, None)
+        } else if let Some(work) = self.settlement {
+            let (fraction, remaining) = estimate(
+                work.done,
+                work.total,
+                self.settlement_elapsed_ms.map(Duration::from_millis),
+            );
+            (fraction, remaining, None)
+        } else {
+            (None, None, None)
+        }
+    }
+
+    fn valid(&self) -> bool {
+        self.version == 1
+            && !self.instance_id.is_nil()
+            && self.stage_started_at_ms > 0
+            && self.last_progress_at_ms >= self.stage_started_at_ms
+            && self.interruption == self.stage.into()
+            && self.migration.is_none_or(|m| {
+                self.stage == StartupStage::DatabaseMigration
+                    && (1..=m.total).contains(&m.current)
+                    && m.version > 0
+            })
+            && (self.previous_migration_ms.is_none() || self.migration.is_some())
+            && self.work.is_none_or(|work| {
+                work.unit != Unit::StagedCaptureThreads && accepts_work(self.stage, work)
+            })
+            && self.settlement.is_none_or(|work| {
+                work.unit == Unit::StagedCaptureThreads && accepts_work(self.stage, work)
+            })
+            && (self.settlement_elapsed_ms.is_none() || self.settlement.is_some())
+            && self.check_inputs.as_ref().is_none_or(|check| {
+                self.work.is_some_and(|work| work.unit == Unit::CacheMisses)
+                    && check.prior_pages > 0
+                    && check.current_pages > 0
+            })
+            && {
+                let (fraction, remaining, source) = self.estimates();
+                // Permit a one-ULP JSON roundtrip difference, not an invented fraction.
+                let fraction_matches = match (fraction, self.estimated_fraction_done) {
+                    (Some(expected), Some(actual)) => {
+                        actual.is_finite()
+                            && (0.0..=1.0).contains(&actual)
+                            && (source.is_none() || actual < 1.0)
+                            && expected.to_bits().abs_diff(actual.to_bits()) <= 1
+                    }
+                    (None, None) => true,
+                    _ => false,
+                };
+                fraction_matches
+                    && self.estimated_remaining_ms == remaining
+                    && self.estimate_source == source
+            }
+    }
+}
+
+fn accepts_work(stage: StartupStage, work: Work) -> bool {
+    match work.unit {
+        Unit::CacheMisses => {
+            matches!(
+                stage,
+                StartupStage::DatabaseForeignKeys | StartupStage::DatabaseQuickCheck
+            ) && work.total.is_none()
+        }
+        Unit::SqliteProgressCallbacks => {
+            matches!(
+                stage,
+                StartupStage::DatabaseMigration | StartupStage::InterruptedWork
+            ) && work.total.is_none()
+        }
+        Unit::StagedCaptureThreads => {
+            stage == StartupStage::InterruptedWork
+                && work
+                    .total
+                    .is_some_and(|total| total > 0 && work.done <= total)
+        }
+    }
 }
 
 fn estimate(
@@ -250,7 +409,9 @@ fn estimate(
 }
 
 fn publish(directory: &Path, record: &Record) {
-    publish_json(directory, FILE, "startup-progress.tmp", MAX_BYTES, record);
+    if record.valid() {
+        publish_json(directory, FILE, "startup-progress.tmp", MAX_BYTES, record);
+    }
 }
 
 pub async fn read_progress(directory: &Path) -> Option<Record> {
@@ -265,36 +426,7 @@ pub async fn read_progress(directory: &Path) -> Option<Record> {
             return None;
         }
         let record: Record = serde_json::from_slice(&bytes).ok()?;
-        (record.version == 1
-            && !record.instance_id.is_nil()
-            && record.stage_started_at_ms > 0
-            && record.last_progress_at_ms >= record.stage_started_at_ms
-            && record.interruption == record.stage.into()
-            && record.migration.is_none_or(|m| {
-                record.stage == StartupStage::DatabaseMigration
-                    && (1..=m.total).contains(&m.current)
-                    && m.version > 0
-            })
-            && record
-                .work
-                .is_none_or(|w| w.unit != Unit::StagedCaptureThreads && w.total.is_none())
-            && record.settlement.is_none_or(|w| {
-                record.stage == StartupStage::InterruptedWork
-                    && w.unit == Unit::StagedCaptureThreads
-                    && w.total.is_some_and(|total| w.done <= total)
-            })
-            && record.estimated_fraction_done.is_none_or(|value| {
-                (0.0..=1.0).contains(&value)
-                    && (record.migration.is_some()
-                        || record
-                            .settlement
-                            .is_some_and(|w| w.total.is_some_and(|n| n > 0)))
-            })
-            && record.estimated_remaining_ms.is_none_or(|_| {
-                record.estimated_fraction_done.is_some()
-                    && record.settlement.is_some_and(|w| w.done >= 2)
-            }))
-        .then_some(record)
+        record.valid().then_some(record)
     })
     .await
     .ok()?
@@ -313,6 +445,57 @@ mod tests {
             std::fs::write(&path, bytes).unwrap();
             assert!(read_progress(directory.path()).await.is_none());
         }
+    }
+
+    #[tokio::test]
+    async fn reader_rejects_incompatible_work_and_invented_fraction() {
+        let directory = tempfile::tempdir().unwrap();
+        let lock = super::super::super::OwnerLock::acquire(directory.path()).unwrap();
+        let publisher = Publisher::new(lock, directory.path().into(), uuid::Uuid::new_v4());
+        let path = directory.path().join(FILE);
+        publisher.stage(StartupStage::Endpoint, None);
+        let mut record: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        record["work"] = serde_json::json!({"unit":"cache_misses","done":10});
+        std::fs::write(&path, record.to_string()).unwrap();
+        assert!(read_progress(directory.path()).await.is_none());
+
+        publisher.stage(
+            StartupStage::DatabaseMigration,
+            Some(Migration {
+                version: 84,
+                current: 2,
+                total: 4,
+            }),
+        );
+        assert_eq!(
+            read_progress(directory.path())
+                .await
+                .unwrap()
+                .estimated_fraction_done,
+            Some(0.25)
+        );
+        let mut record: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        record["estimated_fraction_done"] = serde_json::json!(0.75);
+        std::fs::write(&path, record.to_string()).unwrap();
+        assert!(read_progress(directory.path()).await.is_none());
+    }
+
+    #[test]
+    fn last_check_estimate_scales_activity_and_time_and_never_claims_completion() {
+        let mut estimate = CheckInputs {
+            prior_activity: 100,
+            prior_ms: 4000,
+            prior_pages: 20,
+            current_pages: 40,
+            elapsed_ms: 2000,
+        };
+        assert_eq!(estimate.estimate(50), (Some(0.25), 6000));
+        estimate.elapsed_ms = 9000;
+        let (fraction, remaining) = estimate.estimate(300);
+        assert!(fraction.unwrap() < 1.0);
+        assert_eq!(remaining, 0);
     }
 
     #[test]

@@ -66,6 +66,8 @@ struct Record {
     elapsed_ms: u64,
     migration_version: Option<u32>,
     app_version: Option<String>,
+    completed_check: Option<CompletedCheck>,
+    instance_id: Option<uuid::Uuid>,
 }
 
 /// Resolve the regular CLI config/data-dir precedence and read logs off the caller thread.
@@ -172,16 +174,86 @@ fn summarize(data_dir: &Path, last: usize) -> std::io::Result<Value> {
     }))
 }
 
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+pub(crate) struct CompletedCheck {
+    pub activity: u64,
+    pub page_count: u64,
+    pub database: DatabaseIdentity,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct DatabaseIdentity {
+    volume: u64,
+    file: u64,
+    created_ms: Option<u64>,
+}
+
+pub(crate) fn database_identity(path: &Path) -> Option<DatabaseIdentity> {
+    // On Unix, never open/close an auxiliary descriptor to a database that
+    // SQLite has open: closing it could release process-wide record locks.
+    #[cfg(unix)]
+    let metadata = std::fs::symlink_metadata(path).ok()?;
+    #[cfg(windows)]
+    let handle = crate::app::startup_stage::bounded_open(path, u64::MAX)?;
+    #[cfg(windows)]
+    let metadata = handle.metadata().ok()?;
+    if !metadata.is_file() {
+        return None;
+    }
+    let created_ms = metadata.created().ok().and_then(|time| {
+        u64::try_from(time.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis()).ok()
+    });
+    #[cfg(unix)]
+    let (volume, file) = {
+        use std::os::unix::fs::MetadataExt;
+        (metadata.dev(), metadata.ino())
+    };
+    #[cfg(windows)]
+    let (volume, file) = {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::{
+            BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+        };
+        let mut info = std::mem::MaybeUninit::<BY_HANDLE_FILE_INFORMATION>::uninit();
+        // The file remains open for this metadata-only call.
+        if unsafe { GetFileInformationByHandle(handle.as_raw_handle(), info.as_mut_ptr()) } == 0 {
+            return None;
+        }
+        let info = unsafe { info.assume_init() };
+        (
+            u64::from(info.dwVolumeSerialNumber),
+            (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow),
+        )
+    };
+    (file != 0).then_some(DatabaseIdentity {
+        volume,
+        file,
+        created_ms,
+    })
+}
+
 /// Only diagnostic facts from starts ending in a successful endpoint bind.
 #[derive(Default)]
 pub(crate) struct PriorDurations {
     stages: std::collections::BTreeMap<String, u64>,
     migrations: std::collections::BTreeMap<u32, u64>,
+    checks: [Option<(CompletedCheck, u64)>; 2],
 }
 impl PriorDurations {
     pub(crate) fn stage(&self, stage: crate::shared::startup::StartupStage) -> Option<u64> {
         let key = serde_json::to_value(stage).ok()?;
         self.stages.get(key.as_str()?).copied()
+    }
+    pub(crate) fn check(
+        &self,
+        stage: crate::shared::startup::StartupStage,
+    ) -> Option<(CompletedCheck, u64)> {
+        use crate::shared::startup::StartupStage::*;
+        match stage {
+            DatabaseForeignKeys => self.checks[0],
+            DatabaseQuickCheck => self.checks[1],
+            _ => None,
+        }
     }
     pub(crate) fn migration(&self, version: u32) -> Option<u64> {
         self.migrations.get(&version).copied()
@@ -192,18 +264,24 @@ pub(crate) fn prior_durations(data_dir: &Path) -> PriorDurations {
     const PER_FILE: usize = 5 * 1024 * 1024;
     let directory = data_dir.join("logs");
     let mut result = PriorDurations::default();
+    let database = database_identity(&data_dir.join("shellboy.db"));
     let mut records = Vec::new();
     let mut tainted = false;
     for name in ["shellboy.log", "shellboy.log.1", "shellboy.log.2"] {
         let Some(file) = crate::app::startup_stage::bounded_open(&directory.join(name), u64::MAX)
         else {
+            records.clear();
+            tainted = false;
             continue;
         };
-        let Ok(Some((lines, _, _))) = read_tail(file, PER_FILE) else {
+        let Ok(Some((lines, _, truncated))) = read_tail(file, PER_FILE) else {
+            records.clear();
+            tainted = false;
             continue;
         };
         for line in lines {
             if line.len() > 4096 {
+                tainted = true;
                 continue;
             }
             let record = match parse_record(line) {
@@ -214,6 +292,19 @@ pub(crate) fn prior_durations(data_dir: &Path) -> PriorDurations {
                     continue;
                 }
             };
+            if let Some(check) = record.completed_check
+                && Some(check.database) == database
+                && check.page_count > 0
+            {
+                let slot = match record.stage.as_str() {
+                    "database_foreign_keys" => Some(&mut result.checks[0]),
+                    "database_quick_check" => Some(&mut result.checks[1]),
+                    _ => None,
+                };
+                if let Some(slot) = slot {
+                    slot.get_or_insert((check, record.elapsed_ms));
+                }
+            }
             let start = record.stage == "configuration";
             if records.len() < (crate::storage::SCHEMA_VERSION as usize + 20) {
                 records.push(record);
@@ -223,7 +314,13 @@ pub(crate) fn prior_durations(data_dir: &Path) -> PriorDurations {
             if !start {
                 continue;
             }
-            if !tainted && records.first().is_some_and(|r| r.stage == "endpoint") {
+            if !tainted
+                && records.first().is_some_and(|r| r.stage == "endpoint")
+                && records
+                    .first()
+                    .and_then(|r| r.instance_id)
+                    .is_some_and(|id| records.iter().all(|r| r.instance_id == Some(id)))
+            {
                 records.reverse();
                 let launch = build_launch(std::mem::take(&mut records));
                 if !launch.incomplete {
@@ -241,6 +338,10 @@ pub(crate) fn prior_durations(data_dir: &Path) -> PriorDurations {
                     }
                 }
             }
+            records.clear();
+            tainted = false;
+        }
+        if truncated {
             records.clear();
             tainted = false;
         }
@@ -329,7 +430,17 @@ fn parse_record(line: Vec<u8>) -> Result<Option<Record>, ()> {
         .get("migration_version")
         .and_then(Value::as_u64)
         .and_then(|value| u32::try_from(value).ok());
+    let completed_check = details
+        .get("completed_check")
+        .and_then(|value| serde_json::from_value(value.clone()).ok());
+    let instance_id = details
+        .get("instance_id")
+        .and_then(Value::as_str)
+        .and_then(|id| uuid::Uuid::parse_str(id).ok())
+        .filter(|id| !id.is_nil());
     Ok(Some(Record {
+        completed_check,
+        instance_id,
         at: at.to_owned(),
         stage: stage.to_owned(),
         elapsed_ms,
@@ -403,6 +514,94 @@ mod tests {
     use tempfile::tempdir;
 
     #[test]
+    fn newest_completed_check_matches_database_and_kind_without_a_ready_endpoint() {
+        use crate::shared::startup::StartupStage::{DatabaseForeignKeys, DatabaseQuickCheck};
+        let root = tempdir().unwrap();
+        let directory = root.path().join("logs");
+        fs::create_dir_all(&directory).unwrap();
+        let db = root.path().join("shellboy.db");
+        fs::write(&db, b"fixture identity").unwrap();
+        let database = database_identity(&db).unwrap();
+        let row = |stage, duration, activity, database| {
+            let mut row: Value =
+                serde_json::from_str(&line("2026-12-02T00:00:00Z", stage, duration, None)).unwrap();
+            row["startup_stage"]["completed_check"] = json!(CompletedCheck {
+                activity,
+                page_count: 900,
+                database
+            });
+            row.to_string() + "\n"
+        };
+        let other = root.path().join("other.db");
+        fs::write(&other, b"different identity").unwrap();
+        fs::write(
+            directory.join("shellboy.log.1"),
+            row("database_quick_check", 10, 100, database),
+        )
+        .unwrap();
+        let mut current = row("database_quick_check", 20, 150, database);
+        current.push_str(&row("database_foreign_keys", 30, 200, database));
+        current.push_str(&row(
+            "database_quick_check",
+            40,
+            300,
+            database_identity(&other).unwrap(),
+        ));
+        current.push_str(&line(
+            "2026-12-02T00:00:00Z",
+            "database_quick_check",
+            99,
+            None,
+        ));
+        fs::write(directory.join("shellboy.log"), current).unwrap();
+        let prior = prior_durations(root.path());
+        let (quick, duration) = prior.check(DatabaseQuickCheck).unwrap();
+        assert_eq!((quick.activity, quick.page_count, duration), (150, 900, 20));
+        let (foreign_keys, duration) = prior.check(DatabaseForeignKeys).unwrap();
+        assert_eq!((foreign_keys.activity, duration), (200, 30));
+        assert_eq!(prior.stage(DatabaseQuickCheck), None);
+    }
+
+    #[test]
+    fn prior_durations_do_not_join_different_launches_or_bridge_a_missing_rotation() {
+        use crate::shared::startup::StartupStage::Database;
+        let root = tempdir().unwrap();
+        let directory = root.path().join("logs");
+        fs::create_dir_all(&directory).unwrap();
+        let early = [
+            "configuration",
+            "owner_lock",
+            "database",
+            "interrupted_work",
+        ];
+        let late = ["control", "endpoint"];
+        let rows = |stages: &[&str], id| {
+            stages
+                .iter()
+                .map(|stage| {
+                    let mut row: Value =
+                        serde_json::from_str(&line("2026-12-02T00:00:00Z", stage, 1, None))
+                            .unwrap();
+                    row["startup_stage"]["instance_id"] = json!(id);
+                    row.to_string() + "\n"
+                })
+                .collect::<String>()
+        };
+        let instance = uuid::Uuid::new_v4();
+        fs::write(directory.join("shellboy.log"), rows(&late, instance)).unwrap();
+        fs::write(directory.join("shellboy.log.2"), rows(&early, instance)).unwrap();
+        assert_eq!(prior_durations(root.path()).stage(Database), None);
+        fs::write(
+            directory.join("shellboy.log.1"),
+            rows(&early, uuid::Uuid::new_v4()),
+        )
+        .unwrap();
+        assert_eq!(prior_durations(root.path()).stage(Database), None);
+        fs::write(directory.join("shellboy.log.1"), rows(&early, instance)).unwrap();
+        assert_eq!(prior_durations(root.path()).stage(Database), Some(1));
+    }
+
+    #[test]
     fn prior_stage_durations_exclude_aborted_launches_and_keep_previous_migration() {
         use crate::shared::startup::StartupStage;
         let root = tempdir().unwrap();
@@ -410,14 +609,39 @@ mod tests {
         fs::create_dir_all(&directory).unwrap();
         let at = "2026-12-02T00:00:00Z";
         let complete = |quick, migration| {
-            let mut rows = vec![line(at, "configuration", 1, None), line(at, "owner_lock", 2, None), line(at, "database", 3, None)];
-            if migration { rows.push(line(at, "database_migration", 31, Some(84))); }
-            rows.extend([line(at, "database_quick_check", quick, None), line(at, "interrupted_work", 4, None), line(at, "control", 5, None), line(at, "endpoint", 6, None)]);
-            rows.join("\n") + "\n"
+            let mut rows = vec![
+                line(at, "configuration", 1, None),
+                line(at, "owner_lock", 2, None),
+                line(at, "database", 3, None),
+            ];
+            if migration {
+                rows.push(line(at, "database_migration", 31, Some(84)));
+            }
+            rows.extend([
+                line(at, "database_quick_check", quick, None),
+                line(at, "interrupted_work", 4, None),
+                line(at, "control", 5, None),
+                line(at, "endpoint", 6, None),
+            ]);
+            let instance = uuid::Uuid::new_v4();
+            rows.into_iter()
+                .map(|row| {
+                    let mut row: Value = serde_json::from_str(&row).unwrap();
+                    row["startup_stage"]["instance_id"] = json!(instance);
+                    row.to_string() + "\n"
+                })
+                .collect::<String>()
         };
         fs::write(directory.join("shellboy.log.1"), complete(10, true)).unwrap();
-        let aborted = line(at, "configuration", 1, None) + "\n" + &line(at, "database_quick_check", 90, None) + "\n";
-        fs::write(directory.join("shellboy.log"), complete(20, false) + &aborted).unwrap();
+        let aborted = line(at, "configuration", 1, None)
+            + "\n"
+            + &line(at, "database_quick_check", 90, None)
+            + "\n";
+        fs::write(
+            directory.join("shellboy.log"),
+            complete(20, false) + &aborted,
+        )
+        .unwrap();
         let prior = prior_durations(root.path());
         assert_eq!(prior.stage(StartupStage::DatabaseQuickCheck), Some(20));
         assert_eq!(prior.migration(84), Some(31));

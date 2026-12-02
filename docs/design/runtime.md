@@ -29,16 +29,27 @@ work may publish; in-stage writes are throttled to at most one per second.
 Missing, invalid and old records are unknown or historical observations, never
 proof of liveness or a stall. There is no pre-ready IPC and no extra timer.
 
-SQLite checks can report cumulative cache misses for that stage, not unique
-pages or a page fraction. Migrations report progress callbacks and the known
+SQLite checks report cache-miss activity since stage start, not unique pages.
+A successful check logs total activity, duration, and `PRAGMA main.page_count`.
+From the bounded rotating logs, Core retains only the latest observation per
+check kind that matches the current database file identity. With that baseline,
+scale the prior activity and duration by current pages divided by prior pages.
+The estimate divides current activity by scaled prior activity (strictly below
+1 during the check). Remaining time is scaled prior duration minus elapsed,
+floored at zero. `estimate_source: "last_check"` identifies this as an estimate
+from the last check, not measured page coverage. Without a baseline, neither
+check estimate is present; if the prior activity was zero, only time can be
+estimated. Migrations report progress callbacks and the known
 version count; completed version count is not a time estimate. Interrupted-work
 settlement reports callback activity while the transaction works and measured
 the count of Threads whose staged captures were consumed, with a known total during that pass. Fraction and
 remaining estimates refer to the indicated work unit, not whole-start progress.
-The remaining estimate requires at least two items and one second of elapsed
+The staged-capture remaining estimate requires at least two items and one second of elapsed
 measurement; it is omitted when a denominator or rate is not defensible.
-Prior durations are diagnostic facts from successful endpoint-binding sequences,
-not estimates. The reader is bounded to three log files, at most 5 MiB from each,
+Prior stage durations are diagnostic facts, not estimates: a launch must share
+one startup instance ID from configuration through successful endpoint binding.
+Do not assemble a launch across missing, unreadable, or truncated log data.
+The reader is bounded to three log files, at most 5 MiB from each,
 and parses at most 4 KiB per line; missing observations remain unknown.
 
 

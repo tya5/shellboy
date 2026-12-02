@@ -8,7 +8,7 @@ use std::{
 
 mod progress;
 pub(crate) use progress::Publisher;
-pub use progress::{Interruption, Migration, Record, Unit, Work, read_progress};
+pub use progress::{EstimateSource, Interruption, Migration, Record, Unit, Work, read_progress};
 
 const FILE: &str = "startup-stage.json";
 

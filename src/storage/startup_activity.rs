@@ -26,6 +26,48 @@ pub(crate) fn observe<T>(
     )
 }
 
+pub(super) fn check(
+    db: &mut Connection,
+    path: &std::path::Path,
+    publisher: Option<Publisher>,
+    operation: impl FnOnce(&mut Connection) -> Result<(), super::StorageError>,
+) -> Result<Option<(crate::startup::CompletedCheck, std::time::Duration)>, super::StorageError> {
+    use crate::startup::{CompletedCheck, database_identity};
+    if publisher.is_none() {
+        operation(db)?;
+        return Ok(None);
+    }
+    let database = database_identity(path);
+    let pages = |db: &Connection| {
+        db.pragma_query_value(Some("main"), "page_count", |row| row.get::<_, i64>(0))
+            .ok()
+            .and_then(|n| u64::try_from(n).ok())
+            .filter(|&n| n > 0)
+    };
+    let address = unsafe { db.handle() }.expose_provenance();
+    if let (Some(publisher), Some(database), Some(page_count)) = (&publisher, database, pages(db)) {
+        publisher.begin_check(database, page_count);
+    }
+    let baseline = cache_misses(address);
+    let started = std::time::Instant::now();
+    observe(db, publisher, Unit::CacheMisses, operation)?;
+    let elapsed = started.elapsed();
+    let activity = baseline.and_then(|start| cache_misses(address)?.checked_sub(start));
+    Ok(database
+        .zip(activity)
+        .zip(pages(db))
+        .map(|((database, activity), page_count)| {
+            (
+                CompletedCheck {
+                    activity,
+                    page_count,
+                    database,
+                },
+                elapsed,
+            )
+        }))
+}
+
 fn with_callback<T>(
     db: &mut Connection,
     unit: Unit,
