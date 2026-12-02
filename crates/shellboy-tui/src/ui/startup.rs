@@ -358,7 +358,7 @@ fn wait_inner<T>(
             continue;
         }
         let rendered = (|| -> io::Result<bool> {
-            super::termination::check_terminal()?;
+            super::terminal_input::check_terminal()?;
             let progress = *stages.borrow();
             screen.language = progress.language;
             screen.motion = progress.motion;
