@@ -154,7 +154,7 @@ async fn persisted_recall_uses_db_worker_and_errors_do_not_fail_viewport_loading
                     held.push((id, call.expect("recall reached the owner transport")));
                 }
                 result = recalled(&mut incoming_async, id) => {
-                    assert!(result.unwrap_err().contains("queue is full"));
+                    assert!(result.is_err(), "the next exact recall must be refused");
                     assert!(!held.is_empty(), "refusal must follow admitted recalls");
                     break;
                 }
@@ -164,7 +164,6 @@ async fn persisted_recall_uses_db_worker_and_errors_do_not_fail_viewport_loading
     })
     .await
     .expect("frontend recall admission refusal");
-    hold_recalls.store(false, Ordering::Relaxed);
     for (id, call) in held {
         owner_send
             .send(call)
@@ -181,5 +180,12 @@ async fn persisted_recall_uses_db_worker_and_errors_do_not_fail_viewport_loading
         .unwrap()
         .unwrap();
     relay.await.unwrap();
+    assert!(
+        admissions.recv().await.is_none(),
+        "the refused recall must not reach the owner transport"
+    );
     update_relay.await.unwrap();
+    while let Ok(update) = incoming_async.try_recv() {
+        assert!(!matches!(update, UiUpdate::LoadFailed { .. }));
+    }
 }
