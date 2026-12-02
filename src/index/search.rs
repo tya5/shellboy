@@ -107,15 +107,7 @@ impl IndexService {
                 ));
             }
         }
-        let clients = self.clients.snapshot();
-        // Query identity validation and the HTTP client must describe one generation.
-        let mut config = (*self.config).clone();
-        config.connections = clients.connections.clone();
-        if let Some(name) = &self.config.embedding.connection
-            && let Some(definition) = self.config.connections.get(name)
-        {
-            config.connections.insert(name.clone(), definition.clone());
-        }
+        let connections = self.embedding_connections();
         let space = self
             .database
             .call(move |db| {
@@ -123,28 +115,28 @@ impl IndexService {
                 let space = meta(&tx, IndexKeys::ACTIVE_SPACE)?
                     .map(|id| load_space(&tx, &id))
                     .transpose()?.flatten();
-                if let Some(space) = &space {
-                    if !config.connections.contains_key(&space.profile) {
-                        return Err(StorageError::from(err(ErrorCode::ConfigInvalid,
-                            "Selected index space connection is not configured")));
-                    }
+                let selected = if let Some(space) = space {
+                    let selection = connections.resolve(&space.profile).map_err(|_| {
+                        StorageError::from(err(ErrorCode::ConfigInvalid, "Selected index space connection is not configured"))
+                    })?;
                     let marker = meta(&tx, &IndexKeys::query_profile(&space.id))?;
-                    identity::query_profile_key(&config, &space.profile, &space.model,
+                    identity::query_profile_key_for_connection(&selection.definition, &space.profile, &space.model,
                         marker.as_deref().unwrap_or("")).ok_or_else(|| StorageError::from(err(
                             ErrorCode::InvalidState,
                             "Index query fingerprint is missing or incompatible; explicitly rebuild with the intended embedding configuration")))?;
-                }
+                    Some((space, selection.client))
+                } else {
+                    None
+                };
                 tx.commit()?;
-                Ok(space)
+                Ok(selected)
             })
             .await
             .map_err(db_error)?;
-        let Some(space) = space else {
+        let Some((space, client)) = space else {
             return Ok(Vec::new());
         };
-        let client = self
-            .embedding_client(&space.profile, &clients)
-            .map_err(|error| err(ErrorCode::IoFailed, error.to_string()))?;
+        let client = client.map_err(|error| err(ErrorCode::IoFailed, error.to_string()))?;
         let lease = client.acquire_rate(&cancel).await.map_err(|error| {
             let api = err(ErrorCode::IoFailed, error.to_string());
             if error.kind == "rate_limit_deferred" {

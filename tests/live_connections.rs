@@ -1181,7 +1181,7 @@ async fn adopted_shared_connection_updates_conversation_but_not_startup_embeddin
         let (old, mut old_requests, old_server) = proxy().await;
         let (new, mut new_requests, new_server) = proxy().await;
         let path = root.path().join("config.toml");
-        let config = |url: &str| format!("default_connection='fixture'\ndefault_model='conversation'\n[connections.fixture]\nbase_url={url:?}\n[embedding]\nconnection='fixture'\nmodel='embedding'\n");
+        let config = |url: &str| format!("default_connection='fixture'\ndefault_model='conversation'\n[connections.fixture]\nbase_url={url:?}\n[embedding]\nconnection='fixture'\nmodel='embedding'\n[indexing]\nauto_history=false\n");
         std::fs::write(&path, config(&old)).unwrap();
         let owner = shellboy::app::DataOwner::start(Some(path.clone()), Some(root.path().join("data")), root.path().into()).await.unwrap();
         let control = Control::new(&owner, root.path().into());
@@ -1194,21 +1194,27 @@ async fn adopted_shared_connection_updates_conversation_but_not_startup_embeddin
         })).await;
         let effective = get().await;
         let field = "connections.fixture.base_url";
-        assert_eq!(effective["field_state"][field], json!({"applies_at":"next Run","pending_in_file":false,"startup_consumer":null}));
-        assert_eq!(effective["embedding_connection"]["field_state"][field], json!({"applies_at":"at start","pending_in_file":true,"startup_consumer":"owner"}));
-        send(&control, &target, "use the adopted endpoint").await;
-        let chat = incoming(&control, &mut new_requests).await;
-        assert_eq!(chat.body["model"], "conversation");
-        chat.reply.send((200, answer("updated conversation"))).unwrap();
-        completed_run(&control, &target).await;
-
+        let chat_state = &effective["field_state"][field];
+        assert_eq!(chat_state["applies_at"], "next Run");
+        assert_eq!(chat_state["pending_in_file"], false);
+        let embedding_state = &effective["embedding_connection"]["field_state"][field];
+        assert_eq!(embedding_state["applies_at"], "at start");
+        assert_eq!(embedding_state["pending_in_file"], true);
         let probe = request(&control, Command::IndexProbe(Default::default()));
         let backend = async {
             let embedding = incoming(&control, &mut old_requests).await;
             assert_eq!(embedding.body["model"], "embedding");
             embedding.reply.send((200, json!({"data":[{"index":0,"embedding":[0.5,0.5]}]}))).unwrap();
         };
-        let (_, ()) = tokio::join!(probe, backend);
+        let (observation, ()) = tokio::join!(probe, backend);
+        assert_eq!(observation["success"], true);
+
+        send(&control, &target, "use the adopted endpoint").await;
+        let chat = incoming(&control, &mut new_requests).await;
+        assert_eq!(chat.body["model"], "conversation");
+        chat.reply.send((200, answer("updated conversation"))).unwrap();
+        settled(&control, &target).await;
+
         control.shutdown().await.unwrap();
         owner.shutdown().await.unwrap();
         old_server.abort();

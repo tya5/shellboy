@@ -45,7 +45,11 @@ impl IndexService {
             .or(self.config.embedding.model.as_deref())
             .ok_or_else(|| err(ErrorCode::ConfigInvalid, "Embedding model missing"))?
             .to_owned();
-        let client = match self.embedding_client(&connection_name, &self.clients.snapshot()) {
+        let client = match self
+            .embedding_connections()
+            .resolve(&connection_name)
+            .and_then(|selected| selected.client)
+        {
             Ok(client) => client,
             Err(error) => return self.handle_request_failure(key, claims, error).await,
         };

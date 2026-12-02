@@ -384,6 +384,5 @@ not release that guard early. There is no new worker, table, queue, event, migra
 `differs` and `loaded.content_hash` still describe startup file bytes (comments included), not restart necessity.
 `restart.all_fields_require_restart` is now false. Each `config.set.changes` entry has `restart_required` and
 `applied_to_running_owner`; the result-level flags are ORs of the corresponding entry flags, so a mixed live/restart
-edit may return both true. No effective changes means both false. Embedding connection changes report restart=true,
-applied=false and remain visible as differing fields. Direct file-only `config_edit::apply` has no running owner and
+edit may return both true. No effective changes means both false. A shared connection edit applies to conversation at the next Run. The separate `embedding_connection.field_state` compares the same saved fields with the startup embedding definition and reports pending changes at start. Direct file-only `config_edit::apply` has no running owner and
 does not hot-apply. Credentials retain their existing next-request lookup and secret-redaction contract.
