@@ -46,11 +46,14 @@ pub(super) fn apply_window(nodes: &mut [UiNode], usage: &[crate::protocol::Histo
                 Some(source.attempt_id.clone()),
                 cached_tokens(source.input_tokens),
                 cached_tokens(source.cached_tokens),
-                source.input_bytes.as_ref().and_then(|bytes| {
-                    crate::shared::wire_bytes::InputBytes::from_value(&serde_json::json!({
+                source.input_bytes.as_ref().map_or_else(
+                    || NOT_RECORDED.into(),
+                    |bytes| {
+                        serde_json::json!({
                         "unit": "utf8_bytes", "total": bytes.total, "categories": bytes.categories,
-                    }))
-                }).map_or_else(|| NOT_RECORDED.into(), |bytes| bytes.to_value().to_string()),
+                    }).to_string()
+                    },
+                ),
             ),
             [] => (
                 None,

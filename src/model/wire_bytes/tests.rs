@@ -95,26 +95,32 @@ fn saved_values_round_trip_and_reject_inconsistent_documents() {
 fn history_items_are_classified_by_node_kind_then_shape() {
     let user = json!({"role":"user","content":"x"});
     let output = json!({"type":"function_call_output","call_id":"c","output":"o"});
-    assert_eq!(category_of_history("message", false, &user), Category::User);
     assert_eq!(
-        category_of_history("context", false, &user),
+        Category::of_history("message", false, &user),
+        Category::User
+    );
+    assert_eq!(
+        Category::of_history("context", false, &user),
         Category::Context
     );
     assert_eq!(
-        category_of_history("summary", false, &user),
+        Category::of_history("summary", false, &user),
         Category::Summary
     );
-    assert_eq!(category_of_history("event", false, &user), Category::Notice);
     assert_eq!(
-        category_of_history("tool_result", false, &output),
+        Category::of_history("event", false, &user),
+        Category::Notice
+    );
+    assert_eq!(
+        Category::of_history("tool_result", false, &output),
         Category::ToolResult
     );
     assert_eq!(
-        category_of_history("spill", true, &output),
+        Category::of_history("spill", true, &output),
         Category::SpillPlaceholder
     );
     assert_eq!(
-        category_of_history(
+        Category::of_history(
             "assistant_response",
             false,
             &json!({"type":"function_call","call_id":"c","name":"shell","arguments":"{}"})
@@ -122,11 +128,11 @@ fn history_items_are_classified_by_node_kind_then_shape() {
         Category::ToolCall
     );
     assert_eq!(
-        category_of_history("assistant_response", false, &json!({"type":"reasoning"})),
+        Category::of_history("assistant_response", false, &json!({"type":"reasoning"})),
         Category::Reasoning
     );
     assert_eq!(
-        category_of_history(
+        Category::of_history(
             "assistant_response",
             false,
             &crate::model::opaque::wrap(
@@ -138,7 +144,7 @@ fn history_items_are_classified_by_node_kind_then_shape() {
         Category::Reasoning
     );
     assert_eq!(
-        category_of_history("message", false, &json!({"role":"developer","content":"n"})),
+        Category::of_history("message", false, &json!({"role":"developer","content":"n"})),
         Category::Notice
     );
 }

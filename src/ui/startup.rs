@@ -181,8 +181,6 @@ fn draw(frame: &mut Frame<'_>, screen: &Screen, stage: StartupStage, tick: usize
     let mut lines = vec![Line::from(text)];
     if screen.error.is_none()
         && let Some((current, total)) = screen.migration
-        && current > 0
-        && current <= total
     {
         use super::text_width::UnicodeWidthStr;
         let label = match language {

@@ -1,6 +1,5 @@
 //! Shared data and pure projections for Shellboy.
 
-pub mod content_filter;
 pub mod execution;
 pub mod input_source;
 pub mod layer;
@@ -11,10 +10,8 @@ pub mod plain_text;
 pub mod receipt;
 pub mod service;
 pub mod startup;
-
 pub mod states;
 pub mod thread_filter;
-pub mod wire_bytes;
 
 pub fn valid_link_target(url: &str) -> bool {
     !url.chars().any(char::is_control)

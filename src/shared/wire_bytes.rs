@@ -50,7 +50,7 @@ impl Category {
             Category::Other => "other",
         }
     }
-    pub fn index(self) -> usize {
+    pub(crate) fn index(self) -> usize {
         Category::ALL
             .iter()
             .position(|c| *c == self)
@@ -63,7 +63,7 @@ impl Category {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InputBytes {
     pub total: u64,
-    counts: [u64; 13],
+    pub(crate) counts: [u64; 13],
 }
 impl InputBytes {
     pub fn get(&self, category: Category) -> u64 {
@@ -93,11 +93,6 @@ impl InputBytes {
         for category in Category::ALL {
             counts[category.index()] = saved.get(category.name())?.as_u64()?;
         }
-        Self::from_counts(total, counts)
-    }
-
-    /// Construct a measured partition only if every byte is accounted for.
-    pub fn from_counts(total: u64, counts: [u64; 13]) -> Option<Self> {
         let sum = counts
             .iter()
             .try_fold(0u64, |sum, count| sum.checked_add(*count))?;
