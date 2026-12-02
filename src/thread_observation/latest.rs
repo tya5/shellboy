@@ -1,4 +1,4 @@
-use crate::protocol::{ApiError, MessageSender};
+use crate::protocol::ApiError;
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Value, json};
 
@@ -198,7 +198,7 @@ fn prepare_message(raw: RawMessage, prefix: &str, limited_fields: &mut Vec<Strin
         }
         Metadata::Input { at, state, sender } => {
             let sender = match sender {
-                Some(body) => json!(MessageSender::from_saved(Some(&body))),
+                Some(body) => json!(crate::protocol::sender::from_saved(Some(&body))),
                 None => {
                     limited_fields.push(format!("{prefix}.sender"));
                     Value::Null

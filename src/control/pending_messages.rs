@@ -57,7 +57,7 @@ pub(crate) fn cancel_tx(
             continue;
         };
         item.thread_id = Some(thread.clone());
-        let sender = crate::protocol::MessageSender::from_saved(Some(&sender));
+        let sender = crate::protocol::sender::from_saved(Some(&sender));
         let sender_thread = super::reply::model_thread_identity(&sender);
         if reply_state.is_some()
             && caller.is_some_and(|origin| sender_thread != Some(origin.thread_id.as_str()))

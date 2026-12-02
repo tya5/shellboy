@@ -1,51 +1,11 @@
 //! Read-only projections of recorded lifecycle and ownership information.
 use chrono::DateTime;
 use rusqlite::{Connection, OptionalExtension};
-use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::protocol::{ApiError, ErrorCode};
 
-/// Missing fields mean unrecorded or inapplicable, never inferred execution facts.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ExecutionContext {
-    pub state: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub created_at: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub updated_at: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub started_at: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ended_at: Option<String>,
-    /// Closed wall-clock lifetime, including preparation and waiting.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub lifetime_ms: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub parent_thread_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub owner_run_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub thread_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub run_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub turn_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub node_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub failure_reason: Option<Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub recovery_reason: Option<Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub stop_reason: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub hold_reason: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tombstone_reason: Option<String>,
-}
+pub use shellboy_protocol::execution::ExecutionContext;
 
 type Result<T> = std::result::Result<T, ApiError>;
 

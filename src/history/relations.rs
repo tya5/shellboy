@@ -101,7 +101,7 @@ fn provenance_with_sender_evidence(
         drop(rows);
         drop(statement);
         let raw = sender_raw;
-        result.sender = Some(crate::protocol::MessageSender::from_saved(raw.as_deref()));
+        result.sender = Some(crate::protocol::sender::from_saved(raw.as_deref()));
     } else if result.kind == "assistant" {
         // Named Asks use assistant nodes, but their identity belongs to the direct receipt.
         let mut statement = connection
@@ -119,7 +119,7 @@ fn provenance_with_sender_evidence(
             if rows.next().map_err(sql_error)?.is_none() {
                 result.sender = raw
                     .as_deref()
-                    .map(|raw| crate::protocol::MessageSender::from_saved(Some(raw)));
+                    .map(|raw| crate::protocol::sender::from_saved(Some(raw)));
             }
         }
     }
