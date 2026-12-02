@@ -885,3 +885,11 @@ the writer. `storage check` runs SQL in `query_only` mode on a writable handle
 for CHECK-constraint coverage, and does not stamp the marker. The inspection
 and RAG history readers open the conversation file read-only; standalone RAG
 and Docs indexes use separate stores and locks.
+
+For an existing dirty database, run `quick_check` against the inherited
+schema before changing journal mode, recording migration intent or writing
+migrations. Validate the migration ledger first. The post-upgrade pending-FK
+check still runs before admission. An abort after the quick check cannot change
+the owner marker; an abort inside migration cannot commit that migration or
+clear the persisted FK obligation. Either retry checks the inherited database
+again.

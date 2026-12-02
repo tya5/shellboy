@@ -2125,6 +2125,18 @@ fn open_at_startup(
         .next(StartupStage::DatabaseValidate, None, None);
     let version = schema_version(&connection)?;
     validate_ledger(&connection, version)?;
+    if !clean_shutdown && version > 0 {
+        // Check the inherited schema before journal-mode changes or migration
+        // writes can obscure damage. The pending FK check still follows upgrades.
+        trace
+            .borrow_mut()
+            .next(StartupStage::DatabaseQuickCheck, None, None);
+        check_integrity(&connection, false, true)?;
+        #[cfg(test)]
+        if version < SCHEMA_VERSION {
+            crate::app::startup_crash_tests::crash_at("after_check_before_migration");
+        }
+    }
     trace
         .borrow_mut()
         .next(StartupStage::DatabasePragmas, None, None);
@@ -2142,6 +2154,7 @@ fn open_at_startup(
             "FULL/FK required, found synchronous={synchronous}, foreign_keys={foreign_keys}"
         )));
     }
+    let fresh = version == 0;
     let migrated = version > 0 && version < SCHEMA_VERSION;
     // Persist before the first migration transaction so a crash cannot bypass
     // the post-migration foreign-key scan on the next startup.
@@ -2196,7 +2209,7 @@ fn open_at_startup(
         }
         scope.run(&connection)?;
     }
-    if !clean_shutdown {
+    if fresh && !clean_shutdown {
         trace
             .borrow_mut()
             .next(StartupStage::DatabaseQuickCheck, None, None);

@@ -206,3 +206,74 @@ async fn crash_after_dirty_vacuum_check_does_not_clear_startup_check() {
         row["startup_stage"]["stage"] == "database_quick_check"
     }));
 }
+
+#[tokio::test]
+async fn crash_before_or_inside_migration_checks_old_database_again() {
+    for (point, pending) in [
+        ("after_check_before_migration", false),
+        ("inside_migration_before_commit", true),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let config = root.path().join("config.toml");
+        let data = root.path().join("data");
+        let path = data.join("shellboy.db");
+        std::fs::write(&config, "").unwrap();
+        let lock = OwnerLock::acquire(&data).unwrap();
+        let mut db = Connection::open(&path).unwrap();
+        crate::storage::build_historical_schema(&mut db, 69);
+        drop(db);
+        drop(lock);
+        abort_owner(root.path(), point);
+        let db = Connection::open(&path).unwrap();
+        assert_eq!(
+            db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
+                .unwrap(),
+            69
+        );
+        assert_eq!(
+            db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM app_meta WHERE key='integrity.migration_pending')",
+                [],
+                |r| r.get::<_, bool>(0)
+            )
+            .unwrap(),
+            pending
+        );
+        drop(db);
+        let owner = DataOwner::start(Some(config), Some(data.clone()), root.path().into())
+            .await
+            .unwrap();
+        owner.shutdown().await.unwrap();
+        let logs = std::fs::read_to_string(data.join("logs/shellboy.log")).unwrap();
+        let stages: Vec<_> = logs
+            .lines()
+            .filter_map(|line| {
+                let row: serde_json::Value = serde_json::from_str(line).unwrap();
+                row["startup_stage"]["stage"].as_str().map(str::to_owned)
+            })
+            .collect();
+        let migration = stages
+            .iter()
+            .position(|stage| stage == "database_migration")
+            .unwrap();
+        assert!(
+            stages[..migration]
+                .iter()
+                .any(|stage| stage == "database_quick_check")
+        );
+        let db = Connection::open(&path).unwrap();
+        assert_eq!(
+            db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
+                .unwrap(),
+            crate::storage::SCHEMA_VERSION
+        );
+        assert!(
+            !db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM app_meta WHERE key='integrity.migration_pending')",
+                [],
+                |r| r.get::<_, bool>(0)
+            )
+            .unwrap()
+        );
+    }
+}

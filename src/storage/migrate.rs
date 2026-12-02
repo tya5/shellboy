@@ -524,6 +524,8 @@ pub(super) fn run(
                 super::migration_integrity::Check::for_migration(Some(migration))
                     .run(&transaction)?;
             }
+            #[cfg(test)]
+            crate::app::startup_crash_tests::crash_at("inside_migration_before_commit");
             transaction.commit()?;
             Ok(())
         };
