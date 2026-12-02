@@ -20,7 +20,6 @@ pub mod activity;
 mod bell;
 // Windows uses native console events; retain the Unix decoder for portable tests.
 #[cfg_attr(windows, allow(dead_code))]
-mod capability_probe;
 pub(crate) mod chrome;
 mod code_copy;
 #[cfg_attr(windows, allow(dead_code))]
