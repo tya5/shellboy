@@ -897,6 +897,86 @@ mod tool_snapshot_tests {
     use super::*;
 
     #[test]
+    fn discovery_uses_unresolved_indexes_not_settled_history() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        db.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
+        db.execute_batch(r#"
+            WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<4096)
+            INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)
+                SELECT 't'||x,'/','AGENTS.md','p','m','before' FROM n;
+            INSERT INTO run(id,thread_id,state,created_at) SELECT 'r'||id,id,'completed','before' FROM thread;
+            INSERT INTO turn(id,thread_id,run_id,state,created_at) SELECT 'u'||id,thread_id,id,'completed','before' FROM run;
+            INSERT INTO model_attempt(id,turn_id,kind,thread_id,generation,selection_revision,profile_id,model_id,reasoning_epoch,state,input_manifest_json,started_at)
+                SELECT 'a'||id,id,'conversation',thread_id,0,0,'p','m',0,'completed','{}','before' FROM turn;
+            INSERT INTO tool_group SELECT 'g'||id,id,turn_id,'completed','before' FROM model_attempt;
+            INSERT INTO event(id,kind,source_json,target_thread_id,payload_ref_json,created_at)
+                SELECT 'e'||id,'context_changed','{}',id,'{"kind":"selection_changed"}','before' FROM thread;
+            INSERT INTO node(id,kind,created_at,payload_json) SELECT id,'message','before','{}' FROM thread;
+            INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,state,created_at)
+                SELECT id,id,'{}',id,id,'applied','before' FROM thread;
+            INSERT INTO attachment_delivery(node_id,thread_id,status,operation_id,origin_json,created_at)
+                SELECT id,id,'applied',id,'{}','before' FROM thread;
+            INSERT INTO schedule(id,thread_id,kind,enabled,cwd,command)
+                SELECT id,id,'service',0,'/','false' FROM thread;
+            INSERT INTO shell_execution(id,schedule_id,operation_id,state,cwd,shell_json,input_encoding,output_encoding,stdin_state,started_at)
+                SELECT id,id,id,'exited','/','{}','UTF-8','UTF-8','closed','before' FROM schedule;
+            INSERT INTO app_meta SELECT 'summary.part.'||id,'{}' FROM thread;
+        "#).unwrap();
+        assert!(recovery_threads(&db, true).unwrap().is_empty());
+        let plan: Vec<String> = db
+            .prepare(&format!("EXPLAIN QUERY PLAN {RECOVERY_THREADS}"))
+            .unwrap()
+            .query_map([true], |row| row.get(3))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        let candidate_indexes = [
+            "one_live_run",
+            "one_open_turn",
+            "recovery_capture_header",
+            "model_attempt_active_recovery",
+            "shell_active_schedule",
+            "recovery_service_enabled",
+            "recovery_attachment_accepted",
+            "recovery_receipt_unsettled",
+        ];
+        for index in candidate_indexes {
+            assert!(
+                plan.iter()
+                    .any(|step| step.split_whitespace().any(|word| word == index)),
+                "missing {index}: {plan:?}"
+            );
+        }
+        for step in &plan {
+            if let Some(scan) = step.strip_prefix("SCAN ") {
+                // Only partial indexes, the durable tool workset, and derived
+                // rows from those worksets or pending Waits may be scanned.
+                let derived = ["rc", "pending_wait", "w", "c", "ids", "capture_thread", "f"];
+                let source = scan.split_whitespace().next().unwrap();
+                assert!(
+                    derived.contains(&source)
+                        || candidate_indexes
+                            .iter()
+                            .any(|index| scan.split_whitespace().any(|word| word == *index)),
+                    "settled history scan: {step}; {plan:?}"
+                );
+            }
+        }
+        assert!(
+            plan.iter()
+                .any(|step| step.starts_with("SEARCH t ") && step.contains("(id=?)")),
+            "Thread lookup must follow facts: {plan:?}"
+        );
+        assert!(
+            plan.iter()
+                .any(|step| step.starts_with("SEARCH app_meta ")
+                    && step.contains("(key>? AND key<?)")),
+            "metadata must seek pending ranges: {plan:?}"
+        );
+    }
+
+    #[test]
     fn recovery_facts_are_keyed_by_thread_without_capturing_settlement_only_work() {
         let db = Connection::open_in_memory().unwrap();
         db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();

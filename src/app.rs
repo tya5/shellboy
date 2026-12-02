@@ -801,65 +801,6 @@ fn recover_previous_work(
 mod startup_range_tests {
     use super::*;
 
-    #[test]
-    fn settled_history_does_not_add_startup_recovery_vm_work() {
-        use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
-
-        fn steps(db: &mut rusqlite::Connection) -> usize {
-            let count = Arc::new(AtomicUsize::new(0));
-            let counter = count.clone();
-            db.progress_handler(
-                1,
-                Some(move || {
-                    counter.fetch_add(1, Relaxed);
-                    false
-                }),
-            )
-            .unwrap();
-            let report =
-                recover_previous_work(db, "2026-01-01T00:00:00Z", true, &mut Default::default())
-                    .unwrap();
-            db.progress_handler(0, None::<fn() -> bool>).unwrap();
-            assert!(report.failures.is_empty());
-            count.load(Relaxed)
-        }
-
-        let mut db = rusqlite::Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
-        db.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
-        let empty = steps(&mut db);
-        db.execute_batch(r#"
-            WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<4096)
-            INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)
-                SELECT 't'||x,'/','AGENTS.md','p','m','before' FROM n;
-            INSERT INTO run(id,thread_id,state,created_at) SELECT 'r'||id,id,'completed','before' FROM thread;
-            INSERT INTO turn(id,thread_id,run_id,state,created_at) SELECT 'u'||id,thread_id,id,'completed','before' FROM run;
-            INSERT INTO model_attempt(id,turn_id,kind,thread_id,generation,selection_revision,profile_id,model_id,reasoning_epoch,state,input_manifest_json,started_at)
-                SELECT 'a'||id,id,'conversation',thread_id,0,0,'p','m',0,'completed','{}','before' FROM turn;
-            INSERT INTO tool_group SELECT 'g'||id,id,turn_id,'completed','before' FROM model_attempt;
-            INSERT INTO event(id,kind,source_json,target_thread_id,payload_ref_json,created_at)
-                SELECT 'e'||id,'context_changed','{}',id,'{"kind":"selection_changed"}','before' FROM thread;
-            INSERT INTO node(id,kind,created_at,payload_json) SELECT id,'message','before','{}' FROM thread;
-            INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,state,created_at)
-                SELECT id,id,'{}',id,id,'applied','before' FROM thread;
-            INSERT INTO attachment_delivery(node_id,thread_id,status,operation_id,origin_json,created_at)
-                SELECT id,id,'applied',id,'{}','before' FROM thread;
-            INSERT INTO schedule(id,thread_id,kind,enabled,cwd,command)
-                SELECT id,id,'service',0,'/','false' FROM thread;
-            INSERT INTO shell_execution(id,schedule_id,operation_id,state,cwd,shell_json,input_encoding,output_encoding,stdin_state,started_at)
-                SELECT id,id,id,'exited','/','{}','UTF-8','UTF-8','closed','before' FROM schedule;
-            INSERT INTO app_meta SELECT 'summary.part.'||id,'{}' FROM thread;
-        "#).unwrap();
-        let populated = steps(&mut db);
-        // Each visited settled row costs at least one VM instruction. Allow a
-        // small fixed difference for cursor setup; a scan of any populated
-        // table would exceed this bound regardless of host speed.
-        assert!(
-            empty > 0 && populated > 0 && populated <= empty + 128,
-            "settled history changed startup VM steps from {empty} to {populated}"
-        );
-    }
-
     const OLD_SELECT: &str = "SELECT key FROM app_meta WHERE key LIKE 'compact.pending.%' OR key LIKE 'compact.inflight.%' ORDER BY key";
     const NEW_SELECT: &str = "SELECT key FROM app_meta WHERE (key>='compact.pending.' AND key<'compact.pending/') OR (key>='compact.inflight.' AND key<'compact.inflight/') ORDER BY key";
 

@@ -74,29 +74,32 @@ fn fixture(sql: &str) -> tempfile::TempDir {
     root
 }
 
-fn observe(root: &Path) -> (String, String, String, String, String, i64, i64) {
-    let db = Connection::open(root.join("data/shellboy.db")).unwrap();
-    db.query_row(
-        "SELECT
-      (SELECT state FROM run WHERE id='r'), (SELECT state FROM turn WHERE id='u'),
-      (SELECT state FROM model_attempt WHERE id='a'), (SELECT state FROM tool_group WHERE id='g'),
-      (SELECT state FROM receipt WHERE id='m'),
-      (SELECT count(*) FROM app_meta WHERE key='compact.pending.t'),
-      (SELECT count(*) FROM node WHERE kind='interruption_context')",
-        [],
-        |r| {
-            Ok((
-                r.get(0)?,
-                r.get(1)?,
-                r.get(2)?,
-                r.get(3)?,
-                r.get(4)?,
-                r.get(5)?,
-                r.get(6)?,
-            ))
-        },
+fn observe(root: &Path) -> serde_json::Value {
+    let db = Connection::open_with_flags(
+        root.join("data/shellboy.db"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
     )
-    .unwrap()
+    .unwrap();
+    let state: String = db
+        .query_row(
+            "SELECT json_object(
+          'run', (SELECT state FROM run WHERE id='r'),
+          'turn', (SELECT state FROM turn WHERE id='u'),
+          'attempt', (SELECT state FROM model_attempt WHERE id='a'),
+          'group', (SELECT state FROM tool_group WHERE id='g'),
+          'receipt', (SELECT state FROM receipt WHERE id='m'),
+          'shell', (SELECT state FROM shell_execution WHERE id='shell'),
+          'service_rearmed', (SELECT next_at>7 FROM schedule WHERE id='service'),
+          'attachment', (SELECT status FROM attachment_delivery WHERE operation_id='attachment'),
+          'wait', (SELECT count(*) FROM app_meta WHERE key='wait.pending.w'),
+          'pin', (SELECT count(*) FROM runtime_pin WHERE id='pin'),
+          'queued_compaction', (SELECT count(*) FROM app_meta WHERE key='compact.pending.t'),
+          'capture_count', (SELECT count(*) FROM node WHERE kind='interruption_context'))",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    serde_json::from_str(&state).unwrap()
 }
 
 #[tokio::test]
@@ -110,6 +113,13 @@ async fn crash_at_each_recovery_step_reopens_and_settles_exactly_once() {
         INSERT INTO tool_group VALUES('g','a','u','running','old');
         INSERT INTO node(id,kind,created_at,payload_json) VALUES('m','message','old','{}');
         INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,state,created_at) VALUES('m','m','{}','t','m','accepted','old');
+        INSERT INTO schedule(id,thread_id,kind,enabled,next_at,cwd,command) VALUES('service','t','service',1,7,'/','false');
+        INSERT INTO shell_execution(id,schedule_id,operation_id,state,cwd,shell_json,input_encoding,output_encoding,stdin_state,started_at)
+          VALUES('shell','service','shell','running','/','{}','UTF-8','UTF-8','closed','old');
+        INSERT INTO attachment_delivery(node_id,thread_id,target_run_id,status,operation_id,origin_json,created_at)
+          VALUES('m','t','r','accepted','attachment','{}','old');
+        INSERT INTO app_meta VALUES('wait.pending.w','{\"operation_id\":\"w\",\"caller\":{\"thread_id\":\"t\"},\"conditions\":[]}');
+        INSERT INTO runtime_pin VALUES('pin','old','node','m',0,'old');
         INSERT INTO app_meta VALUES('compact.pending.t','[\"compact-op\"]');";
     for point in [
         "after_discovery",
@@ -134,15 +144,20 @@ async fn crash_at_each_recovery_step_reopens_and_settles_exactly_once() {
         let before = observe(root.path());
         abort_owner(root.path(), point);
         let after_abort = observe(root.path());
-        let settled = (
-            "stopped".into(),
-            "stopped".into(),
-            "incomplete".into(),
-            "completed".into(),
-            "held".into(),
-            0,
-            1,
+        assert_eq!(
+            before,
+            serde_json::json!({
+                "run":"live", "turn":"running", "attempt":"inflight", "group":"running",
+                "receipt":"accepted", "shell":"running", "service_rearmed":0, "attachment":"accepted",
+                "wait":1, "pin":1, "queued_compaction":1, "capture_count":0
+            })
         );
+        let settled = serde_json::json!({
+            "run":"stopped", "turn":"stopped", "attempt":"incomplete", "group":"completed",
+            "receipt":"held", "shell":if cfg!(unix) { "failed" } else { "stopped" },
+            "service_rearmed":1, "attachment":"held", "wait":0, "pin":0,
+            "queued_compaction":0, "capture_count":1
+        });
         if point == "after_recovery_commit" {
             assert_eq!(after_abort, settled);
         } else {
@@ -224,7 +239,8 @@ async fn crash_before_or_inside_migration_checks_old_database_again() {
         drop(db);
         drop(lock);
         abort_owner(root.path(), point);
-        let db = Connection::open(&path).unwrap();
+        let db =
+            Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
         assert_eq!(
             db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
                 .unwrap(),
@@ -267,7 +283,8 @@ async fn crash_before_or_inside_migration_checks_old_database_again() {
                 .iter()
                 .any(|stage| stage == "database_quick_check")
         );
-        let db = Connection::open(&path).unwrap();
+        let db =
+            Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
         assert_eq!(
             db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
                 .unwrap(),
