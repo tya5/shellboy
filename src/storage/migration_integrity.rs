@@ -55,8 +55,13 @@ impl Check {
         }
     }
 
-    pub(super) fn required(&self) -> bool {
-        !matches!(self, Self::Skip)
+    pub(super) fn startup_scope(&self) -> Option<crate::startup::CheckScope> {
+        use crate::startup::CheckScope;
+        match self {
+            Self::Skip => None,
+            Self::Full => Some(CheckScope::ForeignKeysFull),
+            Self::Tables(_) => Some(CheckScope::ForeignKeysScoped),
+        }
     }
 
     pub(super) fn run(&self, db: &Connection) -> Result<(), StorageError> {

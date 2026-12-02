@@ -30,16 +30,18 @@ Missing, invalid and old records are unknown or historical observations, never
 proof of liveness or a stall. There is no pre-ready IPC and no extra timer.
 
 SQLite checks report cache-miss activity since stage start, not unique pages.
-A successful check logs total activity, duration, and `PRAGMA main.page_count`.
-From the bounded rotating logs, Core retains only the latest observation per
-check kind that matches the current database file identity. With that baseline,
-scale the prior activity and duration by current pages divided by prior pages.
-The estimate divides current activity by scaled prior activity (strictly below
-1 during the check). Remaining time is scaled prior duration minus elapsed,
-floored at zero. `estimate_source: "last_check"` identifies this as an estimate
-from the last check, not measured page coverage. Without a baseline, neither
-check estimate is present; if the prior activity was zero, only time can be
-estimated. Migrations report progress callbacks and the known
+A successful check with usable database identity logs scope, total activity,
+duration, and `PRAGMA main.page_count`. The bounded rotating logs supply only
+same-generation samples (file identity and creation time). A full foreign-key
+check and a quick check each use only the latest completed sample of that kind.
+Table-scoped foreign-key checks report raw activity only: their actual table
+closure can vary, so a scoped record does not establish comparability.
+Scale prior activity and duration by current pages divided by prior pages.
+Show the fraction only while measured activity is below the scaled activity
+baseline. Show remaining time only after at least two misses and one second,
+while both baselines still support it. Exhausted baselines do not produce a
+near-100% clamp or a zero countdown. `estimate_source: "last_check"` identifies
+any displayed check estimate, not measured page coverage. Migrations report progress callbacks and the known
 version count; completed version count is not a time estimate. Interrupted-work
 settlement reports callback activity while the transaction works and measured
 the count of Threads whose staged captures were consumed, with a known total during that pass. Fraction and

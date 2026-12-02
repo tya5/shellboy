@@ -30,6 +30,7 @@ pub(super) fn check(
     db: &mut Connection,
     path: &std::path::Path,
     publisher: Option<Publisher>,
+    scope: crate::startup::CheckScope,
     operation: impl FnOnce(&mut Connection) -> Result<(), super::StorageError>,
 ) -> Result<Option<(crate::startup::CompletedCheck, std::time::Duration)>, super::StorageError> {
     use crate::startup::{CompletedCheck, database_identity};
@@ -46,7 +47,7 @@ pub(super) fn check(
     };
     let address = unsafe { db.handle() }.expose_provenance();
     if let (Some(publisher), Some(database), Some(page_count)) = (&publisher, database, pages(db)) {
-        publisher.begin_check(database, page_count);
+        publisher.begin_check(database, page_count, scope);
     }
     let baseline = cache_misses(address);
     let started = std::time::Instant::now();
@@ -59,6 +60,7 @@ pub(super) fn check(
         .map(|((database, activity), page_count)| {
             (
                 CompletedCheck {
+                    scope,
                     activity,
                     page_count,
                     database,

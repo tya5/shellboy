@@ -198,11 +198,16 @@ impl Publisher {
         }
     }
 
-    pub(crate) fn begin_check(&self, database: crate::startup::DatabaseIdentity, page_count: u64) {
+    pub(crate) fn begin_check(
+        &self,
+        database: crate::startup::DatabaseIdentity,
+        page_count: u64,
+        scope: crate::startup::CheckScope,
+    ) {
         let Ok(mut state) = self.0.state.lock() else {
             return;
         };
-        if let Some((prior, prior_ms)) = self.0.previous.check(state.record.stage)
+        if let Some((prior, prior_ms)) = self.0.previous.check(scope)
             && prior.database == database
             && prior.page_count > 0
             && page_count > 0
@@ -265,14 +270,24 @@ struct CheckEstimate {
     started: Instant,
 }
 impl CheckInputs {
-    fn estimate(&self, activity: u64) -> (Option<f64>, u64) {
-        let page_ratio = self.current_pages as f64 / self.prior_pages as f64;
-        let fraction = (self.prior_activity > 0).then(|| {
-            (activity as f64 / (self.prior_activity as f64 * page_ratio)).min(1.0 - f64::EPSILON)
-        });
-        let remaining =
-            (self.prior_ms as f64 * page_ratio - self.elapsed_ms as f64).max(0.0) as u64;
-        (fraction, remaining)
+    fn estimate(&self, activity: u64) -> (Option<f64>, Option<u64>) {
+        let done = u128::from(activity) * u128::from(self.prior_pages);
+        let total = u128::from(self.prior_activity) * u128::from(self.current_pages);
+        if done >= total {
+            return (None, None);
+        }
+        let fraction = done as f64 / total as f64;
+        let remaining = if enough_progress(activity, Duration::from_millis(self.elapsed_ms)) {
+            let scaled_ms = u128::from(self.prior_ms) * u128::from(self.current_pages)
+                / u128::from(self.prior_pages);
+            scaled_ms
+                .checked_sub(u128::from(self.elapsed_ms))
+                .and_then(|ms| u64::try_from(ms).ok())
+                .filter(|&ms| ms > 0)
+        } else {
+            None
+        };
+        ((fraction < 1.0).then_some(fraction), remaining)
     }
 }
 
@@ -300,7 +315,11 @@ impl Record {
     fn estimates(&self) -> (Option<f64>, Option<u64>, Option<EstimateSource>) {
         if let (Some(check), Some(work)) = (&self.check_inputs, self.work) {
             let (fraction, remaining) = check.estimate(work.done);
-            (fraction, Some(remaining), Some(EstimateSource::LastCheck))
+            (
+                fraction,
+                remaining,
+                (fraction.is_some() || remaining.is_some()).then_some(EstimateSource::LastCheck),
+            )
         } else if let Some(migration) = self.migration {
             // The current migration has not committed; versions are not equal-cost.
             let (fraction, _) = estimate(
@@ -388,6 +407,10 @@ fn accepts_work(stage: StartupStage, work: Work) -> bool {
     }
 }
 
+fn enough_progress(done: u64, elapsed: Duration) -> bool {
+    done >= 2 && elapsed >= THROTTLE
+}
+
 fn estimate(
     done: u64,
     total: Option<u64>,
@@ -398,7 +421,7 @@ fn estimate(
     };
     let fraction = Some(done as f64 / total as f64);
     let remaining = elapsed
-        .filter(|elapsed| *elapsed >= THROTTLE && done >= 2)
+        .filter(|&elapsed| enough_progress(done, elapsed))
         .and_then(|elapsed| {
             u64::try_from(
                 elapsed.as_millis().saturating_mul((total - done).into()) / u128::from(done),
@@ -483,19 +506,27 @@ mod tests {
     }
 
     #[test]
-    fn last_check_estimate_scales_activity_and_time_and_never_claims_completion() {
+    fn last_check_estimate_waits_for_progress_and_omits_exhausted_baselines() {
         let mut estimate = CheckInputs {
             prior_activity: 100,
             prior_ms: 4000,
             prior_pages: 20,
             current_pages: 40,
-            elapsed_ms: 2000,
+            elapsed_ms: 999,
         };
-        assert_eq!(estimate.estimate(50), (Some(0.25), 6000));
+        assert_eq!(estimate.estimate(50), (Some(0.25), None));
+        estimate.elapsed_ms = 2000;
+        assert_eq!(estimate.estimate(0), (Some(0.0), None));
+        assert_eq!(estimate.estimate(1), (Some(0.005), None));
+        assert_eq!(estimate.estimate(50), (Some(0.25), Some(6000)));
+        assert_eq!(estimate.estimate(200), (None, None));
+        assert_eq!(estimate.estimate(300), (None, None));
+        estimate.elapsed_ms = 8000;
+        assert_eq!(estimate.estimate(50), (Some(0.25), None));
         estimate.elapsed_ms = 9000;
-        let (fraction, remaining) = estimate.estimate(300);
-        assert!(fraction.unwrap() < 1.0);
-        assert_eq!(remaining, 0);
+        assert_eq!(estimate.estimate(50), (Some(0.25), None));
+        estimate.prior_activity = 0;
+        assert_eq!(estimate.estimate(0), (None, None));
     }
 
     #[test]
