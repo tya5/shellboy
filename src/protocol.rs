@@ -53,7 +53,6 @@ macro_rules! states {
 states!(EventsWaitStatus {
     Baseline => "baseline", Changed => "changed", Text => "text", Timeout => "timeout", ResyncRequired => "resync_required"
 });
-states!(AttachmentKind { Image => "image", File => "file" });
 states!(StorageCategory {
     Raw => "raw", ManagedImages => "managed_images", History => "history", Index => "index", All => "all"
 });
@@ -435,6 +434,10 @@ macro_rules! args {
         pub struct $name { $($(#[$meta])* pub $field: $ty),* }
     };
 }
+#[path = "../crates/shellboy-protocol/src/command_args/inputs.rs"]
+mod inputs;
+pub use inputs::*;
+
 macro_rules! record {
     ($(#[$struct_meta:meta])* $name:ident { $($(#[$meta:meta])* $field:ident : $ty:ty),* $(,)? }) => {
         $(#[$struct_meta])*
@@ -442,14 +445,6 @@ macro_rules! record {
         pub struct $name { $($(#[$meta])* pub $field: $ty),* }
     };
 }
-args!(ArtifactAddArgs { thread_id: String, uri: String, title: String, #[serde(default)] mime: Option<String> });
-args!(ArtifactUpdateArgs { artifact_id: String, uri: String, #[serde(default)] title: Option<String>, #[serde(default)] mime: Option<String> });
-args!(ArtifactRemoveArgs {
-    artifact_id: String
-});
-args!(ArtifactListArgs { #[serde(default)] thread_id: Option<String>, #[serde(default)] scheme: Option<String>, #[serde(default)] cursor: Option<String>, #[serde(default="list_limit")] limit: u32 });
-args!(ArtifactGetArgs { artifact_id: String, #[serde(default)] version: Option<i64>, #[serde(default)] cursor: Option<String>, #[serde(default)] limit: Option<u32> });
-args!(ArtifactReadArgs { thread_id: String, artifact_id: String, version: i64, #[serde(default, skip_serializing_if = "Option::is_none")] path: Option<String> });
 // One regular file of an exact artifact version, base64-encoded in the reply.
 record!(ArtifactContent { artifact_id: String, version: i64, #[serde(default, skip_serializing_if = "Option::is_none")] path: Option<String>, raw_bytes: u64, base64: String });
 record!(ArtifactVersion { version: i64, uri: String, title: String, mime: Option<String>, created_at: String });
@@ -504,7 +499,6 @@ impl ThreadTitleFallback {
         }
     }
 }
-args!(AttachmentReloadArgs { thread_id: String });
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct AttachmentReloadResult {
@@ -517,7 +511,6 @@ pub struct AttachmentReloadResult {
 }
 
 args!(ThreadTarget { #[serde(default)] thread_id: Option<String> });
-args!(AttachmentListArgs { #[serde(default, skip_serializing_if = "Option::is_none")] attachment_ids: Option<Vec<String>>, #[serde(default)] thread_id: Option<String>, #[serde(default = "list_limit")] limit: u32, #[serde(default)] cursor: Option<String> });
 args!(#[derive(Default)] UsageGetArgs { #[serde(default)] attempt_id: Option<Box<str>>, #[serde(default)] since: Option<Box<str>>, #[serde(default)] since_node_id: Option<Box<str>>, #[serde(default)] until: Option<String>, #[serde(default)] thread_id: Option<Box<str>>, #[serde(default)] run_id: Option<String>, #[serde(default)] turn_id: Option<String>, #[serde(default)] include_children: bool, #[serde(default)] group_by: Option<Box<str>>, #[serde(default)] timezone: Option<Box<str>>, #[serde(default)] limit: Option<u32>, #[serde(default)] cursor: Option<Box<str>> });
 args!(CompactListArgs { #[serde(default)] thread_id:Option<String>, #[serde(default)] since:Option<String>, #[serde(default)] until:Option<String>, #[serde(default="list_limit")] limit:u32 });
 args!(ShellListArgs { #[serde(default, skip_serializing_if = "Option::is_none")] execution_ids: Option<Vec<String>>, #[serde(default, skip_serializing_if = "Option::is_none")] active_run_ids: Option<Vec<String>>, #[serde(default)] thread_id:Option<String>, #[serde(default)] since:Option<String>, #[serde(default)] until:Option<String>, #[serde(default)] command_contains:Option<String>, #[serde(default)] state:Option<String>, #[serde(default)] exit_code:Option<i32>, #[serde(default="list_limit")] limit:u32, #[serde(default)] cursor:Option<String> });
@@ -1256,8 +1249,6 @@ args!(ShellWriteArgs {
     #[serde(default = "utf8")]
     encoding: String
 });
-args!(AttachmentAddArgs { #[serde(default)] thread_id: Option<String>, paths: Vec<String>, kind: AttachmentKind });
-args!(AttachmentRemoveArgs { #[serde(default)] thread_id: Option<String>, attachment_id: String });
 args!(#[derive(Default)] IndexArgs { #[serde(default, skip_serializing_if = "Option::is_none")] dimensions: Option<usize>, #[serde(default)] scope: Option<IndexScope>, #[serde(default)] space_id: Option<String>, #[serde(default)] thread_ids: Vec<String>, #[serde(default)] source_ids: Vec<String>, #[serde(default, skip_serializing_if = "Vec::is_empty")] kinds: Vec<String> });
 args!(#[derive(Default)] IndexStatusArgs { #[serde(default)] scope: Option<IndexScope>, #[serde(default)] space_id: Option<String>, #[serde(default)] thread_ids: Vec<String>, #[serde(default)] source_ids: Vec<String>, #[serde(default, skip_serializing_if = "is_false")] #[schemars(description = "Also report `coverage_window`: one bounded window of per-source coverage for the selected scope.")] coverage: bool, #[serde(default, skip_serializing_if = "Option::is_none")] #[schemars(description = "`coverage_window.next_cursor` of the previous window; requires `coverage` and the same selection.")] coverage_cursor: Option<String> });
 impl IndexStatusArgs {
