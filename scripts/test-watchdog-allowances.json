@@ -1,6 +1,6 @@
 [
   {
-    "file": "src/ui/send_tests.rs",
+    "file": "crates/shellboy-tui/src/ui/send_tests.rs",
     "rule": "wall-deadline",
     "fingerprint": "d43e1f58655ecaa1c3213e2b87587bbb0db0315661245d744eaf9e65e31b2fe6",
     "function": "recovery_stays_static_when_a_new_send_is_pending",
@@ -8,7 +8,7 @@
     "reason": "Pure animation state test passes a future Instant as data; it neither waits for real time nor asserts real-time latency."
   },
   {
-    "file": "src/ui/threads.rs",
+    "file": "crates/shellboy-tui/src/ui/threads.rs",
     "rule": "wall-deadline",
     "fingerprint": "871593855182259306b744eeeb32221b42d13a9018cb1120e044fb1c7d596457",
     "function": "sequence_metadata_overflow_schedules_one_resync_and_retires_old_generation",
@@ -16,7 +16,7 @@
     "reason": "Pure supplied UI clock sample passed to take_filter_request/take_deferred_actions_at; fixed future offsets exercise debounce/coverage semantics without sleep, elapsed comparison or a real-time success deadline."
   },
   {
-    "file": "src/ui/threads.rs",
+    "file": "crates/shellboy-tui/src/ui/threads.rs",
     "rule": "wall-deadline",
     "fingerprint": "962475bb2d5938e10c6e6ee0755addc470ece339ea4d9f9ab3a0f7a3ecd0cede",
     "function": "sequence_metadata_overflow_schedules_one_resync_and_retires_old_generation",
@@ -24,7 +24,7 @@
     "reason": "Pure supplied UI clock sample passed to take_filter_request/take_deferred_actions_at; fixed future offsets exercise debounce/coverage semantics without sleep, elapsed comparison or a real-time success deadline."
   },
   {
-    "file": "src/ui/threads.rs",
+    "file": "crates/shellboy-tui/src/ui/threads.rs",
     "rule": "wall-deadline",
     "fingerprint": "c2038e1308b195e28e1ab4c966ff70c1d0c71241cf3a071a6a07aa24957eaa8f",
     "function": "covered_pagination_retries_same_cursor_once_unless_success_was_already_accepted",
@@ -32,7 +32,7 @@
     "reason": "Pure supplied UI clock sample passed to take_filter_request/take_deferred_actions_at; fixed future offsets exercise debounce/coverage semantics without sleep, elapsed comparison or a real-time success deadline."
   },
   {
-    "file": "src/ui/threads.rs",
+    "file": "crates/shellboy-tui/src/ui/threads.rs",
     "rule": "wall-deadline",
     "fingerprint": "d4bbc0fb798caa4d875a012c01dab35c178f864a34c34a4d1d828ac1249dd996",
     "function": "covered_pagination_retries_same_cursor_once_unless_success_was_already_accepted",
@@ -40,7 +40,7 @@
     "reason": "Pure supplied UI clock sample passed to take_filter_request/take_deferred_actions_at; fixed future offsets exercise debounce/coverage semantics without sleep, elapsed comparison or a real-time success deadline."
   },
   {
-    "file": "src/ui/threads.rs",
+    "file": "crates/shellboy-tui/src/ui/threads.rs",
     "rule": "wall-deadline",
     "fingerprint": "e74479a5f16a912b2ecdf5272b6e4f8e3709addd56e93f5b20741224ec919735",
     "function": "actual_ui_filter_covered_before_deadline_resumes_one_latest_page_request",
@@ -48,7 +48,7 @@
     "reason": "Pure supplied UI clock sample passed to take_filter_request/take_deferred_actions_at; fixed future offsets exercise debounce/coverage semantics without sleep, elapsed comparison or a real-time success deadline."
   },
   {
-    "file": "src/ui/threads.rs",
+    "file": "crates/shellboy-tui/src/ui/threads.rs",
     "rule": "wall-deadline",
     "fingerprint": "fda88db924ae456a32a9f91db6aeb6be997f04f0ae3378ee3a695e306289477b",
     "function": "covered_pagination_retries_same_cursor_once_unless_success_was_already_accepted",

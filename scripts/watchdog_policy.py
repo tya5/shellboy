@@ -71,7 +71,8 @@ def test_scopes(root):
     root = root.resolve()
     files = {p: [(0, len(p.read_text(encoding='utf-8')))] for p in (root / 'tests').rglob('*.rs')}
     external = set()
-    for p in (root / 'src').rglob('*.rs'):
+    source_roots = [root / 'src', *(root / 'crates').glob('*/src')]
+    for p in (p for source in source_roots for p in source.rglob('*.rs')):
         text = p.read_text(encoding='utf-8')
         masked = mask(text)
         spans = []
