@@ -406,13 +406,9 @@ fn scan_logs<B>(
     mut emit: impl FnMut(ScanEvent) -> ControlFlow<B>,
 ) -> ControlFlow<B> {
     let mut budget = bounds.total_bytes;
-    let mut limit_reported = false;
     for index in 0..bounds.files {
         if budget == 0 {
-            if !limit_reported {
-                emit(ScanEvent::ReadLimit)?;
-            }
-            break;
+            return emit(ScanEvent::ReadLimit);
         }
         let path = if index == 0 {
             directory.join("shellboy.log")
@@ -442,9 +438,8 @@ fn scan_logs<B>(
             }
         };
         budget -= used;
-        if truncated && !limit_reported {
+        if truncated {
             emit(ScanEvent::ReadLimit)?;
-            limit_reported = true;
         }
         for line in bytes
             .rsplit(|byte| *byte == b'\n')
