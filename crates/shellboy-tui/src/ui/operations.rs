@@ -402,9 +402,7 @@ impl Operations {
         if self.context.phase == ActivityPhase::Stopping {
             return &[RunGet, Status];
         }
-        if crate::ui::activity::phase_is_active(self.context.phase)
-            && !self.context.current_run.is_empty()
-        {
+        if self.context.phase.is_active() && !self.context.current_run.is_empty() {
             return &[RunGet, RunStop, Status];
         }
         &[MessageSend, HistoryList, HistorySearch]
@@ -872,7 +870,7 @@ impl Operations {
                     "復旧待ちの会話",
                     "Conversation awaiting recovery"
                 )
-            } else if crate::ui::activity::phase_is_active(self.context.phase) {
+            } else if self.context.phase.is_active() {
                 local!(self.language, "実行中の会話", "Running conversation")
             } else {
                 local!(self.language, "この会話", "Current conversation")

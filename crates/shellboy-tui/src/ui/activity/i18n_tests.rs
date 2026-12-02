@@ -23,7 +23,7 @@ fn phase_display_is_bilingual_without_changing_phase_or_motion() {
         ActivityPhase::Stopped,
         ActivityPhase::Completed,
     ] {
-        let before = (phase.label(), phase_motion(phase), phase_is_active(phase));
+        let before = (phase.label(), phase_motion(phase), phase.is_active());
         for language in [UiLanguage::En, UiLanguage::Ja] {
             let shown = animation
                 .spans_localized(phase, Style::default(), now, language)
@@ -33,7 +33,7 @@ fn phase_display_is_bilingual_without_changing_phase_or_motion() {
             assert!(shown.contains(phase_label(phase, language)));
         }
         assert_eq!(
-            (phase.label(), phase_motion(phase), phase_is_active(phase)),
+            (phase.label(), phase_motion(phase), phase.is_active()),
             before
         );
     }

@@ -67,7 +67,7 @@ impl PhaseClock {
         at: Instant,
     ) -> Option<Self> {
         let snapshot = view.snapshot.as_ref()?;
-        if !super::phase_is_active(phase) {
+        if !phase.is_active() {
             return None;
         }
         let attempt = (phase != ActivityPhase::Tools)
