@@ -33,7 +33,7 @@ impl NoticeText {
     }
 }
 
-pub(super) use crate::history::window_facts::notices::Fact;
+use crate::protocol::HistoryWindowNotice;
 #[cfg(test)]
 use crate::history::window_facts::notices::*;
 
@@ -53,7 +53,7 @@ fn field(key: &str, value: String) -> PresentationField {
     }
 }
 
-pub(super) fn apply(nodes: &mut [UiNode], facts: &[Fact]) {
+pub(super) fn apply(nodes: &mut [UiNode], facts: &[HistoryWindowNotice]) {
     for node in nodes
         .iter_mut()
         .filter(|n| n.presentation.kind == PresentationKind::Event)
