@@ -135,8 +135,6 @@ struct Shared {
     directory: PathBuf,
     previous: crate::startup::PriorDurations,
     state: Mutex<State>,
-    #[cfg(test)]
-    sample_interval: Duration,
 }
 struct State {
     instance_id: uuid::Uuid,
@@ -223,15 +221,7 @@ impl Publisher {
             directory,
             previous,
             state: Mutex::new(state),
-            #[cfg(test)]
-            sample_interval: THROTTLE,
         }))
-    }
-
-    #[cfg(test)]
-    pub(crate) fn publish_each_sample(mut self) -> Self {
-        Arc::get_mut(&mut self.0).unwrap().sample_interval = Duration::ZERO;
-        self
     }
 
     pub(crate) fn stage(&self, stage: StartupStage, migration: Option<Migration>) {
@@ -308,11 +298,7 @@ impl Publisher {
                 .last_progress_at_ms
                 .max(chrono::Utc::now().timestamp_millis());
         }
-        #[cfg(test)]
-        let interval = self.0.sample_interval;
-        #[cfg(not(test))]
-        let interval = THROTTLE;
-        if state.last_write.elapsed() >= interval {
+        if state.last_write.elapsed() >= THROTTLE {
             self.write(&mut state);
         }
     }
@@ -550,6 +536,32 @@ mod tests {
         record["estimated_fraction_done"] = serde_json::json!(0.75);
         std::fs::write(&path, record.to_string()).unwrap();
         assert!(read_progress(directory.path()).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn quick_check_activity_is_published_when_the_throttle_allows_it() {
+        let directory = tempfile::tempdir().unwrap();
+        let lock = super::super::super::OwnerLock::acquire(directory.path()).unwrap();
+        let publisher = Publisher::new(lock, directory.path().into(), uuid::Uuid::new_v4());
+        publisher.stage(StartupStage::DatabaseQuickCheck, None);
+        assert!(
+            read_progress(directory.path())
+                .await
+                .unwrap()
+                .work
+                .is_none()
+        );
+
+        publisher.0.state.lock().unwrap().last_write = Instant::now() - THROTTLE;
+        let work = Work {
+            unit: Unit::CacheMisses,
+            done: 17,
+            total: None,
+        };
+        publisher.sample(work);
+        let record = read_progress(directory.path()).await.unwrap();
+        assert_eq!(record.stage, StartupStage::DatabaseQuickCheck);
+        assert_eq!(record.work, Some(work));
     }
 
     #[tokio::test]
