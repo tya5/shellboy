@@ -2091,7 +2091,7 @@ fn open_connection(
         }
         let mut error = error.into_api_error();
         error.hint = None;
-        trace.borrow().stage.failure(error).into()
+        crate::app::startup_failure(trace.borrow().stage, error).into()
     })
 }
 
