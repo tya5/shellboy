@@ -732,16 +732,21 @@ impl LiveConnections {
 impl Config {
     /// One registry generation, with startup-only settings left untouched. No I/O.
     pub(crate) fn current(&self) -> Self {
+        self.live_connections.0.get().map_or_else(
+            || self.clone(),
+            |clients| self.with_generation(&clients.snapshot()),
+        )
+    }
+
+    pub(crate) fn with_generation(&self, generation: &crate::model::http::ClientSnapshot) -> Self {
         let mut current = self.clone();
-        if let Some(clients) = self.live_connections.0.get() {
-            let snapshot = clients.snapshot();
-            current.connections = snapshot.connections.clone();
-            current.default_connection = snapshot.default_connection.clone();
-            current.default_model = snapshot.default_model.clone();
-            current.extra_instructions = snapshot.extra_instructions.clone();
-        }
+        current.connections = generation.connections.clone();
+        current.default_connection = generation.default_connection.clone();
+        current.default_model = generation.default_model.clone();
+        current.extra_instructions = generation.extra_instructions.clone();
         current
     }
+
     pub fn parse(source: &str) -> Result<Self, ConfigError> {
         // Do not embed TOML's rendered error: it can quote secret header values.
         let config: Self = toml::from_str(source).map_err(|error: toml::de::Error| {
