@@ -149,10 +149,46 @@ struct StorageDiagnosticStop {
     processing_error_code: ErrorCode,
     pause_error_code: ErrorCode,
 }
+#[derive(Clone)]
+struct EmbeddingSelection {
+    definition: crate::config::Connection,
+    client: Result<crate::model::http::HttpModelClient, crate::model::ModelError>,
+}
+
+impl EmbeddingSelection {
+    fn from_snapshot(name: &str, snapshot: &crate::model::http::ClientSnapshot) -> Option<Self> {
+        Some(Self {
+            definition: snapshot.connections.get(name)?.clone(),
+            client: snapshot.get(name),
+        })
+    }
+}
+
+struct StartupEmbedding {
+    name: String,
+    selection: Option<EmbeddingSelection>,
+}
+
+struct EmbeddingConnections {
+    startup: Option<Arc<StartupEmbedding>>,
+    live: Arc<crate::model::http::ClientSnapshot>,
+}
+
+impl EmbeddingConnections {
+    fn resolve(&self, name: &str) -> Result<EmbeddingSelection, crate::model::ModelError> {
+        let selected = match &self.startup {
+            Some(startup) if startup.name == name => startup.selection.clone(),
+            _ => EmbeddingSelection::from_snapshot(name, &self.live),
+        };
+        selected.ok_or_else(|| {
+            crate::model::ModelError::new("config_invalid", "Connection is not configured")
+        })
+    }
+}
+
 pub struct IndexService {
     clients: Arc<crate::model::http::HttpClients>,
-    startup_embedding_client:
-        Option<Result<crate::model::http::HttpModelClient, crate::model::ModelError>>,
+    startup_embedding: Option<Arc<StartupEmbedding>>,
     database: DbWorker,
     config: Arc<Config>,
     notify: Arc<Notify>,
@@ -325,14 +361,15 @@ impl IndexService {
     ) -> Arc<Self> {
         let profile_key = identity::profile_key(&config);
         let endpoint_family_key = identity::endpoint_family_key(&config);
-        let startup_embedding_client = config
-            .embedding
-            .connection
-            .as_deref()
-            .map(|name| clients.get(name));
+        let startup_embedding = config.embedding.connection.as_ref().map(|name| {
+            Arc::new(StartupEmbedding {
+                name: name.clone(),
+                selection: EmbeddingSelection::from_snapshot(name, &clients.snapshot()),
+            })
+        });
         Arc::new(Self {
             clients,
-            startup_embedding_client,
+            startup_embedding,
             reader: ShellOutputReader::new(database.clone(), instance),
             background: tokio::sync::Mutex::new(crate::storage::BackgroundRequester::new(
                 database.clone(),
@@ -352,18 +389,10 @@ impl IndexService {
             stop: CancellationToken::new(),
         })
     }
-    fn embedding_client(
-        &self,
-        name: &str,
-        clients: &crate::model::http::ClientSnapshot,
-    ) -> Result<crate::model::http::HttpModelClient, crate::model::ModelError> {
-        if self.config.embedding.connection.as_deref() == Some(name) {
-            self.startup_embedding_client
-                .as_ref()
-                .expect("captured at start")
-                .clone()
-        } else {
-            clients.get(name)
+    fn embedding_connections(&self) -> EmbeddingConnections {
+        EmbeddingConnections {
+            startup: self.startup_embedding.clone(),
+            live: self.clients.snapshot(),
         }
     }
 

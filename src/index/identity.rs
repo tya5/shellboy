@@ -56,6 +56,15 @@ pub(super) fn query_profile_key(
     stored: &str,
 ) -> Option<String> {
     let connection = config.connections.get(name)?;
+    query_profile_key_for_connection(connection, name, model, stored)
+}
+
+pub(super) fn query_profile_key_for_connection(
+    connection: &crate::config::Connection,
+    name: &str,
+    model: &str,
+    stored: &str,
+) -> Option<String> {
     let expected = endpoint_key(name, &connection.base_url, model);
     (stored == expected).then_some(expected)
 }
