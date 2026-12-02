@@ -2,35 +2,38 @@ use shellboy::{
     app::DataOwner,
     control::Control,
     frontend,
-    ipc::LocalServer,
+    ipc::{Invocation, LocalServer},
+    protocol::Command,
     ui::{RecalledPrompt, UiAction, UiUpdate},
 };
-use std::{sync::mpsc::Receiver, time::Duration};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+use tokio::sync::mpsc;
 
 async fn recalled(
-    incoming: &Receiver<UiUpdate>,
+    incoming: &mut mpsc::UnboundedReceiver<UiUpdate>,
     expected_id: u64,
 ) -> Result<Option<RecalledPrompt>, String> {
     crate::test_watchdog::watchdog("tests/input_history_backend.rs: recalled", async {
         loop {
-            match incoming.try_recv() {
-                Ok(UiUpdate::RecalledInput {
+            match incoming.recv().await.expect("frontend updates closed") {
+                UiUpdate::RecalledInput {
                     thread_id,
                     generation,
                     request_id,
                     result,
-                }) if request_id == expected_id => {
+                } => {
+                    assert_eq!(request_id, expected_id);
                     assert_eq!(thread_id, "saved");
                     assert_eq!(generation, 7);
                     return result;
                 }
-                Ok(UiUpdate::LoadFailed { message, .. }) => {
+                UiUpdate::LoadFailed { message, .. } => {
                     panic!("input recall must not fail the history viewport: {message}");
                 }
-                Ok(_) | Err(std::sync::mpsc::TryRecvError::Empty) => {
-                    tokio::time::sleep(Duration::from_millis(5)).await;
-                }
-                Err(error) => panic!("{error}"),
+                _ => {}
             }
         }
     })
@@ -59,13 +62,40 @@ async fn persisted_recall_uses_db_worker_and_errors_do_not_fail_viewport_loading
         tx.commit()?;
         Ok(())
     }).await.unwrap();
-    let db = owner.db.clone();
     let control = Control::new(&owner, root.path().into());
-    let (rpc_send, rpc_receive) = tokio::sync::mpsc::channel(8);
+    let (rpc_send, mut rpc_receive) = mpsc::channel::<Invocation>(8);
     let server = LocalServer::bind(&owner, rpc_send).await.unwrap();
-    tokio::spawn(control.clone().serve(rpc_receive));
-    let (send, receive) = tokio::sync::mpsc::channel(16);
+    let (owner_send, owner_receive) = mpsc::channel(8);
+    tokio::spawn(control.clone().serve(owner_receive));
+    let hold_recalls = Arc::new(AtomicBool::new(false));
+    let hold = hold_recalls.clone();
+    let (admitted, mut admissions) = mpsc::unbounded_channel();
+    let forward = owner_send.clone();
+    let relay = tokio::spawn(async move {
+        while let Some(call) = rpc_receive.recv().await {
+            if hold.load(Ordering::Relaxed)
+                && matches!(call.request.command, Command::HistoryRecall(_))
+            {
+                admitted.send(call).ok().expect("observe admitted recall");
+            } else {
+                forward
+                    .send(call)
+                    .await
+                    .ok()
+                    .expect("forward owner request");
+            }
+        }
+    });
+    let (send, receive) = mpsc::channel(16);
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
+    let (observed, mut incoming_async) = mpsc::unbounded_channel();
+    let update_relay = tokio::task::spawn_blocking(move || {
+        while let Ok(update) = incoming.recv() {
+            if observed.send(update).is_err() {
+                break;
+            }
+        }
+    });
     let bridge = tokio::spawn(frontend::run(
         control,
         receive,
@@ -85,16 +115,15 @@ async fn persisted_recall_uses_db_worker_and_errors_do_not_fail_viewport_loading
         };
     send.send(request(1, Some(2), Some("large"))).await.unwrap();
     assert_eq!(
-        recalled(&incoming, 1).await.unwrap().map(|prompt| (
-            prompt.ordinal,
-            prompt.node_id,
-            prompt.text
-        )),
+        recalled(&mut incoming_async, 1)
+            .await
+            .unwrap()
+            .map(|prompt| (prompt.ordinal, prompt.node_id, prompt.text)),
         Some((0, "old".into(), "日本語\nlast\n".into()))
     );
     send.send(request(2, None, None)).await.unwrap();
     assert!(
-        recalled(&incoming, 2)
+        recalled(&mut incoming_async, 2)
             .await
             .unwrap_err()
             .contains("no text was truncated")
@@ -103,43 +132,54 @@ async fn persisted_recall_uses_db_worker_and_errors_do_not_fail_viewport_loading
         .await
         .unwrap();
     assert!(
-        recalled(&incoming, 3)
+        recalled(&mut incoming_async, 3)
             .await
             .unwrap_err()
             .contains("path changed")
     );
     send.send(request(4, Some(0), Some("old"))).await.unwrap();
-    assert!(recalled(&incoming, 4).await.unwrap().is_none());
-    // Hold the DB worker so all eight read slots stay occupied. Admission
-    // failure must finish the recall request, without changing viewport state.
-    let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
-    let (release_tx, release_rx) = std::sync::mpsc::channel();
-    let blocked = tokio::spawn(async move {
-        db.call(move |_| {
-            let _ = entered_tx.send(());
-            crate::test_watchdog::blocking_recv("release DB barrier", &release_rx).unwrap();
-            Ok(())
-        })
-        .await
-    });
-    entered_rx.await.unwrap();
-    for id in 5..=13 {
-        send.send(request(id, Some(2), Some("large")))
+    assert!(recalled(&mut incoming_async, 4).await.unwrap().is_none());
+    // Each observed HistoryRecall has already acquired a frontend read slot.
+    // Retain its exact IPC reply sender so that worker cannot finish the read.
+    // Submit one recall at a time until the frontend itself refuses admission.
+    hold_recalls.store(true, Ordering::Relaxed);
+    let held = crate::test_watchdog::watchdog("frontend recall admission refusal", async {
+        let mut held = Vec::new();
+        for id in 5.. {
+            send.send(request(id, Some(2), Some("large")))
+                .await
+                .unwrap();
+            tokio::select! {
+                call = admissions.recv() => {
+                    held.push((id, call.expect("recall reached the owner transport")));
+                }
+                result = recalled(&mut incoming_async, id) => {
+                    assert!(result.unwrap_err().contains("queue is full"));
+                    assert!(!held.is_empty(), "refusal must follow admitted recalls");
+                    break;
+                }
+            }
+        }
+        held
+    })
+    .await
+    .expect("frontend recall admission refusal");
+    hold_recalls.store(false, Ordering::Relaxed);
+    for (id, call) in held {
+        owner_send
+            .send(call)
             .await
-            .unwrap();
+            .ok()
+            .expect("release admitted recall");
+        let prompt = recalled(&mut incoming_async, id).await.unwrap().unwrap();
+        assert_eq!(prompt.node_id, "old");
     }
-    assert!(
-        recalled(&incoming, 13)
-            .await
-            .unwrap_err()
-            .contains("queue is full")
-    );
-    release_tx.send(()).unwrap();
-    blocked.await.unwrap().unwrap();
     send.send(UiAction::Quit).await.unwrap();
     crate::test_watchdog::watchdog("tests/input_history_backend.rs: persisted_recall_uses_db_worker_and_errors_do_not_fail_viewport_loading", bridge)
         .await
         .unwrap()
         .unwrap()
         .unwrap();
+    relay.await.unwrap();
+    update_relay.await.unwrap();
 }
