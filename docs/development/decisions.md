@@ -4734,3 +4734,16 @@ Hash-checked `config set` reconciles live fields against the running owner's ado
 already holds a desired live value but the owner does not, it reports `written: false` and
 `applied_to_running_owner: true`. Restart-only settings remain restart-only. There is no automatic removal,
 path guessing, retry timer, or file watching.
+
+
+### D-542: Remove owner-wide compaction fallbacks
+
+Decided 2026-12-02 from the user's #534(c) approval: remove TOML
+`[compaction].auto_at_tokens` and `summary_max_chars`, rather than retain them at
+owner-start timing. No reader needs a distinct owner value: when Thread and
+connection values are unset, proactive compaction already uses the built-in
+200,000-token threshold and summaries use the built-in 20,000-character
+instruction. Connection and Thread precedence remains unchanged. Existing files
+that contain either former global key fail with a diagnostic directing users to
+connection settings or the built-in value; there is no alias. No migration or
+new state is added.

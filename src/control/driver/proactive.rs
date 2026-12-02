@@ -90,7 +90,7 @@ pub(super) async fn preflight(
         .await
         .map_err(storage_error)?;
     let connection = snapshot.clients.connections.get(&snapshot.profile);
-    let threshold = control.store.config.compaction.auto_at_tokens_for(
+    let threshold = crate::config::Compaction::default().auto_at_tokens_for(
         settings
             .0
             .map(|value| {
@@ -113,7 +113,7 @@ pub(super) async fn preflight(
         None,
         connection,
         None,
-        &control.store.config.compaction,
+        &crate::config::Compaction::default(),
     )
     .target_percent;
     let report = &usage["last_successful_attempt"];

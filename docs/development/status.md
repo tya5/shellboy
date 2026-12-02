@@ -27,6 +27,12 @@ and [effective specification](../design/effective-spec.md).
   page limits, and typed refusal of Thread self-waits. #421 Unit 1 names the
   `change_cursor` and `settlement_cursor` separately; the shell byte cursor is unchanged.
 
+- **Compaction policy (#542):** owner-wide `[compaction].auto_at_tokens` and
+  `summary_max_chars` are removed. Unset connection/Thread values use built-in
+  defaults (200,000 tokens and 20,000 summary characters); legacy global keys
+  are explicitly refused. See the #542 implementation branch and acceptance
+  record for check status.
+
 ## Restart point
 
 Start from published `origin/main` and use [#463](https://github.com/tya5/shellboy/issues/463)

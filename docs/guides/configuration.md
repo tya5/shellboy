@@ -315,7 +315,7 @@ api_key_env = "SHELLBOY_PROXY_API_KEY"
 # response_max_retries = 8
 # response_retry_max_delay_ms = 60000
 # auto_trim_on_disconnect = true
-# auto_at_tokens = 200000   # overrides [compaction] auto_at_tokens; 0 disables
+# auto_at_tokens = 200000   # optional per-connection threshold; 0 disables
 
 # Optional. Specify both fields if enabled.
 # [embedding]
@@ -708,8 +708,7 @@ Byte values are integers. KiB/MiB/GiB below mean 1024/1048576/1073741824 bytes; 
 | `connections.<name>` | `session_header=true`, `prompt_cache_key=false` | Thread identity header and optional cache identity body field for conversations/summaries |
 | `connections.<name>` | `prompt_caching=true` | Shellboy-placed cache markers (`anthropic_messages` only; nothing new for other dialects); `false` sends none |
 | `connections.<name>` | `response_header_timeout_ms=120000`, `stream_idle_timeout_ms=600000`, `request_timeout_ms=60000` | Positive Responses header deadline; post-header idle (0 disables); nonstream total deadline (minimum 1000ms) |
-| `connections.<name>` | `auto_at_tokens` = unset (uses `[compaction]`) | Per-connection proactive compaction threshold; 0 disables |
-| `compaction` | `auto_at_tokens=200000` | Proactive compaction when the last reported input reaches this; 0 disables |
+| `connections.<name>` | `auto_at_tokens` = unset (uses built-in 200,000) | Per-connection proactive compaction threshold; 0 disables |
 | `connections.<name>` | `auto_trim_on_disconnect=true` | API-free maximum reduction from the second eligible consecutive failure; no preflight |
 | `connections.<name>` | `response_max_retries=8`, `response_retry_max_delay_ms=60000` | Consecutive temporary conversation failure retries (0–20, 0 disables) and backoff cap (1–300000ms) |
 | `embedding` | `connection` / `model` = unset; `batch_max_inputs=1`, `batch_max_chars=64000` | Indexing and search API; bounded synchronous history batches |
@@ -812,17 +811,12 @@ retried). It removes repeated goals/constraints, requests the latest confirmed
 state, and retains decisions/reasons, uncertainty, unresolved work and references.
 These prompts are not a guarantee of factual correctness; inspect sources when needed.
 
-```toml
-[compaction]
-summary_max_chars = 20000 # default; output instruction for every summary request
-```
-
 `summary_max_chars` is a positive integer output instruction. Thread, then
-connection, then this owner default are used; a manual `--max-chars` replaces
-that invocation's configured value. A response above the instruction can still
+connection, then the built-in 20,000-character default are used; a manual
+`--max-chars` replaces that invocation's configured value. A response above the instruction can still
 be adopted if it shrinks the original projection; the over-limit fact is recorded,
 with no resend or truncation. `config check` rejects retired `summary_max_percent`
-and unknown compaction keys. Restart the owner to apply changed settings.
+and unknown compaction keys. Connection changes apply from the next Run; a Run already in progress keeps its captured settings.
 
 `config check` reports the effective configured value; `thread get` reports
 `effective_summary_max_chars`. Dry-run reports `summary_character_limit` for
@@ -832,7 +826,7 @@ or provider-side guarantee.
 Closed, manual and active-Turn summary requests use one typed request and one
 transactional adoption path. No map/reduce request budgets, segment-size settings,
 or reduce-round settings are supported. `config check` keeps rejecting unknown
-keys; configurations that still contain retired keys must remove them. A successful
+keys; configurations that still contain retired keys must remove them. The removed `[compaction].auto_at_tokens` and `[compaction].summary_max_chars` keys are rejected with guidance to use per-connection settings or built-in defaults. A successful
 response that exceeds its output limit is adopted when it still shrinks the source; one that
 does not shrink it is not adopted.
 On failure, inspect `source_characters`, `summary_characters`, `summary_limit` and
@@ -853,12 +847,9 @@ increase the selected context even when it is much shorter than its originals.
 ## Proactive compaction threshold
 
 ```toml
-[compaction]
-auto_at_tokens = 200000   # default; 0 disables
-
 [connections.proxy]
 auto_at_tokens = 120000   # optional per-connection override; 0 disables
-spill = false            # optional automatic-spill override; no [compaction].spill key
+spill = false            # optional automatic-spill override
 ```
 
 Shellboy keeps conversations small during normal operation. It never blocks or
@@ -899,10 +890,10 @@ can also reduce prompt-cache hits. Each event's `metrics.summary_usage` and the
 those summary requests (input, cached, cache-creation, output), separate from
 conversation requests, so you can judge whether the threshold pays off. Values a
 provider does not report stay unknown. To keep a persistently large context, set
-`auto_at_tokens = 0` globally or for one connection, then restart the owner.
+`auto_at_tokens = 0` on its connection or Thread. Connection edits apply from the next Run.
 To change the threshold for one Thread without a restart, use
 `shellboy thread set --auto-compact-at N` (`0` turns proactive compaction off for
-that Thread, `''` returns it to the connection / `[compaction]` value). The Thread
+that Thread, `''` returns it to the connection or built-in default). The Thread
 value wins over the configured ones, applies from the next request-boundary check
 (never to a request already sent), stays when the Thread's connection changes and
 is inherited by child Threads; `thread get` shows it as `auto_compact_at` beside

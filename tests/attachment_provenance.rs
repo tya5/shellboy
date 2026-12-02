@@ -2363,7 +2363,7 @@ async fn issue_160_auto_compaction_detached_attachment_and_retry() {
         let root = tempfile::tempdir().unwrap();
         let (url, mut receive, server) = proxy().await;
         let config = root.path().join("config.toml");
-        std::fs::write(&config, format!("default_connection=\"fixture\"\ndefault_model=\"fixture\"\n[connections.fixture]\nbase_url={url:?}\nresponse_max_retries=0\n[compaction]\nauto_at_tokens=100\n[limits]\nattachment_request_bytes=10\nattachment_file_bytes=10\n")).unwrap();
+        std::fs::write(&config, format!("default_connection=\"fixture\"\ndefault_model=\"fixture\"\n[connections.fixture]\nbase_url={url:?}\nresponse_max_retries=0\nauto_at_tokens=100\n[limits]\nattachment_request_bytes=10\nattachment_file_bytes=10\n")).unwrap();
         let owner = DataOwner::start(
             Some(config),
             Some(root.path().join("data")),

@@ -1,5 +1,13 @@
 # Validation record
 
+## Compaction fallback removal (#542)
+
+| Check | Status | Where | Command or method | Result |
+| --- | --- | --- | --- | --- |
+| Code/config contract | Implemented, full check running | `task/core-542-compaction-fallback` | Unit coverage for global-key refusal and built-in/connection precedence | Legacy global keys refuse with replacement guidance; unset settings resolve to built-ins. |
+| End-to-end proactive threshold | Implemented, full check running | Synthetic Core owner and provider proxy | `proactive_threshold_compacts_once_at_the_next_boundary` | An unconfigured connection compacts at its built-in 200,000-token threshold; no live provider or real owner verification. |
+| Full repository check | Running | Local source tree | `sh scripts/check.sh` | Formatting and Python tests passed; Clippy/workspace tests in progress. |
+
 ## Core v0.21.0 release readiness
 
 Record verification results against the immutable candidate SHA. Passing checks do

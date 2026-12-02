@@ -155,7 +155,7 @@ async fn terminal_public_case(case: &str) {
     crate::test_watchdog::watchdog("public terminal compaction contract", async {
         let root = tempfile::tempdir().unwrap();
         let (url, mut receive, mut heads, server) = proxy().await;
-        let owner = proactive_owner_retries(root.path(), &url, "[compaction]\nauto_at_tokens=200\nsummary_max_chars=4000\n", retry_limit, chat_api).await;
+        let owner = proactive_owner_retries(root.path(), &url, "auto_at_tokens=200\nsummary_max_chars=4000\n", retry_limit, chat_api).await;
         let control = Control::new(&owner, root.path().into());
         let target = thread(&control).await;
         let first = |text: &str, input| if chat_api { chat_answer_with_usage(text, input) } else { answer_with_usage(text, input) };

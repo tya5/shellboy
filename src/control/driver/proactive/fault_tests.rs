@@ -1301,7 +1301,7 @@ async fn direct_boundary_case(
     let (url, mut receive, _heads, server) = proxy().await;
     let connection_target = thread_target_percent.unwrap_or(scenario.target_percent());
     let limits = format!(
-        "auto_compact_target_percent={connection_target}\n[limits]\ndraft_bytes=2097152\n[compaction]\nauto_at_tokens=200\nsummary_max_chars=4000\n"
+        "auto_compact_target_percent={connection_target}\nauto_at_tokens=200\nsummary_max_chars=4000\n[limits]\ndraft_bytes=2097152\n"
     );
     let owner = proactive_owner(root.path(), &url, &limits).await;
     let control = Control::new(&owner, root.path().into());
@@ -2001,7 +2001,7 @@ async fn direct_active_candidate_mutation(mutation: CandidateMutation) {
     let owner = proactive_owner(
         root.path(),
         &url,
-        "[limits]\ndraft_bytes=2097152\n[compaction]\nauto_at_tokens=200\nsummary_max_chars=4000\n",
+        "auto_at_tokens=200\nsummary_max_chars=4000\n[limits]\ndraft_bytes=2097152\n",
     )
     .await;
     let control = Control::new(&owner, root.path().into());
@@ -2196,7 +2196,7 @@ async fn proactive_growing_active_range_permits_one_summary_per_new_report() {
     crate::test_watchdog::watchdog("active range growth at the owned boundary", async {
         let root = tempfile::tempdir().unwrap();
         let (url, mut receive, _heads, server) = proxy().await;
-        let owner = proactive_owner(root.path(), &url, "[compaction]\nauto_at_tokens=200\n").await;
+        let owner = proactive_owner(root.path(), &url, "auto_at_tokens=200\n").await;
         let control = Control::new(&owner, root.path().into());
         let cwd = root.path().to_string_lossy().into_owned();
         let agents = root.path().join("AGENTS.md").to_string_lossy().into_owned();
@@ -2377,7 +2377,7 @@ async fn prepare_driver_lifecycle(
     let root = tempfile::tempdir().unwrap();
     let (url, mut receive, mut heads, server) = proxy().await;
     let limits = format!(
-        "auto_compact_target_percent={}\n[limits]\ndraft_bytes=2097152\n[compaction]\nauto_at_tokens=200\nsummary_max_chars=4000\n",
+        "auto_compact_target_percent={}\nauto_at_tokens=200\nsummary_max_chars=4000\n[limits]\ndraft_bytes=2097152\n",
         scenario.target_percent()
     );
     let owner = proactive_owner(root.path(), &url, &limits).await;
@@ -3639,7 +3639,7 @@ async fn completed_trigger_outside_context_change(change: &'static str) {
         let owner = proactive_owner(
             root.path(),
             &url,
-            "[compaction]\nauto_at_tokens=200\nsummary_max_chars=4000\n",
+            "auto_at_tokens=200\nsummary_max_chars=4000\n",
         )
         .await;
         let control = Control::new(&owner, root.path().into());

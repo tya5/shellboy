@@ -2790,7 +2790,7 @@ async fn automatic_nonshrinking_summary_enters_recovery_without_adoption_or_rese
     crate::test_watchdog::watchdog("tests/runtime_features.rs: automatic_nonshrinking_summary_enters_recovery_without_adoption_or_resend",async {
         let root=tempfile::tempdir().unwrap();let (url,mut receive,server)=proxy().await;
         let config=root.path().join("config.toml");
-        std::fs::write(&config,format!("default_connection=\"fixture\"\ndefault_model=\"fixture\"\n[connections.fixture]\nbase_url={url:?}\nresponse_max_retries=8\n[compaction]\nsummary_max_chars=2000\n")).unwrap();
+        std::fs::write(&config,format!("default_connection=\"fixture\"\ndefault_model=\"fixture\"\n[connections.fixture]\nbase_url={url:?}\nresponse_max_retries=8\nsummary_max_chars=2000\n")).unwrap();
         let owner=DataOwner::start(Some(config),Some(root.path().join("data")),root.path().into()).await.unwrap();
         let control=Control::new(&owner,root.path().into());let thread=thread(&control).await;
         send(&control,&thread,"protected task").await;
@@ -4326,9 +4326,9 @@ async fn proactive_partial_spill_fixture(oversized: bool, cancel_active: Option<
 let root = tempfile::tempdir().unwrap();
 let (url, mut receive, server) = proxy().await;
 let options = if oversized {
-    "[limits]\ndraft_bytes=2097152\n[compaction]\nauto_at_tokens=200\nsummary_max_chars=4000\n"
+    "auto_at_tokens=200\nsummary_max_chars=4000\n[limits]\ndraft_bytes=2097152\n"
 } else {
-    "[compaction]\nauto_at_tokens=200\nsummary_max_chars=4000\n"
+    "auto_at_tokens=200\nsummary_max_chars=4000\n"
 };
 // Threshold 200 x default 20% = target 40.
 let first_known_a = if oversized { 100 } else { 40 };
@@ -4906,7 +4906,7 @@ async fn ax_growing_turn_summary_requests(
         set_phase("creating owner and protected Turn");
         let root = tempfile::tempdir().unwrap();
         let (url, mut receive, server) = proxy().await;
-        let options = "[limits]\ndraft_bytes=2097152\n[compaction]\nauto_at_tokens=200\nsummary_max_chars=4000\n";
+        let options = "auto_at_tokens=200\nsummary_max_chars=4000\n[limits]\ndraft_bytes=2097152\n";
         let config = root.path().join("config.toml");
         // These provider-memory cases exercise one retained summary R across
         // repeated reports; automatic spills would legitimately consume that
@@ -5285,7 +5285,7 @@ async fn proactive_third_turn_trace(
 async fn proactive_threshold_compacts_once_at_the_next_boundary() {
     let root = tempfile::tempdir().unwrap();
     let (url, mut receive, server) = proxy().await;
-    let owner = proactive_owner(root.path(), &url, "[compaction]\nauto_at_tokens=100\n").await;
+    let owner = proactive_owner(root.path(), &url, "").await;
     let control = Control::new(&owner, root.path().into());
     let thread = thread(&control).await;
     let summary_reply = (200, {
@@ -5293,8 +5293,14 @@ async fn proactive_threshold_compacts_once_at_the_next_boundary() {
         reply["usage"] = json!({"input_tokens":120,"input_tokens_details":{"cached_tokens":30,"cache_creation_tokens":4},"output_tokens":6});
         reply
     });
-    let mut summaries =
-        proactive_third_turn(&control, &mut receive, &thread, 150, summary_reply.clone()).await;
+    let mut summaries = proactive_third_turn(
+        &control,
+        &mut receive,
+        &thread,
+        200_000,
+        summary_reply.clone(),
+    )
+    .await;
     let initial_events = proactive_events(&control, &thread).await;
     assert_eq!(
         initial_events.len(),
@@ -5330,7 +5336,7 @@ async fn proactive_threshold_compacts_once_at_the_next_boundary() {
         "the completed receipt is the original threshold report owner"
     );
     let finished_record = automatic_attempt_record(&control, original_attempt_id.clone()).await;
-    assert_eq!(finished_record["trigger"]["input_tokens"], 150);
+    assert_eq!(finished_record["trigger"]["input_tokens"], 200_000);
     assert_eq!(
         finished_record["attempt_id"], terminal[0].id,
         "original GC token survives exact FINISH"
@@ -5351,8 +5357,8 @@ async fn proactive_threshold_compacts_once_at_the_next_boundary() {
     assert_eq!(events[0]["state"], "adopted");
     assert_eq!(events[0]["kind"], "automatic_reduction");
     assert_eq!(events[0]["metrics"]["reason"], "proactive_threshold");
-    assert_eq!(events[0]["trigger"]["auto_at_tokens"], 100);
-    assert_eq!(events[0]["trigger"]["input_tokens"], 150);
+    assert_eq!(events[0]["trigger"]["auto_at_tokens"], 200_000);
+    assert_eq!(events[0]["trigger"]["input_tokens"], 200_000);
     assert!(events[0]["metrics"]["summary_node_id"].is_string());
     assert_eq!(events[0]["metrics"]["summary_limit"], 20000);
     assert!(events[0]["metrics"].get("segment_chars").is_none());
@@ -5403,11 +5409,9 @@ async fn proactive_threshold_compacts_once_at_the_next_boundary() {
 async fn proactive_threshold_does_not_fire_below_threshold_or_when_disabled() {
     for (extra, second) in [
         // Below the threshold.
-        ("[compaction]\nauto_at_tokens=100\n", 99),
+        ("auto_at_tokens=100\n", 99),
         // Global 0 disables.
-        ("[compaction]\nauto_at_tokens=0\n", 150),
-        // Per-connection 0 overrides an enabled global threshold.
-        ("auto_at_tokens=0\n[compaction]\nauto_at_tokens=100\n", 150),
+        ("auto_at_tokens=0\n", 150),
     ] {
         let root = tempfile::tempdir().unwrap();
         let (url, mut receive, server) = proxy().await;
@@ -5452,7 +5456,7 @@ async fn compact_list_records_the_summary_parameters_in_effect() {
     let owner = proactive_owner(
         root.path(),
         &url,
-        "summary_max_chars=50000\n[compaction]\nauto_at_tokens=100\n",
+        "summary_max_chars=50000\nauto_at_tokens=100\n",
     )
     .await;
     let control = Control::new(&owner, root.path().into());
@@ -5519,7 +5523,7 @@ async fn thread_auto_compact_override_replaces_the_connection_threshold_for_that
     // clearing returns to 100.
     let root = tempfile::tempdir().unwrap();
     let (url, mut receive, server) = proxy().await;
-    let owner = proactive_owner(root.path(), &url, "[compaction]\nauto_at_tokens=100\n").await;
+    let owner = proactive_owner(root.path(), &url, "auto_at_tokens=100\n").await;
     let control = Control::new(&owner, root.path().into());
     let thread = thread(&control).await;
     set_thread_auto_compact(&control, &thread, "0").await;
@@ -5678,7 +5682,7 @@ async fn bx_token_growth(
     crate::test_watchdog::watchdog("bx token growth", async move {
         let root = tempfile::tempdir().unwrap();
         let (url, mut receive, server) = proxy().await;
-        let owner = proactive_owner(root.path(), &url, "[compaction]\nauto_at_tokens=100\n").await;
+        let owner = proactive_owner(root.path(), &url, "auto_at_tokens=100\n").await;
         let control = Control::new(&owner, root.path().into());
         let thread = thread(&control).await;
         for (n, tokens) in [(0, 50), (1, 150)] {
@@ -5867,7 +5871,7 @@ fn bx_omitted_outputs(body: &Value) -> usize {
 async fn proactive_retries_when_a_new_older_turn_becomes_eligible() {
     let root = tempfile::tempdir().unwrap();
     let (url, mut receive, server) = proxy().await;
-    let owner = proactive_owner(root.path(), &url, "[compaction]\nauto_at_tokens=100\n").await;
+    let owner = proactive_owner(root.path(), &url, "auto_at_tokens=100\n").await;
     let control = Control::new(&owner, root.path().into());
     let thread = thread(&control).await;
     let mut source_turns = Vec::new();
@@ -6101,7 +6105,7 @@ async fn selected_completed_pair(control: &Arc<Control>, thread: &str) -> Vec<St
 async fn proactive_resumes_when_an_older_complete_tool_group_becomes_reducible() {
     let root = tempfile::tempdir().unwrap();
     let (url, mut receive, server) = proxy().await;
-    let owner = proactive_owner(root.path(), &url, "[compaction]\nauto_at_tokens=100\n").await;
+    let owner = proactive_owner(root.path(), &url, "auto_at_tokens=100\n").await;
     let control = Control::new(&owner, root.path().into());
     let thread = thread(&control).await;
     // The dedicated no-target control covers an earlier report with an empty
@@ -6428,7 +6432,7 @@ async fn proactive_large_protected_turn_is_a_local_no_target_attempt() {
     let owner = proactive_owner(
         root.path(),
         &url,
-        "[limits]\ndraft_bytes=2097152\n[compaction]\nauto_at_tokens=100\n",
+        "auto_at_tokens=100\n[limits]\ndraft_bytes=2097152\n",
     )
     .await;
     let control = Control::new(&owner, root.path().into());
@@ -6502,7 +6506,7 @@ async fn proactive_large_protected_turn_is_a_local_no_target_attempt() {
 async fn proactive_spill_only_without_closed_candidates_leaves_current_turn() {
     let root = tempfile::tempdir().unwrap();
     let (url, mut receive, server) = proxy().await;
-    let owner = proactive_owner(root.path(), &url, "[compaction]\nauto_at_tokens=100\n").await;
+    let owner = proactive_owner(root.path(), &url, "auto_at_tokens=100\n").await;
     let control = Control::new(&owner, root.path().into());
     let thread = thread(&control).await;
     send(&control, &thread, "only completed task").await;
@@ -7134,8 +7138,7 @@ async fn issue_271_spill_shortfall_waits_until_threshold_recrossing() {
     crate::test_watchdog::watchdog("issue 271 repeated spill", async {
         let root = tempfile::tempdir().unwrap();
         let (url, mut receive, server) = proxy().await;
-        let owner =
-            proactive_owner(root.path(), &url, "[compaction]\nauto_at_tokens=200000\n").await;
+        let owner = proactive_owner(root.path(), &url, "auto_at_tokens=200000\n").await;
         let control = Control::new(&owner, root.path().into());
         let target = thread(&control).await;
         send(&control, &target, "seed").await;
@@ -7253,8 +7256,7 @@ async fn proactive_shallow_summary_does_not_continue_below_threshold() {
     crate::test_watchdog::watchdog("proactive below threshold after summary", async {
         let root = tempfile::tempdir().unwrap();
         let (url, mut receive, server) = proxy().await;
-        let owner =
-            proactive_owner(root.path(), &url, "[compaction]\nauto_at_tokens=200000\n").await;
+        let owner = proactive_owner(root.path(), &url, "auto_at_tokens=200000\n").await;
         let control = Control::new(&owner, root.path().into());
         let target = thread(&control).await;
         for n in 0..2 {
@@ -7351,7 +7353,7 @@ async fn proactive_next_closed_summary_resummarizes_prior_summary_with_new_older
         let root = tempfile::tempdir().unwrap();
         let (url, mut receive, server) = proxy().await;
         let owner =
-            proactive_owner(root.path(), &url, "[compaction]\nauto_at_tokens=200000\n").await;
+            proactive_owner(root.path(), &url, "auto_at_tokens=200000\n").await;
         let control = Control::new(&owner, root.path().into());
         let target = thread(&control).await;
         for n in 0..2 {
@@ -7481,8 +7483,7 @@ async fn proactive_attempt_runs_one_summary_operation_and_keeps_its_usage() {
     crate::test_watchdog::watchdog("proactive one summary per attempt", async {
         let root = tempfile::tempdir().unwrap();
         let (url, mut receive, server) = proxy().await;
-        let owner =
-            proactive_owner(root.path(), &url, "[compaction]\nauto_at_tokens=200000\n").await;
+        let owner = proactive_owner(root.path(), &url, "auto_at_tokens=200000\n").await;
         let control = Control::new(&owner, root.path().into());
         let target = thread(&control).await;
         for n in 0..2 {
@@ -7603,7 +7604,7 @@ async fn proactive_spill_then_cancelled_connection_wait_preserves_adoption() {
     crate::test_watchdog::watchdog("proactive shared cooldown cancellation", async {
         let root = tempfile::tempdir().unwrap();
         let (url, mut receive, server) = proxy().await;
-        let owner = proactive_owner(root.path(), &url, "[limits]\ndraft_bytes=2097152\n[compaction]\nauto_at_tokens=200\nsummary_max_chars=4000\n").await;
+        let owner = proactive_owner(root.path(), &url, "auto_at_tokens=200\nsummary_max_chars=4000\n[limits]\ndraft_bytes=2097152\n").await;
         let control = Control::new(&owner, root.path().into());
         let target = thread(&control).await;
         send(&control, &target, &"protected current ".repeat(70_000)).await;
@@ -7763,7 +7764,7 @@ async fn proactive_provider_500_retries_for_a_new_active_range() {
         let (url, mut receive, server) = proxy().await;
         let owner = proactive_owner(
             root.path(), &url,
-            "[compaction]\nauto_at_tokens=200\nsummary_max_chars=4000\n",
+            "auto_at_tokens=200\nsummary_max_chars=4000\n",
         ).await;
         let control = Control::new(&owner, root.path().into());
         let target = thread(&control).await;
