@@ -172,15 +172,95 @@ fn summarize(data_dir: &Path, last: usize) -> std::io::Result<Value> {
     }))
 }
 
+/// Only diagnostic facts from starts ending in a successful endpoint bind.
+#[derive(Default)]
+pub(crate) struct PriorDurations {
+    stages: std::collections::BTreeMap<String, u64>,
+    migrations: std::collections::BTreeMap<u32, u64>,
+}
+impl PriorDurations {
+    pub(crate) fn stage(&self, stage: crate::shared::startup::StartupStage) -> Option<u64> {
+        let key = serde_json::to_value(stage).ok()?;
+        self.stages.get(key.as_str()?).copied()
+    }
+    pub(crate) fn migration(&self, version: u32) -> Option<u64> {
+        self.migrations.get(&version).copied()
+    }
+}
+
+pub(crate) fn prior_durations(data_dir: &Path) -> PriorDurations {
+    const PER_FILE: usize = 5 * 1024 * 1024;
+    let directory = data_dir.join("logs");
+    let mut result = PriorDurations::default();
+    let mut records = Vec::new();
+    let mut tainted = false;
+    for name in ["shellboy.log", "shellboy.log.1", "shellboy.log.2"] {
+        let Some(file) = crate::app::startup_stage::bounded_open(&directory.join(name), u64::MAX)
+        else {
+            continue;
+        };
+        let Ok(Some((lines, _, _))) = read_tail(file, PER_FILE) else {
+            continue;
+        };
+        for line in lines {
+            if line.len() > 4096 {
+                continue;
+            }
+            let record = match parse_record(line) {
+                Ok(Some(record)) => record,
+                Ok(None) => continue,
+                Err(()) => {
+                    tainted = true;
+                    continue;
+                }
+            };
+            let start = record.stage == "configuration";
+            if records.len() < (crate::storage::SCHEMA_VERSION as usize + 20) {
+                records.push(record);
+            } else {
+                tainted = true;
+            }
+            if !start {
+                continue;
+            }
+            if !tainted && records.first().is_some_and(|r| r.stage == "endpoint") {
+                records.reverse();
+                let launch = build_launch(std::mem::take(&mut records));
+                if !launch.incomplete {
+                    let newest = result.stages.is_empty();
+                    for stage in launch.stages {
+                        if stage.stage == "database_migration"
+                            && let Some(version) = stage.migration_version
+                        {
+                            result.migrations.entry(version).or_insert(stage.elapsed_ms);
+                        }
+                        if newest {
+                            let sum = result.stages.entry(stage.stage).or_default();
+                            *sum = sum.saturating_add(stage.elapsed_ms);
+                        }
+                    }
+                }
+            }
+            records.clear();
+            tainted = false;
+        }
+    }
+    result
+}
+
 type TailRead = (Vec<Vec<u8>>, usize, bool);
 
 /// Read at most `budget` bytes from the end, returning lines newest-first.
 fn read_tail_lines(path: &Path, budget: usize) -> std::io::Result<Option<TailRead>> {
-    let mut file = match File::open(path) {
+    let file = match File::open(path) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error),
     };
+    read_tail(file, budget)
+}
+
+fn read_tail(mut file: File, budget: usize) -> std::io::Result<Option<TailRead>> {
     let length = usize::try_from(file.metadata()?.len()).unwrap_or(usize::MAX);
     let count = length.min(budget);
     if count == 0 {
@@ -321,6 +401,28 @@ mod tests {
     use super::*;
     use std::fs;
     use tempfile::tempdir;
+
+    #[test]
+    fn prior_stage_durations_exclude_aborted_launches_and_keep_previous_migration() {
+        use crate::shared::startup::StartupStage;
+        let root = tempdir().unwrap();
+        let directory = root.path().join("logs");
+        fs::create_dir_all(&directory).unwrap();
+        let at = "2026-12-02T00:00:00Z";
+        let complete = |quick, migration| {
+            let mut rows = vec![line(at, "configuration", 1, None), line(at, "owner_lock", 2, None), line(at, "database", 3, None)];
+            if migration { rows.push(line(at, "database_migration", 31, Some(84))); }
+            rows.extend([line(at, "database_quick_check", quick, None), line(at, "interrupted_work", 4, None), line(at, "control", 5, None), line(at, "endpoint", 6, None)]);
+            rows.join("\n") + "\n"
+        };
+        fs::write(directory.join("shellboy.log.1"), complete(10, true)).unwrap();
+        let aborted = line(at, "configuration", 1, None) + "\n" + &line(at, "database_quick_check", 90, None) + "\n";
+        fs::write(directory.join("shellboy.log"), complete(20, false) + &aborted).unwrap();
+        let prior = prior_durations(root.path());
+        assert_eq!(prior.stage(StartupStage::DatabaseQuickCheck), Some(20));
+        assert_eq!(prior.migration(84), Some(31));
+        assert_eq!(prior.migration(85), None);
+    }
 
     fn line(at: &str, stage: &str, elapsed: u64, migration_version: Option<u32>) -> String {
         line_with_app_version(at, stage, elapsed, migration_version, "0.7.2")

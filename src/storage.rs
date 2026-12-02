@@ -162,6 +162,7 @@ mod spill_override_decode_tests {
 
 mod migrate;
 mod migration_integrity;
+pub(crate) mod startup_activity;
 mod vacuum;
 pub use vacuum::vacuum;
 #[cfg(test)]
@@ -2016,6 +2017,21 @@ impl StartupDbTrace<'_> {
         {
             crate::app::startup_stage::publish(&progress.directory, stage);
         }
+        if let Some(publisher) = self.progress.and_then(|p| p.publisher.as_ref()) {
+            publisher.stage(
+                stage,
+                migration.and_then(|(current, total)| {
+                    let version = version?;
+                    (1..=total)
+                        .contains(&current)
+                        .then_some(crate::app::startup_stage::Migration {
+                            version,
+                            current,
+                            total,
+                        })
+                }),
+            );
+        }
         self.stage = stage;
         self.version = version;
         self.start = Instant::now();
@@ -2046,6 +2062,7 @@ async fn startup_stage_database_transitions_remain_readable_before_ready() {
     let _owner = OwnerLock::acquire(directory.path()).unwrap();
     let progress = startup_stage::DbProgress {
         directory: directory.path().to_owned(),
+        publisher: None,
         watch: None,
     };
     let mut trace = StartupDbTrace {
@@ -2111,7 +2128,9 @@ fn open_at_startup(
     trace: &std::cell::RefCell<StartupDbTrace<'_>>,
     clean_shutdown: bool,
 ) -> Result<Connection, StorageError> {
+    use crate::app::startup_stage::Unit;
     use crate::shared::startup::StartupStage;
+    let publisher = trace.borrow().progress.and_then(|p| p.publisher.clone());
     register_vec()?;
     let mut connection = Connection::open_with_flags(
         path,
@@ -2195,28 +2214,43 @@ fn open_at_startup(
         trace
             .borrow_mut()
             .next(StartupStage::DatabaseMigration, None, None);
-        let transaction =
-            connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        transaction.execute_batch(CURRENT_SCHEMA)?;
-        transaction.commit()?;
+        startup_activity::observe(
+            &mut connection,
+            publisher.clone(),
+            Unit::SqliteProgressCallbacks,
+            |connection| {
+                let transaction = connection
+                    .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+                transaction.execute_batch(CURRENT_SCHEMA)?;
+                transaction.commit()?;
+                Ok::<_, StorageError>(())
+            },
+        )?;
         SCHEMA_VERSION
     } else {
         version
     };
-    migrate::run(
+    startup_activity::observe(
         &mut connection,
-        version,
-        &|current, total| {
-            trace.borrow_mut().next(
-                StartupStage::DatabaseMigration,
-                Some((version + current) as u32),
-                Some((current as u32, total as u32)),
-            );
-        },
-        &|| {
-            trace
-                .borrow_mut()
-                .next(StartupStage::DatabaseValidate, None, None)
+        publisher.clone(),
+        Unit::SqliteProgressCallbacks,
+        |connection| {
+            migrate::run(
+                connection,
+                version,
+                &|current, total| {
+                    trace.borrow_mut().next(
+                        StartupStage::DatabaseMigration,
+                        Some((version + current) as u32),
+                        Some((current as u32, total as u32)),
+                    );
+                },
+                &|| {
+                    trace
+                        .borrow_mut()
+                        .next(StartupStage::DatabaseValidate, None, None)
+                },
+            )
         },
     )?;
     validate_schema(&connection)?;
@@ -2227,13 +2261,23 @@ fn open_at_startup(
                 .borrow_mut()
                 .next(StartupStage::DatabaseForeignKeys, None, None);
         }
-        scope.run(&connection)?;
+        startup_activity::observe(
+            &mut connection,
+            publisher.clone(),
+            Unit::CacheMisses,
+            |connection| scope.run(connection),
+        )?;
     }
     if fresh && !clean_shutdown {
         trace
             .borrow_mut()
             .next(StartupStage::DatabaseQuickCheck, None, None);
-        check_integrity(&connection, false, true)?;
+        startup_activity::observe(
+            &mut connection,
+            publisher,
+            Unit::CacheMisses,
+            |connection| check_integrity(connection, false, true),
+        )?;
     }
     if migration_pending.is_some() {
         migration_integrity::clear(&connection)?;
