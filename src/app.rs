@@ -513,7 +513,12 @@ impl DataOwner {
             let directory = lock.resolved_directory(&directory);
             prepare_owner_directories(directory)?;
             startup_stage::publish(directory, StartupStage::Database);
-            Ok::<_, ApiError>((lock, clean, boot_identity::read(), boot_identity::uptime_estimate_seconds()))
+            Ok::<_, ApiError>((
+                lock,
+                clean,
+                boot_identity::read(),
+                boot_identity::uptime_estimate_seconds(),
+            ))
         })
         .await
         .map_err(|_| ApiError::new(ErrorCode::IoFailed, "Owner lock worker failed"))
@@ -587,7 +592,7 @@ impl DataOwner {
             let repair_failures = std::mem::take(&mut report.failures);
             report.failures = capture_failures;
             report.failures.extend(repair_failures.into_iter().take(32-report.failures.len()));
-            timings.measure(RecoveryStage::Settlement, || -> Result<(), StorageError> {
+            let settlement_started = std::time::Instant::now();
             let queued=tx.prepare(STARTUP_QUEUED_SELECT)?.query_map([],|r|r.get::<_,String>(0))?.collect::<Result<Vec<_>,_>>()?;
             let cancelled=serde_json::json!({"kind":"compact","state":"failed","result_uncertain":true,"ended_at":now,"outcome":{"error":ApiError::new(ErrorCode::InvalidState,"Previous instance ended; compaction was cancelled without replay")}}).to_string();
             for body in queued{if let Ok(ids)=serde_json::from_str::<Vec<String>>(&body){for operation in ids{tx.execute("INSERT OR REPLACE INTO app_meta(key,value) VALUES(?1,?2)",rusqlite::params![crate::compaction::CompactionKeys::result(&operation),cancelled])?;}}}
@@ -595,8 +600,7 @@ impl DataOwner {
             tx.execute(STARTUP_WAIT_DELETE,[])?;
             tx.execute("DELETE FROM runtime_pin",[])?;
             tx.commit()?;
-            Ok(())
-            })?;
+            timings.add(RecoveryStage::Settlement, settlement_started.elapsed());
             Ok((report,timings))
         }).await;
         diagnostics.record_startup_stage(
