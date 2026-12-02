@@ -12,8 +12,9 @@
 
 The Windows-only `headless_console_break_closes_owner_cleanly` integration test
 uses an isolated console and targets the owner process group with Ctrl+Break.
-It checks the normal stopped receipt, zero exit, endpoint removal, and the clean
-stamp that the next startup reads. Hosted Windows execution is pending. This
+It checks the normal stopped receipt, zero exit, endpoint removal, and startup
+diagnostics on reopening the same data: validation runs without a dirty-session
+quick check. Hosted execution of this revised witness is pending. This
 case does not exercise Ctrl+C or native console close. Real logoff, system
 shutdown, and an OS deadline interrupting startup or close are not verified.
 

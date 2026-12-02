@@ -913,9 +913,37 @@ async fn headless_console_break_closes_owner_cleanly() {
         );
         let data = root.path().join("data");
         assert!(!data.join("endpoint.json").exists());
-        assert_eq!(
-            std::fs::read(data.join("owner.lock")).unwrap(),
-            b"shellboy-owner-clean-v1\n"
+        let log = data.join("logs/shellboy.log");
+        let before = std::fs::read_to_string(&log).unwrap();
+        let startup_stages = |log: &str| {
+            log.lines()
+                .map(|line| serde_json::from_str::<Value>(line).unwrap())
+                .filter_map(|record| record["startup_stage"]["stage"].as_str().map(str::to_owned))
+                .collect::<Vec<_>>()
+        };
+        assert!(
+            startup_stages(&before)
+                .iter()
+                .any(|s| s == "database_quick_check")
+        );
+        crate::test_watchdog::watchdog("reopen after Ctrl+Break", async {
+            let reopened = DataOwner::start(
+                Some(root.path().join("config.toml")),
+                Some(data),
+                root.path().into(),
+            )
+            .await
+            .unwrap();
+            reopened.shutdown().await.unwrap();
+        })
+        .await
+        .unwrap();
+        let after = std::fs::read_to_string(log).unwrap();
+        let stages = startup_stages(after.strip_prefix(&before).unwrap());
+        assert!(stages.iter().any(|s| s == "database_validate"));
+        assert!(
+            !stages.iter().any(|s| s == "database_quick_check"),
+            "{stages:?}"
         );
         return;
     };
