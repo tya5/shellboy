@@ -78,13 +78,15 @@ mod presentation;
 mod program_status_tests;
 mod redraw;
 pub mod startup;
-mod terminal_guard;
+#[cfg(all(test, unix))]
+#[path = "terminal_guard_tests.rs"]
+mod terminal_guard_tests;
 pub mod termination;
 pub(crate) mod text_width;
 #[cfg(all(test, unix))]
 mod text_width_pty_tests;
 pub(crate) mod theme;
-use terminal_guard::TerminalGuard;
+use shellboy_tui::terminal_guard::TerminalGuard;
 mod thread_deletion;
 mod threads;
 mod view;
@@ -7325,7 +7327,7 @@ impl TerminalSession {
     }
 
     fn enter_inner(support_override: Option<bool>, width: Option<u8>) -> io::Result<Self> {
-        let guard = TerminalGuard::new();
+        let guard = TerminalGuard::new(text_width::clear_process_terminal_width);
         terminal::enable_raw_mode()?;
         execute!(
             io::stdout(),
