@@ -50,7 +50,7 @@ impl Category {
             Category::Other => "other",
         }
     }
-    pub fn index(self) -> usize {
+    pub(crate) fn index(self) -> usize {
         Category::ALL
             .iter()
             .position(|c| *c == self)
@@ -63,17 +63,9 @@ impl Category {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InputBytes {
     pub total: u64,
-    counts: [u64; 13],
+    pub(crate) counts: [u64; 13],
 }
 impl InputBytes {
-    /// Validate the partition produced by a request measurement or read from storage.
-    pub fn from_counts(total: u64, counts: [u64; 13]) -> Option<Self> {
-        let sum = counts
-            .iter()
-            .try_fold(0u64, |sum, count| sum.checked_add(*count))?;
-        (sum == total).then_some(Self { total, counts })
-    }
-
     pub fn get(&self, category: Category) -> u64 {
         self.counts[category.index()]
     }
@@ -101,35 +93,9 @@ impl InputBytes {
         for category in Category::ALL {
             counts[category.index()] = saved.get(category.name())?.as_u64()?;
         }
-        Self::from_counts(total, counts)
-    }
-}
-
-impl Category {
-    /// The category of one replayed history item, from its saved node kind
-    /// and its own shape. Spill nodes hold tool results as placeholders.
-    pub fn of_history(kind: &str, spill: bool, item: &Value) -> Self {
-        match kind {
-            "context" => return Category::Context,
-            "summary" | "compact_summary" => return Category::Summary,
-            "event" => return Category::Notice,
-            _ => {}
-        }
-        if crate::opaque::is_opaque(item) {
-            return Category::Reasoning;
-        }
-        match item.get("type").and_then(Value::as_str) {
-            Some("reasoning") => Category::Reasoning,
-            Some("function_call") => Category::ToolCall,
-            Some("function_call_output") if spill => Category::SpillPlaceholder,
-            Some("function_call_output") => Category::ToolResult,
-            Some("message") | None => match item.get("role").and_then(Value::as_str) {
-                Some("user") => Category::User,
-                Some("assistant") => Category::Assistant,
-                Some("system" | "developer") => Category::Notice,
-                _ => Category::Other,
-            },
-            _ => Category::Other,
-        }
+        let sum = counts
+            .iter()
+            .try_fold(0u64, |sum, count| sum.checked_add(*count))?;
+        (sum == total).then_some(Self { total, counts })
     }
 }
