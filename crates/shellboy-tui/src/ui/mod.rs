@@ -7268,6 +7268,19 @@ pub struct TerminalSession {
     diagnostics: Option<crate::diagnostics::Diagnostics>,
 }
 impl TerminalSession {
+    fn poll_input(&mut self, wait: Duration) -> std::io::Result<Option<Event>> {
+        self.capabilities.poll(
+            wait,
+            || self._guard.push_keyboard_enhancement(),
+            |width| {
+                text_width::set_process_terminal_width(Some(width));
+                if let Some(diagnostics) = self.diagnostics.as_ref() {
+                    record_terminal_width(diagnostics, Some(width));
+                }
+            },
+        )
+    }
+
     pub fn set_diagnostics(&mut self, diagnostics: crate::diagnostics::Diagnostics) {
         record_terminal_width(&diagnostics, self.width_observation());
         self.diagnostics = Some(diagnostics);
@@ -7465,16 +7478,7 @@ fn run_session(
             let wait = state
                 .deferred_action_wait(Instant::now())
                 .map_or(wait, |remaining| wait.min(remaining));
-            let event = session.capabilities.poll(
-                wait,
-                || session._guard.push_keyboard_enhancement(),
-                |width| {
-                    text_width::set_process_terminal_width(Some(width));
-                    if let Some(diagnostics) = session.diagnostics.as_ref() {
-                        record_terminal_width(diagnostics, Some(width));
-                    }
-                },
-            )?;
+            let event = session.poll_input(wait)?;
             if session.capabilities.take_changed() {
                 state.config.ui.newline_keys = input::available_newline_keys(
                     &requested_newline_keys,

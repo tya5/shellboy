@@ -407,11 +407,7 @@ fn wait_inner<T>(
                     .draw(|frame| render(frame, &screen, stage, tick, snapshot))?;
                 drawn = Some(signature);
             }
-            let event = session.capabilities.poll(
-                &session._guard,
-                session.diagnostics.as_ref(),
-                Duration::from_millis(25),
-            )?;
+            let event = session.poll_input(Duration::from_millis(25))?;
             if session.capabilities.take_changed() {
                 drawn = None;
             }
