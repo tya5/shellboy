@@ -7,7 +7,9 @@
 use crate::{
     config::{Config, Connection, Shell, absolute},
     digest::sha256_hex,
-    protocol::{ApiError, ConfigAppliesAt, ConfigChange, ConfigFieldState, ErrorCode},
+    protocol::{
+        ApiError, ConfigAppliesAt, ConfigChange, ConfigFieldState, ConfigStartupConsumer, ErrorCode,
+    },
 };
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -475,7 +477,7 @@ pub fn read(loaded: &Config) -> Result<Value, ApiError> {
     let differing_fields = saved_fields.as_ref().map(|saved| {
         changed_names(&effective_fields, saved)
             .into_iter()
-            .filter(|name| name != "data_dir" && name != "docs.sources")
+            .filter(|name| name != "data_dir")
             .collect::<Vec<_>>()
     });
     let mut field_state = BTreeMap::new();
@@ -492,6 +494,7 @@ pub fn read(loaded: &Config) -> Result<Value, ApiError> {
             name,
             ConfigFieldState {
                 applies_at,
+                startup_consumer: startup_consumer(name, applies_at),
                 pending_in_file,
             },
         );
@@ -751,9 +754,12 @@ fn apply_runtime(
             let applied = live_names
                 .binary_search_by(|name| name.as_str().cmp(field))
                 .is_ok();
-            entry["restart_required"] = json!(
-                applies_at(field, loaded.embedding.connection.as_deref()) == ConfigAppliesAt::Start
+            let consumer = startup_consumer(
+                field,
+                applies_at(field, loaded.embedding.connection.as_deref()),
             );
+            entry["restart_required"] = json!(consumer.is_some());
+            entry["startup_consumer"] = json!(consumer);
             entry["applied_to_running_owner"] = json!(applied);
         }
         let restart = entries.iter().any(|e| e["restart_required"] == true);
@@ -890,7 +896,7 @@ fn stage_live(owner: &Config, changes: &[ConfigChange], path: &Path) -> Result<C
                 } else {
                     connection_names.remove(*connection);
                 }
-            } else if !connection_names.contains(*connection) {
+            } else if change.value.is_some() && !connection_names.contains(*connection) {
                 return Err(ApiError::new(
                     ErrorCode::ConfigInvalid,
                     "The connection is not in effect",
@@ -930,6 +936,14 @@ fn applies_at(name: &str, embedding: Option<&str>) -> ConfigAppliesAt {
         }
     }
 }
+fn startup_consumer(field: &str, when: ConfigAppliesAt) -> Option<ConfigStartupConsumer> {
+    (when == ConfigAppliesAt::Start).then_some(if field.starts_with("ui.") {
+        ConfigStartupConsumer::Tui
+    } else {
+        ConfigStartupConsumer::Owner
+    })
+}
+
 fn live_field(name: &str, embedding: Option<&str>) -> bool {
     matches!(
         applies_at(name, embedding),

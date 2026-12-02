@@ -3320,9 +3320,16 @@ pub enum ConfigAppliesAt {
     #[serde(rename = "at save")]
     Save,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ConfigStartupConsumer {
+    Owner,
+    Tui,
+}
 record!(ConfigFieldState {
     pending_in_file: Option<bool>,
     applies_at: ConfigAppliesAt,
+    startup_consumer: Option<ConfigStartupConsumer>,
 });
 record!(ConfigGetResult {
     config_path: Option<std::path::PathBuf>,
