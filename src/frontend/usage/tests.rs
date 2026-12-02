@@ -127,7 +127,15 @@ async fn history_usage_is_bound_to_exact_adopted_attempt_and_keeps_saved_json_un
     );
     assert_eq!(observations[5].sources.len(), 2);
     assert!(observations[6].sources.is_empty());
-    apply(&mut nodes, observations);
+    let items = nodes
+        .iter()
+        .map(|node| (node.node_id.clone(), String::new()))
+        .collect::<Vec<_>>();
+    let usage = observations
+        .into_iter()
+        .map(|observation| observation.into_window(&items))
+        .collect::<Vec<_>>();
+    apply_window(&mut nodes, &usage);
     assert_eq!(field(&nodes[0], FIELD), Some("16000"));
     assert_eq!(
         field(&nodes[0], ATTEMPT),
