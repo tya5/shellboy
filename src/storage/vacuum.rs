@@ -80,15 +80,21 @@ pub(super) fn vacuum_directory(
     dry_run: bool,
     available: &dyn Fn(&Path) -> std::io::Result<u64>,
 ) -> Result<Value, ApiError> {
-    let _lock = crate::app::OwnerLock::acquire(data_dir)?;
+    let lock = crate::app::OwnerLock::acquire(data_dir)?;
     register_vec().map_err(crate::app::storage_error)?;
     let db_path = data_dir.join("shellboy.db");
     let wal_path = data_dir.join("shellboy.db-wal");
-    let connection = Connection::open_with_flags(
-        &db_path,
-        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )
-    .map_err(sqlite)?;
+    // A writable SQLite connection may checkpoint even on last close. Sync
+    // the dirty marker before opening it, including failure and busy paths.
+    let was_clean = !dry_run && lock.begin_session()?;
+    let access = if dry_run {
+        OpenFlags::SQLITE_OPEN_READ_ONLY
+    } else {
+        OpenFlags::SQLITE_OPEN_READ_WRITE
+    };
+    let connection =
+        Connection::open_with_flags(&db_path, access | OpenFlags::SQLITE_OPEN_NO_MUTEX)
+            .map_err(sqlite)?;
     // Fail fast instead of waiting on a reader (request inspection and RAG
     // history reads open the DB without the owner lock).
     connection
@@ -187,6 +193,18 @@ pub(super) fn vacuum_directory(
         }
     }
     let reset = ResetTemp(&connection);
+    #[cfg(test)]
+    if crate::app::startup_crash_tests::crash_selected("vacuum_in_progress") {
+        connection
+            .progress_handler(
+                100,
+                Some(|| {
+                    crate::app::startup_crash_tests::crash_at("vacuum_in_progress");
+                    false
+                }),
+            )
+            .map_err(sqlite)?;
+    }
     // VACUUM is atomic: a failure or crash leaves the previous database intact.
     connection.execute_batch("VACUUM").map_err(sqlite)?;
     drop(reset);
@@ -220,6 +238,12 @@ pub(super) fn vacuum_directory(
         json!(pragma(&connection, "freelist_count")?),
     );
     map.insert("quick_check".into(), json!("ok"));
+    connection.close().map_err(|(_, error)| sqlite(error))?;
+    // A successful maintenance command must not clear a pre-existing dirty
+    // startup obligation. Only restore a clean certificate we inherited.
+    if was_clean {
+        lock.finish_session()?;
+    }
     Ok(result)
 }
 

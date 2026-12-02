@@ -4,8 +4,12 @@ use rusqlite::Connection;
 const POINT: &str = "SHELLBOY_TEST_STARTUP_CRASH_POINT";
 const ROOT: &str = "SHELLBOY_TEST_STARTUP_CRASH_ROOT";
 
+pub(crate) fn crash_selected(point: &str) -> bool {
+    std::env::var(POINT).as_deref() == Ok(point)
+}
+
 pub(crate) fn crash_at(point: &str) {
-    if std::env::var(POINT).as_deref() == Ok(point) {
+    if crash_selected(point) {
         eprintln!("reached startup crash point {point}");
         std::process::abort();
     }
@@ -36,6 +40,16 @@ async fn startup_crash_child() {
     let Some(root) = std::env::var_os(ROOT).map(PathBuf::from) else {
         return;
     };
+    if crash_selected("vacuum_in_progress") {
+        crate::storage::vacuum(
+            Some(&root.join("config.toml")),
+            Some(&root.join("data")),
+            &root,
+            false,
+        )
+        .unwrap();
+        panic!("VACUUM missed its crash point");
+    }
     let owner = DataOwner::start(
         Some(root.join("config.toml")),
         Some(root.join("data")),
@@ -149,4 +163,29 @@ async fn crash_at_each_recovery_step_reopens_and_settles_exactly_once() {
             owner.shutdown().await.unwrap();
         }
     }
+}
+
+#[tokio::test]
+async fn interrupted_vacuum_invalidates_clean_marker_and_forces_check() {
+    let root = fixture("");
+    let config = root.path().join("config.toml");
+    let data = root.path().join("data");
+    let lock = OwnerLock::acquire(&data).unwrap();
+    lock.finish_session().unwrap();
+    drop(lock);
+    let marker = data.join("owner.lock");
+    let clean = std::fs::read(&marker).unwrap();
+    crate::storage::vacuum(Some(&config), Some(&data), root.path(), true).unwrap();
+    assert_eq!(std::fs::read(&marker).unwrap(), clean);
+    abort_owner(root.path(), "vacuum_in_progress");
+    assert_ne!(std::fs::read(&marker).unwrap(), clean);
+    let owner = DataOwner::start(Some(config), Some(data.clone()), root.path().into())
+        .await
+        .unwrap();
+    owner.shutdown().await.unwrap();
+    let logs = std::fs::read_to_string(data.join("logs/shellboy.log")).unwrap();
+    assert!(logs.lines().any(|line| {
+        let row: serde_json::Value = serde_json::from_str(line).unwrap();
+        row["event"] == "startup_stage" && row["startup_stage"]["stage"] == "database_quick_check"
+    }));
 }
