@@ -263,6 +263,19 @@ Creation order puts null last and breaks ties by descending Thread ID.
 On Windows, a differently cased spelling of the same folder is a different
 filter value. Use the spelling returned by `thread cwds`.
 
+### Choose the scope of a CLI list
+
+A list does not follow the selected TUI Thread. From an ordinary terminal,
+`status`, `artifact list`, and `shell list` cover the owner unless you pass
+`--thread THREAD`. From a model shell, `status` defaults to the calling Thread,
+but artifact and shell discovery still cover the owner. Schedule, service, and
+context lists need an explicit Thread from the terminal and default to the
+calling Thread from a model. Schedule and service lists are complete for that
+Thread; context, artifact, and shell discovery may require another page.
+Use `status` to discover work and `run list` or `turn list` to look up known IDs.
+See [list scope and continuation](cli-reference.md#list-scope-and-continuation)
+and [output framing](cli-reference.md#output-framing) before scripting a read.
+
 ### Read the conversation
 
 Your messages form full-width bands, with the saved time at the right when there
