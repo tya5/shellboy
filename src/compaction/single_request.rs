@@ -646,11 +646,11 @@ impl Compactor {
                 ..Default::default()
             },
         };
-        let config = self.config.clone();
+        let admission = self.replacement_admission.clone();
         self.database
             .call(move |db| {
                 let tx = db.transaction()?;
-                let result = adoption.adopt_tx(&tx, &config, &cancel)?;
+                let result = adoption.adopt_tx(&tx, &admission, &cancel)?;
                 tx.commit()?;
                 Ok(result)
             })

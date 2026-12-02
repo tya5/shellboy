@@ -111,8 +111,12 @@ impl IndexService {
     /// One bounded unit, `true` when the worker should come back immediately.
     pub(super) async fn shrink_unit(&self) -> Result<bool, ApiError> {
         let config = self.config.clone();
+        let profile = self.profile_key.clone();
+        let family = self.failure_key().map(str::to_owned);
         let Some(outcome) = self
-            .background_unit(UNIT, move |db, limit| unit(db, &config, limit))
+            .background_unit(UNIT, move |db, limit| {
+                unit(db, &config, profile.as_deref(), family.as_deref(), limit)
+            })
             .await?
         else {
             return Ok(true); // Deferred: nothing committed; retry next round.
@@ -136,12 +140,14 @@ impl IndexService {
     pub async fn shrink(&self, args: IndexShrinkArgs) -> Result<Value, ApiError> {
         crate::protocol::Command::IndexShrink(args.clone()).validate()?;
         let config = self.config.clone();
+        let profile = self.profile_key.clone();
+        let family = self.failure_key().map(str::to_owned);
         if args.dry_run {
             return self
                 .database
                 .call(move |db| {
                     Ok(if args.revert {
-                        revert_preview(db, &config)?.0
+                        revert_preview(db, &config, profile.as_deref(), family.as_deref())?.0
                     } else {
                         preview(db, &config)?.0
                     })
@@ -156,7 +162,7 @@ impl IndexService {
                 let value = if args.cancel {
                     cancel(&tx)?
                 } else if args.revert {
-                    start_revert(&tx, &config)?
+                    start_revert(&tx, &config, profile.as_deref(), family.as_deref())?
                 } else {
                     start(&tx, &config)?
                 };
@@ -177,6 +183,8 @@ impl IndexService {
 fn unit(
     db: &mut Connection,
     config: &Config,
+    profile: Option<&str>,
+    family: Option<&str>,
     limit: crate::storage::Limit,
 ) -> Result<Outcome, StorageError> {
     let tx = db.transaction()?;
@@ -196,7 +204,7 @@ fn unit(
     if record.error.is_some() {
         return Ok(Outcome::Idle);
     }
-    match step(&tx, config, record.clone(), limit) {
+    match step(&tx, config, profile, family, record.clone(), limit) {
         Ok(Step::Wait) => Ok(Outcome::Idle),
         Ok(Step::Progress(next)) => {
             set_json_meta(&tx, &key, &next)?;
@@ -248,6 +256,8 @@ fn active_source(db: &Connection, record: &Record) -> Result<Option<Space>, Stor
 fn step(
     tx: &Transaction<'_>,
     config: &Config,
+    profile: Option<&str>,
+    family: Option<&str>,
     mut record: Record,
     limit: crate::storage::Limit,
 ) -> Result<Step, StorageError> {
@@ -265,7 +275,8 @@ fn step(
         }
         switch(tx, &source, target)?;
         // Pending admissions would block a later rebuild and spend later on their own.
-        let automatic = requeue_policy(tx, config, target)? == "automatic";
+        let automatic = requeue_policy(tx, config.indexing.auto_history, profile, family, target)?
+            == "automatic";
         record.phase = if automatic { REQUEUE } else { SWEEP }.into();
         record.cursor = 0;
         return Ok(Step::Progress(record));
@@ -384,20 +395,19 @@ fn switch(tx: &Transaction<'_>, source: &Space, target: &str) -> Result<(), Stor
 /// Whether a revert may hand missing sources to automatic admission now.
 fn requeue_policy(
     db: &Connection,
-    config: &Config,
+    auto_history: bool,
+    profile: Option<&str>,
+    family: Option<&str>,
     target: &str,
 ) -> Result<&'static str, StorageError> {
-    if !config.indexing.auto_history {
+    if !auto_history {
         return Ok("auto_history_off");
     }
     let splitter = load_space(db, target)?.ok_or_else(serde_error)?.splitter;
-    let Some(key) =
-        identity::profile_key(config).filter(|key| splitter == IndexKeys::new(key).splitter())
-    else {
+    let Some(key) = profile.filter(|key| splitter == IndexKeys::new(key).splitter()) else {
         return Ok("other_configuration");
     };
-    let family = identity::endpoint_family_key(config);
-    for scope in std::iter::once(key.as_str()).chain(family.as_deref()) {
+    for scope in std::iter::once(key).chain(family) {
         if meta(db, &IndexKeys::new(scope).pause())?.is_some() {
             return Ok("paused");
         }
@@ -740,7 +750,12 @@ fn retained_source(db: &Connection, active: &Space) -> Result<Option<Value>, Sto
     })))
 }
 
-fn revert_preview(db: &Connection, config: &Config) -> Result<(Value, &'static str), StorageError> {
+fn revert_preview(
+    db: &Connection,
+    config: &Config,
+    profile: Option<&str>,
+    family: Option<&str>,
+) -> Result<(Value, &'static str), StorageError> {
     let active = meta(db, IndexKeys::ACTIVE_SPACE)?
         .map(|id| load_space(db, &id))
         .transpose()?
@@ -766,7 +781,7 @@ fn revert_preview(db: &Connection, config: &Config) -> Result<(Value, &'static s
         )?;
     }
     let requeue = match target.as_ref().and_then(|t| t["space_id"].as_str()) {
-        Some(id) => requeue_policy(db, config, id)?,
+        Some(id) => requeue_policy(db, config.indexing.auto_history, profile, family, id)?,
         None => "none",
     };
     let value = json!({
@@ -784,8 +799,13 @@ fn revert_preview(db: &Connection, config: &Config) -> Result<(Value, &'static s
     Ok((value, state))
 }
 
-fn start_revert(tx: &Transaction<'_>, config: &Config) -> Result<Value, StorageError> {
-    let (preview, state) = revert_preview(tx, config)?;
+fn start_revert(
+    tx: &Transaction<'_>,
+    config: &Config,
+    profile: Option<&str>,
+    family: Option<&str>,
+) -> Result<Value, StorageError> {
+    let (preview, state) = revert_preview(tx, config, profile, family)?;
     let invalid = |message: &str| Err(StorageError::from(err(ErrorCode::InvalidState, message)));
     match state {
         "ready" => {

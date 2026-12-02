@@ -3,6 +3,7 @@ use crate::{
     app::storage_error,
     config::Config,
     history,
+    index::ReplacementAdmission,
     model::http::HttpClients,
     protocol::{ApiError, ErrorCode},
     storage::{DbWorker, StorageError},
@@ -160,6 +161,7 @@ pub struct Compactor {
     #[cfg(test)]
     pub(crate) fail_remeasurement: Arc<std::sync::atomic::AtomicBool>,
     clients: Arc<HttpClients>,
+    replacement_admission: ReplacementAdmission,
     database: DbWorker,
     config: Arc<Config>,
     owner_instance_id: Option<Arc<str>>,
@@ -434,10 +436,12 @@ impl Compactor {
         config: Arc<Config>,
         clients: Arc<HttpClients>,
     ) -> Self {
+        let replacement_admission = ReplacementAdmission::new(config.clone(), &clients);
         Self {
             database,
             config,
             clients,
+            replacement_admission,
             owner_instance_id: None,
             owner_lifetime: None,
             #[cfg(test)]
@@ -630,7 +634,7 @@ impl Compactor {
             original_node_ids: source_ids,
             ..Default::default()
         };
-        let config = self.config.clone();
+        let admission = self.replacement_admission.clone();
         self.database
             .call(move |db| {
                 let tx = db.transaction()?;
@@ -686,7 +690,7 @@ impl Compactor {
                     .iter()
                     .enumerate()
                     .map(|(index, (_, payload))| summary::FinalAdoption {
-                        config: &config,
+                        admission: &admission,
                         cancel: &cancel,
                         thread: &snapshot.thread,
                         sources: &source_sets[index],
@@ -982,9 +986,9 @@ impl Compactor {
             }
             let _dispatched=match dispatched{Ok(value)=>value,Err(error)=>{let _=result_tx.send(Err(report_error.unwrap_or(error)));return;}};
             let guard=tokio::select!{biased;_=stop_for_job.cancelled()=>{cancel.cancel();let _=result_tx.send(Err(invalid("GC cancelled by explicit Run Stop")));return;},guard=boundary_for_job.clone().lock_owned()=>guard};
-            let apply_capture=captured.clone();let apply_config=config.clone();let apply_usage=usage.clone();let apply_cancel=cancel.clone();
+            let apply_capture=captured.clone();let apply_admission=compactor.replacement_admission.clone();let apply_usage=usage.clone();let apply_cancel=cancel.clone();
             let adopted=db.adopt_gc_candidate(job_id,guard,move|tx,result|{
-                let node=summary::adopt_gc_result_tx(tx,&apply_config,&apply_capture,result,&apply_usage,&apply_cancel)?;
+                let node=summary::adopt_gc_result_tx(tx,&apply_admission,&apply_capture,result,&apply_usage,&apply_cancel)?;
                 let selected=result.selected.clone();let source_ids=apply_capture.groups[selected.clone()].iter().flat_map(|g|g.stamps.iter().map(|s|s.id.clone())).collect::<Vec<_>>();
                 let source_chars=apply_capture.groups[selected.clone()].iter().try_fold(0u64,|sum,g|sum.checked_add(u64::try_from(g.projection_weight).ok()?)).ok_or_else(||StorageError::InvalidInput("GC source projection overflow".into()))?;
                 let result_value=CompactResult{source_characters:Some(source_chars),summary_characters:Some(result.response.text.chars().count() as u64),summary_limit:Some(output_limit.0),model_requests:Some(apply_usage.requests as usize),source_nodes:source_ids.len(),summary_node_id:Some(node.clone()),original_node_ids:source_ids,summary_usage:Some(apply_usage.clone()),..Default::default()};
@@ -1285,7 +1289,7 @@ pub(super) struct ReplacementMaterial<'a> {
 }
 pub(super) fn store_replacement_material_tx(
     tx: &rusqlite::Transaction<'_>,
-    config: &Config,
+    admission: &ReplacementAdmission,
     material: ReplacementMaterial<'_>,
 ) -> Result<String, StorageError> {
     let node = uid();
@@ -1313,12 +1317,12 @@ pub(super) fn store_replacement_material_tx(
             .map(|source| source.id.to_owned())
             .collect::<Vec<_>>(),
     )?;
-    crate::index::authorize_new_nodes_for_config_tx(tx, config, std::slice::from_ref(&node))?;
+    admission.authorize(tx, std::slice::from_ref(&node))?;
     Ok(node)
 }
 fn store_replacement(
     tx: &rusqlite::Transaction<'_>,
-    config: &Config,
+    admission: &ReplacementAdmission,
     s: &Snapshot,
     sources: &[Source],
     payload: &Value,
@@ -1335,7 +1339,7 @@ fn store_replacement(
     let input_key = summary_key(s, sources);
     store_replacement_material_tx(
         tx,
-        config,
+        admission,
         ReplacementMaterial {
             thread: &s.thread,
             input_key: &input_key,
@@ -1344,6 +1348,12 @@ fn store_replacement(
             payload,
         },
     )
+}
+
+#[cfg(test)]
+fn test_replacement_admission(config: Config) -> ReplacementAdmission {
+    let clients = HttpClients::new(&config);
+    ReplacementAdmission::new(Arc::new(config), &clients)
 }
 
 fn summary_input_key(
@@ -2203,7 +2213,7 @@ mod tests {
                 validate_snapshot_for_strict_edit(&tx, &snapshot)?;
                 store_replacement(
                     &tx,
-                    &Config::default(),
+                    &test_replacement_admission(Config::default()),
                     &snapshot,
                     &snapshot.groups[0].sources,
                     &json!({"text":"bad"}),
@@ -4139,7 +4149,7 @@ mod tests {
             validate_snapshot_for_strict_edit(&tx, &snapshot)?;
             let node = store_replacement(
                 &tx,
-                &Config::default(),
+                &test_replacement_admission(Config::default()),
                 &snapshot,
                 &snapshot.groups[0].sources,
                 &json!({"text":"summary"}),
@@ -4210,17 +4220,16 @@ mod tests {
         config.embedding.model = Some("embedding-fixture".into());
         config.indexing.auto_kinds = auto_kinds.iter().map(|k| k.to_string()).collect();
         let config = Arc::new(config);
-        let snapshot = Compactor::new(db.clone(), config.clone())
-            .snapshot("t", true)
-            .await
-            .unwrap();
+        let compactor = Compactor::new(db.clone(), config);
+        let snapshot = compactor.snapshot("t", true).await.unwrap();
+        let admission = compactor.replacement_admission;
         let count = db
             .call(move |db| {
                 let tx = db.transaction()?;
                 validate_snapshot_for_strict_edit(&tx, &snapshot)?;
                 store_replacement(
                     &tx,
-                    &config,
+                    &admission,
                     &snapshot,
                     &snapshot.groups[0].sources,
                     &json!({"text":"stored"}),
@@ -4260,7 +4269,7 @@ mod tests {
                 validate_snapshot_for_strict_edit(&tx, &snapshot)?;
                 let node = store_replacement(
                     &tx,
-                    &Config::default(),
+                    &test_replacement_admission(Config::default()),
                     &snapshot,
                     &snapshot.groups[0].sources,
                     &json!({"text":"spill"}),

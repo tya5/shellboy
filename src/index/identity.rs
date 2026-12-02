@@ -14,37 +14,77 @@ pub(super) struct EmbeddingIdentity {
 impl EmbeddingIdentity {
     #[cfg(test)]
     pub(super) fn configured(config: &Config, key: String) -> Self {
-        Self {
-            key,
-            requested_dimensions: None,
-            query_key: endpoint_family_key(config).expect("configured embedding identity"),
-            profile: config.embedding.connection.clone().unwrap_or_default(),
-            model: config.embedding.model.clone().unwrap_or_default(),
-        }
+        configured_profile(config).unwrap().adoption(key, None)
     }
     pub(super) fn keys(&self) -> IndexKeys<'_> {
         IndexKeys::new(&self.key)
     }
 }
 
+#[derive(Clone)]
+pub(super) struct ConfiguredProfile {
+    pub(super) name: String,
+    pub(super) model: String,
+    pub(super) family: String,
+}
+
+impl ConfiguredProfile {
+    fn new(config: &Config, name: &str, definition: &crate::config::Connection) -> Option<Self> {
+        let model = config.embedding.model.as_deref()?;
+        Some(Self {
+            name: name.to_owned(),
+            model: model.to_owned(),
+            family: endpoint_key(name, &definition.base_url, model),
+        })
+    }
+
+    pub(super) fn split_key(&self, config: &Config) -> String {
+        split_key(&self.family, config.indexing.split_chars)
+    }
+
+    pub(super) fn adoption(
+        &self,
+        key: String,
+        requested_dimensions: Option<usize>,
+    ) -> EmbeddingIdentity {
+        EmbeddingIdentity {
+            key,
+            profile: self.name.clone(),
+            model: self.model.clone(),
+            query_key: self.family.clone(),
+            requested_dimensions,
+        }
+    }
+}
+
+#[cfg(test)]
+fn configured_profile(config: &Config) -> Option<ConfiguredProfile> {
+    let name = config.embedding.connection.as_deref()?;
+    ConfiguredProfile::new(config, name, config.connections.get(name)?)
+}
+
 #[cfg(test)]
 pub(super) fn endpoint_family_key(config: &Config) -> Option<String> {
-    config
-        .embedding
-        .connection
-        .as_ref()
-        .zip(config.embedding.model.as_ref())
-        .and_then(|(name, model)| {
-            config
-                .connections
-                .get(name)
-                .map(|connection| endpoint_key(name, &connection.base_url, model))
-        })
+    configured_profile(config).map(|profile| profile.family)
 }
+
 #[cfg(test)]
 pub(super) fn profile_key(config: &Config) -> Option<String> {
-    endpoint_family_key(config).map(|family| split_key(&family, config.indexing.split_chars))
+    configured_profile(config).map(|profile| profile.split_key(config))
 }
+
+pub(super) fn startup_profile(
+    config: &Config,
+    clients: &crate::model::http::HttpClients,
+) -> Option<ConfiguredProfile> {
+    let startup = clients.startup_embedding()?;
+    ConfiguredProfile::new(
+        config,
+        &startup.name,
+        &startup.selection.as_ref()?.definition,
+    )
+}
+
 pub(super) fn endpoint_key(name: &str, endpoint: &str, model: &str) -> String {
     hash(format!("{name}\0{endpoint}\0{model}\0{SPLITTER}").as_bytes())
 }
@@ -53,7 +93,6 @@ pub(super) fn split_key(family: &str, split_chars: usize) -> String {
 }
 /// Query identity is mandatory and independent of source segmentation policy.
 /// Missing markers require an explicit rebuild, never read-time repair.
-#[cfg(test)]
 pub(super) fn query_profile_key(
     config: &Config,
     name: &str,
@@ -95,7 +134,9 @@ impl IndexService {
         self.profile_key.iter().cloned().collect()
     }
     pub(super) fn failure_key(&self) -> Option<&str> {
-        self.endpoint_family_key.as_deref()
+        self.configured_profile
+            .as_ref()
+            .map(|profile| profile.family.as_str())
     }
 
     pub(super) async fn write_space(&self, args: &IndexArgs) -> Result<Option<String>, ApiError> {
@@ -209,7 +250,7 @@ impl IndexService {
             })
             .transpose()?;
         let keys = self.identity_keys();
-        let family = self.endpoint_family_key.clone();
+        let family = self.failure_key().map(str::to_owned);
         let auto_history = self.config.indexing.auto_history;
         let mut status = crate::control::db::read_only(&self.database, "IndexStatus", move |db| {
             let mut status =

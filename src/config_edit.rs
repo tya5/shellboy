@@ -474,58 +474,40 @@ pub fn read(startup: &Config) -> Result<Value, ApiError> {
     }
     let effective_fields = fields(loaded);
     let saved_fields = parsed.as_ref().ok().map(fields);
-    let mut differences = Vec::new();
-    let mut unadopted = false;
-    let mut field_state = BTreeMap::new();
-    for name in effective_fields
-        .keys()
-        .chain(saved_fields.iter().flat_map(|f| f.keys()))
-        .collect::<BTreeSet<_>>()
-    {
-        let applies_at = applies_at(name);
-        let pending_in_file = saved_fields
-            .as_ref()
-            .and_then(|saved| pending_in_file(name, effective_fields.get(name), saved.get(name)));
-        if pending_in_file == Some(true) {
-            differences.push(name);
-            unadopted |= is_live(applies_at);
-        }
-        field_state.insert(
-            name,
-            ConfigFieldState {
-                applies_at,
-                startup_consumer: startup_consumer(name, applies_at),
-                pending_in_file,
-            },
-        );
-    }
-    let differing_fields = saved_fields.as_ref().map(|_| differences);
-    let has_unadopted_changes = saved_fields.as_ref().map(|_| unadopted);
+    let field_state = project_field_state(&effective_fields, saved_fields.as_ref(), |name| {
+        let when = applies_at(name);
+        (when, startup_consumer(name, when))
+    });
+    let differing_fields = saved_fields.as_ref().map(|_| {
+        field_state
+            .iter()
+            .filter_map(|(name, state)| (state.pending_in_file == Some(true)).then_some(name))
+            .collect::<Vec<_>>()
+    });
+    let has_unadopted_changes = saved_fields.as_ref().map(|_| {
+        field_state
+            .values()
+            .any(|state| state.pending_in_file == Some(true) && is_live(state.applies_at))
+    });
     let clients = startup.live_connections.clients(startup);
     let embedding_connection = clients.startup_embedding().map(|capture| {
         let name = &capture.name;
-        let prefix = field_name(&["connections".to_owned(), name.clone()]);
-        let belongs = |field: &str| {
-            field == prefix || field.strip_prefix(&prefix).is_some_and(|rest| rest.starts_with('.'))
+        let leaves = |definition: Option<&Connection>| {
+            let mut out = Fields::default();
+            if let Some(definition) = definition {
+                connection_fields(&mut out, name, definition);
+            }
+            out.0
         };
-        let mut initial = Fields::default();
-        if let Some(selection) = &capture.selection {
-            connection_fields(&mut initial, name, &selection.definition);
-        }
+        let initial = leaves(capture.selection.as_ref().map(|selection| &selection.definition));
+        let saved = parsed.as_ref().ok().map(|config| leaves(config.connections.get(name)));
         let mut values = Map::new();
-        for leaf in initial.0.values() {
+        for leaf in initial.values() {
             insert_nested(&mut values, &leaf.path[2..], shown(leaf).0);
         }
-        let states: BTreeMap<_, _> = initial.0.keys()
-            .chain(saved_fields.iter().flat_map(|fields| fields.keys().filter(|field| belongs(field))))
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .map(|field| (field, ConfigFieldState {
-                applies_at: ConfigAppliesAt::Start,
-                startup_consumer: Some(ConfigStartupConsumer::Owner),
-                pending_in_file: saved_fields.as_ref().map(|saved| differs(initial.0.get(field), saved.get(field))),
-            }))
-            .collect();
+        let states = project_field_state(&initial, saved.as_ref(), |_| {
+            (ConfigAppliesAt::Start, Some(ConfigStartupConsumer::Owner))
+        });
         json!({"name": name, "values": capture.selection.as_ref().map(|_| values), "field_state": states})
     });
     let loaded_hash = source.content_hash.as_deref();
@@ -626,6 +608,32 @@ fn differs(before: Option<&Leaf>, after: Option<&Leaf>) -> bool {
     let nothing = |value: &Value| value.is_null() || value.as_object().is_some_and(Map::is_empty);
     old != new && !(nothing(old) && nothing(new))
 }
+fn project_field_state<'a>(
+    effective: &'a BTreeMap<String, Leaf>,
+    saved: Option<&'a BTreeMap<String, Leaf>>,
+    policy: impl Fn(&str) -> (ConfigAppliesAt, Option<ConfigStartupConsumer>),
+) -> BTreeMap<&'a String, ConfigFieldState> {
+    effective
+        .keys()
+        .chain(saved.iter().flat_map(|fields| fields.keys()))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .map(|name| {
+            let (applies_at, startup_consumer) = policy(name);
+            let pending_in_file =
+                saved.and_then(|saved| pending_in_file(name, effective.get(name), saved.get(name)));
+            (
+                name,
+                ConfigFieldState {
+                    applies_at,
+                    startup_consumer,
+                    pending_in_file,
+                },
+            )
+        })
+        .collect()
+}
+
 fn pending_in_file(name: &str, effective: Option<&Leaf>, saved: Option<&Leaf>) -> Option<bool> {
     // The selected data directory can be overridden by the startup caller.
     (name != "data_dir").then(|| differs(effective, saved))
