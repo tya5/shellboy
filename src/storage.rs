@@ -2370,23 +2370,90 @@ mod schema_validation_tests {
 
 #[cfg(test)]
 mod readback_migration_tests {
+    use super::*;
+
+    fn seed_schema14(db: &mut Connection, malformed: bool) {
+        build_historical_schema(db, 14);
+        db.execute("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('keep','/','','p','m','2026-10-31T00:00:00Z')", []).unwrap();
+        if malformed {
+            db.pragma_update(None, "ignore_check_constraints", true)
+                .unwrap();
+        }
+        db.execute("INSERT INTO operation_receipt(operation_id,instance_id,origin_json,request_hash,state,result_ref_json,created_at) VALUES('receipt','fixture','{}','hash','failed',?1,'2026-10-31T00:00:00Z')", [if malformed { "malformed" } else { "{}" }]).unwrap();
+        db.pragma_update(None, "ignore_check_constraints", false)
+            .unwrap();
+    }
+
+    fn assert_source(db: &Connection, version: i64, receipt: &str) {
+        assert_eq!(schema_version(db).unwrap(), version);
+        validate_ledger(db, version).unwrap();
+        let saved: String = db
+            .query_row(
+                "SELECT result_ref_json FROM operation_receipt WHERE operation_id='receipt'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(saved, receipt);
+        assert!(
+            db.prepare("SELECT 1 FROM thread WHERE id='keep'")
+                .unwrap()
+                .exists([])
+                .unwrap()
+        );
+    }
+
+    #[test]
+    fn schema14_index_sql_skips_malformed_optional_receipt() {
+        let mut db = Connection::open_in_memory().unwrap();
+        seed_schema14(&mut db, true);
+        // Exercise the historical partial-index predicate without bypassing owner admission.
+        let tx = db.transaction().unwrap();
+        tx.execute_batch(include_str!("../migrations/0015_readback_indexes.sql"))
+            .unwrap();
+        tx.commit().unwrap();
+        assert_source(&db, 15, "malformed");
+    }
+
     #[tokio::test]
-    async fn schema14_index_upgrade_keeps_source_rows_and_malformed_optional_receipts() {
-        crate::test_watchdog::watchdog("schema14 derived index upgrade",async {
-            let root=tempfile::tempdir().unwrap();let path=root.path().join("db");
-            {
-                let c=super::schema42_test_fixture::open_schema42_fixture(&path);
-                c.execute_batch("DROP INDEX thread_parent;DROP INDEX wait_run_state;DROP INDEX wait_recovery_thread;DROP INDEX thread_answer_latest;DROP INDEX receipt_thread_order;DROP INDEX IF EXISTS node_event_retention; DROP INDEX IF EXISTS delivery_event_state; DROP INDEX IF EXISTS receipt_run_completion; DROP INDEX IF EXISTS attempts_completed_scope; DROP INDEX IF EXISTS receipt_reply_pending; DROP INDEX IF EXISTS history_tool_group_attempt; DROP INDEX IF EXISTS jobs_running_recovery; ALTER TABLE thread DROP COLUMN auto_compact_at; ALTER TABLE thread DROP COLUMN segment_chars; ALTER TABLE thread DROP COLUMN reduce_rounds; DROP INDEX IF EXISTS threads_visible_updated; DROP INDEX IF EXISTS threads_archived_updated; DROP TABLE thread_tag; DROP INDEX threads_cwd_updated; DROP TRIGGER logical_index_embedding_chunk_insert; DROP TRIGGER logical_index_embedding_chunk_delete; DROP TRIGGER logical_index_embedding_chunk_update; DROP TRIGGER logical_index_space_insert; DROP TRIGGER logical_index_space_delete; DROP TRIGGER logical_index_space_update; DROP INDEX chunks_job; ALTER TABLE index_space DROP COLUMN int8_scale; ALTER TABLE thread DROP COLUMN archived_at; DROP INDEX node_notification_event; ALTER TABLE node DROP COLUMN notification_event_id; ALTER TABLE event DROP COLUMN semantic_json; DROP INDEX receipt_reply_node_lookup; DROP INDEX IF EXISTS attachment_page_order; DELETE FROM schema_migration WHERE version>=16;DROP INDEX shell_started_readback;DROP INDEX shell_owner_started_readback;DROP INDEX compact_operation_thread;DROP INDEX automatic_compaction_turn;DROP INDEX IF EXISTS node_event_retention; DROP INDEX IF EXISTS delivery_event_state; DROP INDEX IF EXISTS receipt_run_completion; DROP INDEX IF EXISTS attempts_completed_scope; DROP INDEX IF EXISTS attachment_page_order; DELETE FROM schema_migration WHERE version=15;DROP INDEX IF EXISTS receipt_human_reply_pending; PRAGMA user_version=14;PRAGMA ignore_check_constraints=ON;INSERT INTO operation_receipt(operation_id,instance_id,origin_json,request_hash,state,result_ref_json,created_at)VALUES('corrupt','fixture','{}','hash','failed','malformed','2026-10-31T00:00:00Z');PRAGMA ignore_check_constraints=OFF;").unwrap();
-                c.execute("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)VALUES('keep','/','','p','m','2026-10-31T00:00:00Z')",[]).unwrap();
-            }
-            let failure=match super::DbWorker::open(&path).await {Err(error)=>error,Ok(worker)=>{worker.shutdown().await.unwrap();panic!("existing CHECK corruption must still reject owner startup")}};
-            assert!(failure.to_string().contains("quick_check"),"{failure}");
-            let c=rusqlite::Connection::open(&path).unwrap();
-            assert_eq!(c.query_row("PRAGMA user_version",[],|r|r.get::<_,i64>(0)).unwrap(),super::SCHEMA_VERSION);
-            assert_eq!(c.query_row("SELECT result_ref_json FROM operation_receipt WHERE operation_id='corrupt'",[],|r|r.get::<_,String>(0)).unwrap(),"malformed");
-            assert_eq!(c.query_row("SELECT count(*) FROM thread WHERE id='keep'",[],|r|r.get::<_,i64>(0)).unwrap(),1);
-            assert_eq!(c.query_row("SELECT count(*) FROM schema_migration",[],|r|r.get::<_,i64>(0)).unwrap(),super::SCHEMA_VERSION);
-        }).await.expect("derived index upgrade watchdog");
+    async fn schema14_dirty_startup_refuses_before_index_upgrade() {
+        crate::test_watchdog::watchdog("schema14 dirty startup refusal", async {
+            let root = tempfile::tempdir().unwrap();
+            let path = root.path().join("db");
+            seed_schema14(&mut Connection::open(&path).unwrap(), true);
+            let error = match DbWorker::open(&path).await {
+                Err(error) => error,
+                Ok(worker) => {
+                    worker.shutdown().await.unwrap();
+                    panic!("existing CHECK corruption must reject owner startup");
+                }
+            };
+            assert!(matches!(error, StorageError::Schema(message) if message.starts_with("quick_check:") && message.contains("operation_receipt")));
+            let db = Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+            assert_source(&db, 14, "malformed");
+            assert_eq!(migration_integrity::pending(&db).unwrap(), None);
+            assert!(!db.prepare("SELECT 1 FROM sqlite_schema WHERE name='compact_operation_thread'").unwrap().exists([]).unwrap());
+        }).await.expect("dirty startup watchdog");
+    }
+
+    #[tokio::test]
+    async fn schema14_healthy_startup_upgrades_and_preserves_source_rows() {
+        crate::test_watchdog::watchdog("schema14 healthy startup upgrade", async {
+            let root = tempfile::tempdir().unwrap();
+            let path = root.path().join("db");
+            seed_schema14(&mut Connection::open(&path).unwrap(), false);
+            DbWorker::open(&path)
+                .await
+                .unwrap()
+                .shutdown()
+                .await
+                .unwrap();
+            let db = Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .unwrap();
+            assert_source(&db, SCHEMA_VERSION, "{}");
+        })
+        .await
+        .expect("healthy startup watchdog");
     }
 }
 
