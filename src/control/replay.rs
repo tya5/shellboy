@@ -418,7 +418,7 @@ impl ReplayLease {
             frame.items.iter().map(|item| {
                 (
                     frame.stamp.id.as_str(),
-                    crate::shared::wire_bytes::Category::of_history(
+                    crate::model::wire_bytes::category_of_history(
                         &frame.stamp.kind,
                         frame.spill_marker,
                         item,
