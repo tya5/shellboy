@@ -411,12 +411,13 @@ pub(crate) fn capture_interrupted_context(
     reason: &'static str,
     source: &'static str,
 ) -> Result<(), StorageError> {
-    capture_context(tx, at, reason, source, false).map(|_| ())
+    capture_context(tx, at, reason, source, false, None).map(|_| ())
 }
 
 pub(crate) fn capture_startup_interrupted_context(
     tx: &rusqlite::Transaction<'_>,
     at: &str,
+    timings: &mut crate::diagnostics::RecoveryTimings,
 ) -> Result<Vec<crate::diagnostics::ToolRepairFailure>, StorageError> {
     let root_exists: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM app_meta WHERE key='root_revision')",
@@ -431,7 +432,7 @@ pub(crate) fn capture_startup_interrupted_context(
         error.details = Some(json!({"stage":"startup_global_metadata"}));
         return Err(error.into());
     }
-    capture_context(tx, at, "previous_instance_interrupted", "startup", true)
+    capture_context(tx, at, "previous_instance_interrupted", "startup", true, Some(timings))
 }
 
 // Staging is linear in existing interrupted work, with at most one capture per
@@ -443,12 +444,21 @@ fn capture_context(
     reason: &'static str,
     source: &'static str,
     isolate_bad_cursor: bool,
+    mut timings: Option<&mut crate::diagnostics::RecoveryTimings>,
 ) -> Result<Vec<crate::diagnostics::ToolRepairFailure>, StorageError> {
     let mut failures = Vec::new();
-    let threads = tx
+    let discover = || -> rusqlite::Result<Vec<String>> {
+        tx
         .prepare(THREADS_WITH_INTERRUPTED_WORK)?
         .query_map([], |r| r.get::<_, String>(0))?
-        .collect::<Result<Vec<_>, _>>()?;
+        .collect()
+    };
+    let threads = if let Some(timings) = timings.as_deref_mut() {
+        timings.measure(crate::diagnostics::RecoveryStage::Discovery, discover)?
+    } else {
+        discover()?
+    };
+    let capture_started = timings.as_ref().map(|_| std::time::Instant::now());
     for thread in threads {
         if isolate_bad_cursor {
             let valid: bool = tx.query_row("SELECT cursor_node_id IS (SELECT node_id FROM thread_path WHERE thread_id=?1 ORDER BY ordinal DESC LIMIT 1) FROM thread WHERE id=?1",[&thread],|r|r.get(0))?;
@@ -579,6 +589,9 @@ fn capture_context(
             error.details = Some(json!({"thread_id":thread.chars().take(128).collect::<String>()}));
             return Err(error.into());
         }
+    }
+    if let (Some(timings), Some(started)) = (timings, capture_started) {
+        timings.add(crate::diagnostics::RecoveryStage::Capture, started.elapsed());
     }
     Ok(failures)
 }
@@ -1059,7 +1072,7 @@ mod tool_snapshot_tests {
         db.execute("DELETE FROM app_meta WHERE key='root_revision'", [])
             .unwrap();
         let tx = db.transaction().unwrap();
-        let error = capture_startup_interrupted_context(&tx, "fatal-startup")
+        let error = capture_startup_interrupted_context(&tx, "fatal-startup", &mut Default::default())
             .unwrap_err()
             .into_api_error();
         assert_eq!(error.code, crate::protocol::ErrorCode::SaveFailed);
@@ -1070,7 +1083,7 @@ mod tool_snapshot_tests {
             .unwrap();
         let tx = db.transaction().unwrap();
         assert_eq!(
-            capture_startup_interrupted_context(&tx, "all-skipped-without-global-root")
+            capture_startup_interrupted_context(&tx, "all-skipped-without-global-root", &mut Default::default())
                 .unwrap_err()
                 .into_api_error()
                 .code,

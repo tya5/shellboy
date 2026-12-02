@@ -442,7 +442,10 @@ pub(crate) fn interrupt_previous_work(
     tx: &rusqlite::Transaction<'_>,
     now: &str,
     preserve_usage_waits: bool,
+    timings: &mut crate::diagnostics::RecoveryTimings,
 ) -> Result<RepairReport, StorageError> {
+    use crate::diagnostics::RecoveryStage;
+    let preserved = timings.measure(RecoveryStage::Settlement, || -> Result<_, StorageError> {
     let preserved = super::usage_limit_retry::preserved_runs(tx, preserve_usage_waits)?;
     tx.execute(
         "DELETE FROM app_meta WHERE key GLOB 'compact.automatic_active.*'",
@@ -471,13 +474,18 @@ pub(crate) fn interrupt_previous_work(
         "UPDATE schedule SET next_at=unixepoch(?1) WHERE kind='service' AND enabled=1",
         [now],
     )?;
-    let report = repair_interrupted_tool_groups(tx, now)?;
+    Ok(preserved)
+    })?;
+    let report = timings.measure(RecoveryStage::ToolRepair, || repair_interrupted_tool_groups(tx, now))?;
+    timings.measure(RecoveryStage::Settlement, || -> Result<(), StorageError> {
     tx.execute("UPDATE run SET state='stopped',stop_settlement_failure=NULL,ended_at=?1,stop_reason=COALESCE(stop_reason,'previous_instance_interrupted') WHERE state IN ('live','stopping') AND id NOT IN (SELECT value FROM json_each(?2))",params![now,preserved])?;
     interrupt_previous_attempts(tx, now)?;
     tx.execute("UPDATE attachment_delivery SET status='held' WHERE status='accepted' AND (target_run_id IS NOT NULL OR json_extract(origin_json,'$.kind')='shell')",[])?;
     tx.execute("UPDATE receipt SET state='held',hold_reason='previous_instance_interrupted',updated_at=?1 WHERE state='accepted'",[&now])?;
     super::revisit::hand_off_tx(tx, None, "previous_instance_interrupted", None, now)?;
-    super::message_delivery::repair_terminal_tx(tx, now)?;
+    Ok(())
+    })?;
+    timings.measure(RecoveryStage::DeliveryRepair, || super::message_delivery::repair_terminal_tx(tx, now))?;
     Ok(report)
 }
 
@@ -901,7 +909,7 @@ mod exit_reason_tests {
         db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
         db.execute_batch("INSERT INTO app_meta(key,value) VALUES('compact.automatic_active.thread','{}'),('compact.automaticXactive.thread','unrelated');").unwrap();
         let tx = db.transaction().unwrap();
-        interrupt_previous_work(&tx, "now", false).unwrap();
+        interrupt_previous_work(&tx, "now", false, &mut Default::default()).unwrap();
         assert_eq!(
             tx.query_row(
                 "SELECT count(*) FROM app_meta WHERE key='compact.automatic_active.thread'",
@@ -930,7 +938,7 @@ mod exit_reason_tests {
             let tx = db.transaction().unwrap();
             match boundary {
                 "startup" => {
-                    interrupt_previous_work(&tx, "now", false).unwrap();
+                    interrupt_previous_work(&tx, "now", false, &mut Default::default()).unwrap();
                 }
                 "drained" => stop_drained_runs(
                     &tx,
