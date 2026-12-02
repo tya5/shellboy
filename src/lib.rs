@@ -24,7 +24,7 @@ mod display_outline;
 pub mod docs;
 pub mod draft;
 pub mod exec_client;
-#[path = "../crates/shellboy-tui/src/frontend.rs"]
+#[path = "../crates/shellboy-tui/src/frontend/mod.rs"]
 pub mod frontend;
 pub mod gc;
 pub mod history;
@@ -65,7 +65,7 @@ mod tui_host;
 pub(crate) mod tool_description;
 #[doc(hidden)]
 pub mod trace_slot;
-#[path = "../crates/shellboy-tui/src/ui.rs"]
+#[path = "../crates/shellboy-tui/src/ui/mod.rs"]
 pub mod ui;
 
 mod usage;

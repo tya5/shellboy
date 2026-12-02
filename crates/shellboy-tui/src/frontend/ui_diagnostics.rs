@@ -391,8 +391,8 @@ mod review_tests {
             assert_eq!(copied(language, CopyScope::Body, 12, false), os);
             assert_eq!(copied(language, CopyScope::Body, 12, true), terminal);
             let guide = match language {
-                UiLanguage::En => include_str!("../../docs/guides/user-guide.md"),
-                UiLanguage::Ja => include_str!("../../docs/guides/user-guide.ja.md"),
+                UiLanguage::En => include_str!("../../../../docs/guides/user-guide.md"),
+                UiLanguage::Ja => include_str!("../../../../docs/guides/user-guide.ja.md"),
             };
             assert!(guide.contains(terminal));
         }
