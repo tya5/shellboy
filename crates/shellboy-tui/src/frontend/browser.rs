@@ -629,7 +629,7 @@ pub(crate) struct NativeBrowser<'a> {
 impl<'a> NativeBrowser<'a> {
     pub(crate) fn new(data_dir: &'a std::path::Path, instance: &'a str) -> Self {
         Self {
-            owner: super::native_history::Owner { data_dir, instance },
+            owner: super::native_history::Owner::new(data_dir, instance),
         }
     }
     pub(crate) async fn list(
