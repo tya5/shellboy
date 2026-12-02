@@ -4,7 +4,7 @@ use crate::{
     ui::UiNode,
 };
 
-pub(super) use crate::history::window_facts::tools::CallSource;
+use crate::protocol::HistoryWindowToolCall;
 #[cfg(test)]
 pub(super) use crate::history::window_facts::tools::*;
 #[cfg(test)]
@@ -52,7 +52,7 @@ pub(super) fn apply_window(nodes: &mut [UiNode], facts: &crate::protocol::Histor
 
 fn apply_calls(
     nodes: &mut [UiNode],
-    calls: &[CallSource],
+    calls: &[HistoryWindowToolCall],
     limited_node_ids: &[String],
     require_group_match: bool,
 ) {
