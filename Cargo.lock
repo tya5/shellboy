@@ -3077,6 +3077,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.1",
  "shellboy-protocol",
+ "shellboy-tui",
  "shlex",
  "sqlite-vec",
  "tempfile",
@@ -3106,6 +3107,14 @@ dependencies = [
  "serde_json",
  "url",
  "uuid",
+]
+
+[[package]]
+name = "shellboy-tui"
+version = "0.21.0"
+dependencies = [
+ "chrono",
+ "shellboy-protocol",
 ]
 
 [[package]]
