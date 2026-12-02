@@ -845,7 +845,9 @@ Before admitting a client or starting Control workers, the owner captures and
 settles prior work in the existing writer transaction. Discovery starts from
 unresolved Run/Turn and tool-group facts, staged capture headers, and the
 pending-Wait key range, not from the list of Threads. Wait targets are resolved
-by identity. Lifecycle updates seek unresolved rows via partial indexes; SQLite
+by identity. The keyed projection also includes Threads needing settlement only
+(e.g. enabled services or queued compaction) without inventing capture events.
+Owner-scoped cleanup still runs in the same transaction. Lifecycle updates seek unresolved rows via partial indexes; SQLite
 maintains those indexes with their source writes and initializes them once on
 upgrade. There is no second work registry or worker. Finalized history does not
 become startup work merely because it is retained. Outstanding deliveries and

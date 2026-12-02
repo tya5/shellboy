@@ -721,10 +721,13 @@ fn recover_previous_work(
     preserve_usage_waits: bool,
 ) -> Result<crate::control::state::RepairReport, StorageError> {
     let tx = connection.transaction()?;
-    let capture_failures =
+    let (has_thread_work, capture_failures) =
         crate::control::interruption::capture_startup_interrupted_context(&tx, now)?;
-    let mut report =
-        crate::control::state::interrupt_previous_work(&tx, now, preserve_usage_waits)?;
+    let mut report = if has_thread_work {
+        crate::control::state::interrupt_previous_work(&tx, now, preserve_usage_waits)?
+    } else {
+        crate::control::state::RepairReport::default()
+    };
     let capture_threads = crate::control::interruption::staged_capture_threads(&tx)?;
     for thread in capture_threads {
         crate::control::interruption::consume_staged_captures(&tx, &thread, now)?;

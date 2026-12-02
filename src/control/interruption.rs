@@ -12,13 +12,13 @@ const WAIT_PREVIEW_CONDITIONS: usize = 4;
 
 // Start with transactionally indexed unresolved facts, then look up Threads.
 // Driving this from Thread would walk settled history even with no candidates.
-const THREADS_WITH_INTERRUPTED_WORK: &str = r"WITH
+const RECOVERY_THREADS: &str = r"WITH
 pending_wait AS MATERIALIZED (
     SELECT value FROM app_meta WHERE key >= 'wait.pending.' AND key < 'wait.pending/'
 ), legacy_condition AS MATERIALIZED (
     SELECT c.value FROM pending_wait w CROSS JOIN json_each(w.value, '$.conditions') c
     WHERE json_extract(w.value, '$.caller') IS NULL
-), candidate(id) AS (
+), capture_thread(id) AS (
     SELECT thread_id FROM run INDEXED BY one_live_run WHERE state IN ('live','stopping')
     UNION
     SELECT thread_id FROM turn INDEXED BY one_open_turn WHERE state IN ('preparing','running','waiting','recovery_wait')
@@ -40,9 +40,37 @@ pending_wait AS MATERIALIZED (
     SELECT r.thread_id FROM legacy_condition c
         CROSS JOIN shell_execution s ON s.id=json_extract(c.value,'$.execution_id')
         CROSS JOIN run r ON r.id=s.owner_run_id
+), facts(id, capture) AS (
+    SELECT id, 1 FROM capture_thread WHERE id IS NOT NULL
+    UNION ALL
+    SELECT thread_id, 0 FROM model_attempt INDEXED BY model_attempt_active_recovery
+        WHERE ?1 AND state IN ('preparing','inflight')
+    UNION ALL
+    SELECT COALESCE(r.thread_id,q.thread_id), 0
+        FROM shell_execution s INDEXED BY shell_active_schedule
+        LEFT JOIN run r ON r.id=s.owner_run_id LEFT JOIN schedule q ON q.id=s.schedule_id
+        WHERE ?1 AND s.state IN ('starting','running','stopping')
+    UNION ALL
+    SELECT thread_id, 0 FROM schedule INDEXED BY recovery_service_enabled
+        WHERE ?1 AND kind='service' AND enabled=1
+    UNION ALL
+    SELECT thread_id, 0 FROM attachment_delivery INDEXED BY recovery_attachment_accepted
+        WHERE ?1 AND status='accepted' AND (target_run_id IS NOT NULL OR json_extract(origin_json,'$.kind')='shell')
+    UNION ALL
+    SELECT target_thread_id, 0 FROM receipt INDEXED BY recovery_receipt_unsettled
+        WHERE ?1 AND state IN ('accepted','held')
+    UNION ALL
+    SELECT substr(key,length('compact.automatic_active.')+1), 0 FROM app_meta
+        WHERE ?1 AND key >= 'compact.automatic_active.' AND key < 'compact.automatic_active/'
+    UNION ALL
+    SELECT substr(key,length('compact.pending.')+1), 0 FROM app_meta
+        WHERE ?1 AND key >= 'compact.pending.' AND key < 'compact.pending/'
+    UNION ALL
+    SELECT substr(key,length('compact.inflight.')+1), 0 FROM app_meta
+        WHERE ?1 AND key >= 'compact.inflight.' AND key < 'compact.inflight/'
 )
-SELECT t.id FROM candidate c CROSS JOIN thread t ON t.id=c.id
-WHERE t.deleted_at IS NULL ORDER BY t.id";
+SELECT f.id, max(f.capture AND t.id IS NOT NULL AND t.deleted_at IS NULL)
+FROM facts f LEFT JOIN thread t ON t.id=f.id GROUP BY f.id ORDER BY f.id";
 
 const RUN_SNAPSHOT: &str = r"SELECT json_object('run_id', id,
     'request_count', (
@@ -389,13 +417,30 @@ pub(crate) fn capture_interrupted_context(
     reason: &'static str,
     source: &'static str,
 ) -> Result<(), StorageError> {
-    capture_context(tx, at, reason, source, false).map(|_| ())
+    let threads = recovery_threads(tx, false)?;
+    capture_context(tx, at, reason, source, &threads, false).map(|_| ())
+}
+
+struct RecoveryThread {
+    id: String,
+    capture: bool,
+}
+
+fn recovery_threads(db: &Connection, settle: bool) -> rusqlite::Result<Vec<RecoveryThread>> {
+    db.prepare(RECOVERY_THREADS)?
+        .query_map([settle], |row| {
+            Ok(RecoveryThread {
+                id: row.get(0)?,
+                capture: row.get(1)?,
+            })
+        })?
+        .collect()
 }
 
 pub(crate) fn capture_startup_interrupted_context(
     tx: &rusqlite::Transaction<'_>,
     at: &str,
-) -> Result<Vec<crate::diagnostics::ToolRepairFailure>, StorageError> {
+) -> Result<(bool, Vec<crate::diagnostics::ToolRepairFailure>), StorageError> {
     let root_exists: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM app_meta WHERE key='root_revision')",
         [],
@@ -409,7 +454,16 @@ pub(crate) fn capture_startup_interrupted_context(
         error.details = Some(json!({"stage":"startup_global_metadata"}));
         return Err(error.into());
     }
-    capture_context(tx, at, "previous_instance_interrupted", "startup", true)
+    let threads = recovery_threads(tx, true)?;
+    let failures = capture_context(
+        tx,
+        at,
+        "previous_instance_interrupted",
+        "startup",
+        &threads,
+        true,
+    )?;
+    Ok((!threads.is_empty(), failures))
 }
 
 // Staging is linear in existing interrupted work, with at most one capture per
@@ -420,16 +474,17 @@ fn capture_context(
     at: &str,
     reason: &'static str,
     source: &'static str,
+    threads: &[RecoveryThread],
     isolate_bad_cursor: bool,
 ) -> Result<Vec<crate::diagnostics::ToolRepairFailure>, StorageError> {
     let mut failures = Vec::new();
-    let threads = tx
-        .prepare(THREADS_WITH_INTERRUPTED_WORK)?
-        .query_map([], |r| r.get::<_, String>(0))?
-        .collect::<Result<Vec<_>, _>>()?;
-    for thread in threads {
+    for thread in threads
+        .iter()
+        .filter(|entry| entry.capture)
+        .map(|entry| entry.id.as_str())
+    {
         if isolate_bad_cursor {
-            let valid: bool = tx.query_row("SELECT cursor_node_id IS (SELECT node_id FROM thread_path WHERE thread_id=?1 ORDER BY ordinal DESC LIMIT 1) FROM thread WHERE id=?1",[&thread],|r|r.get(0))?;
+            let valid: bool = tx.query_row("SELECT cursor_node_id IS (SELECT node_id FROM thread_path WHERE thread_id=?1 ORDER BY ordinal DESC LIMIT 1) FROM thread WHERE id=?1",[thread],|r|r.get(0))?;
             if !valid {
                 let reason = crate::diagnostics::ToolRepairReason::CaptureCursorMismatch;
                 if failures.len() < 32 {
@@ -444,22 +499,22 @@ fn capture_context(
         }
         let already_staged: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM event INDEXED BY recovery_capture_header WHERE target_thread_id=?1 AND kind='context_changed' AND json_extract(payload_ref_json,'$.kind')='interruption_capture_header')",
-            [&thread],
+            [thread],
             |row| row.get(0),
         )?;
         if already_staged {
             continue;
         }
         let captured = (|| -> Result<(), StorageError> {
-            let mut stager = CaptureStager::new(tx, &thread, at, source);
-            let runs = snapshot_section(tx, RUN_SNAPSHOT, &thread, "runs", reason, &mut stager)?;
-            let turns = snapshot_section(tx, TURN_SNAPSHOT, &thread, "turns", reason, &mut stager)?;
+            let mut stager = CaptureStager::new(tx, thread, at, source);
+            let runs = snapshot_section(tx, RUN_SNAPSHOT, thread, "runs", reason, &mut stager)?;
+            let turns = snapshot_section(tx, TURN_SNAPSHOT, thread, "turns", reason, &mut stager)?;
             let unverified = cfg!(unix) && reason == "previous_instance_interrupted";
             let shells = snapshot_section_with_params(
                 tx,
                 SHELL_SNAPSHOT,
                 rusqlite::params![
-                    &thread,
+                    thread,
                     if unverified { "failed" } else { "stopped" },
                     if unverified {
                         r#"{"os_state":"unverified"}"#
@@ -474,7 +529,7 @@ fn capture_context(
             let tool_calls = snapshot_section(
                 tx,
                 TOOL_CALL_SNAPSHOT,
-                &thread,
+                thread,
                 "tool_calls",
                 reason,
                 &mut stager,
@@ -482,7 +537,7 @@ fn capture_context(
             let messages = snapshot_section(
                 tx,
                 MESSAGE_SNAPSHOT,
-                &thread,
+                thread,
                 "unreflected_messages",
                 reason,
                 &mut stager,
@@ -492,7 +547,7 @@ fn capture_context(
             let mut references = std::collections::HashMap::new();
             {
                 let mut statement = tx.prepare(wait_sql)?;
-                let mut query = statement.query([&thread])?;
+                let mut query = statement.query([thread])?;
                 while let Some(row) = query.next()? {
                     let body: String = row.get(0)?;
                     let original: Value = serde_json::from_str(&body)
@@ -505,14 +560,8 @@ fn capture_context(
                     }
                 }
             }
-            let mut waits = snapshot_section(
-                tx,
-                wait_sql,
-                &thread,
-                "cancelled_waits",
-                reason,
-                &mut stager,
-            )?;
+            let mut waits =
+                snapshot_section(tx, wait_sql, thread, "cancelled_waits", reason, &mut stager)?;
             waits["history_kind"] = json!("interrupted_wait");
             if let Some(items) = waits["items"].as_array_mut() {
                 for item in items {
@@ -531,7 +580,7 @@ fn capture_context(
             let unknown = snapshot_section(
                 tx,
                 PENDING_UNKNOWN_SNAPSHOT,
-                &thread,
+                thread,
                 "pending_operations_with_unknown_targets",
                 reason,
                 &mut stager,
@@ -843,6 +892,47 @@ mod tool_snapshot_tests {
     use super::*;
 
     #[test]
+    fn recovery_facts_are_keyed_by_thread_without_capturing_settlement_only_work() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        db.execute_batch(r#"
+            INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES
+              ('caller','/','/','p','m','old'),('target','/','/','p','m','old'),
+              ('legacy','/','/','p','m','old'),('service','/','/','p','m','old');
+            INSERT INTO run(id,thread_id,state,created_at) VALUES ('legacy-run','legacy','completed','old');
+            INSERT INTO schedule(id,thread_id,kind,enabled,cwd,command) VALUES
+              ('q','service','service',1,'/','false');
+            INSERT INTO app_meta VALUES
+              ('wait.pending.explicit','{"caller":{"thread_id":"caller"},"conditions":[{"thread_ids":["target"]}]}'),
+              ('wait.pending.legacy','{"conditions":[{"run_id":"legacy-run"}]}'),
+              ('compact.pending.target','[]');
+        "#).unwrap();
+        let facts = recovery_threads(&db, true).unwrap();
+        assert_eq!(
+            facts
+                .iter()
+                .map(|fact| (fact.id.as_str(), fact.capture))
+                .collect::<Vec<_>>(),
+            [
+                ("caller", true),
+                ("legacy", true),
+                ("service", false),
+                ("target", false)
+            ]
+        );
+        for thread in ["caller", "legacy"] {
+            assert_eq!(
+                db.prepare(WAIT_SNAPSHOT)
+                    .unwrap()
+                    .query_map([thread], |_| Ok(()))
+                    .unwrap()
+                    .count(),
+                1
+            );
+        }
+    }
+
+    #[test]
     fn staged_captures_follow_thread_deletion_and_cursor_recovery() {
         for disposition in ["delete", "tombstone", "repair"] {
             let mut db = Connection::open_in_memory().unwrap();
@@ -962,13 +1052,12 @@ mod tool_snapshot_tests {
             .collect::<rusqlite::Result<_>>()
             .unwrap();
         assert_eq!(marked_candidates, legacy_candidates);
-        let selected_threads: Vec<String> = db
-            .prepare(THREADS_WITH_INTERRUPTED_WORK)
+        let selected_threads: Vec<_> = recovery_threads(&db, true)
             .unwrap()
-            .query_map([], |row| row.get(0))
-            .unwrap()
-            .collect::<rusqlite::Result<_>>()
-            .unwrap();
+            .into_iter()
+            .filter(|entry| entry.capture)
+            .map(|entry| entry.id)
+            .collect();
         assert_eq!(selected_threads, ["t"]);
         let tx = db.transaction().unwrap();
         capture_interrupted_context(&tx, "after", "previous_instance_interrupted", "startup")
