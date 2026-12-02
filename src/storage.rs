@@ -2379,7 +2379,7 @@ mod checkpoint_tests {
         let path = root.path().join("fixture.db");
         let logs = root.path().join("logs");
         let diagnostics =
-            crate::diagnostics::Diagnostics::start(&logs, crate::config::Logging::default());
+            crate::diagnostics::Diagnostics::start(logs.clone(), crate::config::Logging::default());
         let db = DbWorker::open(path).await.unwrap();
         db.attach_diagnostics(diagnostics.clone());
         db.call(|writer| {
