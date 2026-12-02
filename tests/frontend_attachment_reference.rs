@@ -330,12 +330,15 @@ async fn foreign_observation_shows_its_latest_answer_and_attachments_without_ret
         .unwrap()
         .unwrap()
         .unwrap();
-    dispatcher.await.unwrap();
     drop(incoming);
     tokio::task::spawn_blocking(move || forwarder.join().unwrap())
         .await
         .unwrap();
     attached.shutdown().await;
+    watchdog("owner dispatcher retires after listener close", dispatcher)
+        .await
+        .unwrap()
+        .unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

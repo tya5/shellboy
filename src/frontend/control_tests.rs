@@ -1271,6 +1271,7 @@ async fn cancel_stops_its_thread_while_all_ordinary_command_slots_are_waiting() 
         .await
         .unwrap();
     assert_eq!(other, "live");
+    sender.try_send(UiAction::CancelWait).unwrap();
     sender.try_send(UiAction::Quit).unwrap();
     finish_bridge(bridge, &incoming).await;
 }
