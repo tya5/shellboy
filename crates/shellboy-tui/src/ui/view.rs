@@ -209,9 +209,7 @@ impl ThreadView {
             return phase;
         }
         self.sending().map_or(phase, |(sending, _, _)| {
-            if sending == activity::ActivityPhase::Reflecting
-                && crate::ui::activity::phase_is_active(phase)
-            {
+            if sending == activity::ActivityPhase::Reflecting && phase.is_active() {
                 phase
             } else {
                 sending

@@ -32,6 +32,22 @@ pub enum ActivityPhase {
     Completed,
 }
 impl ActivityPhase {
+    pub fn is_active(self) -> bool {
+        matches!(
+            self,
+            Self::Sending
+                | Self::Reflecting
+                | Self::Preparing
+                | Self::AwaitingModel
+                | Self::Receiving
+                | Self::Tools
+                | Self::Running
+                | Self::Retrying
+                | Self::Waiting
+                | Self::Stopping
+        )
+    }
+
     /// Bounded table label; full descriptions remain available in details.
     pub fn column_label(self) -> &'static str {
         match self {
