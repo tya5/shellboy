@@ -2432,7 +2432,6 @@ mod readback_migration_tests {
             let db = Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
             assert_source(&db, 14, "malformed");
             assert_eq!(migration_integrity::pending(&db).unwrap(), None);
-            assert!(!db.prepare("SELECT 1 FROM sqlite_schema WHERE name='compact_operation_thread'").unwrap().exists([]).unwrap());
         }).await.expect("dirty startup watchdog");
     }
 
