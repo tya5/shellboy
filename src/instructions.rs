@@ -736,17 +736,21 @@ async fn released_bundle_compares_equal_until_a_file_changes() {
             "preamble",
         )
     };
-    let (same, _) = capture().await.unwrap();
-    // Reproduce the released omission through the codec owner, not handwritten JSON.
-    let mut released = same.clone();
-    released.local_hash = None;
-    released.preamble = None;
-    let (body, hash) = released.encode();
+    // Copied verbatim from an isolated v0.21.0 owner with synthetic source files.
+    let body = include_str!("../tests/fixtures/instructions/v0.21.0-bundle");
+    let hash = include_str!("../tests/fixtures/instructions/v0.21.0-content-hash");
     db.execute("INSERT INTO instruction_snapshot(id,source_path,content_hash,body,observed_size,created_at) VALUES('released',?1,?2,?3,?4,'1')",
-        (path, hash, &body, body.len() as i64)).unwrap();
-    let before = saved_file_facts(&db, "released", path.into())
+        (path, hash, body, body.len() as i64)).unwrap();
+    let mut before = saved_file_facts(&db, "released", path.into())
         .unwrap()
         .unwrap();
+    // Relocate the captured global file for this test without altering the saved bytes.
+    let [(recorded_path, _)] = before.extra.as_mut_slice() else {
+        panic!("released global file was not recovered");
+    };
+    assert!(recorded_path.ends_with("global.md"));
+    *recorded_path = global.clone();
+    let (same, _) = capture().await.unwrap();
     assert!(before == same.file_facts(path.into()));
     std::fs::write(&local, "edited project instructions").unwrap();
     let (edited, _) = capture().await.unwrap();
