@@ -792,7 +792,10 @@ fn removed_global_compaction_keys_are_rejected_with_migration_guidance() {
 #[test]
 fn proactive_compaction_threshold_defaults_on_and_connections_override_it() {
     let default = connection_with("").unwrap();
-    assert_eq!(auto_at_tokens_for(None, default.connections.get("proxy")), 200_000);
+    assert_eq!(
+        auto_at_tokens_for(None, default.connections.get("proxy")),
+        200_000
+    );
     let c = connection_with("auto_at_tokens=50000").unwrap();
     assert_eq!(auto_at_tokens_for(None, c.connections.get("proxy")), 50_000);
     let c = connection_with("auto_at_tokens=0").unwrap();
