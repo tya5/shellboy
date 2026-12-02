@@ -1,5 +1,6 @@
 //! Shared data and pure projections for Shellboy.
 
+pub mod content_filter;
 pub mod execution;
 pub mod input_source;
 pub mod layer;

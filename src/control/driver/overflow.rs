@@ -121,7 +121,7 @@ pub(super) async fn retry_or_recover(
         }
     }
     if failure.error.kind == "incomplete" {
-        let facts = crate::shared::content_filter::ContentFilterFacts::from_response(
+        let facts = crate::model::content_filter::from_response(
             failure.raw_response.as_ref().unwrap_or(&Value::Null),
         );
         if facts.is_content_filter() {

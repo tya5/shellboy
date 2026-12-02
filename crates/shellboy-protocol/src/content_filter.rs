@@ -17,3 +17,9 @@ pub struct ContentFilterFacts {
     pub limited: bool,
     pub next_actions: Vec<String>,
 }
+
+impl ContentFilterFacts {
+    pub fn is_content_filter(&self) -> bool {
+        self.reason.as_ref().and_then(Value::as_str) == Some("content_filter")
+    }
+}

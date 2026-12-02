@@ -1,5 +1,5 @@
 pub mod compaction_marker;
-pub mod content_filter;
+pub use shellboy_protocol::content_filter;
 pub mod draft;
 pub(crate) mod operations;
 pub use shellboy_protocol::startup;
