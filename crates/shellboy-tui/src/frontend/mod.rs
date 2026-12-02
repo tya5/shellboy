@@ -16,7 +16,7 @@ use crate::thread_header as header;
 mod draft_images;
 mod draft_saver;
 mod history_reader;
-pub(crate) mod host;
+pub(crate) use shellboy_tui::host;
 mod input_history;
 pub(crate) mod inspection_external;
 use crate::control::db::thread_lineage as lineage;
@@ -4314,7 +4314,7 @@ mod stream_tests {
         );
         let anchor = source.find("[link]").unwrap();
         let payload = serde_json::to_string(&serde_json::json!({"text":source})).unwrap();
-        let worker = crate::blocking_projection::work(move || {
+        let worker = presentation_work(move || {
             // The owner's display extent, projected and laid out like the client.
             let make = |offset: Option<usize>| {
                 let (value, text, _) =

@@ -1,9 +1,7 @@
 //! Root binding for the attached client. Transport and the worker stay here.
-use crate::{
-    frontend::host::Host,
-    protocol::{ApiError, Command, ErrorCode},
-};
+use crate::protocol::{ApiError, Command, ErrorCode};
 use serde::de::DeserializeOwned;
+use shellboy_tui::host::Host;
 use std::path::Path;
 
 pub(crate) struct Native;
