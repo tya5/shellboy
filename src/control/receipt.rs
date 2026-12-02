@@ -516,6 +516,7 @@ pub(super) fn runtime_preflight(request: &Request) -> Result<()> {
             | Command::DocsSourceAdd(_)
             | Command::DocsSourceRemove(_)
             | Command::ConfigSet(_)
+            | Command::ConfigAdopt(_)
             | Command::CredentialsSet(_)
             | Command::CredentialsClear(_)
     ) {

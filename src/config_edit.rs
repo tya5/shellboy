@@ -7,7 +7,7 @@
 use crate::{
     config::{Config, Connection, Shell, absolute},
     digest::sha256_hex,
-    protocol::{ApiError, ConfigChange, ErrorCode},
+    protocol::{ApiError, ConfigAppliesAt, ConfigChange, ConfigFieldState, ErrorCode},
 };
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -470,15 +470,36 @@ pub fn read(loaded: &Config) -> Result<Value, ApiError> {
             );
         }
     }
-    let differing_fields = parsed.as_ref().ok().map(|file| {
-        let before = fields(loaded);
-        let after = fields(file);
-        changed_names(&before, &after)
+    let effective_fields = fields(loaded);
+    let saved_fields = parsed.as_ref().ok().map(fields);
+    let differing_fields = saved_fields.as_ref().map(|saved| {
+        changed_names(&effective_fields, saved)
             .into_iter()
-            // The loaded value is the resolved directory, which flags and the
-            // environment can override, so it is not comparable with the file's.
-            .filter(|name| name != "data_dir")
+            .filter(|name| name != "data_dir" && name != "docs.sources")
             .collect::<Vec<_>>()
+    });
+    let mut field_state = BTreeMap::new();
+    for name in effective_fields
+        .keys()
+        .chain(saved_fields.iter().flat_map(|f| f.keys()))
+    {
+        let applies_at = applies_at(name, loaded.embedding.connection.as_deref());
+        let pending_in_file = differing_fields.as_ref().and_then(|names| {
+            // The selected data directory can be overridden by the startup caller.
+            (name != "data_dir").then(|| names.binary_search(name).is_ok())
+        });
+        field_state.insert(
+            name,
+            ConfigFieldState {
+                applies_at,
+                pending_in_file,
+            },
+        );
+    }
+    let has_unadopted_changes = differing_fields.as_ref().map(|names| {
+        names
+            .iter()
+            .any(|name| live_field(name, loaded.embedding.connection.as_deref()))
     });
     let loaded_hash = source.content_hash.as_deref();
     let file_hash = state.present.then_some(state.hash.as_str());
@@ -521,6 +542,8 @@ pub fn read(loaded: &Config) -> Result<Value, ApiError> {
         },
         "differs": loaded_hash != file_hash,
         "differing_fields": differing_fields,
+        "field_state": field_state,
+        "has_unadopted_changes": has_unadopted_changes,
         "restart": {"all_fields_require_restart": false},
     }))
 }
@@ -589,7 +612,7 @@ pub fn apply_with_replace(
     apply_runtime(
         path,
         Some(expected_hash),
-        changes,
+        Some(changes),
         before_replace,
         replace,
         None,
@@ -599,7 +622,7 @@ pub fn apply_with_replace(
 pub(crate) fn apply_live(
     path: &Path,
     expected_hash: Option<&str>,
-    changes: &[ConfigChange],
+    changes: Option<&[ConfigChange]>,
     loaded: &Config,
     clients: &crate::model::http::HttpClients,
 ) -> Result<Applied, ApiError> {
@@ -616,7 +639,7 @@ pub(crate) fn apply_live(
 fn apply_runtime(
     path: &Path,
     expected_hash: Option<&str>,
-    changes: &[ConfigChange],
+    changes: Option<&[ConfigChange]>,
     before_replace: impl FnOnce(&Path) -> std::io::Result<()>,
     replace: impl FnOnce(&Path, &Path, bool) -> std::io::Result<()>,
     runtime: Option<(&Config, &crate::model::http::HttpClients)>,
@@ -632,7 +655,7 @@ fn apply_runtime(
         )
         .details(json!({"written":false}))
     })?;
-    let edited = edit_text(text, changes)?;
+    let edited = changes.map_or_else(|| Ok(text.to_owned()), |changes| edit_text(text, changes))?;
     // A bigger file could no longer be read back here, which would lock this out.
     if edited.len() as u64 > MAX_FILE_BYTES {
         return Err(ApiError::new(
@@ -643,36 +666,8 @@ fn apply_runtime(
         )
         .details(json!({"written":false})));
     }
-    let mut after = parse_file(edited.as_bytes(), path).map_err(|message| {
-        ApiError::new(ErrorCode::ConfigInvalid, message)
-            .hint("Nothing was written. Correct the value; the whole file must pass the same rules as config check")
-            .details(json!({"written":false}))
-    })?;
-    if let Some((loaded, _)) = runtime {
-        let current = loaded.current();
-        for name in [
-            current.default_connection.as_deref(),
-            loaded.embedding.connection.as_deref(),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            if !after.connections.contains_key(name) {
-                return Err(ApiError::new(
-                    ErrorCode::ConfigInvalid,
-                    "Cannot remove the default or embedding connection",
-                )
-                .details(json!({"written":false})));
-            }
-        }
-        for connection in after.connections.values_mut() {
-            connection.credentials_file = Some(crate::credential_store::path_beside(path));
-            connection.stored_keys = loaded.stored_keys.clone();
-        }
-    }
+    let after = parse_candidate(edited.as_bytes(), path)?;
     let before = parse_file(&state.bytes, path).ok();
-    // A value already present in TOML does not need rewriting just to adopt
-    // it live (for example, if a hand edit used different quoting).
     let written = edited != text
         && (runtime.is_none()
             || toml::from_str::<toml::Value>(text).ok()
@@ -682,22 +677,41 @@ fn apply_runtime(
     let before_fields = before.as_ref().map(fields);
     let empty = BTreeMap::new();
     let mut names = changed_names(before_fields.as_ref().unwrap_or(&empty), &after_fields);
-    let owner_fields = runtime.map(|(loaded, clients)| {
+    let mut owner_fields = None;
+    let mut effective_fields = None;
+    let mut candidate = None;
+    let mut live_names = Vec::new();
+    if let Some((loaded, clients)) = runtime {
         let snapshot = clients.snapshot();
         let mut owner = loaded.clone();
         owner.connections = snapshot.connections.clone();
         owner.default_connection = snapshot.default_connection.clone();
         owner.default_model = snapshot.default_model.clone();
         owner.extra_instructions = snapshot.extra_instructions.clone();
-        fields(&owner)
-    });
-    let live_names: Vec<_> = match (runtime, &owner_fields) {
-        (Some((loaded, _)), Some(owner_fields)) => changed_names(owner_fields, &after_fields)
+        validate_required_connections(&owner, &after)?;
+        let mut effective = match changes {
+            Some(changes) => stage_live(&owner, changes, path)?,
+            None => after.clone(),
+        };
+        validate_required_connections(&owner, &effective)?;
+        for connection in effective.connections.values_mut() {
+            connection.credentials_file = Some(crate::credential_store::path_beside(path));
+            connection.stored_keys = loaded.stored_keys.clone();
+        }
+        let previous = fields(&owner);
+        let next = fields(&effective);
+        if changes.is_none() {
+            names = changed_names(&previous, &next);
+            names.retain(|name| name != "data_dir" && name != "docs.sources");
+        }
+        live_names = changed_names(&previous, &next)
             .into_iter()
             .filter(|name| live_field(name, loaded.embedding.connection.as_deref()))
-            .collect(),
-        _ => Vec::new(),
-    };
+            .collect();
+        owner_fields = Some(previous);
+        effective_fields = Some(next);
+        candidate = Some(effective);
+    }
     let disk_names = names.clone();
     names.extend(live_names.iter().cloned());
     names.sort();
@@ -707,12 +721,16 @@ fn apply_runtime(
         .map(|name| {
             change_entry(
                 name,
-                if disk_names.binary_search(name).is_ok() {
+                if changes.is_some() && disk_names.binary_search(name).is_ok() {
                     before_fields.as_ref().map(|all| all.get(name))
                 } else {
                     owner_fields.as_ref().map(|all| all.get(name))
                 },
-                after_fields.get(name),
+                if disk_names.binary_search(name).is_ok() {
+                    after_fields.get(name)
+                } else {
+                    effective_fields.as_ref().and_then(|all| all.get(name))
+                },
             )
         })
         .collect();
@@ -730,11 +748,12 @@ fn apply_runtime(
         let entries = result["changes"].as_array_mut().expect("change entries");
         for entry in entries.iter_mut() {
             let field = entry["field"].as_str().expect("field name");
-            let live = live_field(field, loaded.embedding.connection.as_deref());
             let applied = live_names
                 .binary_search_by(|name| name.as_str().cmp(field))
                 .is_ok();
-            entry["restart_required"] = json!(!live);
+            entry["restart_required"] = json!(
+                applies_at(field, loaded.embedding.connection.as_deref()) == ConfigAppliesAt::Start
+            );
             entry["applied_to_running_owner"] = json!(applied);
         }
         let restart = entries.iter().any(|e| e["restart_required"] == true);
@@ -765,7 +784,7 @@ fn apply_runtime(
     {
         result["warning"] = json!(warning);
     }
-    if let Some((loaded, clients)) = runtime
+    if let (Some((loaded, clients)), Some(candidate)) = (runtime, candidate)
         && !live_names.is_empty()
     {
         if !written {
@@ -774,7 +793,7 @@ fn apply_runtime(
                 return Err(conflict(&current.hash));
             }
         }
-        clients.adopt(&after, loaded.embedding.connection.as_deref());
+        clients.adopt(&candidate, loaded.embedding.connection.as_deref());
     }
     Ok(Applied {
         result,
@@ -783,26 +802,139 @@ fn apply_runtime(
         fields: names,
     })
 }
-fn live_field(name: &str, embedding: Option<&str>) -> bool {
-    if matches!(
-        name,
-        "default_connection" | "default_model" | "extra_instructions"
-    ) {
-        return true;
-    }
-    if name == "connections" {
-        return true;
-    }
-    let Some(rest) = name.strip_prefix("connections.") else {
-        return false;
-    };
-    !embedding.is_some_and(|name| {
-        let name = Key::new(name).display_repr().into_owned();
-        rest == name
-            || rest
-                .strip_prefix(&name)
-                .is_some_and(|suffix| suffix.starts_with('.'))
+fn parse_candidate(bytes: &[u8], path: &Path) -> Result<Config, ApiError> {
+    parse_file(bytes, path).map_err(|message| {
+        ApiError::new(ErrorCode::ConfigInvalid, message)
+            .hint("Nothing was written or adopted. Correct the value; the whole file must pass the same rules as config check")
+            .details(json!({"written": false}))
     })
+}
+
+fn validate_required_connections(owner: &Config, candidate: &Config) -> Result<(), ApiError> {
+    for name in [
+        owner.default_connection.as_deref(),
+        owner.embedding.connection.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if !candidate.connections.contains_key(name) {
+            return Err(ApiError::new(
+                ErrorCode::ConfigInvalid,
+                "Cannot remove the default or embedding connection",
+            )
+            .details(json!({"written": false})));
+        }
+    }
+    Ok(())
+}
+
+fn stage_live(owner: &Config, changes: &[ConfigChange], path: &Path) -> Result<Config, ApiError> {
+    #[derive(Serialize)]
+    struct Live<'a> {
+        default_connection: &'a Option<String>,
+        default_model: &'a Option<String>,
+        extra_instructions: &'a [PathBuf],
+        connections: &'a BTreeMap<String, Connection>,
+    }
+    let staging_error = || {
+        ApiError::new(
+            ErrorCode::InvalidState,
+            "Cannot stage the effective configuration",
+        )
+    };
+    let mut doc: DocumentMut = toml::to_string(&Live {
+        default_connection: &owner.default_connection,
+        default_model: &owner.default_model,
+        extra_instructions: &owner.extra_instructions,
+        connections: &owner.connections,
+    })
+    .map_err(|_| staging_error())?
+    .parse()
+    .map_err(|_| staging_error())?;
+    // Canonical staging has no formatting to preserve. Inline nested maps allow
+    // the same editor to replace or unset them as a single explicitly named value.
+    if let Some(connections) = doc.get_mut("connections").and_then(Item::as_table_mut) {
+        for (_, item) in connections.iter_mut() {
+            if let Some(table) = item.as_table_mut() {
+                for (_, item) in table.iter_mut() {
+                    if item.is_table() {
+                        *item = std::mem::take(item)
+                            .into_value()
+                            .map_err(|_| staging_error())?
+                            .into();
+                    }
+                }
+            }
+        }
+    }
+    let mut live = Vec::new();
+    let mut connection_names: std::collections::BTreeSet<_> =
+        owner.connections.keys().cloned().collect();
+    for change in changes {
+        let keys = Key::parse(&change.field).map_err(|_| staging_error())?;
+        let parts: Vec<_> = keys.iter().map(Key::get).collect();
+        let name = field_name(
+            &parts
+                .iter()
+                .map(|part| (*part).to_owned())
+                .collect::<Vec<_>>(),
+        );
+        if !live_field(&name, owner.embedding.connection.as_deref()) {
+            continue;
+        }
+        if let ["connections", connection, tail @ ..] = parts.as_slice() {
+            if tail.is_empty() {
+                if change.value.is_some() {
+                    connection_names.insert((*connection).to_owned());
+                } else {
+                    connection_names.remove(*connection);
+                }
+            } else if !connection_names.contains(*connection) {
+                return Err(ApiError::new(
+                    ErrorCode::ConfigInvalid,
+                    "The connection is not in effect",
+                )
+                .hint("Use config adopt first or explicitly set the whole connection definition")
+                .details(json!({"written": false})));
+            }
+        }
+        live.push(change.clone());
+    }
+    let staged = edit_text(&doc.to_string(), &live)?;
+    parse_candidate(staged.as_bytes(), path)
+}
+
+fn applies_at(name: &str, embedding: Option<&str>) -> ConfigAppliesAt {
+    use ConfigAppliesAt::*;
+    match name {
+        "default_connection" | "default_model" => Creation,
+        "extra_instructions" => NextTurn,
+        "docs.sources" => Save,
+        "connections" => NextRun,
+        _ => {
+            let Some(rest) = name.strip_prefix("connections.") else {
+                return Start;
+            };
+            if embedding.is_some_and(|name| {
+                let name = Key::new(name).display_repr().into_owned();
+                rest == name
+                    || rest
+                        .strip_prefix(&name)
+                        .is_some_and(|suffix| suffix.starts_with('.'))
+            }) {
+                Start
+            } else {
+                NextRun
+            }
+        }
+    }
+}
+fn live_field(name: &str, embedding: Option<&str>) -> bool {
+    matches!(
+        applies_at(name, embedding),
+        ConfigAppliesAt::Creation | ConfigAppliesAt::NextRun | ConfigAppliesAt::NextTurn
+    )
 }
 
 /// Compare every classified definition field, including secrets, without emitting it.
@@ -1042,6 +1174,17 @@ fn set_field(
             let mut new = toml_value(value, index)?;
             *new.decor_mut() = existing.decor().clone();
             *existing = new;
+        }
+        Some(existing) if is_connection(path) && value.is_object() => {
+            let toml_edit::Value::InlineTable(table) = toml_value(value, index)? else {
+                unreachable!("object is an inline table");
+            };
+            let mut table = table.into_table();
+            if let Some(previous) = existing.as_table() {
+                *table.decor_mut() = previous.decor().clone();
+                table.set_position(previous.position());
+            }
+            *existing = Item::Table(table);
         }
         Some(_) => {
             return Err(change_error(

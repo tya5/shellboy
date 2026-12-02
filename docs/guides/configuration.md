@@ -2,7 +2,7 @@
 
 [Guide index](README.md) · [User Guide](user-guide.md) · [CLI reference](cli-reference.md)
 
-Configuration is TOML read when the owner (`shellboy` without a subcommand) starts, or when `config check` runs. This reference follows the keys and defaults in `src/config.rs`. Omitted sections and keys receive defaults; unknown keys, wrong types, and invalid combinations are rejected with `config_invalid`. Editing the file does not hot reload a running owner. [`config get` and `config set`](#read-and-change-settings-through-the-owner) read and change it through a running owner.
+Configuration is TOML read when the owner (`shellboy` without a subcommand) starts, or when `config check` runs. This reference follows the keys and defaults in `src/config.rs`. Omitted sections and keys receive defaults; unknown keys, wrong types, and invalid combinations are rejected with `config_invalid`. Editing the file does not hot reload a running owner. [`config get`, `config set`, and `config adopt`](#read-and-change-settings-through-the-owner) read and change it through a running owner.
 
 ## Migrating terminal width configuration
 
@@ -136,26 +136,21 @@ shellboy credentials clear --connection proxy
 
 ## Read and change settings through the owner
 
-`shellboy config get` shows what the running owner loaded and what the file holds now, and whether they
-differ. `shellboy config set` changes named fields in that file. Both need a running owner of the selected
-`--data-dir` and act on the file that owner loaded; `--config` is refused. With no owner they fail with
-`app_not_running` and change nothing: edit the file by hand and use `config check`.
+`shellboy config get` shows `loaded.values` (in effect) and `file.values` (saved), with credentials redacted. `field_state` uses TOML dotted keys: `pending_in_file` says whether the saved value differs and `applies_at` says when it can take effect. A null comparison means the file could not be parsed or the value cannot be compared to a startup override. `has_unadopted_changes` covers live fields; `differs` only compares file bytes with startup. These commands need a running owner selected with `--data-dir`, not `--config`.
 
 ```sh
-shellboy config get    # note result.file.content_hash
-shellboy config set --expected-hash HASH --set default_model=my-model --set ui.bell=false --unset ui.language
-# default_model applies live; reopen the TUI to read the UI startup fields.
+shellboy config get    # review file.values and note result.file.content_hash
+shellboy config adopt --expected-hash HASH
+# Or change only named fields, without adopting other hand edits:
+shellboy config set --expected-hash HASH --set default_model=my-model
 ```
 
-- **Connections and defaults apply live.** `connections.*`, `default_connection` and `default_model` apply from the
-  next Run. Each Run keeps its start-time connection generation through tool continuations, admission waits,
-  automatic summaries and retries. Live defaults govern new root Threads; existing Threads keep their selected IDs.
-  The running embedding connection requires an owner restart to apply changes, preserving the index identity.
-  Mixed edits may report both `restart_required` and `applied_to_running_owner`; see
-  [which process to reopen](#decide-whether-to-reopen-the-tui-or-restart-the-owner). `config get.loaded.values` includes live
-  changes and `differing_fields` compares effective values with the file. `differs` and the loaded content hash still
-  compare startup file bytes: `differs: true` alone does not mean restart is needed. Standalone `rag` and
-  `storage vacuum` read new values on their next invocation.
+`config adopt` validates the whole file, rejects a stale hash, and publishes its live settings without rewriting it. There is no automatic reload. `config set` saves and applies only the named edits. Adopt a hand-added connection before editing its individual fields, or explicitly set the whole connection definition.
+
+- **At creation:** `default_connection` and `default_model` supply defaults for new root Threads; existing Threads keep their selections.
+- **Next Run:** ordinary connection definitions apply to the next Run. Already-started Runs keep their connection generation.
+- **Next Turn:** `extra_instructions` applies to the next fresh Turn, not a continuation or retry.
+- **At start:** startup settings and the pinned embedding definition still require [reopening the relevant process](#decide-whether-to-reopen-the-tui-or-restart-the-owner). **At save:** Docs sources keep their separate registry behavior.
 - **Credentials stay out of `config.toml`.** Use the environment, or the stored key above. `config get` never returns the value of `headers`, `extra_headers`,
   `extra_body` or `shell.env`, only names, and hides any credential-looking `base_url` path part or name. Each
   hidden field is listed in `redacted_fields`. `api_key_env` takes a variable name; a value that looks like a
@@ -494,7 +489,7 @@ Each connection selects `api = "responses"` (the default),
 not its final endpoint: Shellboy appends `/responses`, `/chat/completions` or
 `/messages` for conversations and summaries.
 Catalog (`/models`) and embedding (`/embeddings`) paths are unchanged. A dialect edit through `config set` applies
-from the next request, except for the running embedding connection. Direct file edits require owner restart.
+from the next request, except for the running embedding connection. Hand edits to ordinary connections require `config adopt` or an owner restart.
 No automatic protocol fallback is tried.
 
 ```toml
@@ -646,7 +641,7 @@ Eligible failures can retry after partial output, including reasoning items and 
 
 For a small input whose body source is fully consumed, nine silent header waits at the default 120 seconds plus backoff delays of 1+2+4+8+16+32+60+60=183 seconds take up to about 1,263 seconds (21 minutes). If headers arrive but each body then stalls for 600 seconds, the same attempts can take about 5,583 seconds (93 minutes), plus header time. These are examples rather than total deadlines: received data or Retry-After can extend the wait. Large-input early reduction and repeated unconsumed-source failures can end these sequences earlier. Adjust `response_header_timeout_ms`, `stream_idle_timeout_ms` and `response_max_retries` to control each part. Stalled error-body reception on HTTP 429 or 5xx is also retryable.
 
-The consecutive conversation budget is separate from the summary budget. Embedding and model-list retry policy is unchanged. Connection retry-policy edits through `config set` apply from the next request (except the embedding connection). Direct file edits require owner restart. Duplicate billing cannot be prevented when the upstream processed a request but its connection failed. Failures and retries are recorded in existing attempts, and partially received text is preserved. Tool calls are not executed before adoption of the final response.
+The consecutive conversation budget is separate from the summary budget. Embedding and model-list retry policy is unchanged. Connection retry-policy edits through `config set` apply from the next request (except the embedding connection). Hand edits to ordinary connections require `config adopt` or an owner restart. Duplicate billing cannot be prevented when the upstream processed a request but its connection failed. Failures and retries are recorded in existing attempts, and partially received text is preserved. Tool calls are not executed before adoption of the final response.
 
 ## HTTP(S) proxies and exclusions
 

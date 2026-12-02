@@ -260,7 +260,7 @@ the comments attached to them.
 
 **What can be changed.** Any key `Config::parse` accepts, plus these rules: `data_dir` is refused because after
 a restart the owner would open another, possibly empty, directory; a whole table cannot be replaced or removed
-except adding a new `connections.<name>` from an object and removing one. A credential-looking string in
+except explicitly setting a whole `connections.<name>` definition from an object or removing one. A credential-looking string in
 `api_key_env`, `api_key_header`, `session_header_names` or a `shell.env` name is refused without echoing it.
 So is one in any part of a field path or any key of an object value, reported by the parent's name so the
 refusal doesn't repeat it. The check is a heuristic (known key shapes with a digit, full AWS and Google key
@@ -276,7 +276,7 @@ continuations, admission refresh, retry policy and automatic summaries. Defaults
 existing Threads retain their selected connection/model IDs. The connection named by the running `embedding.connection` stays at
 its startup definition until restart, preserving the index profile key. All other settings, including `embedding.*`,
 `compaction.*` and `retention.*`, retain restart semantics. Standalone commands that load the file themselves see
-changes on their next invocation. Direct file edits do not reload the owner; use `config.set` for live application.
+changes on their next invocation. Hand edits do not reload the owner. Use `config adopt --expected-hash HASH` to publish the reviewed live values without rewriting TOML. It shares the configuration write guard, validation, hash fence and generation publication with `config.set`. Set stages only the named edits against both the file and the live configuration; it cannot publish unrelated hand edits. Readback reports pending fields and whether each applies at start, at creation, next Run, next Turn, or at save.
 
 **Removing a connection a Thread uses.** Removing the running default or embedding connection is refused before
 writing (`config_invalid`, `written: false`). Change the default in a separate successful operation before removing

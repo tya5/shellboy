@@ -1459,6 +1459,14 @@ impl Command {
             }
             Self::DocsSourceRemove(a) => validate_docs_config_hash(&a.expected_hash),
             Self::ConfigSet(a) => a.validate(),
+            Self::ConfigAdopt(a) => {
+                if !is_config_content_hash(&a.expected_hash) {
+                    return Err(invalid(
+                        "expected_hash must be file.content_hash from config.get",
+                    ));
+                }
+                Ok(())
+            }
             Self::CredentialsSet(a) => a.validate(),
             Self::CredentialsClear(a) => {
                 crate::credential_store::check_connection_name(&a.connection)

@@ -3020,6 +3020,7 @@ impl OperationId {
             | Command::DocsSourceAdd(_)
             | Command::DocsSourceRemove(_)
             | Command::ConfigSet(_)
+            | Command::ConfigAdopt(_)
             | Command::CredentialsSet(_)
             | Command::CredentialsClear(_)
             | Command::ConnectionTest(_)

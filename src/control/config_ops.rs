@@ -1,7 +1,7 @@
 //! `config.get` and `config.set`: file work on the owner's bounded control-file pool.
 //! Live connection adoption is serialized with configuration and credential writes.
 use super::*;
-use crate::protocol::{ConfigSetArgs, MAX_FRAME_BYTES};
+use crate::protocol::{ConfigChange, MAX_FRAME_BYTES};
 use tokio::time::{Duration, Instant};
 
 /// Keeps room for the response envelope around the largest allowed read.
@@ -45,9 +45,10 @@ impl Control {
 
     /// Not cancellable: a started write is finished and reported by its saved outcome.
     /// The receipt holds the caller and the result, which has no sensitive value.
-    pub(super) async fn config_set(
+    pub(super) async fn config_write(
         &self,
-        args: ConfigSetArgs,
+        expected_hash: Option<String>,
+        changes: Option<Vec<ConfigChange>>,
         caller: Option<&Origin>,
     ) -> Result<Value, ApiError> {
         let path = self.selected_config_path()?;
@@ -58,8 +59,8 @@ impl Control {
             .config_write_job(move || {
                 let applied = crate::config_edit::apply_live(
                     &path,
-                    args.expected_hash.as_deref(),
-                    &args.changes,
+                    expected_hash.as_deref(),
+                    changes.as_deref(),
                     &config,
                     &clients,
                 )?;

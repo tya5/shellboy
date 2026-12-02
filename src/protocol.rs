@@ -1304,6 +1304,9 @@ impl Default for StatusArgs {
 }
 // Receipt-free long-poll over the owner's in-memory change clock (#243).
 args!(ConfigGetArgs {});
+args!(ConfigAdoptArgs {
+    expected_hash: String
+});
 args!(DocsSourceListArgs {});
 args!(DocsSourceAddArgs {
     name: String,
@@ -1884,6 +1887,8 @@ pub enum Command {
     ConfigGet(ConfigGetArgs),
     #[serde(rename = "config.set")]
     ConfigSet(ConfigSetArgs),
+    #[serde(rename = "config.adopt")]
+    ConfigAdopt(ConfigAdoptArgs),
     #[serde(rename = "docs.source.list")]
     DocsSourceList(DocsSourceListArgs),
     #[serde(rename = "docs.source.add")]
@@ -3302,6 +3307,23 @@ record!(ConfigCredentialsFileView {
     #[serde(default, flatten)] additional_properties: std::collections::BTreeMap<String, Value>
 });
 record!(ConfigRestartView { all_fields_require_restart: bool, #[serde(default, flatten)] additional_properties: std::collections::BTreeMap<String, Value> });
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub enum ConfigAppliesAt {
+    #[serde(rename = "at start")]
+    Start,
+    #[serde(rename = "at creation")]
+    Creation,
+    #[serde(rename = "next Run")]
+    NextRun,
+    #[serde(rename = "next Turn")]
+    NextTurn,
+    #[serde(rename = "at save")]
+    Save,
+}
+record!(ConfigFieldState {
+    pending_in_file: Option<bool>,
+    applies_at: ConfigAppliesAt,
+});
 record!(ConfigGetResult {
     config_path: Option<std::path::PathBuf>,
     loaded: ConfigLoadedView,
@@ -3309,6 +3331,8 @@ record!(ConfigGetResult {
     credentials_file: ConfigCredentialsFileView,
     differs: bool,
     differing_fields: Option<Vec<String>>,
+    field_state: std::collections::BTreeMap<String, ConfigFieldState>,
+    has_unadopted_changes: Option<bool>,
     restart: ConfigRestartView,
     #[serde(default, flatten)] additional_properties: std::collections::BTreeMap<String, Value>
 });

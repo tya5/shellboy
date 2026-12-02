@@ -3,7 +3,7 @@ use super::{ConfigError, Deserialize, invalid};
 const MAX_PATTERNS: usize = 64;
 const MAX_PATTERN_BYTES: usize = 256;
 
-#[derive(Clone, Default, Deserialize)]
+#[derive(Clone, Default, Deserialize, serde::Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ModelFilter {
     pub include: Option<Vec<String>>,

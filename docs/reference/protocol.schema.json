@@ -2716,6 +2716,22 @@
         {
           "properties": {
             "args": {
+              "$ref": "#/definitions/ConfigAdoptArgs"
+            },
+            "command": {
+              "const": "config.adopt",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "args"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "args": {
               "$ref": "#/definitions/DocsSourceListArgs"
             },
             "command": {
@@ -2991,6 +3007,28 @@
       "title": "CompactionUsageResult",
       "type": "object"
     },
+    "ConfigAdoptArgs": {
+      "additionalProperties": false,
+      "properties": {
+        "expected_hash": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "expected_hash"
+      ],
+      "type": "object"
+    },
+    "ConfigAppliesAt": {
+      "enum": [
+        "at start",
+        "at creation",
+        "next Run",
+        "next Turn",
+        "at save"
+      ],
+      "type": "string"
+    },
     "ConfigChange": {
       "additionalProperties": false,
       "description": "One named change to the configuration file. `field` is a TOML dotted key;\na missing or null `value` removes the key so its default applies again.",
@@ -3039,6 +3077,23 @@
         "valid"
       ],
       "title": "ConfigCredentialsFileView",
+      "type": "object"
+    },
+    "ConfigFieldState": {
+      "properties": {
+        "applies_at": {
+          "$ref": "#/definitions/ConfigAppliesAt"
+        },
+        "pending_in_file": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "applies_at"
+      ],
       "type": "object"
     },
     "ConfigFileView": {
@@ -3117,8 +3172,20 @@
         "differs": {
           "type": "boolean"
         },
+        "field_state": {
+          "additionalProperties": {
+            "$ref": "#/definitions/ConfigFieldState"
+          },
+          "type": "object"
+        },
         "file": {
           "$ref": "#/definitions/ConfigFileView"
+        },
+        "has_unadopted_changes": {
+          "type": [
+            "boolean",
+            "null"
+          ]
         },
         "loaded": {
           "$ref": "#/definitions/ConfigLoadedView"
@@ -3132,6 +3199,7 @@
         "file",
         "credentials_file",
         "differs",
+        "field_state",
         "restart"
       ],
       "title": "ConfigGetResult",
@@ -13719,6 +13787,35 @@
           "additionalProperties": false,
           "properties": {
             "args": {
+              "$ref": "#/definitions/ConfigAdoptArgs"
+            },
+            "command": {
+              "const": "config.adopt",
+              "type": "string"
+            },
+            "operation_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "origin": true,
+            "protocol_version": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "args",
+            "command",
+            "operation_id",
+            "protocol_version"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "args": {
               "$ref": "#/definitions/DocsSourceListArgs"
             },
             "command": {
@@ -19434,6 +19531,33 @@
       "type": "object"
     },
     "compact.preview": true,
+    "config.adopt": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": true,
+      "properties": {
+        "changed_by": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/OriginIdentity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "hint": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "changed_by"
+      ],
+      "title": "ConfigSetResult",
+      "type": "object"
+    },
     "config.get": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": true,
@@ -19459,8 +19583,20 @@
         "differs": {
           "type": "boolean"
         },
+        "field_state": {
+          "additionalProperties": {
+            "$ref": "#/definitions/ConfigFieldState"
+          },
+          "type": "object"
+        },
         "file": {
           "$ref": "#/definitions/ConfigFileView"
+        },
+        "has_unadopted_changes": {
+          "type": [
+            "boolean",
+            "null"
+          ]
         },
         "loaded": {
           "$ref": "#/definitions/ConfigLoadedView"
@@ -19474,6 +19610,7 @@
         "file",
         "credentials_file",
         "differs",
+        "field_state",
         "restart"
       ],
       "title": "ConfigGetResult",

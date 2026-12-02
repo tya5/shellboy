@@ -195,7 +195,7 @@ impl SpillPolicy {
     }
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Connection {
     pub models: ModelFilter,

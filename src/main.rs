@@ -534,7 +534,7 @@ async fn run_owner(cli: Cli, cwd: &Path) -> ExitCode {
         }
         // No standalone edit path: without an owner there is no receipt or record.
         Err(error) if settings && error.code == ErrorCode::AppNotRunning => print_error(
-            error.hint("config get, config set, credentials and connection test need a running owner of this --data-dir, and nothing was changed. Start it, or edit the files by hand and run shellboy config check"),
+            error.hint("config get, config set, config adopt, credentials and connection test need a running owner of this --data-dir, and nothing was changed. Start it, or edit the files by hand and run shellboy config check"),
             cli.operation_id,
         ),
         Err(error) => print_error(error, cli.operation_id),
