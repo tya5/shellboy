@@ -61,7 +61,7 @@ pub mod terminal_links;
 pub mod thread_export;
 pub mod thread_import;
 mod tui_host;
-pub mod tui_termination;
+mod tui_termination;
 
 pub(crate) mod tool_description;
 #[doc(hidden)]

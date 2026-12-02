@@ -81,7 +81,9 @@ pub mod startup;
 #[cfg(all(test, unix))]
 #[path = "terminal_guard_tests.rs"]
 mod terminal_guard_tests;
-pub use crate::tui_termination as termination;
+pub mod termination {
+    pub use crate::tui_termination::Termination;
+}
 pub(crate) mod text_width;
 #[cfg(all(test, unix))]
 mod text_width_pty_tests;
@@ -7471,7 +7473,7 @@ fn run_session(
             continue;
         }
         let rendered = (|| -> io::Result<()> {
-            termination::check_terminal()?;
+            terminal_input::check_terminal()?;
             if let Some(snapshot) = state.program_status_pending.take()
                 && snapshot.selected == state.view().thread_id
             {
