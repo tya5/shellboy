@@ -76,13 +76,9 @@ async fn persisted_recall_uses_db_worker_and_errors_do_not_fail_viewport_loading
             if hold.load(Ordering::Relaxed)
                 && matches!(call.request.command, Command::HistoryRecall(_))
             {
-                admitted.send(call).ok().expect("observe admitted recall");
+                admitted.send(call).expect("observe admitted recall");
             } else {
-                forward
-                    .send(call)
-                    .await
-                    .ok()
-                    .expect("forward owner request");
+                forward.send(call).await.expect("forward owner request");
             }
         }
     });
@@ -168,7 +164,6 @@ async fn persisted_recall_uses_db_worker_and_errors_do_not_fail_viewport_loading
         owner_send
             .send(call)
             .await
-            .ok()
             .expect("release admitted recall");
         let prompt = recalled(&mut incoming_async, id).await.unwrap().unwrap();
         assert_eq!(prompt.node_id, "old");
