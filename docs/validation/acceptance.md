@@ -115,5 +115,7 @@ Earlier records are in the [validation history](acceptance-history.md), includin
 Focused fixtures cover same-connection SQLite cache-miss activity during both
 integrity checks, an atomically published progress record after abrupt process
 exit, missing/malformed records, unavailable estimates, and selection of prior
-completed-start diagnostics. These are synthetic fixtures; end-to-end Studio
+completed-start diagnostics. Separate fixtures cover same-database and same-kind
+selection of a completed check, page-count scaling, and estimate bounds.
+These are synthetic fixtures; end-to-end Studio
 presentation and real force-quit behavior on each OS require separate acceptance.

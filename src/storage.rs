@@ -1999,6 +1999,7 @@ struct StartupDbTrace<'a> {
     stage: crate::shared::startup::StartupStage,
     start: Instant,
     version: Option<u32>,
+    completed_check: Option<(crate::startup::CompletedCheck, Duration)>,
     diagnostics: Option<&'a crate::diagnostics::Diagnostics>,
     progress: Option<&'a crate::app::startup_stage::DbProgress>,
 }
@@ -2009,9 +2010,7 @@ impl StartupDbTrace<'_> {
         version: Option<u32>,
         migration: Option<(u32, u32)>,
     ) {
-        if let Some(diagnostics) = self.diagnostics {
-            diagnostics.record_startup_stage(self.stage, self.start.elapsed(), self.version);
-        }
+        self.record();
         if let Some(progress) = self.progress
             && stage != self.stage
         {
@@ -2032,6 +2031,7 @@ impl StartupDbTrace<'_> {
                 }),
             );
         }
+        self.completed_check = None;
         self.stage = stage;
         self.version = version;
         self.start = Instant::now();
@@ -2044,12 +2044,24 @@ impl StartupDbTrace<'_> {
             });
         }
     }
+    fn record(&self) {
+        if let Some(diagnostics) = self.diagnostics {
+            let (completed_check, elapsed) = self.completed_check.map_or_else(
+                || (None, self.start.elapsed()),
+                |(completed, elapsed)| (Some(completed), elapsed),
+            );
+            diagnostics.record_startup_stage_detail(
+                self.stage,
+                elapsed,
+                self.version,
+                completed_check,
+            );
+        }
+    }
 }
 impl Drop for StartupDbTrace<'_> {
     fn drop(&mut self) {
-        if let Some(diagnostics) = self.diagnostics {
-            diagnostics.record_startup_stage(self.stage, self.start.elapsed(), self.version);
-        }
+        self.record();
     }
 }
 
@@ -2069,6 +2081,7 @@ async fn startup_stage_database_transitions_remain_readable_before_ready() {
         stage: Database,
         start: Instant::now(),
         version: None,
+        completed_check: None,
         diagnostics: None,
         progress: Some(&progress),
     };
@@ -2098,6 +2111,7 @@ fn open_connection(
         stage: StartupStage::Database,
         start: Instant::now(),
         version: None,
+        completed_check: None,
         diagnostics,
         progress,
     });
@@ -2255,29 +2269,26 @@ fn open_at_startup(
     )?;
     validate_schema(&connection)?;
     let migration_pending = migration_integrity::pending(&connection)?;
-    if let Some(scope) = &migration_pending {
-        if scope.required() {
-            trace
-                .borrow_mut()
-                .next(StartupStage::DatabaseForeignKeys, None, None);
-        }
-        startup_activity::observe(
-            &mut connection,
-            publisher.clone(),
-            Unit::CacheMisses,
-            |connection| scope.run(connection),
-        )?;
+    if let Some(scope) = &migration_pending
+        && scope.required()
+    {
+        trace
+            .borrow_mut()
+            .next(StartupStage::DatabaseForeignKeys, None, None);
+        let completed =
+            startup_activity::check(&mut connection, path, publisher.clone(), |connection| {
+                scope.run(connection)
+            })?;
+        trace.borrow_mut().completed_check = completed;
     }
     if fresh && !clean_shutdown {
         trace
             .borrow_mut()
             .next(StartupStage::DatabaseQuickCheck, None, None);
-        startup_activity::observe(
-            &mut connection,
-            publisher,
-            Unit::CacheMisses,
-            |connection| check_integrity(connection, false, true),
-        )?;
+        let completed = startup_activity::check(&mut connection, path, publisher, |connection| {
+            check_integrity(connection, false, true)
+        })?;
+        trace.borrow_mut().completed_check = completed;
     }
     if migration_pending.is_some() {
         migration_integrity::clear(&connection)?;

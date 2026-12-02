@@ -532,7 +532,8 @@ impl DataOwner {
         let diagnostics = crate::diagnostics::Diagnostics::start(
             loaded.data_dir.join("logs"),
             loaded.config.logging.clone(),
-        );
+        )
+        .with_startup_instance(instance_id);
         diagnostics.record_startup_stage(StartupStage::Configuration, configuration_elapsed, None);
         diagnostics.record_startup_owner_lock(lock_started.elapsed(), boot_id, uptime);
         progress(StartupStage::Database, language, motion);
