@@ -3114,6 +3114,7 @@ name = "shellboy-tui"
 version = "0.21.0"
 dependencies = [
  "chrono",
+ "serde",
  "shellboy-protocol",
 ]
 
