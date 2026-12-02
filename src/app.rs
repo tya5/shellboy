@@ -38,7 +38,7 @@ impl Drop for OwnerLock {
     }
 }
 impl OwnerLock {
-    fn begin_session(&self) -> Result<bool, ApiError> {
+    pub(crate) fn begin_session(&self) -> Result<bool, ApiError> {
         use std::io::{Read, Seek, SeekFrom, Write};
         let mut file = &self._file;
         file.seek(SeekFrom::Start(0)).map_err(io_error)?;
@@ -55,7 +55,7 @@ impl OwnerLock {
         Ok(clean)
     }
 
-    fn finish_session(&self) -> Result<(), ApiError> {
+    pub(crate) fn finish_session(&self) -> Result<(), ApiError> {
         use std::io::{Seek, SeekFrom, Write};
         let mut file = &self._file;
         file.seek(SeekFrom::Start(0)).map_err(io_error)?;

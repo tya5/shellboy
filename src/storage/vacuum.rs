@@ -80,21 +80,31 @@ pub(super) fn vacuum_directory(
     dry_run: bool,
     available: &dyn Fn(&Path) -> std::io::Result<u64>,
 ) -> Result<Value, ApiError> {
-    let _lock = crate::app::OwnerLock::acquire(data_dir)?;
+    let lock = crate::app::OwnerLock::acquire(data_dir)?;
     register_vec().map_err(crate::app::storage_error)?;
     let db_path = data_dir.join("shellboy.db");
     let wal_path = data_dir.join("shellboy.db-wal");
-    let connection = Connection::open_with_flags(
-        &db_path,
-        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )
-    .map_err(sqlite)?;
+    // A writable SQLite connection may checkpoint even on last close. Sync
+    // the dirty marker before opening it, including failure and busy paths.
+    let was_clean = !dry_run && lock.begin_session()?;
+    let access = if dry_run {
+        OpenFlags::SQLITE_OPEN_READ_ONLY
+    } else {
+        OpenFlags::SQLITE_OPEN_READ_WRITE
+    };
+    let connection =
+        Connection::open_with_flags(&db_path, access | OpenFlags::SQLITE_OPEN_NO_MUTEX)
+            .map_err(sqlite)?;
     // Fail fast instead of waiting on a reader (request inspection and RAG
     // history reads open the DB without the owner lock).
     connection
         .busy_timeout(std::time::Duration::ZERO)
         .map_err(sqlite)?;
     if !dry_run {
+        if !was_clean {
+            // A rewrite can hide damage that was detectable in the original DB.
+            super::check_integrity(&connection, false, true).map_err(crate::app::storage_error)?;
+        }
         // Fold the WAL first so the "before" size is the real file and the
         // WAL does not carry stale frames into the rewrite.
         let (busy, log, done) = checkpoint_truncate(&connection)?;
@@ -220,6 +230,12 @@ pub(super) fn vacuum_directory(
         json!(pragma(&connection, "freelist_count")?),
     );
     map.insert("quick_check".into(), json!("ok"));
+    connection.close().map_err(|(_, error)| sqlite(error))?;
+    // A successful maintenance command must not clear a pre-existing dirty
+    // startup obligation. Only restore a clean certificate we inherited.
+    if was_clean {
+        lock.finish_session()?;
+    }
     Ok(result)
 }
 
@@ -362,6 +378,19 @@ mod tests {
         let out = vacuum_directory(root.path(), true, &|_| Ok(1)).unwrap();
         assert_eq!(out["sufficient_space"], false);
         assert_eq!(out["filesystem_free_bytes"], 1);
+    }
+
+    #[test]
+    fn dirty_vacuum_refuses_corruption_before_rewrite() {
+        let root = tempfile::tempdir().unwrap();
+        let db = fixture(root.path());
+        db.execute_batch("CREATE TABLE bad(n CHECK(n>0)); PRAGMA ignore_check_constraints=ON; INSERT INTO bad VALUES(-1)").unwrap();
+        drop(db);
+        let path = root.path().join("shellboy.db");
+        let before = std::fs::read(&path).unwrap();
+        let error = vacuum_directory(root.path(), false, &real).unwrap_err();
+        assert!(error.message.contains("quick_check"));
+        assert_eq!(std::fs::read(path).unwrap(), before);
     }
 
     #[test]
