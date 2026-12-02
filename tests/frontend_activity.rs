@@ -570,17 +570,37 @@ async fn failed_activity_read_stops_the_real_frontend_with_storage_error() {
     })
     .await
     .unwrap();
-    // The selected owner's Activity read marks storage failed. Observe the
-    // owner refusal separately; the attached client remains independently owned.
-    crate::test_watchdog::watchdog("activity storage failure closes owner admission", async {
-        loop {
-            let reply = shellboy::ipc::call(&root.path().join("data"), shellboy::protocol::Command::Status(Default::default()), None, None).await;
-            if matches!(reply, Ok(response) if response.error.as_ref().is_some_and(|e| e.code == shellboy::protocol::ErrorCode::InvalidState)) {
-                break;
-            }
-            tokio::task::yield_now().await;
-        }
-    }).await.unwrap();
+    crate::test_watchdog::receive_until(
+        "selected Activity becomes unavailable after its read fails",
+        &incoming,
+        crate::test_watchdog::WATCHDOG,
+        |update| match update {
+            UiUpdate::ActivityUnavailable {
+                thread_id,
+                generation: 1,
+                ..
+            } if thread_id == "a" => Some(()),
+            _ => None,
+        },
+    )
+    .await;
+    // The fault must already have fenced the owner, independently of client Quit.
+    let refused = crate::test_watchdog::watchdog(
+        "owner refuses admission after the Activity storage failure",
+        shellboy::ipc::call(
+            &root.path().join("data"),
+            shellboy::protocol::Command::Status(Default::default()),
+            None,
+            None,
+        ),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        refused.error.unwrap().code,
+        shellboy::protocol::ErrorCode::InvalidState
+    );
     send.send(UiAction::Quit).await.unwrap();
     crate::test_watchdog::drain_to_completion(bridge, &incoming, crate::test_watchdog::WATCHDOG)
         .await
