@@ -3,12 +3,8 @@
 //! envelope is the only shape the core checks; `block` is never read.
 use serde_json::{Map, Value, json};
 
-pub const TYPE: &str = "provider_opaque";
+pub use shellboy_protocol::opaque::{TYPE, is_opaque};
 const MAX_NAME_BYTES: usize = 64;
-
-pub fn is_opaque(item: &Value) -> bool {
-    item.get("type").and_then(Value::as_str) == Some(TYPE)
-}
 
 /// Build the envelope a dialect decoder stores for a block it will not interpret.
 pub fn wrap(dialect: &str, kind: &str, block: Value) -> Value {
