@@ -480,7 +480,7 @@ fn add_definition(
         .map_err(sql)?
         .ok_or_else(|| {
             ApiError::new(
-                crate::protocol::ErrorCode::TargetUnavailable,
+                crate::protocol::ErrorCode::ThreadNotFound,
                 "Thread not found",
             )
         })?;
