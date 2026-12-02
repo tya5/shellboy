@@ -1036,6 +1036,41 @@ async fn config_reports_startup_consumer_and_does_not_adopt_saved_only_unset() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn whole_definition_set_publishes_a_saved_only_connection() {
+    crate::test_watchdog::watchdog("set a saved-only connection", async {
+        let root = tempfile::tempdir().unwrap();
+        let (url, _, server) = proxy().await;
+        let owner = owner(root.path(), &url).await;
+        let control = Control::new(&owner, root.path().into());
+        let path = root.path().join("config.toml");
+        let saved = format!(
+            "{}\n[connections.saved]\nbase_url='https://saved.example/v1'\n",
+            std::fs::read_to_string(&path).unwrap()
+        );
+        std::fs::write(&path, saved).unwrap();
+        edit(
+            &control,
+            vec![change("connections.saved", json!({"base_url": url}))],
+        )
+        .await;
+        let got = request(&control, Command::ConfigGet(ConfigGetArgs {})).await;
+        assert_eq!(
+            got["loaded"]["values"]["connections"]["saved"]["base_url"],
+            url
+        );
+        assert_eq!(
+            got["field_state"]["connections.saved.base_url"]["pending_in_file"],
+            false
+        );
+        control.shutdown().await.unwrap();
+        owner.shutdown().await.unwrap();
+        server.abort();
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn restoring_saved_owner_setting_to_loaded_value_does_not_require_restart() {
     crate::test_watchdog::watchdog("restore saved startup setting", async {
         let root = tempfile::tempdir().unwrap();

@@ -1589,7 +1589,8 @@ fn typed_result_records_tolerate_open_leaves_and_pre_283_missing_fields() {
         "file":{"present":false,"content_hash":null,"valid":false,"error":"absent","values":null,
             "redacted_fields":[],"credential_source":null},
         "credentials_file":{"path":null,"present":false,"valid":true,"error":null},
-        "differs":false,"differing_fields":null,"restart":{"all_fields_require_restart":false}
+        "differs":false,"differing_fields":null,"field_state":{},"has_unadopted_changes":null,
+        "restart":{"all_fields_require_restart":false}
     })).unwrap();
     assert_eq!(
         config.loaded.values["connections"]["open_leaf"]["future_key"],

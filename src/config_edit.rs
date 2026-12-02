@@ -661,10 +661,12 @@ fn apply_runtime(
         )
         .details(json!({"written":false}))
     })?;
+    let owner = runtime.map(|(loaded, clients)| loaded.with_generation(&clients.snapshot()));
     let plan = changes.map(parse_edits).transpose()?;
-    let edited = plan
-        .as_deref()
-        .map_or_else(|| Ok(text.to_owned()), |edits| edit_saved(text, edits))?;
+    let edited = plan.as_deref().map_or_else(
+        || Ok(text.to_owned()),
+        |edits| edit_saved(text, edits, owner.as_ref()),
+    )?;
     // A bigger file could no longer be read back here, which would lock this out.
     if edited.len() as u64 > MAX_FILE_BYTES {
         return Err(ApiError::new(
@@ -696,13 +698,12 @@ fn apply_runtime(
     let mut effective_fields = BTreeMap::new();
     let mut effective_names = Vec::new();
     let mut candidate = None;
-    if let Some((loaded, clients)) = runtime {
-        let owner = loaded.with_generation(&clients.snapshot());
-        validate_required_connections(&owner, &after)?;
+    if let (Some((loaded, _)), Some(owner)) = (runtime, owner.as_ref()) {
+        validate_required_connections(owner, &after)?;
         let mut effective = match &plan {
             Some(edits) => {
-                let staged = stage_live(&owner, edits, path)?;
-                validate_required_connections(&owner, &staged)?;
+                let staged = stage_live(owner, edits, path)?;
+                validate_required_connections(owner, &staged)?;
                 staged
             }
             None => after,
@@ -711,7 +712,7 @@ fn apply_runtime(
             connection.credentials_file = Some(crate::credential_store::path_beside(path));
             connection.stored_keys = loaded.stored_keys.clone();
         }
-        owner_fields = fields(&owner);
+        owner_fields = fields(owner);
         effective_fields = fields(&effective);
         effective_names = changed_names(&owner_fields, &effective_fields);
         if plan.is_none() {
@@ -880,7 +881,7 @@ fn stage_live(owner: &Config, edits: &[ParsedEdit<'_>], path: &Path) -> Result<C
             &edit.name,
             owner.embedding.connection.as_deref(),
         )) {
-            edit.apply(&mut doc, true)?;
+            edit.apply(&mut doc, EditTarget::Live)?;
         }
     }
     parse_candidate(doc.to_string().as_bytes(), path)
@@ -1176,6 +1177,7 @@ fn set_field(
     path: &[String],
     value: &Value,
     index: usize,
+    replace_saved_connection: bool,
 ) -> Result<(), ApiError> {
     let last = path.last().expect("parsed fields have a part");
     let header = (path.len() == 1 && !doc.as_table().contains_key(last))
@@ -1230,7 +1232,7 @@ fn set_field(
             *new.decor_mut() = existing.decor().clone();
             *existing = new;
         }
-        Some(existing) if is_connection(path) && value.is_object() => {
+        Some(existing) if replace_saved_connection => {
             let toml_edit::Value::InlineTable(table) = toml_value(value, index)? else {
                 unreachable!("object is an inline table");
             };
@@ -1430,8 +1432,13 @@ fn parse_edits(changes: &[ConfigChange]) -> Result<Vec<ParsedEdit<'_>>, ApiError
         .collect()
 }
 
+enum EditTarget<'a> {
+    Live,
+    Saved(Option<&'a Config>),
+}
+
 impl ParsedEdit<'_> {
-    fn apply(&self, doc: &mut DocumentMut, staging: bool) -> Result<(), ApiError> {
+    fn apply(&self, doc: &mut DocumentMut, target: EditTarget) -> Result<(), ApiError> {
         let path = &self.path;
         let index = self.index;
         if path.first().is_some_and(|part| part == "data_dir") {
@@ -1450,7 +1457,7 @@ impl ParsedEdit<'_> {
                 .details(json!({"reason":"redacted_placeholder_refused","change_index":index,"written":false})));
         }
         check_names(path, value, index)?;
-        if staging
+        if matches!(target, EditTarget::Live)
             && path.len() > 2
             && path[0] == "connections"
             && doc
@@ -1467,22 +1474,40 @@ impl ParsedEdit<'_> {
                     .details(json!({"written": false})),
             );
         }
-        set_field(doc, path, value, index)
+        let replace_saved_connection = if is_connection(path)
+            && value.is_object()
+            && let EditTarget::Saved(Some(owner)) = target
+        {
+            if owner.connections.contains_key(&path[1]) {
+                return Err(change_error(
+                    index,
+                    "This connection is in effect; set its fields one by one",
+                ));
+            }
+            true
+        } else {
+            false
+        };
+        set_field(doc, path, value, index, replace_saved_connection)
     }
 }
 
 pub fn edit_text(text: &str, changes: &[ConfigChange]) -> Result<String, ApiError> {
-    edit_saved(text, &parse_edits(changes)?)
+    edit_saved(text, &parse_edits(changes)?, None)
 }
 
-fn edit_saved(text: &str, edits: &[ParsedEdit<'_>]) -> Result<String, ApiError> {
+fn edit_saved(
+    text: &str,
+    edits: &[ParsedEdit<'_>],
+    owner: Option<&Config>,
+) -> Result<String, ApiError> {
     let mut doc: DocumentMut = text.parse().map_err(|_| {
         ApiError::new(ErrorCode::ConfigInvalid,
             "The configuration file has a TOML syntax error, so it cannot be edited; fix it by hand first")
             .details(json!({"written":false}))
     })?;
     for edit in edits {
-        edit.apply(&mut doc, false)?;
+        edit.apply(&mut doc, EditTarget::Saved(owner))?;
     }
     let edited = doc.to_string();
     // The parser normalizes line endings; a consistently CRLF file stays CRLF.
