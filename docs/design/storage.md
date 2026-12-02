@@ -851,7 +851,11 @@ publish clean. Inherited clean is restored only after successful SQLite close.
 
 Validate the version and ledger, then run the existing `quick_check` on a
 non-clean existing DB before changing journal mode or writing migration intent
-or schema. Pending migration FK verification still follows migration; a fresh
+or schema. Startup and VACUUM preflight keep CHECK evaluation on a query-only
+connection with last-close checkpointing disabled. Startup restores normal
+write and close settings only after preflight succeeds; VACUUM closes its
+preflight connection before opening the writer. Pending migration FK
+verification still follows migration; a fresh
 database keeps its post-bootstrap check.
 
 ## Startup diagnostics (#543)

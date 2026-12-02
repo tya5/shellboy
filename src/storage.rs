@@ -2095,6 +2095,17 @@ fn open_connection(
     })
 }
 
+// READ_ONLY omits SQLite CHECK expressions. Keep them while fencing SQL
+// writes and the implicit last-close WAL checkpoint during admission.
+fn begin_integrity_preflight(connection: &Connection) -> Result<(), StorageError> {
+    connection.set_db_config(
+        rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE,
+        true,
+    )?;
+    connection.execute_batch("PRAGMA query_only=ON")?;
+    Ok(())
+}
+
 fn open_at_startup(
     path: &Path,
     trace: &std::cell::RefCell<StartupDbTrace<'_>>,
@@ -2111,6 +2122,9 @@ fn open_at_startup(
     trace
         .borrow_mut()
         .next(StartupStage::DatabasePragmas, None, None);
+    if !clean_shutdown {
+        begin_integrity_preflight(&connection)?;
+    }
     connection.busy_timeout(Duration::from_secs(2))?;
     let vec_version: String = connection.query_row("SELECT vec_version()", [], |row| row.get(0))?;
     if vec_version != "v0.1.9" {
@@ -2139,6 +2153,13 @@ fn open_at_startup(
     trace
         .borrow_mut()
         .next(StartupStage::DatabasePragmas, None, None);
+    if !clean_shutdown {
+        connection.execute_batch("PRAGMA query_only=OFF")?;
+        connection.set_db_config(
+            rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE,
+            false,
+        )?;
+    }
     let journal: String = connection.query_row("PRAGMA journal_mode=WAL", [], |row| row.get(0))?;
     if !journal.eq_ignore_ascii_case("wal") {
         return Err(StorageError::Configuration(format!(
