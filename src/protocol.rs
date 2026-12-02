@@ -3331,6 +3331,11 @@ record!(ConfigFieldState {
     applies_at: ConfigAppliesAt,
     startup_consumer: Option<ConfigStartupConsumer>,
 });
+record!(StartupEmbeddingConnection {
+    name: String,
+    values: Value,
+    field_state: std::collections::BTreeMap<String, ConfigFieldState>,
+});
 record!(ConfigGetResult {
     config_path: Option<std::path::PathBuf>,
     loaded: ConfigLoadedView,
@@ -3340,6 +3345,7 @@ record!(ConfigGetResult {
     differing_fields: Option<Vec<String>>,
     field_state: std::collections::BTreeMap<String, ConfigFieldState>,
     has_unadopted_changes: Option<bool>,
+    embedding_connection: Option<StartupEmbeddingConnection>,
     restart: ConfigRestartView,
     #[serde(default, flatten)] additional_properties: std::collections::BTreeMap<String, Value>
 });

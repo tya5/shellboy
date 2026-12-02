@@ -1066,7 +1066,7 @@ async fn live_connections_rebuild_only_changed_clients_and_keep_existing_generat
     let keep = old.get("keep").unwrap();
     config.connections.get_mut("chat").unwrap().base_url = "http://127.0.0.1:3/v1".into();
     config.default_model = Some("new-model".into());
-    clients.adopt(&config, None);
+    clients.adopt(&config);
     let next = clients.snapshot();
     assert!(Arc::ptr_eq(&keep.pool, &next.get("keep").unwrap().pool));
     assert!(!Arc::ptr_eq(
@@ -1084,14 +1084,14 @@ async fn live_connections_rebuild_only_changed_clients_and_keep_existing_generat
 
     let before_spill_only = clients.get("keep").unwrap();
     config.connections.get_mut("keep").unwrap().spill = Some(false);
-    clients.adopt(&config, None);
+    clients.adopt(&config);
     let after_spill_only = clients.get("keep").unwrap();
     assert!(Arc::ptr_eq(&before_spill_only.pool, &after_spill_only.pool));
     assert_eq!(config.current().connections["keep"].spill, Some(false));
 
     config.connections.remove("chat");
     config.default_connection = Some("keep".into());
-    clients.adopt(&config, None);
+    clients.adopt(&config);
     assert!(clients.get("chat").is_err());
     assert!(old.get("chat").is_ok());
     assert_eq!(config.current().default_connection.as_deref(), Some("keep"));
@@ -1118,7 +1118,7 @@ async fn live_connections_admission_wait_preserves_lease_endpoint_and_wire_gener
         .unwrap()
         .extra_body
         .insert("synthetic_generation".into(), serde_json::json!("new"));
-    owner.adopt(&config, None);
+    owner.adopt(&config);
     tokio::time::advance(std::time::Duration::from_secs(31)).await;
     let admitted = client
         .admission_after_wait(waiter.wait(&CancellationToken::new()).await, None)

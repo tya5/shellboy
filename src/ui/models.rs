@@ -627,7 +627,7 @@ mod language_rendering_tests {
         );
         config.default_connection = Some("new".into());
         config.connections.get_mut("new").unwrap().default_effort = Some("high".into());
-        clients.adopt(&config, None);
+        clients.adopt(&config);
         ui.open_models("");
         assert_eq!(ui.models.as_ref().unwrap().connection, "new");
         assert_eq!(ui.view().connection.as_deref(), Some("new"));
@@ -640,7 +640,7 @@ mod language_rendering_tests {
         assert_eq!(view.connection.as_deref(), Some("new"));
         ui.change_model("new".into(), "chosen".into());
         config.default_model = Some("later-default".into());
-        clients.adopt(&config, None);
+        clients.adopt(&config);
         ui.refresh_connection_defaults();
         assert_eq!(ui.view().model.as_deref(), Some("chosen"));
         ui.view_mut().explicit_model = false;
@@ -664,7 +664,7 @@ mod language_rendering_tests {
                 ..Default::default()
             },
         );
-        clients.adopt(&config, None);
+        clients.adopt(&config);
         ui.insert("/model added synthetic", false);
         assert!(
             ui.event(crossterm::event::Event::Key(
@@ -680,12 +680,12 @@ mod language_rendering_tests {
         ui.view_mut().context_usage.input_tokens = Some(90);
         assert!(ui.live_context_bar().unwrap().warn());
         config.connections.get_mut("added").unwrap().auto_at_tokens = Some(1000);
-        clients.adopt(&config, None);
+        clients.adopt(&config);
         let bar = ui.live_context_bar().unwrap();
         assert_eq!(bar.auto_at, 1000);
         assert!(!bar.warn());
         config.connections.remove("added");
-        clients.adopt(&config, None);
+        clients.adopt(&config);
         assert_ne!(ui.live_context_bar().unwrap().auto_at, 1000);
         ui.models = None;
         ui.open_models("added");

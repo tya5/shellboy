@@ -111,6 +111,11 @@ impl IndexService {
         // Query identity validation and the HTTP client must describe one generation.
         let mut config = (*self.config).clone();
         config.connections = clients.connections.clone();
+        if let Some(name) = &self.config.embedding.connection
+            && let Some(definition) = self.config.connections.get(name)
+        {
+            config.connections.insert(name.clone(), definition.clone());
+        }
         let space = self
             .database
             .call(move |db| {
@@ -137,14 +142,8 @@ impl IndexService {
         let Some(space) = space else {
             return Ok(Vec::new());
         };
-        clients.connections.get(&space.profile).ok_or_else(|| {
-            err(
-                ErrorCode::ConfigInvalid,
-                "Selected index space connection is not configured",
-            )
-        })?;
-        let client = clients
-            .get(&space.profile)
+        let client = self
+            .embedding_client(&space.profile, &clients)
             .map_err(|error| err(ErrorCode::IoFailed, error.to_string()))?;
         let lease = client.acquire_rate(&cancel).await.map_err(|error| {
             let api = err(ErrorCode::IoFailed, error.to_string());

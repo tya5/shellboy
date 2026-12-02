@@ -151,6 +151,8 @@ struct StorageDiagnosticStop {
 }
 pub struct IndexService {
     clients: Arc<crate::model::http::HttpClients>,
+    startup_embedding_client:
+        Option<Result<crate::model::http::HttpModelClient, crate::model::ModelError>>,
     database: DbWorker,
     config: Arc<Config>,
     notify: Arc<Notify>,
@@ -323,8 +325,14 @@ impl IndexService {
     ) -> Arc<Self> {
         let profile_key = identity::profile_key(&config);
         let endpoint_family_key = identity::endpoint_family_key(&config);
+        let startup_embedding_client = config
+            .embedding
+            .connection
+            .as_deref()
+            .map(|name| clients.get(name));
         Arc::new(Self {
             clients,
+            startup_embedding_client,
             reader: ShellOutputReader::new(database.clone(), instance),
             background: tokio::sync::Mutex::new(crate::storage::BackgroundRequester::new(
                 database.clone(),
@@ -344,6 +352,21 @@ impl IndexService {
             stop: CancellationToken::new(),
         })
     }
+    fn embedding_client(
+        &self,
+        name: &str,
+        clients: &crate::model::http::ClientSnapshot,
+    ) -> Result<crate::model::http::HttpModelClient, crate::model::ModelError> {
+        if self.config.embedding.connection.as_deref() == Some(name) {
+            self.startup_embedding_client
+                .as_ref()
+                .expect("captured at start")
+                .clone()
+        } else {
+            clients.get(name)
+        }
+    }
+
     /// Call after cancelling indexing and draining admitted requests. Acquiring all
     /// permits also waits for detached spawn_blocking source parsers to finish.
     pub async fn wait_idle(&self) -> Result<(), ApiError> {

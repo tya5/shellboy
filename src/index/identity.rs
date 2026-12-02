@@ -778,11 +778,10 @@ mod tests {
         set_meta(&tx, IndexKeys::ACTIVE_SPACE, "stage_c_saved_space").unwrap();
         tx.commit().unwrap();
         let write_space = || {
-            let key = profile_key(&config.current()).unwrap();
+            let key = profile_key(&config).unwrap();
             read_write_space(&db, None, Some(IndexKeys::new(&key).splitter())).unwrap()
         };
         assert_eq!(write_space().as_deref(), Some("stage_c_saved_space"));
-        let old_client = clients.get("embed.dot").unwrap();
         let hash = config_edit::read(&config).unwrap()["file"]["content_hash"]
             .as_str()
             .unwrap()
@@ -810,35 +809,25 @@ mod tests {
         assert_eq!(applied.result["restart_required"], true);
         assert_eq!(applied.result["applied_to_running_owner"], true);
         for entry in applied.result["changes"].as_array().unwrap() {
-            let pending = entry["field"]
-                .as_str()
-                .unwrap()
-                .starts_with("connections.\"embed.dot\".")
-                || entry["field"] == "embedding.model";
+            let pending = entry["field"] == "embedding.model";
             assert_eq!(entry["restart_required"], pending, "{entry}");
             assert_eq!(entry["applied_to_running_owner"], !pending, "{entry}");
         }
-        assert_eq!(profile_key(&config.current()).unwrap(), old_profile);
-        assert_eq!(endpoint_family_key(&config.current()).unwrap(), old_family);
         assert_eq!(write_space().as_deref(), Some("stage_c_saved_space"));
         assert_eq!(
             meta(&db, IndexKeys::ACTIVE_SPACE).unwrap().as_deref(),
             Some("stage_c_saved_space")
         );
-        // A retained client remains usable as a value; no embedding request is sent by editing.
-        assert_eq!(
-            old_client.extra_digest(),
-            clients.get("embed.dot").unwrap().extra_digest()
-        );
         let got = config_edit::read(&config).unwrap();
         assert_eq!(
             got["loaded"]["values"]["connections"]["embed.dot"]["base_url"],
-            "http://127.0.0.1:2/v1"
+            "http://127.0.0.1:3/v1"
         );
         assert_eq!(
-            got["differing_fields"],
-            json!(["connections.\"embed.dot\".base_url", "embedding.model"])
+            got["embedding_connection"]["values"]["base_url"],
+            "http://127.0.0.1:2/v1"
         );
+        assert_eq!(got["differing_fields"], json!(["embedding.model"]));
         assert_eq!(got["loaded"]["values"]["default_model"], "new-model");
         let restarted = load();
         assert_ne!(profile_key(&restarted).unwrap(), old_profile);

@@ -278,6 +278,8 @@ its startup definition until restart, preserving the index profile key. All othe
 `compaction.*` and `retention.*`, retain restart semantics. Standalone commands that load the file themselves see
 changes on their next invocation. Hand edits do not reload the owner. Use `config adopt --expected-hash HASH` to publish the reviewed live values without rewriting TOML. It shares the configuration write guard, validation, hash fence and generation publication with `config.set`. Set stages only the named edits against both the file and the live configuration; it cannot publish unrelated hand edits. Readback reports pending fields and whether each applies at start, at creation, next Run, next Turn, or at save.
 
+Conversation uses the published generation even for the embedding connection's name. The index consumer captures its own client and definition at owner start for that name, keeping the startup index identity and policy. `config.get` reports the redacted `embedding_connection` separately with its `at start` field states; conversation uses `next Run`.
+
 **Removing a connection a Thread uses.** Removing the running default or embedding connection is refused before
 writing (`config_invalid`, `written: false`). Change the default in a separate successful operation before removing
 its former connection. Other connections can be removed, including ones used by existing Threads. An already
