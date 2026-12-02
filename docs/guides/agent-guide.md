@@ -182,18 +182,23 @@ Thread-local component notes follow the project's `AGENTS.md`. They describe
 available capabilities; they do not set project policy or grant permissions.
 Project instructions take precedence over component notes.
 
-### Managing instructions
+### Check or change the instructions for the next Turn
 
 Use `shellboy layer list --global` or `shellboy layer list --thread ID` to see
 current declarations in effective order. Pass `next_cursor` back as `--cursor`
 with the same scope until it is absent. On an exact Thread, the read-only project
 entry and Thread layers can appear on later pages after global layers.
-Manage temporary or component guidance
-with `layer add`, `layer update`, and `layer remove` after asking the user's
-confirmation. The owner records `changed_by`; it does not verify user consent.
-Use hash-checked `config set` to change the environment's `extra_instructions`
-list with the user's confirmation. Neither layer mutations nor config edits
-rewrite instructions captured for an already prepared Turn.
+Use `layer get` for one current declaration. If the user wants to add, replace,
+or remove temporary guidance, ask first and use the
+[layer commands](cli-reference.md#manage-instructions-for-future-turns).
+`changed_by` records who made the change; it does not verify user consent.
+
+For an ordered list configured by the environment, ask before changing
+`extra_instructions` through hash-checked `config set`; `layer` cannot edit it
+or AGENTS.md. Changes take effect on a fresh Turn, not on a retry or continuation
+of an already prepared Turn. To investigate what actually went into an attempt,
+use [saved request inspection](cli-reference.md#inspect-a-saved-attempt-without-sending-it),
+not the live `layer list` view.
 
 ## Choose Send, Ask, or Reply
 
@@ -469,7 +474,8 @@ Esc (`human_turn_interrupted`), not `run stop`. Confirm the saved outcome with
 ### Wait for any change instead of polling
 
 When you supervise several Threads and want to know when to look again, one long-poll
-replaces repeated `thread list` / `run get` calls:
+replaces repeated `thread list` / `run get` calls. Read a baseline first, then
+pass its `result.change_cursor` back as `--change-cursor` with the same filters:
 
 ```sh
 shellboy events wait --thread CHILD_A --thread CHILD_B  # baseline
@@ -547,13 +553,9 @@ shellboy schedule add --thread THREAD --cron '0 * * * *' --command \
   'if test -f needs-review; then shellboy message send --thread "$SHELLBOY_THREAD_ID" --text "Review is needed"; fi'
 ```
 
-Pass the whole program as one `--command` string. For example, on Bash
-with an explicit `sh -c`:
-
-```sh
-shellboy schedule add --thread THREAD --cron '0 3 * * *' --command \
-  'sh -c '\''shellboy message send --thread "$SHELLBOY_THREAD_ID" --text "Review is needed"'\'''
-```
+Pass the whole program as one `--command` argument. `--text` belongs to
+`message send` inside that string, not to `schedule add`. The outer single
+quotes keep `$SHELLBOY_THREAD_ID` literal until the schedule runs.
 
 For a PowerShell owner, keep the environment reference literal at registration:
 

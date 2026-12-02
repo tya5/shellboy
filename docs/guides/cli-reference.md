@@ -90,6 +90,10 @@ If a reply is lost, `details.read_only=true` identifies a nonmutating operation.
 
 ### RPC JSON Schema (#244)
 
+To check which RPC fields and operations an integration can use, run
+`shellboy protocol schema` with the binary you are integrating. For shell
+argument syntax instead, use `shellboy COMMAND --help`.
+
 `protocol schema` prints the generated JSON Schema document for the current protocol version. It is standalone: it does not open the owner or database. The checked-in `docs/reference/protocol.schema.json` uses JSON Schema Draft 2020-12 and includes the handshake, capabilities, request and response envelopes, and result schemas for all mapped operations, including the versioned `events.wait` result and bounded human reply count exactness. Other dynamic results still represented by `serde_json::Value` are marked opaque rather than assigned invented shapes. The existing test suite compares generated output exactly with this file. Run `shellboy protocol schema` to obtain the schema matching the binary you are using.
 
 ### External RPC clients and versioning (#244)
@@ -300,19 +304,7 @@ Archive means finished work can stay out of the default Thread list. New work ma
 | `thread tags [--limit N] [--cursor C]` | Distinct tag names in use on live Threads, in byte order (`items` is a list of strings, optional `next_cursor`; default 50, range 1–200). Names only: member counts are not computed. Each name costs one index seek |
 | `thread cwds [--limit N] [--cursor C]` | Distinct saved working directories of Threads, in byte order (`items` is a list of strings, optional `next_cursor`; default 50, range 1–200). Paths only: no counts, no grouping. Every non-deleted Thread counts, archived ones included, so a directory used only by archived Threads is listed (the listing is one index seek per path and cannot skip archived entries cheaply). Use a path with `thread list --cwd PATH [--archived include\|only]` |
 | `thread set [--thread THREAD] [--title TEXT] [--cwd PATH] [--connection NAME] [--model ID] [--effort VALUE] [--max-tokens N] [--auto-compact-at TOKENS] [--auto-compact-target-percent N] [--summary-max-chars N] [--spill on|off|''] [--parent-thread ID]` | Updated Thread; at least one change required. Does not change in-flight HTTP settings. `--effort ''` clears. `--max-tokens N` (positive integer, no Shellboy upper bound) replaces the connection's limit for this Thread's conversation requests; `''` restores the connection value. `--auto-compact-at N` sets this Thread's proactive threshold, `0` turns it off, and `''` inherits the connection / `[compaction]` value; it applies at the next request-boundary check and survives connection changes. `--spill on|off` sets this Thread's nullable automatic-spill override; `--spill ''` clears it. Omission leaves it unchanged; JSON null is Option no-change, not clear. Effective precedence is Thread, connection `spill`, built-in on; `thread get` exposes raw `spill` and boolean `effective_spill`. Children, forks and rewinds copy the raw nullable value. Off is intended to keep summary while skipping automatic spill, and the effective value drives the automatic route. `--parent-thread ID` moves the Thread under another live Thread; `--parent-thread ''` detaches. Parent changes organization only and copy no settings. Combined changes remain transactional; failure rolls them back. |
-| `thread request --thread THREAD [--attempt ATTEMPT] [--compare-attempt ATTEMPT] [--body]` | Debugging, standalone (no owner, no model call, read-only database). Without `--attempt`: the next request of the Thread's latest Turn from the saved path, excluding undelivered events/messages. `--attempt`: reconstructs a saved request using current replay rules. Both attempt selectors return `cannot_reconstruct_exactly` if saved replay evidence is missing or differs; invalid tool history still returns `invalid_state`. `items` (index/type/role/chars/short sha256), `total` (sha256/bytes/chars of the exact body, or null), `unknown` (parts saved state cannot determine, never guessed), `saved` sizes for attempts; `compare` gives `common_prefix_items` and `first_difference`. `--body` adds the body; extra_body values appear as hashes; headers and credentials are never shown |
-
-`layer` manages instruction declarations without restarting the owner. Replace `SCOPE` with `--global` or `--thread ID`:
-
-| Command | Purpose |
-|---|---|
-| `layer add SCOPE --id LAYER [--owner OWNER] (--file PATH \| --text TEXT) [--order N]` | Add a declaration and return its registration ID. |
-| `layer list SCOPE [--limit N] [--cursor TOKEN]` | Page through the effective order (configured files, dynamic global layers, and for a Thread, read-only AGENTS.md and exact-Thread layers), with current source byte counts and fingerprints, not the last request's captured data. Pass `next_cursor` as `--cursor` in the same scope to continue. |
-| `layer get SCOPE --id LAYER [--owner OWNER]` | Read one declaration and its current source observation. |
-| `layer update SCOPE --id LAYER [--owner OWNER] (--file PATH \| --text TEXT) [--order N]` | Replace the source and optionally the order. Returns a new registration ID. |
-| `layer remove SCOPE --id LAYER [--owner OWNER] [--registration R]` | Remove that declaration. If supplied, the registration must still match. |
-
-`--owner` defaults to `user`; owner and ID together identify the layer within its scope. A dynamic file source uses an absolute UTF-8 path of at most 4,096 bytes; the file content must be UTF-8 and at most 8,192 bytes. Inline text must be nonempty and at most 4,096 UTF-8 bytes. Changes apply only to newly prepared Turns, not retries or continuations of an already prepared Turn. Ask the user's confirmation before a model-origin write; the owner reports `changed_by`.
+| `thread request --thread THREAD [--attempt ATTEMPT] [--compare-attempt ATTEMPT] [--body]` | Debugging, standalone (no owner, no model call, read-only database). Without `--attempt`: the next request of the Thread's latest Turn from the saved path, excluding undelivered events/messages. `--attempt`: reconstructs a saved request using current replay rules. Both attempt selectors return `cannot_reconstruct_exactly` if saved replay evidence is missing or differs; invalid tool history still returns `invalid_state`. `items` (index/type/role/chars/short sha256), `total` (sha256/bytes/chars of the reconstructed body, or null), `unknown` (parts saved state cannot determine, never guessed), `saved` sizes for attempts; `compare` gives `common_prefix_items` and `first_difference`. `--body` adds the body; extra_body values appear as hashes; headers and credentials are never shown |
 
 `thread list --order created` returns newest Threads first without reordering
 when their activity changes, including when filtering by query, tag, directory,
@@ -340,6 +332,31 @@ Prune with the three-step flow `thread prune --thread THREAD --before NODE --dry
 Set with `thread set --thread THREAD --title 'Investigation and fixes'`. `--title ''` or whitespace-only clears to conversation-derived display; omission preserves saved title. Trimmed titles have at most 512 characters and no newlines/control characters. Title-only updates do not change model, effort, or reasoning epoch. External CLI requires `--thread`; omission from an agent targets itself.
 
 Root cwd defaults to owner startup cwd; child cwd to the parent's. Relative cwd resolves against the creation/change target's base. Changing cwd does not change an existing AGENTS reference. See [configuration](configuration.md#startup-settings-and-thread-settings).
+
+### Manage instructions for future Turns
+
+To see what is currently declared for a Thread, start with
+`shellboy layer list --thread THREAD_ID`. For one declaration, use
+`shellboy layer get --thread THREAD_ID --id LAYER`. To add guidance for only
+that Thread, use `shellboy layer add --thread THREAD_ID --id LAYER --text 'NOTE'`.
+Use `--global` instead when it should apply owner-wide. Save `registration_id`
+from add or update and pass it to `layer remove --registration R` to avoid
+removing a later replacement.
+
+`layer` manages instruction declarations without restarting the owner. Replace `SCOPE` with `--global` or `--thread ID`:
+
+| Command | Purpose |
+|---|---|
+| `layer add SCOPE --id LAYER [--owner OWNER] (--file PATH \| --text TEXT) [--order N]` | Add a declaration and return its registration ID. |
+| `layer list SCOPE [--limit N] [--cursor TOKEN]` | Page through the effective order (configured files, dynamic global layers, and for a Thread, read-only AGENTS.md and exact-Thread layers), with current source byte counts and fingerprints, not the last request's captured data. Pass `next_cursor` as `--cursor` in the same scope to continue. |
+| `layer get SCOPE --id LAYER [--owner OWNER]` | Read one declaration and its current source observation. |
+| `layer update SCOPE --id LAYER [--owner OWNER] (--file PATH \| --text TEXT) [--order N]` | Replace the source and optionally the order. Returns a new registration ID. |
+| `layer remove SCOPE --id LAYER [--owner OWNER] [--registration R]` | Remove that declaration. If supplied, the registration must still match. |
+
+`--owner` defaults to `user`; owner and ID together identify the layer within its scope. A dynamic file source uses an absolute UTF-8 path of at most 4,096 bytes; the file content must be UTF-8 and at most 8,192 bytes. Inline text must be nonempty and at most 4,096 UTF-8 bytes. Changes apply only to newly prepared Turns, not retries or continuations of an already prepared Turn. Ask the user's confirmation before a model-origin write; the owner reports `changed_by`.
+
+Use [configuration](configuration.md#configured-instructions-and-dynamic-layers),
+not `layer`, to change the static `extra_instructions` list.
 
 ### Message / Operation
 
@@ -713,7 +730,7 @@ Errors/timeouts never justify unconditional repetition under a new ID. Inspect s
 
 ## Implementation references
 
-Syntax follows [cli.rs](../../src/cli.rs), public types/constants [protocol.rs](../../src/protocol.rs), JSON/exit behavior [main.rs](../../src/main.rs), and results [Control](../../src/control.rs) / [DB operations](../../src/control/db.rs). Public CLI has no standalone subcommands for TUI-only edited sending or attachment reload; index preview is available from both CLI and TUI. See [TUI guide](tui.md) for screen controls.
+Syntax follows [cli.rs](../../src/cli.rs), public types/constants [protocol.rs](../../src/protocol.rs), JSON/exit behavior [main.rs](../../src/main.rs), and results [Control](../../src/control.rs) / [DB operations](../../src/control/db.rs). Edited sending is TUI-only. To refresh registered attachment references without sending, use `shellboy attachment reload --thread THREAD_ID`; index preview is available from both CLI and TUI. See [TUI guide](tui.md) for screen controls.
 
 ## Compact range selection
 
@@ -1407,6 +1424,15 @@ payload/cache entry and 8MiB copied input text. At most 28 indexed/batched SQL
 statements are used. An oversized scope stays unknown rather than becoming an
 empty successful forecast. Large context-marker provenance uses the canonical
 short outbound notice; genuinely oversized visible groups remain refusals.
+
+### Inspect a saved attempt without sending it
+
+Use `shellboy thread request --thread THREAD_ID --attempt ATTEMPT_ID` with full
+IDs. Add `--compare-attempt OTHER_ATTEMPT_ID` to find the first differing item,
+or `--body` when you need the reconstructed body. This reads the saved database
+without starting an owner or calling a model. It reconstructs what retained facts
+and current replay rules allow; an exact replay match is not a capture of the
+original provider request bytes. Unavailable inputs remain unknown.
 
 ### Inspect One Attempt's Usage And Cache Diagnostics
 
