@@ -20,10 +20,47 @@ Control受付とDB commitを順序の基準にする。operation receiptを同tr
 
 The startup path is the sole writer of `startup-stage.json` in the locked data directory. The DB worker publishes transitions from the same `StartupStage` producer used by the TUI watch. The CLI reads the bounded atomically replaced snapshot on `app_not_running`, without opening SQLite. A clean close clears it. An unclean exit, even after readiness, may leave the last observation. Configuration and lock acquisition remain local to the initiating UI; endpoint metadata is untouched.
 
+For #548, the same lock holder also publishes `startup-progress.json` (version 1,
+maximum 1024 bytes) through the existing private atomic-file writer. The legacy
+stage string and its 64-byte read bound are unchanged. The rich record includes
+the startup instance ID, stage, stage-start and last-progress Unix millisecond
+observations, and a fixed interruption class. Only stage changes and measured
+work may publish; in-stage writes are throttled to at most one per second.
+Missing, invalid and old records are unknown or historical observations, never
+proof of liveness or a stall. There is no pre-ready IPC and no extra timer.
+
+SQLite checks can report cumulative cache misses for that stage, not unique
+pages or a page fraction. Migrations report progress callbacks and the known
+version count; completed version count is not a time estimate. Interrupted-work
+settlement reports callback activity while the transaction works and measured
+the count of Threads whose staged captures were consumed, with a known total during that pass. Fraction and
+remaining estimates refer to the indicated work unit, not whole-start progress.
+The remaining estimate requires at least two items and one second of elapsed
+measurement; it is omitted when a denominator or rate is not defensible.
+Prior durations are diagnostic facts from successful endpoint-binding sequences,
+not estimates. The reader is bounded to three log files, at most 5 MiB from each,
+and parses at most 4 KiB per line; missing observations remain unknown.
+
+
 
 StartupStageは観測通知で、DatabaseはDB workerの受付前に通知される。watchは中間値をまとめ得るため、通知の受信をmigration途中の同期barrierとして扱わない。起動取消しはDataOwner初期化を途中dropせず、移行・回復の終了後に実DB closeを待って返す。外部SQLite writerとの競合は既存の有限busy timeoutで失敗し得る。
 
 試験では既存の進捗callbackを通すprivate helperを使い、Database通知の同じ呼出し内で取消す。移行完了、返却後のowner lock解放、endpoint未公開を確認する。受付済みDB処理が全呼出し元のdrop後もlockを保つことは、storageのchannel同期付き所有試験で別に確認する。時計・scheduler・外部writer待機に依存した2秒以内の操作順序は要求しない。新しい公開API・状態・global test hookは追加しない。
+
+| Stage | Interruption effect |
+| --- | --- |
+| Configuration | Reread configuration; no owner database work started. |
+| Owner lock | OS releases the lock; directory preparation or dirty holder marker may remain. |
+| Database | Reopen; creation and journal recovery already performed can persist. |
+| Database pragmas | Reapply connection settings; journal mode may already be persistent. |
+| Database validation | Recheck metadata; prior commits remain. |
+| Database migration | Retain committed versions; restart from the first unapplied version. |
+| Foreign keys / quick check | Restart the applicable read-only check; no saved scan cursor. |
+| Interrupted work | Roll back uncommitted settlement and retry; preceding file cleanup can persist. |
+| Control | Recreate services; previously committed recovery pages remain. |
+| Endpoint | Rebind; stale metadata does not mean a listener is live. |
+| Closing | Committed work remains; an interrupted close can leave the owner dirty. |
+
 
 ## Owner lock holder diagnostic (#513)
 

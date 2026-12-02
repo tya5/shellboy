@@ -109,3 +109,11 @@ Earlier records are in the [validation history](acceptance-history.md), includin
 
 - 2026-12-01, macOS arm64: formatting, generated protocol schema, locked test compilation, test layout and watchdog checks passed. The focused integration test passed (1/1) for named inbox selection, exact `message get` reply parity, and terminal cursor continuation/refusal; the focused driver test passed (1/1) for open and ignored Thread duties.
 - Hosted, installed, and real-user validation were not run locally.
+
+## Startup progress record (#548)
+
+Focused fixtures cover same-connection SQLite cache-miss activity during both
+integrity checks, an atomically published progress record after abrupt process
+exit, missing/malformed records, unavailable estimates, and selection of prior
+completed-start diagnostics. These are synthetic fixtures; end-to-end Studio
+presentation and real force-quit behavior on each OS require separate acceptance.

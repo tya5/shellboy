@@ -446,6 +446,7 @@ pub struct DataOwner {
     pub(crate) endpoint: Arc<RwLock<Option<Endpoint>>>,
     pub(crate) ipc_refusals: Arc<crate::ipc::AdmissionRefusals>,
     _lock: Arc<OwnerLock>,
+    startup_progress: startup_stage::Publisher,
 }
 impl DataOwner {
     /// Keep owner exclusion alive during a background width-cache update.
@@ -507,18 +508,16 @@ impl DataOwner {
         let lock_started = std::time::Instant::now();
         progress(StartupStage::OwnerLock, language, motion);
         let directory = loaded.data_dir.clone();
-        let (lock, clean, boot_id, uptime) = tokio::task::spawn_blocking(move || {
+        let (lock, clean, startup_progress, instance_id, boot_id, uptime) = tokio::task::spawn_blocking(move || {
             let lock = OwnerLock::acquire_file(&directory)?;
             let clean = lock.begin_session()?;
             let directory = lock.resolved_directory(&directory);
             prepare_owner_directories(directory)?;
             startup_stage::publish(directory, StartupStage::Database);
-            Ok::<_, ApiError>((
-                lock,
-                clean,
-                boot_identity::read(),
-                boot_identity::uptime_estimate_seconds(),
-            ))
+            let instance_id = uuid::Uuid::new_v4();
+            let startup_progress =
+                startup_stage::Publisher::new(lock.clone(), directory.into(), instance_id);
+            Ok::<_, ApiError>((lock, clean, startup_progress, instance_id, boot_identity::read(), boot_identity::uptime_estimate_seconds()))
         })
         .await
         .map_err(|_| ApiError::new(ErrorCode::IoFailed, "Owner lock worker failed"))
@@ -543,6 +542,7 @@ impl DataOwner {
             startup_stage::DbProgress {
                 directory: loaded.data_dir.clone(),
                 watch: migration_progress,
+                publisher: Some(startup_progress.clone()),
             },
             diagnostics.clone(),
             clean,
@@ -558,10 +558,12 @@ impl DataOwner {
         let recovery_started = std::time::Instant::now();
         let directory = loaded.data_dir.clone();
         let stage_lock = lock.clone();
+        let settlement_progress = startup_progress.clone();
         let cleanup = crate::attachments::BlockingFiles::new(loaded.config.workers.attachment)
             .execute_owned(move || {
                 let _owner = stage_lock;
                 startup_stage::publish(&directory, StartupStage::InterruptedWork);
+                settlement_progress.stage(StartupStage::InterruptedWork, None);
                 crate::control::service_endpoint::recover(&directory).map_err(|_| {
                     ApiError::new(
                         ErrorCode::IoFailed,
@@ -576,32 +578,43 @@ impl DataOwner {
         }
         progress(StartupStage::InterruptedWork, language, motion);
         let preserve_usage_waits = loaded.config.recovery.auto_retry_usage_limit;
+        let settlement_progress = startup_progress.clone();
         let recovery = db.call(move |connection| {
-            use crate::diagnostics::{RecoveryStage, RecoveryTimings};
-            let mut timings = RecoveryTimings::default();
-            let tx=connection.transaction()?;
-            let capture_failures = crate::control::interruption::capture_startup_interrupted_context(&tx,&now,&mut timings)?;
-            let mut report = crate::control::state::interrupt_previous_work(&tx, &now, preserve_usage_waits, &mut timings)?;
-            timings.measure(RecoveryStage::Capture, || -> Result<(), StorageError> {
-                let capture_threads = crate::control::interruption::staged_capture_threads(&tx)?;
-                for thread in capture_threads {
-                    crate::control::interruption::consume_staged_captures(&tx,&thread,&now)?;
-                }
-                Ok(())
-            })?;
-            let repair_failures = std::mem::take(&mut report.failures);
-            report.failures = capture_failures;
-            report.failures.extend(repair_failures.into_iter().take(32-report.failures.len()));
-            let settlement_started = std::time::Instant::now();
-            let queued=tx.prepare(STARTUP_QUEUED_SELECT)?.query_map([],|r|r.get::<_,String>(0))?.collect::<Result<Vec<_>,_>>()?;
-            let cancelled=serde_json::json!({"kind":"compact","state":"failed","result_uncertain":true,"ended_at":now,"outcome":{"error":ApiError::new(ErrorCode::InvalidState,"Previous instance ended; compaction was cancelled without replay")}}).to_string();
-            for body in queued{if let Ok(ids)=serde_json::from_str::<Vec<String>>(&body){for operation in ids{tx.execute("INSERT OR REPLACE INTO app_meta(key,value) VALUES(?1,?2)",rusqlite::params![crate::compaction::CompactionKeys::result(&operation),cancelled])?;}}}
-            tx.execute(STARTUP_QUEUED_DELETE,[])?;
-            tx.execute(STARTUP_WAIT_DELETE,[])?;
-            tx.execute("DELETE FROM runtime_pin",[])?;
-            tx.commit()?;
-            timings.add(RecoveryStage::Settlement, settlement_started.elapsed());
-            Ok((report,timings))
+            crate::storage::startup_activity::observe(
+                connection, Some(settlement_progress.clone()), startup_stage::Unit::SqliteProgressCallbacks, |connection| {
+                    use crate::diagnostics::{RecoveryStage, RecoveryTimings};
+                    let mut timings = RecoveryTimings::default();
+                    let tx=connection.transaction()?;
+                    let capture_failures = crate::control::interruption::capture_startup_interrupted_context(&tx,&now,&mut timings)?;
+                    let mut report = crate::control::state::interrupt_previous_work(&tx, &now, preserve_usage_waits, &mut timings)?;
+                    timings.measure(RecoveryStage::Capture, || -> Result<(), StorageError> {
+                    let capture_threads = crate::control::interruption::staged_capture_threads(&tx)?;
+                    let total = capture_threads.len() as u64;
+                    let note_capture = |done| settlement_progress.sample(startup_stage::Work {
+                        unit: startup_stage::Unit::StagedCaptureThreads, done, total: Some(total),
+                    });
+                    if total > 0 { note_capture(0); }
+                    for (index, thread) in capture_threads.into_iter().enumerate() {
+                        crate::control::interruption::consume_staged_captures(&tx,&thread,&now)?;
+                        note_capture(index as u64 + 1);
+                    }
+                    settlement_progress.captures_finished();
+                    Ok(())
+                    })?;
+                    let repair_failures = std::mem::take(&mut report.failures);
+                    report.failures = capture_failures;
+                    report.failures.extend(repair_failures.into_iter().take(32-report.failures.len()));
+                    let settlement_started = std::time::Instant::now();
+                    let queued=tx.prepare(STARTUP_QUEUED_SELECT)?.query_map([],|r|r.get::<_,String>(0))?.collect::<Result<Vec<_>,_>>()?;
+                    let cancelled=serde_json::json!({"kind":"compact","state":"failed","result_uncertain":true,"ended_at":now,"outcome":{"error":ApiError::new(ErrorCode::InvalidState,"Previous instance ended; compaction was cancelled without replay")}}).to_string();
+                    for body in queued{if let Ok(ids)=serde_json::from_str::<Vec<String>>(&body){for operation in ids{tx.execute("INSERT OR REPLACE INTO app_meta(key,value) VALUES(?1,?2)",rusqlite::params![crate::compaction::CompactionKeys::result(&operation),cancelled])?;}}}
+                    tx.execute(STARTUP_QUEUED_DELETE,[])?;
+                    tx.execute(STARTUP_WAIT_DELETE,[])?;
+                    tx.execute("DELETE FROM runtime_pin",[])?;
+                    tx.commit()?;
+                    timings.add(RecoveryStage::Settlement, settlement_started.elapsed());
+                    Ok((report, timings))
+                })
         }).await;
         diagnostics.record_startup_stage(
             StartupStage::InterruptedWork,
@@ -633,7 +646,7 @@ impl DataOwner {
             .live_connections
             .clients(&loaded.config)
             .set_diagnostics(diagnostics.clone());
-        let instance_id = uuid::Uuid::new_v4().to_string();
+        let instance_id = instance_id.to_string();
         Ok(Self {
             operation_epoch: crate::control::OperationEpoch::new(&instance_id),
             instance_id,
@@ -643,15 +656,16 @@ impl DataOwner {
             endpoint: Arc::new(RwLock::new(None)),
             ipc_refusals: Arc::default(),
             _lock: lock,
+            startup_progress,
         })
     }
 
     pub(crate) async fn publish_startup_stage(&self, stage: StartupStage) {
         let directory = self.loaded.data_dir.clone();
-        let lock = self._lock.clone();
+        let publisher = self.startup_progress.clone();
         let _ = tokio::task::spawn_blocking(move || {
-            let _owner = lock;
             startup_stage::publish(&directory, stage);
+            publisher.stage(stage, None);
         })
         .await;
     }
