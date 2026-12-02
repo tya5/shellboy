@@ -15,38 +15,6 @@ fn cached_tokens(count: Option<u64>) -> String {
 
 #[cfg(test)]
 use crate::history::window_facts::usage::*;
-pub(super) use crate::history::window_facts::usage::{Observation, Source};
-
-/// Apply the selected window's adopted-attempt usage to the nodes it names.
-pub(super) fn apply_window(nodes: &mut [UiNode], usage: &[crate::protocol::HistoryWindowUsage]) {
-    let observations = usage
-        .iter()
-        .filter_map(|saved| {
-            let index = nodes
-                .iter()
-                .position(|node| node.node_id == saved.node_id)?;
-            let sources = saved
-                .sources
-                .iter()
-                .map(|source| Source {
-                    attempt: source.attempt_id.clone(),
-                    input_tokens: source.input_tokens,
-                    cached_tokens: source.cached_tokens,
-                    input_bytes: source.input_bytes.as_ref().and_then(|bytes| {
-                        crate::shared::wire_bytes::InputBytes::from_value(&serde_json::json!({
-                            "unit": "utf8_bytes",
-                            "total": bytes.total,
-                            "categories": bytes.categories,
-                        }))
-                    }),
-                })
-                .collect();
-            Some(Observation { index, sources })
-        })
-        .collect();
-    apply(nodes, observations);
-}
-
 fn field(key: &str, value: String) -> PresentationField {
     PresentationField {
         value_omitted: false,
@@ -65,18 +33,24 @@ fn field(key: &str, value: String) -> PresentationField {
 
 /// Values stay language-neutral (counts, saved JSON, fixed unknown markers);
 /// F6 renders and localizes them. Bytes and tokens are separate facts.
-pub(super) fn apply(nodes: &mut [UiNode], observations: Vec<Observation>) {
-    for observation in observations {
-        let index = observation.index;
+pub(super) fn apply_window(nodes: &mut [UiNode], usage: &[crate::protocol::HistoryWindowUsage]) {
+    for observation in usage {
+        let Some(node) = nodes
+            .iter_mut()
+            .find(|node| node.node_id == observation.node_id)
+        else {
+            continue;
+        };
         let (attempt, tokens, cached, bytes) = match observation.sources.as_slice() {
             [source] => (
-                Some(source.attempt.clone()),
+                Some(source.attempt_id.clone()),
                 cached_tokens(source.input_tokens),
                 cached_tokens(source.cached_tokens),
-                source
-                    .input_bytes
-                    .as_ref()
-                    .map_or_else(|| NOT_RECORDED.into(), |bytes| bytes.to_value().to_string()),
+                source.input_bytes.as_ref().and_then(|bytes| {
+                    crate::shared::wire_bytes::InputBytes::from_value(&serde_json::json!({
+                        "unit": "utf8_bytes", "total": bytes.total, "categories": bytes.categories,
+                    }))
+                }).map_or_else(|| NOT_RECORDED.into(), |bytes| bytes.to_value().to_string()),
             ),
             [] => (
                 None,
@@ -91,7 +65,7 @@ pub(super) fn apply(nodes: &mut [UiNode], observations: Vec<Observation>) {
                 NOT_RECORDED.into(),
             ),
         };
-        let presentation = &mut nodes[index].presentation;
+        let presentation = &mut node.presentation;
         presentation
             .fields
             .retain(|field| !matches!(field.key.as_str(), FIELD | ATTEMPT | TOKENS | BYTES));
