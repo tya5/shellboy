@@ -137,7 +137,9 @@ mod tests {
     fn completed_idle_has_no_animation_and_no_unsolicited_frame() {
         let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
         ui.dirty = false;
-        assert!(!crate::activity::ActivityPhase::Completed.is_active());
+        assert!(!crate::ui::activity::phase_is_active(
+            crate::activity::ActivityPhase::Completed
+        ));
         let frame = Duration::from_millis(100);
         for _ in 0..100 {
             assert!(!ui.draw_due(false, frame, frame));
