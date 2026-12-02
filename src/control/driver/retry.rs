@@ -541,13 +541,13 @@ mod tests {
             }
         );
         error.provider_code = None;
-        let mut limit_error = crate::shared::usage_limit::UsageLimit {
-            kind: crate::shared::usage_limit::LimitKind::UsageLimitReached,
-            resets_at: chrono::Utc::now().timestamp() + 1,
-            limit_window_minutes: None,
-            locally_blocked: false,
-        }
-        .error();
+        let mut limit_error =
+            crate::model::usage_limit::error(crate::shared::usage_limit::UsageLimit {
+                kind: crate::shared::usage_limit::LimitKind::UsageLimitReached,
+                resets_at: chrono::Utc::now().timestamp() + 1,
+                limit_window_minutes: None,
+                locally_blocked: false,
+            });
         let mut limit_facts = ResponseFacts {
             status: Some(429),
             ..Default::default()
