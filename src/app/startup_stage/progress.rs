@@ -68,6 +68,21 @@ pub struct Migration {
     pub total: u32,
 }
 
+impl Migration {
+    pub(crate) fn new(version: i64, current: i64, total: i64) -> Option<Self> {
+        let value = Self {
+            version: version.try_into().ok()?,
+            current: current.try_into().ok()?,
+            total: total.try_into().ok()?,
+        };
+        (total <= crate::storage::SCHEMA_VERSION && value.valid()).then_some(value)
+    }
+
+    fn valid(self) -> bool {
+        self.version > 0 && (1..=self.total).contains(&self.current)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum EstimateSource {
     #[serde(rename = "last_check")]
@@ -120,6 +135,8 @@ struct Shared {
     directory: PathBuf,
     previous: crate::startup::PriorDurations,
     state: Mutex<State>,
+    #[cfg(test)]
+    sample_interval: Duration,
 }
 struct State {
     instance_id: uuid::Uuid,
@@ -206,7 +223,15 @@ impl Publisher {
             directory,
             previous,
             state: Mutex::new(state),
+            #[cfg(test)]
+            sample_interval: THROTTLE,
         }))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn publish_each_sample(mut self) -> Self {
+        Arc::get_mut(&mut self.0).unwrap().sample_interval = Duration::ZERO;
+        self
     }
 
     pub(crate) fn stage(&self, stage: StartupStage, migration: Option<Migration>) {
@@ -239,7 +264,6 @@ impl Publisher {
     pub(crate) fn begin_check(
         &self,
         prior: crate::startup::CompletedCheck,
-        prior_ms: u64,
         page_count: u64,
         started: Instant,
     ) {
@@ -247,7 +271,7 @@ impl Publisher {
             state.check = Some(CheckEstimate {
                 inputs: CheckInputs {
                     prior_activity: prior.activity,
-                    prior_ms,
+                    prior_ms: prior.scan_elapsed_ms,
                     prior_pages: prior.page_count,
                     current_pages: page_count,
                     elapsed_ms: 0,
@@ -284,7 +308,11 @@ impl Publisher {
                 .last_progress_at_ms
                 .max(chrono::Utc::now().timestamp_millis());
         }
-        if state.last_write.elapsed() >= THROTTLE {
+        #[cfg(test)]
+        let interval = self.0.sample_interval;
+        #[cfg(not(test))]
+        let interval = THROTTLE;
+        if state.last_write.elapsed() >= interval {
             self.write(&mut state);
         }
     }
@@ -367,11 +395,9 @@ impl Record {
             && self.stage_started_at_ms > 0
             && self.last_progress_at_ms >= self.stage_started_at_ms
             && self.interruption == self.stage.into()
-            && self.migration.is_none_or(|m| {
-                self.stage == StartupStage::DatabaseMigration
-                    && (1..=m.total).contains(&m.current)
-                    && m.version > 0
-            })
+            && self
+                .migration
+                .is_none_or(|m| self.stage == StartupStage::DatabaseMigration && m.valid())
             && (self.previous_migration_ms.is_none() || self.migration.is_some())
             && self.work.is_none_or(|work| {
                 work.unit != Unit::StagedCaptureThreads && accepts_work(self.stage, work)

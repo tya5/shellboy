@@ -1999,7 +1999,7 @@ struct StartupDbTrace<'a> {
     stage: crate::shared::startup::StartupStage,
     start: Instant,
     version: Option<u32>,
-    completed_check: Option<(crate::startup::CompletedCheck, Duration)>,
+    completed_check: Option<crate::startup::CompletedCheck>,
     diagnostics: Option<&'a crate::diagnostics::Diagnostics>,
     progress: Option<&'a crate::app::startup_stage::DbProgress>,
 }
@@ -2007,8 +2007,7 @@ impl StartupDbTrace<'_> {
     fn next(
         &mut self,
         stage: crate::shared::startup::StartupStage,
-        version: Option<u32>,
-        migration: Option<(u32, u32)>,
+        migration: Option<crate::app::startup_stage::Migration>,
     ) {
         self.record();
         if let Some(progress) = self.progress
@@ -2017,46 +2016,46 @@ impl StartupDbTrace<'_> {
             crate::app::startup_stage::publish(&progress.directory, stage);
         }
         if let Some(publisher) = self.progress.and_then(|p| p.publisher.as_ref()) {
-            publisher.stage(
-                stage,
-                migration.and_then(|(current, total)| {
-                    let version = version?;
-                    (1..=total)
-                        .contains(&current)
-                        .then_some(crate::app::startup_stage::Migration {
-                            version,
-                            current,
-                            total,
-                        })
-                }),
-            );
+            publisher.stage(stage, migration);
         }
         self.completed_check = None;
         self.stage = stage;
-        self.version = version;
+        self.version = migration.map(|ordinal| ordinal.version);
         self.start = Instant::now();
         if let Some(progress) = self.progress.and_then(|progress| progress.watch.as_ref()) {
             progress.send_modify(|state| {
                 state.stage = stage;
-                state.migration = migration.filter(|&(current, total)| {
-                    current > 0 && current <= total && total <= SCHEMA_VERSION as u32
-                });
+                state.migration = migration.map(|ordinal| (ordinal.current, ordinal.total));
             });
         }
     }
     fn record(&self) {
         if let Some(diagnostics) = self.diagnostics {
-            let (completed_check, elapsed) = self.completed_check.map_or_else(
-                || (None, self.start.elapsed()),
-                |(completed, elapsed)| (Some(completed), elapsed),
-            );
             diagnostics.record_startup_stage_detail(
                 self.stage,
-                elapsed,
+                self.start.elapsed(),
                 self.version,
-                completed_check,
+                self.completed_check,
             );
         }
+    }
+
+    fn quick_check(
+        &mut self,
+        connection: &mut Connection,
+        path: &Path,
+    ) -> Result<(), StorageError> {
+        use crate::shared::startup::StartupStage;
+        self.next(StartupStage::DatabaseQuickCheck, None);
+        self.completed_check = startup_activity::check(
+            connection,
+            path,
+            self.progress
+                .and_then(|progress| progress.publisher.clone()),
+            crate::startup::CheckScope::Quick,
+            |connection| check_integrity(connection, false, true),
+        )?;
+        Ok(())
     }
 }
 impl Drop for StartupDbTrace<'_> {
@@ -2094,7 +2093,7 @@ async fn startup_stage_database_transitions_remain_readable_before_ready() {
         DatabaseForeignKeys,
         DatabaseQuickCheck,
     ] {
-        trace.next(stage, None, None);
+        trace.next(stage, None);
         assert_eq!(startup_stage::read(directory.path()).await, Some(stage));
         assert!(!directory.path().join("endpoint.json").exists());
     }
@@ -2152,9 +2151,7 @@ fn open_at_startup(
             | OpenFlags::SQLITE_OPEN_CREATE
             | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )?;
-    trace
-        .borrow_mut()
-        .next(StartupStage::DatabasePragmas, None, None);
+    trace.borrow_mut().next(StartupStage::DatabasePragmas, None);
     if !clean_shutdown {
         begin_integrity_preflight(&connection)?;
     }
@@ -2168,24 +2165,19 @@ fn open_at_startup(
     // Validate before changing persistent journal mode on an unknown database.
     trace
         .borrow_mut()
-        .next(StartupStage::DatabaseValidate, None, None);
+        .next(StartupStage::DatabaseValidate, None);
     let version = schema_version(&connection)?;
     validate_ledger(&connection, version)?;
     if !clean_shutdown && version > 0 {
         // Check the inherited schema before journal-mode changes or migration
         // writes can obscure damage. The pending FK check still follows upgrades.
-        trace
-            .borrow_mut()
-            .next(StartupStage::DatabaseQuickCheck, None, None);
-        check_integrity(&connection, false, true)?;
+        trace.borrow_mut().quick_check(&mut connection, path)?;
         #[cfg(test)]
         if version < SCHEMA_VERSION {
             crate::app::startup_crash_tests::crash_at("after_check_before_migration");
         }
     }
-    trace
-        .borrow_mut()
-        .next(StartupStage::DatabasePragmas, None, None);
+    trace.borrow_mut().next(StartupStage::DatabasePragmas, None);
     if !clean_shutdown {
         connection.execute_batch("PRAGMA query_only=OFF")?;
         connection.set_db_config(
@@ -2214,7 +2206,7 @@ fn open_at_startup(
     if migrated {
         trace
             .borrow_mut()
-            .next(StartupStage::DatabaseMigration, None, None);
+            .next(StartupStage::DatabaseMigration, None);
         migration_integrity::persist(
             &connection,
             migration_integrity::Check::for_migrations(
@@ -2227,7 +2219,7 @@ fn open_at_startup(
     let version = if version == 0 {
         trace
             .borrow_mut()
-            .next(StartupStage::DatabaseMigration, None, None);
+            .next(StartupStage::DatabaseMigration, None);
         startup_activity::observe(
             &mut connection,
             publisher.clone(),
@@ -2255,14 +2247,17 @@ fn open_at_startup(
                 &|current, total| {
                     trace.borrow_mut().next(
                         StartupStage::DatabaseMigration,
-                        Some((version + current) as u32),
-                        Some((current as u32, total as u32)),
+                        crate::app::startup_stage::Migration::new(
+                            version + current,
+                            current,
+                            total,
+                        ),
                     );
                 },
                 &|| {
                     trace
                         .borrow_mut()
-                        .next(StartupStage::DatabaseValidate, None, None)
+                        .next(StartupStage::DatabaseValidate, None)
                 },
             )
         },
@@ -2274,7 +2269,7 @@ fn open_at_startup(
     {
         trace
             .borrow_mut()
-            .next(StartupStage::DatabaseForeignKeys, None, None);
+            .next(StartupStage::DatabaseForeignKeys, None);
         match scope {
             migration_integrity::Check::Full => {
                 let completed = startup_activity::check(
@@ -2295,17 +2290,7 @@ fn open_at_startup(
         }
     }
     if fresh && !clean_shutdown {
-        trace
-            .borrow_mut()
-            .next(StartupStage::DatabaseQuickCheck, None, None);
-        let completed = startup_activity::check(
-            &mut connection,
-            path,
-            publisher,
-            crate::startup::CheckScope::Quick,
-            |connection| check_integrity(connection, false, true),
-        )?;
-        trace.borrow_mut().completed_check = completed;
+        trace.borrow_mut().quick_check(&mut connection, path)?;
     }
     if migration_pending.is_some() {
         migration_integrity::clear(&connection)?;

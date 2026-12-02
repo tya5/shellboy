@@ -32,7 +32,7 @@ pub(super) fn check(
     publisher: Option<Publisher>,
     scope: crate::startup::CheckScope,
     operation: impl FnOnce(&mut Connection) -> Result<(), super::StorageError>,
-) -> Result<Option<(crate::startup::CompletedCheck, std::time::Duration)>, super::StorageError> {
+) -> Result<Option<crate::startup::CompletedCheck>, super::StorageError> {
     use crate::startup::{CompletedCheck, database_identity};
     let Some(publisher) = publisher else {
         operation(db)?;
@@ -48,24 +48,25 @@ pub(super) fn check(
     });
     let unit = Unit::CacheMisses;
     let activity = Activity::new(db, unit);
-    let started = std::time::Instant::now();
-    if let Some((database, page_count)) = observation
-        && let Some((prior, duration)) = publisher.history().check(scope, database)
-    {
-        publisher.begin_check(prior, duration, page_count, started);
-    }
-    with_callback(db, activity, report(publisher, unit), operation)?;
-    let elapsed = started.elapsed();
+    let (result, elapsed) = with_callback(db, activity, report(publisher.clone(), unit), |db| {
+        let scan_started = std::time::Instant::now();
+        if let Some((database, page_count)) = observation
+            && let Some(prior) = publisher.history().check(scope, database)
+        {
+            publisher.begin_check(prior, page_count, scan_started);
+        }
+        let result = operation(db);
+        (result, scan_started.elapsed())
+    });
+    result?;
     Ok(observation.and_then(|(database, page_count)| {
-        Some((
-            CompletedCheck {
-                scope,
-                activity: activity.misses()?,
-                page_count,
-                database,
-            },
-            elapsed,
-        ))
+        Some(CompletedCheck {
+            scope,
+            activity: activity.misses()?,
+            scan_elapsed_ms: elapsed.as_millis().try_into().unwrap_or(u64::MAX),
+            page_count,
+            database,
+        })
     }))
 }
 

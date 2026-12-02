@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::OwnerLock;
 use migration_integrity::{Check, pending, persist};
 
 fn orphan(db: &Connection) {
@@ -155,12 +156,71 @@ fn artifact_scheme_migration_backfills_latest_version() {
     }
 }
 
-#[test]
-fn dirty_old_database_is_refused_before_migration_writes() {
+fn seed_quick_check_work(db: &Connection) {
+    db.execute_batch(
+        "CREATE TABLE startup_fixture(n INTEGER PRIMARY KEY, payload BLOB CHECK(length(payload)=900));
+         WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<12000)
+         INSERT INTO startup_fixture SELECT x, zeroblob(900) FROM n;",
+    )
+    .unwrap();
+}
+
+#[tokio::test]
+async fn dirty_existing_startup_logs_a_check_baseline_for_the_next_start() {
+    use crate::{app::startup_stage, diagnostics::Diagnostics, startup::CheckScope};
+    let root = tempfile::tempdir().unwrap();
+    let directory = root.path();
+    let path = directory.join("shellboy.db");
+    let db = open_connection(&path, None, None, true).unwrap();
+    seed_quick_check_work(&db);
+    db.close().unwrap();
+    let diagnostics = Diagnostics::start(directory.join("logs"), crate::config::Logging::default());
+    let lock = OwnerLock::acquire(directory).unwrap();
+    let publisher =
+        || startup_stage::Publisher::new(lock.clone(), directory.into(), uuid::Uuid::new_v4());
+    let progress = startup_stage::DbProgress {
+        directory: directory.into(),
+        publisher: Some(publisher()),
+        watch: None,
+    };
+    open_connection(&path, Some(&progress), Some(&diagnostics), false)
+        .unwrap()
+        .close()
+        .unwrap();
+    diagnostics.shutdown().await;
+
+    let body = std::fs::read_to_string(directory.join("logs/shellboy.log")).unwrap();
+    let checks: Vec<_> = body
+        .lines()
+        .filter_map(|line| {
+            let value: serde_json::Value = serde_json::from_str(line).unwrap();
+            let stage = &value["startup_stage"];
+            (stage["stage"] == "database_quick_check").then(|| stage.clone())
+        })
+        .collect();
+    assert_eq!(checks.len(), 1);
+    let selected = publisher();
+    if let Some(identity) = crate::startup::database_identity(&path) {
+        let sample = selected
+            .history()
+            .check(CheckScope::Quick, identity)
+            .unwrap();
+        assert!(sample.activity > 0 && sample.page_count > 0);
+        assert_eq!(checks[0]["completed_check"]["activity"], sample.activity);
+        assert!(checks[0]["elapsed_ms"].as_u64().unwrap() >= sample.scan_elapsed_ms);
+    } else {
+        assert!(checks[0].get("completed_check").is_none());
+    }
+}
+
+#[tokio::test]
+async fn dirty_old_database_is_refused_before_migration_writes() {
+    use crate::{app::startup_stage, shared::startup::StartupStage};
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("db");
     let mut db = Connection::open(&path).unwrap();
     build_historical_schema(&mut db, 69);
+    seed_quick_check_work(&db);
     db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;")
         .unwrap();
     db.set_db_config(
@@ -169,13 +229,30 @@ fn dirty_old_database_is_refused_before_migration_writes() {
     )
     .unwrap();
     let before = std::fs::read(&path).unwrap();
-    db.execute_batch("CREATE TABLE bad(n CHECK(n>0)); PRAGMA ignore_check_constraints=ON; INSERT INTO bad VALUES(-1)").unwrap();
+    db.execute_batch(
+        "PRAGMA ignore_check_constraints=ON; INSERT INTO startup_fixture VALUES(12001, zeroblob(1))",
+    )
+    .unwrap();
     db.close().unwrap();
     let wal = root.path().join("db-wal");
     let wal_before = std::fs::read(&wal).unwrap();
     assert!(wal_before.len() > 32);
     assert_eq!(std::fs::read(&path).unwrap(), before);
-    let error = open_connection(&path, None, None, false).unwrap_err();
+    let lock = OwnerLock::acquire(root.path()).unwrap();
+    let progress = startup_stage::DbProgress {
+        directory: root.path().into(),
+        publisher: Some(
+            startup_stage::Publisher::new(lock, root.path().into(), uuid::Uuid::new_v4())
+                .publish_each_sample(),
+        ),
+        watch: None,
+    };
+    let error = open_connection(&path, Some(&progress), None, false).unwrap_err();
+    let snapshot = startup_stage::read_progress(root.path()).await.unwrap();
+    assert_eq!(snapshot.stage, StartupStage::DatabaseQuickCheck);
+    let work = snapshot.work.unwrap();
+    assert_eq!(work.unit, startup_stage::Unit::CacheMisses);
+    assert!(work.done > 0);
     assert!(matches!(error, StorageError::Schema(_)));
     assert_eq!(std::fs::read(&path).unwrap(), before);
     assert_eq!(std::fs::read(wal).unwrap(), wal_before);

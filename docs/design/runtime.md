@@ -29,9 +29,13 @@ work may publish; in-stage writes are throttled to at most one per second.
 Missing, invalid and old records are unknown or historical observations, never
 proof of liveness or a stall. There is no pre-ready IPC and no extra timer.
 
-SQLite checks report cache-miss activity since stage start, not unique pages.
+SQLite checks report cache-miss activity during the scan, not unique pages.
+An existing dirty database is observed in the query-only, no-close-checkpoint
+preflight before journal changes and migrations; a fresh dirty database is
+observed after bootstrap.
 A successful full FK or quick check with usable database identity logs scope,
-total activity, duration, and `PRAGMA main.page_count`. Bounded rotating logs supply only
+total activity, scan duration (separate from stage duration), and
+`PRAGMA main.page_count`. Bounded rotating logs supply only
 same-generation samples (file identity and creation time). A full foreign-key
 check and a quick check each use only the latest completed sample of that kind.
 Table-scoped foreign-key checks report raw activity only: their actual table
