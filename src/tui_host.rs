@@ -1,5 +1,8 @@
 //! Root binding for the attached client. Transport and the worker stay here.
-use crate::protocol::{ApiError, Command, ErrorCode};
+use crate::{
+    control::Control,
+    protocol::{ApiError, Command, ErrorCode},
+};
 use serde::de::DeserializeOwned;
 use shellboy_tui::host::Host;
 use std::path::Path;
@@ -42,4 +45,47 @@ impl Host for Native {
 
 pub(crate) fn invalid_response() -> ApiError {
     shellboy_tui::selected_history::invalid_response::<Native>()
+}
+
+fn compose_data_dir(control: &Control) -> &std::path::Path {
+    control
+        .store
+        .database
+        .path()
+        .parent()
+        .expect("owner database has a directory")
+}
+
+pub(crate) fn selected_owner(control: &Control) -> SelectedOwner<'_> {
+    SelectedOwner::new(compose_data_dir(control), &control.store.instance_id)
+}
+
+async fn checked_storage<T>(control: &Control, result: Result<T, ApiError>) -> Result<T, ApiError> {
+    if result
+        .as_ref()
+        .err()
+        .is_some_and(|error| error.is_storage_failure())
+    {
+        control.fail_storage().await;
+    }
+    result
+}
+
+pub async fn copy_source(
+    control: &Control,
+    node_id: String,
+    code_block: Option<usize>,
+) -> Result<String, ApiError> {
+    checked_storage(
+        control,
+        crate::frontend::copying::text(
+            control.store.config.ui.language,
+            &selected_owner(control),
+            node_id,
+            code_block,
+            None,
+        )
+        .await,
+    )
+    .await
 }
