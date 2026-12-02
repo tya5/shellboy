@@ -89,25 +89,10 @@ impl Control {
             });
             self.diagnostics.record_config_change(ids, applied.fields);
         }
-        let has_consumer = |consumer: &str| {
-            fields["changes"].as_array().is_some_and(|entries| {
-                entries
-                    .iter()
-                    .any(|entry| entry["startup_consumer"] == consumer)
-            })
-        };
-        let hint = match (has_consumer("owner"), has_consumer("tui")) {
-            (true, true) => {
-                Some("Restart the owner and reopen the TUI to apply their saved startup settings.")
-            }
-            (true, false) => Some("Restart the owner to apply its saved startup settings."),
-            (false, true) => Some("Reopen the TUI to apply its saved startup settings."),
-            (false, false) => None,
-        };
         super::runtime::encode_result(
             crate::protocol::ConfigSetResult {
                 changed_by: caller.map(Origin::identity),
-                hint: hint.map(str::to_owned),
+                hint: applied.hint.map(str::to_owned),
                 fields: fields.into_iter().collect(),
             },
             ErrorCode::InvalidState,

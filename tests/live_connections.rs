@@ -978,8 +978,16 @@ async fn hand_edited_instructions_apply_only_after_hash_checked_adoption() {
         completed_run(&control, &target).await;
 
         let saved = get().await;
+        let before_adopt = std::fs::read(&config_path).unwrap();
         let receipt = request(&control, adopt(&saved)).await;
-        assert_eq!(receipt["written"], false);
+        assert_eq!(std::fs::read(&config_path).unwrap(), before_adopt);
+        let bell = receipt["changes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["field"] == "ui.bell")
+            .unwrap();
+        assert_eq!(bell["startup_consumer"], "tui");
         assert_eq!(receipt["applied_to_running_owner"], true);
         let after = get().await;
         assert_eq!(after["has_unadopted_changes"], false);

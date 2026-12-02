@@ -144,7 +144,7 @@ shellboy config adopt --expected-hash HASH
 shellboy config set --expected-hash HASH --set default_model=my-model
 ```
 
-`config adopt` validates the whole file, rejects a stale hash, and publishes its live settings without rewriting it. There is no automatic reload. `config set` saves and applies only the named edits. Adopt a hand-added connection before editing its individual fields, or explicitly set the whole connection definition.
+`config adopt` validates the whole file, rejects a stale hash, and publishes its live settings without rewriting it. There is no automatic reload. `config set` saves and applies only the named edits. Adopt a hand-added connection before setting its individual fields, or explicitly set the whole connection definition. You can unset a saved-only nested field without adopting the connection.
 
 - **At creation:** `default_connection` and `default_model` supply defaults for new root Threads; existing Threads keep their selections.
 - **Next Run:** ordinary connection definitions apply to the next Run. Already-started Runs keep their connection generation.
