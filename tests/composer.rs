@@ -342,7 +342,7 @@ fn recalled_slash_is_sent_as_message_and_read_errors_leave_the_draft_intact() {
 fn candidate_catalog_matches_every_dispatched_slash_name() {
     // Public behavior: each exact slash name from the dispatcher appears in
     // the completion catalog; adding a command cannot silently omit its hint.
-    let source = include_str!("../src/ui.rs");
+    let source = include_str!("../crates/shellboy-tui/src/ui/mod.rs");
     let dispatcher = source
         .split("fn slash(")
         .nth(1)
@@ -356,7 +356,7 @@ fn candidate_catalog_matches_every_dispatched_slash_name() {
             names.insert(token);
         }
     }
-    let catalog = include_str!("../src/ui/composer.rs");
+    let catalog = include_str!("../crates/shellboy-tui/src/ui/composer.rs");
     for name in names {
         assert!(
             catalog.contains(&format!("name: \"{name}\"")),
