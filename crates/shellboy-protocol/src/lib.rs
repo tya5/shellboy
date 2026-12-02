@@ -8,7 +8,9 @@ pub mod wire_defaults;
 pub use api::Api;
 pub use command::Command;
 
+pub mod activity;
 pub mod compaction_marker;
+pub mod content_filter;
 pub mod execution;
 pub mod history_display;
 pub mod history_reply;
@@ -26,6 +28,7 @@ pub mod service;
 pub mod startup;
 pub mod states;
 pub mod thread_filter;
+pub mod tool_description;
 pub mod usage_limit;
 
 pub fn valid_link_target(url: &str) -> bool {

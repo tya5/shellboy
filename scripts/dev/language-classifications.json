@@ -4394,172 +4394,172 @@
     "reason": "ASCII separator variant paired with the legacy Japanese minute-window suffix; both are selected by terminal width in the Japanese-compatible helper. The UI-language-specific English helper emits \"{n}-minute window\". No saved limit value is localized or rewritten.",
     "source_tokens_sha256": "5b0ebbcf2eb9db115338922c7ddbc65c8b2646ae41a2f19a87d42a3e1729a458"
   },
-  "src/activity.rs:73e57aaae698a78b:1": {
+  "crates/shellboy-protocol/src/activity.rs:73e57aaae698a78b:1": {
     "category": "a",
     "reason": "Japanese status/display label in ActivityPhase::column_label or ActivityPhase::label; each same enum variant has an explicit English counterpart in column_label_for or label_for. Reviewed consumers are UI activity, live-work, threads, watch and presentation renderers; serialized values remain the phase enum, and labels are not model input.",
     "source_tokens_sha256": "105de7d74b233cd566edffbf4b5efa725ffa7aca0e761b8caa183f07a34daf25"
   },
-  "src/activity.rs:f30c9ddacffe85ce:1": {
+  "crates/shellboy-protocol/src/activity.rs:f30c9ddacffe85ce:1": {
     "category": "a",
     "reason": "Japanese status/display label in ActivityPhase::column_label or ActivityPhase::label; each same enum variant has an explicit English counterpart in column_label_for or label_for. Reviewed consumers are UI activity, live-work, threads, watch and presentation renderers; serialized values remain the phase enum, and labels are not model input.",
     "source_tokens_sha256": "ae5777c567b5545deaa2330592f981ed3bc9f7f949f3c3aac1a5cf2ccb8d2779"
   },
-  "src/activity.rs:26652ddfa9101577:1": {
+  "crates/shellboy-protocol/src/activity.rs:26652ddfa9101577:1": {
     "category": "a",
     "reason": "Japanese status/display label in ActivityPhase::column_label or ActivityPhase::label; each same enum variant has an explicit English counterpart in column_label_for or label_for. Reviewed consumers are UI activity, live-work, threads, watch and presentation renderers; serialized values remain the phase enum, and labels are not model input.",
     "source_tokens_sha256": "5899f9f9482f859b006412bbf11e702b47b40d31719ce6addda69ba3ec337d64"
   },
-  "src/activity.rs:3df307e35a79103d:1": {
+  "crates/shellboy-protocol/src/activity.rs:3df307e35a79103d:1": {
     "category": "a",
     "reason": "Japanese status/display label in ActivityPhase::column_label or ActivityPhase::label; each same enum variant has an explicit English counterpart in column_label_for or label_for. Reviewed consumers are UI activity, live-work, threads, watch and presentation renderers; serialized values remain the phase enum, and labels are not model input.",
     "source_tokens_sha256": "0ea934f1b7cb060ee82d37a2bc4ec5c041ede476dd131e82a2d07acf7c2c22e7"
   },
-  "src/activity.rs:d868a2c31858a614:1": {
+  "crates/shellboy-protocol/src/activity.rs:d868a2c31858a614:1": {
     "category": "a",
     "reason": "Japanese status/display label in ActivityPhase::column_label or ActivityPhase::label; each same enum variant has an explicit English counterpart in column_label_for or label_for. Reviewed consumers are UI activity, live-work, threads, watch and presentation renderers; serialized values remain the phase enum, and labels are not model input.",
     "source_tokens_sha256": "4036f2d9a25e856a75de38ed44790ab55195202e999609d8f36202df97b1764f"
   },
-  "src/activity.rs:b043f022128cb22c:1": {
+  "crates/shellboy-protocol/src/activity.rs:b043f022128cb22c:1": {
     "category": "a",
     "reason": "Japanese status/display label in ActivityPhase::column_label or ActivityPhase::label; each same enum variant has an explicit English counterpart in column_label_for or label_for. Reviewed consumers are UI activity, live-work, threads, watch and presentation renderers; serialized values remain the phase enum, and labels are not model input.",
     "source_tokens_sha256": "4a8b9bb84c3c58353720b184b44ba6696b3fc109a5a9d0d9e246ee12de69e58c"
   },
-  "src/activity.rs:4a2f244f8add2783:1": {
+  "crates/shellboy-protocol/src/activity.rs:4a2f244f8add2783:1": {
     "category": "a",
     "reason": "Japanese status/display label in ActivityPhase::column_label or ActivityPhase::label; each same enum variant has an explicit English counterpart in column_label_for or label_for. Reviewed consumers are UI activity, live-work, threads, watch and presentation renderers; serialized values remain the phase enum, and labels are not model input.",
     "source_tokens_sha256": "8a084f0fb9add646941deafad816cbd616946f23152c8a8fbcd3c5d70fb700dd"
   },
-  "src/activity.rs:73596fc7155eaedb:1": {
+  "crates/shellboy-protocol/src/activity.rs:73596fc7155eaedb:1": {
     "category": "a",
     "reason": "Japanese status/display label in ActivityPhase::column_label or ActivityPhase::label; each same enum variant has an explicit English counterpart in column_label_for or label_for. Reviewed consumers are UI activity, live-work, threads, watch and presentation renderers; serialized values remain the phase enum, and labels are not model input.",
     "source_tokens_sha256": "6fb0c3ae2c813e5bbd295951a9f93248d286c43de635a4a9100aef343f905906"
   },
-  "src/activity.rs:7a9b969e46ce5bac:1": {
+  "crates/shellboy-protocol/src/activity.rs:7a9b969e46ce5bac:1": {
     "category": "a",
     "reason": "Japanese status/display label in ActivityPhase::column_label or ActivityPhase::label; each same enum variant has an explicit English counterpart in column_label_for or label_for. Reviewed consumers are UI activity, live-work, threads, watch and presentation renderers; serialized values remain the phase enum, and labels are not model input.",
     "source_tokens_sha256": "cf437b9f5d048cc2b24fd3d6360defde3f06dd12d7c977f42766691874a54703"
   },
-  "src/activity.rs:810aa84d14201ae7:1": {
+  "crates/shellboy-protocol/src/activity.rs:810aa84d14201ae7:1": {
     "category": "a",
     "reason": "Japanese status/display label in ActivityPhase::column_label or ActivityPhase::label; each same enum variant has an explicit English counterpart in column_label_for or label_for. Reviewed consumers are UI activity, live-work, threads, watch and presentation renderers; serialized values remain the phase enum, and labels are not model input.",
     "source_tokens_sha256": "cae774e8ab5493a01becf7f9dfcb717737971eba87f718fcf6828acbb1cf93a1"
   },
-  "src/activity.rs:e8a5f2fb12e890e4:1": {
+  "crates/shellboy-protocol/src/activity.rs:e8a5f2fb12e890e4:1": {
     "category": "a",
     "reason": "Japanese status/display label in ActivityPhase::column_label or ActivityPhase::label; each same enum variant has an explicit English counterpart in column_label_for or label_for. Reviewed consumers are UI activity, live-work, threads, watch and presentation renderers; serialized values remain the phase enum, and labels are not model input.",
     "source_tokens_sha256": "d30d0aa8877ac7e3292af1eacfc5277f1b1255a62f38f60f439ddff5955fdd5c"
   },
-  "src/activity.rs:f7ff35663f888fcb:1": {
+  "crates/shellboy-protocol/src/activity.rs:f7ff35663f888fcb:1": {
     "category": "a",
     "reason": "Japanese status/display label in ActivityPhase::column_label or ActivityPhase::label; each same enum variant has an explicit English counterpart in column_label_for or label_for. Reviewed consumers are UI activity, live-work, threads, watch and presentation renderers; serialized values remain the phase enum, and labels are not model input.",
     "source_tokens_sha256": "7d5dc27266e1124a12bdf797b6223ec67ead36017a021c57f7bed52682f3e322"
   },
-  "src/activity.rs:9f2ae12d98ce0484:1": {
+  "crates/shellboy-protocol/src/activity.rs:9f2ae12d98ce0484:1": {
     "category": "a",
     "reason": "Japanese status/display label in ActivityPhase::column_label or ActivityPhase::label; each same enum variant has an explicit English counterpart in column_label_for or label_for. Reviewed consumers are UI activity, live-work, threads, watch and presentation renderers; serialized values remain the phase enum, and labels are not model input.",
     "source_tokens_sha256": "ecfdadb065883a8d8b7df3cf38f75ee8de122b66368b6bbca77c5e526400f128"
   },
-  "src/activity.rs:b0e5347b4b659922:1": {
+  "crates/shellboy-protocol/src/activity.rs:b0e5347b4b659922:1": {
     "category": "a",
     "reason": "Japanese status/display label in ActivityPhase::column_label or ActivityPhase::label; each same enum variant has an explicit English counterpart in column_label_for or label_for. Reviewed consumers are UI activity, live-work, threads, watch and presentation renderers; serialized values remain the phase enum, and labels are not model input.",
     "source_tokens_sha256": "1f2159f94cceb54af2e77be043b7633fdcdc50e28c7012b2914f1f7f032475b5"
   },
-  "src/activity.rs:7e456b7838a7ff8d:1": {
+  "crates/shellboy-protocol/src/activity.rs:7e456b7838a7ff8d:1": {
     "category": "a",
     "reason": "Japanese status/display label in ActivityPhase::column_label or ActivityPhase::label; each same enum variant has an explicit English counterpart in column_label_for or label_for. Reviewed consumers are UI activity, live-work, threads, watch and presentation renderers; serialized values remain the phase enum, and labels are not model input.",
     "source_tokens_sha256": "00510c61881f19ff43f03896b71be45fbcf4f71c18aeaa4d8455b63a41402466"
   },
-  "src/activity.rs:d5d5f3c25880e750:1": {
+  "crates/shellboy-protocol/src/activity.rs:d5d5f3c25880e750:1": {
     "category": "a",
     "reason": "Japanese status/display label in ActivityPhase::column_label or ActivityPhase::label; each same enum variant has an explicit English counterpart in column_label_for or label_for. Reviewed consumers are UI activity, live-work, threads, watch and presentation renderers; serialized values remain the phase enum, and labels are not model input.",
     "source_tokens_sha256": "36376c043c9725b632515104d127dcf7ec554c7af29ada3ea3c83e32445afaea"
   },
-  "src/activity.rs:9d0518dbe7e7b83c:1": {
+  "crates/shellboy-protocol/src/activity.rs:9d0518dbe7e7b83c:1": {
     "category": "a",
     "reason": "Japanese status/display label in ActivityPhase::column_label or ActivityPhase::label; each same enum variant has an explicit English counterpart in column_label_for or label_for. Reviewed consumers are UI activity, live-work, threads, watch and presentation renderers; serialized values remain the phase enum, and labels are not model input.",
     "source_tokens_sha256": "0836af43e77fd7106a5b95e7ef16d20c8cc18574b4136f91983fed865a1c1ed7"
   },
-  "src/activity.rs:7577a434ce924ea3:1": {
+  "crates/shellboy-protocol/src/activity.rs:7577a434ce924ea3:1": {
     "category": "a",
     "reason": "Japanese status/display label in ActivityPhase::column_label or ActivityPhase::label; each same enum variant has an explicit English counterpart in column_label_for or label_for. Reviewed consumers are UI activity, live-work, threads, watch and presentation renderers; serialized values remain the phase enum, and labels are not model input.",
     "source_tokens_sha256": "6f66ef86c9ea21df6b438beed96afdab6265846298881e946c42a332dc1ff2b0"
   },
-  "src/activity.rs:fb0a59aeef9c2057:1": {
+  "crates/shellboy-protocol/src/activity.rs:fb0a59aeef9c2057:1": {
     "category": "a",
     "reason": "Japanese status/display label in ActivityPhase::column_label or ActivityPhase::label; each same enum variant has an explicit English counterpart in column_label_for or label_for. Reviewed consumers are UI activity, live-work, threads, watch and presentation renderers; serialized values remain the phase enum, and labels are not model input.",
     "source_tokens_sha256": "218b8f43a9066ff1f9ff0066affe1d6721459c3cb0820990575a48c468c8e381"
   },
-  "src/activity.rs:6ffa733622342c75:1": {
+  "crates/shellboy-protocol/src/activity.rs:6ffa733622342c75:1": {
     "category": "a",
     "reason": "Japanese status/display label in ActivityPhase::column_label or ActivityPhase::label; each same enum variant has an explicit English counterpart in column_label_for or label_for. Reviewed consumers are UI activity, live-work, threads, watch and presentation renderers; serialized values remain the phase enum, and labels are not model input.",
     "source_tokens_sha256": "0c2db78d1ca47a1afae3320059e9310d19b9dea15dea1ae651f278da6cfd07b4"
   },
-  "src/activity.rs:3df307e35a79103d:2": {
+  "crates/shellboy-protocol/src/activity.rs:3df307e35a79103d:2": {
     "category": "a",
     "reason": "Japanese status/display label in ActivityPhase::column_label or ActivityPhase::label; each same enum variant has an explicit English counterpart in column_label_for or label_for. Reviewed consumers are UI activity, live-work, threads, watch and presentation renderers; serialized values remain the phase enum, and labels are not model input.",
     "source_tokens_sha256": "0ea934f1b7cb060ee82d37a2bc4ec5c041ede476dd131e82a2d07acf7c2c22e7"
   },
-  "src/activity.rs:0dfa7934d7490018:1": {
+  "crates/shellboy-protocol/src/activity.rs:0dfa7934d7490018:1": {
     "category": "a",
     "reason": "Japanese status/display label in ActivityPhase::column_label or ActivityPhase::label; each same enum variant has an explicit English counterpart in column_label_for or label_for. Reviewed consumers are UI activity, live-work, threads, watch and presentation renderers; serialized values remain the phase enum, and labels are not model input.",
     "source_tokens_sha256": "6f57833d6116b9698c01f0525f11973fd2fffb26b485ee13a6b0f61b61676b51"
   },
-  "src/activity.rs:7d71a85d2e0f0f97:1": {
+  "crates/shellboy-protocol/src/activity.rs:7d71a85d2e0f0f97:1": {
     "category": "a",
     "reason": "Japanese status/display label in ActivityPhase::column_label or ActivityPhase::label; each same enum variant has an explicit English counterpart in column_label_for or label_for. Reviewed consumers are UI activity, live-work, threads, watch and presentation renderers; serialized values remain the phase enum, and labels are not model input.",
     "source_tokens_sha256": "b95ff8e4a429c3b04b9e3a9afd231267817d72a60210dc6321365c862d931016"
   },
-  "src/activity.rs:eef37b9f5223cd91:1": {
+  "crates/shellboy-protocol/src/activity.rs:eef37b9f5223cd91:1": {
     "category": "a",
     "reason": "Japanese status/display label in ActivityPhase::column_label or ActivityPhase::label; each same enum variant has an explicit English counterpart in column_label_for or label_for. Reviewed consumers are UI activity, live-work, threads, watch and presentation renderers; serialized values remain the phase enum, and labels are not model input.",
     "source_tokens_sha256": "a523aa916d8c4a0d93f0e0f6ee409d08704ec935a98a368347deca60333eca01"
   },
-  "src/activity.rs:ea3ce5dc1b086f23:1": {
+  "crates/shellboy-protocol/src/activity.rs:ea3ce5dc1b086f23:1": {
     "category": "a",
     "reason": "Japanese status/display label in ActivityPhase::column_label or ActivityPhase::label; each same enum variant has an explicit English counterpart in column_label_for or label_for. Reviewed consumers are UI activity, live-work, threads, watch and presentation renderers; serialized values remain the phase enum, and labels are not model input.",
     "source_tokens_sha256": "2f235f50eb94737f7da04d76a654ccc75ed923cd4be954ac2681079f2d5de501"
   },
-  "src/activity.rs:7a9b969e46ce5bac:2": {
+  "crates/shellboy-protocol/src/activity.rs:7a9b969e46ce5bac:2": {
     "category": "a",
     "reason": "Japanese status/display label in ActivityPhase::column_label or ActivityPhase::label; each same enum variant has an explicit English counterpart in column_label_for or label_for. Reviewed consumers are UI activity, live-work, threads, watch and presentation renderers; serialized values remain the phase enum, and labels are not model input.",
     "source_tokens_sha256": "cf437b9f5d048cc2b24fd3d6360defde3f06dd12d7c977f42766691874a54703"
   },
-  "src/activity.rs:810aa84d14201ae7:2": {
+  "crates/shellboy-protocol/src/activity.rs:810aa84d14201ae7:2": {
     "category": "a",
     "reason": "Japanese status/display label in ActivityPhase::column_label or ActivityPhase::label; each same enum variant has an explicit English counterpart in column_label_for or label_for. Reviewed consumers are UI activity, live-work, threads, watch and presentation renderers; serialized values remain the phase enum, and labels are not model input.",
     "source_tokens_sha256": "cae774e8ab5493a01becf7f9dfcb717737971eba87f718fcf6828acbb1cf93a1"
   },
-  "src/activity.rs:cdda59ba65ad2ee5:1": {
+  "crates/shellboy-protocol/src/activity.rs:cdda59ba65ad2ee5:1": {
     "category": "a",
     "reason": "Japanese status/display label in ActivityPhase::column_label or ActivityPhase::label; each same enum variant has an explicit English counterpart in column_label_for or label_for. Reviewed consumers are UI activity, live-work, threads, watch and presentation renderers; serialized values remain the phase enum, and labels are not model input.",
     "source_tokens_sha256": "950a4e96de62fd86f45c0fb88fcebc8255558d10d66673bf4c15b479e431db0a"
   },
-  "src/activity.rs:622a66174f081dd9:1": {
+  "crates/shellboy-protocol/src/activity.rs:622a66174f081dd9:1": {
     "category": "a",
     "reason": "Japanese status/display label in ActivityPhase::column_label or ActivityPhase::label; each same enum variant has an explicit English counterpart in column_label_for or label_for. Reviewed consumers are UI activity, live-work, threads, watch and presentation renderers; serialized values remain the phase enum, and labels are not model input.",
     "source_tokens_sha256": "35af029a26661068159a261ecb9885b4c01730e92c3bea261ccb59d9e70437b2"
   },
-  "src/activity.rs:24b2118a11b0a649:1": {
+  "crates/shellboy-protocol/src/activity.rs:24b2118a11b0a649:1": {
     "category": "a",
     "reason": "Japanese status/display label in ActivityPhase::column_label or ActivityPhase::label; each same enum variant has an explicit English counterpart in column_label_for or label_for. Reviewed consumers are UI activity, live-work, threads, watch and presentation renderers; serialized values remain the phase enum, and labels are not model input.",
     "source_tokens_sha256": "58412be1898c7560071ff20c723678e2a37cd275ce8328421beed8cf150abfd3"
   },
-  "src/activity.rs:b0e5347b4b659922:2": {
+  "crates/shellboy-protocol/src/activity.rs:b0e5347b4b659922:2": {
     "category": "a",
     "reason": "Japanese status/display label in ActivityPhase::column_label or ActivityPhase::label; each same enum variant has an explicit English counterpart in column_label_for or label_for. Reviewed consumers are UI activity, live-work, threads, watch and presentation renderers; serialized values remain the phase enum, and labels are not model input.",
     "source_tokens_sha256": "1f2159f94cceb54af2e77be043b7633fdcdc50e28c7012b2914f1f7f032475b5"
   },
-  "src/activity.rs:7e456b7838a7ff8d:2": {
+  "crates/shellboy-protocol/src/activity.rs:7e456b7838a7ff8d:2": {
     "category": "a",
     "reason": "Japanese status/display label in ActivityPhase::column_label or ActivityPhase::label; each same enum variant has an explicit English counterpart in column_label_for or label_for. Reviewed consumers are UI activity, live-work, threads, watch and presentation renderers; serialized values remain the phase enum, and labels are not model input.",
     "source_tokens_sha256": "00510c61881f19ff43f03896b71be45fbcf4f71c18aeaa4d8455b63a41402466"
   },
-  "src/activity.rs:d5d5f3c25880e750:2": {
+  "crates/shellboy-protocol/src/activity.rs:d5d5f3c25880e750:2": {
     "category": "a",
     "reason": "Japanese status/display label in ActivityPhase::column_label or ActivityPhase::label; each same enum variant has an explicit English counterpart in column_label_for or label_for. Reviewed consumers are UI activity, live-work, threads, watch and presentation renderers; serialized values remain the phase enum, and labels are not model input.",
     "source_tokens_sha256": "36376c043c9725b632515104d127dcf7ec554c7af29ada3ea3c83e32445afaea"
   },
-  "src/activity.rs:9d0518dbe7e7b83c:2": {
+  "crates/shellboy-protocol/src/activity.rs:9d0518dbe7e7b83c:2": {
     "category": "a",
     "reason": "Japanese status/display label in ActivityPhase::column_label or ActivityPhase::label; each same enum variant has an explicit English counterpart in column_label_for or label_for. Reviewed consumers are UI activity, live-work, threads, watch and presentation renderers; serialized values remain the phase enum, and labels are not model input.",
     "source_tokens_sha256": "0836af43e77fd7106a5b95e7ef16d20c8cc18574b4136f91983fed865a1c1ed7"
