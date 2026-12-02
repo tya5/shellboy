@@ -5285,7 +5285,8 @@ async fn proactive_third_turn_trace(
 async fn proactive_threshold_compacts_once_at_the_next_boundary() {
     let root = tempfile::tempdir().unwrap();
     let (url, mut receive, server) = proxy().await;
-    let owner = proactive_owner(root.path(), &url, "").await;
+    // Disable spill to drive a summary without changing the threshold or its default.
+    let owner = proactive_owner(root.path(), &url, "spill=false\n").await;
     let control = Control::new(&owner, root.path().into());
     let thread = thread(&control).await;
     let summary_reply = (200, {
@@ -5382,10 +5383,10 @@ async fn proactive_threshold_compacts_once_at_the_next_boundary() {
     assert_eq!(totals["compaction"]["requests"], 1);
     assert_eq!(totals["compaction"]["input_tokens"]["known_sum"], 120);
     assert_eq!(totals["compaction"]["output_tokens"]["known_sum"], 6);
-    // Conversation attempts (inputs 50, 150, 10) exclude the summary request.
+    // Conversation attempts (inputs 50, 200,000, 10) exclude the summary request.
     assert_eq!(
         totals["model_attempts"]["completed"]["input_tokens"]["known_sum"],
-        210
+        200_060
     );
     let summary_nodes = control
         .store
@@ -5410,8 +5411,10 @@ async fn proactive_threshold_does_not_fire_below_threshold_or_when_disabled() {
     for (extra, second) in [
         // Below the threshold.
         ("auto_at_tokens=100\n", 99),
-        // Global 0 disables.
-        ("auto_at_tokens=0\n", 150),
+        // Just below the built-in threshold, with no numeric override.
+        ("spill=false\n", 199_999),
+        // A connection can still opt out.
+        ("auto_at_tokens=0\n", 200_000),
     ] {
         let root = tempfile::tempdir().unwrap();
         let (url, mut receive, server) = proxy().await;

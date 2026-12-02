@@ -316,6 +316,7 @@ api_key_env = "SHELLBOY_PROXY_API_KEY"
 # response_retry_max_delay_ms = 60000
 # auto_trim_on_disconnect = true
 # auto_at_tokens = 200000   # optional per-connection threshold; 0 disables
+# summary_max_chars = 20000 # optional per-connection summary output instruction
 
 # Optional. Specify both fields if enabled.
 # [embedding]
@@ -811,24 +812,24 @@ retried). It removes repeated goals/constraints, requests the latest confirmed
 state, and retains decisions/reasons, uncertainty, unresolved work and references.
 These prompts are not a guarantee of factual correctness; inspect sources when needed.
 
-`summary_max_chars` is a positive integer output instruction. Thread, then
-connection, then the built-in 20,000-character default are used; a manual
-`--max-chars` replaces that invocation's configured value. A response above the instruction can still
-be adopted if it shrinks the original projection; the over-limit fact is recorded,
-with no resend or truncation. `config check` rejects retired `summary_max_percent`
-and unknown compaction keys. Connection changes apply from the next Run; a Run already in progress keeps its captured settings.
+`summary_max_chars` is a positive integer output instruction. Shellboy uses the
+Thread override, then `connections.<name>.summary_max_chars`, then 20,000
+characters. Manual `--max-chars` overrides the limit for that invocation. A
+response above the instruction can still be adopted if it shrinks the original
+projection; Shellboy records that it exceeded the limit without resending or
+truncating it.
 
-`config check` reports the effective configured value; `thread get` reports
-`effective_summary_max_chars`. Dry-run reports `summary_character_limit` for
-the selected source range. These are character-count instructions, not a token
-or provider-side guarantee.
+`thread get` reports `effective_summary_max_chars`; dry-run reports
+`summary_character_limit` for the selected range. Neither is a token limit or a
+provider-side guarantee. Closed, manual and active-Turn summaries use one typed
+request and one transactional adoption path. Map/reduce settings are not supported.
 
-Closed, manual and active-Turn summary requests use one typed request and one
-transactional adoption path. No map/reduce request budgets, segment-size settings,
-or reduce-round settings are supported. `config check` keeps rejecting unknown
-keys; configurations that still contain retired keys must remove them. The removed `[compaction].auto_at_tokens` and `[compaction].summary_max_chars` keys are rejected with guidance to use per-connection settings or built-in defaults. A successful
-response that exceeds its output limit is adopted when it still shrinks the source; one that
-does not shrink it is not adopted.
+**Upgrading from global compaction settings:** Shellboy rejects the former
+`[compaction]` table. To keep a custom `auto_at_tokens` or `summary_max_chars`
+value, copy it to each applicable `[connections.<name>]` table that does not
+already override it, then remove `[compaction]`. Otherwise, remove the table
+and use the built-in defaults: 200,000 input tokens and 20,000 summary characters.
+
 On failure, inspect `source_characters`, `summary_characters`, `summary_limit` and
 `model_requests` in the error details. Successful results expose these under
 `compact` alongside before/after context sizes. Existing source history is retained
@@ -890,8 +891,9 @@ can also reduce prompt-cache hits. Each event's `metrics.summary_usage` and the
 those summary requests (input, cached, cache-creation, output), separate from
 conversation requests, so you can judge whether the threshold pays off. Values a
 provider does not report stay unknown. To keep a persistently large context, set
-`auto_at_tokens = 0` on its connection or Thread. Connection edits apply from the next Run.
-To change the threshold for one Thread without a restart, use
+`connections.<name>.auto_at_tokens = 0`. Adopt connection edits as described in
+[Read and change settings through the owner](#read-and-change-settings-through-the-owner); adopted values apply to new Runs,
+not an in-flight Run. To change the threshold for one Thread, use
 `shellboy thread set --auto-compact-at N` (`0` turns proactive compaction off for
 that Thread, `''` returns it to the connection or built-in default). The Thread
 value wins over the configured ones, applies from the next request-boundary check
