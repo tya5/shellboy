@@ -1,0 +1,11 @@
+[package]
+name = "shellboy-tui"
+version = "0.21.0"
+edition = "2024"
+rust-version = "1.99"
+publish = false
+license = "MIT"
+
+[dependencies]
+shellboy-protocol = { path = "../shellboy-protocol" }
+chrono = { version = "=0.4.45", default-features = false, features = ["std"] }
