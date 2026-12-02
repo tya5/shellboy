@@ -34,11 +34,11 @@ pub enum LayerSource {
 
 /// The reserved read-only entry exists only in an exact Thread.
 #[derive(Clone, Copy)]
-pub(crate) struct ProjectLayer<'a> {
-    pub(crate) thread: &'a str,
+pub(crate) struct ProjectLayer<T> {
+    pub(crate) thread: T,
 }
 
-impl<'a> ProjectLayer<'a> {
+impl<'a> ProjectLayer<&'a str> {
     const KEY: (&str, &str) = ("user", "agents");
 
     pub(crate) fn for_thread(thread: Option<&'a str>) -> Option<Self> {
@@ -61,6 +61,12 @@ impl<'a> ProjectLayer<'a> {
             );
         }
         Ok(None)
+    }
+
+    pub(crate) fn into_owned(self) -> ProjectLayer<String> {
+        ProjectLayer {
+            thread: self.thread.into(),
+        }
     }
 
     pub(crate) fn declaration(self, path: PathBuf) -> Layer {
@@ -849,11 +855,11 @@ mod extra_tests {
             .await
             .unwrap()
             .0;
-        assert_eq!(first.encode(), same.encode());
-        let captured = first.clone();
-        assert_eq!(captured.extra[0].body, "client guide");
-        assert_eq!(captured.extra[1].body, "user guide");
-        assert_eq!(captured.local.as_deref(), Some("thread role"));
+        let facts = |head: &CapturedHead| head.file_facts(local.display().to_string());
+        assert!(facts(&first) == facts(&same));
+        assert_eq!(first.extra[0].body, "client guide");
+        assert_eq!(first.extra[1].body, "user guide");
+        assert_eq!(first.local.as_deref(), Some("thread role"));
         std::fs::write(&one, "changed").unwrap();
         let next = loader
             .prepare_head(
@@ -866,8 +872,9 @@ mod extra_tests {
             .await
             .unwrap()
             .0;
-        assert_ne!(next.encode().1, first.encode().1);
-        assert_eq!(first, captured);
+        assert!(facts(&next) != facts(&first));
+        assert_eq!(next.extra[0].body, "changed");
+        assert_eq!(first.extra[0].body, "client guide");
         std::fs::remove_file(&local).unwrap();
         let missing_local = loader
             .prepare_head(

@@ -89,11 +89,56 @@ fn observed(layer: &Layer, thread: Option<&str>, readonly: bool) -> Value {
     value
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[repr(u8)]
+enum Stage {
+    Configured = 0,
+    Global = 1,
+    Project = 2,
+    Thread = 3,
+}
+
+impl Stage {
+    const ORDER: [Self; 4] = [Self::Configured, Self::Global, Self::Project, Self::Thread];
+
+    fn scope(self, exact: Option<&str>) -> Option<&str> {
+        match self {
+            Self::Configured | Self::Global => None,
+            Self::Project | Self::Thread => exact,
+        }
+    }
+
+    fn stages(exact: Option<&str>) -> impl Iterator<Item = Self> {
+        Self::ORDER.into_iter().filter(move |stage| {
+            matches!(stage, Self::Configured | Self::Global) || stage.scope(exact).is_some()
+        })
+    }
+
+    fn observe(self, layer: &Layer, exact: Option<&str>) -> Value {
+        let mut value = observed(
+            layer,
+            self.scope(exact),
+            matches!(self, Self::Configured | Self::Project),
+        );
+        if self == Self::Configured {
+            value["scope"] = json!("static");
+        }
+        value
+    }
+}
+
+type Anchor = (Stage, i64, String, String);
+
+struct PointRead {
+    layer: Layer,
+    project: Option<ProjectLayer<String>>,
+}
+
 fn point(
     tx: &Connection,
     action: Action,
     args: &LayerArgs,
-) -> Result<(LayerResult, Option<Layer>), ApiError> {
+) -> Result<(LayerResult, Option<PointRead>), ApiError> {
     let thread = args.thread_id.as_deref();
     let owner = args.owner.as_deref().unwrap_or("user");
     let id = args.id.as_deref().expect("validated layer ID");
@@ -106,12 +151,21 @@ fn point(
             {
                 return Ok((
                     reply,
-                    Some(entry.declaration(project.expect("exact Thread path"))),
+                    Some(PointRead {
+                        layer: entry.declaration(project.expect("exact Thread path")),
+                        project: Some(entry.into_owned()),
+                    }),
                 ));
             }
             let layer = tx.query_row("SELECT id,owner,layer_order,source_json,registration_id FROM instruction_layer WHERE thread_id IS ?1 AND owner=?2 AND id=?3", params![thread,owner,id], read_layer)
                 .optional().map_err(storage_failure)?.ok_or_else(missing)?;
-            return Ok((reply, Some(layer)));
+            return Ok((
+                reply,
+                Some(PointRead {
+                    layer,
+                    project: None,
+                }),
+            ));
         }
         Action::Remove => {
             reply.removed = Some(tx.execute("DELETE FROM instruction_layer WHERE thread_id IS ?1 AND owner=?2 AND id=?3 AND (?4 IS NULL OR registration_id=?4)", params![thread,owner,id,args.registration_id]).map_err(storage_failure)? != 0);
@@ -177,16 +231,17 @@ impl Control {
             })
             .await
             .map_err(crate::app::storage_error)??;
-        if let Some(layer) = read {
+        if let Some(read) = read {
             reply.layer = Some(
                 self.store
                     .instructions
                     .file_work(move || {
-                        Ok(observed(
-                            &layer,
-                            thread.as_deref(),
-                            layer.registration_id.is_none(),
-                        ))
+                        Ok(match read.project {
+                            Some(project) => {
+                                Stage::Project.observe(&read.layer, Some(&project.thread))
+                            }
+                            None => observed(&read.layer, thread.as_deref(), false),
+                        })
                     })
                     .await?,
             );
@@ -204,21 +259,22 @@ impl Control {
                 "cursor no longer matches this query",
             )
         };
-        let anchor: Option<(u8, i64, String, String)> = args
+        let anchor: Option<Anchor> = args
             .cursor
             .as_deref()
             .map(|token| {
                 let cursor = PageCursor::decode(token, &scope, "", 0, None)?;
-                serde_json::from_str(&cursor.last_sort_key).map_err(|_| expired())
+                let (tag, order, id, owner): (u8, i64, String, String) =
+                    serde_json::from_str(&cursor.last_sort_key).map_err(|_| expired())?;
+                let stage = Stage::stages(args.thread_id.as_deref())
+                    .find(|stage| *stage as u8 == tag)
+                    .ok_or_else(expired)?;
+                Ok::<_, ApiError>((stage, order, id, owner))
             })
             .transpose()?;
         let static_layers =
             crate::instructions::static_layers(&self.store.config.current().extra_instructions);
         let exact = args.thread_id;
-        let after = anchor.as_ref().map(|key| key.0);
-        if after.is_some_and(|stage| stage > if exact.is_some() { 3 } else { 1 }) {
-            return Err(expired());
-        }
         let limit = args.limit as usize;
         let rows = self
             .store
@@ -245,7 +301,7 @@ impl Control {
                     scope,
                     filter: String::new(),
                     last_sort_key: serde_json::to_string(&(
-                        *stage,
+                        *stage as u8,
                         layer.order,
                         &layer.id,
                         &layer.owner,
@@ -267,17 +323,7 @@ impl Control {
                 let items = rows
                     .into_iter()
                     .take(limit)
-                    .map(|(stage, layer)| {
-                        let mut value = observed(
-                            &layer,
-                            if stage >= 2 { exact.as_deref() } else { None },
-                            stage == 0 || stage == 2,
-                        );
-                        if stage == 0 {
-                            value["scope"] = json!("static");
-                        }
-                        value
-                    })
+                    .map(|(stage, layer)| stage.observe(&layer, exact.as_deref()))
                     .collect();
                 Ok(Page { items, next_cursor })
             })
@@ -290,15 +336,15 @@ fn layer_page(
     db: &Connection,
     exact: Option<&str>,
     configured: Vec<Layer>,
-    anchor: Option<&(u8, i64, String, String)>,
+    anchor: Option<&Anchor>,
     fetch: usize,
-) -> Result<Vec<(u8, Layer)>, ApiError> {
+) -> Result<Vec<(Stage, Layer)>, ApiError> {
     let project = ProjectLayer::for_thread(exact)
         .map(|entry| agents(db, entry.thread).map(|path| entry.declaration(path)))
         .transpose()?;
     let mut page = Vec::with_capacity(fetch);
     // Segments preserve effective order without sorting or reading the other scopes.
-    for stage in 0..=if exact.is_some() { 3 } else { 1 } {
+    for stage in Stage::stages(exact) {
         if anchor.is_some_and(|key| stage < key.0) {
             continue;
         }
@@ -308,7 +354,7 @@ fn layer_page(
             break;
         }
         match stage {
-            0 => page.extend(
+            Stage::Configured => page.extend(
                 configured
                     .iter()
                     .filter(|layer| after.is_none_or(|key| layer.order > key.1))
@@ -316,15 +362,15 @@ fn layer_page(
                     .cloned()
                     .map(|layer| (stage, layer)),
             ),
-            2 => {
+            Stage::Project => {
                 if after.is_none()
                     && let Some(layer) = project.as_ref()
                 {
                     page.push((stage, layer.clone()));
                 }
             }
-            _ => {
-                let thread = if stage == 3 { exact } else { None };
+            Stage::Global | Stage::Thread => {
+                let thread = stage.scope(exact);
                 let (order, id, owner) = after.map_or((i64::MIN, "", ""), |key| {
                     (key.1, key.2.as_str(), key.3.as_str())
                 });
