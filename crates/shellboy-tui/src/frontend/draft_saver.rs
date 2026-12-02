@@ -27,10 +27,7 @@ impl DraftSaver {
         let instance = owner.instance.to_owned();
         let (sender, mut receiver) = mpsc::channel::<Snapshot>(32);
         let worker = tokio::spawn(async move {
-            let owner = native_history::Owner {
-                data_dir: &data_dir,
-                instance: &instance,
-            };
+            let owner = native_history::Owner::new(&data_dir, &instance);
             let mut failure = None;
             while let Some((thread, draft, anchor, follow)) = receiver.recv().await {
                 let stamp = (draft.draft_id.clone(), draft.revision, draft.cursor);

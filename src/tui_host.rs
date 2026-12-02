@@ -5,10 +5,15 @@ use shellboy_tui::host::Host;
 use std::path::Path;
 
 pub(crate) struct Native;
+pub(crate) type SelectedOwner<'a> = shellboy_tui::selected_history::Owner<'a, Native>;
 
 impl Host for Native {
     type Error = ApiError;
     type OperationId = crate::shared::operations::OperationId;
+
+    fn error(code: ErrorCode, message: &'static str) -> ApiError {
+        ApiError::new(code, message)
+    }
 
     fn alias_paths(id: Self::OperationId) -> impl Iterator<Item = String> {
         crate::cli_catalogue::alias_paths(id)
@@ -36,8 +41,5 @@ impl Host for Native {
 }
 
 pub(crate) fn invalid_response() -> ApiError {
-    ApiError::new(
-        ErrorCode::ProtocolMismatch,
-        "Invalid selected history response",
-    )
+    shellboy_tui::selected_history::invalid_response::<Native>()
 }

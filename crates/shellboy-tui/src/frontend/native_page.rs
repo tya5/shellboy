@@ -219,10 +219,7 @@ pub(super) async fn read_queue(
     control: &crate::control::Control,
     thread: &str,
 ) -> Result<PendingMessages, ApiError> {
-    let owner = Owner {
-        data_dir: super::compose_data_dir(control),
-        instance: &control.store.instance_id,
-    };
+    let owner = Owner::new(super::compose_data_dir(control), &control.store.instance_id);
     let window = owner
         .window(super::history_reader::window_args(
             thread,
@@ -266,10 +263,10 @@ mod tests {
             tx.commit()?;
             Ok(())
         }).await.unwrap();
-        let owner_read = Owner {
-            data_dir: super::super::compose_data_dir(&control),
-            instance: &control.store.instance_id,
-        };
+        let owner_read = Owner::new(
+            super::super::compose_data_dir(&control),
+            &control.store.instance_id,
+        );
         let window = owner_read
             .window(super::super::history_reader::window_args(
                 "thread",

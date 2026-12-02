@@ -1,208 +1,9 @@
-//! Fenced transport and finite assembly for selected-history display sources.
-use super::host::Host;
-use crate::protocol::{
-    ApiError, Command, ErrorCode, HistoryBody, HistoryDisplayPosition, HistoryDisplayRead,
-    HistoryDisplaySelection, HistoryReadArgs, HistorySnippet, HistoryWindow, HistoryWindowArgs,
-    HistoryWindowObservation, MAX_BODY_BYTES,
-};
+//! Layout and observation application for selected History.
+use crate::protocol::HistoryWindowObservation;
+pub(crate) use crate::tui_host::SelectedOwner as Owner;
 pub(super) use crate::tui_host::invalid_response;
-use std::path::Path;
-
-use shellboy_tui::history_extent::{DisplayExtent, PAGE_BYTES, validate_outline};
-// A page can end up to three bytes early at a UTF-8 boundary.
-const MAX_PAGES: usize = (MAX_BODY_BYTES as usize).div_ceil(PAGE_BYTES - 3);
-
-#[derive(Clone, Copy)]
-pub(crate) struct Owner<'a> {
-    pub data_dir: &'a Path,
-    pub instance: &'a str,
-}
-
-impl Owner<'_> {
-    pub(crate) async fn call<T: serde::de::DeserializeOwned>(
-        &self,
-        command: Command,
-    ) -> Result<T, ApiError> {
-        crate::tui_host::Native::selected_call(self.data_dir, self.instance, command).await
-    }
-
-    pub(super) async fn window(
-        &self,
-        mut args: HistoryWindowArgs,
-    ) -> Result<HistoryWindow, ApiError> {
-        args.include_observation = true;
-        let thread = args.thread_id.clone();
-        let window: HistoryWindow = self.call(Command::HistoryWindow(args)).await?;
-        if window.thread_id != thread || window.observation.is_none() {
-            return Err(invalid_response());
-        }
-        Ok(window)
-    }
-
-    /// One fenced window, then each node's extent at that selection revision,
-    /// keeping the window's mutable facts from the same owner observation.
-    pub(super) async fn selected(
-        &self,
-        args: HistoryWindowArgs,
-        expected_revision: Option<u64>,
-        keep: impl FnOnce(&[HistorySnippet]) -> std::ops::Range<usize>,
-        position: impl Fn(&HistorySnippet) -> HistoryDisplayPosition,
-    ) -> Result<SelectedWindow, ApiError> {
-        let mut window = self.window(args).await?;
-        if expected_revision.is_some_and(|revision| window.revision != revision) {
-            return Err(source_changed());
-        }
-        let revision = window.revision;
-        let selection = HistoryDisplaySelection {
-            thread_id: window.thread_id,
-        };
-        // Hydrate only the kept contiguous part; the observation is unchanged.
-        let kept = keep(&window.items);
-        if kept.start > kept.end || kept.end > window.items.len() {
-            return Err(invalid_response());
-        }
-        let mut nodes = Vec::with_capacity(kept.len());
-        for source in window.items.drain(kept) {
-            if source.selection.thread_id != selection.thread_id
-                || source.selection.ordinal >= window.total
-                || nodes.last().is_some_and(|node: &SelectedNode| {
-                    node.source.selection.ordinal.checked_add(1) != Some(source.selection.ordinal)
-                })
-            {
-                return Err(invalid_response());
-            }
-            let display = self
-                .display(&source.node_id, Some(selection.clone()), position(&source))
-                .await?;
-            if display.kind != source.kind
-                || display.source_revision != source.provenance.source_revision
-            {
-                return Err(source_changed());
-            }
-            nodes.push(SelectedNode { source, display });
-        }
-        Ok(SelectedWindow {
-            revision,
-            total: window.total,
-            observation: window.observation.take().ok_or_else(invalid_response)?,
-            nodes,
-        })
-    }
-
-    /// One positioned node by ID, plus the selected window's facts for it. A
-    /// received response is never on a path: its observation is the selected
-    /// tail's, which orders the install but has no facts for it. Any other
-    /// node must still be on the selected path.
-    pub(super) async fn node(
-        &self,
-        thread_id: &str,
-        node_id: &str,
-        position: HistoryDisplayPosition,
-    ) -> Result<(DisplayExtent, HistoryWindowObservation), ApiError> {
-        use crate::protocol::HistoryDisplayNode as Node;
-        let display = self.display(node_id, None, position).await?;
-        let received = matches!(display.outline.node, Node::Received);
-        let mut window = self
-            .window(HistoryWindowArgs {
-                thread_id: thread_id.to_owned(),
-                include_observation: true,
-                observe_node_ids: Vec::new(),
-                items: false,
-                ordinal: None,
-                node_id: (!received).then(|| node_id.to_owned()),
-                expect_node_id: None,
-                before: 0,
-                after: 0,
-                excerpt_chars: 0,
-            })
-            .await?;
-        if !received {
-            match window.items.as_slice() {
-                [item] if item.node_id == node_id => {
-                    if item.kind != display.kind
-                        || item.provenance.source_revision != display.source_revision
-                    {
-                        return Err(source_changed());
-                    }
-                }
-                _ => return Err(invalid_response()),
-            }
-        }
-        let observation = window.observation.take().ok_or_else(invalid_response)?;
-        Ok((display, observation))
-    }
-
-    pub(super) async fn display(
-        &self,
-        node_id: &str,
-        selection: Option<HistoryDisplaySelection>,
-        position: HistoryDisplayPosition,
-    ) -> Result<DisplayExtent, ApiError> {
-        let mut args = HistoryReadArgs {
-            excerpt_chars: None,
-            node_ids: None,
-            display: Some(HistoryDisplayRead {
-                position,
-                selection,
-            }),
-            end_message_only: false,
-            parts: false,
-            node_id: node_id.to_owned(),
-            limit_bytes: PAGE_BYTES as u32,
-            cursor: None,
-            encoding: "UTF-8".into(),
-        };
-        let mut extent: Option<DisplayExtent> = None;
-        for _ in 0..MAX_PAGES {
-            let body: HistoryBody = self.call(Command::HistoryRead(args.clone())).await?;
-            if body.node_id != node_id {
-                return Err(invalid_response());
-            }
-            let mut page = body.display.ok_or_else(invalid_response)?;
-            let display = match &mut extent {
-                Some(display) if display.source_revision != body.provenance.source_revision => {
-                    return Err(source_changed());
-                }
-                Some(display) if page.outline.is_none() => display,
-                Some(_) => return Err(invalid_response()),
-                None => {
-                    let outline = page.outline.take().ok_or_else(invalid_response)?;
-                    validate_outline(&page.extent, &outline).map_err(|_| invalid_response())?;
-                    extent.insert(DisplayExtent::new(
-                        body.kind.clone(),
-                        body.provenance.source_revision,
-                        &page,
-                        outline,
-                    ))
-                }
-            };
-            let more = body.next_cursor.is_some();
-            display
-                .push(&body.kind, &page, &body.text, more)
-                .map_err(|_| invalid_response())?;
-            if !more {
-                return Ok(extent.expect("page installed"));
-            }
-            if body.next_cursor == args.cursor {
-                return Err(invalid_response());
-            }
-            args.cursor = body.next_cursor;
-        }
-        Err(invalid_response())
-    }
-}
-
-pub(super) struct SelectedWindow {
-    pub revision: u64,
-    pub total: u64,
-    pub observation: HistoryWindowObservation,
-    pub nodes: Vec<SelectedNode>,
-}
-
-pub(super) struct SelectedNode {
-    pub source: HistorySnippet,
-    pub display: DisplayExtent,
-}
+use shellboy_tui::history_extent::DisplayExtent;
+pub(super) use shellboy_tui::selected_history::SelectedWindow;
 
 pub(super) trait DisplayLayout {
     fn project(
@@ -308,14 +109,12 @@ pub(super) fn apply_observation(
     }
 }
 
-fn source_changed() -> ApiError {
-    ApiError::new(ErrorCode::CursorExpired, "Selected history source changed")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::protocol::HistoryDisplayRange;
+    use crate::protocol::{
+        ErrorCode, HistoryDisplayPosition, HistoryDisplayRange, HistoryDisplaySelection,
+    };
 
     /// The saved-payload projection the TUI used before native extents: the
     /// parity oracle for the owner's display reads.
@@ -416,10 +215,7 @@ mod tests {
         let server = LocalServer::bind(&data, sender).await.unwrap();
         let dispatch = tokio::spawn(control.clone().serve(receiver));
         control.start().await.unwrap();
-        let owner = Owner {
-            data_dir: &data_dir,
-            instance: &control.store.instance_id,
-        };
+        let owner = Owner::new(&data_dir, &control.store.instance_id);
         let window = owner
             .selected(
                 serde_json::from_value(json!({"thread_id":"t"})).unwrap(),
@@ -498,10 +294,7 @@ mod tests {
             .display(node, Some(selected.clone()), HistoryDisplayPosition::Tail)
             .await
             .unwrap();
-        let wrong_owner = Owner {
-            data_dir: &data_dir,
-            instance: "different-instance",
-        };
+        let wrong_owner = Owner::new(&data_dir, "different-instance");
         let refused = wrong_owner
             .display(node, Some(selected), HistoryDisplayPosition::Tail)
             .await;
@@ -612,10 +405,7 @@ mod tests {
         let server = LocalServer::bind(&data, sender).await.unwrap();
         let dispatch = tokio::spawn(control.clone().serve(receiver));
         control.start().await.unwrap();
-        let owner = Owner {
-            data_dir: &data_dir,
-            instance: &control.store.instance_id,
-        };
+        let owner = Owner::new(&data_dir, &control.store.instance_id);
         let language = crate::shared::startup::UiLanguage::En;
         let saved_node = |id: &str| {
             let id = id.to_owned();
@@ -753,10 +543,7 @@ mod tests {
         let server = LocalServer::bind(&data, sender).await.unwrap();
         let dispatch = tokio::spawn(control.clone().serve(receiver));
         control.start().await.unwrap();
-        let owner = Owner {
-            data_dir: &data_dir,
-            instance: &control.store.instance_id,
-        };
+        let owner = Owner::new(&data_dir, &control.store.instance_id);
         let language = crate::shared::startup::UiLanguage::En;
         let window = owner
             .selected(
