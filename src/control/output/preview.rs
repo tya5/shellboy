@@ -11,7 +11,6 @@ pub(crate) struct PreviewLimits {
 
 #[cfg(test)]
 #[derive(Clone, Debug)]
-
 pub(crate) struct PreviewPage {
     pub stdout: String,
     pub stderr: String,
