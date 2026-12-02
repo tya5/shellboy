@@ -759,41 +759,23 @@ fn embedding_batch_caps_preserve_singleton_defaults_and_reject_invalid_bounds() 
 
 #[test]
 fn compaction_summary_absolute_limit_uses_builtin_or_connection_value() {
-    use shellboy::config::{Compaction, Config, SummarySettings};
-    let defaults = Compaction::default();
-    assert_eq!(defaults.summary_max_chars, Some(20_000));
-    let connection = connection_with("summary_max_chars=7000").unwrap();
-    let effective = SummarySettings::resolve(
-        None,
-        None,
-        connection.connections.get("proxy"),
-        None,
-        &defaults,
-    );
-    assert_eq!(effective.output_characters, 7_000);
-    let no_override = Config::parse("").unwrap();
-    assert_eq!(
-        SummarySettings::resolve(None, None, None, None, &Compaction::default()).output_characters,
-        20_000,
-    );
-    assert!(Config::parse("[compaction]\nsummary_max_chars=7000").is_err());
-    assert!(Config::parse("[connections.proxy]\nsummary_max_chars=0").is_err());
-    assert!(Config::parse("[connections.proxy]\nsummary_max_chars=-1").is_err());
-    assert!(no_override.connections.is_empty());
+    for (settings, expected) in [("", 20_000), ("summary_max_chars=7000", 7_000)] {
+        let c = connection_with(settings).unwrap();
+        let effective = SummarySettings::resolve(None, None, c.connections.get("proxy"), None);
+        assert_eq!(effective.output_characters, expected);
+    }
+    for value in ["0", "-1"] {
+        assert!(connection_with(&format!("summary_max_chars={value}")).is_err());
+    }
 }
 
 #[test]
 fn removed_global_compaction_keys_are_rejected_with_migration_guidance() {
-    for (key, expected) in [
-        ("auto_at_tokens=0", "connections.<name>.auto_at_tokens"),
-        (
-            "summary_max_chars=12000",
-            "connections.<name>.summary_max_chars",
-        ),
-    ] {
+    for key in ["auto_at_tokens=0", "summary_max_chars=12000"] {
         let error = Config::parse(&format!("[compaction]\n{key}")).unwrap_err();
-        assert!(error.to_string().contains("removed"), "{error}");
-        assert!(error.to_string().contains(expected), "{error}");
+        let message = error.to_string();
+        assert!(message.contains("[compaction] section was removed"), "{error}");
+        assert!(message.contains("[connections.<name>]"), "{error}");
     }
     for body in [
         "[compaction]\nsummary_map_max_requests=2",
@@ -811,40 +793,21 @@ fn removed_global_compaction_keys_are_rejected_with_migration_guidance() {
 
 #[test]
 fn proactive_compaction_threshold_defaults_on_and_connections_override_it() {
-    use shellboy::config::Compaction;
-    assert_eq!(Compaction::default().auto_at_tokens, 200_000);
-    assert_eq!(
-        Compaction::default().auto_at_tokens_for(None, None),
-        200_000
-    );
-    assert_eq!(Compaction::default().summary_max_chars, Some(20_000));
-    assert!(Config::parse("[compaction]\nauto_at_tokens=0").is_err());
+    let default = connection_with("").unwrap();
+    assert_eq!(auto_at_tokens_for(None, default.connections.get("proxy")), 200_000);
     let c = connection_with("auto_at_tokens=50000").unwrap();
-    assert_eq!(
-        Compaction::default().auto_at_tokens_for(None, c.connections.get("proxy")),
-        50_000
-    );
+    assert_eq!(auto_at_tokens_for(None, c.connections.get("proxy")), 50_000);
     let c = connection_with("auto_at_tokens=0").unwrap();
-    assert_eq!(
-        Compaction::default().auto_at_tokens_for(None, c.connections.get("proxy")),
-        0
-    );
+    assert_eq!(auto_at_tokens_for(None, c.connections.get("proxy")), 0);
     // A Thread override wins over the connection value; 0 disables for that Thread only (#229).
     let c = connection_with("auto_at_tokens=50000").unwrap();
     let connection = c.connections.get("proxy");
-    assert_eq!(
-        Compaction::default().auto_at_tokens_for(Some(1_000), connection),
-        1_000
-    );
-    assert_eq!(
-        Compaction::default().auto_at_tokens_for(Some(0), connection),
-        0
-    );
-    assert_eq!(
-        Compaction::default().auto_at_tokens_for(None, connection),
-        50_000
-    );
-    assert!(Config::parse("[connections.proxy]\nauto_at_tokens=-1").is_err());
+    assert_eq!(auto_at_tokens_for(Some(1_000), connection), 1_000);
+    assert_eq!(auto_at_tokens_for(Some(0), connection), 0);
+    assert_eq!(auto_at_tokens_for(None, connection), 50_000);
+    for value in ["-1", "1.5", "'x'"] {
+        assert!(connection_with(&format!("auto_at_tokens={value}")).is_err());
+    }
 }
 
 fn connection_with(extra: &str) -> Result<Config, ConfigError> {

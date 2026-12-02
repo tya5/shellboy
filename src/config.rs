@@ -37,33 +37,6 @@ fn invalid(key: impl Into<String>, message: impl Into<String>) -> ConfigError {
         message: message.into(),
     }
 }
-fn reject_removed_compaction_keys(source: &str) -> Result<(), ConfigError> {
-    let Ok(value) = toml::from_str::<toml::Value>(source) else {
-        return Ok(());
-    };
-    let Some(table) = value.get("compaction").and_then(toml::Value::as_table) else {
-        return Ok(());
-    };
-    for (key, replacement) in [
-        (
-            "auto_at_tokens",
-            "connections.<name>.auto_at_tokens or the built-in default",
-        ),
-        (
-            "summary_max_chars",
-            "connections.<name>.summary_max_chars or the built-in default",
-        ),
-    ] {
-        if table.contains_key(key) {
-            return Err(invalid(
-                format!("compaction.{key}"),
-                format!("removed; use {replacement}"),
-            ));
-        }
-    }
-    Ok(())
-}
-
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
@@ -770,7 +743,6 @@ impl Config {
         current
     }
     pub fn parse(source: &str) -> Result<Self, ConfigError> {
-        reject_removed_compaction_keys(source)?;
         // Do not embed TOML's rendered error: it can quote secret header values.
         let config: Self = toml::from_str(source).map_err(|error: toml::de::Error| {
             let location = error
@@ -779,6 +751,13 @@ impl Config {
                 .unwrap_or_default();
             // message() omits source excerpts but can still contain arbitrary values.
             let message = error.message();
+            if message.starts_with("unknown field `compaction`") {
+                return invalid(
+                    "compaction",
+                    "the global [compaction] section was removed; move any auto_at_tokens or \
+                     summary_max_chars overrides to [connections.<name>] and remove [compaction]",
+                );
+            }
             let reason = if message.starts_with("unknown field") {
                 message
                     .split(',')
@@ -1123,21 +1102,6 @@ pub fn resolve_cli_data_dir(
     resolve_data_dir(cli, env, None, startup_cwd, startup_cwd)
 }
 
-#[derive(Clone, Debug)]
-pub struct Compaction {
-    /// Built-in output instruction when neither Thread nor connection sets one.
-    pub summary_max_chars: Option<u64>,
-    /// Built-in proactive threshold. 0 is only available as a connection/Thread override.
-    pub auto_at_tokens: u64,
-}
-impl Default for Compaction {
-    fn default() -> Self {
-        Self {
-            summary_max_chars: Some(20_000),
-            auto_at_tokens: DEFAULT_AUTO_AT_TOKENS,
-        }
-    }
-}
 fn bounded_setting<'de, D: serde::Deserializer<'de>>(
     d: D,
     max: u64,
@@ -1169,7 +1133,6 @@ impl SummarySettings {
         thread_characters: Option<u64>,
         connection: Option<&Connection>,
         manual_characters: Option<u64>,
-        compaction: &Compaction,
     ) -> Self {
         Self {
             target_percent: thread_percent
@@ -1178,19 +1141,17 @@ impl SummarySettings {
             output_characters: manual_characters
                 .or(thread_characters)
                 .or_else(|| connection.and_then(|c| c.summary_max_chars))
-                .or(compaction.summary_max_chars)
                 .unwrap_or(20_000),
         }
     }
 }
 pub const DEFAULT_AUTO_AT_TOKENS: u64 = 200_000;
-impl Compaction {
-    /// The Thread override wins, then the connection; 0 means proactive compaction is off.
-    pub fn auto_at_tokens_for(&self, thread: Option<u64>, connection: Option<&Connection>) -> u64 {
-        thread
-            .or_else(|| connection.and_then(|c| c.auto_at_tokens))
-            .unwrap_or(self.auto_at_tokens)
-    }
+/// The Thread override wins, then the connection, then the built-in threshold.
+/// Zero disables proactive compaction.
+pub fn auto_at_tokens_for(thread: Option<u64>, connection: Option<&Connection>) -> u64 {
+    thread
+        .or_else(|| connection.and_then(|c| c.auto_at_tokens))
+        .unwrap_or(DEFAULT_AUTO_AT_TOKENS)
 }
 
 #[cfg(test)]

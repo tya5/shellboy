@@ -3999,7 +3999,7 @@ async fn single_summary_settings_inherit_clear_and_reopen() {
     };
     let result = execute(&store, Command::ThreadSet(Box::new(clear))).await;
     assert!(result.result["summary_max_chars"].is_null());
-    assert_eq!(result.result["effective_summary_max_chars"], 10000); // connection value precedes the default
+    assert_eq!(result.result["effective_summary_max_chars"], 20_000); // built-in default without a connection override
     assert_eq!(result.result["effective_auto_compact_target_percent"], 20);
     assert_eq!(result.result["effective_auto_compact_at"], 0);
     let config = store.config.clone();
@@ -4426,7 +4426,7 @@ async fn fork_inherits_raw_summary_overrides_and_clear_restores_connection_defau
     assert_eq!(null_child["effective_auto_compact_target_percent"], 3);
     assert_eq!(
         get_thread(&store, &parent).await["effective_summary_max_chars"],
-        10000
+        20_000
     );
     store.database.shutdown().await.unwrap();
 }

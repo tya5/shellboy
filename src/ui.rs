@@ -4766,7 +4766,7 @@ impl UiState {
         let config = self.config.current();
         view.thread_id.as_ref().map(|_| chrome::ContextBar {
             usage: view.context_usage,
-            auto_at: crate::config::Compaction::default().auto_at_tokens_for(
+            auto_at: crate::config::auto_at_tokens_for(
                 view.auto_compact_at,
                 view.connection
                     .as_deref()

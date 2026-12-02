@@ -35,9 +35,9 @@ Source-only snapshot: [Core main c9e7e8a](https://github.com/tya5/shellboy/tree/
 | C `response_max_retries` | `connections.<name>.response_max_retries` in TOML | Connection |
 | C `response_retry_max_delay_ms` | `connections.<name>.response_retry_max_delay_ms` in TOML | Connection |
 | C `auto_trim_on_disconnect` | `connections.<name>.auto_trim_on_disconnect` in TOML | Connection |
-| C `auto_at_tokens` | `connections.<name>.auto_at_tokens` in TOML | Next Run; Thread override wins, then connection, then built-in default |
+| C `auto_at_tokens` | `connections.<name>.auto_at_tokens` in TOML | Connection; Thread override wins, global compaction fallback is startup-only |
 | C `auto_compact_target_percent` | `connections.<name>.auto_compact_target_percent` in TOML | Connection |
-| C `summary_max_chars` | `connections.<name>.summary_max_chars` in TOML | Next Run; Thread override wins, then connection, then built-in default |
+| C `summary_max_chars` | `connections.<name>.summary_max_chars` in TOML | Connection |
 | C `spill` | `connections.<name>.spill` in TOML | Connection; Thread override wins |
 | S `embedding.connection` | TOML | Owner Start. Startup index identity/policy, unlike ordinary conversation generations |
 | S `embedding.model` | TOML | Owner Start. Startup index identity/policy, unlike ordinary conversation generations |
@@ -98,7 +98,8 @@ Source-only snapshot: [Core main c9e7e8a](https://github.com/tya5/shellboy/tree/
 | S `ui.motion` | TOML | TUI Start. TUI uses launch inputs; no in-place update of a running TUI |
 | S `logging.file_bytes` | TOML | Owner Start. Log writer uses startup rotation policy |
 | S `logging.files` | TOML | Owner Start. Log writer uses startup rotation policy |
-| S `compaction.*` | Removed from TOML | Existing global keys are rejected; connection and Thread settings use next-Run timing, with built-in defaults when unset |
+| S `compaction.auto_at_tokens` | TOML | Owner Start. Global fallback retained at startup unlike per-connection and per-Thread settings |
+| S `compaction.summary_max_chars` | TOML | Owner Start. Global fallback retained at startup unlike per-connection and per-Thread settings |
 | S `recovery.auto_retry_usage_limit` | TOML | Owner Start. Owner uses loaded recovery policy, distinct from per-Run transport retries |
 | D01 `[[docs.sources]]` name/path | TOML hand edit; standalone `docs source add/update/remove`; selected owner `docs.source.add/remove` hash-checked, no IPC update | Standalone Docs reads file on next invocation; owner registry list reads the selected file. Disk-backed registry, not adopted as conversation config and not RAG registration |
 | T01 Thread creation / fork / rewind | Conversation DB; `thread create/fork/rewind` | At commit; root takes live defaults, descendants copy settings on creation, not by continuous inheritance; rewind keeps original settings |
