@@ -1679,102 +1679,11 @@ record!(HistorySnippet {
     #[serde(default, skip_serializing_if = "Option::is_none")] execution_count_exact: Option<bool>,
     executions_truncated: bool
 });
-record!(HistoryDisplayRange {
-    start: u64,
-    end: u64
-});
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum HistoryDisplayRole {
-    Plain,
-    Prose,
-    Reasoning,
-    ToolCall,
-    ToolResult,
-    Event,
-}
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum HistoryDisplayNode {
-    Ordinary,
-    Reclaimed {
-        reason: HistoryDisplayText,
-    },
-    HiddenAdmission,
-    Received,
-    Spill {
-        source_node_ids: Vec<String>,
-    },
-    Trim {
-        omitted_nodes: Option<u64>,
-        reason: Option<HistoryDisplayText>,
-        first_node_id: Option<String>,
-        last_node_id: Option<String>,
-    },
-    Summary {
-        source_node_ids: Vec<String>,
-        structured: bool,
-    },
-    Interruption,
-}
-record!(HistoryDisplayText {
-    text: String,
-    truncated: bool
-});
-record!(HistoryDisplayTool {
-    call_id: Option<String>,
-    ordinal: Option<u32>,
-    group_id: Option<String>,
-    execution_id: Option<String>,
-    command: Option<HistoryDisplayText>,
-    description: Option<HistoryDisplayText>,
-    status: Option<HistoryDisplayText>,
-    exit_code: Option<i64>
-});
-/// One step of a field path through the saved payload. `count` follows a
-/// step whose value is a collection, so a client can name items and counts.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum HistoryDisplayPathSegment {
-    Key { key: String },
-    Index { index: u64 },
-    Count,
-}
-record!(HistoryDisplayField {
-    path: String,
-    value: String,
-    truncated: bool,
-    #[serde(skip_serializing_if = "Option::is_none")] omitted: Option<HistoryDisplayOmission>,
-    shape: Vec<HistoryDisplayPathSegment>
-});
-record!(HistoryDisplayLink {
-    range: HistoryDisplayRange,
-    url: String,
-    label: String
-});
-record!(HistoryDisplayBlock {
-    range: HistoryDisplayRange,
-    role: HistoryDisplayRole,
-    #[serde(default, skip_serializing_if = "Option::is_none")] tool: Option<HistoryDisplayTool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")] event_kind: Option<HistoryDisplayText>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")] fields: Vec<HistoryDisplayField>
-});
-record!(HistoryDisplayOutline {
-    node: HistoryDisplayNode,
-    blocks: Vec<HistoryDisplayBlock>,
-    fields: Vec<HistoryDisplayField>,
-    links: Vec<HistoryDisplayLink>,
-    limited: bool
-});
-record!(HistoryDisplayPage {
-    #[serde(default, skip_serializing_if = "Option::is_none")] outline: Option<HistoryDisplayOutline>,
-    extent: HistoryDisplayRange,
-    page: HistoryDisplayRange,
-    total_chars: u64,
-    reasoning: Vec<HistoryDisplayRange>,
-    output_limited: bool,
-    received_recovery_wait: bool
-});
+pub use shellboy_protocol::history_display::{
+    HistoryDisplayBlock, HistoryDisplayField, HistoryDisplayLink, HistoryDisplayNode,
+    HistoryDisplayOutline, HistoryDisplayPage, HistoryDisplayPathSegment, HistoryDisplayRange,
+    HistoryDisplayRole, HistoryDisplayText, HistoryDisplayTool,
+};
 record!(HistoryBody { #[serde(default, skip_serializing_if = "Option::is_none")] display: Option<HistoryDisplayPage>, context: crate::context::ExecutionContext, provenance: NodeProvenance, node_id: String, #[serde(default, skip_serializing_if = "Option::is_none")] fingerprint: Option<String>, kind: String, text: String, source_node_ids: Vec<String>, previous_node_ids: Vec<String>, next_node_ids: Vec<String>, #[serde(default, skip_serializing_if = "Option::is_none")] next_cursor: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] tombstone_reason: Option<String> });
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
