@@ -6507,10 +6507,10 @@
     "reason": "Japanese is the intentional TUI operation-catalogue source, not model input. Labels and meanings render through src/ui/operations.rs::catalogue_label/catalogue_meaning -> src/ui/operations/metadata.rs::text_for; field labels/help use text_for with field_label_for/field_help_for; global options use global_argument_text. The owner decision and consumer audit are recorded in docs/development/decisions.md. Re-reviewed for S6a Thread spill policy: adding SpillPolicy to the operation catalogue invalidates the enclosing FIELD_SPECS/SPECS scope fingerprint; this unchanged Japanese literal remains UI-only under the existing bilingual catalogue projection.",
     "source_tokens_sha256": "fe457c75a35637f8af8db6fd22fb20062827eea736c31127183edaa26b60e524"
   },
-  "src/shared/operations.rs:89c8f33e913bd0e6:1": {
+  "src/shared/operations.rs:338d0f0077ed659c:1": {
     "category": "a",
-    "reason": "Japanese is the intentional TUI operation-catalogue source, not model input. Labels and meanings render through src/ui/operations.rs::catalogue_label/catalogue_meaning -> src/ui/operations/metadata.rs::text_for; field labels/help use text_for with field_label_for/field_help_for; global options use global_argument_text. The owner decision and consumer audit are recorded in docs/development/decisions.md. Re-reviewed for S6a Thread spill policy: adding SpillPolicy to the operation catalogue invalidates the enclosing FIELD_SPECS/SPECS scope fingerprint; this unchanged Japanese literal remains UI-only under the existing bilingual catalogue projection.",
-    "source_tokens_sha256": "fd3abf4d71f10f4e74c17bb655f271f8ca03554cd19580ec2fbdc9134fbcc052"
+    "reason": "Reviewed #542: Japanese help for the Thread compaction setting; the paired English help is in src/ui/operations/metadata.rs::field_help_for. UI copy, not model input.",
+    "source_tokens_sha256": "f9bf5a95e2a3461f55d069d9468c27b248ec6dbf1fea0fc94578546978904ec5"
   },
   "src/shared/operations.rs:8ff80490925cfc3b:1": {
     "category": "a",
@@ -6857,10 +6857,10 @@
     "reason": "Japanese operation catalogue or Japanese UI form label paired with English.",
     "source_tokens_sha256": "0323519b7a023c4f5cc7744af51e0bd26ae28470ecb0b8930d88c66a7b6b1bff"
   },
-  "src/shared/operations.rs:8385221cd686e6e5:1": {
+  "src/shared/operations.rs:dedf4aa48cc46770:1": {
     "category": "a",
-    "reason": "Japanese operation catalogue or Japanese UI form label paired with English.",
-    "source_tokens_sha256": "d443e99a663c443399470d0a110cf3466ab011e58ac52f07c8a4ef325bff849d"
+    "reason": "Reviewed #542: Japanese help for the Thread compaction setting; the paired English help is in src/ui/operations/metadata.rs::field_help_for. UI copy, not model input.",
+    "source_tokens_sha256": "8905196fc0157af3b43e0fd9fcf7ae7c9f97924c2fb9b56b61d3d591d599a6ca"
   },
   "src/shared/operations.rs:81e31196f8b5e7f7:1": {
     "category": "a",
