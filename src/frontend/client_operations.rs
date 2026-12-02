@@ -285,7 +285,7 @@ mod dispatch_tests {
                 }
             }
         });
-        let mut bridge = tokio::spawn(super::super::run(
+        let mut bridge = tokio::spawn(crate::frontend::control_tests::run_attached_fixture(
             control,
             receive,
             updates,

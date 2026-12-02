@@ -575,7 +575,7 @@ async fn failed_activity_read_stops_the_real_frontend_with_storage_error() {
     crate::test_watchdog::watchdog("activity storage failure closes owner admission", async {
         loop {
             let reply = shellboy::ipc::call(&root.path().join("data"), shellboy::protocol::Command::Status(Default::default()), None, None).await;
-            if matches!(reply, Ok(response) if response.error.is_some_and(|e| e.code == shellboy::protocol::ErrorCode::InvalidState)) {
+            if matches!(reply, Ok(response) if response.error.as_ref().is_some_and(|e| e.code == shellboy::protocol::ErrorCode::InvalidState)) {
                 break;
             }
             tokio::task::yield_now().await;
