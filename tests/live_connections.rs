@@ -929,7 +929,10 @@ async fn hand_edited_instructions_apply_only_after_hash_checked_adoption() {
             &std::fs::read_to_string(&config_path).unwrap(),
             &[
                 change("extra_instructions", json!([common])),
-                change("ui.bell", json!(true)),
+                change(
+                    "ui.bell",
+                    json!(!before["loaded"]["values"]["ui"]["bell"].as_bool().unwrap()),
+                ),
             ],
         )
         .unwrap();
