@@ -442,42 +442,52 @@ pub(crate) fn interrupt_previous_work(
     tx: &rusqlite::Transaction<'_>,
     now: &str,
     preserve_usage_waits: bool,
+    timings: &mut crate::diagnostics::RecoveryTimings,
 ) -> Result<RepairReport, StorageError> {
-    let preserved = super::usage_limit_retry::preserved_runs(tx, preserve_usage_waits)?;
-    tx.execute(
-        "DELETE FROM app_meta WHERE key >= 'compact.automatic_active.' AND key < 'compact.automatic_active/'",
-        [],
-    )?;
-    tx.execute("UPDATE turn INDEXED BY one_open_turn SET state='stopped',ended_at=?1,recovery_reason_json=?2 WHERE state IN ('preparing','running','waiting','recovery_wait') AND run_id NOT IN (SELECT value FROM json_each(?3))",rusqlite::params![now,r#"{"reason":"previous_instance_interrupted","result_uncertain":true}"#,preserved])?;
-    #[cfg(unix)]
-    let settle = "UPDATE shell_execution INDEXED BY shell_active_schedule SET state='failed',ended_at=?1,end_reason='previous_instance_interrupted_os_state_unverified',output_complete=0,shell_json=json_set(shell_json,'$.recovery',json('{\"os_state\":\"unverified\",\"result_uncertain\":true}')) WHERE state IN ('starting','running','stopping') RETURNING id,schedule_id";
-    #[cfg(not(unix))]
-    let settle = "UPDATE shell_execution INDEXED BY shell_active_schedule SET state='stopped',ended_at=?1,end_reason='previous_instance_interrupted',output_complete=0 WHERE state IN ('starting','running','stopping') RETURNING id,schedule_id";
-    let scheduled = tx
-        .prepare(settle)?
-        .query_map([now], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
-        })?
-        .filter_map(|row| match row {
-            Ok((id, Some(_))) => Some(Ok(id)),
-            Ok((_, None)) => None,
-            Err(err) => Some(Err(err)),
-        })
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    for id in scheduled {
-        super::schedule::retire_oneshot(tx, &id)?;
-    }
-    tx.execute(
-        "UPDATE schedule INDEXED BY recovery_service_enabled SET next_at=unixepoch(?1) WHERE kind='service' AND enabled=1",
-        [now],
-    )?;
-    let report = repair_interrupted_tool_groups(tx, now)?;
-    tx.execute("UPDATE run INDEXED BY one_live_run SET state='stopped',stop_settlement_failure=NULL,ended_at=?1,stop_reason=COALESCE(stop_reason,'previous_instance_interrupted') WHERE state IN ('live','stopping') AND id NOT IN (SELECT value FROM json_each(?2))",params![now,preserved])?;
-    interrupt_previous_attempts(tx, now)?;
-    tx.execute("UPDATE attachment_delivery INDEXED BY recovery_attachment_accepted SET status='held' WHERE status='accepted' AND (target_run_id IS NOT NULL OR json_extract(origin_json,'$.kind')='shell')",[])?;
-    tx.execute("UPDATE receipt INDEXED BY recovery_receipt_unsettled SET state='held',hold_reason='previous_instance_interrupted',updated_at=?1 WHERE state IN ('accepted','held') AND state='accepted'",[&now])?;
-    super::revisit::hand_off_tx(tx, None, "previous_instance_interrupted", None, now)?;
-    super::message_delivery::repair_terminal_tx(tx, now)?;
+    use crate::diagnostics::RecoveryStage::{DeliveryRepair, Settlement, ToolRepair};
+    let preserved = timings.measure(Settlement, || {
+        let preserved = super::usage_limit_retry::preserved_runs(tx, preserve_usage_waits)?;
+        tx.execute(
+            "DELETE FROM app_meta WHERE key >= 'compact.automatic_active.' AND key < 'compact.automatic_active/'",
+            [],
+        )?;
+        tx.execute("UPDATE turn INDEXED BY one_open_turn SET state='stopped',ended_at=?1,recovery_reason_json=?2 WHERE state IN ('preparing','running','waiting','recovery_wait') AND run_id NOT IN (SELECT value FROM json_each(?3))",rusqlite::params![now,r#"{"reason":"previous_instance_interrupted","result_uncertain":true}"#,preserved])?;
+        #[cfg(unix)]
+        let settle = "UPDATE shell_execution INDEXED BY shell_active_schedule SET state='failed',ended_at=?1,end_reason='previous_instance_interrupted_os_state_unverified',output_complete=0,shell_json=json_set(shell_json,'$.recovery',json('{\"os_state\":\"unverified\",\"result_uncertain\":true}')) WHERE state IN ('starting','running','stopping') RETURNING id,schedule_id";
+        #[cfg(not(unix))]
+        let settle = "UPDATE shell_execution INDEXED BY shell_active_schedule SET state='stopped',ended_at=?1,end_reason='previous_instance_interrupted',output_complete=0 WHERE state IN ('starting','running','stopping') RETURNING id,schedule_id";
+        let scheduled = tx
+            .prepare(settle)?
+            .query_map([now], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
+            })?
+            .filter_map(|row| match row {
+                Ok((id, Some(_))) => Some(Ok(id)),
+                Ok((_, None)) => None,
+                Err(err) => Some(Err(err)),
+            })
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for id in scheduled {
+            super::schedule::retire_oneshot(tx, &id)?;
+        }
+        tx.execute(
+            "UPDATE schedule INDEXED BY recovery_service_enabled SET next_at=unixepoch(?1) WHERE kind='service' AND enabled=1",
+            [now],
+        )?;
+        Ok::<_, StorageError>(preserved)
+    })?;
+    let report = timings.measure(ToolRepair, || repair_interrupted_tool_groups(tx, now))?;
+    timings.measure(Settlement, || {
+        tx.execute("UPDATE run INDEXED BY one_live_run SET state='stopped',stop_settlement_failure=NULL,ended_at=?1,stop_reason=COALESCE(stop_reason,'previous_instance_interrupted') WHERE state IN ('live','stopping') AND id NOT IN (SELECT value FROM json_each(?2))",params![now,preserved])?;
+        interrupt_previous_attempts(tx, now)?;
+        Ok::<_, StorageError>(())
+    })?;
+    timings.measure(DeliveryRepair, || {
+        tx.execute("UPDATE attachment_delivery INDEXED BY recovery_attachment_accepted SET status='held' WHERE status='accepted' AND (target_run_id IS NOT NULL OR json_extract(origin_json,'$.kind')='shell')",[])?;
+        tx.execute("UPDATE receipt INDEXED BY recovery_receipt_unsettled SET state='held',hold_reason='previous_instance_interrupted',updated_at=?1 WHERE state IN ('accepted','held') AND state='accepted'",[&now])?;
+        super::revisit::hand_off_tx(tx, None, "previous_instance_interrupted", None, now)?;
+        super::message_delivery::repair_terminal_tx(tx, now)
+    })?;
     Ok(report)
 }
 
@@ -901,7 +911,7 @@ mod exit_reason_tests {
         db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
         db.execute_batch("INSERT INTO app_meta(key,value) VALUES('compact.automatic_active.thread','{}'),('compact.automaticXactive.thread','unrelated');").unwrap();
         let tx = db.transaction().unwrap();
-        interrupt_previous_work(&tx, "now", false).unwrap();
+        interrupt_previous_work(&tx, "now", false, &mut Default::default()).unwrap();
         assert_eq!(
             tx.query_row(
                 "SELECT count(*) FROM app_meta WHERE key='compact.automatic_active.thread'",
@@ -930,7 +940,7 @@ mod exit_reason_tests {
             let tx = db.transaction().unwrap();
             match boundary {
                 "startup" => {
-                    interrupt_previous_work(&tx, "now", false).unwrap();
+                    interrupt_previous_work(&tx, "now", false, &mut Default::default()).unwrap();
                 }
                 "drained" => stop_drained_runs(
                     &tx,

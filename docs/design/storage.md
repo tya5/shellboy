@@ -853,3 +853,10 @@ upgrade. There is no second work registry or worker. Finalized history does not
 become startup work merely because it is retained. Outstanding deliveries and
 enabled services still need settlement; real tool-group repair may touch an
 affected path suffix, which must be repaired before reads or writes can see it.
+
+The aggregate `interrupted_work` startup-stage record includes the owner-side
+work and queueing. The same diagnostic record shape also reports the exclusive
+DB slices `interrupted_work_discovery`, `interrupted_work_capture` (including
+publication), `interrupted_work_settlement` (including commit),
+`interrupted_work_tool_repair`, and `interrupted_work_delivery_repair`. These
+are diagnostic names, not new client progress stages.

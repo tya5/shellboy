@@ -1000,7 +1000,13 @@ mod tests {
             let tx = db.transaction().unwrap();
             match boundary {
                 "startup" => {
-                    crate::control::state::interrupt_previous_work(&tx, "end", false).unwrap();
+                    crate::control::state::interrupt_previous_work(
+                        &tx,
+                        "end",
+                        false,
+                        &mut Default::default(),
+                    )
+                    .unwrap();
                 }
                 "stop" => crate::control::state::stop_drained_runs(
                     &tx,

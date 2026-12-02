@@ -295,9 +295,50 @@ pub(crate) struct ShutdownTrace {
     boundary: ShutdownBoundary,
     elapsed_ms: u64,
 }
+#[derive(Clone, Copy)]
+pub(crate) enum RecoveryStage {
+    Discovery,
+    Capture,
+    Settlement,
+    ToolRepair,
+    DeliveryRepair,
+}
+
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(untagged)]
+enum StartupStageName {
+    Stage(crate::shared::startup::StartupStage),
+    Recovery(&'static str),
+}
+
+#[derive(Default)]
+pub(crate) struct RecoveryTimings([std::time::Duration; 5]);
+
+impl RecoveryTimings {
+    pub(crate) fn measure<T>(&mut self, stage: RecoveryStage, work: impl FnOnce() -> T) -> T {
+        let start = std::time::Instant::now();
+        let result = work();
+        self.0[stage as usize] += start.elapsed();
+        result
+    }
+
+    pub(crate) fn record(self, diagnostics: &Diagnostics) {
+        const NAMES: [&str; 5] = [
+            "interrupted_work_discovery",
+            "interrupted_work_capture",
+            "interrupted_work_settlement",
+            "interrupted_work_tool_repair",
+            "interrupted_work_delivery_repair",
+        ];
+        for (name, elapsed) in NAMES.into_iter().zip(self.0) {
+            diagnostics.record_startup_stage_named(StartupStageName::Recovery(name), elapsed, None);
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Serialize)]
 pub(crate) struct StartupStageTrace {
-    pub stage: crate::shared::startup::StartupStage,
+    stage: StartupStageName,
     pub elapsed_ms: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub migration_version: Option<u32>,
@@ -1068,6 +1109,15 @@ impl Diagnostics {
         elapsed: std::time::Duration,
         migration_version: Option<u32>,
     ) {
+        self.record_startup_stage_named(StartupStageName::Stage(stage), elapsed, migration_version);
+    }
+
+    fn record_startup_stage_named(
+        &self,
+        stage: StartupStageName,
+        elapsed: std::time::Duration,
+        migration_version: Option<u32>,
+    ) {
         self.enqueue_record(Record {
             event: DiagnosticEvent::StartupStage,
             ids: DiagnosticIds::default(),
@@ -1662,6 +1712,31 @@ mod lineage_slow_tests {
 #[cfg(test)]
 mod startup_stage_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn recovery_timings_use_the_startup_record_without_new_fields() {
+        let root = tempfile::tempdir().unwrap();
+        let diagnostics = Diagnostics::start(root.path().into(), Logging::default());
+        RecoveryTimings::default().record(&diagnostics);
+        diagnostics.shutdown().await;
+        let body = std::fs::read_to_string(root.path().join("shellboy.log")).unwrap();
+        let expected = [
+            "discovery",
+            "capture",
+            "settlement",
+            "tool_repair",
+            "delivery_repair",
+        ];
+        assert_eq!(body.lines().count(), expected.len());
+        for (line, suffix) in body.lines().zip(expected) {
+            let row: serde_json::Value = serde_json::from_str(line).unwrap();
+            assert_eq!(row["event"], "startup_stage");
+            let trace = &row["startup_stage"];
+            assert_eq!(trace["stage"], format!("interrupted_work_{suffix}"));
+            assert_eq!(trace["elapsed_ms"], 0);
+            assert_eq!(trace.as_object().unwrap().len(), 3);
+        }
+    }
 
     #[tokio::test]
     async fn startup_trace_has_only_fixed_noncontent_fields() {

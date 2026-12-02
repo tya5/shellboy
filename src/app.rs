@@ -568,8 +568,15 @@ impl DataOwner {
         }
         progress(StartupStage::InterruptedWork, language, motion);
         let preserve_usage_waits = loaded.config.recovery.auto_retry_usage_limit;
+        let recovery_diagnostics = diagnostics.clone();
         let recovery = db
-            .call(move |connection| recover_previous_work(connection, &now, preserve_usage_waits))
+            .call(move |connection| {
+                let mut timings = crate::diagnostics::RecoveryTimings::default();
+                let result =
+                    recover_previous_work(connection, &now, preserve_usage_waits, &mut timings);
+                timings.record(&recovery_diagnostics);
+                result
+            })
             .await;
         diagnostics.record_startup_stage(
             StartupStage::InterruptedWork,
@@ -719,24 +726,30 @@ fn recover_previous_work(
     connection: &mut rusqlite::Connection,
     now: &str,
     preserve_usage_waits: bool,
+    timings: &mut crate::diagnostics::RecoveryTimings,
 ) -> Result<crate::control::state::RepairReport, StorageError> {
+    use crate::diagnostics::RecoveryStage::{Capture, Settlement};
     let tx = connection.transaction()?;
     let (has_thread_work, capture_failures) =
-        crate::control::interruption::capture_startup_interrupted_context(&tx, now)?;
+        crate::control::interruption::capture_startup_interrupted_context(&tx, now, timings)?;
     let mut report = if has_thread_work {
-        crate::control::state::interrupt_previous_work(&tx, now, preserve_usage_waits)?
+        crate::control::state::interrupt_previous_work(&tx, now, preserve_usage_waits, timings)?
     } else {
         crate::control::state::RepairReport::default()
     };
-    let capture_threads = crate::control::interruption::staged_capture_threads(&tx)?;
-    for thread in capture_threads {
-        crate::control::interruption::consume_staged_captures(&tx, &thread, now)?;
-    }
+    timings.measure(Capture, || {
+        let capture_threads = crate::control::interruption::staged_capture_threads(&tx)?;
+        for thread in capture_threads {
+            crate::control::interruption::consume_staged_captures(&tx, &thread, now)?;
+        }
+        Ok::<_, StorageError>(())
+    })?;
     let repair_failures = std::mem::take(&mut report.failures);
     report.failures = capture_failures;
     report
         .failures
         .extend(repair_failures.into_iter().take(32 - report.failures.len()));
+    timings.measure(Settlement, || {
     let queued = tx
         .prepare(STARTUP_QUEUED_SELECT)?
         .query_map([], |r| r.get::<_, String>(0))?
@@ -760,7 +773,8 @@ fn recover_previous_work(
     tx.execute(STARTUP_QUEUED_DELETE, [])?;
     tx.execute(STARTUP_WAIT_DELETE, [])?;
     tx.execute("DELETE FROM runtime_pin", [])?;
-    tx.commit()?;
+    tx.commit().map_err(StorageError::from)
+    })?;
     Ok(report)
 }
 
@@ -783,7 +797,9 @@ mod startup_range_tests {
                 }),
             )
             .unwrap();
-            let report = recover_previous_work(db, "2026-01-01T00:00:00Z", true).unwrap();
+            let report =
+                recover_previous_work(db, "2026-01-01T00:00:00Z", true, &mut Default::default())
+                    .unwrap();
             db.progress_handler(0, None::<fn() -> bool>).unwrap();
             assert!(report.failures.is_empty());
             count.load(Relaxed)

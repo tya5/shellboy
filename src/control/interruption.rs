@@ -437,29 +437,35 @@ fn recovery_threads(db: &Connection, settle: bool) -> rusqlite::Result<Vec<Recov
 pub(crate) fn capture_startup_interrupted_context(
     tx: &rusqlite::Transaction<'_>,
     at: &str,
+    timings: &mut crate::diagnostics::RecoveryTimings,
 ) -> Result<(bool, Vec<crate::diagnostics::ToolRepairFailure>), StorageError> {
-    let root_exists: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM app_meta WHERE key='root_revision')",
-        [],
-        |r| r.get(0),
-    )?;
-    if !root_exists {
-        let mut error = crate::protocol::ApiError::new(
-            crate::protocol::ErrorCode::SaveFailed,
-            "Global root revision metadata is missing at startup capture",
-        );
-        error.details = Some(json!({"stage":"startup_global_metadata"}));
-        return Err(error.into());
-    }
-    let threads = recovery_threads(tx, true)?;
-    let failures = capture_context(
-        tx,
-        at,
-        "previous_instance_interrupted",
-        "startup",
-        &threads,
-        true,
-    )?;
+    use crate::diagnostics::RecoveryStage::{Capture, Discovery};
+    let threads = timings.measure(Discovery, || {
+        let root_exists: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM app_meta WHERE key='root_revision')",
+            [],
+            |r| r.get(0),
+        )?;
+        if !root_exists {
+            let mut error = crate::protocol::ApiError::new(
+                crate::protocol::ErrorCode::SaveFailed,
+                "Global root revision metadata is missing at startup capture",
+            );
+            error.details = Some(json!({"stage":"startup_global_metadata"}));
+            return Err(error.into());
+        }
+        Ok::<_, StorageError>(recovery_threads(tx, true)?)
+    })?;
+    let failures = timings.measure(Capture, || {
+        capture_context(
+            tx,
+            at,
+            "previous_instance_interrupted",
+            "startup",
+            &threads,
+            true,
+        )
+    })?;
     Ok((!threads.is_empty(), failures))
 }
 
@@ -1123,9 +1129,10 @@ mod tool_snapshot_tests {
         db.execute("DELETE FROM app_meta WHERE key='root_revision'", [])
             .unwrap();
         let tx = db.transaction().unwrap();
-        let error = capture_startup_interrupted_context(&tx, "fatal-startup")
-            .unwrap_err()
-            .into_api_error();
+        let error =
+            capture_startup_interrupted_context(&tx, "fatal-startup", &mut Default::default())
+                .unwrap_err()
+                .into_api_error();
         assert_eq!(error.code, crate::protocol::ErrorCode::SaveFailed);
         let details = error.details.unwrap();
         assert_eq!(details["stage"], "startup_global_metadata");
@@ -1134,10 +1141,14 @@ mod tool_snapshot_tests {
             .unwrap();
         let tx = db.transaction().unwrap();
         assert_eq!(
-            capture_startup_interrupted_context(&tx, "all-skipped-without-global-root")
-                .unwrap_err()
-                .into_api_error()
-                .code,
+            capture_startup_interrupted_context(
+                &tx,
+                "all-skipped-without-global-root",
+                &mut Default::default()
+            )
+            .unwrap_err()
+            .into_api_error()
+            .code,
             crate::protocol::ErrorCode::SaveFailed
         );
         tx.rollback().unwrap();
