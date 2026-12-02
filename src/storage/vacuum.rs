@@ -101,6 +101,12 @@ pub(super) fn vacuum_directory(
         .busy_timeout(std::time::Duration::ZERO)
         .map_err(sqlite)?;
     if !dry_run {
+        if !was_clean {
+            // A rewrite can hide damage that was detectable in the original DB.
+            super::check_integrity(&connection, false, true).map_err(crate::app::storage_error)?;
+            #[cfg(test)]
+            crate::app::startup_crash_tests::crash_at("vacuum_after_dirty_check");
+        }
         // Fold the WAL first so the "before" size is the real file and the
         // WAL does not carry stale frames into the rewrite.
         let (busy, log, done) = checkpoint_truncate(&connection)?;
@@ -386,6 +392,19 @@ mod tests {
         let out = vacuum_directory(root.path(), true, &|_| Ok(1)).unwrap();
         assert_eq!(out["sufficient_space"], false);
         assert_eq!(out["filesystem_free_bytes"], 1);
+    }
+
+    #[test]
+    fn dirty_vacuum_refuses_corruption_before_rewrite() {
+        let root = tempfile::tempdir().unwrap();
+        let db = fixture(root.path());
+        db.execute_batch("CREATE TABLE bad(n CHECK(n>0)); PRAGMA ignore_check_constraints=ON; INSERT INTO bad VALUES(-1)").unwrap();
+        drop(db);
+        let path = root.path().join("shellboy.db");
+        let before = std::fs::read(&path).unwrap();
+        let error = vacuum_directory(root.path(), false, &real).unwrap_err();
+        assert!(error.message.contains("quick_check"));
+        assert_eq!(std::fs::read(path).unwrap(), before);
     }
 
     #[test]

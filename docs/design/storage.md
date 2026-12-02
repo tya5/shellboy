@@ -870,6 +870,7 @@ are diagnostic names, not new client progress stages.
 | Each recovery step (Turn, shell, schedule, tool, Run, attempt, attachment, receipt, Revisit, delivery, capture publication, compaction, Wait, pin) | No progress inside the transaction is durable on its own. | Same: the next start settles the original unresolved set; tool savepoint release is not an external commit. |
 | Recovery commit | SQLite rolls back the incomplete transaction; the next owner discovers and settles the unresolved facts. | The next start sees the settled states and committed capture, not another capture or uncertain side-effect replay. |
 | Ordinary WAL commits; auto, idle PASSIVE, and close TRUNCATE checkpoints | The marker remains dirty; only fully committed SQLite work is recovered. | The marker stays dirty; completed database work or checkpointing alone does not prove a clean close. |
+| Dirty VACUUM preflight `quick_check` | No explicit checkpoint or rewrite has started. | The marker remains dirty; the next owner must check again even if preflight passed. |
 | VACUUM's pre-checkpoint, rewrite, post-checkpoint, check, and SQLite close | After dirty publication, retain the startup check even if maintenance has not started. | The next owner still checks until successful maintenance publishes the inherited clean stamp. Errors and an inherited dirty marker never publish clean. |
 | Clean marker write and sync | The next start checks if the record is still dirty or partial. | An exact clean record means close completed; the next start may omit the automatic check. |
 
@@ -878,3 +879,9 @@ Boot identity is diagnostic only: the `owner_lock` startup row can include the
 Linux or macOS kernel boot UUID; Windows has no documented source that meets
 this diagnostic's contract and omits it. Equality is never a reason to skip a
 check. There is no in-DB quiet-time clean point.
+
+Other Core lock holders: normal startup marks the database dirty before opening
+the writer. `storage check` runs SQL in `query_only` mode on a writable handle
+for CHECK-constraint coverage, and does not stamp the marker. The inspection
+and RAG history readers open the conversation file read-only; standalone RAG
+and Docs indexes use separate stores and locks.

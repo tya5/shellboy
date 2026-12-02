@@ -40,7 +40,7 @@ async fn startup_crash_child() {
     let Some(root) = std::env::var_os(ROOT).map(PathBuf::from) else {
         return;
     };
-    if crash_selected("vacuum_in_progress") {
+    if crash_selected("vacuum_in_progress") || crash_selected("vacuum_after_dirty_check") {
         crate::storage::vacuum(
             Some(&root.join("config.toml")),
             Some(&root.join("data")),
@@ -184,5 +184,25 @@ async fn interrupted_vacuum_invalidates_clean_marker_and_forces_check() {
     assert!(logs.lines().any(|line| {
         let row: serde_json::Value = serde_json::from_str(line).unwrap();
         row["event"] == "startup_stage" && row["startup_stage"]["stage"] == "database_quick_check"
+    }));
+}
+
+#[tokio::test]
+async fn crash_after_dirty_vacuum_check_does_not_clear_startup_check() {
+    let root = fixture("");
+    abort_owner(root.path(), "vacuum_after_dirty_check");
+    let data = root.path().join("data");
+    let owner = DataOwner::start(
+        Some(root.path().join("config.toml")),
+        Some(data.clone()),
+        root.path().into(),
+    )
+    .await
+    .unwrap();
+    owner.shutdown().await.unwrap();
+    let logs = std::fs::read_to_string(data.join("logs/shellboy.log")).unwrap();
+    assert!(logs.lines().any(|line| {
+        let row: serde_json::Value = serde_json::from_str(line).unwrap();
+        row["startup_stage"]["stage"] == "database_quick_check"
     }));
 }
