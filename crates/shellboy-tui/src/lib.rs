@@ -3,6 +3,8 @@ pub mod history_extent;
 pub mod host;
 mod input_decoder;
 pub mod selected_history;
+#[path = "ui/terminal_guard.rs"]
+pub mod terminal_guard;
 #[path = "ui/terminal_input.rs"]
 pub mod terminal_input;
 #[path = "presentation/time_text.rs"]
