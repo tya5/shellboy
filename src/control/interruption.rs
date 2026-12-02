@@ -90,7 +90,7 @@ const RUN_SNAPSHOT: &str = r"SELECT json_object('run_id', id,
     'previous_state', state,
     'startup_state', 'stopped',
     'stop_reason', stop_reason)
-FROM run
+FROM run INDEXED BY one_live_run
 WHERE thread_id = ?1
 AND state IN ('live', 'stopping')
 ORDER BY created_at, id";
