@@ -18,6 +18,15 @@ pub enum MotionMode {
     On,
     Off,
 }
+#[derive(
+    Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Hash,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum PaletteMode {
+    #[default]
+    Dark,
+    Light,
+}
 /// Initialization observations, never saved as database state or events.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
