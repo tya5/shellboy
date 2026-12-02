@@ -1,11 +1,14 @@
 //! Shared data and pure projections for Shellboy.
 
+pub mod execution;
 pub mod input_source;
 pub mod layer;
 pub mod notification;
 pub mod origin;
 pub mod payload;
 pub mod plain_text;
+pub mod receipt;
+pub mod service;
 pub mod states;
 pub mod thread_filter;
 
