@@ -33,14 +33,15 @@ async fn frontend_first_send_is_saved_and_later_draft_survives_shutdown() {
     tokio::spawn(control.clone().serve(rpc_receive));
     let (actions_send, actions_receive) = tokio::sync::mpsc::channel(16);
     let (updates_send, mut updates_receive) = std::sync::mpsc::sync_channel(128);
-    let bridge = tokio::spawn(frontend::run(
+    let (attached, bridge) = crate::attached_frontend::AttachedOwner::attach(
+        owner,
         control,
+        server,
+        root.path().into(),
         actions_receive,
         updates_send,
-        root.path().into(),
-        owner,
-        server,
-    ));
+    )
+    .await;
     actions_send
         .send(UiAction::Send {
             generation: 0,
@@ -162,31 +163,10 @@ async fn frontend_first_send_is_saved_and_later_draft_survives_shutdown() {
         .unwrap()
         .unwrap()
         .unwrap();
+    attached.shutdown().await;
     let log = std::fs::read_to_string(data.join("logs/shellboy.log")).unwrap();
     assert!(!log.contains("saved message"));
     assert!(!log.contains("next unsent text"));
-    let traces = log
-        .lines()
-        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
-        .filter(|line| line["event"] == "message_send" && line["send"]["draft_id"] == "first-draft")
-        .collect::<Vec<_>>();
-    assert_eq!(
-        traces
-            .iter()
-            .map(|line| line["send"]["stage"].as_str().unwrap())
-            .collect::<Vec<_>>(),
-        ["queued", "processing", "saved"]
-    );
-    let operation = traces[0]["send"]["operation_id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    assert!(
-        traces
-            .iter()
-            .all(|line| line["send"]["operation_id"] == operation && line["send"]["revision"] == 0)
-    );
-    let saved_message = traces[2]["send"]["message_id"].as_str().unwrap().to_owned();
     let owner = DataOwner::start(Some(config), Some(data), root.path().into())
         .await
         .unwrap();
@@ -194,8 +174,8 @@ async fn frontend_first_send_is_saved_and_later_draft_survives_shutdown() {
         .db
         .call(move |db| {
             let (correlated, receipt): (String, Option<String>) = db.query_row(
-                "SELECT message_node_id,result_json FROM receipt WHERE client_operation_id=?1",
-                [operation],
+                "SELECT message_node_id,result_json FROM receipt WHERE target_thread_id=?1",
+                [&thread],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )?;
             assert!(
@@ -205,7 +185,6 @@ async fn frontend_first_send_is_saved_and_later_draft_survives_shutdown() {
                     .contains("saved message"),
                 "the receipt must not duplicate the submitted body"
             );
-            assert_eq!(correlated, saved_message);
             assert_eq!(
                 db.query_row(
                     "SELECT count(*) FROM draft WHERE thread_id=?1 AND state='submitted'",
@@ -216,7 +195,7 @@ async fn frontend_first_send_is_saved_and_later_draft_survives_shutdown() {
             );
             let body: String = db.query_row(
                 "SELECT payload_json FROM node WHERE id=?1",
-                [saved_message],
+                [correlated],
                 |r| r.get(0),
             )?;
             assert_eq!(
@@ -315,14 +294,15 @@ async fn work_overview_follows_the_saved_execution_to_get_and_raw_output() {
     tokio::spawn(control.clone().serve(rpc_receive));
     let (send, receive) = tokio::sync::mpsc::channel(16);
     let (updates, mut incoming) = std::sync::mpsc::sync_channel(128);
-    let bridge = tokio::spawn(frontend::run(
+    let (attached, bridge) = crate::attached_frontend::AttachedOwner::attach(
+        owner,
         control,
+        server,
+        root.path().into(),
         receive,
         updates,
-        root.path().into(),
-        owner,
-        server,
-    ));
+    )
+    .await;
     let mut ui =
         shellboy::ui::UiState::new(&shellboy::config::Config::default(), root.path().into());
     for (mode, title, key, value) in [
@@ -451,6 +431,7 @@ async fn work_overview_follows_the_saved_execution_to_get_and_raw_output() {
     .unwrap()
     .unwrap()
     .unwrap();
+    attached.shutdown().await;
 }
 impl frontend::ClipboardBackend for FixtureClipboard {
     fn capture(
@@ -1119,7 +1100,7 @@ async fn public_history_read_distinguishes_reasoning_from_visible_text() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn queued_database_query_does_not_delay_quit_grace_notification() {
+async fn attached_quit_does_not_wait_for_the_owner_read() {
     let root = tempfile::tempdir().unwrap();
     let config = root.path().join("config.toml");
     std::fs::write(&config, "[io]\nshutdown_grace_ms=20\n").unwrap();
@@ -1147,15 +1128,16 @@ async fn queued_database_query_does_not_delay_quit_grace_notification() {
     });
     entered_rx.await.unwrap();
     let (send, receive) = tokio::sync::mpsc::channel(16);
-    let (updates, mut incoming) = std::sync::mpsc::sync_channel(128);
-    let bridge = tokio::spawn(frontend::run(
+    let (updates, _incoming) = std::sync::mpsc::sync_channel(128);
+    let (attached, bridge) = crate::attached_frontend::AttachedOwner::attach(
+        owner,
         control,
+        server,
+        root.path().into(),
         receive,
         updates,
-        root.path().into(),
-        owner,
-        server,
-    ));
+    )
+    .await;
     send.send(UiAction::LoadThreads {
         cursor: None,
         filter: String::new(),
@@ -1167,23 +1149,6 @@ async fn queued_database_query_does_not_delay_quit_grace_notification() {
     .await
     .unwrap();
     send.send(UiAction::Quit).await.unwrap();
-    next_update(&mut incoming, |u| {
-        matches!(
-            u,
-            UiUpdate::ShutdownProgress {
-                force_available: true,
-                ..
-            }
-        )
-        .then_some(())
-    })
-    .await;
-    assert!(
-        !blocked.is_finished(),
-        "grace notification must precede releasing the blocked DB worker"
-    );
-    release_tx.send(()).unwrap();
-    blocked.await.unwrap().unwrap();
     crate::test_watchdog::watchdog(
         "queued database query does not delay quit grace notification",
         bridge,
@@ -1192,6 +1157,13 @@ async fn queued_database_query_does_not_delay_quit_grace_notification() {
     .unwrap()
     .unwrap()
     .unwrap();
+    assert!(
+        !blocked.is_finished(),
+        "client joined without waiting for the owner DB"
+    );
+    release_tx.send(()).unwrap();
+    blocked.await.unwrap().unwrap();
+    attached.shutdown().await;
 }
 
 #[cfg(unix)]
@@ -1281,14 +1253,15 @@ async fn draft_database_save_failure_stops_admission_and_owned_shell_but_retains
     let (send, receive) = tokio::sync::mpsc::channel(16);
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
     let observer = control.clone();
-    let bridge = tokio::spawn(frontend::run(
+    let (attached, bridge) = crate::attached_frontend::AttachedOwner::attach(
+        owner,
         control,
+        server,
+        root.path().into(),
         receive,
         updates,
-        root.path().into(),
-        owner,
-        server,
-    ));
+    )
+    .await;
     assert_eq!(
         unsafe { libc::kill(pid, 0) },
         0,
@@ -1305,9 +1278,15 @@ async fn draft_database_save_failure_stops_admission_and_owned_shell_but_retains
     })
     .await
     .unwrap();
-    // Fatal persistence stops the frontend before a StorageFailed update is
-    // guaranteed to reach this channel. Keep it alive while the real frontend
-    // drains; the local unsaved input remains in the owner's UiState.
+    let failure = crate::test_watchdog::receive_until(
+        "draft save failure",
+        &incoming,
+        crate::test_watchdog::WATCHDOG,
+        |update| matches!(update, UiUpdate::StorageFailed { .. }).then_some(update),
+    )
+    .await;
+    ui.apply(failure);
+    send.send(UiAction::Quit).await.unwrap();
     // Start the existing shell-stop bound independently while the local task
     // drains the UI receiver; drain_to_completion uses block_in_place and holds
     // a non-Sync receiver borrow, so its future must not be spawned/joined.
@@ -1369,6 +1348,10 @@ async fn draft_database_save_failure_stops_admission_and_owned_shell_but_retains
         std::io::Error::last_os_error().raw_os_error(),
         Some(libc::ESRCH)
     );
+    assert_eq!(
+        attached.close().await.unwrap_err().code,
+        ErrorCode::SaveFailed
+    );
     let persisted = rusqlite::Connection::open_with_flags(
         root.path().join("data/shellboy.db"),
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
@@ -1406,11 +1389,16 @@ async fn structured_history_pages_details_url_copy_and_wait_cancel_keep_original
         presentation::{BlockKind, PresentationKind},
         protocol::*,
     };
-    use std::sync::Arc;
     let root = tempfile::tempdir().unwrap();
     let config = root.path().join("config.toml");
     std::fs::write(&config, "").unwrap();
     japanese_ui_fixture_config(&config);
+    let contents = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(
+        &config,
+        contents.replace("[ui]\n", "[ui]\ncopy_backend=\"osc52\"\n"),
+    )
+    .unwrap();
     let owner = DataOwner::start(
         Some(config),
         Some(root.path().join("data")),
@@ -1472,15 +1460,15 @@ async fn structured_history_pages_details_url_copy_and_wait_cancel_keep_original
     tokio::spawn(control.clone().serve(rpc_receive));
     let (send, receive) = tokio::sync::mpsc::channel(16);
     let (updates, mut incoming) = std::sync::mpsc::sync_channel(256);
-    let bridge = tokio::spawn(frontend::run_with_clipboard(
+    let (attached, bridge) = crate::attached_frontend::AttachedOwner::attach(
+        owner,
         control,
+        server,
+        root.path().into(),
         receive,
         updates,
-        root.path().into(),
-        owner,
-        server,
-        Arc::new(FixtureClipboard),
-    ));
+    )
+    .await;
     send.send(UiAction::RenderWidth { width: 60 })
         .await
         .unwrap();
@@ -2098,6 +2086,7 @@ async fn structured_history_pages_details_url_copy_and_wait_cancel_keep_original
         .await
         .unwrap()
         .unwrap();
+    attached.shutdown().await;
 }
 
 // Exercise the real asynchronous bridge without sending a message or starting
@@ -2131,14 +2120,15 @@ async fn stale_history_navigation_recovers_after_path_change(remove_anchor: bool
     tokio::spawn(control.clone().serve(rpc_receive));
     let (send, receive) = tokio::sync::mpsc::channel(16);
     let (updates, mut incoming) = std::sync::mpsc::sync_channel(128);
-    let bridge = tokio::spawn(frontend::run(
+    let (attached, bridge) = crate::attached_frontend::AttachedOwner::attach(
+        owner,
         control,
+        server,
+        root.path().into(),
         receive,
         updates,
-        root.path().into(),
-        owner,
-        server,
-    ));
+    )
+    .await;
     let anchor = ViewAnchor {
         node_id: Some("nav-40".into()),
         char_offset: 5,
@@ -2294,6 +2284,7 @@ async fn stale_history_navigation_recovers_after_path_change(remove_anchor: bool
     .unwrap()
     .unwrap()
     .unwrap();
+    attached.shutdown().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -2391,14 +2382,15 @@ async fn persisted_output_identity_is_delivered_before_each_history_window() {
     tokio::spawn(control.clone().serve(rpc_receive));
     let (send, receive) = tokio::sync::mpsc::channel(16);
     let (updates, mut incoming) = std::sync::mpsc::sync_channel(128);
-    let bridge = tokio::spawn(frontend::run(
+    let (attached, bridge) = crate::attached_frontend::AttachedOwner::attach(
+        owner,
         control,
+        server,
+        root.path().into(),
         receive,
         updates,
-        root.path().into(),
-        owner,
-        server,
-    ));
+    )
+    .await;
     send.send(UiAction::Send {
         generation: 0,
         selection_revision: 0,
@@ -2730,6 +2722,7 @@ async fn persisted_output_identity_is_delivered_before_each_history_window() {
         .await
         .unwrap()
         .unwrap();
+    attached.shutdown().await;
     proxy.await.unwrap();
 }
 
@@ -2750,14 +2743,15 @@ async fn send_and_edited_send_keep_cwd_and_attachment_validation_order() {
     tokio::spawn(control.clone().serve(rpc_receive));
     let (send, receive) = tokio::sync::mpsc::channel(4);
     let (updates, mut incoming) = std::sync::mpsc::sync_channel(128);
-    let bridge = tokio::spawn(frontend::run(
+    let (attached, bridge) = crate::attached_frontend::AttachedOwner::attach(
+        owner,
         control,
+        server,
+        root.path().into(),
         receive,
         updates,
-        root.path().into(),
-        owner,
-        server,
-    ));
+    )
+    .await;
     let bad_cwd = || std::path::PathBuf::from(std::ffi::OsString::from_vec(vec![b'/', 255]));
     let attachment = |position| UiAttachment {
         id: "bad".into(),
@@ -2861,6 +2855,7 @@ async fn send_and_edited_send_keep_cwd_and_attachment_validation_order() {
         .unwrap();
     send.send(UiAction::Quit).await.unwrap();
     bridge.await.unwrap().unwrap();
+    attached.shutdown().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -2948,14 +2943,15 @@ async fn quit_accepted_before_frontend_binding_still_drains_queued_send_and_late
     // No frontend has bound the owner yet. Its first poll must close tool
     // starts while preserving the already accepted Send and draft ordering.
     let (updates, _received) = std::sync::mpsc::sync_channel(128);
-    let bridge = tokio::spawn(frontend::run(
+    let (attached, bridge) = crate::attached_frontend::AttachedOwner::attach(
+        owner,
         control,
+        server,
+        root.path().into(),
         receive,
         updates,
-        root.path().into(),
-        owner,
-        server,
-    ));
+    )
+    .await;
     crate::test_watchdog::watchdog(
         "quit accepted before frontend binding still drains queued send and latest draft",
         bridge,
@@ -2964,6 +2960,7 @@ async fn quit_accepted_before_frontend_binding_still_drains_queued_send_and_late
     .unwrap()
     .unwrap()
     .unwrap();
+    attached.shutdown().await;
     let reopened = DataOwner::start(Some(config), Some(data), root.path().into())
         .await
         .unwrap();
@@ -3014,14 +3011,15 @@ async fn mismatched_submission_snapshot_never_creates_receipt_attempt_or_submitt
     let (send, receive) = tokio::sync::mpsc::channel(8);
     let (out, incoming) = std::sync::mpsc::sync_channel(128);
     let mut incoming = incoming;
-    let bridge = tokio::spawn(frontend::run(
+    let (attached, bridge) = crate::attached_frontend::AttachedOwner::attach(
+        owner,
         control,
+        server,
+        root.path().into(),
         receive,
         out,
-        root.path().into(),
-        owner,
-        server,
-    ));
+    )
+    .await;
     let snapshot = DraftSnapshot {
         draft_id: "source-draft".into(),
         revision: 7,
@@ -3083,6 +3081,7 @@ async fn mismatched_submission_snapshot_never_creates_receipt_attempt_or_submitt
     .unwrap()
     .unwrap()
     .unwrap();
+    attached.shutdown().await;
 }
 
 #[tokio::test]

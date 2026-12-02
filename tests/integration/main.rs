@@ -3,6 +3,8 @@
 mod anthropic_messages;
 #[path = "../app_ipc.rs"]
 mod app_ipc;
+#[path = "../support/attached_frontend.rs"]
+pub(crate) mod attached_frontend;
 #[path = "../attachment_context.rs"]
 mod attachment_context;
 #[path = "../attachment_delivery.rs"]

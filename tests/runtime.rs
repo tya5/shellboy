@@ -2532,14 +2532,15 @@ async fn assert_background_notice(has_remaining_call: bool) {
     let serving = tokio::spawn(control.clone().serve(rpc_receive));
     let (actions, actions_receive) = mpsc::channel(16);
     let (updates, updates_receive) = std::sync::mpsc::sync_channel(128);
-    let bridge = tokio::spawn(shellboy::frontend::run(
+    let (attached, bridge) = crate::attached_frontend::AttachedOwner::attach(
+        owner,
         control.clone(),
+        local,
+        _directory.path().into(),
         actions_receive,
         updates,
-        _directory.path().into(),
-        owner,
-        local,
-    ));
+    )
+    .await;
     let accepted = start(&control).await;
     let mut ui = shellboy::ui::UiState::new(&control.store.config, _directory.path().into());
     for action in ui.select_thread(accepted.thread_id.clone()) {
@@ -2799,6 +2800,7 @@ async fn assert_background_notice(has_remaining_call: bool) {
         .unwrap()
         .unwrap()
         .unwrap();
+    attached.shutdown().await;
     crate::test_watchdog::watchdog("tests/runtime.rs: assert_background_notice", serving)
         .await
         .unwrap()

@@ -4,7 +4,6 @@ use serde_json::{Value, json};
 use shellboy::{
     app::DataOwner,
     control::Control,
-    frontend,
     ipc::LocalServer,
     ui::{
         self, UiAction, UiState, UiUpdate,
@@ -194,14 +193,15 @@ async fn recovery_retry_new_instruction_and_stop_keep_current_targets_and_saved_
         tokio::spawn(control.clone().serve(receive));
         let (sender, receiver) = ui::actions::channel(64);
         let (updates, incoming) = std::sync::mpsc::sync_channel(128);
-        let bridge = tokio::spawn(frontend::run(
+        let (attached, bridge) = crate::attached_frontend::AttachedOwner::attach(
+            owner,
             control.clone(),
+            server,
+            root.path().into(),
             receiver,
             updates,
-            root.path().into(),
-            owner,
-            server,
-        ));
+        )
+        .await;
         ui.insert("original-recovery-request-唯一", false);
         let actions = enter(&mut ui);
         deliver(&sender, actions);
@@ -390,6 +390,7 @@ async fn recovery_retry_new_instruction_and_stop_keep_current_targets_and_saved_
         .await
         .unwrap();
         bridge.await.unwrap().unwrap();
+        attached.shutdown().await;
         proxy.abort();
     }
 }
@@ -445,14 +446,15 @@ async fn multiple_calls_keep_source_order_numbers_commands_background_and_cancel
     tokio::spawn(control.clone().serve(receive));
     let (sender, receiver) = ui::actions::channel(64);
     let (updates, incoming) = std::sync::mpsc::sync_channel(256);
-    let bridge = tokio::spawn(frontend::run(
+    let (attached, bridge) = crate::attached_frontend::AttachedOwner::attach(
+        owner,
         control.clone(),
+        server,
+        root.path().into(),
         receiver,
         updates,
-        root.path().into(),
-        owner,
-        server,
-    ));
+    )
+    .await;
     ui.insert("three ordered tool calls", false);
     let actions = enter(&mut ui);
     deliver(&sender, actions);
@@ -790,5 +792,6 @@ async fn multiple_calls_keep_source_order_numbers_commands_background_and_cancel
     .await
     .unwrap();
     bridge.await.unwrap().unwrap();
+    attached.shutdown().await;
     proxy.abort();
 }
