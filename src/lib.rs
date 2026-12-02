@@ -57,6 +57,7 @@ pub mod storage;
 pub mod terminal_links;
 pub mod thread_export;
 pub mod thread_import;
+mod tui_host;
 
 pub(crate) mod tool_description;
 #[doc(hidden)]

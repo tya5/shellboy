@@ -16,6 +16,7 @@ use crate::thread_header as header;
 mod draft_images;
 mod draft_saver;
 mod history_reader;
+pub(crate) mod host;
 mod input_history;
 pub(crate) mod inspection_external;
 use crate::control::db::thread_lineage as lineage;
@@ -4103,7 +4104,8 @@ fn tool_preview_at(
 async fn presentation_work<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, ApiError> {
-    crate::blocking_projection::work(work).await
+    use host::Host;
+    crate::tui_host::Native::projection_work(work).await
 }
 #[derive(Clone, Copy)]
 enum NodePosition {
