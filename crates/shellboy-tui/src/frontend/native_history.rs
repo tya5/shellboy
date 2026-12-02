@@ -315,6 +315,7 @@ fn source_changed() -> ApiError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::protocol::HistoryDisplayRange;
 
     /// The saved-payload projection the TUI used before native extents: the
     /// parity oracle for the owner's display reads.
