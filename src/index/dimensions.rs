@@ -145,8 +145,7 @@ impl IndexService {
             ));
         }
         let client = self
-            .clients
-            .get(&connection)
+            .embedding_client(&connection, &self.clients.snapshot())
             .map_err(|e| err(ErrorCode::IoFailed, e.to_string()))?;
         let result = client
             .embeddings(

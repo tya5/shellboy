@@ -441,8 +441,8 @@ pub(crate) fn parse_file(bytes: &[u8], path: &Path) -> Result<Config, String> {
 }
 
 /// The `config.get` result. Blocking; `loaded` is what the owner parsed at startup.
-pub fn read(loaded: &Config) -> Result<Value, ApiError> {
-    let loaded = &loaded.current();
+pub fn read(startup: &Config) -> Result<Value, ApiError> {
+    let loaded = &startup.current();
     let source = loaded.source.as_ref().ok_or_else(no_source)?;
     let state = read_state(&source.path)?;
     let parsed = parse_file(&state.bytes, &source.path);
@@ -482,7 +482,7 @@ pub fn read(loaded: &Config) -> Result<Value, ApiError> {
         .chain(saved_fields.iter().flat_map(|f| f.keys()))
         .collect::<BTreeSet<_>>()
     {
-        let applies_at = applies_at(name, loaded.embedding.connection.as_deref());
+        let applies_at = applies_at(name);
         let pending_in_file = saved_fields
             .as_ref()
             .and_then(|saved| pending_in_file(name, effective_fields.get(name), saved.get(name)));
@@ -501,6 +501,38 @@ pub fn read(loaded: &Config) -> Result<Value, ApiError> {
     }
     let differing_fields = saved_fields.as_ref().map(|_| differences);
     let has_unadopted_changes = saved_fields.as_ref().map(|_| unadopted);
+    let embedding_connection = startup.embedding.connection.as_ref().map(|name| {
+        let (values, _) = view(startup);
+        let prefix = field_name(&["connections".to_owned(), name.clone()]);
+        let belongs = |field: &str| {
+            field == prefix
+                || field
+                    .strip_prefix(&prefix)
+                    .is_some_and(|rest| rest.starts_with('.'))
+        };
+        let initial = fields(startup);
+        let differences = saved_fields
+            .as_ref()
+            .map(|saved| changed_names(&initial, saved));
+        let states: BTreeMap<_, _> = initial
+            .keys()
+            .chain(saved_fields.iter().flat_map(|fields| fields.keys()))
+            .filter(|field| belongs(field))
+            .map(|field| {
+                (
+                    field,
+                    ConfigFieldState {
+                        applies_at: ConfigAppliesAt::Start,
+                        startup_consumer: Some(ConfigStartupConsumer::Owner),
+                        pending_in_file: differences
+                            .as_ref()
+                            .map(|names| names.binary_search(field).is_ok()),
+                    },
+                )
+            })
+            .collect();
+        json!({"name": name, "values": values["connections"][name], "field_state": states})
+    });
     let loaded_hash = source.content_hash.as_deref();
     let file_hash = state.present.then_some(state.hash.as_str());
     let (file_values, file_hidden, error) = match &parsed {
@@ -543,6 +575,7 @@ pub fn read(loaded: &Config) -> Result<Value, ApiError> {
         "differs": loaded_hash != file_hash,
         "differing_fields": differing_fields,
         "field_state": field_state,
+        "embedding_connection": embedding_connection,
         "has_unadopted_changes": has_unadopted_changes,
         "restart": {"all_fields_require_restart": false},
     }))
@@ -743,13 +776,12 @@ fn apply_runtime(
         }
         candidate = Some(effective);
     }
-    let embedding = runtime.and_then(|(loaded, _)| loaded.embedding.connection.as_deref());
     let mut hints = StartupHints::default();
     let mut applied = false;
     let mut entries = Vec::new();
     let mut names = Vec::new();
     for (name, saved, effective) in merge_deltas(&disk_names, &effective_names) {
-        let when = applies_at(name, embedding);
+        let when = applies_at(name);
         let live = is_live(when) && effective;
         if !saved && !live && plan.is_some() {
             continue;
@@ -809,7 +841,7 @@ fn apply_runtime(
         receipt.warning =
             replace_atomically(path, &state, edited.as_bytes(), before_replace, replace)?;
     }
-    if let (Some((loaded, clients)), Some(candidate)) = (runtime, candidate)
+    if let (Some((_, clients)), Some(candidate)) = (runtime, candidate)
         && applied
     {
         if !written {
@@ -818,7 +850,7 @@ fn apply_runtime(
                 return Err(conflict(&current.hash));
             }
         }
-        clients.adopt(&candidate, loaded.embedding.connection.as_deref());
+        clients.adopt(&candidate);
     }
     Ok(Applied {
         result: json!(receipt),
@@ -895,41 +927,25 @@ fn stage_live(owner: &Config, edits: &[ParsedEdit<'_>], path: &Path) -> Result<C
         }
     }
     for edit in edits {
-        if is_live(applies_at(
-            &edit.name,
-            owner.embedding.connection.as_deref(),
-        )) {
+        if is_live(applies_at(&edit.name)) {
             edit.apply(&mut doc, true)?;
         }
     }
     parse_candidate(doc.to_string().as_bytes(), path)
 }
 
-fn applies_at(name: &str, embedding: Option<&str>) -> ConfigAppliesAt {
+fn applies_at(name: &str) -> ConfigAppliesAt {
     use ConfigAppliesAt::*;
     match name {
         "default_connection" | "default_model" => Creation,
         "extra_instructions" => NextTurn,
         "docs.sources" => Save,
         "connections" => NextRun,
-        _ => {
-            let Some(rest) = name.strip_prefix("connections.") else {
-                return Start;
-            };
-            if embedding.is_some_and(|name| {
-                let name = Key::new(name).display_repr().into_owned();
-                rest == name
-                    || rest
-                        .strip_prefix(&name)
-                        .is_some_and(|suffix| suffix.starts_with('.'))
-            }) {
-                Start
-            } else {
-                NextRun
-            }
-        }
+        _ if name.starts_with("connections.") => NextRun,
+        _ => Start,
     }
 }
+
 fn startup_consumer(field: &str, when: ConfigAppliesAt) -> Option<ConfigStartupConsumer> {
     (when == ConfigAppliesAt::Start).then_some(if field.starts_with("ui.") {
         ConfigStartupConsumer::Tui

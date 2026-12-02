@@ -59,15 +59,9 @@ impl HttpClients {
         self.current.read().unwrap().clone()
     }
     /// Called under config_write, after durable replacement and before releasing it.
-    pub(crate) fn adopt(&self, config: &Config, embedding: Option<&str>) {
+    pub(crate) fn adopt(&self, config: &Config) {
         let previous = self.snapshot();
-        let mut connections = config.connections.clone();
-        // The index profile key belongs to the startup embedding definition.
-        if let Some(name) = embedding
-            && let Some(connection) = previous.connections.get(name)
-        {
-            connections.insert(name.to_owned(), connection.clone());
-        }
+        let connections = config.connections.clone();
         let entries = connections
             .iter()
             .map(|(name, connection)| {

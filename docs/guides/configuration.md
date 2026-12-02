@@ -115,7 +115,7 @@ shellboy credentials clear --connection proxy
   receipt keeps only a digest salted with a random value that exists while the owner runs), and the key is never accepted as a command-line argument: it comes from standard input (a terminal
   is refused so it is not echoed). A pasted key does not appear in `config.toml`, so its `content_hash` is unchanged.
 - **The connection must exist.** `credentials set` needs the name in the configuration file (add it with
-  `config set` first). Stored keys are looked up on the next request. Adopted conversation definitions apply from the next Run; the running embedding connection retains restart semantics. `credentials clear` also removes the entry of a connection that is gone.
+  `config set` first). Stored keys are looked up on the next request. Adopted conversation definitions apply from the next Run; embedding keeps its startup copy. `credentials clear` also removes the entry of a connection that is gone.
 - **`config get` states the source** per connection under `loaded.credential_source` (what this owner would use now)
   and `file.credential_source` (the file's connections): `env`, `stored` or `none`. It states presence, not that the
   key works. `credentials_file` says whether the file exists and parses. On Unix it warns if the opened file has broader permissions than `0600` or belongs to another user; inspection does not modify the file or block normal use. A hand edit of `credentials.toml` is used by
@@ -147,9 +147,9 @@ shellboy config set --expected-hash HASH --set default_model=my-model
 `config adopt` validates the whole file, rejects a stale hash, and publishes its live settings without rewriting it. There is no automatic reload. `config set` saves and applies only the named edits. Adopt a hand-added connection before setting its individual fields, or explicitly set the whole connection definition. You can unset a saved-only nested field without adopting the connection.
 
 - **At creation:** `default_connection` and `default_model` supply defaults for new root Threads; existing Threads keep their selections.
-- **Next Run:** ordinary connection definitions apply to the next Run. Already-started Runs keep their connection generation.
+- **Next Run:** conversation connection definitions apply to the next Run, even when embedding uses the same name. Already-started Runs keep their connection generation.
 - **Next Turn:** `extra_instructions` applies to the next fresh Turn, not a continuation or retry.
-- **At start:** startup settings and the pinned embedding definition still require [reopening the relevant process](#decide-whether-to-reopen-the-tui-or-restart-the-owner). **At save:** Docs sources keep their separate registry behavior.
+- **At start:** startup settings and the embedding consumer's own copy of its connection definition still require [reopening the relevant process](#decide-whether-to-reopen-the-tui-or-restart-the-owner). `config get` reports that copy separately in `embedding_connection`, with redacted values and its own `field_state`. **At save:** Docs sources keep their separate registry behavior.
 - **Credentials stay out of `config.toml`.** Use the environment, or the stored key above. `config get` never returns the value of `headers`, `extra_headers`,
   `extra_body` or `shell.env`, only names, and hides any credential-looking `base_url` path part or name. Each
   hidden field is listed in `redacted_fields`. `api_key_env` takes a variable name; a value that looks like a
@@ -322,7 +322,7 @@ If you supply the key through `SHELLBOY_PROXY_API_KEY`, every model-started shel
 
 `base_url` is the HTTP(S) API root; Shellboy appends the selected conversation path (`/responses`, `/chat/completions`, or `/messages`), `/models`, or `/embeddings`. URLs containing username/password, query, fragment, or an already appended endpoint suffix are rejected. `api_key_env` is the **name** of an environment variable; its value is read immediately before sending a request. By default it is sent as `Authorization: Bearer ...`. Optional `api_key_header` sends that value **unchanged**, without a Bearer prefix, in the named header instead (for example `x-api-key`, Azure's `api-key`, or a gateway-specific name). This setting works for every dialect; without `api_key_env` it carries a key stored with `credentials set`. Unset, empty, or newline-containing credential values are errors. Header names must be valid HTTP tokens, at most 256 bytes, and cannot be transport-owned names.
 
-`connections.<name>.models.include` and `.exclude` optionally filter the connection's model list for the CLI, TUI, and IPC clients. Omit `include` to start with all models; `include = []` starts with none. Then remove every ID that matches an `exclude` pattern. An empty or no-match result is valid. Matching is case-sensitive and covers the whole provider ID: `*` matches zero or more characters, `?` matches one Unicode character, and every other character is literal. Each list may contain at most 64 patterns of 1–256 UTF-8 bytes, without whitespace or control characters. Invalid patterns are rejected when validating configuration. List filters do not affect explicit model selection or request routing, and edits use the existing connection rules: ordinary connection edits apply live, while edits to the active embedding connection report `restart_required`. A named `connection test` still tests the saved configuration and reports the unfiltered provider catalog.
+`connections.<name>.models.include` and `.exclude` optionally filter the connection's model list for the CLI, TUI, and IPC clients. Omit `include` to start with all models; `include = []` starts with none. Then remove every ID that matches an `exclude` pattern. An empty or no-match result is valid. Matching is case-sensitive and covers the whole provider ID: `*` matches zero or more characters, `?` matches one Unicode character, and every other character is literal. Each list may contain at most 64 patterns of 1–256 UTF-8 bytes, without whitespace or control characters. Invalid patterns are rejected when validating configuration. List filters do not affect explicit model selection or request routing, and edits use the existing connection rules: edits apply to the conversation side from the next Run; embedding retains its start copy. A named `connection test` still tests the saved configuration and reports the unfiltered provider catalog.
 
 `connections.<name>.headers` is an optional HTTP header dictionary. Names must be unique ignoring case, and invalid control characters in values are rejected. The header selected by `api_key_env`/`api_key_header` cannot also appear in `headers` or `extra_headers`, even under different capitalization. Prefer environment-variable references to writing secrets directly in headers. `default_effort` is an optional nonempty string accepted by the endpoint. There is no built-in catalog of model capacity or effort support.
 
@@ -488,7 +488,7 @@ Each connection selects `api = "responses"` (the default),
 not its final endpoint: Shellboy appends `/responses`, `/chat/completions` or
 `/messages` for conversations and summaries.
 Catalog (`/models`) and embedding (`/embeddings`) paths are unchanged. A dialect edit through `config set` applies
-from the next Run, except for the running embedding connection. Hand edits to ordinary connections require `config adopt` or an owner restart.
+for conversation from the next Run. The embedding consumer keeps its startup copy. Hand edits to ordinary connections require `config adopt` or an owner restart.
 No automatic protocol fallback is tried.
 
 ```toml
@@ -640,7 +640,7 @@ Eligible failures can retry after partial output, including reasoning items and 
 
 For a small input whose body source is fully consumed, nine silent header waits at the default 120 seconds plus backoff delays of 1+2+4+8+16+32+60+60=183 seconds take up to about 1,263 seconds (21 minutes). If headers arrive but each body then stalls for 600 seconds, the same attempts can take about 5,583 seconds (93 minutes), plus header time. These are examples rather than total deadlines: received data or Retry-After can extend the wait. Large-input early reduction and repeated unconsumed-source failures can end these sequences earlier. Adjust `response_header_timeout_ms`, `stream_idle_timeout_ms` and `response_max_retries` to control each part. Stalled error-body reception on HTTP 429 or 5xx is also retryable.
 
-The consecutive conversation budget is separate from the summary budget. Embedding and model-list retry policy is unchanged. Connection retry-policy edits through `config set` apply from the next Run (except the embedding connection). Hand edits to ordinary connections require `config adopt` or an owner restart. Duplicate billing cannot be prevented when the upstream processed a request but its connection failed. Failures and retries are recorded in existing attempts, and partially received text is preserved. Tool calls are not executed before adoption of the final response.
+The consecutive conversation budget is separate from the summary budget. Embedding and model-list retry policy is unchanged. Connection retry-policy edits through `config set` apply to conversation from the next Run. Embedding keeps its startup copy. Hand edits to ordinary connections require `config adopt` or an owner restart. Duplicate billing cannot be prevented when the upstream processed a request but its connection failed. Failures and retries are recorded in existing attempts, and partially received text is preserved. Tool calls are not executed before adoption of the final response.
 
 ## HTTP(S) proxies and exclusions
 
@@ -678,7 +678,7 @@ See [reqwest proxy behavior](https://docs.rs/reqwest/0.13.5/reqwest/#proxies) an
 
 - **TUI startup settings** such as `ui.bell` and `ui.language`: reopen the TUI.
   Leave the owner running.
-- **Owner startup settings** such as the active embedding connection: restart
+- **Owner startup settings** such as the embedding consumer’s copy of its connection: restart
   the owner. Reopening the TUI alone does not apply them.
 
 To change the model for an existing Thread, use `thread set`, not a startup default.

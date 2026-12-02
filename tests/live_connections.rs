@@ -1173,3 +1173,45 @@ async fn restoring_saved_owner_setting_with_tui_edit_only_requires_tui_reopen() 
     .await
     .unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn adopted_shared_connection_updates_conversation_but_not_startup_embedding() {
+    crate::test_watchdog::watchdog("adopt shared connection", async {
+        let root = tempfile::tempdir().unwrap();
+        let (old, mut old_requests, old_server) = proxy().await;
+        let (new, mut new_requests, new_server) = proxy().await;
+        let path = root.path().join("config.toml");
+        let config = |url: &str| format!("default_connection='fixture'\ndefault_model='conversation'\n[connections.fixture]\nbase_url={url:?}\n[embedding]\nconnection='fixture'\nmodel='embedding'\n");
+        std::fs::write(&path, config(&old)).unwrap();
+        let owner = shellboy::app::DataOwner::start(Some(path.clone()), Some(root.path().join("data")), root.path().into()).await.unwrap();
+        let control = Control::new(&owner, root.path().into());
+        let target = thread(&control).await;
+        std::fs::write(&path, config(&new)).unwrap();
+        let get = || request(&control, Command::ConfigGet(ConfigGetArgs {}));
+        let saved = get().await;
+        request(&control, Command::ConfigAdopt(shellboy::protocol::ConfigAdoptArgs {
+            expected_hash: saved["file"]["content_hash"].as_str().unwrap().into(),
+        })).await;
+        let effective = get().await;
+        let field = "connections.fixture.base_url";
+        assert_eq!(effective["field_state"][field], json!({"applies_at":"next Run","pending_in_file":false,"startup_consumer":null}));
+        assert_eq!(effective["embedding_connection"]["field_state"][field], json!({"applies_at":"at start","pending_in_file":true,"startup_consumer":"owner"}));
+        send(&control, &target, "use the adopted endpoint").await;
+        let chat = incoming(&control, &mut new_requests).await;
+        assert_eq!(chat.body["model"], "conversation");
+        chat.reply.send((200, answer("updated conversation"))).unwrap();
+        completed_run(&control, &target).await;
+
+        let probe = request(&control, Command::IndexProbe(Default::default()));
+        let backend = async {
+            let embedding = incoming(&control, &mut old_requests).await;
+            assert_eq!(embedding.body["model"], "embedding");
+            embedding.reply.send((200, json!({"data":[{"index":0,"embedding":[0.5,0.5]}]}))).unwrap();
+        };
+        let (_, ()) = tokio::join!(probe, backend);
+        control.shutdown().await.unwrap();
+        owner.shutdown().await.unwrap();
+        old_server.abort();
+        new_server.abort();
+    }).await.unwrap();
+}
