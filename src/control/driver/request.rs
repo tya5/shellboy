@@ -512,16 +512,29 @@ mod instruction_header_tests {
 #[cfg(test)]
 mod extra_instruction_request_tests {
     use super::*;
-    #[test]
-    fn extra_instructions_keep_global_prefix_separate_from_thread_role_and_stable() {
-        let mut head: CapturedHead = serde_json::from_value(json!({
-            "extra": [{"path":"/client.md","body":"client marker"},{"path":"/user.md","body":"common marker"}],
-            "local":"thread role"
-        })).unwrap();
-        let path = std::path::Path::new("/AGENTS.md");
+    #[tokio::test]
+    async fn extra_instructions_keep_global_prefix_separate_from_thread_role_and_stable() {
+        use crate::instructions::{InstructionLoader, static_layers};
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("AGENTS.md");
+        let client = root.path().join("client.md");
+        let common = root.path().join("common.md");
+        std::fs::write(&client, "client marker").unwrap();
+        std::fs::write(&common, "common marker").unwrap();
+        let loader = InstructionLoader::new(&crate::config::Config::default());
         for role in ["thread role", "different role"] {
-            head.local = Some(role.into());
-            let items = leading_items(path, Some(&head), Some(CORE_PREAMBLE)).unwrap();
+            std::fs::write(&path, role).unwrap();
+            let (head, _) = loader
+                .prepare_head(
+                    root.path().into(),
+                    path.clone(),
+                    static_layers(&[client.clone(), common.clone()]),
+                    vec![],
+                    CORE_PREAMBLE,
+                )
+                .await
+                .unwrap();
+            let items = leading_items(&path, Some(&head), Some(CORE_PREAMBLE)).unwrap();
             let position = |marker: &str| {
                 items
                     .iter()

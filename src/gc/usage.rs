@@ -149,12 +149,17 @@ mod tests {
         db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
     }
 
+    fn layer_source(text: &str) -> String {
+        serde_json::to_string(&crate::instructions::LayerSource::Text { text: text.into() })
+            .unwrap()
+    }
+
     fn seed(db: &Connection) {
+        db.execute("INSERT INTO instruction_layer(owner,id,registration_id,layer_order,source_json) VALUES('user','fixture','first',0,?1)", [layer_source("日本語")]).unwrap();
         db.execute_batch(r#"
 INSERT INTO node(id,kind,created_at,payload_json,payload_bytes)VALUES('n','message','now','{"text":"日本語🌿"}',999);
 INSERT INTO output_item(attempt_id,ordinal,item_type,status,payload_json,node_id)VALUES('a',0,'message','completed','{"text":"audit 日本語"}','n');
 INSERT INTO instruction_snapshot(id,source_path,content_hash,body,created_at)VALUES('i','/fixture','hash','instructions 日本語'||char(0)||'tail','now');
-INSERT INTO instruction_layer(owner,id,registration_id,layer_order,source_json) VALUES('user','fixture','first',0,'{"kind":"text","text":"日本語"}');
 INSERT INTO draft(id,revision,body_json,state,updated_at)VALUES('d',0,'{"text":"draft 🌿"}','editing','now');
 INSERT INTO model_attempt(kind,thread_id,id,turn_id,generation,selection_revision,profile_id,model_id,reasoning_epoch,state,input_manifest_json,error_json,usage_json,started_at)VALUES('conversation','t','a','u',0,0,'p','m',0,'completed','["日本語"]',NULL,'{"tokens":2}','now');
 INSERT INTO event(id,kind,source_json,target_thread_id,payload_ref_json,created_at)VALUES('e','fixture','{"source":"日本語"}','t','{"payload":"🌿"}','now');
@@ -203,7 +208,12 @@ INSERT INTO app_meta(key,value)VALUES('summary.part.fixture','summary 日本語'
         let before = logical_usage(&db).unwrap().total();
         {
             let tx = db.transaction().unwrap();
-            tx.execute_batch("UPDATE instruction_layer SET source_json='{\"kind\":\"text\",\"text\":\"changed\"}', registration_id='replacement'; UPDATE node SET payload_json=NULL,payload_bytes=0; UPDATE output_item SET payload_json='{\"type\":\"tombstone\"}'; DELETE FROM output_chunk; UPDATE managed_file SET state='deleted'; UPDATE model_attempt SET error_json='{\"error\":\"日本語\"}'; UPDATE operation_receipt SET result_ref_json=NULL,reserved_bytes=0; DELETE FROM app_meta WHERE key LIKE 'index.%'; UPDATE index_space SET dimension=11 WHERE id='s1'; DELETE FROM embedding_chunk WHERE id='c3';").unwrap();
+            tx.execute(
+                "UPDATE instruction_layer SET source_json=?1, registration_id='replacement'",
+                [layer_source("changed")],
+            )
+            .unwrap();
+            tx.execute_batch("UPDATE node SET payload_json=NULL,payload_bytes=0; UPDATE output_item SET payload_json='{\"type\":\"tombstone\"}'; DELETE FROM output_chunk; UPDATE managed_file SET state='deleted'; UPDATE model_attempt SET error_json='{\"error\":\"日本語\"}'; UPDATE operation_receipt SET result_ref_json=NULL,reserved_bytes=0; DELETE FROM app_meta WHERE key LIKE 'index.%'; UPDATE index_space SET dimension=11 WHERE id='s1'; DELETE FROM embedding_chunk WHERE id='c3';").unwrap();
             assert_reference(&tx);
             assert_ne!(logical_usage(&tx).unwrap().total(), before);
             tx.rollback().unwrap();

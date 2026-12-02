@@ -89,13 +89,12 @@ fn observed(layer: &Layer, thread: Option<&str>, readonly: bool) -> Value {
     value
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-#[repr(u8)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Stage {
-    Configured = 0,
-    Global = 1,
-    Project = 2,
-    Thread = 3,
+    Configured,
+    Global,
+    Project,
+    Thread,
 }
 
 impl Stage {
@@ -108,8 +107,17 @@ impl Stage {
         }
     }
 
-    fn stages(exact: Option<&str>) -> impl Iterator<Item = Self> {
-        Self::ORDER.into_iter().filter(move |stage| {
+    fn cursor_tag(self) -> u8 {
+        match self {
+            Self::Configured => 0,
+            Self::Global => 1,
+            Self::Project => 2,
+            Self::Thread => 3,
+        }
+    }
+
+    fn stages(order: &[Self], exact: Option<&str>) -> impl Iterator<Item = Self> {
+        order.iter().copied().filter(move |stage| {
             matches!(stage, Self::Configured | Self::Global) || stage.scope(exact).is_some()
         })
     }
@@ -266,8 +274,8 @@ impl Control {
                 let cursor = PageCursor::decode(token, &scope, "", 0, None)?;
                 let (tag, order, id, owner): (u8, i64, String, String) =
                     serde_json::from_str(&cursor.last_sort_key).map_err(|_| expired())?;
-                let stage = Stage::stages(args.thread_id.as_deref())
-                    .find(|stage| *stage as u8 == tag)
+                let stage = Stage::stages(&Stage::ORDER, args.thread_id.as_deref())
+                    .find(|stage| stage.cursor_tag() == tag)
                     .ok_or_else(expired)?;
                 Ok::<_, ApiError>((stage, order, id, owner))
             })
@@ -284,6 +292,7 @@ impl Control {
                 move |db| {
                     Ok(layer_page(
                         db,
+                        &Stage::ORDER,
                         exact.as_deref(),
                         static_layers,
                         anchor.as_ref(),
@@ -301,7 +310,7 @@ impl Control {
                     scope,
                     filter: String::new(),
                     last_sort_key: serde_json::to_string(&(
-                        *stage as u8,
+                        stage.cursor_tag(),
                         layer.order,
                         &layer.id,
                         &layer.owner,
@@ -334,6 +343,7 @@ impl Control {
 
 fn layer_page(
     db: &Connection,
+    traversal: &[Stage],
     exact: Option<&str>,
     configured: Vec<Layer>,
     anchor: Option<&Anchor>,
@@ -344,10 +354,8 @@ fn layer_page(
         .transpose()?;
     let mut page = Vec::with_capacity(fetch);
     // Segments preserve effective order without sorting or reading the other scopes.
-    for stage in Stage::stages(exact) {
-        if anchor.is_some_and(|key| stage < key.0) {
-            continue;
-        }
+    let stages = Stage::stages(traversal, exact);
+    for stage in stages.skip_while(|stage| anchor.is_some_and(|key| *stage != key.0)) {
         let after = anchor.filter(|key| stage == key.0);
         let left = fetch - page.len();
         if left == 0 {
@@ -393,4 +401,51 @@ fn encode(value: impl serde::Serialize) -> Result<Value, ApiError> {
         ErrorCode::InvalidState,
         "Cannot encode instruction layers",
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::instructions::LayerSource;
+
+    #[test]
+    fn continuation_follows_reordered_traversal_without_skips_or_repeats() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        db.execute("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('t','/','/AGENTS.md','fixture','fixture','1')", []).unwrap();
+        let source = serde_json::to_string(&LayerSource::Text {
+            text: "fixture".into(),
+        })
+        .unwrap();
+        for (thread, id) in [(None, "global"), (Some("t"), "local")] {
+            db.execute("INSERT INTO instruction_layer(thread_id,owner,id,registration_id,layer_order,source_json) VALUES(?1,'fixture',?2,?2,0,?3)", params![thread,id,source]).unwrap();
+        }
+        let configured = crate::instructions::static_layers(&[PathBuf::from("configured.md")]);
+        let configured_id = configured[0].id.clone();
+        let order = [
+            Stage::Project,
+            Stage::Global,
+            Stage::Thread,
+            Stage::Configured,
+        ];
+        let mut anchor = None;
+        let mut ids = Vec::new();
+        for _ in &order {
+            let rows = layer_page(
+                &db,
+                &order,
+                Some("t"),
+                configured.clone(),
+                anchor.as_ref(),
+                2,
+            )
+            .unwrap();
+            let (stage, row) = &rows[0];
+            ids.push(row.id.clone());
+            anchor =
+                (rows.len() > 1).then(|| (*stage, row.order, row.id.clone(), row.owner.clone()));
+        }
+        assert_eq!(ids, ["agents", "global", "local", &configured_id]);
+        assert!(anchor.is_none());
+    }
 }
