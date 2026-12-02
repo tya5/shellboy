@@ -3182,6 +3182,16 @@
         "differs": {
           "type": "boolean"
         },
+        "embedding_connection": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/StartupEmbeddingConnection"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "field_state": {
           "additionalProperties": {
             "$ref": "#/definitions/ConfigFieldState"
@@ -15464,6 +15474,26 @@
       ],
       "type": "object"
     },
+    "StartupEmbeddingConnection": {
+      "properties": {
+        "field_state": {
+          "additionalProperties": {
+            "$ref": "#/definitions/ConfigFieldState"
+          },
+          "type": "object"
+        },
+        "name": {
+          "type": "string"
+        },
+        "values": true
+      },
+      "required": [
+        "name",
+        "values",
+        "field_state"
+      ],
+      "type": "object"
+    },
     "StatusArgs": {
       "additionalProperties": false,
       "properties": {
@@ -19599,6 +19629,16 @@
         },
         "differs": {
           "type": "boolean"
+        },
+        "embedding_connection": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/StartupEmbeddingConnection"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "field_state": {
           "additionalProperties": {
