@@ -485,8 +485,7 @@ pub fn read(loaded: &Config) -> Result<Value, ApiError> {
         let applies_at = applies_at(name, loaded.embedding.connection.as_deref());
         let pending_in_file = saved_fields
             .as_ref()
-            .filter(|_| name.as_str() != "data_dir")
-            .map(|saved| differs(effective_fields.get(name), saved.get(name)));
+            .and_then(|saved| pending_in_file(name, effective_fields.get(name), saved.get(name)));
         if pending_in_file == Some(true) {
             differences.push(name);
             unadopted |= is_live(applies_at);
@@ -577,6 +576,11 @@ fn differs(before: Option<&Leaf>, after: Option<&Leaf>) -> bool {
     let nothing = |value: &Value| value.is_null() || value.as_object().is_some_and(Map::is_empty);
     old != new && !(nothing(old) && nothing(new))
 }
+fn pending_in_file(name: &str, effective: Option<&Leaf>, saved: Option<&Leaf>) -> Option<bool> {
+    // The selected data directory can be overridden by the startup caller.
+    (name != "data_dir").then(|| differs(effective, saved))
+}
+
 /// What a finished `config.set` reports. `fields` holds names only, for the record.
 #[derive(Debug)]
 pub struct Applied {
@@ -693,18 +697,16 @@ fn apply_runtime(
     let mut effective_names = Vec::new();
     let mut candidate = None;
     if let Some((loaded, clients)) = runtime {
-        let snapshot = clients.snapshot();
-        let mut owner = loaded.clone();
-        owner.connections = snapshot.connections.clone();
-        owner.default_connection = snapshot.default_connection.clone();
-        owner.default_model = snapshot.default_model.clone();
-        owner.extra_instructions = snapshot.extra_instructions.clone();
+        let owner = loaded.with_generation(&clients.snapshot());
         validate_required_connections(&owner, &after)?;
         let mut effective = match &plan {
-            Some(edits) => stage_live(&owner, edits, path)?,
+            Some(edits) => {
+                let staged = stage_live(&owner, edits, path)?;
+                validate_required_connections(&owner, &staged)?;
+                staged
+            }
             None => after,
         };
-        validate_required_connections(&owner, &effective)?;
         for connection in effective.connections.values_mut() {
             connection.credentials_file = Some(crate::credential_store::path_beside(path));
             connection.stored_keys = loaded.stored_keys.clone();
@@ -734,7 +736,11 @@ fn apply_runtime(
             continue;
         }
         let consumer = runtime.and_then(|_| startup_consumer(name, when));
-        hints.record(consumer);
+        let restart_required = consumer.is_some()
+            && pending_in_file(name, owner_fields.get(name), after_fields.get(name)) == Some(true);
+        if restart_required {
+            hints.record(consumer);
+        }
         applied |= live;
         let pair = if saved {
             (
@@ -748,7 +754,11 @@ fn apply_runtime(
         entries.push(ChangeRow::new(
             name,
             pair,
-            runtime.map(|_| (live, consumer)),
+            runtime.map(|_| Activation {
+                live,
+                consumer,
+                restart_required,
+            }),
         ));
     }
     let mut receipt = EditReceipt {
@@ -961,11 +971,17 @@ struct ChangeRow<'a> {
     value: Option<Value>,
 }
 
+struct Activation {
+    live: bool,
+    consumer: Option<ConfigStartupConsumer>,
+    restart_required: bool,
+}
+
 impl<'a> ChangeRow<'a> {
     fn new(
         field: &'a str,
         (before, after): (Option<Option<&Leaf>>, Option<&Leaf>),
-        activation: Option<(bool, Option<ConfigStartupConsumer>)>,
+        activation: Option<Activation>,
     ) -> Self {
         let project = |leaf: Option<&Leaf>| leaf.map_or((Value::Null, false), shown);
         let previous = before.map(project);
@@ -974,9 +990,11 @@ impl<'a> ChangeRow<'a> {
         Self {
             field,
             sensitive,
-            restart_required: activation.is_none_or(|(_, consumer)| consumer.is_some()),
-            applied_to_running_owner: activation.map(|(live, _)| live),
-            startup_consumer: activation.map(|(_, consumer)| consumer),
+            restart_required: activation
+                .as_ref()
+                .is_none_or(|activation| activation.restart_required),
+            applied_to_running_owner: activation.as_ref().map(|activation| activation.live),
+            startup_consumer: activation.map(|activation| activation.consumer),
             previous: if sensitive {
                 None
             } else {

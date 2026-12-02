@@ -674,7 +674,7 @@ See [reqwest proxy behavior](https://docs.rs/reqwest/0.13.5/reqwest/#proxies) an
 
 ### Decide whether to reopen the TUI or restart the owner
 
-`restart_required: true` on a `config set` or `config adopt` receipt means at least one saved setting takes effect at startup. It does not identify which process to reopen. Follow the receipt's hint or check `changes[].startup_consumer` for each field. You can also check `field_state` in `config get`.
+`restart_required: true` on a `config set` or `config adopt` receipt means a saved setting covered by the receipt differs from the startup configuration. It does not identify which process to reopen. Follow the receipt's hint or check `changes[].startup_consumer` for each field. You can also check `field_state` in `config get`.
 
 - **TUI startup settings** such as `ui.bell` and `ui.language`: reopen the TUI.
   Leave the owner running.

@@ -1034,3 +1034,44 @@ async fn config_reports_startup_consumer_and_does_not_adopt_saved_only_unset() {
         server.abort();
     }).await.unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn restoring_saved_owner_setting_to_loaded_value_does_not_require_restart() {
+    crate::test_watchdog::watchdog("restore saved startup setting", async {
+        let root = tempfile::tempdir().unwrap();
+        let (url, _, server) = proxy().await;
+        let owner = owner(root.path(), &url).await;
+        let control = Control::new(&owner, root.path().into());
+        let path = root.path().join("config.toml");
+        let field = "indexing.auto_history";
+        let get = || request(&control, Command::ConfigGet(ConfigGetArgs {}));
+        let loaded = get().await["loaded"]["values"]["indexing"]["auto_history"]
+            .as_bool()
+            .unwrap();
+        let hand_edit = shellboy::config_edit::edit_text(
+            &std::fs::read_to_string(&path).unwrap(),
+            &[change(field, json!(!loaded))],
+        )
+        .unwrap();
+        std::fs::write(path, hand_edit).unwrap();
+        assert_eq!(get().await["field_state"][field]["pending_in_file"], true);
+
+        let receipt = edit(&control, vec![change(field, json!(loaded))]).await;
+        let row = receipt["changes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["field"] == field)
+            .unwrap();
+        assert_eq!(row["startup_consumer"], "owner");
+        assert_eq!(row["restart_required"], false);
+        assert_eq!(receipt["restart_required"], false);
+        assert!(receipt["hint"].is_null());
+        assert_eq!(get().await["field_state"][field]["pending_in_file"], false);
+        control.shutdown().await.unwrap();
+        owner.shutdown().await.unwrap();
+        server.abort();
+    })
+    .await
+    .unwrap();
+}
