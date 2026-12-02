@@ -11,31 +11,6 @@ use std::{
 use tokio::{sync::Notify, task::JoinHandle};
 use tokio_util::sync::CancellationToken;
 
-/// Detect terminal EOF even when no controlling-session HUP is delivered.
-/// This is a readiness/health probe only: Crossterm still owns input parsing.
-pub(crate) fn check_terminal() -> io::Result<()> {
-    #[cfg(unix)]
-    {
-        let mut descriptor = libc::pollfd {
-            fd: libc::STDIN_FILENO,
-            events: libc::POLLIN,
-            revents: 0,
-        };
-        let result = unsafe { libc::poll(&mut descriptor, 1, 0) };
-        if result < 0 {
-            let error = io::Error::last_os_error();
-            if error.kind() != io::ErrorKind::Interrupted {
-                return Err(error);
-            }
-        } else if descriptor.revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0 {
-            return Err(io::Error::new(
-                io::ErrorKind::BrokenPipe,
-                "terminal input closed",
-            ));
-        }
-    }
-    Ok(())
-}
 const LOST: u32 = 4;
 const TERM_SEEN: u32 = 8;
 const EXPLICIT_FORCE: u32 = 16;
