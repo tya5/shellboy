@@ -346,36 +346,36 @@ pub struct Endpoint {
     pub address: String,
 }
 
-impl StartupStage {
-    pub(crate) fn failure(self, mut error: ApiError) -> ApiError {
-        let hint = match self {
-            Self::Configuration => "Check the selected configuration with shellboy config check.",
-            Self::OwnerLock => "Check whether this data directory already has a running owner.",
-            Self::Database | Self::DatabasePragmas => {
-                "Check the selected data directory's storage and permissions."
-            }
-            Self::DatabaseMigration | Self::DatabaseValidate => {
-                "Check that the selected Shellboy version supports this data directory's database schema."
-            }
-            Self::DatabaseForeignKeys | Self::DatabaseQuickCheck => {
-                "Preserve the database and inspect it with shellboy storage check."
-            }
-            Self::InterruptedWork | Self::Control | Self::Closing => {
-                "Read the owner log for the selected data directory."
-            }
-            Self::Endpoint => {
-                "Check the selected data directory's local IPC endpoint and permissions."
-            }
-        };
-        error.hint.get_or_insert_with(|| hint.to_owned());
-        let details = error.details.get_or_insert_with(|| serde_json::json!({}));
-        if let Some(fields) = details.as_object_mut() {
-            fields
-                .entry("startup_stage")
-                .or_insert_with(|| serde_json::json!(self));
+pub(crate) fn startup_failure(stage: StartupStage, mut error: ApiError) -> ApiError {
+    let hint = match stage {
+        StartupStage::Configuration => {
+            "Check the selected configuration with shellboy config check."
         }
-        error
+        StartupStage::OwnerLock => "Check whether this data directory already has a running owner.",
+        StartupStage::Database | StartupStage::DatabasePragmas => {
+            "Check the selected data directory's storage and permissions."
+        }
+        StartupStage::DatabaseMigration | StartupStage::DatabaseValidate => {
+            "Check that the selected Shellboy version supports this data directory's database schema."
+        }
+        StartupStage::DatabaseForeignKeys | StartupStage::DatabaseQuickCheck => {
+            "Preserve the database and inspect it with shellboy storage check."
+        }
+        StartupStage::InterruptedWork | StartupStage::Control | StartupStage::Closing => {
+            "Read the owner log for the selected data directory."
+        }
+        StartupStage::Endpoint => {
+            "Check the selected data directory's local IPC endpoint and permissions."
+        }
+    };
+    error.hint.get_or_insert_with(|| hint.to_owned());
+    let details = error.details.get_or_insert_with(|| serde_json::json!({}));
+    if let Some(fields) = details.as_object_mut() {
+        fields
+            .entry("startup_stage")
+            .or_insert_with(|| serde_json::json!(stage));
     }
+    error
 }
 
 #[test]
@@ -415,7 +415,8 @@ fn startup_failure_reports_stage_and_one_action() {
         (Endpoint, "endpoint", "local IPC endpoint"),
         (Closing, "closing", "owner log"),
     ] {
-        let error = stage.failure(
+        let error = startup_failure(
+            stage,
             ApiError::new(ErrorCode::IoFailed, "evidence")
                 .details(serde_json::json!({"fact": true})),
         );
@@ -425,8 +426,10 @@ fn startup_failure_reports_stage_and_one_action() {
         assert_eq!(details["startup_stage"], key);
         assert!(error.hint.unwrap().contains(action), "{key}");
     }
-    let explicit =
-        Endpoint.failure(ApiError::new(ErrorCode::IoFailed, "evidence").hint("specific action"));
+    let explicit = startup_failure(
+        Endpoint,
+        ApiError::new(ErrorCode::IoFailed, "evidence").hint("specific action"),
+    );
     assert_eq!(explicit.hint.as_deref(), Some("specific action"));
 }
 
@@ -494,7 +497,7 @@ impl DataOwner {
         .await
         .map_err(|_| ApiError::new(ErrorCode::IoFailed, "Configuration worker failed"))
         .and_then(|result| result)
-        .map_err(|error| StartupStage::Configuration.failure(error))?;
+        .map_err(|error| startup_failure(StartupStage::Configuration, error))?;
         let language = loaded.config.ui.language;
         let motion = loaded.config.ui.motion;
         let configuration_elapsed = configuration_started.elapsed();
@@ -512,7 +515,7 @@ impl DataOwner {
         .await
         .map_err(|_| ApiError::new(ErrorCode::IoFailed, "Owner lock worker failed"))
         .and_then(|result| result)
-        .map_err(|error| StartupStage::OwnerLock.failure(error))?;
+        .map_err(|error| startup_failure(StartupStage::OwnerLock, error))?;
         // Keep database and endpoint I/O on the same resolved directory as the lock.
         #[cfg(windows)]
         let loaded = LoadedConfig {
@@ -537,7 +540,7 @@ impl DataOwner {
             clean,
         )
         .await
-        .map_err(|error| StartupStage::Database.failure(storage_error(error)))?;
+        .map_err(|error| startup_failure(StartupStage::Database, storage_error(error)))?;
         db.attach_diagnostics(diagnostics.clone());
         diagnostics.record(
             crate::diagnostics::DiagnosticEvent::Startup,
@@ -561,7 +564,7 @@ impl DataOwner {
             .await;
         if let Err(error) = cleanup {
             let _ = db.shutdown().await;
-            return Err(StartupStage::InterruptedWork.failure(error));
+            return Err(startup_failure(StartupStage::InterruptedWork, error));
         }
         progress(StartupStage::InterruptedWork, language, motion);
         let preserve_usage_waits = loaded.config.recovery.auto_retry_usage_limit;
@@ -600,7 +603,10 @@ impl DataOwner {
                     diagnostics.shutdown(),
                 )
                 .await;
-                return Err(StartupStage::InterruptedWork.failure(storage_error(error)));
+                return Err(startup_failure(
+                    StartupStage::InterruptedWork,
+                    storage_error(error),
+                ));
             }
         };
         for failure in report.failures {

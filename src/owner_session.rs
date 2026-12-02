@@ -137,7 +137,7 @@ async fn initialize_localized_reporting(
         owner.publish_startup_stage(StartupStage::Closing).await;
         progress(StartupStage::Closing, language, motion);
         let _ = close(owner, Some(control), None).await;
-        return Err(StartupStage::Control.failure(error));
+        return Err(crate::app::startup_failure(StartupStage::Control, error));
     }
     owner
         .diagnostics
@@ -158,7 +158,7 @@ async fn initialize_localized_reporting(
             owner.publish_startup_stage(StartupStage::Closing).await;
             progress(StartupStage::Closing, language, motion);
             let _ = close(owner, Some(control), None).await;
-            return Err(StartupStage::Endpoint.failure(error));
+            return Err(crate::app::startup_failure(StartupStage::Endpoint, error));
         }
     };
     owner.diagnostics.record_startup_stage(
