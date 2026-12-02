@@ -4,7 +4,7 @@
 //! decoder. Paste delimiters and contents are never interpreted as replies.
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Capability<T> {
+pub enum Capability<T> {
     Unmeasured,
     Measured(T),
 }
