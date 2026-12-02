@@ -813,9 +813,22 @@ async fn attached_quit_does_not_wait_for_the_owner_read() {
     let (dispatch, requests) = tokio::sync::mpsc::channel(8);
     let dispatcher = tokio::spawn(control.clone().serve(requests));
     let (admitted, read) = tokio::sync::oneshot::channel();
+    let (watching, baseline_consumed) = tokio::sync::oneshot::channel();
     let relay = tokio::spawn(async move {
         let mut admitted = Some(admitted);
+        let mut watching = Some(watching);
         while let Some(invocation) = rpc_receive.recv().await {
+            // A continuation proves the client processed the startup Baseline,
+            // which can cancel a list page if its scope already exists.
+            if matches!(&invocation.request.command,
+                shellboy::protocol::Command::EventsWait(args)
+                    if args.change_cursor.is_some() && args.thread_ids.is_empty())
+                && let Some(watching) = watching.take()
+            {
+                watching
+                    .send(())
+                    .expect("test waits for the saved-event watch");
+            }
             if matches!(&invocation.request.command,
                 shellboy::protocol::Command::ThreadList(args)
                     if args.query.as_deref() == Some(FILTER) && args.cursor.is_none())
@@ -841,6 +854,13 @@ async fn attached_quit_does_not_wait_for_the_owner_read() {
         updates,
     )
     .await;
+    watchdog(
+        "attached client continues its saved-event watch",
+        baseline_consumed,
+    )
+    .await
+    .unwrap()
+    .unwrap();
     send.send(UiAction::LoadThreads {
         cursor: None,
         filter: FILTER.into(),
