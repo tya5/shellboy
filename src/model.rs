@@ -211,12 +211,8 @@ impl ModelError {
             stream_provider_status: None,
             strict_untyped_stream_error_before_done: false,
             http_observation: None,
-            usage_limit: crate::shared::usage_limit::UsageLimit::parse_for_status(
-                value,
-                chrono::Utc::now(),
-                status,
-            )
-            .map(Box::new),
+            usage_limit: usage_limit::parse_for_status(value, chrono::Utc::now(), status)
+                .map(Box::new),
         }
     }
 
