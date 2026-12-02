@@ -5,4 +5,5 @@ pub(crate) mod operations;
 pub mod startup;
 pub mod usage_limit;
 pub mod wire_bytes;
-pub use shellboy_protocol::{input_source, payload, thread_filter};
+pub use shellboy_protocol::input_source;
+pub(crate) use shellboy_protocol::{payload, thread_filter};

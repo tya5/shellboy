@@ -38,7 +38,10 @@ pub mod omitted_content;
 #[cfg(unix)]
 mod os_signals;
 pub mod owner_session;
-pub use shellboy_protocol::plain_text;
+pub mod plain_text {
+    pub(crate) use shellboy_protocol::plain_text::{MAX_LINKS, add_link};
+    pub use shellboy_protocol::plain_text::{MAX_METADATA_BYTES, PresentationLink, sanitize_plain};
+}
 pub mod presentation;
 pub mod program_status;
 pub mod protocol;
