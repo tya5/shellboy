@@ -446,7 +446,7 @@ pub(super) fn footer_lines(
         if let Some(revisit) = snapshot.revisit.as_ref() {
             facts.push(revisit.clone());
         }
-        if phase.is_active()
+        if crate::ui::activity::phase_is_active(phase)
             && let Some(reduction) = snapshot.context_reduction.as_ref()
         {
             facts.push(reduction.localized(view.language));

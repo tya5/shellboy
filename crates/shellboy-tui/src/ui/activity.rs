@@ -62,32 +62,30 @@ impl FooterText {
 #[cfg(test)]
 pub(super) use wait::label as context_wait_label;
 pub(super) use wait::label_localized as context_wait_label_localized;
-impl ActivityPhase {
-    pub fn is_active(self) -> bool {
-        self.motion() != Motion::Still
+pub(crate) fn phase_is_active(phase: ActivityPhase) -> bool {
+    phase_motion(phase) != Motion::Still
+}
+fn phase_motion(phase: ActivityPhase) -> Motion {
+    match phase {
+        ActivityPhase::Sending
+        | ActivityPhase::Reflecting
+        | ActivityPhase::Preparing
+        | ActivityPhase::AwaitingModel
+        | ActivityPhase::Receiving
+        | ActivityPhase::Tools
+        | ActivityPhase::Running => Motion::Shimmer,
+        ActivityPhase::Retrying | ActivityPhase::Waiting | ActivityPhase::Stopping => Motion::Pulse,
+        _ => Motion::Still,
     }
-    fn motion(self) -> Motion {
-        match self {
-            Self::Sending
-            | Self::Reflecting
-            | Self::Preparing
-            | Self::AwaitingModel
-            | Self::Receiving
-            | Self::Tools
-            | Self::Running => Motion::Shimmer,
-            Self::Retrying | Self::Waiting | Self::Stopping => Motion::Pulse,
-            _ => Motion::Still,
-        }
-    }
-    fn marker(self) -> &'static str {
-        match self {
-            Self::Background | Self::Continuing | Self::Stopping => "◌",
-            Self::Completed => "✓",
-            Self::Recovery | Self::Failed => "!",
-            Self::Stopped => crate::ui::text_width::glyphs::select("■", "#"),
-            Self::Idle => crate::ui::text_width::glyphs::select("·", "|"),
-            _ => crate::ui::text_width::glyphs::select("●", "*"),
-        }
+}
+fn phase_marker(phase: ActivityPhase) -> &'static str {
+    match phase {
+        ActivityPhase::Background | ActivityPhase::Continuing | ActivityPhase::Stopping => "◌",
+        ActivityPhase::Completed => "✓",
+        ActivityPhase::Recovery | ActivityPhase::Failed => "!",
+        ActivityPhase::Stopped => crate::ui::text_width::glyphs::select("■", "#"),
+        ActivityPhase::Idle => crate::ui::text_width::glyphs::select("·", "|"),
+        _ => crate::ui::text_width::glyphs::select("●", "*"),
     }
 }
 pub(crate) fn count_label(count: u64, capped: bool, language: UiLanguage) -> String {
@@ -779,7 +777,7 @@ impl MotionDemand {
         }
     }
     fn fast(self) -> bool {
-        self.footer.is_active() || self.spinner
+        phase_is_active(self.footer) || self.spinner
     }
 }
 
@@ -901,10 +899,10 @@ impl Animation {
         now: Instant,
         language: UiLanguage,
     ) -> Vec<Span<'static>> {
-        let text = format!("{} {}", phase.marker(), phase_label(phase, language));
+        let text = format!("{} {}", phase_marker(phase), phase_label(phase, language));
         let elapsed = now.saturating_duration_since(self.origin).as_secs_f64();
         let motion = if self.footer_moves() {
-            phase.motion()
+            phase_motion(phase)
         } else {
             Motion::Still
         };
@@ -914,7 +912,7 @@ impl Animation {
                 let level = (1.0 + (elapsed * std::f64::consts::PI).sin()) / 2.0;
                 vec![
                     Span::styled(
-                        phase.marker().to_owned(),
+                        phase_marker(phase).to_owned(),
                         base.fg(theme::activity_pulse(level)),
                     ),
                     Span::styled(format!(" {}", phase_label(phase, language)), base),
@@ -994,9 +992,9 @@ mod tests {
             (None, "#", "|", "*", " | "),
         ] {
             text_width::set_terminal_width(policy);
-            assert_eq!(ActivityPhase::Stopped.marker(), stopped);
-            assert_eq!(ActivityPhase::Idle.marker(), idle);
-            assert_eq!(ActivityPhase::Running.marker(), active);
+            assert_eq!(phase_marker(ActivityPhase::Stopped), stopped);
+            assert_eq!(phase_marker(ActivityPhase::Idle), idle);
+            assert_eq!(phase_marker(ActivityPhase::Running), active);
             for language in [UiLanguage::En, UiLanguage::Ja] {
                 let text = retry.label_localized(language);
                 let separators = if language == UiLanguage::Ja { 3 } else { 2 };
@@ -1148,7 +1146,7 @@ mod tests {
             at + Duration::from_secs(74),
         );
         assert_eq!(view.phase(), ActivityPhase::Completed);
-        assert!(!view.phase().is_active());
+        assert!(!phase_is_active(view.phase()));
         assert!(
             view.receive_gap_note(at + Duration::from_secs(900))
                 .is_none()
