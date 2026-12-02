@@ -6,5 +6,6 @@ CREATE INDEX IF NOT EXISTS recovery_attachment_accepted ON attachment_delivery(t
  WHERE status='accepted';
 CREATE INDEX IF NOT EXISTS recovery_receipt_unsettled ON receipt(target_thread_id,state)
  WHERE state IN ('accepted','held');
+CREATE INDEX IF NOT EXISTS recovery_receipt_run ON receipt(run_id) WHERE run_id IS NOT NULL;
 INSERT INTO schema_migration(version,name) VALUES(85,'next_startup_recovery_indexes');
 PRAGMA user_version=85;

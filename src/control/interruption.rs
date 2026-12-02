@@ -75,16 +75,16 @@ FROM facts f LEFT JOIN thread t ON t.id=f.id GROUP BY f.id ORDER BY f.id";
 const RUN_SNAPSHOT: &str = r"SELECT json_object('run_id', id,
     'request_count', (
         SELECT count(*)
-        FROM receipt
+        FROM receipt INDEXED BY recovery_receipt_run
         WHERE run_id = run.id),
     'first_message_id', (
         SELECT id
-        FROM receipt
+        FROM receipt INDEXED BY recovery_receipt_run
         WHERE run_id = run.id
         ORDER BY rowid LIMIT 1),
     'first_request_node_id', (
         SELECT message_node_id
-        FROM receipt
+        FROM receipt INDEXED BY recovery_receipt_run
         WHERE run_id = run.id
         ORDER BY rowid LIMIT 1),
     'previous_state', state,
@@ -100,16 +100,13 @@ const TURN_SNAPSHOT: &str = r"SELECT json_object('turn_id', u.id,
     'previous_state', u.state,
     'end_message_node_id', u.answer_node_id,
     'recovery_reason', json(u.recovery_reason_json))
-FROM turn u
-JOIN run r ON r.id = u.run_id
-WHERE u.thread_id = ?1
-AND (u.state IN ('preparing', 'running', 'waiting', 'recovery_wait')
-    OR (r.state IN ('live', 'stopping')
-        AND u.id = (
-            SELECT z.id
-            FROM turn z
-            WHERE z.run_id = r.id
-            ORDER BY z.created_at DESC, z.rowid DESC LIMIT 1)))
+FROM (
+    SELECT id FROM turn INDEXED BY one_open_turn
+        WHERE thread_id=?1 AND state IN ('preparing','running','waiting','recovery_wait')
+    UNION
+    SELECT (SELECT z.id FROM turn z WHERE z.run_id=r.id ORDER BY z.created_at DESC,z.rowid DESC LIMIT 1)
+        FROM run r INDEXED BY one_live_run WHERE r.thread_id=?1 AND r.state IN ('live','stopping')
+) candidate CROSS JOIN turn u ON u.id=candidate.id
 ORDER BY u.created_at, u.id";
 
 const SHELL_SNAPSHOT: &str = r"SELECT json_patch(json_object('execution_id', s.id,
