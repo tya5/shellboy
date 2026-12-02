@@ -570,6 +570,28 @@ fn changed_names(before: &BTreeMap<String, Leaf>, after: &BTreeMap<String, Leaf>
     names
 }
 
+fn merge_deltas<'a>(
+    saved: &'a [String],
+    effective: &'a [String],
+) -> impl Iterator<Item = (&'a String, bool, bool)> {
+    use std::cmp::Ordering::*;
+    let mut saved = saved.iter().peekable();
+    let mut effective = effective.iter().peekable();
+    std::iter::from_fn(move || match (saved.peek(), effective.peek()) {
+        (None, None) => None,
+        (Some(a), Some(b)) => match a.cmp(b) {
+            Less => saved.next().map(|name| (name, true, false)),
+            Greater => effective.next().map(|name| (name, false, true)),
+            Equal => {
+                effective.next();
+                saved.next().map(|name| (name, true, true))
+            }
+        },
+        (Some(_), None) => saved.next().map(|name| (name, true, false)),
+        (None, Some(_)) => effective.next().map(|name| (name, false, true)),
+    })
+}
+
 fn differs(before: Option<&Leaf>, after: Option<&Leaf>) -> bool {
     let old = before.map_or(&Value::Null, |leaf| &leaf.value);
     let new = after.map_or(&Value::Null, |leaf| &leaf.value);
@@ -662,11 +684,12 @@ fn apply_runtime(
         .details(json!({"written":false}))
     })?;
     let owner = runtime.map(|(loaded, clients)| loaded.with_generation(&clients.snapshot()));
-    let plan = changes.map(parse_edits).transpose()?;
-    let edited = plan.as_deref().map_or_else(
-        || Ok(text.to_owned()),
-        |edits| edit_saved(text, edits, owner.as_ref()),
-    )?;
+    let mut plan = changes.map(parse_edits).transpose()?;
+    let saved_candidate = plan
+        .as_deref_mut()
+        .map(|edits| edit_saved(text, edits, owner.as_ref()))
+        .transpose()?;
+    let edited = saved_candidate.as_deref().unwrap_or(text);
     // A bigger file could no longer be read back here, which would lock this out.
     if edited.len() as u64 > MAX_FILE_BYTES {
         return Err(ApiError::new(
@@ -681,8 +704,8 @@ fn apply_runtime(
     let written = edited != text
         && (runtime.is_none()
             || toml::from_str::<toml::Value>(text).ok()
-                != toml::from_str::<toml::Value>(&edited).ok());
-    let edited = if written { edited.as_str() } else { text };
+                != toml::from_str::<toml::Value>(edited).ok());
+    let edited = if written { edited } else { text };
     let after_fields = fields(&after);
     let before_fields = plan
         .as_ref()
@@ -725,14 +748,9 @@ fn apply_runtime(
     let mut applied = false;
     let mut entries = Vec::new();
     let mut names = Vec::new();
-    for name in disk_names
-        .iter()
-        .chain(&effective_names)
-        .collect::<BTreeSet<_>>()
-    {
+    for (name, saved, effective) in merge_deltas(&disk_names, &effective_names) {
         let when = applies_at(name, embedding);
-        let live = is_live(when) && effective_names.binary_search(name).is_ok();
-        let saved = disk_names.binary_search(name).is_ok();
+        let live = is_live(when) && effective;
         if !saved && !live && plan.is_some() {
             continue;
         }
@@ -881,7 +899,7 @@ fn stage_live(owner: &Config, edits: &[ParsedEdit<'_>], path: &Path) -> Result<C
             &edit.name,
             owner.embedding.connection.as_deref(),
         )) {
-            edit.apply(&mut doc, EditTarget::Live)?;
+            edit.apply(&mut doc, true)?;
         }
     }
     parse_candidate(doc.to_string().as_bytes(), path)
@@ -1410,6 +1428,7 @@ struct ParsedEdit<'a> {
     path: Vec<String>,
     name: String,
     value: Option<&'a Value>,
+    whole_connection: bool,
 }
 
 fn parse_edits(changes: &[ConfigChange]) -> Result<Vec<ParsedEdit<'_>>, ApiError> {
@@ -1427,18 +1446,14 @@ fn parse_edits(changes: &[ConfigChange]) -> Result<Vec<ParsedEdit<'_>>, ApiError
                 name: field_name(&path),
                 path,
                 value: change.value.as_ref(),
+                whole_connection: false,
             })
         })
         .collect()
 }
 
-enum EditTarget<'a> {
-    Live,
-    Saved(Option<&'a Config>),
-}
-
 impl ParsedEdit<'_> {
-    fn apply(&self, doc: &mut DocumentMut, target: EditTarget) -> Result<(), ApiError> {
+    fn apply(&self, doc: &mut DocumentMut, staging: bool) -> Result<(), ApiError> {
         let path = &self.path;
         let index = self.index;
         if path.first().is_some_and(|part| part == "data_dir") {
@@ -1457,7 +1472,7 @@ impl ParsedEdit<'_> {
                 .details(json!({"reason":"redacted_placeholder_refused","change_index":index,"written":false})));
         }
         check_names(path, value, index)?;
-        if matches!(target, EditTarget::Live)
+        if staging
             && path.len() > 2
             && path[0] == "connections"
             && doc
@@ -1474,31 +1489,17 @@ impl ParsedEdit<'_> {
                     .details(json!({"written": false})),
             );
         }
-        let replace_saved_connection = if is_connection(path)
-            && value.is_object()
-            && let EditTarget::Saved(Some(owner)) = target
-        {
-            if owner.connections.contains_key(&path[1]) {
-                return Err(change_error(
-                    index,
-                    "This connection is in effect; set its fields one by one",
-                ));
-            }
-            true
-        } else {
-            false
-        };
-        set_field(doc, path, value, index, replace_saved_connection)
+        set_field(doc, path, value, index, self.whole_connection)
     }
 }
 
 pub fn edit_text(text: &str, changes: &[ConfigChange]) -> Result<String, ApiError> {
-    edit_saved(text, &parse_edits(changes)?, None)
+    edit_saved(text, &mut parse_edits(changes)?, None)
 }
 
 fn edit_saved(
     text: &str,
-    edits: &[ParsedEdit<'_>],
+    edits: &mut [ParsedEdit<'_>],
     owner: Option<&Config>,
 ) -> Result<String, ApiError> {
     let mut doc: DocumentMut = text.parse().map_err(|_| {
@@ -1507,7 +1508,23 @@ fn edit_saved(
             .details(json!({"written":false}))
     })?;
     for edit in edits {
-        edit.apply(&mut doc, EditTarget::Saved(owner))?;
+        if is_connection(&edit.path) && edit.value.is_some_and(Value::is_object) {
+            let name = &edit.path[1];
+            let saved = doc
+                .get("connections")
+                .and_then(Item::as_table_like)
+                .and_then(|connections| connections.get(name));
+            if saved.is_some_and(|item| !item.is_value())
+                && !owner.is_some_and(|owner| !owner.connections.contains_key(name))
+            {
+                return Err(change_error(
+                    edit.index,
+                    "This field is a table in the file; set its fields one by one",
+                ));
+            }
+            edit.whole_connection = true;
+        }
+        edit.apply(&mut doc, false)?;
     }
     let edited = doc.to_string();
     // The parser normalizes line endings; a consistently CRLF file stays CRLF.
