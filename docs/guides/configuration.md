@@ -135,7 +135,7 @@ shellboy credentials clear --connection proxy
 
 ## Read and change settings through the owner
 
-`shellboy config get` shows `loaded.values` (in effect) and `file.values` (saved), with credentials redacted. `field_state` uses TOML dotted keys: `pending_in_file` says whether the saved value differs and `applies_at` says when it can take effect. For `at start`, `startup_consumer` identifies whether to restart the owner or reopen the TUI. A null comparison means the file could not be parsed or the value cannot be compared to a startup override. `has_unadopted_changes` covers live fields; `differs` only compares file bytes with startup. These commands need a running owner selected with `--data-dir`, not `--config`.
+`shellboy config get` shows `loaded.values` (in effect) and `file.values` (saved), with credentials redacted. `field_state` uses TOML dotted keys: `pending_in_file` says whether the saved value differs and `applies_at` says when it can take effect. For `at start`, check that `pending_in_file` is `true` before using `startup_consumer` to decide whether to restart the owner or reopen the TUI. A null comparison means the file could not be parsed or the value cannot be compared to a startup override. `has_unadopted_changes` covers live fields; `differs` only compares file bytes with startup. These commands need a running owner selected with `--data-dir`, not `--config`.
 
 ```sh
 shellboy config get    # review file.values and note result.file.content_hash
@@ -674,7 +674,7 @@ See [reqwest proxy behavior](https://docs.rs/reqwest/0.13.5/reqwest/#proxies) an
 
 ### Decide whether to reopen the TUI or restart the owner
 
-`restart_required: true` on a `config set` or `config adopt` receipt means a saved setting covered by the receipt differs from the startup configuration. It does not identify which process to reopen. Follow the receipt's hint or check `changes[].startup_consumer` for each field. You can also check `field_state` in `config get`.
+`restart_required: true` on a `config set` or `config adopt` receipt means a saved setting covered by the receipt differs from the startup configuration. It does not identify which process to reopen. Follow the receipt hint. If reading individual changes, use `startup_consumer` only on rows with `restart_required: true`. For `config get`, check `pending_in_file` before acting on the consumer.
 
 - **TUI startup settings** such as `ui.bell` and `ui.language`: reopen the TUI.
   Leave the owner running.

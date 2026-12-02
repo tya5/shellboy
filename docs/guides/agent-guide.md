@@ -1221,7 +1221,7 @@ writing, show the current and new values of each field. Pass `result.file.conten
 For hand-edited TOML, read `config get`: compare `file.values` with `loaded.values` and check `field_state` for pending changes and their application boundary. Only adopt when the user asked to apply the reviewed hand edits: `shellboy config adopt --expected-hash HASH` uses `file.content_hash`. It never rewrites the file and does not apply startup settings. `config set` does not adopt unrelated edits.
 Afterwards, distinguish the returned `changes`, `restart_required`, and
 `applied_to_running_owner`; the last can be true even if the file did not change.
-Follow the receipt hint or `changes[].startup_consumer` to decide whether to reopen the TUI or restart the owner. Never infer an owner restart from `restart_required` alone.
+Follow the receipt hint. If reading individual changes, use `startup_consumer` only on rows with `restart_required: true`: reopen the TUI for `tui`, or restart the owner for `owner`. The result-level flag alone does not identify the action.
 Configured connection names are limited to 256 UTF-8 bytes. Oversized names
 fail with `config_invalid`; `config set` leaves the file unchanged.
 Use `--data-dir DIR` to select the owner, not `--config`. For a connection name
