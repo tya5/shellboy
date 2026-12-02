@@ -161,10 +161,24 @@ fn dirty_old_database_is_refused_before_migration_writes() {
     let path = root.path().join("db");
     let mut db = Connection::open(&path).unwrap();
     build_historical_schema(&mut db, 69);
+    db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;")
+        .unwrap();
+    db.set_db_config(
+        rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE,
+        true,
+    )
+    .unwrap();
+    let before = std::fs::read(&path).unwrap();
     db.execute_batch("CREATE TABLE bad(n CHECK(n>0)); PRAGMA ignore_check_constraints=ON; INSERT INTO bad VALUES(-1)").unwrap();
-    drop(db);
+    db.close().unwrap();
+    let wal = root.path().join("db-wal");
+    let wal_before = std::fs::read(&wal).unwrap();
+    assert!(wal_before.len() > 32);
+    assert_eq!(std::fs::read(&path).unwrap(), before);
     let error = open_connection(&path, None, None, false).unwrap_err();
     assert!(matches!(error, StorageError::Schema(_)));
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    assert_eq!(std::fs::read(wal).unwrap(), wal_before);
     let db = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
     assert_eq!(schema_version(&db).unwrap(), 69);
     assert_eq!(pending(&db).unwrap(), None);

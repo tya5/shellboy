@@ -95,17 +95,9 @@ pub(super) fn vacuum_directory(
             OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )
         .map_err(sqlite)?;
-        preflight
-            .set_db_config(
-                rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE,
-                true,
-            )
-            .map_err(sqlite)?;
+        super::begin_integrity_preflight(&preflight).map_err(crate::app::storage_error)?;
         preflight
             .busy_timeout(std::time::Duration::ZERO)
-            .map_err(sqlite)?;
-        preflight
-            .execute_batch("PRAGMA query_only=ON")
             .map_err(sqlite)?;
         super::check_integrity(&preflight, false, true).map_err(crate::app::storage_error)?;
         preflight.close().map_err(|(_, error)| sqlite(error))?;
