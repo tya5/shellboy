@@ -214,9 +214,6 @@ impl ActionSender {
     }
 }
 impl ActionReceiver {
-    pub(crate) fn close_tool_starts_on_quit(&self, control: &crate::control::Control) {
-        bind_tool_gate(&self.shared, control.tool_start_gate());
-    }
     pub fn is_closing(&self) -> bool {
         self.closing
     }

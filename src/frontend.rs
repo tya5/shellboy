@@ -66,12 +66,10 @@ use crate::shared::startup::UiLanguage;
 use crate::ui::i18n;
 mod ui_diagnostics;
 use crate::{
-    app::DataOwner,
     attachments::clipboard::{ClipboardAdapter, ClipboardPixels, CopyOutcome},
     config::CopyBackend,
     control::Control,
     diagnostics::{DiagnosticIds, Diagnostics, MessageSendStage, MessageSendTrace},
-    ipc::LocalServer,
     protocol::*,
     ui::*,
 };
@@ -734,7 +732,6 @@ pub async fn run_attached(
         data_dir: loaded.data_dir,
         cwd: cwd.clone(),
     };
-    let (_unused, failures) = tokio::sync::watch::channel(None);
     Box::pin(run_client(
         Diagnostics::disabled(),
         actions.into(),
@@ -743,142 +740,10 @@ pub async fn run_attached(
         context,
         Arc::new(loaded.config),
         welcome.instance_id,
-        failures,
-        std::future::pending(),
         Arc::new(ClipboardAdapter::new()?),
         Arc::new(Semaphore::new(COMMAND_CAPACITY)),
-        std::future::ready(()),
-        std::future::ready(()),
-        std::future::ready(Ok(())),
-        std::future::ready(Ok(())),
         #[cfg(test)]
         None,
-    ))
-    .await
-}
-
-pub async fn run(
-    control: Arc<Control>,
-    actions: impl Into<crate::ui::actions::ActionReceiver>,
-    updates: SyncSender<UiUpdate>,
-    cwd: PathBuf,
-    owner: DataOwner,
-    server: LocalServer,
-) -> Result<(), ApiError> {
-    run_with_clipboard(
-        control,
-        actions,
-        updates,
-        cwd,
-        owner,
-        server,
-        Arc::new(ClipboardAdapter::new()?),
-    )
-    .await
-}
-#[allow(clippy::too_many_arguments)]
-pub async fn run_with_clipboard(
-    control: Arc<Control>,
-    actions: impl Into<crate::ui::actions::ActionReceiver>,
-    updates: SyncSender<UiUpdate>,
-    cwd: PathBuf,
-    owner: DataOwner,
-    server: LocalServer,
-    clipboard: Arc<dyn ClipboardBackend>,
-) -> Result<(), ApiError> {
-    run_with_clipboard_slots(
-        control,
-        actions.into(),
-        updates,
-        cwd,
-        owner,
-        server,
-        clipboard,
-        Arc::new(Semaphore::new(COMMAND_CAPACITY)),
-    )
-    .await
-}
-
-#[allow(clippy::too_many_arguments)]
-async fn run_with_clipboard_slots(
-    control: Arc<Control>,
-    actions: crate::ui::actions::ActionReceiver,
-    updates: SyncSender<UiUpdate>,
-    cwd: PathBuf,
-    owner: DataOwner,
-    server: LocalServer,
-    clipboard: Arc<dyn ClipboardBackend>,
-    command_slots: Arc<Semaphore>,
-) -> Result<(), ApiError> {
-    run_with_delivery(
-        control,
-        actions,
-        BufferedUpdates::new(updates),
-        cwd,
-        owner,
-        server,
-        clipboard,
-        command_slots,
-        #[cfg(test)]
-        None,
-    )
-    .await
-}
-
-#[allow(clippy::too_many_arguments)]
-async fn run_with_delivery(
-    control: Arc<Control>,
-    actions: crate::ui::actions::ActionReceiver,
-    updates: BufferedUpdates,
-    cwd: PathBuf,
-    owner: DataOwner,
-    server: LocalServer,
-    clipboard: Arc<dyn ClipboardBackend>,
-    command_slots: Arc<Semaphore>,
-    #[cfg(test)] startup: Option<receipt_delivery::Startup>,
-) -> Result<(), ApiError> {
-    let client_context = client_operations::ClientContext {
-        config_path: owner.loaded.config_path.clone(),
-        data_dir: owner.loaded.data_dir.clone(),
-        cwd: cwd.clone(),
-    };
-    let ipc_failure = server.failures();
-    let stop_listener = server.stop_accepting();
-    let capture_control = control.clone();
-    let capture = async move {
-        // Control::shutdown returns the cached result after draining.
-        let _ = capture_control.prepare_shutdown().await;
-    };
-    let owner_control = control.clone();
-    let close_runtime = async move {
-        let core = owner_control.shutdown().await;
-        server.shutdown().await.and(core)
-    };
-    // Only the embedded launch composition owns this policy. Its completion
-    // participates in the existing terminal grace and force-close UI.
-    actions.close_tool_starts_on_quit(&control);
-    let stopping = async { control.stopping().await };
-    let diagnostics = control.diagnostics().clone();
-    let config = control.store.config.clone();
-    let instance = control.store.instance_id.clone();
-    Box::pin(run_client(
-        diagnostics,
-        actions,
-        updates,
-        cwd,
-        client_context,
-        config,
-        instance,
-        ipc_failure,
-        stopping,
-        clipboard,
-        command_slots,
-        stop_listener,
-        capture,
-        close_runtime,
-        owner.shutdown(),
-        #[cfg(test)]
-        startup,
     ))
     .await
 }
@@ -931,14 +796,8 @@ async fn run_client(
     client_context: client_operations::ClientContext,
     config: Arc<crate::config::Config>,
     instance: String,
-    mut ipc_failure: tokio::sync::watch::Receiver<Option<ApiError>>,
-    owner_stopping: impl Future<Output = ()>,
     clipboard: Arc<dyn ClipboardBackend>,
     command_slots: Arc<Semaphore>,
-    before_client_drain: impl Future<Output = ()>,
-    before_control_task_drain: impl Future<Output = ()>,
-    before_worker_drain: impl Future<Output = Result<(), ApiError>>,
-    after_worker_drain: impl Future<Output = Result<(), ApiError>>,
     #[cfg(test)] startup: Option<receipt_delivery::Startup>,
 ) -> Result<(), ApiError> {
     let event_instance = &instance;
@@ -948,10 +807,8 @@ async fn run_client(
         instance: event_instance,
     };
     let language = config.ui.language;
-    tokio::pin!(owner_stopping);
     let mut selection = selection::Selection::default();
     let mut live_output = live_output::Observation::default();
-    let mut watch_ipc_failure = true;
     let mut control_tasks = JoinSet::new();
     let mut streams = streaming::Display::default();
     let mut stream_inflight = false;
@@ -1231,28 +1088,6 @@ async fn run_client(
             },
             _=tokio::time::sleep_until(refresh_deadline.unwrap_or_else(||tokio::time::Instant::now()+Duration::from_secs(86400))),
                 if refresh_deadline.is_some() && !updates.backpressured() && read_slots.available_permits()>0=>{},
-            // Fatal Control persistence stops enter the same draft/worker drain as Quit.
-            _ = &mut owner_stopping => break,
-            _=tokio::task::yield_now(),if receipt_batch.active() && updates.main_slot()=> {},
-            changed=ipc_failure.changed(),if watch_ipc_failure=> {
-                watch_ipc_failure = false;
-                let error = if changed.is_ok() {
-                    ipc_failure.borrow_and_update().clone()
-                } else {
-                    Some(ApiError::new(
-                        ErrorCode::IoFailed,
-                        "IPC task stopped unexpectedly",
-                    ))
-                };
-                if let Some(error) = error {
-                    status(
-                        &updates,
-                        None,
-                        ui_diagnostics::cli_stopped(language, error),
-                    )
-                    .await;
-                }
-            },
             completed=control_tasks.join_next(),if !control_tasks.is_empty()=> {
                 actions.complete_cancel();
                 match completed {
@@ -3611,8 +3446,6 @@ async fn run_client(
             .map_err(|_| ApiError::new(ErrorCode::SaveFailed, "Draft save worker failed"))
             .and_then(|result| result);
         trace(Stage::DraftSave, Edge::End);
-        before_client_drain.await;
-        before_control_task_drain.await;
         trace(Stage::ControlTasks, Edge::Begin);
         while control_tasks.join_next().await.is_some() {}
         trace(Stage::ControlTasks, Edge::End);
@@ -3622,16 +3455,14 @@ async fn run_client(
         trace(Stage::Images, Edge::Begin);
         drop(images);
         trace(Stage::Images, Edge::End);
-        let runtime_result = before_worker_drain.await;
         trace(Stage::Workers, Edge::Begin);
         while workers.join_next().await.is_some() {}
         trace(Stage::Workers, Edge::End);
-        let owner_result = after_worker_drain.await;
         if let Some(value) = initialize {
             update(shutdown_updates, value).await;
         }
         receipt_batch.finish(&mut pending, shutdown_updates).await;
-        save_result.and(runtime_result).and(owner_result)
+        save_result
     });
     wait_for_shutdown_delivery_localized(&mut actions, &updates, grace, shutdown, language).await
 }
