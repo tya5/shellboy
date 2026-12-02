@@ -58,9 +58,6 @@ states!(StorageCategory {
 });
 states!(IndexScope { Threads => "threads", All => "all" });
 states!(MessageListReplyState { Awaiting => "awaiting", Replied => "replied", Withdrawn => "withdrawn", Ignored => "ignored" });
-states!(HistoryRelation {
-    Previous => "previous", Next => "next", Sources => "sources", Replacements => "replacements"
-});
 states!(HistoryExportReferenceScope { Internal => "internal", External => "external", Missing => "missing" });
 states!(HistoryExportRole { Current => "current", ReplacedSource => "replaced_source" });
 states!(ThreadAvailability { Available => "available", Deleted => "deleted", Missing => "missing" });
@@ -438,6 +435,10 @@ macro_rules! args {
 mod inputs;
 pub use inputs::*;
 
+#[path = "../crates/shellboy-protocol/src/command_args/history.rs"]
+mod history;
+pub use history::*;
+
 macro_rules! record {
     ($(#[$struct_meta:meta])* $name:ident { $($(#[$meta:meta])* $field:ident : $ty:ty),* $(,)? }) => {
         $(#[$struct_meta])*
@@ -513,7 +514,6 @@ pub struct AttachmentReloadResult {
 args!(ThreadTarget { #[serde(default)] thread_id: Option<String> });
 args!(#[derive(Default)] UsageGetArgs { #[serde(default)] attempt_id: Option<Box<str>>, #[serde(default)] since: Option<Box<str>>, #[serde(default)] since_node_id: Option<Box<str>>, #[serde(default)] until: Option<String>, #[serde(default)] thread_id: Option<Box<str>>, #[serde(default)] run_id: Option<String>, #[serde(default)] turn_id: Option<String>, #[serde(default)] include_children: bool, #[serde(default)] group_by: Option<Box<str>>, #[serde(default)] timezone: Option<Box<str>>, #[serde(default)] limit: Option<u32>, #[serde(default)] cursor: Option<Box<str>> });
 args!(CompactListArgs { #[serde(default)] thread_id:Option<String>, #[serde(default)] since:Option<String>, #[serde(default)] until:Option<String>, #[serde(default="list_limit")] limit:u32 });
-args!(ShellListArgs { #[serde(default, skip_serializing_if = "Option::is_none")] execution_ids: Option<Vec<String>>, #[serde(default, skip_serializing_if = "Option::is_none")] active_run_ids: Option<Vec<String>>, #[serde(default)] thread_id:Option<String>, #[serde(default)] since:Option<String>, #[serde(default)] until:Option<String>, #[serde(default)] command_contains:Option<String>, #[serde(default)] state:Option<String>, #[serde(default)] exit_code:Option<i32>, #[serde(default="list_limit")] limit:u32, #[serde(default)] cursor:Option<String> });
 args!(ContextEditArgs {
     #[serde(default)] thread_id: Option<String>,
     action: ContextEditAction,
@@ -934,31 +934,9 @@ impl Default for ThreadListArgs {
         }
     }
 }
-args!(HistoryListArgs { #[serde(default = "history_excerpt_chars")] excerpt_chars: u32, thread_id: String, #[serde(default = "list_limit")] limit: u32, #[serde(default)] cursor: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")] run_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")] since: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")] shell_state: Option<String>
-});
 fn window_side() -> u32 {
     20
 }
-// Positional read of the selected path: no anchor means its end. `before` and
-// `after` count items around the anchor; `before + after + 1` is capped at
-// `MAX_LIST_LIMIT`. `expect_node_id` pairs with `ordinal` to detect a path
-// that was rewound or compacted since the caller last saw it.
-// `observe_node_ids` (with `include_observation`, at most 128) adds the
-// mutable tool facts of other saved nodes, read in the same observation.
-args!(HistoryWindowArgs { thread_id: String,
-    #[serde(default, skip_serializing_if = "is_false")] include_observation: bool,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")] observe_node_ids: Vec<String>,
-    #[serde(default, skip_serializing_if = "is_false")] items: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")] ordinal: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")] node_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")] expect_node_id: Option<String>,
-    #[serde(default = "window_side")] before: u32,
-    #[serde(default = "window_side")] after: u32,
-    #[serde(default = "history_excerpt_chars")] excerpt_chars: u32
-});
 // Items carry their own `selection.ordinal`. `total` is one past the last
 // ordinal; `revision` is the Thread's selected-path revision (it also advances
 // on append, which keeps every earlier position valid).
@@ -1091,18 +1069,11 @@ record!(#[derive(Default)] HistoryWindowActivity {
     #[serde(skip_serializing_if = "Option::is_none")] attempt_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")] waiting_reason: Option<RunWaitReason>
 });
-args!(HistoryReceivedArgs { thread_id: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")] cursor: Option<String>
-});
 record!(HistoryReceivedPage { items: Vec<HistoryReceivedRow>,
     #[serde(default, skip_serializing_if = "Option::is_none")] next_cursor: Option<String>
 });
 record!(HistoryReceivedRow { node_id: String, turn_id: String, kind: String, at: String,
     state: String, request: Option<String>, request_limited: bool, excerpt: Option<String>, excerpt_limited: bool
-});
-args!(HistoryRecallArgs { thread_id: String, older: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")] anchor: Option<HistoryRecallAnchor>,
-    #[serde(default, skip_serializing_if = "Option::is_none")] expected_revision: Option<u64>
 });
 record!(HistoryRecallAnchor {
     ordinal: u64,
@@ -1147,22 +1118,6 @@ args!(HistoryDisplayRead {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     selection: Option<HistoryDisplaySelection>
 });
-args!(HistoryReadArgs { #[serde(default, skip_serializing_if = "Option::is_none")] excerpt_chars: Option<u32>, #[serde(default, skip_serializing_if = "Option::is_none")] display: Option<HistoryDisplayRead>, #[serde(default, skip_serializing_if = "is_false")] end_message_only: bool, #[serde(default, skip_serializing_if = "is_false")] parts: bool, #[serde(default, skip_serializing_if = "String::is_empty")] node_id: String, #[serde(default, skip_serializing_if = "Option::is_none")] node_ids: Option<Vec<String>>, #[serde(default = "body_limit")] limit_bytes: u32, #[serde(default)] cursor: Option<String>, #[serde(default = "utf8")] encoding: String });
-args!(HistorySearchArgs {
-    query: String,
-    #[serde(default = "search_limit")]
-    limit: u32,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    thread_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    kinds: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    exclude_kinds: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    from: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    to: Option<String>
-});
 impl Default for HistorySearchArgs {
     fn default() -> Self {
         Self {
@@ -1176,7 +1131,6 @@ impl Default for HistorySearchArgs {
         }
     }
 }
-args!(HistoryExportArgs {thread_id: String, #[serde(default = "list_limit")] limit: u32, #[serde(default)] cursor: Option<String> });
 record!(HistoryExportPage {items: Vec<HistoryExportRecord>, next_cursor: Option<String>, change_position: u64});
 record!(HistoryExportNode {id: String, order: i64, current_ordinal: Option<i64>, #[serde(skip_serializing_if = "Option::is_none")] payload_json: Option<String>, #[serde(default, skip_serializing_if = "Vec::is_empty")] import_origins: Vec<ImportOrigin>, provenance: NodeProvenance});
 record!(ImportOrigin {
@@ -1217,7 +1171,6 @@ pub enum HistoryExportRecord {
         reason: String,
     },
 }
-args!(HistoryRelationsArgs { node_id: String, relation: HistoryRelation, #[serde(default = "list_limit")] limit: u32, #[serde(default, skip_serializing_if = "Option::is_none")] cursor: Option<String> });
 record!(MessageProvenance {
     expect_reply: bool,
     #[serde(default, skip_serializing_if="Option::is_none")] reply_to: Option<String>
@@ -1238,17 +1191,6 @@ record!(NodeProvenance {
     #[serde(default, skip_serializing_if = "Option::is_none")] origin_thread_id: Option<String>
 });
 record!(RelationItem { node_id: String, provenance: NodeProvenance, #[serde(default, skip_serializing_if = "Option::is_none")] replacement_id: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] source_revision: Option<i64>, #[serde(default, skip_serializing_if = "Option::is_none")] source_hash: Option<String> });
-args!(ShellReadOwner {
-    thread_id: String,
-    run_id: String
-});
-args!(ShellReadArgs { execution_id: String, #[serde(default, skip_serializing_if="Option::is_none")] expected_owner: Option<ShellReadOwner>, #[serde(default, skip_serializing_if="is_false")] tail: bool, #[serde(default, skip_serializing_if="is_false")] segments: bool, #[serde(default)] cursor: Option<String>, #[serde(default, skip_serializing_if="Option::is_none")] encoding: Option<String>, #[serde(default = "body_limit")] limit_bytes: u32 });
-args!(ShellWriteArgs {
-    execution_id: String,
-    text: String,
-    #[serde(default = "utf8")]
-    encoding: String
-});
 args!(#[derive(Default)] IndexArgs { #[serde(default, skip_serializing_if = "Option::is_none")] dimensions: Option<usize>, #[serde(default)] scope: Option<IndexScope>, #[serde(default)] space_id: Option<String>, #[serde(default)] thread_ids: Vec<String>, #[serde(default)] source_ids: Vec<String>, #[serde(default, skip_serializing_if = "Vec::is_empty")] kinds: Vec<String> });
 args!(#[derive(Default)] IndexStatusArgs { #[serde(default)] scope: Option<IndexScope>, #[serde(default)] space_id: Option<String>, #[serde(default)] thread_ids: Vec<String>, #[serde(default)] source_ids: Vec<String>, #[serde(default, skip_serializing_if = "is_false")] #[schemars(description = "Also report `coverage_window`: one bounded window of per-source coverage for the selected scope.")] coverage: bool, #[serde(default, skip_serializing_if = "Option::is_none")] #[schemars(description = "`coverage_window.next_cursor` of the previous window; requires `coverage` and the same selection.")] coverage_cursor: Option<String> });
 impl IndexStatusArgs {
