@@ -35,7 +35,7 @@ pub mod maintenance;
 pub mod memory;
 pub mod model;
 pub mod omitted_content;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod os_signals;
 pub mod owner_session;
 pub mod plain_text {

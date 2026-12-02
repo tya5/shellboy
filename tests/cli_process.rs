@@ -876,6 +876,90 @@ async fn headless_ready_accepts_cli_after_stdin_eof_and_rejects_duplicate_owner(
     .unwrap();
 }
 
+#[cfg(windows)]
+#[tokio::test]
+async fn headless_console_break_closes_owner_cleanly() {
+    use std::process::Stdio;
+    use tokio::io::{AsyncBufReadExt, BufReader};
+    use tokio::process::Command;
+    use windows_sys::Win32::System::{
+        Console::{CTRL_BREAK_EVENT, GenerateConsoleCtrlEvent},
+        Threading::{CREATE_NEW_CONSOLE, CREATE_NEW_PROCESS_GROUP},
+    };
+
+    const ISOLATED_CONSOLE: &str = "SHELLBOY_TEST_ISOLATED_CONSOLE";
+    let Some(root) = std::env::var_os(ISOLATED_CONSOLE) else {
+        let root = tempfile::tempdir().unwrap();
+        // The helper and owner share a new console, never the test runner's console.
+        let output = crate::test_watchdog::watchdog(
+            "Windows console fixture",
+            Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "cli_process::headless_console_break_closes_owner_cleanly",
+                ])
+                .env(ISOLATED_CONSOLE, root.path())
+                .creation_flags(CREATE_NEW_CONSOLE)
+                .output(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert!(
+            output.status.success(),
+            "isolated console fixture failed: {}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let data = root.path().join("data");
+        assert!(!data.join("endpoint.json").exists());
+        assert_eq!(
+            std::fs::read(data.join("owner.lock")).unwrap(),
+            b"shellboy-owner-clean-v1\n"
+        );
+        return;
+    };
+
+    crate::test_watchdog::watchdog("Ctrl+Break owner shutdown", async {
+        let root = std::path::PathBuf::from(root);
+        let data = root.join("data");
+        let config = root.join("config.toml");
+        std::fs::write(&config, "").unwrap();
+        let mut owner = Command::new(env!("CARGO_BIN_EXE_shellboy"))
+            .args(["serve", "--data-dir"])
+            .arg(&data)
+            .arg("--config")
+            .arg(&config)
+            .env_remove(ISOLATED_CONSOLE)
+            .creation_flags(CREATE_NEW_PROCESS_GROUP)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let mut lines = BufReader::new(owner.stdout.take().unwrap()).lines();
+        let ready: Value = serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+        assert_eq!(ready["event"], "ready");
+        let group = owner.id().unwrap();
+        // CREATE_NEW_PROCESS_GROUP makes the owner's PID the group ID.
+        assert_ne!(
+            unsafe { GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, group) },
+            0,
+            "{}",
+            std::io::Error::last_os_error()
+        );
+        let stopped: Value =
+            serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+        assert_eq!(stopped["event"], "stopped");
+        assert_eq!(stopped["state"], "stopped");
+        assert_eq!(stopped["ok"], true);
+        assert_eq!(stopped["instance_id"], ready["instance_id"]);
+        assert!(owner.wait().await.unwrap().success());
+    })
+    .await
+    .unwrap();
+}
+
 #[tokio::test(start_paused = true)]
 async fn attach_reports_lock_contention_when_the_selected_owner_never_answers() {
     let root = tempfile::tempdir().unwrap();

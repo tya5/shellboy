@@ -23,11 +23,11 @@ fn emit(value: &Value) -> bool {
         .and_then(|()| output.flush())
         .is_ok()
 }
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 async fn signal(signals: &mut crate::os_signals::ServeSignals) {
     signals.recv().await;
 }
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 async fn signal(_: &mut ()) {
     std::future::pending::<()>().await;
 }
@@ -46,14 +46,14 @@ async fn listener_failure(
 
 /// Err is startup-only; once ready, a failed final result is stdout plus exit 1.
 pub async fn run(config: Option<PathBuf>, data: PathBuf) -> Result<bool, ApiError> {
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     let mut signals = crate::os_signals::ServeSignals::new().map_err(|_| {
         ApiError::new(
             ErrorCode::IoFailed,
             "Cannot observe owner termination signals",
         )
     })?;
-    #[cfg(not(unix))]
+    #[cfg(not(any(unix, windows)))]
     let mut signals = ();
     let cancel = CancellationToken::new();
     let startup = owner_session::initialize_reporting(config, Some(data), cancel.clone(), |_| {});
