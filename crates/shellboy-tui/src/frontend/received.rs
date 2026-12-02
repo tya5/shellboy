@@ -261,8 +261,7 @@ mod tests {
         width: u16,
         scope: Scope,
     ) -> Result<(), ApiError> {
-        let owner =
-            native_history::Owner::new(compose_data_dir(control), &control.store.instance_id);
+        let owner = selected_owner(control);
         let window = owner
             .window(history_reader::window_args(
                 thread,
