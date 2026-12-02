@@ -452,6 +452,8 @@ pub(crate) fn interrupt_previous_work(
             [],
         )?;
         tx.execute("UPDATE turn INDEXED BY one_open_turn SET state='stopped',ended_at=?1,recovery_reason_json=?2 WHERE state IN ('preparing','running','waiting','recovery_wait') AND run_id NOT IN (SELECT value FROM json_each(?3))",rusqlite::params![now,r#"{"reason":"previous_instance_interrupted","result_uncertain":true}"#,preserved])?;
+    #[cfg(test)]
+    crate::app::startup_crash_tests::crash_at("after_turns");
         #[cfg(unix)]
         let settle = "UPDATE shell_execution INDEXED BY shell_active_schedule SET state='failed',ended_at=?1,end_reason='previous_instance_interrupted_os_state_unverified',output_complete=0,shell_json=json_set(shell_json,'$.recovery',json('{\"os_state\":\"unverified\",\"result_uncertain\":true}')) WHERE state IN ('starting','running','stopping') RETURNING id,schedule_id";
         #[cfg(not(unix))]
@@ -470,24 +472,42 @@ pub(crate) fn interrupt_previous_work(
         for id in scheduled {
             super::schedule::retire_oneshot(tx, &id)?;
         }
+    #[cfg(test)]
+    crate::app::startup_crash_tests::crash_at("after_shells");
         tx.execute(
             "UPDATE schedule INDEXED BY recovery_service_enabled SET next_at=unixepoch(?1) WHERE kind='service' AND enabled=1",
             [now],
         )?;
+    #[cfg(test)]
+    crate::app::startup_crash_tests::crash_at("after_schedules");
         Ok::<_, StorageError>(preserved)
     })?;
     let report = timings.measure(ToolRepair, || repair_interrupted_tool_groups(tx, now))?;
+    #[cfg(test)]
+    crate::app::startup_crash_tests::crash_at("after_tool_repair");
     timings.measure(Settlement, || {
         tx.execute("UPDATE run INDEXED BY one_live_run SET state='stopped',stop_settlement_failure=NULL,ended_at=?1,stop_reason=COALESCE(stop_reason,'previous_instance_interrupted') WHERE state IN ('live','stopping') AND id NOT IN (SELECT value FROM json_each(?2))",params![now,preserved])?;
+    #[cfg(test)]
+    crate::app::startup_crash_tests::crash_at("after_runs");
         interrupt_previous_attempts(tx, now)?;
+    #[cfg(test)]
+    crate::app::startup_crash_tests::crash_at("after_attempts");
         Ok::<_, StorageError>(())
     })?;
     timings.measure(DeliveryRepair, || {
         tx.execute("UPDATE attachment_delivery INDEXED BY recovery_attachment_accepted SET status='held' WHERE status='accepted' AND (target_run_id IS NOT NULL OR json_extract(origin_json,'$.kind')='shell')",[])?;
+    #[cfg(test)]
+    crate::app::startup_crash_tests::crash_at("after_attachments");
         tx.execute("UPDATE receipt INDEXED BY recovery_receipt_unsettled SET state='held',hold_reason='previous_instance_interrupted',updated_at=?1 WHERE state IN ('accepted','held') AND state='accepted'",[&now])?;
+    #[cfg(test)]
+    crate::app::startup_crash_tests::crash_at("after_receipts");
         super::revisit::hand_off_tx(tx, None, "previous_instance_interrupted", None, now)?;
+    #[cfg(test)]
+    crate::app::startup_crash_tests::crash_at("after_revisit");
         super::message_delivery::repair_terminal_tx(tx, now)
     })?;
+    #[cfg(test)]
+    crate::app::startup_crash_tests::crash_at("after_delivery_repair");
     Ok(report)
 }
 

@@ -1,5 +1,7 @@
 //! Data-directory ownership and asynchronous startup/shutdown.
 pub(crate) mod lock_holder;
+#[cfg(test)]
+pub(crate) mod startup_crash_tests;
 pub mod startup_stage;
 
 use crate::shared::startup::{StartupProgress, StartupStage};
@@ -732,6 +734,8 @@ fn recover_previous_work(
     let tx = connection.transaction()?;
     let (has_thread_work, capture_failures) =
         crate::control::interruption::capture_startup_interrupted_context(&tx, now, timings)?;
+    #[cfg(test)]
+    crate::app::startup_crash_tests::crash_at("after_capture");
     let mut report = if has_thread_work {
         crate::control::state::interrupt_previous_work(&tx, now, preserve_usage_waits, timings)?
     } else {
@@ -744,6 +748,8 @@ fn recover_previous_work(
         }
         Ok::<_, StorageError>(())
     })?;
+    #[cfg(test)]
+    crate::app::startup_crash_tests::crash_at("after_capture_publication");
     let repair_failures = std::mem::take(&mut report.failures);
     report.failures = capture_failures;
     report
@@ -771,10 +777,18 @@ fn recover_previous_work(
         }
     }
     tx.execute(STARTUP_QUEUED_DELETE, [])?;
+        #[cfg(test)]
+        startup_crash_tests::crash_at("after_compaction");
     tx.execute(STARTUP_WAIT_DELETE, [])?;
+        #[cfg(test)]
+        startup_crash_tests::crash_at("after_waits");
     tx.execute("DELETE FROM runtime_pin", [])?;
+        #[cfg(test)]
+        startup_crash_tests::crash_at("before_recovery_commit");
     tx.commit().map_err(StorageError::from)
     })?;
+    #[cfg(test)]
+    crate::app::startup_crash_tests::crash_at("after_recovery_commit");
     Ok(report)
 }
 

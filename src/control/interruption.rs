@@ -456,6 +456,8 @@ pub(crate) fn capture_startup_interrupted_context(
         }
         Ok::<_, StorageError>(recovery_threads(tx, true)?)
     })?;
+    #[cfg(test)]
+    crate::app::startup_crash_tests::crash_at("after_discovery");
     let failures = timings.measure(Capture, || {
         capture_context(
             tx,
