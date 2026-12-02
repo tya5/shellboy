@@ -282,8 +282,12 @@ async fn clipboard_image_is_leased_then_sent_atomically_and_copy_uses_original_b
     );
     send.send(UiAction::Quit).await.unwrap();
     crate::test_watchdog::watchdog(
-        "clipboard image is leased then sent atomically and copy uses original body",
-        bridge,
+        "clipboard client drains final updates and owner retires",
+        crate::test_watchdog::drain_to_completion(
+            bridge,
+            &incoming,
+            crate::test_watchdog::WATCHDOG,
+        ),
     )
     .await
     .unwrap()
