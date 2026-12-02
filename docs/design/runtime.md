@@ -30,24 +30,23 @@ Missing, invalid and old records are unknown or historical observations, never
 proof of liveness or a stall. There is no pre-ready IPC and no extra timer.
 
 SQLite checks report cache-miss activity since stage start, not unique pages.
-A successful check with usable database identity logs scope, total activity,
-duration, and `PRAGMA main.page_count`. The bounded rotating logs supply only
+A successful full FK or quick check with usable database identity logs scope,
+total activity, duration, and `PRAGMA main.page_count`. Bounded rotating logs supply only
 same-generation samples (file identity and creation time). A full foreign-key
 check and a quick check each use only the latest completed sample of that kind.
 Table-scoped foreign-key checks report raw activity only: their actual table
-closure can vary, so a scoped record does not establish comparability.
+closure can vary, so no historical sample is collected.
 Scale prior activity and duration by current pages divided by prior pages.
 Show the fraction only while measured activity is below the scaled activity
 baseline. Show remaining time only after at least two misses and one second,
 while both baselines still support it. Exhausted baselines do not produce a
 near-100% clamp or a zero countdown. `estimate_source: "last_check"` identifies
-any displayed check estimate, not measured page coverage. Migrations report progress callbacks and the known
-version count; completed version count is not a time estimate. Interrupted-work
-settlement reports callback activity while the transaction works and measured
-the count of Threads whose staged captures were consumed, with a known total during that pass. Fraction and
-remaining estimates refer to the indicated work unit, not whole-start progress.
-The staged-capture remaining estimate requires at least two items and one second of elapsed
-measurement; it is omitted when a denominator or rate is not defensible.
+any displayed check estimate, not measured page coverage. Migrations report
+progress callbacks and the known version count, not time estimates. Settlement
+reports callback activity and, during the staged-capture pass, its Thread count
+and known total. The capture pass can retain its count after it finishes, but
+its estimates then disappear: the settlement transaction may still be running.
+The pass ETA requires at least two items and one second of measurement.
 Prior stage durations are diagnostic facts, not estimates: a launch must share
 one startup instance ID from configuration through successful endpoint binding.
 Do not assemble a launch across missing, unreadable, or truncated log data.

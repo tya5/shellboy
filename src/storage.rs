@@ -2270,19 +2270,29 @@ fn open_at_startup(
     validate_schema(&connection)?;
     let migration_pending = migration_integrity::pending(&connection)?;
     if let Some(scope) = &migration_pending
-        && let Some(work_scope) = scope.startup_scope()
+        && !matches!(scope, migration_integrity::Check::Skip)
     {
         trace
             .borrow_mut()
             .next(StartupStage::DatabaseForeignKeys, None, None);
-        let completed = startup_activity::check(
-            &mut connection,
-            path,
-            publisher.clone(),
-            work_scope,
-            |connection| scope.run(connection),
-        )?;
-        trace.borrow_mut().completed_check = completed;
+        match scope {
+            migration_integrity::Check::Full => {
+                let completed = startup_activity::check(
+                    &mut connection,
+                    path,
+                    publisher.clone(),
+                    crate::startup::CheckScope::ForeignKeysFull,
+                    |connection| scope.run(connection),
+                )?;
+                trace.borrow_mut().completed_check = completed;
+            }
+            _ => startup_activity::observe(
+                &mut connection,
+                publisher.clone(),
+                Unit::CacheMisses,
+                |connection| scope.run(connection),
+            )?,
+        }
     }
     if fresh && !clean_shutdown {
         trace
