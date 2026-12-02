@@ -104,6 +104,8 @@ pub(super) fn vacuum_directory(
         if !was_clean {
             // A rewrite can hide damage that was detectable in the original DB.
             super::check_integrity(&connection, false, true).map_err(crate::app::storage_error)?;
+            #[cfg(test)]
+            crate::app::startup_crash_tests::crash_at("vacuum_after_dirty_check");
         }
         // Fold the WAL first so the "before" size is the real file and the
         // WAL does not carry stale frames into the rewrite.
@@ -197,6 +199,18 @@ pub(super) fn vacuum_directory(
         }
     }
     let reset = ResetTemp(&connection);
+    #[cfg(test)]
+    if crate::app::startup_crash_tests::crash_selected("vacuum_in_progress") {
+        connection
+            .progress_handler(
+                100,
+                Some(|| {
+                    crate::app::startup_crash_tests::crash_at("vacuum_in_progress");
+                    false
+                }),
+            )
+            .map_err(sqlite)?;
+    }
     // VACUUM is atomic: a failure or crash leaves the previous database intact.
     connection.execute_batch("VACUUM").map_err(sqlite)?;
     drop(reset);

@@ -1,6 +1,8 @@
 //! Data-directory ownership and asynchronous startup/shutdown.
 mod boot_identity;
 pub(crate) mod lock_holder;
+#[cfg(test)]
+pub(crate) mod startup_crash_tests;
 pub mod startup_stage;
 
 use crate::shared::startup::{StartupProgress, StartupStage};

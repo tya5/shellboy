@@ -862,3 +862,14 @@ The existing `interrupted_work` aggregate remains. Its diagnostic slices measure
 main's existing capture Thread discovery, capture/publication, settlement/commit,
 tool repair, and delivery repair in their original order and transaction. No
 new client stages or recovery queries are introduced.
+
+The test-only process-abort matrix for the safety changes:
+
+| Boundary | Required restart observation |
+| --- | --- |
+| After dirty VACUUM preflight, before explicit checkpoint | The next owner still checks. |
+| During VACUUM after replacing an inherited clean stamp | The next owner still checks; dry-run had not changed the marker. |
+| After the dirty startup check, before migration | Old ledger and no pending FK intent; retry checks before migration. |
+| In the first migration before commit | Old ledger and pending intent; retry checks before migration, completes the upgrade, and clears intent after FK verification. |
+
+These exits prove process-abort behavior, not power-loss durability.
