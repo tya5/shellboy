@@ -149,19 +149,12 @@ AND (json_extract(m.value, '$.caller.thread_id') = ?1
         AND EXISTS (
             SELECT 1
             FROM json_each(m.value, '$.conditions') c
-            WHERE EXISTS(SELECT 1 FROM json_each(c.value,'$.thread_ids') ids WHERE ids.value=?1) OR json_extract(c.value, '$.run_id') IN (
-                SELECT id
-                FROM run
-                WHERE thread_id = ?1)
-            OR json_extract(c.value, '$.turn_id') IN (
-                SELECT id
-                FROM turn
-                WHERE thread_id = ?1)
-            OR json_extract(c.value, '$.execution_id') IN (
-                SELECT s.id
-                FROM shell_execution s
-                JOIN run r ON r.id = s.owner_run_id
-                WHERE r.thread_id = ?1))))
+            WHERE EXISTS(SELECT 1 FROM json_each(c.value,'$.thread_ids') ids WHERE ids.value=?1)
+               OR EXISTS(SELECT 1 FROM run r WHERE r.id=json_extract(c.value,'$.run_id') AND r.thread_id=?1)
+               OR EXISTS(SELECT 1 FROM turn u WHERE u.id=json_extract(c.value,'$.turn_id') AND u.thread_id=?1)
+               OR EXISTS(
+                   SELECT 1 FROM shell_execution s CROSS JOIN run r ON r.id=s.owner_run_id
+                   WHERE s.id=json_extract(c.value,'$.execution_id') AND r.thread_id=?1))))
 ORDER BY m.key";
 
 const PENDING_UNKNOWN_SNAPSHOT: &str = r"SELECT json_object('operation_id', o.operation_id,

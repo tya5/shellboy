@@ -788,9 +788,9 @@ mod startup_range_tests {
 
         let mut db = rusqlite::Connection::open_in_memory().unwrap();
         db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        db.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
         let empty = steps(&mut db);
         db.execute_batch(r#"
-            PRAGMA foreign_keys=ON;
             WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<4096)
             INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)
                 SELECT 't'||x,'/','AGENTS.md','p','m','before' FROM n;
