@@ -67,14 +67,10 @@ async fn read_only_idle_jobs_do_not_checkpoint() {
     );
 }
 
-async fn wait_for_attempt(db: &DbWorker, count: &CheckpointCount, expected: usize) {
+async fn wait_for_attempt(count: &CheckpointCount, expected: usize) {
     let observed =
         crate::test_watchdog::watchdog("tests/storage_checkpoint.rs: wait_for_attempt", async {
             while count.checkpoint_attempts() < expected {
-                // Checkpoints run only at idle opportunities, never on a timer.
-                // Keep driving the actor rather than assuming a fixed sleep made
-                // one particular read job eligible on every scheduler.
-                read_job(db).await;
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
         })
@@ -84,9 +80,6 @@ async fn wait_for_attempt(db: &DbWorker, count: &CheckpointCount, expected: usiz
         "idle checkpoint not observed: expected {expected}, actual {}",
         count.checkpoint_attempts()
     );
-    // A queued job is a barrier for the previous idle boundary.
-    read_job(db).await;
-    assert!(count.checkpoint_attempts() >= expected);
 }
 
 #[tokio::test]
@@ -127,7 +120,7 @@ async fn partial_checkpoint_retries_after_interval_then_clean_reads_stay_idle() 
         Ok(())
     })
     .await;
-    wait_for_attempt(&db, &count, 1).await;
+    wait_for_attempt(&count, 1).await;
     let previous = count.checkpoint_attempts();
     reader.execute_batch("ROLLBACK").unwrap();
     reader.close().unwrap();
@@ -135,7 +128,7 @@ async fn partial_checkpoint_retries_after_interval_then_clean_reads_stay_idle() 
         "checkpoint writes the pending value into the main file",
         async {
             loop {
-                wait_for_attempt(&db, &count, previous + 1).await;
+                wait_for_attempt(&count, previous + 1).await;
                 // Read only the main file, on the writer lane: no checkpoint
                 // can write the file while this immutable handle is open.
                 let main_file = format!("file:{}?immutable=1", path.display());

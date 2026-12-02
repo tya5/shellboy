@@ -566,19 +566,29 @@ schema v2 (`0002_gc_indexes.sql`) はreceipt→message、replacement→output、
 
 ### Idle checkpointの頻度（C10.1）
 
-PASSIVE checkpointは専用DB workerのqueueが空の境界でのみ試し、前回の試行から
-最低1秒を空ける。読み取りだけで繰り返さず、接続の`total_changes`を安価な書込み活動の
-指標とする。これはdirty page数やcommit数ではないため、rollback後などに余分な試行を
-一度行うことは許容する。checkpoint結果の全frame回収を確認できた場合だけ活動の基準を
-進める。古いreader等による部分回収・実エラーでは未回収扱いを残すが、再試行も同じ
-最小間隔を守る。通常のcommit/FULL同期、shutdown時のTRUNCATE/closeは変更しない。
+The existing DB writer waits on both command lanes and, while its write-activity
+sample is pending, a one-second quiet deadline. Commands ready at the deadline
+win. With both lanes empty, the timer attempts a PASSIVE checkpoint without
+requiring another command. The connection's `total_changes` is a cheap activity
+indicator, not a commit count or durability watermark; rollback can cause an
+extra attempt. A complete attempt disarms the timer until further write
+activity. Pinned readers and errors leave pending work; retries use the same
+one-second minimum interval and do not block a reader or replace final shutdown.
+`db_idle_checkpoint` records each attempt's `complete`, `incomplete`, or `error`
+outcome. This does not change the default SQLite auto-checkpoint, commit sync,
+shutdown TRUNCATE, clean marker, or startup integrity decisions.
 
-1秒は小さなDB要求ごとのSQLite呼出しをまとめる内部の最小間隔であり、永続化の猶予や
-周期timerではない。jobが来ない間はworkerを起こさず、未回収WALは次のidle境界または
-shutdownまで残り得る。連続してqueueが空にならない場合・一度の大きな書込みでは、
-既定のSQLite auto-checkpoint（1000 page）を維持してWAL回収の機会を残す。
-新たなworker、公開設定、schema、永続状態は追加しない。これはC10.1の頻度是正であり、
-V7の性能受入そのものを示すものではない。
+#547(a) process-abort matrix (a committed update, no further writer command):
+
+| Abort boundary | Main file alone | Unclean reopen with WAL |
+| --- | --- | --- |
+| Before the timed PASSIVE request | Old value | Committed update |
+| After PASSIVE reports all frames copied | Committed update | Committed update |
+
+This is a process-abort witness, not a power-loss durability test. There is no
+new worker, public setting, schema change or persistent quiet certificate.
+Reverting (a) restores checkpoint attempts only after commands; both saved
+files and startup behavior are unchanged.
 
 ### Schema v7（G4/G11）
 

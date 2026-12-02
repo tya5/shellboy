@@ -50,6 +50,7 @@ pub enum DiagnosticEvent {
     DbJobActive,
     DbJobBudget,
     DbJobNoProgress,
+    DbIdleCheckpoint,
     LineageQuerySlow,
     IndexAutoDiscarded,
     UiHistory,
@@ -165,6 +166,14 @@ struct DbJobNoProgressTrace {
     deferrals: u32,
 }
 
+#[derive(Debug, Clone, Copy, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum IdleCheckpointOutcome {
+    Complete,
+    Incomplete,
+    Error,
+}
+
 /// Fixed DB-worker observations; the variant name is the JSON field name.
 #[derive(Debug, Clone, Serialize)]
 enum DbJobTrace {
@@ -176,6 +185,8 @@ enum DbJobTrace {
     Budget(DbJobBudgetTrace),
     #[serde(rename = "db_job_no_progress")]
     NoProgress(DbJobNoProgressTrace),
+    #[serde(rename = "db_idle_checkpoint")]
+    IdleCheckpoint { outcome: IdleCheckpointOutcome },
 }
 
 /// Aggregate descendant-query observation, with no descendant or content strings.
@@ -1038,6 +1049,12 @@ impl Diagnostics {
                 kind: kind.chars().take(160).collect(),
                 deferrals,
             }),
+        );
+    }
+    pub(crate) fn record_idle_checkpoint(&self, outcome: IdleCheckpointOutcome) {
+        self.record_db_trace(
+            DiagnosticEvent::DbIdleCheckpoint,
+            DbJobTrace::IdleCheckpoint { outcome },
         );
     }
     fn record_db_trace(&self, event: DiagnosticEvent, trace: DbJobTrace) {
