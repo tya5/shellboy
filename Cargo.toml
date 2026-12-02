@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/shellboy-protocol"]
+members = ["crates/shellboy-protocol", "crates/shellboy-tui"]
 resolver = "3"
 
 [package]
@@ -42,6 +42,7 @@ path = "tests/tool_group_crash_recovery.rs"
 
 [dependencies]
 shellboy-protocol = { path = "crates/shellboy-protocol" }
+shellboy-tui = { path = "crates/shellboy-tui" }
 tokio = { version = "=1.54.1", features = ["rt-multi-thread", "macros", "sync", "time", "process", "io-util", "io-std", "net", "signal"] }
 ratatui = { version = "=0.30.2", default-features = false, features = ["crossterm_0_29", "layout-cache", "underline-color", "unstable-rendered-line-info"] }
 crossterm = { version = "=0.29.0", features = ["use-dev-tty"] }

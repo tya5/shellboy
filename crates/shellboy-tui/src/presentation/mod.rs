@@ -1,6 +1,5 @@
 //! Bounded, immutable display projection. Canonical history and raw bytes stay untouched.
-mod time_text;
-pub use time_text::{
+pub use shellboy_tui::time_text::{
     TIME_TEXT, elapsed_text, elapsed_text_localized, ended_text, ended_text_localized,
 };
 pub mod content_filter;
