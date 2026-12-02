@@ -18,17 +18,57 @@ async fn external_settings_notify_after_commit_and_refresh_metadata_without_resu
     };
     let (sender, receiver) = actions::channel(32);
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
-    let bridge = tokio::spawn(crate::frontend::control_tests::run_attached_fixture(
-        control.clone(),
-        receiver,
-        updates,
-        root.path().into(),
-        owner,
-        server,
+    use crate::frontend::saved_events::tests::{Observed, observe_run};
+    let (observe, mut observed) = tokio::sync::mpsc::channel(4);
+    let bridge = tokio::spawn(observe_run(
+        observe,
+        super::run_attached_fixture(
+            control.clone(),
+            receiver,
+            updates,
+            root.path().into(),
+            owner,
+            server,
+        ),
+    ));
+    crate::test_watchdog::receive_until(
+        "attached settings client initialized",
+        &incoming,
+        crate::test_watchdog::WATCHDOG,
+        |update| {
+            let initialized = matches!(update, UiUpdate::Initialize { .. });
+            ui.apply(update);
+            initialized.then_some(())
+        },
+    )
+    .await;
+    assert!(matches!(
+        crate::test_watchdog::watchdog("attached settings event baseline", observed.recv())
+            .await
+            .unwrap(),
+        Some(Observed::Baseline)
     ));
     for action in ui.select_thread("thread".into()) {
         sender.try_send(action).unwrap();
     }
+    let generation = ui.view().generation;
+    crate::test_watchdog::receive_until(
+        "selected Thread loaded before external settings writes",
+        &incoming,
+        crate::test_watchdog::WATCHDOG,
+        |update| {
+            let ready = matches!(&update,
+                UiUpdate::Thread { generation: observed, details, .. }
+                | UiUpdate::CurrentView { generation: observed, details, .. }
+                if *observed == generation && details.thread_id == "thread");
+            ui.apply(update);
+            for action in ui.take_deferred_actions() {
+                sender.try_send(action).unwrap();
+            }
+            ready.then_some(())
+        },
+    )
+    .await;
     ui.insert("keep the current draft", false);
     let draft_revision = ui.view().draft.revision;
     let settings = |title: Option<&str>, model: Option<&str>, cwd: Option<String>| ThreadSetArgs {
@@ -62,31 +102,26 @@ async fn external_settings_notify_after_commit_and_refresh_metadata_without_resu
         assert_eq!(details.title, changed.title);
         assert_eq!(details.model, changed.model);
         assert_eq!(details.cwd, changed.cwd);
-        crate::test_watchdog::watchdog(
-            "external settings notify after commit and refresh metadata without resuming recovery",
-            async {
-                loop {
-                    while let Ok(update) = incoming.try_recv() {
-                        let found = matches!(&update,
-                        UiUpdate::Thread {details: observed,..}
-                        | UiUpdate::CurrentView {details: observed,..}
-                        if observed.title == details.title
-                        && observed.model == details.model
-                        && observed.cwd == details.cwd);
-                        ui.apply(update);
-                        for action in ui.take_deferred_actions() {
-                            sender.try_send(action).unwrap();
-                        }
-                        if found {
-                            return;
-                        }
-                    }
-                    tokio::task::yield_now().await;
+        crate::test_watchdog::receive_until(
+            "external settings refresh for the selected Thread generation",
+            &incoming,
+            crate::test_watchdog::WATCHDOG,
+            |update| {
+                let found = matches!(&update,
+                    UiUpdate::CurrentView {generation: observed_generation, details: observed,..}
+                    if *observed_generation == generation
+                    && observed.thread_id == details.thread_id
+                    && observed.title == details.title
+                    && observed.model == details.model
+                    && observed.cwd == details.cwd);
+                ui.apply(update);
+                for action in ui.take_deferred_actions() {
+                    sender.try_send(action).unwrap();
                 }
+                found.then_some(())
             },
         )
-        .await
-        .unwrap();
+        .await;
         assert_eq!(ui.view().draft.text, "keep the current draft");
         assert_eq!(ui.view().draft.revision, draft_revision);
     }
