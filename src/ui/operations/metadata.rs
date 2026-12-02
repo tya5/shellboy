@@ -1807,7 +1807,7 @@ fn field_help_for(id: FieldId, language: crate::shared::startup::UiLanguage) -> 
         FieldId::AutoCompactAt => local!(
             language,
             "このThreadだけの自動要約の閾値（トークン）です。0で停止、CLIの空文字（フォームではnone）で接続設定または組み込み既定値へ戻します。",
-            "Proactive compaction threshold in tokens for this Thread only. 0 turns it off; an empty CLI value returns to the connection value."
+            "Proactive compaction threshold in tokens for this Thread only. 0 turns it off; an empty CLI value (none in the form) returns to the connection value or built-in default."
         ),
         FieldId::SpillPolicy => match language {
             crate::shared::startup::UiLanguage::Ja => {
