@@ -1,4 +1,7 @@
 //! Typed, positioned History display facts. The owner supplies their values.
+pub mod fields;
+pub mod summary;
+
 use crate::states::HistoryDisplayOmission;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};

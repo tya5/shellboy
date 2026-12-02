@@ -1105,7 +1105,7 @@ impl ManagementPopup {
                         if index == structured.selected {
                             selected_row = items.len();
                         }
-                        let displayed = field.localized_value(self.language);
+                        let displayed = crate::presentation::localized_value(&field, self.language);
                         let value = crate::presentation::sanitize_plain(&displayed, 0).0;
                         let label = crate::presentation::sanitize_plain(
                             &crate::presentation::fields::display_label(
