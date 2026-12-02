@@ -1,4 +1,4 @@
-pub mod compaction_marker;
+pub use shellboy_protocol::compaction_marker;
 pub mod content_filter;
 pub use shellboy_protocol::draft;
 pub(crate) mod operations;

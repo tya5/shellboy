@@ -8,6 +8,7 @@ pub mod wire_defaults;
 pub use api::Api;
 pub use command::Command;
 
+pub mod compaction_marker;
 pub mod execution;
 pub mod history_display;
 pub mod input_path;
