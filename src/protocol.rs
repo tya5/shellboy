@@ -8,7 +8,18 @@ pub use schema::schema_json;
 mod sender;
 pub use sender::{MessageSender, SenderKind, validate_sender_label};
 
+pub use shellboy_protocol::execution::{
+    ExecutionTarget, ExpectedRunSelection, ExpectedTurn, RunListArgs, RunRetryArgs, RunStopTarget,
+    RunTarget, ShellBackgroundResult, TurnInterruptResult, TurnInterruptState, TurnListArgs,
+    TurnTarget,
+};
 pub use shellboy_protocol::origin::{Origin, OriginIdentity};
+pub use shellboy_protocol::receipt::{
+    OperationReceiptDetails, OperationReceiptDownstream, OperationReplayPolicy, OperationTarget,
+};
+pub use shellboy_protocol::service::{
+    ServiceAddArgs, ServiceEndpoint, ServiceEndpointArgs, ServiceSetArgs, ServiceTarget,
+};
 pub use shellboy_protocol::states::{
     Assignment, AttemptState, ContextEditAction, DeliveryStatus, ErrorCode, HistoryDisplayOmission,
     HistoryItemUnavailableReason, IdKind, IndexJobState, IndexUnverifiedReason, ManagedFileState,
@@ -81,73 +92,6 @@ pub const DEFAULT_SEARCH_LIMIT: u32 = 10;
 pub const MAX_SEARCH_LIMIT: u32 = 50;
 pub const DEFAULT_WAIT_TIMEOUT_MS: u64 = 30_000;
 pub const DEFAULT_ENCODING: &str = "UTF-8";
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-pub struct ShellBackgroundResult {
-    pub execution_id: String,
-    pub requested: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-pub struct TurnInterruptResult {
-    pub thread_id: String,
-    pub run_id: String,
-    pub turn_id: String,
-    pub requested: bool,
-    pub already_requested: bool,
-    pub state: TurnInterruptState,
-    pub interrupt_requested_at: String,
-}
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum TurnInterruptState {
-    InterruptRequested,
-}
-
-/// Existing `operation.get` projection; saved outcomes are operation-specific JSON.
-#[derive(Debug, Deserialize, Serialize, JsonSchema)]
-pub struct OperationReceiptDetails {
-    pub operation_id: String,
-    pub instance_id: String,
-    pub created_at: String,
-    pub current_instance: bool,
-    pub state: String,
-    pub outcome: Value,
-    pub result_uncertain: bool,
-    pub result_expired: bool,
-    pub replay_policy: OperationReplayPolicy,
-    pub targets: std::collections::BTreeMap<String, String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub downstream: Option<OperationReceiptDownstream>,
-}
-
-#[derive(Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum OperationReplayPolicy {
-    DoNotReexecute,
-    OperationExpired,
-    ReturnSavedOutcome,
-}
-
-#[derive(Debug, Deserialize, Serialize, JsonSchema)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum OperationReceiptDownstream {
-    Message {
-        state: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        hold_reason: Option<String>,
-    },
-    Compact {
-        state: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        outcome: Option<Value>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        ended_at: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        result_uncertain: Option<bool>,
-    },
-}
 
 #[derive(
     Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema, thiserror::Error,
@@ -661,24 +605,6 @@ args!(ThreadTagArgs {
     remove: Vec<String>
 });
 // Distinct tag names in byte order, paged; no member counts.
-args!(ServiceTarget { service_id: String });
-args!(ServiceEndpointArgs {
-    #[serde(default, skip_serializing_if = "Option::is_none")] service_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")] thread_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")] name: Option<String>,
-});
-args!(ServiceSetArgs {
-    service_id: String,
-    name: String
-});
-
-#[derive(Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ServiceEndpoint {
-    pub port: u16,
-    pub token: String,
-}
-args!(ServiceAddArgs { thread_id: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] name: Option<String>, cwd: Option<String>, description: Option<String>, command: String });
 args!(ScheduleTarget {
     schedule_id: String
 });
@@ -881,63 +807,6 @@ record!(MessageSource {
 record!(OperationCancelResult {
     operation_id: String,
     cancel_requested: bool
-});
-args!(OperationTarget {
-    operation_id: String
-});
-args!(RunTarget { run_id: String });
-args!(RunListArgs { run_ids: Vec<String> });
-args!(ExpectedTurn {
-    turn_id: String,
-    generation: u64
-});
-args!(ExpectedRunSelection {
-    thread_id: String,
-    turn: Option<ExpectedTurn>,
-});
-args!(RunRetryArgs {
-    run_id: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    expected_turn: Option<ExpectedTurn>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    expected_selection: Option<ExpectedRunSelection>,
-});
-impl RunRetryArgs {
-    pub fn exact(run_id: String) -> Self {
-        Self {
-            run_id,
-            expected_turn: None,
-            expected_selection: None,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(untagged, deny_unknown_fields)]
-pub enum RunStopTarget {
-    Run {
-        run_id: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        expected_selection: Option<ExpectedRunSelection>,
-    },
-    Thread {
-        thread_id: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        expected_turn: Option<ExpectedTurn>,
-    },
-}
-impl RunStopTarget {
-    pub fn exact(run_id: String) -> Self {
-        Self::Run {
-            run_id,
-            expected_selection: None,
-        }
-    }
-}
-args!(TurnTarget { turn_id: String });
-args!(TurnListArgs { turn_ids: Vec<String> });
-args!(ExecutionTarget {
-    execution_id: String
 });
 fn list_limit() -> u32 {
     DEFAULT_LIST_LIMIT
