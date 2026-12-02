@@ -8,3 +8,6 @@
 *.yml text eol=lf
 # The final blank line delimits an SSE terminal frame; preserve exact fixture bytes.
 tests/fixtures/chat/*.sse text eol=lf whitespace=-blank-at-eof
+# Released instruction-snapshot records must keep the exact persisted bytes.
+tests/fixtures/instructions/v0.21.0-bundle binary
+tests/fixtures/instructions/v0.21.0-content-hash binary
