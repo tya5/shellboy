@@ -11,7 +11,10 @@ pub(super) fn apply(nodes: &mut [UiNode], markers: &[HistoryWindowCompaction]) {
             continue;
         };
         if node.presentation.kind == PresentationKind::Summary {
-            node.presentation.title = marker.facts.render(crate::shared::startup::UiLanguage::Ja);
+            node.presentation.title = crate::presentation::compaction_marker::render(
+                &marker.facts,
+                crate::shared::startup::UiLanguage::Ja,
+            );
             node.presentation.ui_messages.title =
                 Some(Message::CompactionMarker(marker.facts.clone()));
         } else if !marker.facts.has_summary {
@@ -143,9 +146,10 @@ mod tests {
         assert!(nodes[0].presentation.title.starts_with("自動要約："));
         // The first request after the adoption reported 32K input.
         assert!(
-            facts.render(UiLanguage::En).ends_with("input after 32K"),
+            crate::presentation::compaction_marker::render(&facts, UiLanguage::En)
+                .ends_with("input after 32K"),
             "{}",
-            facts.render(UiLanguage::En)
+            crate::presentation::compaction_marker::render(&facts, UiLanguage::En)
         );
         // Adopted-with-summary attempts do not duplicate onto the response.
         assert!(nodes[1].presentation.compaction_note.is_none());

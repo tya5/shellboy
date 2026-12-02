@@ -7,125 +7,125 @@ use crate::ui::text_width::glyphs;
 #[cfg(test)]
 use serde_json::Value;
 
-impl MarkerFacts {
-    pub fn render(&self, language: UiLanguage) -> String {
-        match self.outcome {
-            Outcome::Adopted => self.adopted(language),
-            _ => self.not_adopted(language),
-        }
+pub fn render(facts: &MarkerFacts, language: UiLanguage) -> String {
+    match facts.outcome {
+        Outcome::Adopted => adopted(facts, language),
+        _ => not_adopted(facts, language),
     }
-    fn adopted(&self, language: UiLanguage) -> String {
-        let en = language == UiLanguage::En;
-        let sep = glyphs::separator();
-        let arrow = glyphs::select("→", ">");
-        let k = crate::ui::chrome::compact_tokens;
-        let label = match (self.automatic, self.has_summary, en) {
-            (true, true, false) => "自動要約",
-            (true, false, false) => "自動退避",
-            (false, _, false) => "手動要約",
-            (true, true, true) => "Auto summary",
-            (true, false, true) => "Auto spill",
-            (false, _, true) => "Manual summary",
-        };
-        let head = format!("{label}{}", if en { ": " } else { "：" });
-        let mut parts: Vec<String> = Vec::new();
-        if self.automatic {
-            parts.push(match (self.fired_at, en) {
-                (Some(n), false) => format!("{} で発動", k(n)),
-                (None, false) => "発動時の入力量は不明".into(),
-                (Some(n), true) => format!("triggered at {}", k(n)),
-                (None, true) => "trigger input unknown".into(),
-            });
-        }
-        if self.has_summary {
-            let nodes = match (self.source_nodes, en) {
-                (Some(n), false) => format!("{n} ノード"),
-                (None, false) => "ノード数不明".into(),
-                (Some(1), true) => "1 node".into(),
-                (Some(n), true) => format!("{n} nodes"),
-                (None, true) => "node count unknown".into(),
-            };
-            let made = if en {
-                format!(
-                    "summary ({})",
-                    self.summary_chars
-                        .map_or("size unknown".into(), |c| format!("{} chars", k(c)))
-                )
-            } else {
-                format!(
-                    "要約（{}）",
-                    self.summary_chars
-                        .map_or("字数不明".into(), |c| format!("{} 字", k(c)))
-                )
-            };
-            parts.push(format!("{nodes} {arrow} {made}"));
-        }
-        match (self.spilled_groups, en) {
-            (Some(n), false) if n > 0 => parts.push(format!("退避 {n} 件")),
-            (Some(n), true) if n > 0 => parts.push(format!("{n} spilled")),
-            _ => {}
-        }
-        if self.summary_rejected {
-            parts.push(if en {
-                "summary failed or rejected".into()
-            } else {
-                "要約は失敗または不採用".into()
-            });
-        }
-        let show = |a: Amount| match (a.known, a.partial) {
-            (Some(n), false) => k(n),
-            (Some(n), true) => format!("{}+", k(n)),
-            (None, _) => if en { "unknown" } else { "不明" }.into(),
-        };
-        parts.push(match (self.cost, en) {
-            (Some((i, o)), false) => format!("費用 in {} / out {}", show(i), show(o)),
-            (Some((i, o)), true) => format!("cost in {} / out {}", show(i), show(o)),
-            (None, false) => "費用 不明".into(),
-            (None, true) => "cost unknown".into(),
+}
+fn adopted(facts: &MarkerFacts, language: UiLanguage) -> String {
+    let en = language == UiLanguage::En;
+    let sep = glyphs::separator();
+    let arrow = glyphs::select("→", ">");
+    let k = crate::ui::chrome::compact_tokens;
+    let label = match (facts.automatic, facts.has_summary, en) {
+        (true, true, false) => "自動要約",
+        (true, false, false) => "自動退避",
+        (false, _, false) => "手動要約",
+        (true, true, true) => "Auto summary",
+        (true, false, true) => "Auto spill",
+        (false, _, true) => "Manual summary",
+    };
+    let head = format!("{label}{}", if en { ": " } else { "：" });
+    let mut parts: Vec<String> = Vec::new();
+    if facts.automatic {
+        parts.push(match (facts.fired_at, en) {
+            (Some(n), false) => format!("{} で発動", k(n)),
+            (None, false) => "発動時の入力量は不明".into(),
+            (Some(n), true) => format!("triggered at {}", k(n)),
+            (None, true) => "trigger input unknown".into(),
         });
-        // A spill-only attempt has no summary to compare, so no later input.
-        if let (true, Some(after)) = (self.has_summary, self.after) {
-            parts.push(match (after, en) {
-                (After::Tokens(n), false) => format!("要約後の入力 {}", k(n)),
-                (After::Unreported, false) => "要約後の入力 未報告または未完了".into(),
-                (After::Pending, false) => "要約後の入力 次の要求待ち".into(),
-                (After::Tokens(n), true) => format!("input after {}", k(n)),
-                (After::Unreported, true) => "input after: not reported or not yet finished".into(),
-                (After::Pending, true) => "input after: awaiting next request".into(),
-            });
-        }
-        head + &parts.join(sep)
     }
-    fn not_adopted(&self, language: UiLanguage) -> String {
-        let en = language == UiLanguage::En;
-        let sep = glyphs::separator();
-        let k = crate::ui::chrome::compact_tokens;
-        let (head, reason) = match (self.outcome, en) {
-            (Outcome::Skipped, false) => ("自動要約を見送り", "要約できる対象なし"),
-            (Outcome::Rejected, false) => ("自動要約を採用せず", "失敗または不採用"),
-            (_, false) => ("自動要約の結果", "不明"),
-            (Outcome::Skipped, true) => ("Auto summary skipped", "no eligible content"),
-            (Outcome::Rejected, true) => ("Auto summary not adopted", "failed or rejected"),
-            (_, true) => ("Auto summary outcome", "unknown"),
+    if facts.has_summary {
+        let nodes = match (facts.source_nodes, en) {
+            (Some(n), false) => format!("{n} ノード"),
+            (None, false) => "ノード数不明".into(),
+            (Some(1), true) => "1 node".into(),
+            (Some(n), true) => format!("{n} nodes"),
+            (None, true) => "node count unknown".into(),
         };
-        let input = match (self.fired_at, self.threshold, en) {
-            (Some(n), Some(t), false) => format!("入力 {}（閾値 {}）", k(n), k(t)),
-            (Some(n), None, false) => format!("入力 {}（閾値は不明）", k(n)),
-            (None, _, false) => "入力 不明".into(),
-            (Some(n), Some(t), true) => format!("input {} (threshold {})", k(n), k(t)),
-            (Some(n), None, true) => format!("input {} (threshold unknown)", k(n)),
-            (None, _, true) => "input unknown".into(),
-        };
-        // The retry gate is the saved eligible-source witness of the Turn; no
-        // growth percentage exists in the product, so none is shown.
-        let next = if en {
-            "next: when new eligible content appears"
+        let made = if en {
+            format!(
+                "summary ({})",
+                facts
+                    .summary_chars
+                    .map_or("size unknown".into(), |c| format!("{} chars", k(c)))
+            )
         } else {
-            "次の発動：新しい要約対象が増えたとき"
+            format!(
+                "要約（{}）",
+                facts
+                    .summary_chars
+                    .map_or("字数不明".into(), |c| format!("{} 字", k(c)))
+            )
         };
-        let colon = if en { ": " } else { "：" };
-        format!("{head}{colon}{reason}{sep}{input}{sep}{next}")
+        parts.push(format!("{nodes} {arrow} {made}"));
     }
+    match (facts.spilled_groups, en) {
+        (Some(n), false) if n > 0 => parts.push(format!("退避 {n} 件")),
+        (Some(n), true) if n > 0 => parts.push(format!("{n} spilled")),
+        _ => {}
+    }
+    if facts.summary_rejected {
+        parts.push(if en {
+            "summary failed or rejected".into()
+        } else {
+            "要約は失敗または不採用".into()
+        });
+    }
+    let show = |a: Amount| match (a.known, a.partial) {
+        (Some(n), false) => k(n),
+        (Some(n), true) => format!("{}+", k(n)),
+        (None, _) => if en { "unknown" } else { "不明" }.into(),
+    };
+    parts.push(match (facts.cost, en) {
+        (Some((i, o)), false) => format!("費用 in {} / out {}", show(i), show(o)),
+        (Some((i, o)), true) => format!("cost in {} / out {}", show(i), show(o)),
+        (None, false) => "費用 不明".into(),
+        (None, true) => "cost unknown".into(),
+    });
+    // A spill-only attempt has no summary to compare, so no later input.
+    if let (true, Some(after)) = (facts.has_summary, facts.after) {
+        parts.push(match (after, en) {
+            (After::Tokens(n), false) => format!("要約後の入力 {}", k(n)),
+            (After::Unreported, false) => "要約後の入力 未報告または未完了".into(),
+            (After::Pending, false) => "要約後の入力 次の要求待ち".into(),
+            (After::Tokens(n), true) => format!("input after {}", k(n)),
+            (After::Unreported, true) => "input after: not reported or not yet finished".into(),
+            (After::Pending, true) => "input after: awaiting next request".into(),
+        });
+    }
+    head + &parts.join(sep)
+}
+fn not_adopted(facts: &MarkerFacts, language: UiLanguage) -> String {
+    let en = language == UiLanguage::En;
+    let sep = glyphs::separator();
+    let k = crate::ui::chrome::compact_tokens;
+    let (head, reason) = match (facts.outcome, en) {
+        (Outcome::Skipped, false) => ("自動要約を見送り", "要約できる対象なし"),
+        (Outcome::Rejected, false) => ("自動要約を採用せず", "失敗または不採用"),
+        (_, false) => ("自動要約の結果", "不明"),
+        (Outcome::Skipped, true) => ("Auto summary skipped", "no eligible content"),
+        (Outcome::Rejected, true) => ("Auto summary not adopted", "failed or rejected"),
+        (_, true) => ("Auto summary outcome", "unknown"),
+    };
+    let input = match (facts.fired_at, facts.threshold, en) {
+        (Some(n), Some(t), false) => format!("入力 {}（閾値 {}）", k(n), k(t)),
+        (Some(n), None, false) => format!("入力 {}（閾値は不明）", k(n)),
+        (None, _, false) => "入力 不明".into(),
+        (Some(n), Some(t), true) => format!("input {} (threshold {})", k(n), k(t)),
+        (Some(n), None, true) => format!("input {} (threshold unknown)", k(n)),
+        (None, _, true) => "input unknown".into(),
+    };
+    // The retry gate is the saved eligible-source witness of the Turn; no
+    // growth percentage exists in the product, so none is shown.
+    let next = if en {
+        "next: when new eligible content appears"
+    } else {
+        "次の発動：新しい要約対象が増えたとき"
+    };
+    let colon = if en { ": " } else { "：" };
+    format!("{head}{colon}{reason}{sep}{input}{sep}{next}")
 }
 
 #[cfg(test)]
@@ -142,7 +142,7 @@ mod tests {
     }
     fn render(event: &Value, language: UiLanguage, unicode: bool) -> String {
         set_terminal_width(unicode.then_some(1));
-        let text = MarkerFacts::from_event(event).unwrap().render(language);
+        let text = render(&MarkerFacts::from_event(event).unwrap(), language);
         clear_terminal_width();
         text
     }
