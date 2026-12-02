@@ -38,30 +38,31 @@ fn outline_text(value: &crate::protocol::HistoryDisplayText) -> String {
     render_outline_text(value.text.clone(), value.truncated)
 }
 
-impl PresentationField {
-    pub(crate) fn localized_value(&self, language: crate::shared::startup::UiLanguage) -> String {
-        use crate::protocol::HistoryDisplayOmission::DeepStructure;
-        match self.omission {
-            Some(DeepStructure) => crate::ui::text_width::glyphs::localized!(
-                language,
-                "[深い構造 · 詳細は原文参照]",
-                "[深い構造 | 詳細は原文参照]",
-                "[Deep structure · see original]",
-                "[Deep structure | see original]"
-            )
-            .into(),
-            None => fields::display_value(&self.key, &self.value, self.displayed(), language),
-        }
+pub(crate) fn localized_value(
+    field: &PresentationField,
+    language: crate::shared::startup::UiLanguage,
+) -> String {
+    use crate::protocol::HistoryDisplayOmission::DeepStructure;
+    match field.omission {
+        Some(DeepStructure) => crate::ui::text_width::glyphs::localized!(
+            language,
+            "[深い構造 · 詳細は原文参照]",
+            "[深い構造 | 詳細は原文参照]",
+            "[Deep structure · see original]",
+            "[Deep structure | see original]"
+        )
+        .into(),
+        None => fields::display_value(&field.key, &field.value, field.displayed(), language),
     }
 }
 
 fn short(text: &str, limit: usize) -> String {
-    let bounded = crate::display_outline::short(text, limit);
+    let bounded = shellboy_protocol::history_display::fields::short(text, limit);
     render_outline_text(bounded.text, bounded.truncated)
 }
 
 pub fn fields_of_value(value: &Value) -> Vec<PresentationField> {
-    crate::display_outline::fields_of_value(value)
+    shellboy_protocol::history_display::fields::fields_of_value(value)
         .into_iter()
         .map(|field| PresentationField {
             label: if field.count {
@@ -90,11 +91,14 @@ pub fn revisit_label(summary: &crate::protocol::RevisitSummary) -> Option<String
     ))
 }
 
-pub(crate) use crate::display_outline::MAX_FIELDS;
-pub use crate::display_outline::PresentationField;
-use crate::display_outline::{MAX_BLOCKS, parse_container_detail, parse_envelope, secret, summary};
 use crate::plain_text::{MAX_LINKS, add_link};
 pub use crate::plain_text::{MAX_METADATA_BYTES, PresentationLink, sanitize_plain};
+pub(crate) use shellboy_protocol::history_display::fields::MAX_FIELDS;
+pub use shellboy_protocol::history_display::fields::PresentationField;
+use shellboy_protocol::history_display::fields::{
+    MAX_BLOCKS, parse_container_detail, parse_envelope, secret,
+};
+use shellboy_protocol::history_display::summary;
 pub(crate) const CONTEXT_TRIM_TITLE: &str = "Input scope reduced (original retained)";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
