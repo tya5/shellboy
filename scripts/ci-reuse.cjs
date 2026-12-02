@@ -6,7 +6,7 @@ const requiredJobs = [
 // Docs-only push detection (#245). A path is documentation when it is under docs/
 // or is a top-level *.md. Documentation that Rust code or tests read at build or
 // test time must still force the full run; keep that list here, in one place.
-// Why: src/docs.rs, src/ui/operations.rs and src/frontend/ui_diagnostics.rs
+// Why: src/docs.rs, crates/shellboy-tui/src/ui/operations.rs and crates/shellboy-tui/src/frontend/ui_diagnostics.rs
 // include_str! the files under docs/guides/ (bundled `shellboy docs` guides and
 // user-guide embeds), so editing them changes compiled output and Rust tests.
 const embeddedDocPrefixes = ['docs/guides/'];

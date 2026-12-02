@@ -29,14 +29,16 @@ class LanguageAuditTests(unittest.TestCase):
         return AUDIT['inventory'](self.root)['records']
 
     def test_ui_pending_reports_root_and_nested_without_exempting_width_glyphs(self):
-        self.source(f'fn f() {{ glyphs::select("{JA} · test", "{JA} | test"); }}', 'ui.rs')
-        self.source(f'fn f() {{ format!("{JA}{{}}", 1); }}', 'ui/chrome.rs')
+        tui = self.root / 'crates/shellboy-tui/src/ui'
+        tui.mkdir(parents=True)
+        (tui / 'mod.rs').write_text(f'fn f() {{ glyphs::select("{JA} · test", "{JA} | test"); }}', encoding='utf-8')
+        (tui / 'chrome.rs').write_text(f'fn f() {{ format!("{JA}{{}}", 1); }}', encoding='utf-8')
         self.source(f'fn f() {{ use_it("{JA}"); }}', 'outside.rs')
         result = subprocess.run([sys.executable, str(SCRIPT), '--repo', str(self.root), '--ui-pending'],
                                 text=True, capture_output=True, check=True)
         rows = json.loads(result.stdout)['records']
         self.assertEqual(len(rows), 3)
-        self.assertEqual({r['path'] for r in rows}, {'src/ui.rs', 'src/ui/chrome.rs'})
+        self.assertEqual({r['path'] for r in rows}, {'crates/shellboy-tui/src/ui/mod.rs', 'crates/shellboy-tui/src/ui/chrome.rs'})
         self.assertTrue(all(r['category'] == 'c' for r in rows))
 
     def test_comments_nested_comments_characters_and_lifetimes_are_not_strings(self):
