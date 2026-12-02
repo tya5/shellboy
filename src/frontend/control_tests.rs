@@ -3382,7 +3382,6 @@ pub(super) async fn run_injected_client(
         .await?
         .expect("fixture owner listening");
     assert_eq!(welcome.instance_id, owner.instance_id);
-    let (_unused, failures) = tokio::sync::watch::channel(None);
     Box::pin(super::run_client(
         crate::diagnostics::Diagnostics::disabled(),
         actions,
@@ -3395,14 +3394,8 @@ pub(super) async fn run_injected_client(
         },
         std::sync::Arc::new(loaded.config.clone()),
         welcome.instance_id,
-        failures,
-        std::future::pending(),
         clipboard,
         slots,
-        std::future::ready(()),
-        std::future::ready(()),
-        std::future::ready(Ok(())),
-        std::future::ready(Ok(())),
         startup,
     ))
     .await
