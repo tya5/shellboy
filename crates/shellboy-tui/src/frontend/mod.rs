@@ -3,13 +3,16 @@ pub mod activity;
 mod admission;
 mod program_status;
 use crate::shared::draft::{DraftSnapshot, UiAttachment, ViewAnchor};
+pub use crate::tui_host::copy_source;
+#[cfg(test)]
+use crate::{control::Control, tui_host::selected_owner};
 use admission::{spawn_read, spawn_work};
 pub(crate) mod browser;
 #[cfg(test)]
 mod browser_read;
 mod client_operations;
 mod compaction_markers;
-mod copying;
+pub(crate) mod copying;
 mod display_header;
 #[cfg(test)]
 use crate::thread_header as header;
@@ -69,7 +72,6 @@ mod ui_diagnostics;
 use crate::{
     attachments::clipboard::{ClipboardAdapter, ClipboardPixels, CopyOutcome},
     config::CopyBackend,
-    control::Control,
     diagnostics::{DiagnosticIds, Diagnostics, MessageSendStage, MessageSendTrace},
     protocol::*,
     ui::*,
@@ -188,10 +190,6 @@ async fn update(sender: &(impl UpdateTarget + ?Sized), mut value: UiUpdate) {
         sender.flush_pending();
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
-}
-
-fn selected_owner(control: &Control) -> native_history::Owner<'_> {
-    native_history::Owner::new(compose_data_dir(control), &control.store.instance_id)
 }
 
 #[cfg(test)]
@@ -627,16 +625,6 @@ fn storage_error(error: crate::storage::StorageError) -> ApiError {
         ),
         error => crate::app::storage_error(error),
     }
-}
-async fn checked_storage<T>(control: &Control, result: Result<T, ApiError>) -> Result<T, ApiError> {
-    if result
-        .as_ref()
-        .err()
-        .is_some_and(|error| error.is_storage_failure())
-    {
-        control.fail_storage().await;
-    }
-    result
 }
 async fn load_failed(
     sender: &(impl UpdateTarget + ?Sized),
@@ -3578,15 +3566,6 @@ async fn finish_shutdown_updates(
     result
 }
 
-fn compose_data_dir(control: &Control) -> &std::path::Path {
-    control
-        .store
-        .database
-        .path()
-        .parent()
-        .expect("owner database has a directory")
-}
-
 fn unknown_compose_operation(error: &ApiError) -> Option<&str> {
     let details = error.details.as_ref()?;
     if details["request_may_have_been_applied"].as_bool() != Some(true)
@@ -4124,24 +4103,6 @@ fn image_acquisition_error(
         }
     });
     error
-}
-pub async fn copy_source(
-    control: &Control,
-    node_id: String,
-    code_block: Option<usize>,
-) -> Result<String, ApiError> {
-    checked_storage(
-        control,
-        copying::text(
-            control.store.config.ui.language,
-            &selected_owner(control),
-            node_id,
-            code_block,
-            None,
-        )
-        .await,
-    )
-    .await
 }
 pub fn fenced_code_block(text: &str, index: usize) -> Option<String> {
     source_code_block(text, index, true)
