@@ -183,7 +183,6 @@ fn draw(frame: &mut Frame<'_>, screen: &Screen, stage: StartupStage, tick: usize
         && let Some((current, total)) = screen.migration
         && current > 0
         && current <= total
-        && total <= crate::storage::SCHEMA_VERSION as u32
     {
         use super::text_width::UnicodeWidthStr;
         let label = match language {

@@ -2022,7 +2022,9 @@ impl StartupDbTrace<'_> {
         if let Some(progress) = self.progress.and_then(|progress| progress.watch.as_ref()) {
             progress.send_modify(|state| {
                 state.stage = stage;
-                state.migration = migration;
+                state.migration = migration.filter(|&(current, total)| {
+                    current > 0 && current <= total && total <= SCHEMA_VERSION as u32
+                });
             });
         }
     }
