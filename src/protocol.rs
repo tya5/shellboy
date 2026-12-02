@@ -439,6 +439,10 @@ pub use inputs::*;
 mod history;
 pub use history::*;
 
+#[path = "../crates/shellboy-protocol/src/command_args/threads.rs"]
+mod threads;
+pub use threads::*;
+
 macro_rules! record {
     ($(#[$struct_meta:meta])* $name:ident { $($(#[$meta:meta])* $field:ident : $ty:ty),* $(,)? }) => {
         $(#[$struct_meta])*
@@ -476,10 +480,6 @@ pub enum ArtifactGetResult {
     History(ArtifactHistory),
 }
 
-args!(ThreadGetArgs {
-    #[serde(default)] thread_id: Option<String>,
-    #[serde(default, skip_serializing_if = "is_false")] display: bool
-});
 record!(ThreadDisplayCoverage {
     #[serde(default, skip_serializing_if = "Option::is_none")] title: Option<ThreadTitleFallback>,
     #[serde(default, skip_serializing_if = "is_false")] recovery_limited: bool,
@@ -511,7 +511,6 @@ pub struct AttachmentReloadResult {
     pub sent: bool,
 }
 
-args!(ThreadTarget { #[serde(default)] thread_id: Option<String> });
 args!(#[derive(Default)] UsageGetArgs { #[serde(default)] attempt_id: Option<Box<str>>, #[serde(default)] since: Option<Box<str>>, #[serde(default)] since_node_id: Option<Box<str>>, #[serde(default)] until: Option<String>, #[serde(default)] thread_id: Option<Box<str>>, #[serde(default)] run_id: Option<String>, #[serde(default)] turn_id: Option<String>, #[serde(default)] include_children: bool, #[serde(default)] group_by: Option<Box<str>>, #[serde(default)] timezone: Option<Box<str>>, #[serde(default)] limit: Option<u32>, #[serde(default)] cursor: Option<Box<str>> });
 args!(CompactListArgs { #[serde(default)] thread_id:Option<String>, #[serde(default)] since:Option<String>, #[serde(default)] until:Option<String>, #[serde(default="list_limit")] limit:u32 });
 args!(ContextEditArgs {
@@ -549,54 +548,7 @@ args!(#[derive(Default)] CompactPreviewArgs {
 });
 args!(ModelListArgs { #[serde(default)] connection: Option<String>, #[serde(default)] thread_id: Option<String> });
 record!(ModelListResult { connection: String, models: Vec<String>, api: String, unavailable_features: Vec<String> });
-args!(ThreadImportArgs { document: String });
 record!(ThreadImportResult { thread_id: String });
-args!(ThreadCreateArgs { #[serde(default, skip_serializing_if = "Option::is_none")] agents: Option<String>, #[serde(default)] connection: Option<String>, #[serde(default)] cwd: Option<String>, #[serde(default)] model: Option<String>, #[serde(default)] effort: Option<String>, #[serde(default)] parent_thread_id: Option<String> });
-args!(ThreadForkArgs { #[serde(default, skip_serializing_if = "Option::is_none")] agents: Option<String>, thread_id: String, node_id: String, #[serde(default)] cwd: Option<String> });
-args!(DeletionPreviewMarker {
-    thread_count: u32,
-    ids_hash: String
-});
-args!(ThreadDeleteArgs {
-    thread_id: String,
-    #[serde(default)]
-    descendants: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    preview_marker: Option<DeletionPreviewMarker>
-});
-args!(ThreadDeleteSetCommitArgs { thread_ids: Vec<String>, preview_marker: DeletionPreviewMarker });
-args!(ThreadDeleteSetArgs { thread_ids: Vec<String> });
-args!(ThreadPruneArgs {
-    #[serde(default)]
-    thread_id: Option<String>,
-    before_node_id: String,
-    #[serde(default, skip_serializing_if = "is_false")]
-    dry_run: bool
-});
-args!(ThreadBranchesArgs {
-    #[serde(default)]
-    thread_id: Option<String>,
-    #[serde(default = "list_limit")]
-    limit: u32,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    cursor: Option<String>
-});
-// Explicit Thread IDs to archive or unarchive; empty means the calling Thread (#222).
-args!(ThreadArchiveArgs {
-    #[serde(default)]
-    thread_ids: Vec<String>,
-    #[serde(default, skip_serializing_if = "is_false")]
-    descendants: bool
-});
-// Tags to add to and remove from explicit Threads; empty IDs mean the calling Thread (#222 stage 3).
-args!(ThreadTagArgs {
-    #[serde(default)]
-    thread_ids: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    add: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    remove: Vec<String>
-});
 // Distinct tag names in byte order, paged; no member counts.
 args!(ScheduleTarget {
     schedule_id: String
@@ -658,31 +610,6 @@ impl ScheduleNotify {
         Ok(saved)
     }
 }
-args!(ThreadTagsArgs {
-    #[serde(default = "list_limit")]
-    limit: u32,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    cursor: Option<String>
-});
-// Distinct saved cwds of non-deleted Threads (archived included) in byte order, paged; no counts.
-args!(ThreadCwdsArgs {
-    #[serde(default = "list_limit")]
-    limit: u32,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    cursor: Option<String>
-});
-args!(ThreadRewindArgs {
-    #[serde(default)]
-    thread_id: Option<String>,
-    node_id: String,
-    #[serde(default, skip_serializing_if = "is_false")]
-    exclude_node: bool,
-    #[serde(default, skip_serializing_if = "is_false")]
-    dry_run: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    recovery_run_id: Option<String>
-});
-args!(#[derive(Default)] ThreadSetArgs { #[serde(default, skip_serializing_if = "Option::is_none")] agents: Option<String>, #[serde(default)] connection: Option<String>, #[serde(default)] thread_id: Option<String>, #[serde(default)] cwd: Option<String>, #[serde(default)] model: Option<String>, #[serde(default)] effort: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] title: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] auto_compact_at: Option<String>, #[serde(default, skip_serializing_if="Option::is_none")] auto_compact_target_percent: Option<String>, #[serde(default, skip_serializing_if="Option::is_none")] summary_max_chars: Option<String>, #[serde(default, skip_serializing_if="Option::is_none")] max_tokens: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] spill: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] parent_thread_id: Option<String> });
 impl ThreadSetArgs {
     pub fn summary_settings(
         thread_id: String,
@@ -912,7 +839,6 @@ impl ThreadListState {
         }
     }
 }
-args!(ThreadListArgs { #[serde(default, skip_serializing_if = "Option::is_none")] parent: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] root: Option<String>, #[serde(default, skip_serializing_if = "std::ops::Not::not")] include_descendant_count: bool, #[serde(default, skip_serializing_if = "std::ops::Not::not")] include_activity: bool, #[serde(default, skip_serializing_if = "std::ops::Not::not")] include_availability: bool, #[serde(default, skip_serializing_if = "Option::is_none")] state: Option<ThreadListState>, #[serde(default, skip_serializing_if = "Option::is_none")] thread_ids: Option<Vec<String>>, #[serde(default, skip_serializing_if = "ThreadListOrder::is_created")] order: ThreadListOrder, #[serde(default = "list_limit")] limit: u32, #[serde(default)] cursor: Option<String>, #[serde(default)] query: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] awaiting: Option<String>, #[serde(default, skip_serializing_if = "ArchivedFilter::is_exclude")] archived: ArchivedFilter, #[serde(default, skip_serializing_if = "Vec::is_empty")] tags: Vec<String>, #[serde(default, skip_serializing_if = "Option::is_none")] cwd: Option<String> });
 impl Default for ThreadListArgs {
     fn default() -> Self {
         Self {
@@ -1462,23 +1388,8 @@ pub enum WaitCondition {
     },
 }
 
-args!(DraftSubmitArgs {
-    thread_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    expected_thread_revision: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    expected_source_message: Option<String>,
-    create: ThreadCreateArgs,
-    draft: Box<crate::shared::draft::DraftSnapshot>,
-    #[serde(default)] #[schemars(with = "NewDelivery")] deliver: Deliver,
-});
 pub const DRAFT_IMAGE_CHUNK_BYTES: usize = 1024 * 1024;
 
-args!(DraftImageArgs {
-    instance_id: String,
-    draft_id: String,
-    action: DraftImageAction
-});
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
@@ -1513,16 +1424,6 @@ record!(DraftImageAttachment {
     path: std::path::PathBuf
 });
 
-args!(DraftGetArgs {
-    #[serde(default, skip_serializing_if = "Option::is_none")] thread_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")] operation_id: Option<String>,
-});
-args!(DraftListArgs {
-    #[serde(default)] thread_id: Option<String>,
-    #[serde(default)] kind: DraftListKind,
-    #[serde(default = "list_limit")] limit: u32,
-    #[serde(default)] cursor: Option<String>,
-});
 #[derive(
     Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema, clap::ValueEnum,
 )]
@@ -1554,7 +1455,6 @@ pub enum DraftRecord {
     },
 }
 pub type DraftListPage = RecordPage<DraftRecord, DraftListFilters>;
-args!(DraftRestoreArgs { archive_id: String });
 record!(DraftState {
     selection_revision: u64,
     draft: Option<crate::shared::draft::DraftSnapshot>,
@@ -1574,16 +1474,6 @@ record!(DraftSaveResult {
     accepted: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     anchor_refusal: Option<DraftAnchorRefusal>,
-});
-args!(DraftSaveArgs {
-    thread_id: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    expected_source_message: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    expected_thread_revision: Option<u64>,
-    draft: Box<crate::shared::draft::DraftSnapshot>,
-    anchor: crate::shared::draft::ViewAnchor,
-    follow_tail: bool,
 });
 
 args!(OwnerShutdownArgs {
