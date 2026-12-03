@@ -1079,6 +1079,18 @@ mod error_policy_tests {
     use super::*;
 
     #[test]
+    fn uncertain_deletion_is_not_a_storage_failure_and_keeps_the_native_marker() {
+        let error = Native::uncertain_deletion("deletion outcome unavailable");
+        assert_eq!(error.code, ErrorCode::IoFailed);
+        assert_eq!(error.message, "deletion outcome unavailable");
+        assert!(!error.is_storage_failure());
+        assert_eq!(
+            error.details.unwrap(),
+            serde_json::json!({"deletion_outcome_uncertain": true})
+        );
+    }
+
+    #[test]
     fn image_acquisition_appends_guidance_without_replacing_native_error_facts() {
         let mut error = ApiError::new(ErrorCode::InvalidState, "capture unavailable");
         error.hint = Some("original hint".into());
