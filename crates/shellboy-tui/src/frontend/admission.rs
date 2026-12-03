@@ -5,7 +5,7 @@ use tokio::{
     task::JoinSet,
 };
 use tokio_util::sync::CancellationToken;
-pub(super) fn spawn_read<F>(
+pub fn spawn_read<F>(
     workers: &mut JoinSet<()>,
     slots: &Arc<Semaphore>,
     cancel: &CancellationToken,
@@ -25,7 +25,7 @@ where
     true
 }
 
-pub(super) fn spawn_work<F>(workers: &mut JoinSet<()>, permit: OwnedSemaphorePermit, future: F)
+pub fn spawn_work<F>(workers: &mut JoinSet<()>, permit: OwnedSemaphorePermit, future: F)
 where
     F: Future<Output = ()> + Send + 'static,
 {

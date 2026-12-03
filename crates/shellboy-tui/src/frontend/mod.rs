@@ -1,6 +1,6 @@
 //! Async TUI adapter. Files, clipboard, DB, and preparation never run on the UI.
 pub mod activity;
-mod admission;
+use shellboy_tui::admission;
 mod program_status;
 use crate::shared::draft::{DraftSnapshot, UiAttachment, ViewAnchor};
 pub use crate::tui_host::copy_source;
