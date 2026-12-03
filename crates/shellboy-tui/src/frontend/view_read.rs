@@ -134,7 +134,7 @@ pub(super) async fn read(
         result = async {
             let (descendants, browser) = tokio::join!(async {
                 match &tickets.descendants {
-                    Some(ticket) => Some(lineage_observer::read_native(owner, ticket).await),
+                    Some(ticket) => Some(shellboy_tui::selected_lineage::read(owner, &ticket.roots, &ticket.stop).await),
                     None => None,
                 }
             }, async {
