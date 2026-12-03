@@ -1069,3 +1069,32 @@ fn activity_projection(
         poll_running: projection.poll_running,
     }
 }
+
+#[cfg(test)]
+mod error_policy_tests {
+    use super::*;
+
+    #[test]
+    fn unexpected_no_rows_is_not_reclassified_as_a_missing_ui_target() {
+        let error = crate::app::storage_error(crate::storage::StorageError::Sqlite(
+            rusqlite::Error::QueryReturnedNoRows,
+        ));
+        assert_eq!(error.code, crate::protocol::ErrorCode::SaveFailed);
+    }
+
+    #[test]
+    fn lost_management_reply_keeps_native_uncertainty_and_receipt() {
+        let id = "00000000-0000-4000-8000-000000000001:00000000-0000-4000-8000-000000000002";
+        let details =
+            serde_json::json!({"operation_id": id, "request_may_have_been_applied": true});
+        let admission = management_native_failure(
+            ApiError::new(ErrorCode::IoFailed, "lost reply").details(details.clone()),
+        );
+        assert_eq!(admission.receipt_id.as_deref(), Some(id));
+        let failure = admission.result.err().expect("native failure");
+        assert!(failure.uncertain);
+        assert_eq!(failure.error.code, ErrorCode::IoFailed);
+        assert_eq!(failure.error.message, "lost reply");
+        assert_eq!(failure.error.details, Some(details));
+    }
+}
