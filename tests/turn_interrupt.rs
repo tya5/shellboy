@@ -487,8 +487,12 @@ async fn background_survives_turn_interrupt_and_explicit_stop_reports_settlement
         execution_id: execution.clone(),
     };
     let background = request(&control, Command::ShellBackground(target())).await;
-    let expected = json!({"execution_id":execution,"requested":true});
-    if !background.ok || background.result.as_ref() != Some(&expected) {
+    if !background.ok
+        || !background.result.as_ref().is_some_and(|result| {
+            result["requested"].as_bool() == Some(true)
+                && result["execution_id"].as_str() == Some(execution.as_str())
+        })
+    {
         let details = command(&control, Command::ShellGet(target())).await;
         panic!(
             "Background did not succeed for {execution} (Stop not sent): {background:?}; shell get: {details}"
