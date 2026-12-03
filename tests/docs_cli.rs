@@ -632,7 +632,7 @@ async fn registered_list_resumes_after_examining_non_guides_in_a_wide_folder() {
     with_docs_owner(root, &data, async {
         register_guides(root, &data).await;
         std::fs::write(folder.join("z-last.md"), "# Final guide\n").unwrap();
-        let args = ["docs", "list", "--parent", "local", "--limit", "1"];
+        let args = ["list", "--parent", "local", "--limit", "1"];
         let (ok, mut page) = owner_docs(root, &data, &args).await;
         assert!(ok, "{page}");
         let cursor = page["result"]["next_cursor"].as_str().unwrap().to_owned();
