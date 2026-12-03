@@ -155,7 +155,7 @@ async fn saved_projection(
                     updates,
                     UiUpdate::Status {
                         thread_id: thread,
-                        text: crate::config_setup::tui_error(&error),
+                        text: Native::display_error(&error),
                     },
                 )
                 .await;
@@ -259,7 +259,7 @@ enum UnknownCompose {
 }
 
 enum BackgroundResult<E = ApiError> {
-    DraftIndexPause(Result<Option<crate::index::PauseReason>, ApiError>),
+    DraftIndexPause(Result<Option<shellboy_protocol::states::PauseReason>, ApiError>),
     ProgramStatus {
         epoch: u64,
         result: Result<shellboy_tui::program_status::Snapshot, ApiError>,
@@ -368,11 +368,6 @@ struct EditableRequest {
     text: String,
     attachments: Vec<UiAttachment>,
     run_id: Option<String>,
-}
-fn command_title(command: &Command, language: shellboy_protocol::startup::UiLanguage) -> String {
-    crate::shared::operations::OperationId::from_owner_command(command)
-        .map(|id| crate::tui_catalogue_text::catalogue_label(id, language))
-        .unwrap_or_else(|| "Owner shutdown".to_owned())
 }
 // Report operation acceptance separately from presentation: a report-rendering
 // failure must not invite retrying an already-applied mutation.
@@ -1435,7 +1430,7 @@ pub(crate) async fn run_client(
                         });
                     }
                     UiAction::Command(command) | UiAction::Manage(command) => {
-                        let title = command_title(&command, language);
+                        let title = Native::command_title(&command, language);
                         let mutation = !command.is_read_only();
                         let notice_owner = management::NoticeOwner::capture(
                             context.as_ref(),
@@ -2477,7 +2472,7 @@ pub(crate) async fn run_client(
                                     return;
                                 }
                             };
-                            let title=command_title(&command, language);
+                            let title=Native::command_title(&command, language);
                             let work_status=management::work_status(&command);
                             let response=management_request(crate::tui_host::SelectedOwner::new(&data_dir, &instance), command,CancellationToken::new()).await;
                             let observed=match response {
@@ -2774,10 +2769,10 @@ pub(crate) async fn run_client(
                             compose_unknown.insert(operation.into(), UnknownCompose::Save);
                         }
                         update(&updates, UiUpdate::StorageFailed { thread_id, message: compose_disconnected_message(&error) }).await;
-                    } else if error.is_storage_failure() {
+                    } else if Native::is_storage_failure(&error) {
                         update(&updates,UiUpdate::StorageFailed{thread_id,message:ui_diagnostics::save_failed(language, error)}).await;
                     } else {
-                        update(&updates, UiUpdate::StorageFailed { thread_id, message: crate::config_setup::tui_error(&error) }).await;
+                        update(&updates, UiUpdate::StorageFailed { thread_id, message: Native::display_error(&error) }).await;
                     }
                 }
                 Some(BackgroundResult::DraftSaved { thread_id, restored, stamp: (draft_id, revision, cursor), anchor, follow, result: Ok((_, anchor_refusal)) }) => {
@@ -2905,7 +2900,7 @@ pub(crate) async fn run_client(
                                 revision,
                                 thread_id: None,
                                 status: if Native::unknown_compose_operation(&error).is_some() { ReceiptStatus::Unknown } else { ReceiptStatus::Failed },
-                                message: Some(if Native::compose_transport_error(&error) { compose_disconnected_message(&error) } else { crate::config_setup::tui_error(&error) }),
+                                message: Some(if Native::compose_transport_error(&error) { compose_disconnected_message(&error) } else { Native::display_error(&error) }),
                             },
                         )
                         .await;
@@ -3282,7 +3277,7 @@ pub(crate) async fn run_client(
     selection.cancel.cancel();
     cancel.cancel();
     drop(background_rx);
-    let grace = Duration::from_millis(config.io.shutdown_grace_ms);
+    let grace = Duration::from_millis(Native::shutdown_grace_ms(&config));
     let shutdown_updates = &updates;
     let shutdown_diagnostics = diagnostics.clone();
     // Keep the drain future heap-pinned across the nested shutdown waiters.
