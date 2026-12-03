@@ -3,6 +3,8 @@ use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseEvent, Mouse
 use ratatui::{Terminal, backend::TestBackend};
 use shellboy::shared::draft::ViewAnchor;
 use shellboy::{config::Config, ui::*};
+use shellboy_tui::ui_action::UiAction;
+use shellboy_tui::ui_update::UiUpdate;
 use unicode_width::UnicodeWidthStr;
 
 fn node(id: &str, text: String) -> UiNode {

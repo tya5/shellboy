@@ -1,6 +1,8 @@
 //! Metadata-only UI admission and actual transport-byte separation regressions.
 use super::*;
 use crate::program_status::{Counts, Publisher, Record, Snapshot, State};
+use shellboy_tui::ui_action::UiAction;
+use shellboy_tui::ui_update::UiUpdate;
 use std::{
     cell::{Cell as Flag, RefCell},
     io::Write,

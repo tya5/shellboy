@@ -8,8 +8,11 @@
 //! The six initially doubtful cases now encode reviewed behaviour; the adopted
 //! reasons and per-case measurements are recorded in docs/design/tui-scrolling.md.
 use super::*;
+use crate::client_operation::ClientOperation;
 use crossterm::event::{Event, KeyEvent, MouseEvent, MouseEventKind};
 use ratatui::{Terminal, backend::TestBackend};
+use shellboy_tui::ui_action::UiAction;
+use shellboy_tui::ui_update::UiUpdate;
 
 const THREAD: &str = "scroll-test";
 
@@ -84,7 +87,7 @@ fn rows(ui: &mut UiState, terminal: &mut Terminal<TestBackend>) -> Vec<String> {
         })
         .collect()
 }
-fn wheel(ui: &mut UiState, kind: MouseEventKind) -> Vec<UiAction> {
+fn wheel(ui: &mut UiState, kind: MouseEventKind) -> Vec<UiAction<ClientOperation>> {
     ui.event(Event::Mouse(MouseEvent {
         kind,
         column: 10,
@@ -92,16 +95,16 @@ fn wheel(ui: &mut UiState, kind: MouseEventKind) -> Vec<UiAction> {
         modifiers: KeyModifiers::NONE,
     }))
 }
-fn up(ui: &mut UiState) -> Vec<UiAction> {
+fn up(ui: &mut UiState) -> Vec<UiAction<ClientOperation>> {
     wheel(ui, MouseEventKind::ScrollUp)
 }
-fn down(ui: &mut UiState) -> Vec<UiAction> {
+fn down(ui: &mut UiState) -> Vec<UiAction<ClientOperation>> {
     wheel(ui, MouseEventKind::ScrollDown)
 }
-fn key(ui: &mut UiState, code: KeyCode) -> Vec<UiAction> {
+fn key(ui: &mut UiState, code: KeyCode) -> Vec<UiAction<ClientOperation>> {
     ui.event(Event::Key(KeyEvent::new(code, KeyModifiers::NONE)))
 }
-fn ctrl_end(ui: &mut UiState) -> Vec<UiAction> {
+fn ctrl_end(ui: &mut UiState) -> Vec<UiAction<ClientOperation>> {
     ui.event(Event::Key(KeyEvent::new(
         KeyCode::End,
         KeyModifiers::CONTROL,

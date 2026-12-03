@@ -1,5 +1,12 @@
 //! One Thread generation's source windows and navigation. No I/O or new workers.
 use super::*;
+use crate::client_operation::ClientOperation;
+use crate::protocol::ApiError;
+#[cfg(test)]
+use crate::shared::content_filter::ContentFilterFacts;
+use shellboy_tui::ui_action::UiAction;
+#[cfg(test)]
+use shellboy_tui::ui_update::UiUpdate;
 
 mod navigation;
 pub use navigation::Navigation;
@@ -75,7 +82,7 @@ pub struct ThreadView {
     pub(super) composer: composer::Composer,
 }
 impl ThreadView {
-    pub(super) fn draft_attachment_retention(&self) -> UiAction {
+    pub(super) fn draft_attachment_retention(&self) -> UiAction<ClientOperation> {
         // The next composer's deletions cannot release a pending/restoreable
         // send's images. Both local owners use the existing draft-image lease.
         let attachment_ids = self
@@ -224,7 +231,7 @@ impl ThreadView {
         });
     }
 
-    pub(super) fn clear_tool_observation(&mut self) -> Option<UiAction> {
+    pub(super) fn clear_tool_observation(&mut self) -> Option<UiAction<ClientOperation>> {
         let existed = self.tool_observation_scope.take().is_some();
         self.tool_refresh = None;
         self.tool_refresh_dirty = false;
@@ -234,7 +241,7 @@ impl ThreadView {
             generation: self.generation,
         })
     }
-    pub(super) fn request_tool_refresh(&mut self) -> Option<UiAction> {
+    pub(super) fn request_tool_refresh(&mut self) -> Option<UiAction<ClientOperation>> {
         if self.navigation.follow() {
             return self.clear_tool_observation();
         }
@@ -580,7 +587,7 @@ impl ThreadView {
             .is_none_or(|(_, _, tail)| tail == &source.input_through_node_id)
     }
 
-    pub(super) fn observe_preview(&mut self, frame: UiNode) -> Vec<UiAction> {
+    pub(super) fn observe_preview(&mut self, frame: UiNode) -> Vec<UiAction<ClientOperation>> {
         if frame
             .presentation
             .preview_source
@@ -616,7 +623,7 @@ impl ThreadView {
         &mut self,
         settled: bool,
         installed_anchor: Option<ViewAnchor>,
-    ) -> Vec<UiAction> {
+    ) -> Vec<UiAction<ClientOperation>> {
         let retired = self
             .nodes
             .iter()
@@ -1050,7 +1057,7 @@ impl ThreadView {
         node_id: String,
         thread_id: String,
         generation: u64,
-    ) -> Option<UiAction> {
+    ) -> Option<UiAction<ClientOperation>> {
         self.clear_unconfirmed_attempt(&attempt_id);
         if !self.provisional_nodes.contains(&attempt_id) {
             return None;
@@ -1125,7 +1132,7 @@ impl ThreadView {
         }
         !retired.is_empty()
     }
-    fn rebase_preview(&mut self) -> Option<UiAction> {
+    fn rebase_preview(&mut self) -> Option<UiAction<ClientOperation>> {
         if self.navigation.is_rebasing() {
             return None;
         }
@@ -1157,7 +1164,7 @@ impl ThreadView {
         &mut self,
         thread_id: String,
         generation: u64,
-    ) -> Option<UiAction> {
+    ) -> Option<UiAction<ClientOperation>> {
         if !self.navigation.follow()
             && !self.navigation.is_rebasing()
             && !self
@@ -1397,7 +1404,7 @@ impl ThreadView {
         thread_id: String,
         generation: u64,
         view_revision: Option<u64>,
-    ) -> Option<UiAction> {
+    ) -> Option<UiAction<ClientOperation>> {
         if self.thread_id.as_deref() != Some(&thread_id)
             || self.generation != generation
             || view_revision.is_some_and(|revision| revision != self.navigation.view_revision)
@@ -1426,7 +1433,7 @@ impl ThreadView {
     pub(super) fn on_tool_facts(
         &mut self,
         result: Result<Vec<UiNode>, String>,
-    ) -> Option<UiAction> {
+    ) -> Option<UiAction<ClientOperation>> {
         self.tool_refresh = None;
         if let Ok(nodes) = result {
             let mut changed = false;
@@ -2212,7 +2219,7 @@ mod owner_tests {
 }
 
 impl ThreadView {
-    pub(super) fn settle_stream(&mut self, attempt: &str) -> Option<UiAction> {
+    pub(super) fn settle_stream(&mut self, attempt: &str) -> Option<UiAction<ClientOperation>> {
         self.clear_unconfirmed_attempt(attempt);
         // A stale terminal read must not discard a source already committed.
         if self.committed_nodes.contains_key(attempt) {
@@ -2275,7 +2282,7 @@ impl ThreadView {
             })
             .collect()
     }
-    pub(super) fn settle_other_streams(&mut self, current: &str) -> Vec<UiAction> {
+    pub(super) fn settle_other_streams(&mut self, current: &str) -> Vec<UiAction<ClientOperation>> {
         let previous = self
             .provisional_nodes
             .iter()
@@ -2412,7 +2419,12 @@ mod identical_projection_tests {
 #[cfg(test)]
 mod completion_notice_tests {
     use super::*;
-    fn notice(generation: u64, revision: u64, node: &str, message: &str) -> UiUpdate {
+    fn notice(
+        generation: u64,
+        revision: u64,
+        node: &str,
+        message: &str,
+    ) -> UiUpdate<ApiError, ContentFilterFacts> {
         UiUpdate::HistoryRebaseNotice {
             thread_id: "thread".into(),
             generation,

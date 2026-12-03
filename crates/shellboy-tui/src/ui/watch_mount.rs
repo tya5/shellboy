@@ -1,6 +1,8 @@
 //! Map the bounded descendant view request to the existing UI action.
+use crate::client_operation::ClientOperation;
 use crate::shared::startup::UiLanguage;
 use shellboy_tui::thread_patch::safe_watch_text as safe;
+use shellboy_tui::ui_action::UiAction;
 pub(super) use shellboy_tui::watch::phase_label;
 pub use shellboy_tui::watch::{
     BrowserMode, CompletionIdentity, PreparedWatchDetail, VisibleWatchScope, WatchActionKind,
@@ -19,7 +21,7 @@ pub(super) struct DescendantView {
     error: Option<String>,
 }
 impl DescendantView {
-    pub fn observe(&mut self, mut roots: Vec<String>) -> Option<super::UiAction> {
+    pub fn observe(&mut self, mut roots: Vec<String>) -> Option<UiAction<ClientOperation>> {
         roots.sort();
         roots.dedup();
         roots.truncate(2);
@@ -31,7 +33,7 @@ impl DescendantView {
         self.error = None;
         self.counts.retain(|root, _| roots.contains(root));
         self.roots = roots.clone();
-        Some(super::UiAction::ObserveDescendants {
+        Some(UiAction::ObserveDescendants {
             generation: self.generation,
             roots,
         })

@@ -3,14 +3,18 @@
 use crate::test_watchdog::watchdog;
 use ratatui::{Terminal, backend::TestBackend};
 use serde_json::{Value, json};
+use shellboy::client_operation::ClientOperation;
+use shellboy::shared::content_filter::ContentFilterFacts;
 use shellboy::{
     app::DataOwner,
     config::Config,
     control::{Control, EngineEvent},
     ipc::LocalServer,
     protocol::ApiError,
-    ui::{UiAction, UiState, UiUpdate},
+    ui::UiState,
 };
+use shellboy_tui::ui_action::UiAction;
+use shellboy_tui::ui_update::UiUpdate;
 use std::{path::PathBuf, sync::Arc, time::Instant};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -22,8 +26,8 @@ struct Fixture {
     config: PathBuf,
     data: PathBuf,
     control: Arc<Control>,
-    actions: mpsc::Sender<UiAction>,
-    updates: mpsc::Receiver<UiUpdate>,
+    actions: mpsc::Sender<UiAction<ClientOperation>>,
+    updates: mpsc::Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
     update_forwarder: std::thread::JoinHandle<()>,
     attached: crate::attached_frontend::AttachedOwner,
     bridge: tokio::task::JoinHandle<Result<(), ApiError>>,
@@ -33,10 +37,10 @@ struct Fixture {
     view_sequences: Vec<u64>,
     current_view_trace: std::collections::VecDeque<Value>,
     last_screen: String,
-    held_initial_views: Option<Vec<UiUpdate>>,
-    held_detail_hints: Option<Vec<UiUpdate>>,
+    held_initial_views: Option<Vec<UiUpdate<ApiError, ContentFilterFacts>>>,
+    held_detail_hints: Option<Vec<UiUpdate<ApiError, ContentFilterFacts>>>,
     load_failures: usize,
-    held_load_failures: Option<Vec<UiUpdate>>,
+    held_load_failures: Option<Vec<UiUpdate<ApiError, ContentFilterFacts>>>,
     last_applied_load_failure: Option<(String, u64)>,
     detail_trace: std::collections::VecDeque<Value>,
     browser_pages: usize,
@@ -179,7 +183,7 @@ impl Fixture {
             .await;
         fixture
     }
-    fn accept_update(&mut self, update: UiUpdate) {
+    fn accept_update(&mut self, update: UiUpdate<ApiError, ContentFilterFacts>) {
         let trace = match &update {
             UiUpdate::HistoryInvalidated {
                 thread_id,

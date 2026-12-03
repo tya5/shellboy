@@ -1,12 +1,14 @@
 //! Saved input presentation. Receipt admission, source loading and I/O stay outside.
 use super::region::{RegionHit, RegionLayout};
 use super::*;
+use crate::client_operation::ClientOperation;
 use crate::presentation::rows::RowKind;
 use crate::protocol::SenderKind;
 use crate::shared::startup::UiLanguage;
 use crate::ui::text_width::{UnicodeWidthStr, glyphs};
 #[cfg(test)]
 use ratatui::style::Modifier;
+use shellboy_tui::ui_action::UiAction;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum HeldKey {
@@ -252,7 +254,7 @@ impl UiState {
         true
     }
     /// Shift+Tab visits each displayed stable identity, then returns to composer.
-    pub(super) fn region_key(&mut self, key: KeyEvent) -> Option<Vec<UiAction>> {
+    pub(super) fn region_key(&mut self, key: KeyEvent) -> Option<Vec<UiAction<ClientOperation>>> {
         if !self.composer_active()
             || self.has_completions()
             || key

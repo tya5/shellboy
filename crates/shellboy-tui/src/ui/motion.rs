@@ -211,7 +211,7 @@ mod tests {
         else {
             panic!("expected shell target");
         };
-        let assert_target = |action: &UiAction| {
+        let assert_target = |action: &UiAction<ClientOperation>| {
             assert!(
                 matches!(action, UiAction::Background { thread_id, execution_id }
                 if thread_id == "thread" && execution_id == &expected)

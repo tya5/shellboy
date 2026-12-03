@@ -1,5 +1,10 @@
 //! UI-owned save responsibility: lightweight signatures, bounded work per turn.
 use super::*;
+use crate::client_operation::ClientOperation;
+use crate::protocol::ApiError;
+use crate::shared::content_filter::ContentFilterFacts;
+use shellboy_tui::ui_action::UiAction;
+use shellboy_tui::ui_update::UiUpdate;
 use std::collections::{HashSet, VecDeque};
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct Signature {
@@ -30,7 +35,7 @@ pub(super) struct Autosave {
 pub(super) struct Request {
     key: String,
     signature: Signature,
-    pub action: UiAction,
+    pub action: UiAction<ClientOperation>,
 }
 impl Autosave {
     pub(super) fn forget_views(&mut self, keys: &BTreeSet<String>) {
@@ -153,7 +158,7 @@ impl UiState {
         }
         self.dirty = true;
     }
-    pub(super) fn persist_all(&self) -> Vec<UiAction> {
+    pub(super) fn persist_all(&self) -> Vec<UiAction<ClientOperation>> {
         self.views
             .iter()
             .filter(|(key, view)| {
@@ -171,7 +176,7 @@ impl UiState {
             })
             .collect()
     }
-    pub(super) fn touch_save_update(&mut self, update: &UiUpdate) {
+    pub(super) fn touch_save_update(&mut self, update: &UiUpdate<ApiError, ContentFilterFacts>) {
         // These mutate drafts outside active_view_mut/view_for. Queue an ID,
         // never a body, and use the current snapshot when the save becomes due.
         let draft = match update {
@@ -203,7 +208,7 @@ impl UiState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn text(action: &UiAction) -> (&str, &str) {
+    fn text(action: &UiAction<ClientOperation>) -> (&str, &str) {
         let UiAction::SaveDraft {
             thread_id, draft, ..
         } = action

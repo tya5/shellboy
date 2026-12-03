@@ -1,8 +1,10 @@
 //! A live model picker; no built-in model/capability catalog.
 use super::i18n::local;
 use super::*;
+use crate::client_operation::ClientOperation;
 use crate::protocol::ThreadSetArgs;
 use crate::shared::startup::UiLanguage;
+use shellboy_tui::ui_action::UiAction;
 
 pub(super) struct ModelPicker {
     language: UiLanguage,
@@ -400,7 +402,7 @@ impl ModelPicker {
     }
 }
 impl UiState {
-    pub(super) fn open_models(&mut self, argument: &str) -> Vec<UiAction> {
+    pub(super) fn open_models(&mut self, argument: &str) -> Vec<UiAction<ClientOperation>> {
         self.refresh_connection_defaults();
         let name = if argument.is_empty() {
             self.view().connection.as_deref()
@@ -439,7 +441,7 @@ impl UiState {
             request_id: self.next_model_request,
         }]
     }
-    pub(super) fn models_key(&mut self, key: KeyEvent) -> Vec<UiAction> {
+    pub(super) fn models_key(&mut self, key: KeyEvent) -> Vec<UiAction<ClientOperation>> {
         let Some(picker) = self.models.as_mut() else {
             return vec![];
         };
@@ -470,7 +472,11 @@ impl UiState {
             }
         }
     }
-    pub(super) fn change_model(&mut self, connection: String, model: String) -> Vec<UiAction> {
+    pub(super) fn change_model(
+        &mut self,
+        connection: String,
+        model: String,
+    ) -> Vec<UiAction<ClientOperation>> {
         if let Some(thread_id) = self.view().thread_id.clone() {
             vec![UiAction::Command(Command::ThreadSet(Box::new(
                 ThreadSetArgs {

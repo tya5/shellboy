@@ -1,10 +1,8 @@
 use crate::ui::text_width::UnicodeWidthStr;
-use crate::{
-    frontend,
-    ui::{UiAction, UiState},
-};
+use crate::{frontend, ui::UiState};
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{Terminal, backend::TestBackend};
+use shellboy_tui::ui_action::UiAction;
 
 fn screen(terminal: &Terminal<TestBackend>) -> String {
     let buffer = terminal.backend().buffer();

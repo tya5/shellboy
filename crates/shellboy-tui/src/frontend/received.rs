@@ -2,6 +2,8 @@
 use super::*;
 #[cfg(test)]
 use crate::history::display_source::received_body as body;
+#[cfg(test)]
+use shellboy_tui::ui_update::UiUpdate;
 mod list;
 #[cfg(test)]
 use crate::presentation::{EventClass, PresentationKind};

@@ -1,11 +1,7 @@
 use super::*;
-use crate::{
-    app::DataOwner,
-    control::Control,
-    presentation,
-    ui::{UiState, UiUpdate},
-};
+use crate::{app::DataOwner, control::Control, presentation, ui::UiState};
 use serde_json::json;
+use shellboy_tui::ui_update::UiUpdate;
 
 fn requests(nodes: &[UiNode]) -> Vec<(usize, String)> {
     nodes

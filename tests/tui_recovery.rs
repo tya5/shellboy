@@ -1,15 +1,20 @@
 //! Human recovery routes through real frontend/Control, a loopback provider and TestBackend.
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use serde_json::{Value, json};
+use shellboy::client_operation::ClientOperation;
+use shellboy::protocol::ApiError;
+use shellboy::shared::content_filter::ContentFilterFacts;
 use shellboy::{
     app::DataOwner,
     control::Control,
     ipc::LocalServer,
     ui::{
-        self, UiAction, UiState, UiUpdate,
+        self, UiState,
         activity::{ActivityPhase, ActivitySnapshot},
     },
 };
+use shellboy_tui::ui_action::UiAction;
+use shellboy_tui::ui_update::UiUpdate;
 use std::{sync::mpsc::Receiver, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -74,19 +79,19 @@ async fn proxy() -> (String, mpsc::Receiver<Request>, tokio::task::JoinHandle<()
     });
     (format!("http://{address}/v1"), receive, task)
 }
-fn enter(ui: &mut UiState) -> Vec<UiAction> {
+fn enter(ui: &mut UiState) -> Vec<UiAction<ClientOperation>> {
     ui.event(Event::Key(KeyEvent::new(
         KeyCode::Enter,
         KeyModifiers::NONE,
     )))
 }
-fn deliver(sender: &ui::actions::ActionSender, actions: Vec<UiAction>) {
+fn deliver(sender: &ui::actions::ActionSender, actions: Vec<UiAction<ClientOperation>>) {
     assert!(sender.try_send_batch(actions).is_empty());
 }
 // The real UI keeps consuming bounded updates while the model is in flight.
 async fn request_with_ui(
     requests: &mut mpsc::Receiver<Request>,
-    incoming: &Receiver<UiUpdate>,
+    incoming: &Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
     ui: &mut UiState,
     sender: &ui::actions::ActionSender,
 ) -> Request {
@@ -117,7 +122,7 @@ async fn request_with_ui(
     })
 }
 async fn phase(
-    incoming: &Receiver<UiUpdate>,
+    incoming: &Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
     ui: &mut UiState,
     sender: &ui::actions::ActionSender,
     wanted: ActivityPhase,

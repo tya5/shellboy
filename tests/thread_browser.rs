@@ -1,5 +1,8 @@
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+use shellboy::client_operation::ClientOperation;
 use shellboy::{config::Config, protocol::ThreadSummary, ui::*};
+use shellboy_tui::ui_action::UiAction;
+use shellboy_tui::ui_update::UiUpdate;
 
 fn item(id: &str, parent: Option<&str>) -> ThreadSummary {
     ThreadSummary {
@@ -36,7 +39,7 @@ fn item(id: &str, parent: Option<&str>) -> ThreadSummary {
         excerpt_complete: true,
     }
 }
-fn key(ui: &mut UiState, code: KeyCode) -> Vec<UiAction> {
+fn key(ui: &mut UiState, code: KeyCode) -> Vec<UiAction<ClientOperation>> {
     ui.event(Event::Key(KeyEvent::new(code, KeyModifiers::NONE)))
 }
 fn open() -> UiState {

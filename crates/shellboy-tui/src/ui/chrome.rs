@@ -1,6 +1,10 @@
 //! Pure projection of the current conversation into bounded screen chrome.
 use super::ThreadView;
 use crate::ui::text_width::{UnicodeWidthStr, glyphs};
+#[cfg(test)]
+use shellboy_tui::ui_action::UiAction;
+#[cfg(test)]
+use shellboy_tui::ui_update::UiUpdate;
 use unicode_segmentation::UnicodeSegmentation;
 
 /// Fixed header surface; metadata occupies a separate right-aligned region.
@@ -648,10 +652,7 @@ mod tests {
 
     #[test]
     fn draft_pause_update_displays_and_clears_saved_fact() {
-        use crate::{
-            index::PauseReason,
-            ui::{UiState, UiUpdate},
-        };
+        use crate::{index::PauseReason, ui::UiState};
         let mut ui = UiState::new(
             &crate::config::Config::default(),
             std::path::PathBuf::from("/synthetic"),
@@ -869,7 +870,7 @@ mod tests {
     use crate::{
         config::Config,
         ui::{
-            UiState, UiUpdate,
+            UiState,
             activity::{ActivityPhase, ActivitySnapshot},
         },
     };
@@ -1467,7 +1468,7 @@ mod tests {
                 ..Default::default()
             },
         });
-        let Some(super::super::UiAction::ObserveDescendants { generation, .. }) =
+        let Some(UiAction::ObserveDescendants { generation, .. }) =
             ui.descendants.observe(vec!["t".into()])
         else {
             panic!("count scope")

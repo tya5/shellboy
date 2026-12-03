@@ -1,11 +1,11 @@
+use crate::protocol::ApiError;
+use crate::shared::content_filter::ContentFilterFacts;
 use crate::{
-    app::DataOwner,
-    control::Control,
-    frontend,
-    ipc::LocalServer,
-    test_watchdog::watchdog,
-    ui::{ReceiptStatus, UiAction, UiUpdate},
+    app::DataOwner, control::Control, frontend, ipc::LocalServer, test_watchdog::watchdog,
+    ui::ReceiptStatus,
 };
+use shellboy_tui::ui_action::UiAction;
+use shellboy_tui::ui_update::UiUpdate;
 
 fn japanese_ui_fixture_config(path: &std::path::Path) {
     let original = std::fs::read_to_string(path).unwrap();
@@ -298,8 +298,8 @@ async fn clipboard_image_is_leased_then_sent_atomically_and_copy_uses_original_b
     .unwrap();
 }
 fn select_frontend_update<T>(
-    update: UiUpdate,
-    select: &mut impl FnMut(UiUpdate) -> Option<T>,
+    update: UiUpdate<ApiError, ContentFilterFacts>,
+    select: &mut impl FnMut(UiUpdate<ApiError, ContentFilterFacts>) -> Option<T>,
 ) -> Option<T> {
     match update {
         UiUpdate::SavedMessage {
@@ -326,9 +326,9 @@ fn select_frontend_update<T>(
 
 async fn next_clipboard_update<T>(
     phase: &'static str,
-    incoming: &std::sync::mpsc::Receiver<UiUpdate>,
+    incoming: &std::sync::mpsc::Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
     bridge: &mut tokio::task::JoinHandle<Result<(), crate::protocol::ApiError>>,
-    mut select: impl FnMut(UiUpdate) -> Option<T>,
+    mut select: impl FnMut(UiUpdate<ApiError, ContentFilterFacts>) -> Option<T>,
 ) -> T {
     let deadline = crate::test_watchdog::Deadline::new(phase);
     let mut observed = 0;

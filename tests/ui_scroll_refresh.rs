@@ -8,8 +8,9 @@ use shellboy::{
         PresentationKind,
     },
     shared::draft::ViewAnchor,
-    ui::{UiNode, UiState, UiUpdate, draw},
+    ui::{UiNode, UiState, draw},
 };
+use shellboy_tui::ui_update::UiUpdate;
 
 fn tool_node(raw: bool) -> UiNode {
     let canonical = "saved combined preview";

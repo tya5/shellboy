@@ -4011,7 +4011,7 @@ mod language_rendering_tests {
     #[test]
     fn form_popups_pin_native_layout_bytes_until_dismissed() {
         use super::{KeyCode, KeyEvent, KeyModifiers, Outcome, StatusArgs};
-        use crate::ui::UiAction;
+
         let mut ui = UiState::new(&crate::config::Config::default(), "/".into());
         ui.open_operations(Some(OpKind::Exec));
         let fixture = "fixture".repeat(8);
@@ -4029,6 +4029,7 @@ mod language_rendering_tests {
                 .value = value.into();
         }
         let pinned = |ui: &mut UiState| {
+            use shellboy_tui::ui_action::UiAction;
             let UiAction::NativeMemoryObservation { caches, .. } = ui
                 .with_native_memory_observation(UiAction::Command(Command::Status(StatusArgs {
                     memory: true,

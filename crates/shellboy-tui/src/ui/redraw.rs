@@ -2,6 +2,10 @@
 use super::*;
 use crate::terminal_links::{LinkSnapshot, SharedLinkSnapshot};
 use ratatui::backend::Backend;
+#[cfg(test)]
+use shellboy_tui::ui_action::UiAction;
+#[cfg(test)]
+use shellboy_tui::ui_update::UiUpdate;
 
 #[derive(PartialEq, Eq)]
 pub(super) struct HistoryPaint {

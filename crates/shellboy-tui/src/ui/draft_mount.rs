@@ -2,15 +2,16 @@
 use shellboy_protocol::draft::{DraftSnapshot, UiAttachment};
 pub(crate) use shellboy_tui::draft_editor::MARKER;
 pub(super) use shellboy_tui::draft_editor::{DraftEditing, adjust_folds, prev_grapheme};
+#[cfg(test)]
+use shellboy_tui::ui_action::UiAction;
+#[cfg(test)]
+use shellboy_tui::ui_update::UiUpdate;
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::draft::{decode, restore};
-    use crate::{
-        config::Config,
-        ui::{UiAction, UiState, UiUpdate},
-    };
+    use crate::{config::Config, ui::UiState};
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
     use serde_json::json;
 

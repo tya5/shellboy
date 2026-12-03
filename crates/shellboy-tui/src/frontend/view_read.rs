@@ -3,6 +3,7 @@
 #[cfg(test)]
 use super::Control;
 use super::{ApiError, browser, lineage_observer};
+use shellboy_tui::ui_update::UiUpdate;
 
 #[derive(Clone, Default)]
 pub(super) struct Tickets {
@@ -79,7 +80,7 @@ pub(super) async fn complete(
                     browser.adopt_patch(ticket.generation, patch.read_sequence, &patch.rows, None);
                     super::update(
                         updates,
-                        crate::ui::UiUpdate::BrowserPatch {
+                        UiUpdate::BrowserPatch {
                             patch: Box::new(patch),
                         },
                     )
@@ -91,7 +92,7 @@ pub(super) async fn complete(
                     browser.accept_details(&ticket, &details.details);
                     super::update(
                         updates,
-                        crate::ui::UiUpdate::WatchDetails {
+                        UiUpdate::WatchDetails {
                             generation: ticket.generation,
                             read_sequence: sequence,
                             details: details.details,
@@ -105,7 +106,7 @@ pub(super) async fn complete(
                 browser.failed(&ticket);
                 super::update(
                     updates,
-                    crate::ui::UiUpdate::BrowserPatchFailed {
+                    UiUpdate::BrowserPatchFailed {
                         generation: ticket.generation,
                         error: error.to_string(),
                     },
@@ -259,7 +260,7 @@ mod cancellation_tests {
         .await;
         let updates: Vec<_> = received.try_iter().collect();
         assert!(
-            matches!(updates.as_slice(), [crate::ui::UiUpdate::Descendants { generation: 1, counts, error: None, .. }]
+            matches!(updates.as_slice(), [UiUpdate::Descendants { generation: 1, counts, error: None, .. }]
             if matches!(counts.as_slice(), [count] if count.root == "thread" && count.available && count.active == 1))
         );
         server.shutdown().await.unwrap();

@@ -1,5 +1,8 @@
 //! Synchronous UI notification admission; no I/O or waiting for a producer.
 use super::*;
+use crate::protocol::ApiError;
+use crate::shared::content_filter::ContentFilterFacts;
+use shellboy_tui::ui_update::UiUpdate;
 const MAX_UPDATES: usize = 32;
 const UPDATE_BUDGET: Duration = Duration::from_millis(4);
 impl UiState {
@@ -8,10 +11,17 @@ impl UiState {
             self.trim_bodies();
         }
     }
-    pub(super) fn drain_updates(&mut self, updates: &Receiver<UiUpdate>) {
+    pub(super) fn drain_updates(
+        &mut self,
+        updates: &Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
+    ) {
         self.drain_update_turn(updates, UPDATE_BUDGET);
     }
-    fn drain_update_turn(&mut self, updates: &Receiver<UiUpdate>, budget: Duration) -> usize {
+    fn drain_update_turn(
+        &mut self,
+        updates: &Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
+        budget: Duration,
+    ) -> usize {
         let started = Instant::now();
         self.batching_updates = true;
         let mut applied = 0;
@@ -42,7 +52,7 @@ impl UiState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn history(ui: &UiState, sequence: usize) -> UiUpdate {
+    fn history(ui: &UiState, sequence: usize) -> UiUpdate<ApiError, ContentFilterFacts> {
         UiUpdate::History {
             pending: Default::default(),
             read_revision: 0,

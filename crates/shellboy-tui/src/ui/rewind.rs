@@ -5,7 +5,11 @@
 //! the real rewind inside a rolled-back savepoint), so the confirmation shows
 //! exactly what the execution will report; nothing is estimated in the UI.
 use super::*;
+use crate::client_operation::ClientOperation;
 use serde_json::Value;
+use shellboy_tui::ui_action::UiAction;
+#[cfg(test)]
+use shellboy_tui::ui_update::UiUpdate;
 
 /// The facts a rewind reports, read from the owner's result.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -108,7 +112,7 @@ pub(super) struct RewindUndo {
 
 impl UiState {
     /// The key on a selected request in the history view.
-    pub(super) fn rewind_selected(&mut self) -> Vec<UiAction> {
+    pub(super) fn rewind_selected(&mut self) -> Vec<UiAction<ClientOperation>> {
         let node = self.selected_history_item().and_then(|item| {
             let id = item.primary_node_id.clone();
             self.view()
@@ -128,7 +132,11 @@ impl UiState {
     }
 
     /// Ask the owner for the facts (`--dry-run`); the confirmation follows.
-    pub(super) fn begin_rewind(&mut self, thread_id: String, node_id: String) -> Vec<UiAction> {
+    pub(super) fn begin_rewind(
+        &mut self,
+        thread_id: String,
+        node_id: String,
+    ) -> Vec<UiAction<ClientOperation>> {
         if self.rewind_pending.is_some() {
             return vec![];
         }
@@ -152,7 +160,7 @@ impl UiState {
         &mut self,
         mut args: ThreadRewindArgs,
         facts: RewindFacts,
-    ) -> Vec<UiAction> {
+    ) -> Vec<UiAction<ClientOperation>> {
         if self.rewind_pending.is_some() {
             return vec![];
         }
@@ -301,7 +309,7 @@ impl UiState {
     }
 
     /// Alt+U: open the branch Thread holding the removed part (one use).
-    pub(super) fn undo_rewind(&mut self) -> Vec<UiAction> {
+    pub(super) fn undo_rewind(&mut self) -> Vec<UiAction<ClientOperation>> {
         if !self.rewind_undo_valid() {
             self.rewind_undo = None;
             return vec![];
@@ -368,7 +376,7 @@ mod tests {
             .unwrap();
         ui
     }
-    fn key(ui: &mut UiState, code: KeyCode) -> Vec<UiAction> {
+    fn key(ui: &mut UiState, code: KeyCode) -> Vec<UiAction<ClientOperation>> {
         ui.event(Event::Key(KeyEvent::new(code, KeyModifiers::NONE)))
     }
     fn rewind_action(ui: &mut UiState, ch: char) -> (u64, ThreadRewindArgs) {
@@ -378,7 +386,7 @@ mod tests {
         };
         (*request_id, args.clone())
     }
-    fn alt_u(ui: &mut UiState) -> Vec<UiAction> {
+    fn alt_u(ui: &mut UiState) -> Vec<UiAction<ClientOperation>> {
         ui.event(Event::Key(KeyEvent::new(
             KeyCode::Char('u'),
             KeyModifiers::ALT,

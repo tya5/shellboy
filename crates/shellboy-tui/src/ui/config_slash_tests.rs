@@ -1,8 +1,9 @@
-use super::{UiAction, UiState};
+use super::UiState;
 use crate::{
     cli::Cli, client_operation::ClientOperation, config::Config, config_setup::ConfigCommand,
 };
 use clap::Parser;
+use shellboy_tui::ui_action::UiAction;
 
 #[tokio::test]
 async fn config_slash_get_set_dispatch_the_cli_commands() {

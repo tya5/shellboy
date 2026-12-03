@@ -3,7 +3,10 @@
 use super::native_history::{Owner, SelectedWindow};
 use super::native_page::KnownSubmission;
 use super::*;
+use crate::protocol::ApiError;
 use crate::protocol::{HistoryDisplayPosition, HistoryWindowArgs};
+use crate::shared::content_filter::ContentFilterFacts;
+use shellboy_tui::ui_update::UiUpdate;
 
 pub(super) struct HistoryReader<'a> {
     owner: Owner<'a>,
@@ -360,7 +363,7 @@ impl<'a> HistoryReader<'a> {
         draft: (String, u64),
         generation: u64,
         value: &Value,
-    ) -> Result<UiUpdate, ApiError> {
+    ) -> Result<UiUpdate<ApiError, ContentFilterFacts>, ApiError> {
         let (draft_id, revision) = draft;
         let thread = value["thread_id"]
             .as_str()
@@ -1041,19 +1044,9 @@ mod read_stamping_tests {
             .page(&Reply::new("thread", 1), None, None)
             .await
             .unwrap();
-        let history = |incoming: &std::sync::mpsc::Receiver<UiUpdate>| loop {
-            if let UiUpdate::History {
-                nodes,
-                pending,
-                read_revision,
-                before_cursor,
-                first_ordinal,
-                total_nodes,
-                append,
-                ..
-            } = incoming.try_recv().unwrap()
-            {
-                break (
+        let history =
+            |incoming: &std::sync::mpsc::Receiver<UiUpdate<ApiError, ContentFilterFacts>>| loop {
+                if let UiUpdate::History {
                     nodes,
                     pending,
                     read_revision,
@@ -1061,9 +1054,20 @@ mod read_stamping_tests {
                     first_ordinal,
                     total_nodes,
                     append,
-                );
-            }
-        };
+                    ..
+                } = incoming.try_recv().unwrap()
+                {
+                    break (
+                        nodes,
+                        pending,
+                        read_revision,
+                        before_cursor,
+                        first_ordinal,
+                        total_nodes,
+                        append,
+                    );
+                }
+            };
         let (nodes, pending, revision, cursor, first, total, append) = history(&incoming);
         assert_eq!((first, total, append), (1, 51, false));
         assert_eq!(nodes.len(), 50);

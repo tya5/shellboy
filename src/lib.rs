@@ -51,9 +51,9 @@ pub mod presentation {
         BlockKind, EventClass, MAX_METADATA_BYTES, MarkdownKind, MarkdownToken, NodePresentation,
         OutputStream, PresentationBlock, PresentationField, PresentationKind, PresentationLink,
         PreviewSource, RenderedMarkdown, ReplyState, TIME_TEXT, ToolPresentation, ToolReasonKind,
-        branch_marker, compaction_marker, elapsed_text, elapsed_text_localized, ended_text,
-        ended_text_localized, fields_of_value, messages, project, render_markdown, revisit_label,
-        rows, safe_detail_value, safe_detail_value_for_language, sanitize_plain,
+        branch_marker, elapsed_text, elapsed_text_localized, ended_text, ended_text_localized,
+        fields_of_value, messages, project, render_markdown, revisit_label, rows,
+        safe_detail_value, safe_detail_value_for_language, sanitize_plain,
     };
     pub(crate) use shellboy_tui::presentation::{
         CONTEXT_TRIM_TITLE, expand_tabs, localized_value, markdown_code_blocks,
