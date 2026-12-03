@@ -2899,7 +2899,7 @@ mod launch_inputs {
             std::fs::write(&ordinary, "ordinary layer witness").unwrap();
             let (url, mut provider, proxy) = crate::runtime_features::proxy().await;
             let saved = format!(
-                "# preserved\ndefault_connection='fixture'\ndefault_model='fixture'\nextra_instructions=[{}]\n[connections.fixture]\nbase_url={url:?}\n",
+                "# preserved\ndefault_connection='fixture'\ndefault_model='fixture'\nextra_instructions=[{}]\n[connections.fixture]\nbase_url={url:?}\nresponse_max_retries=0\n",
                 toml::Value::String(moved.to_str().unwrap().into()),
             );
             std::fs::write(&config, &saved).unwrap();
@@ -2918,7 +2918,7 @@ mod launch_inputs {
                 assert_eq!(warning["reason"], "not_found");
                 assert_eq!(warning["launch_provided"], true);
             };
-            let (mut child, (_ready, _stdout)) = start(command(
+            let mut owner = command(
                 root,
                 &data,
                 &[
@@ -2928,8 +2928,10 @@ mod launch_inputs {
                     "--instructions",
                     missing.to_str().unwrap(),
                 ],
-            ))
-            .await;
+            );
+            // Clearing the environment does not disable OS proxy discovery.
+            owner.env("NO_PROXY", "127.0.0.1");
+            let (mut child, (_ready, _stdout)) = start(owner).await;
             ok(root, &data, &[
                 "layer", "add", "--global", "--id", "ordinary", "--owner", "launch",
                 "--file", ordinary.to_str().unwrap(),
@@ -2950,7 +2952,14 @@ mod launch_inputs {
             let thread = created["thread_id"].as_str().unwrap();
             ok(root, &data, &["message", "send", "--thread", thread, "--text", "launch order witness"]).await;
             eprintln!("launch witness: waiting for the provider request");
-            let call = provider.recv().await.unwrap();
+            let conditions = json!([{"type":"thread_settled","thread_ids":[thread],"states":["recovery_wait","failed","stopped"]}]).to_string();
+            let call = tokio::select! {
+                call = provider.recv() => call.expect("loopback provider closed without a request"),
+                result = ok(root, &data, &["wait", "--conditions-json", &conditions, "--timeout-ms", "600000"]) => {
+                    let status = ok(root, &data, &["status", "--thread", thread, "--all"]).await;
+                    panic!("Turn did not reach the loopback provider: {result}; scoped status: {status}");
+                }
+            };
             let developer = call.body["input"].as_array().unwrap().iter()
                 .filter(|item| item["role"] == "developer")
                 .filter_map(|item| item["content"][0]["text"].as_str())
