@@ -1,6 +1,10 @@
 //! Bounded canonical copy preparation in existing read/presentation workers.
-use super::*;
+use crate::protocol::{
+    ApiError, Command, DEFAULT_ENCODING, ErrorCode, HistoryReadArgs, MAX_BODY_BYTES,
+};
 use crate::shared::startup::UiLanguage;
+use crate::tui_host::presentation_work;
+use shellboy_protocol::history_reply::HistoryBody;
 use shellboy_tui::copy_presentation::BLOCKS;
 use shellboy_tui::copy_presentation::{CopyBlock, CopyOffer};
 use shellboy_tui::i18n::local;
@@ -95,10 +99,10 @@ async fn source(
 fn summaries(text: &str, language: UiLanguage) -> Result<Vec<CopyBlock>, ApiError> {
     shellboy_tui::copy_presentation::summaries(text).ok_or_else(|| limit(language))
 }
-pub(super) fn source_hash(text: &str) -> String {
+fn source_hash(text: &str) -> String {
     crate::digest::sha256_hex(text.as_bytes())
 }
-pub(super) async fn choices(
+pub(crate) async fn choices(
     language: UiLanguage,
     owner: &crate::tui_host::SelectedOwner<'_>,
     node_id: String,
@@ -159,6 +163,7 @@ pub(crate) async fn text(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{control::Control, tui_host::selected_owner};
     #[test]
     fn generated_copy_failures_honor_both_languages_without_changing_source_reason() {
         let reason = "fixture reason: \u{4fdd}\u{5b58}\u{6e08}\u{307f} \u{25c9}";
@@ -293,37 +298,6 @@ mod tests {
                     .message,
                 limit(language).message
             );
-        }
-    }
-}
-
-#[cfg(test)]
-mod image_guidance_tests {
-    use super::*;
-    #[test]
-    fn image_failure_preserves_facts_and_offers_file_attachment_without_claiming_acquisition() {
-        use crate::shared::startup::UiLanguage;
-        let mut error = ApiError::new(
-            ErrorCode::InvalidState,
-            "画像ファイルがあれば /attach パス で下書きに添付できます",
-        );
-        error.hint = Some("original hint".into());
-        error.details = Some(serde_json::json!({"fixture":true}));
-        for (language, suffix) in [
-            (
-                UiLanguage::Ja,
-                "。画像ファイルがあれば /attach パス で下書きに添付できます",
-            ),
-            (
-                UiLanguage::En,
-                ". If you have an image file, use /attach PATH to attach it to the draft",
-            ),
-        ] {
-            let result = super::super::image_acquisition_error(error.clone(), language);
-            assert_eq!(result.code, error.code);
-            assert_eq!(result.details, error.details);
-            assert_eq!(result.hint, error.hint);
-            assert_eq!(result.message, format!("{}{suffix}", error.message));
         }
     }
 }

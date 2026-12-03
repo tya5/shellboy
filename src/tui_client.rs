@@ -89,7 +89,7 @@ pub async fn copy_source(
 ) -> Result<String, ApiError> {
     checked_storage(
         control,
-        crate::frontend::copying::text(
+        crate::tui_copying::text(
             control.store.config.ui.language,
             &crate::tui_host::selected_owner(control),
             node_id,

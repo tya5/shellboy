@@ -2911,7 +2911,7 @@ async fn canonical_code_choices_read_past_a_page_but_never_copy_a_prefix_or_chan
         tx.commit()?;
         Ok(())
     }).await.unwrap();
-    let offer = super::copying::choices(
+    let offer = crate::tui_copying::choices(
         control.store.config.ui.language,
         &super::selected_owner(&control),
         "copy-long".into(),
@@ -2921,7 +2921,7 @@ async fn canonical_code_choices_read_past_a_page_but_never_copy_a_prefix_or_chan
     assert_eq!(offer.blocks.len(), 1);
     assert_eq!(offer.blocks[0].chars, code.chars().count());
     assert_eq!(
-        super::copying::text(
+        crate::tui_copying::text(
             control.store.config.ui.language,
             &super::selected_owner(&control),
             "copy-long".into(),
@@ -2933,7 +2933,7 @@ async fn canonical_code_choices_read_past_a_page_but_never_copy_a_prefix_or_chan
         code
     );
     assert_eq!(
-        super::copying::text(
+        crate::tui_copying::text(
             control.store.config.ui.language,
             &super::selected_owner(&control),
             "copy-long".into(),
@@ -2946,7 +2946,7 @@ async fn canonical_code_choices_read_past_a_page_but_never_copy_a_prefix_or_chan
         ErrorCode::InputLimit
     );
     assert_eq!(
-        super::copying::text(
+        crate::tui_copying::text(
             control.store.config.ui.language,
             &super::selected_owner(&control),
             "copy-long".into(),
@@ -2959,7 +2959,7 @@ async fn canonical_code_choices_read_past_a_page_but_never_copy_a_prefix_or_chan
         ErrorCode::InvalidArgument
     );
     assert_eq!(
-        super::copying::text(
+        crate::tui_copying::text(
             control.store.config.ui.language,
             &super::selected_owner(&control),
             "copy-long".into(),
@@ -2972,7 +2972,7 @@ async fn canonical_code_choices_read_past_a_page_but_never_copy_a_prefix_or_chan
         ErrorCode::InputLimit
     );
     assert_eq!(
-        super::copying::text(
+        crate::tui_copying::text(
             control.store.config.ui.language,
             &super::selected_owner(&control),
             "copy-large-block".into(),
@@ -2985,7 +2985,7 @@ async fn canonical_code_choices_read_past_a_page_but_never_copy_a_prefix_or_chan
         ErrorCode::InputLimit
     );
     assert_eq!(
-        super::copying::choices(
+        crate::tui_copying::choices(
             control.store.config.ui.language,
             &super::selected_owner(&control),
             "copy-too-large".into()
@@ -3008,7 +3008,7 @@ async fn canonical_code_choices_read_past_a_page_but_never_copy_a_prefix_or_chan
         .await
         .unwrap();
     assert_eq!(
-        super::copying::text(
+        crate::tui_copying::text(
             control.store.config.ui.language,
             &super::selected_owner(&control),
             "copy-long".into(),
