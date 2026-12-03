@@ -56,6 +56,8 @@ pub mod storage;
 pub mod thread_export;
 pub mod thread_import;
 #[cfg(test)]
+mod tui_attached_answer_tests;
+#[cfg(test)]
 mod tui_attached_clipboard_tests;
 #[cfg(test)]
 mod tui_attached_db_stall_tests;
