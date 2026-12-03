@@ -1,11 +1,6 @@
 use super::*;
-#[cfg(test)]
-use crate::client_operation::ClientOperation;
 use crate::input_recall::RecalledPrompt;
-#[cfg(test)]
-use crate::protocol::ApiError;
-#[cfg(test)]
-use crate::shared::content_filter::ContentFilterFacts;
+use crate::ui::test_host::{Facts, TestError, TestHost};
 use crate::ui_action::UiAction;
 use crate::ui_update::ReceiptStatus;
 use crate::ui_update::UiUpdate;
@@ -21,15 +16,15 @@ fn fixture_cwd() -> PathBuf {
 fn key(code: KeyCode) -> Event {
     Event::Key(KeyEvent::new(code, KeyModifiers::NONE))
 }
-fn context(action: &UiAction<ClientOperation>) -> ManagementContext {
+fn context(action: &UiAction<std::convert::Infallible>) -> ManagementContext {
     match action {
         UiAction::SubmittedCommand { action, .. } => context(action),
         UiAction::ManagementIntent { context, .. } => context.clone(),
         _ => panic!("missing management display context: {action:?}"),
     }
 }
-fn preview_attempt(actions: &[UiAction<ClientOperation>]) -> u64 {
-    fn unwrap(action: &UiAction<ClientOperation>) -> Option<u64> {
+fn preview_attempt(actions: &[UiAction<std::convert::Infallible>]) -> u64 {
+    fn unwrap(action: &UiAction<std::convert::Infallible>) -> Option<u64> {
         match action {
             UiAction::SubmittedCommand { action, .. }
             | UiAction::ManagementIntent { action, .. } => unwrap(action),
@@ -42,12 +37,12 @@ fn preview_attempt(actions: &[UiAction<ClientOperation>]) -> u64 {
         .find_map(unwrap)
         .expect("index preview action")
 }
-fn request(ui: &mut UiState) -> ManagementContext {
+fn request(ui: &mut UiState<TestHost>) -> ManagementContext {
     ui.insert("/status", false);
     let actions = ui.event(key(KeyCode::Enter));
     context(&actions[0])
 }
-fn report(context: ManagementContext, title: &str) -> UiUpdate<ApiError, ContentFilterFacts> {
+fn report(context: ManagementContext, title: &str) -> UiUpdate<TestError, ()> {
     UiUpdate::ScopedManagement {
         context,
         update: Box::new(UiUpdate::StructuredManagement {
@@ -68,7 +63,7 @@ fn report(context: ManagementContext, title: &str) -> UiUpdate<ApiError, Content
 }
 #[test]
 fn closed_queued_report_and_error_cannot_reopen_or_replace_a_newer_frame_or_other_thread() {
-    let mut ui = UiState::new(&Config::default(), fixture_cwd());
+    let mut ui = UiState::<TestHost>::new(&Facts::default(), fixture_cwd());
     ui.select_thread("a".into());
     let old = request(&mut ui);
     ui.event(key(KeyCode::Esc));
@@ -105,16 +100,18 @@ fn closed_queued_report_and_error_cannot_reopen_or_replace_a_newer_frame_or_othe
 }
 #[test]
 fn management_detail_pins_body_bytes_until_closed() {
-    let mut ui = UiState::new(&Config::default(), fixture_cwd());
+    let mut ui = UiState::<TestHost>::new(&Facts::default(), fixture_cwd());
     let owner = request(&mut ui);
     ui.apply(report(owner.clone(), "current"));
-    let pinned = |ui: &mut UiState| {
-        let UiAction::NativeMemoryObservation { caches, .. } = ui.with_native_memory_observation(
-            UiAction::Command(Command::Status(crate::protocol::StatusArgs {
-                memory: true,
-                ..Default::default()
-            })),
-        ) else {
+    let pinned = |ui: &mut UiState<TestHost>| {
+        let UiAction::NativeMemoryObservation { caches, .. } =
+            ui.with_native_memory_observation(UiAction::Command(Command::Status(
+                shellboy_protocol::command_args::StatusArgs {
+                    memory: true,
+                    ..Default::default()
+                },
+            )))
+        else {
             panic!("missing native memory observation")
         };
         caches["body_bytes"]["pinned"].as_u64().unwrap()
@@ -141,7 +138,7 @@ fn management_detail_pins_body_bytes_until_closed() {
 
 #[test]
 fn leaving_a_detail_page_drops_its_late_page_without_invalidating_the_whole_frame() {
-    let mut ui = UiState::new(&Config::default(), fixture_cwd());
+    let mut ui = UiState::<TestHost>::new(&Facts::default(), fixture_cwd());
     let owner = request(&mut ui);
     ui.apply(report(owner.clone(), "current"));
     let state = ui.management.structured_mut().unwrap();
@@ -170,7 +167,7 @@ fn leaving_a_detail_page_drops_its_late_page_without_invalidating_the_whole_fram
 }
 #[test]
 fn index_preview_is_invalidated_on_close_and_same_scope_reopening_but_not_detail_requests() {
-    let mut ui = UiState::new(&Config::default(), fixture_cwd());
+    let mut ui = UiState::<TestHost>::new(&Facts::default(), fixture_cwd());
     ui.insert("/index all", false);
     let actions = ui.event(key(KeyCode::Enter));
     let old = context(&actions[0]);
@@ -240,7 +237,7 @@ fn index_preview_is_invalidated_on_close_and_same_scope_reopening_but_not_detail
 #[test]
 fn operation_defaults_follow_fresh_activity_without_retargeting_an_open_form() {
     use shellboy_protocol::activity::ActivityPhase;
-    fn command(action: &UiAction<ClientOperation>) -> &Command {
+    fn command(action: &UiAction<std::convert::Infallible>) -> &Command {
         match action {
             UiAction::ManagementIntent { action, .. }
             | UiAction::SubmittedCommand { action, .. } => command(action),
@@ -250,7 +247,7 @@ fn operation_defaults_follow_fresh_activity_without_retargeting_an_open_form() {
     }
     let old = "00000000-0000-0000-0000-000000000001";
     let new = "00000000-0000-0000-0000-000000000002";
-    let mut ui = UiState::new(&Config::default(), fixture_cwd());
+    let mut ui = UiState::<TestHost>::new(&Facts::default(), fixture_cwd());
     ui.select_thread("a".into());
     let generation = ui.view().generation;
     let update = |epoch, run: &str, phase| UiUpdate::Activity {
@@ -258,14 +255,10 @@ fn operation_defaults_follow_fresh_activity_without_retargeting_an_open_form() {
         generation,
         epoch,
         observed_at: std::time::Instant::now(),
-        snapshot: crate::activity_model::ActivitySnapshot::<
-            crate::shared::content_filter::ContentFilterFacts,
-        > {
+        snapshot: crate::activity_model::ActivitySnapshot::<()> {
             phase,
             run_id: Some(run.into()),
-            ..crate::activity_model::ActivitySnapshot::<
-                crate::shared::content_filter::ContentFilterFacts,
-            >::default()
+            ..crate::activity_model::ActivitySnapshot::<()>::default()
         },
     };
     ui.apply(update(1, old, ActivityPhase::Recovery));
@@ -281,7 +274,7 @@ fn operation_defaults_follow_fresh_activity_without_retargeting_an_open_form() {
     ui.event(key(KeyCode::Enter));
     let actions = ui.event(key(KeyCode::Enter));
     assert!(
-        matches!(command(&actions[0]), Command::RunStop(crate::protocol::RunStopTarget::Run { run_id, .. }) if run_id == new)
+        matches!(command(&actions[0]), Command::RunStop(shellboy_protocol::command_args::RunStopTarget::Run { run_id, .. }) if run_id == new)
     );
     ui.event(key(KeyCode::F(8)));
     ui.select_thread("b".into());
@@ -293,11 +286,11 @@ fn operation_defaults_follow_fresh_activity_without_retargeting_an_open_form() {
 
 #[test]
 fn frame_content_and_status_navigation_do_not_depend_on_display_title() {
-    let mut ui = UiState::new(&Config::default(), fixture_cwd());
+    let mut ui = UiState::<TestHost>::new(&Facts::default(), fixture_cwd());
     let owner = request(&mut ui);
     ui.apply(report(owner, "翻訳済みの別タイトル"));
     let actions = ui.event(key(KeyCode::Char('r')));
-    fn follow(action: &UiAction<ClientOperation>) -> bool {
+    fn follow(action: &UiAction<std::convert::Infallible>) -> bool {
         match action {
             UiAction::ManagementIntent { action, .. } => follow(action),
             UiAction::FollowManagement {
@@ -319,7 +312,7 @@ fn frame_content_and_status_navigation_do_not_depend_on_display_title() {
         "replaced content cannot seed a new operation"
     );
     ui.execute_operation(Command::ThreadList(
-        crate::protocol::ThreadListArgs::default(),
+        shellboy_protocol::command_args::ThreadListArgs::default(),
     ));
     ui.apply(UiUpdate::StructuredManagement {
         work_status: false,
@@ -336,9 +329,9 @@ fn frame_content_and_status_navigation_do_not_depend_on_display_title() {
 
 #[test]
 fn mutation_owner_survives_saved_draft_install_receipt_body_eviction_and_other_reports() {
-    let mut config = Config::default();
-    config.cache.body_bytes = 0;
-    let mut ui = UiState::new(&config, fixture_cwd());
+    let mut config = Facts::default();
+    config.body_cache_bytes = 0;
+    let mut ui = UiState::<TestHost>::new(&config, fixture_cwd());
     ui.select_thread("a".into());
     let placeholder = ui.view().draft.draft_id.clone();
     let owner = ManagementContext {
@@ -478,14 +471,14 @@ fn mutation_owner_survives_saved_draft_install_receipt_body_eviction_and_other_r
 
 #[test]
 fn received_list_opens_an_off_path_original_and_rejects_closed_list_results() {
-    fn owner(action: &UiAction<ClientOperation>) -> ManagementContext {
+    fn owner(action: &UiAction<std::convert::Infallible>) -> ManagementContext {
         match action {
             UiAction::SubmittedCommand { action, .. } => owner(action),
             UiAction::ManagementIntent { context, .. } => context.clone(),
             other => panic!("{other:?}"),
         }
     }
-    let mut ui = UiState::new(&Config::default(), fixture_cwd());
+    let mut ui = UiState::<TestHost>::new(&Facts::default(), fixture_cwd());
     ui.select_thread("a".into());
     ui.insert("/received", false);
     let actions = ui.event(key(KeyCode::Enter));
@@ -513,7 +506,11 @@ fn received_list_opens_an_off_path_original_and_rejects_closed_list_results() {
 
 #[test]
 fn recalled_return_to_slash_draft_uses_the_same_scope_and_respects_overlay_ownership() {
-    fn answer(ui: &mut UiState, request: &UiAction<ClientOperation>, item: Option<&str>) {
+    fn answer(
+        ui: &mut UiState<TestHost>,
+        request: &UiAction<std::convert::Infallible>,
+        item: Option<&str>,
+    ) {
         let UiAction::RecallInput {
             thread_id,
             generation,
@@ -535,7 +532,7 @@ fn recalled_return_to_slash_draft_uses_the_same_scope_and_respects_overlay_owner
         });
     }
     for overlay in [false, true] {
-        let mut ui = UiState::new(&Config::default(), fixture_cwd());
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), fixture_cwd());
         ui.select_thread("a".into());
         ui.insert("/status ", false);
         let up = ui.event(key(KeyCode::Up)).remove(0);
@@ -565,7 +562,7 @@ fn recalled_return_to_slash_draft_uses_the_same_scope_and_respects_overlay_owner
 #[test]
 fn index_status_key_refreshes_the_index_after_a_structured_retry_receipt() {
     for input in ["/index", "/index all", "/index space fixture-space"] {
-        let mut ui = UiState::new(&Config::default(), fixture_cwd());
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), fixture_cwd());
         ui.insert(input, false);
         let actions = ui.event(key(KeyCode::Enter));
         let owner = context(&actions[0]);
@@ -601,7 +598,7 @@ fn index_status_key_refreshes_the_index_after_a_structured_retry_receipt() {
 
 #[test]
 fn duplicate_index_preview_does_not_replace_completed_evidence() {
-    let mut ui = UiState::new(&Config::default(), fixture_cwd());
+    let mut ui = UiState::<TestHost>::new(&Facts::default(), fixture_cwd());
     ui.insert("/index all", false);
     let actions = ui.event(key(KeyCode::Enter));
     let owner = context(&actions[0]);
@@ -631,7 +628,7 @@ fn duplicate_index_preview_does_not_replace_completed_evidence() {
 
 #[test]
 fn older_same_scope_preview_and_rejection_cannot_replace_new_attempt() {
-    let mut ui = UiState::new(&Config::default(), fixture_cwd());
+    let mut ui = UiState::<TestHost>::new(&Facts::default(), fixture_cwd());
     ui.insert("/index all", false);
     let first = ui.event(key(KeyCode::Enter));
     let old_owner = context(&first[0]);
@@ -639,7 +636,7 @@ fn older_same_scope_preview_and_rejection_cannot_replace_new_attempt() {
     let old_action = first
         .iter()
         .find(|action| {
-            fn is_preview(action: &UiAction<ClientOperation>) -> bool {
+            fn is_preview(action: &UiAction<std::convert::Infallible>) -> bool {
                 match action {
                     UiAction::SubmittedCommand { action, .. }
                     | UiAction::ManagementIntent { action, .. } => is_preview(action),
@@ -689,7 +686,7 @@ fn older_same_scope_preview_and_rejection_cannot_replace_new_attempt() {
 
 #[test]
 fn rejected_current_index_preview_finishes_loading_without_closing_owner() {
-    let mut ui = UiState::new(&Config::default(), fixture_cwd());
+    let mut ui = UiState::<TestHost>::new(&Facts::default(), fixture_cwd());
     ui.insert("/index all", false);
     ui.event(key(KeyCode::Enter));
     let actions = ui.event(key(KeyCode::Char('p')));
@@ -717,7 +714,7 @@ fn rejected_current_index_preview_finishes_loading_without_closing_owner() {
 
 #[test]
 fn open_index_confirmation_is_independent_of_other_thread_changes_and_executes() {
-    let mut ui = UiState::new(&Config::default(), fixture_cwd());
+    let mut ui = UiState::<TestHost>::new(&Facts::default(), fixture_cwd());
     ui.insert("/index all", false);
     let first = ui.event(key(KeyCode::Enter));
     let owner = context(&first[0]);
@@ -741,7 +738,7 @@ fn open_index_confirmation_is_independent_of_other_thread_changes_and_executes()
     assert!(
         matches!(&confirmed[..], [UiAction::ConfirmedIndex { attempt: a, .. }] if *a == attempt)
     );
-    let mut ui = UiState::new(&Config::default(), fixture_cwd());
+    let mut ui = UiState::<TestHost>::new(&Facts::default(), fixture_cwd());
     ui.insert("/index all", false);
     let first = ui.event(key(KeyCode::Enter));
     let owner = context(&first[0]);
@@ -789,9 +786,9 @@ fn open_index_confirmation_is_independent_of_other_thread_changes_and_executes()
 #[test]
 fn tiny_index_preview_renders_visible_omission_marker() {
     use ratatui::{Terminal, backend::TestBackend};
-    let mut config = Config::default();
-    config.ui.language = shellboy_protocol::startup::UiLanguage::Ja;
-    let mut ui = UiState::new(&config, fixture_cwd());
+    let mut config = Facts::default();
+    config.language = shellboy_protocol::startup::UiLanguage::Ja;
+    let mut ui = UiState::<TestHost>::new(&config, fixture_cwd());
     ui.event(Event::Resize(20, 10));
     ui.insert("/index all", false);
     let actions = ui.event(key(KeyCode::Enter));
@@ -826,7 +823,7 @@ fn tiny_index_preview_renders_visible_omission_marker() {
 
 #[test]
 fn external_completion_is_acknowledged_only_by_visible_matching_owner() {
-    let mut ui = UiState::new(&Config::default(), fixture_cwd());
+    let mut ui = UiState::<TestHost>::new(&Facts::default(), fixture_cwd());
     ui.select_thread("a".into());
     let scope = request(&mut ui);
     let response = |scope: ManagementContext, generation| UiUpdate::ScopedManagement {
@@ -871,7 +868,7 @@ fn external_completion_is_acknowledged_only_by_visible_matching_owner() {
 
 #[test]
 fn failed_index_preview_retains_only_stale_same_scope_evidence() {
-    let mut ui = UiState::new(&Config::default(), fixture_cwd());
+    let mut ui = UiState::<TestHost>::new(&Facts::default(), fixture_cwd());
     ui.insert("/index all", false);
     let actions = ui.event(key(KeyCode::Enter));
     let args = ui.management.scope.clone().unwrap();
@@ -893,7 +890,7 @@ fn failed_index_preview_retains_only_stale_same_scope_evidence() {
 
 #[test]
 fn next_key_follows_the_shown_coverage_cursor_only_in_the_index_view() {
-    let mut ui = UiState::new(&Config::default(), fixture_cwd());
+    let mut ui = UiState::<TestHost>::new(&Facts::default(), fixture_cwd());
     ui.insert("/index all", false);
     let actions = ui.event(key(KeyCode::Enter));
     let owner = context(&actions[0]);
@@ -939,7 +936,7 @@ fn field(key: &str, value: &str) -> PresentationField {
 
 #[test]
 fn refreshed_result_keeps_selection_and_marks_the_open_detail_stale() {
-    let mut ui = UiState::new(&Config::default(), fixture_cwd());
+    let mut ui = UiState::<TestHost>::new(&Facts::default(), fixture_cwd());
     ui.apply(UiUpdate::StructuredManagement {
         work_status: false,
         request_id: 3,
@@ -988,7 +985,7 @@ fn refreshed_result_keeps_selection_and_marks_the_open_detail_stale() {
 
 #[test]
 fn closing_the_management_view_tells_the_client_to_stop_refreshing() {
-    let mut ui = UiState::new(&Config::default(), fixture_cwd());
+    let mut ui = UiState::<TestHost>::new(&Facts::default(), fixture_cwd());
     ui.apply(UiUpdate::StructuredManagement {
         work_status: false,
         request_id: 3,

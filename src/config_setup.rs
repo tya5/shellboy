@@ -326,6 +326,23 @@ fn init_with_write(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn tui_error_details_include_hint_and_operation_id_but_not_unrelated_metadata() {
+        let reason = "The owner connection closed before the reply arrived";
+        let hint = "Look up the saved receipt before sending again";
+        let id = "owner:fixture";
+        let error = super::ApiError::new(crate::protocol::ErrorCode::IoFailed, reason)
+            .hint(hint)
+            .details(
+                serde_json::json!({"operation_id": id, "private": "unrelated error metadata"}),
+            );
+        let details = super::tui_error_details(&error);
+        for part in [reason, "IoFailed", hint, id] {
+            assert!(details.contains(part), "missing {part}: {details}");
+        }
+        assert!(!details.contains("unrelated error metadata"));
+    }
+
     use super::*;
     #[test]
     fn partial_template_write_is_removed_and_init_can_retry_without_overwrite() {

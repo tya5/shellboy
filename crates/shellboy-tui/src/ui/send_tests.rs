@@ -1,32 +1,34 @@
 use super::*;
-#[cfg(test)]
-use crate::client_operation::ClientOperation;
 use crate::queue_model::{PendingMessage, PendingMessages, ReplyTarget, SubmittedMessage};
+use crate::ui::test_host::{Facts, TestError, TestHost};
 use crate::ui_action::UiAction;
 use crate::ui_update::ReceiptStatus;
 use crate::ui_update::UiUpdate;
 use ratatui::{Terminal, backend::TestBackend};
 
-fn ui() -> UiState {
+fn ui() -> UiState<TestHost> {
     ui_in(shellboy_protocol::startup::UiLanguage::En)
 }
-fn ui_in(language: shellboy_protocol::startup::UiLanguage) -> UiState {
-    let mut config = Config::default();
-    config.ui.language = language;
-    let mut ui = UiState::new(&config, std::env::temp_dir());
+fn ui_in(language: shellboy_protocol::startup::UiLanguage) -> UiState<TestHost> {
+    let mut config = Facts::default();
+    config.language = language;
+    let mut ui = UiState::<TestHost>::new(&config, std::env::temp_dir());
     ui.apply(UiUpdate::Initialize {
         cwd: std::env::temp_dir(),
     });
     ui
 }
-fn send(ui: &mut UiState, text: &str) -> (String, u64, UiAction<ClientOperation>) {
+fn send(
+    ui: &mut UiState<TestHost>,
+    text: &str,
+) -> (String, u64, UiAction<std::convert::Infallible>) {
     ui.insert(text, false);
     let key = (ui.view().draft.draft_id.clone(), ui.view().draft.revision);
     let action = ui.submit().remove(0);
     assert!(matches!(action, UiAction::Send { .. }));
     (key.0, key.1, action)
 }
-fn receipt(ui: &mut UiState, id: &str, revision: u64, status: ReceiptStatus) {
+fn receipt(ui: &mut UiState<TestHost>, id: &str, revision: u64, status: ReceiptStatus) {
     ui.apply(UiUpdate::Receipt {
         draft_id: id.into(),
         revision,
@@ -35,14 +37,14 @@ fn receipt(ui: &mut UiState, id: &str, revision: u64, status: ReceiptStatus) {
         message: None,
     });
 }
-fn source(ui: &mut UiState, id: &str, revision: u64, node: &str) {
+fn source(ui: &mut UiState<TestHost>, id: &str, revision: u64, node: &str) {
     ui.apply(UiUpdate::ReceiptSource {
         draft_id: id.into(),
         revision,
         node_id: node.into(),
     });
 }
-fn history(ui: &mut UiState, node: &str, revision: u64) {
+fn history(ui: &mut UiState<TestHost>, node: &str, revision: u64) {
     ui.apply(UiUpdate::History {
         pending: Default::default(),
         read_revision: revision,
@@ -62,7 +64,7 @@ fn history(ui: &mut UiState, node: &str, revision: u64) {
     });
 }
 fn saved(
-    ui: &mut UiState,
+    ui: &mut UiState<TestHost>,
     id: &str,
     revision: u64,
     node: &str,
@@ -129,10 +131,10 @@ fn saved(
         history: Box::new(history),
     });
 }
-fn footer(ui: &UiState) -> String {
+fn footer(ui: &UiState<TestHost>) -> String {
     footer_at(ui, 100)
 }
-fn footer_at(ui: &UiState, width: u16) -> String {
+fn footer_at(ui: &UiState<TestHost>, width: u16) -> String {
     let mut terminal = Terminal::new(TestBackend::new(width, 2)).unwrap();
     terminal
         .draw(|frame| {
@@ -153,14 +155,12 @@ fn footer_at(ui: &UiState, width: u16) -> String {
     }
     text
 }
-fn preparing(ui: &mut UiState) {
+fn preparing(ui: &mut UiState<TestHost>) {
     ui.apply(UiUpdate::Activity {
         thread_id: "t".into(),
         generation: ui.view().generation,
         epoch: 1,
-        snapshot: crate::activity_model::ActivitySnapshot::<
-            crate::shared::content_filter::ContentFilterFacts,
-        > {
+        snapshot: crate::activity_model::ActivitySnapshot::<()> {
             phase: shellboy_protocol::activity::ActivityPhase::Preparing,
             run_id: Some("r".into()),
             turn_id: Some("u".into()),
@@ -326,9 +326,7 @@ fn completed_send_with_a_bound_source_outside_the_history_window_is_no_longer_bu
 fn recovery_stays_static_when_a_new_send_is_pending() {
     let mut ui = ui_in(shellboy_protocol::startup::UiLanguage::Ja);
     let _ = send(&mut ui, "resume request");
-    ui.active_view_mut().activity.snapshot = Some(crate::activity_model::ActivitySnapshot::<
-        crate::shared::content_filter::ContentFilterFacts,
-    > {
+    ui.active_view_mut().activity.snapshot = Some(crate::activity_model::ActivitySnapshot::<()> {
         phase: shellboy_protocol::activity::ActivityPhase::Recovery,
         ..Default::default()
     });
@@ -388,9 +386,7 @@ fn send_progress_does_not_become_a_stale_operation_notice() {
         generation,
         epoch: 1,
         observed_at: Instant::now(),
-        snapshot: crate::activity_model::ActivitySnapshot::<
-            crate::shared::content_filter::ContentFilterFacts,
-        > {
+        snapshot: crate::activity_model::ActivitySnapshot::<()> {
             phase: shellboy_protocol::activity::ActivityPhase::Completed,
             ..Default::default()
         },
@@ -436,9 +432,7 @@ fn unknown_activity_is_not_displayed_as_known_idle() {
         generation,
         epoch: 1,
         observed_at: Instant::now(),
-        snapshot: crate::activity_model::ActivitySnapshot::<
-            crate::shared::content_filter::ContentFilterFacts,
-        > {
+        snapshot: crate::activity_model::ActivitySnapshot::<()> {
             phase: shellboy_protocol::activity::ActivityPhase::Idle,
             ..Default::default()
         },
@@ -688,7 +682,7 @@ fn reply_target(id: &str) -> ReplyTarget {
         elapsed_ms: 1000,
     }
 }
-fn reply_action(ui: &mut UiState, text: &str) -> CommandSubmission {
+fn reply_action(ui: &mut UiState<TestHost>, text: &str) -> CommandSubmission {
     ui.insert(text, false);
     let mut actions = ui.submit();
     let UiAction::SubmittedCommand { submission, action } = actions.remove(0) else {
@@ -709,8 +703,8 @@ fn reply_submit_is_text_only_preserves_slash_text_and_restores_failed_draft() {
     assert!(ui.submit().is_empty());
     ui.command_outcome(
         submission,
-        Err(ApiError::new(
-            crate::protocol::ErrorCode::IoFailed,
+        Err(TestError::new(
+            shellboy_protocol::states::ErrorCode::IoFailed,
             "synthetic cancelled",
         )),
     );
@@ -730,14 +724,13 @@ fn composer_lost_reply_exposes_receipt_action_and_id_at_eighty_columns() {
     let id = "owner:41aa9e0a-a797-45d1-af94-eb1a3099839d";
     ui.apply(UiUpdate::CommandOutcome {
         submission,
-        result: Err(ApiError::new(crate::protocol::ErrorCode::IoFailed, reason)
-            .hint(hint)
-            .details(
-                serde_json::json!({"operation_id": id, "private": "unrelated error metadata"}),
-            )),
+        result: Err(
+            TestError::new(shellboy_protocol::states::ErrorCode::IoFailed, reason)
+                .with_detail(format!("IoFailed | {hint} | {id}")),
+        ),
     });
     let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
-    let mut screen = |ui: &mut UiState| {
+    let mut screen = |ui: &mut UiState<TestHost>| {
         terminal.draw(|frame| draw(frame, ui)).unwrap();
         terminal
             .backend()
@@ -761,7 +754,6 @@ fn composer_lost_reply_exposes_receipt_action_and_id_at_eighty_columns() {
     for part in ["IoFailed", hint, id] {
         assert!(details.contains(part), "missing {part}: {details}");
     }
-    assert!(!details.contains("unrelated error metadata"));
     assert_eq!(ui.view().draft.text, "keep this draft");
 }
 
@@ -881,8 +873,8 @@ fn reply_local_handoff_keeps_new_input_without_a_db_ack_for_success_or_failure()
                 if success {
                     Ok(())
                 } else {
-                    Err(ApiError::new(
-                        crate::protocol::ErrorCode::IoFailed,
+                    Err(TestError::new(
+                        shellboy_protocol::states::ErrorCode::IoFailed,
                         "synthetic failure",
                     ))
                 },
