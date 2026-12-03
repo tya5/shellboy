@@ -1,4 +1,4 @@
-//! Owner forms are a strict, usable subset of the executable catalogue.
+//! Exercise editor navigation, field retention, and projected list markers.
 use super::*;
 
 fn context() -> Context {
@@ -13,20 +13,17 @@ fn context() -> Context {
         ..Default::default()
     }
 }
-fn set(form: &mut Form<Native>, name: &str, value: &str) {
-    form.fields
-        .iter_mut()
-        .find(|field| field.name == name)
-        .unwrap()
-        .value = value.into();
-}
 fn key(code: KeyCode) -> KeyEvent {
     KeyEvent::new(code, KeyModifiers::NONE)
 }
-fn screen(operations: &Operations<Native>) -> String {
+fn screen(operations: &Operations<TestHost<FixtureOperation>>) -> String {
     screen_at(operations, 120, 45)
 }
-fn screen_at(operations: &Operations<Native>, width: u16, height: u16) -> String {
+fn screen_at(
+    operations: &Operations<TestHost<FixtureOperation>>,
+    width: u16,
+    height: u16,
+) -> String {
     let mut terminal =
         ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
     terminal
@@ -47,7 +44,7 @@ fn screen_at(operations: &Operations<Native>, width: u16, height: u16) -> String
 }
 #[test]
 fn action_cache_survives_paints_navigation_and_same_group_activity_changes() {
-    let mut operations = Operations::<Native>::new(context());
+    let mut operations = Operations::<TestHost<FixtureOperation>>::new(context());
     let builds = operations.row_builds.get();
     for _ in 0..10 {
         let _ = screen(&operations);
@@ -75,7 +72,7 @@ fn action_cache_survives_paints_navigation_and_same_group_activity_changes() {
 }
 #[test]
 fn headers_never_become_actions_and_help_preserves_edits_and_references() {
-    let mut operations = Operations::<Native>::new(context());
+    let mut operations = Operations::<TestHost<FixtureOperation>>::new(context());
     let actions = operations.rows().to_vec();
     let rendered = screen(&operations);
     assert!(rendered.contains("その他の操作"));
@@ -123,22 +120,27 @@ fn headers_never_become_actions_and_help_preserves_edits_and_references() {
 #[test]
 fn list_discloses_saved_changes_and_runtime_control_before_opening_forms() {
     for (filter, expected, absent) in [
-        ("thread set", "[変更]", "[制御]"),
-        ("run stop", "[制御]", "[変更]"),
-        ("run get", "", "[制御]"),
+        ("thread set", "[saved]", "[runtime]"),
+        ("run stop", "[runtime]", "[saved]"),
+        ("run get", "", "[runtime]"),
     ] {
-        let mut operations = Operations::<Native>::new(context());
+        let mut operations = Operations::<TestHost<FixtureOperation>>::new(context());
         operations.paste(filter);
         assert_eq!(operations.rows().len(), 1, "{filter}");
         let rendered = screen(&operations);
         let row = rendered
             .lines()
-            .find(|line| line.contains(label(operations.rows()[0]).as_str()))
+            .find(|line| {
+                line.contains(
+                    label_for::<TestHost<FixtureOperation>>(operations.rows()[0], UiLanguage::Ja)
+                        .as_str(),
+                )
+            })
             .unwrap();
         assert!(row.contains(expected), "{filter}: {row}");
         assert!(!row.contains(absent), "{filter}: {row}");
         if filter == "run get" {
-            assert!(!row.contains("[変更]"));
+            assert!(!row.contains("[saved]"));
         }
         assert!(operations.form.is_none(), "markers precede any form");
     }

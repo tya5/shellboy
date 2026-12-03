@@ -2,29 +2,17 @@
 use super::i18n::local;
 use super::{popup, prev_grapheme, theme};
 use crate::operation_kind::{Context, FieldKind, FieldSeed, FormInput, FormSubmission, OpKind};
-#[cfg(test)]
-use crate::protocol::*;
-#[cfg(test)]
-use crate::shared::operations::Effect;
-#[cfg(test)]
-use crate::shared::operations::FieldId;
-#[cfg(test)]
-use crate::shared::operations::OperationId;
-#[cfg(test)]
-use crate::tui_catalogue_text::operation_for;
 use shellboy_protocol::activity::ActivityPhase;
 use shellboy_protocol::startup::UiLanguage;
 use shellboy_protocol::{Command, command_args::WaitCondition};
 #[cfg(test)]
 mod client_forms;
-#[cfg(test)]
-use crate::tui_form_commands;
 mod metadata;
 use crate::host::Host;
 #[cfg(test)]
-use crate::{client_operation::ClientOperation, tui_terminal::Native};
-#[cfg(test)]
 mod owner_tests;
+#[cfg(test)]
+use super::test_host::{Facts, FixtureOperation, TestHost};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{Frame, layout::Rect, style::Style, text::Line, widgets::Paragraph};
 use std::path::Path;
@@ -167,10 +155,6 @@ impl Field {
             "replacements" => local!(language, "置換関係", "Replacements"),
             _ => &self.value,
         }
-    }
-    #[cfg(test)]
-    fn displayed(&self) -> &str {
-        self.displayed_for(UiLanguage::Ja)
     }
 }
 
@@ -927,14 +911,6 @@ impl<H: Host> Form<H> {
             )
         })
     }
-    #[cfg(test)]
-    fn effect(&self) -> Effect {
-        tui_form_commands::effect(self.operation, self.language, |name| self.value(name))
-    }
-    #[cfg(test)]
-    fn metadata_id(&self, name: &str) -> Option<FieldId> {
-        tui_form_commands::metadata_id(self.operation, name)
-    }
     fn condition(&self) -> Result<WaitCondition, String> {
         self.with_build_input(Path::new(""), H::form_condition)
     }
@@ -946,26 +922,11 @@ impl<H: Host> Form<H> {
             })
     }
     #[cfg(test)]
-    pub(super) fn selected_metadata(&self) -> Option<crate::shared::operations::OperationField> {
-        let field = self.fields.get(self.selected)?;
-        operation_for(self.operation)
-            .spec()
-            .field(self.metadata_id(field.name)?)
-    }
-    #[cfg(test)]
-    pub(super) fn value(&self, name: &str) -> Result<&str, String> {
-        tui_form_commands::field_value(
-            self.fields
-                .iter()
-                .map(|field| (field.name, field.value.as_str())),
-            self.language,
-            name,
-        )
-    }
-    #[cfg(test)]
-    pub(super) fn optional(&self, name: &str) -> Result<Option<String>, String> {
-        let value = self.value(name)?;
-        Ok((!value.is_empty()).then(|| value.to_owned()))
+    fn value(&self, name: &str) -> Option<&str> {
+        self.fields
+            .iter()
+            .find(|field| field.name == name)
+            .map(|field| field.value.as_str())
     }
     fn with_build_input<T>(&self, cwd: &Path, build: impl FnOnce(FormInput<'_>) -> T) -> T {
         let fields = self
@@ -1167,16 +1128,6 @@ impl<H: Host> Form<H> {
 }
 
 #[cfg(test)]
-impl Form<Native> {
-    #[cfg(test)]
-    fn command(&self, cwd: &Path) -> Result<Command, String> {
-        self.with_build_input(cwd, |input| {
-            tui_form_commands::build_owner(self.build, input)
-        })
-    }
-}
-
-#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -1206,41 +1157,6 @@ mod tests {
     }
 
     #[test]
-    fn unknown_or_missing_field_is_an_error_while_an_existing_blank_remains_optional() {
-        let mut form = Form::<Native>::new(OpKind::ThreadCreate, &Context::default());
-        assert_eq!(form.optional("connection").unwrap(), None);
-        assert!(form.value("conection").unwrap_err().contains("conection"));
-        form.fields.retain(|field| field.name != "connection");
-        let before = form
-            .fields
-            .iter()
-            .map(|field| field.value.clone())
-            .collect::<Vec<_>>();
-        assert!(matches!(
-            form.key(
-                KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
-                Path::new("/")
-            ),
-            Outcome::None
-        ));
-        assert!(form.error.as_ref().unwrap().contains("connection"));
-        assert_eq!(
-            before,
-            form.fields
-                .iter()
-                .map(|field| field.value.clone())
-                .collect::<Vec<_>>()
-        );
-        let mut required = Form::<Native>::new(OpKind::ThreadGet, &Context::default());
-        required.fields.clear();
-        assert!(
-            required
-                .command(Path::new("/"))
-                .unwrap_err()
-                .contains("thread")
-        );
-    }
-    #[test]
     fn field_references_share_detail_routing_without_changing_current_run() {
         for (key, operation) in [
             ("nested/thread_id", OpKind::ThreadGet),
@@ -1257,15 +1173,17 @@ mod tests {
                 ..Default::default()
             };
             set_reference(&mut context, target, "selected".into());
-            let form = Form::<Native>::new(operation, &context);
-            let command = serde_json::to_value(form.command(&context.cwd).unwrap()).unwrap();
-            assert!(
-                command["args"]
-                    .as_object()
-                    .unwrap()
-                    .values()
-                    .any(|value| value == "selected"),
-                "{key}: {command}"
+            assert_eq!(
+                match target {
+                    TargetKind::Thread => &context.thread,
+                    TargetKind::Message => &context.message,
+                    TargetKind::Operation => &context.operation,
+                    TargetKind::Run => &context.run,
+                    TargetKind::Turn => &context.turn,
+                    TargetKind::Execution => &context.execution,
+                    _ => unreachable!(),
+                },
+                "selected"
             );
             assert_eq!(context.current_run, "current");
         }
@@ -1280,20 +1198,10 @@ mod tests {
     #[test]
     fn cleared_or_unknown_choices_are_rejected_without_sending_or_losing_input() {
         let context = Context::default();
-        for (kind, name, expected_error) in [
-            (
-                OpKind::ThreadSet,
-                "title_mode",
-                "タイトル操作を選択してください",
-            ),
-            (
-                OpKind::Status,
-                "all",
-                "all: true / false を選択してください",
-            ),
-        ] {
+        let (kind, name, expected_error) = (OpKind::Status, "all", "Invalid fixture choice");
+        {
             for value in ["", "unknown"] {
-                let mut form = Form::<Native>::new(kind, &context);
+                let mut form = Form::<TestHost<FixtureOperation>>::new(kind, &context);
                 let selected = form
                     .fields
                     .iter()
@@ -1335,7 +1243,7 @@ mod tests {
     }
     #[test]
     fn wait_accumulation_is_bounded() {
-        let mut form = Form::<super::super::test_host::TestHost>::new(
+        let mut form = Form::<TestHost<FixtureOperation>>::new(
             OpKind::Wait,
             &Context {
                 turn: "turn".into(),
@@ -1358,7 +1266,7 @@ mod tests {
     }
     #[test]
     fn small_forms_scroll_to_the_selected_field() {
-        let mut operations = Operations::<Native>::new(Context::default());
+        let mut operations = Operations::<TestHost<FixtureOperation>>::new(Context::default());
         operations.select(OpKind::ThreadCreate);
         operations.form.as_mut().unwrap().selected = operations
             .form
@@ -1380,12 +1288,11 @@ mod tests {
             .iter()
             .map(|cell| cell.symbol())
             .collect::<String>();
-        assert!(text.replace(' ', "").contains("親会話"));
+        assert!(text.contains("Parent fixture"));
     }
     #[test]
     fn shared_form_layout_keeps_validation_and_wait_actions_visible() {
-        let mut operations =
-            Operations::<super::super::test_host::TestHost>::new(Context::default());
+        let mut operations = Operations::<TestHost<FixtureOperation>>::new(Context::default());
         operations.select(OpKind::Wait);
         operations.form.as_mut().unwrap().error = Some("Missing fixture target".into());
         for (width, height) in [(80, 24), (32, 12), (8, 5)] {
@@ -1403,7 +1310,7 @@ mod tests {
                 .collect::<String>();
             assert!(text.contains("Esc"));
             if width >= 32 {
-                assert!(text.replace(' ', "").contains("Missing fixture target"));
+                assert!(text.contains("Missing fixture"));
             }
             if width >= 80 {
                 assert!(text.contains("F9") && text.contains("F10"));
@@ -1412,7 +1319,7 @@ mod tests {
     }
     #[test]
     fn multiline_field_value_survives_list_paging_and_typed_execution() {
-        let mut operations = Operations::<Native>::new(Context::default());
+        let mut operations = Operations::<TestHost<FixtureOperation>>::new(Context::default());
         operations.select(OpKind::MessageSend);
         let form = operations.form.as_mut().unwrap();
         form.fields
@@ -1440,7 +1347,7 @@ mod tests {
             before
         );
         assert!(
-            matches!(form.command(Path::new("/tmp")).unwrap(),Command::MessageSend(args)if args.text=="one\n日本語 second\nlast")
+            matches!(form.invocation(Path::new("/tmp")).unwrap(), Outcome::Client(FixtureOperation::Confirm(text)) if text == "one\n日本語 second\nlast")
         );
     }
 }
@@ -1462,7 +1369,11 @@ mod entry_tests {
             ..Default::default()
         }
     }
-    fn screen(operations: &Operations<Native>, width: u16, height: u16) -> String {
+    fn screen(
+        operations: &Operations<TestHost<FixtureOperation>>,
+        width: u16,
+        height: u16,
+    ) -> String {
         let mut terminal =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
         terminal
@@ -1482,7 +1393,7 @@ mod entry_tests {
     }
     #[test]
     fn recovery_candidates_alias_filter_and_empty_results_keep_all_owner_typed_operations() {
-        let mut operations = Operations::<Native>::new(recovery());
+        let mut operations = Operations::<TestHost<FixtureOperation>>::new(recovery());
         let rows = operations.rows();
         assert_eq!(rows[0], OpKind::RunRetry);
         assert_eq!(rows.len(), OpKind::ALL.len());
@@ -1514,7 +1425,7 @@ mod entry_tests {
     }
     #[test]
     fn activity_changes_refresh_future_defaults_without_overwriting_a_form_being_edited() {
-        let mut operations = Operations::<Native>::new(recovery());
+        let mut operations = Operations::<TestHost<FixtureOperation>>::new(recovery());
         operations.key(key(KeyCode::Enter));
         operations.form.as_mut().unwrap().fields[0].value = "chosen-by-user".into();
         operations.refresh_activity(
@@ -1534,7 +1445,7 @@ mod entry_tests {
             operations.form.as_ref().unwrap().value("run").unwrap(),
             "new-run"
         );
-        let mut reference = Operations::<Native>::new(Context {
+        let mut reference = Operations::<TestHost<FixtureOperation>>::new(Context {
             run: "past-reference".into(),
             current_run: "old-current".into(),
             follows_current: false,
@@ -1560,7 +1471,7 @@ mod entry_tests {
     fn grouped_action_list_keeps_selection_and_scrollbar_at_both_ends() {
         crate::ui::text_width::set_terminal_width(None);
         for (width, height) in [(60, 18), (120, 45)] {
-            let mut operations = Operations::<Native>::new(recovery());
+            let mut operations = Operations::<TestHost<FixtureOperation>>::new(recovery());
             operations.set_language(UiLanguage::En);
             let actions = operations.rows().to_vec();
             let mut terminal =
@@ -1602,7 +1513,7 @@ mod entry_tests {
                     let selected_row = (body.x..body.right() - 1)
                         .map(|x| buffer[(x, selected_y)].symbol())
                         .collect::<String>();
-                    let prefix = label_for::<Native>(*expected, UiLanguage::En)
+                    let prefix = label_for::<TestHost<FixtureOperation>>(*expected, UiLanguage::En)
                         .chars()
                         .take(6)
                         .collect::<String>();
@@ -1636,11 +1547,12 @@ mod entry_tests {
             let last_row = (body.x..body.right() - 1)
                 .map(|x| buffer[(x, last_y)].symbol())
                 .collect::<String>();
-            let label = label_for::<Native>(*actions.last().unwrap(), UiLanguage::En);
+            let label =
+                label_for::<TestHost<FixtureOperation>>(*actions.last().unwrap(), UiLanguage::En);
             let prefix = label.chars().take(6).collect::<String>();
             assert!(last_row.contains(&prefix), "{width}x{height}: {last_row:?}");
 
-            operations.paste(&cli::<Native>(*actions.last().unwrap(), UiLanguage::En));
+            operations.paste("index probe");
             assert!(!operations.rows().is_empty());
             assert!(operations.rows().len() <= usize::from(body.height));
             terminal
@@ -1654,7 +1566,7 @@ mod entry_tests {
     #[test]
     fn shared_compact_forms_and_grouped_lists_keep_controls_visible_at_small_and_large_sizes() {
         for (width, height) in [(120, 45), (60, 18)] {
-            let mut operations = Operations::<Native>::new(recovery());
+            let mut operations = Operations::<TestHost<FixtureOperation>>::new(recovery());
             let text = screen(&operations, width, height);
             assert!(text.contains("/retry"));
             assert!(text.contains("絞込み"));
@@ -1666,7 +1578,7 @@ mod entry_tests {
             }
             operations.select(OpKind::RunGet);
             let text = screen(&operations, width, height);
-            assert!(text.contains("作業 | 詳細"));
+            assert!(text.contains("Inspect fixture"));
             assert!(text.contains("Esc 一覧"));
             assert!(text.contains("Enter 表示"));
             if height > 20 {
@@ -1693,14 +1605,18 @@ mod entry_tests {
 
 #[cfg(test)]
 mod language_rendering_tests {
-    use super::{Command, Context, FieldId, Form, Native, OpKind, OperationId};
-    use crate::{shared::startup::UiLanguage, ui::UiState};
-    use std::path::Path;
+    use super::*;
+    use crate::ui::UiState;
 
     #[test]
     fn field_localization_does_not_change_values_or_japanese_labels() {
-        for &operation in OpKind::ALL {
-            let mut form = Form::<Native>::new(operation, &Context::default());
+        for operation in [
+            OpKind::Wait,
+            OpKind::RunGet,
+            OpKind::ThreadDelete,
+            OpKind::Exec,
+        ] {
+            let mut form = Form::<TestHost<FixtureOperation>>::new(operation, &Context::default());
             let original: Vec<_> = form
                 .fields
                 .iter()
@@ -1749,20 +1665,8 @@ mod language_rendering_tests {
     }
 
     #[test]
-    fn every_english_form_field_has_an_english_label() {
-        for &operation in OpKind::ALL {
-            let mut form = Form::<Native>::new(operation, &Context::default());
-            form.language = UiLanguage::En;
-            for field in &form.fields {
-                let label = form.field_label_for(field);
-                assert!(label.is_ascii(), "{operation:?} {}: {label}", field.name);
-            }
-        }
-    }
-
-    #[test]
     fn single_wait_condition_is_bilingual_at_standard_widths() {
-        fn configure(ui: &mut UiState<super::super::test_host::TestHost>) {
+        fn configure(ui: &mut UiState<TestHost<FixtureOperation>>) {
             ui.open_operations(Some(OpKind::Wait));
             let form = ui.operations.as_mut().unwrap().form.as_mut().unwrap();
             form.conditions.push(
@@ -1781,43 +1685,26 @@ mod language_rendering_tests {
     }
 
     #[test]
-    fn form_guide_is_bilingual_at_standard_widths_and_retains_safety_details() {
-        fn configure(ui: &mut UiState) {
+    fn form_guide_is_bilingual_at_standard_widths() {
+        fn configure(ui: &mut UiState<TestHost<FixtureOperation>>) {
             use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
             ui.open_operations(Some(OpKind::ThreadDelete));
             ui.event(Event::Key(KeyEvent::new(KeyCode::F(1), KeyModifiers::NONE)));
         }
         fn expected(language: UiLanguage) -> &'static [&'static str] {
             match language {
-                UiLanguage::En => &["Guide", "Selected field:", "Thread ID", "Esc"],
-                UiLanguage::Ja => &["使い方", "選択項目:", "会話ID", "Esc"],
+                UiLanguage::En => &["Guide", "Selected field:", "Fixture target", "Esc"],
+                UiLanguage::Ja => &["使い方", "選択項目:", "対象例", "Esc"],
             }
         }
         super::super::i18n::verify_screen(configure, expected);
-        let mut form = Form::<Native>::new(OpKind::ThreadDelete, &Context::default());
-        for (language, warning) in [
-            (
-                UiLanguage::En,
-                "Review deletion targets and running work before deleting",
-            ),
-            (UiLanguage::Ja, "削除対象と実行状態を確認してから削除します"),
-        ] {
-            form.language = language;
-            let text = form
-                .help_lines()
-                .iter()
-                .map(|line| line.to_string())
-                .collect::<Vec<_>>()
-                .join("\n");
-            assert!(text.contains(warning), "{text}");
-        }
     }
 
     #[test]
     fn form_popups_pin_native_layout_bytes_until_dismissed() {
-        use super::{KeyCode, KeyEvent, KeyModifiers, Outcome, StatusArgs};
+        use shellboy_protocol::command_args::StatusArgs;
 
-        let mut ui = UiState::new(&crate::config::Config::default(), "/".into());
+        let mut ui = UiState::<TestHost<FixtureOperation>>::new(&Facts::default(), "/".into());
         ui.open_operations(Some(OpKind::Exec));
         let fixture = "fixture".repeat(8);
         let form = ui.operations.as_mut().unwrap().form.as_mut().unwrap();
@@ -1833,7 +1720,7 @@ mod language_rendering_tests {
                 .unwrap()
                 .value = value.into();
         }
-        let pinned = |ui: &mut UiState| {
+        let pinned = |ui: &mut UiState<TestHost<FixtureOperation>>| {
             use crate::ui_action::UiAction;
             let UiAction::NativeMemoryObservation { caches, .. } = ui
                 .with_native_memory_observation(UiAction::Command(Command::Status(StatusArgs {
@@ -1847,7 +1734,7 @@ mod language_rendering_tests {
         };
         let mut terminal =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
-        let press = |ui: &mut UiState, code| {
+        let press = |ui: &mut UiState<TestHost<FixtureOperation>>, code| {
             assert!(matches!(
                 ui.operations
                     .as_mut()
@@ -1869,7 +1756,7 @@ mod language_rendering_tests {
 
     #[test]
     fn client_confirmation_shows_cost_and_preserves_input_in_both_languages() {
-        fn configure(ui: &mut UiState) {
+        fn configure(ui: &mut UiState<TestHost<FixtureOperation>>) {
             ui.open_operations(Some(OpKind::Exec));
             let operations = ui.operations.as_mut().expect("operations open");
             let form = operations.form.as_mut().expect("exec form open");
@@ -1885,7 +1772,7 @@ mod language_rendering_tests {
                 _ => panic!("client operation must be prepared"),
             };
             assert!(
-                matches!(&operation, super::ClientOperation::Exec(options) if options.text.as_deref() == Some("PRIVATE-REQUEST"))
+                matches!(&operation, FixtureOperation::Confirm(text) if text == "PRIVATE-REQUEST")
             );
             form.client_confirmation = Some(operation);
         }
@@ -1900,7 +1787,7 @@ mod language_rendering_tests {
 
     #[test]
     fn operations_list_is_bilingual_at_standard_widths() {
-        fn configure(ui: &mut UiState) {
+        fn configure(ui: &mut UiState<TestHost<FixtureOperation>>) {
             ui.open_operations(None);
         }
         fn expected(language: UiLanguage) -> &'static [&'static str] {

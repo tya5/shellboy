@@ -239,3 +239,20 @@ fn required_document_validation_uses_the_requested_language() {
         }
     }
 }
+
+#[test]
+fn native_client_confirmation_distinguishes_mutating_and_read_only_forms() {
+    use shellboy_protocol::startup::UiLanguage;
+    for (kind, requires_confirmation) in [
+        (OpKind::ConfigInit, true),
+        (OpKind::ConfigCheck, false),
+        (OpKind::Exec, true),
+    ] {
+        let operation = client(&fixture(kind));
+        let confirmation = Native::client_confirmation(&operation, UiLanguage::En);
+        assert_eq!(
+            confirmation.requires_confirmation, requires_confirmation,
+            "{kind:?}"
+        );
+    }
+}

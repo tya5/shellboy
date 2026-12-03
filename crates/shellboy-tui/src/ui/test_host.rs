@@ -9,9 +9,9 @@ use shellboy_protocol::{
     startup::{MotionMode, PaletteMode, UiLanguage},
     states::ErrorCode,
 };
-use std::{convert::Infallible, future::Future, path::Path};
+use std::{future::Future, path::Path};
 
-pub(super) struct TestHost;
+pub(super) struct TestHost<C = std::convert::Infallible>(std::marker::PhantomData<C>);
 
 pub(super) type TraceLog =
     std::sync::Arc<std::sync::Mutex<Vec<(crate::ui_diagnostics::UiHistoryTrace, Option<String>)>>>;
@@ -96,8 +96,37 @@ pub(super) struct FilterFacts {
     pub(super) verdicts: Vec<(&'static str, serde_json::Value)>,
 }
 
-impl Host for TestHost {
-    type ClientOperation = Infallible;
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum FixtureOperation {
+    Confirm(String),
+    Inspect,
+}
+
+pub(super) trait FixtureClient: Send + 'static {
+    fn from_fixture(operation: FixtureOperation) -> Self;
+    fn fixture(&self) -> &FixtureOperation;
+}
+
+impl FixtureClient for FixtureOperation {
+    fn from_fixture(operation: FixtureOperation) -> Self {
+        operation
+    }
+    fn fixture(&self) -> &FixtureOperation {
+        self
+    }
+}
+
+impl FixtureClient for std::convert::Infallible {
+    fn from_fixture(operation: FixtureOperation) -> Self {
+        panic!("unexpected client operation outside editor fixture: {operation:?}")
+    }
+    fn fixture(&self) -> &FixtureOperation {
+        match *self {}
+    }
+}
+
+impl<C: FixtureClient> Host for TestHost<C> {
+    type ClientOperation = C;
     type ContentFilterFacts = FilterFacts;
     type Config = Facts;
     type Diagnostics = TraceLog;
@@ -107,60 +136,133 @@ impl Host for TestHost {
         operation: OpKind,
         context: &Context,
     ) -> (Vec<FieldSeed>, Self::FormBuilder, bool, bool) {
-        assert_eq!(operation, OpKind::Wait, "unconfigured form fixture");
-        (
-            vec![FieldSeed::new(
-                "target",
-                "Target",
-                &context.turn,
-                FieldKind::Text,
+        use FieldKind::{Boolean, Multiline, Text};
+        use OpKind::*;
+        let seed = FieldSeed::new;
+        let fields = match operation {
+            Wait => vec![seed("target", "Target", context.turn.clone(), Text)],
+            ThreadCreate => (0..16)
+                .map(|_| seed("path", "Fixture path", String::new(), Text))
+                .chain([seed("parent", "Parent fixture", String::new(), Text)])
+                .collect(),
+            ThreadDelete => vec![seed("thread", "対象例", context.thread.clone(), Text)],
+            RunGet => vec![seed("run", "Run fixture", context.run.clone(), Text)],
+            RunRetry | RunStop => vec![seed(
+                "run",
+                "Run fixture",
+                context.current_run.clone(),
+                Text,
             )],
+            MessageSend | Exec => vec![
+                seed("schema", "Schema fixture", String::new(), Text),
+                seed("text", "Text fixture", "hello".into(), Multiline),
+            ],
+            Status => vec![seed("all", "Boolean fixture", "false".into(), Boolean)],
+            _ => vec![],
+        };
+        (
+            fields,
             (),
             context.follows_current,
-            false,
+            matches!(operation, Exec | ConfigInit | ConfigCheck),
         )
     }
 
     fn build_form(
-        builder: Self::FormBuilder,
+        _: (),
         input: FormInput<'_>,
     ) -> Result<FormSubmission<Self::ClientOperation>, String> {
-        let _ = (builder, input);
-        panic!("build_form is not part of these UI-only fixtures")
+        let value = |key| {
+            input
+                .fields
+                .iter()
+                .find_map(|(name, value)| (*name == key).then_some(*value))
+                .unwrap_or("")
+        };
+        match input.operation {
+            OpKind::Exec | OpKind::ConfigInit => Ok(FormSubmission::Client(C::from_fixture(
+                FixtureOperation::Confirm(value("text").to_owned()),
+            ))),
+            OpKind::ConfigCheck => Ok(FormSubmission::Client(C::from_fixture(
+                FixtureOperation::Inspect,
+            ))),
+            OpKind::MessageSend => Ok(FormSubmission::Client(C::from_fixture(
+                FixtureOperation::Confirm(value("text").to_owned()),
+            ))),
+            OpKind::Status if matches!(value("all"), "true" | "false") => {
+                Ok(FormSubmission::Owner(Command::Status(Default::default())))
+            }
+            OpKind::Status => Err("Invalid fixture choice".into()),
+            operation => panic!("unconfigured submission fixture: {operation:?}"),
+        }
     }
 
     fn client_confirmation(
         operation: &Self::ClientOperation,
-        language: shellboy_protocol::startup::UiLanguage,
+        _: UiLanguage,
     ) -> crate::command_diagnostics::ClientConfirmation<'_> {
-        let _ = (operation, language);
-        panic!("client_confirmation is not part of these UI-only fixtures")
+        use crate::command_diagnostics::{ClientConfirmation, ClientConfirmationKind};
+        ClientConfirmation {
+            label: "Client fixture".into(),
+            meaning: "Synthetic client operation",
+            effect: "Fixture effect",
+            requires_confirmation: matches!(operation.fixture(), FixtureOperation::Confirm(_)),
+            kind: ClientConfirmationKind::Exec {
+                thread: None,
+                repairs: 2,
+                timeout: 1000,
+            },
+        }
     }
 
-    fn form_metadata(
-        input: FormInput<'_>,
-        selected: Option<&str>,
-        help: bool,
-    ) -> crate::operation_kind::FormMetadata {
-        let _ = (selected, help);
+    fn form_metadata(input: FormInput<'_>, selected: Option<&str>, help: bool) -> FormMetadata {
+        use crate::operation_kind::{FormFieldMetadata, FormHelpMetadata};
+        let (label, path, marker): (&str, &[&str], &str) = match input.operation {
+            OpKind::Wait => ("Observe fixture", &["wait"], ""),
+            OpKind::IndexProbe => ("Probe fixture", &["index", "probe"], ""),
+            OpKind::ThreadDeletePreview => ("Preview fixture", &["thread", "delete-preview"], ""),
+            OpKind::ThreadSet => ("Saved fixture", &["thread", "set"], "[saved]"),
+            OpKind::RunStop => ("Stop fixture", &["run", "stop"], "[runtime]"),
+            OpKind::RunGet => ("Inspect fixture", &["run", "get"], ""),
+            _ => ("Fixture action", &["fixture"], ""),
+        };
         FormMetadata {
-            label: if input.operation == OpKind::Wait {
-                "Observe fixture"
-            } else {
-                "Fixture action"
-            },
-            path: if input.operation == OpKind::Wait {
-                &["wait"]
-            } else {
-                &["fixture"]
-            },
-            list_marker: "",
+            label,
+            path,
+            list_marker: marker,
             meaning: "Synthetic metadata",
             effect: "Read",
             verb: crate::key_hints::EnterVerb::Display,
-            verb_label: "Display",
-            field: None,
-            help: None,
+            verb_label: if input.language == UiLanguage::Ja {
+                "表示"
+            } else {
+                "Display"
+            },
+            field: selected.map(|_| FormFieldMetadata {
+                label: if input.language == UiLanguage::Ja {
+                    "対象例"
+                } else {
+                    "Fixture target"
+                },
+                help: "Fixture field help",
+                origin: "Fixture source",
+                reference_origin: false,
+                discovery: "",
+                has_discovery: false,
+                kind: "Text",
+                cli_default: None,
+                tui_default: None,
+                choices: vec![],
+            }),
+            help: help.then(|| FormHelpMetadata {
+                arguments: vec![("--fixture", false, true, None)],
+                globals: vec![],
+                aliases: vec![],
+                rag_db: ("", ""),
+                receipt: "",
+                confirmation: "Fixture confirmation",
+                terms: [""; 4],
+            }),
         }
     }
 
