@@ -506,13 +506,7 @@ pub struct DraftRecoveryTarget {
     pub generation: u64,
     pub thread_id: Option<String>,
 }
-/// Provider-reported tokens of the latest adopted attempt; `None` is unknown.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct ContextUsage {
-    pub input_tokens: Option<u64>,
-    pub cached_tokens: Option<u64>,
-    pub output_tokens: Option<u64>,
-}
+pub use shellboy_tui::context_bar::ContextUsage;
 
 #[derive(Clone, Debug)]
 pub enum UiUpdate {
