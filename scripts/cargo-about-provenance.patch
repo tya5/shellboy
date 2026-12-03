@@ -1,0 +1,26 @@
+--- a/src/generate.rs
++++ b/src/generate.rs
+@@ -12,0 +13 @@
++    pub requirement: String,
+@@ -117 +118 @@
+-                                                if did != id { return None; }
++                                                if did != id || license.addition.is_some() { return None; }
+@@ -121 +122,5 @@
+-                                                    req.req.license.id().is_some_and(|did| did == *id)
++                                                    if license.addition.is_some() {
++                                                        req.req == *license
++                                                    } else {
++                                                        req.req.license.id().is_some_and(|did| did == *id)
++                                                    }
+@@ -210 +215,2 @@
+-                license_texts
++                let requirement = license.to_string();
++                license_texts.into_iter().map(move |text| (text, requirement.clone()))
+@@ -213 +219,2 @@
+-            for license in license_iter {
++            for (license, requirement) in license_iter {
++                let path = license.source_path.clone();
+@@ -221 +228,2 @@
+-                    path: None,
++                    path,
++                    requirement,
