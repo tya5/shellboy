@@ -65,11 +65,13 @@ pub(crate) fn decode_activity(row: &Row<'_>, offset: usize) -> rusqlite::Result<
         tools: row.get(offset + 5)?,
     })
 }
-pub(crate) fn prepare_activity(raw: &RawActivity) -> crate::activity::ActivityPhase {
+pub(crate) fn prepare_activity(raw: &RawActivity) -> shellboy_protocol::activity::ActivityPhase {
     let retrying = raw
         .retry
         .as_deref()
-        .and_then(|body| serde_json::from_str::<crate::activity::AutomaticRetrySnapshot>(body).ok())
+        .and_then(|body| {
+            serde_json::from_str::<shellboy_protocol::activity::AutomaticRetrySnapshot>(body).ok()
+        })
         .is_some_and(|retry| retry.number > 0 && retry.number <= retry.limit);
     crate::activity::classify(
         raw.run.as_deref(),
@@ -83,7 +85,7 @@ pub(crate) fn prepare_activity(raw: &RawActivity) -> crate::activity::ActivityPh
 /// Native-state category only: no JSON, presentation formatting or extra reads.
 /// Inflight/retry/tool/ownership refinements do not alter Watch eligibility.
 #[cfg(test)]
-pub(crate) fn coarse_activity(raw: &RawActivity) -> crate::activity::ActivityPhase {
+pub(crate) fn coarse_activity(raw: &RawActivity) -> shellboy_protocol::activity::ActivityPhase {
     crate::activity::classify(
         raw.run.as_deref(),
         raw.turn.as_deref(),
@@ -474,7 +476,10 @@ mod tests {
             "Stored title".into(),
             String::new(),
         );
-        assert_eq!(summary.activity, crate::activity::ActivityPhase::Recovery);
+        assert_eq!(
+            summary.activity,
+            shellboy_protocol::activity::ActivityPhase::Recovery
+        );
         assert_eq!(
             summary.revisit,
             Some(RevisitSummary {

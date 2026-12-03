@@ -1,12 +1,14 @@
 //! Bounded parent-Thread lineage observations; Run ownership is not ancestry.
 #[cfg(test)]
-use crate::{activity::ActivityPhase, control::db::thread_summary::RawActivity};
+use crate::control::db::thread_summary::RawActivity;
 use crate::{
     control::db::thread_summary,
     protocol::{ApiError, ErrorCode, ThreadListState},
     storage::StorageError,
 };
 use rusqlite::Connection;
+#[cfg(test)]
+use shellboy_protocol::activity::ActivityPhase;
 use shellboy_protocol::thread_reply::ThreadDescendants;
 #[cfg(test)]
 use std::collections::BTreeSet;

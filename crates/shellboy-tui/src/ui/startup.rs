@@ -187,7 +187,7 @@ fn wait_inner<T>(
             let palette = super::detect_palette(crate::config::PaletteMode::Dark);
             let now = Instant::now();
             let demand = super::activity::MotionDemand {
-                footer: super::activity::ActivityPhase::Idle,
+                footer: shellboy_protocol::activity::ActivityPhase::Idle,
                 spinner: true,
                 blink: progress
                     .migration

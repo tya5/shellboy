@@ -501,7 +501,7 @@ async fn watch_detail_composes_saved_owner_facts_over_ipc() {
             UiUpdate::BrowserPatch { patch }
                 if patch.rows.iter().any(|row| {
                     row.thread_id == "thread"
-                        && row.activity == crate::activity::ActivityPhase::Completed
+                        && row.activity == shellboy_protocol::activity::ActivityPhase::Completed
                 }) =>
             {
                 Some(patch)
@@ -1771,7 +1771,7 @@ async fn recovery_projection_uses_saved_failure_and_freezes_time_without_guessin
     let projection = read().await;
     assert_eq!(
         projection.snapshot.phase,
-        crate::ui::activity::ActivityPhase::Recovery
+        shellboy_protocol::activity::ActivityPhase::Recovery
     );
     assert!(!projection.snapshot.turn_in_progress);
     let recovery = projection.snapshot.recovery.unwrap();
@@ -1842,7 +1842,7 @@ async fn recovery_projection_uses_saved_failure_and_freezes_time_without_guessin
     let projection = read().await;
     assert_eq!(
         projection.snapshot.phase,
-        crate::ui::activity::ActivityPhase::Stopped
+        shellboy_protocol::activity::ActivityPhase::Stopped
     );
     assert!(
         projection
@@ -1874,7 +1874,7 @@ async fn recovery_projection_uses_saved_failure_and_freezes_time_without_guessin
     let interrupted = read().await;
     assert_eq!(
         interrupted.snapshot.phase,
-        crate::ui::activity::ActivityPhase::Stopped
+        shellboy_protocol::activity::ActivityPhase::Stopped
     );
     assert!(interrupted.snapshot.recovery.is_none());
     // A real recovery_wait still has a recovery entry when a legacy/unknown
@@ -3215,7 +3215,7 @@ async fn recovery_enter_with_new_instructions_resumes_the_same_turn() {
     .unwrap();
     assert_eq!(
         activity.snapshot.phase,
-        crate::activity::ActivityPhase::Recovery
+        shellboy_protocol::activity::ActivityPhase::Recovery
     );
     ui.apply(UiUpdate::Activity {
         thread_id: "thread".into(),

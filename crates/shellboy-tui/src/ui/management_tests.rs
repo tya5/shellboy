@@ -234,7 +234,7 @@ fn index_preview_is_invalidated_on_close_and_same_scope_reopening_but_not_detail
 
 #[test]
 fn operation_defaults_follow_fresh_activity_without_retargeting_an_open_form() {
-    use super::activity::ActivityPhase;
+    use shellboy_protocol::activity::ActivityPhase;
     fn command(action: &UiAction<ClientOperation>) -> &Command {
         match action {
             UiAction::ManagementIntent { action, .. }

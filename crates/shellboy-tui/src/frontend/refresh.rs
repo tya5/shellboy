@@ -538,7 +538,7 @@ mod tests {
         );
         assert_eq!(
             observed.progress.unwrap().unwrap().snapshot.phase,
-            crate::activity::ActivityPhase::Completed
+            shellboy_protocol::activity::ActivityPhase::Completed
         );
         server.shutdown().await.unwrap();
         owner.shutdown().await.unwrap();

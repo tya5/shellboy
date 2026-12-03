@@ -3048,7 +3048,7 @@ fn dense_thread_rows_and_selected_preview_stay_compact() {
                 tags: Vec::new(),
                 last_end_message: None,
                 last_input: None,
-                activity: shellboy::activity::ActivityPhase::Idle,
+                activity: shellboy_protocol::activity::ActivityPhase::Idle,
                 latest_run_stop_reason: None,
                 revisit: None,
                 thread_id: format!("thread-{i:02}"),
@@ -3813,7 +3813,7 @@ fn saved_thread_recovery_status_shows_message_without_serialized_error_fields() 
 #[test]
 fn recovery_reason_survives_transient_results_and_retry_targets_the_current_run() {
     use shellboy::presentation::PresentationField;
-    use shellboy::ui::activity::ActivityPhase;
+    use shellboy_protocol::activity::ActivityPhase;
     let mut config = Config::default();
     config.ui.language = shellboy::shared::startup::UiLanguage::Ja;
     let mut ui = UiState::new(&config, cwd());
@@ -3887,7 +3887,7 @@ fn recovery_reason_survives_transient_results_and_retry_targets_the_current_run(
 
 #[test]
 fn stopped_recovery_keeps_the_original_reason_and_requires_a_new_explicit_choice() {
-    use shellboy::ui::activity::ActivityPhase;
+    use shellboy_protocol::activity::ActivityPhase;
     let mut config = Config::default();
     config.ui.language = shellboy::shared::startup::UiLanguage::Ja;
     let mut ui = UiState::new(&config, cwd());

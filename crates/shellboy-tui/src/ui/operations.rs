@@ -1,9 +1,10 @@
 //! Typed TUI operation forms. This module never parses arbitrary JSON or runs CLI.
 use super::i18n::local;
-use super::{activity::ActivityPhase, popup, prev_grapheme, theme};
+use super::{popup, prev_grapheme, theme};
 use crate::protocol::*;
 use crate::shared::operations::{CompactMode, DefaultOrigin, Effect, FieldId, OperationId};
 use crate::shared::startup::UiLanguage;
+use shellboy_protocol::activity::ActivityPhase;
 mod client_forms;
 mod metadata;
 use crate::client_operation::ClientOperation;

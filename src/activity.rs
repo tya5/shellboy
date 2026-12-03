@@ -1,5 +1,5 @@
 //! Shared saved-work activity projection for CLI and human displays.
-pub use shellboy_protocol::activity::ActivityPhase;
+use shellboy_protocol::activity::ActivityPhase;
 
 /// Pure projection of saved facts; never a lifecycle transition.
 pub fn classify(
@@ -88,5 +88,3 @@ mod tests {
         );
     }
 }
-
-pub use shellboy_protocol::activity::AutomaticRetrySnapshot;

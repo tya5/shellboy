@@ -3,8 +3,8 @@ use shellboy::{
     frontend::activity::{self, Projection},
     protocol::{Command, Request, ThreadGetArgs},
     storage::DbWorker,
-    ui::activity::ActivityPhase,
 };
+use shellboy_protocol::activity::ActivityPhase;
 use shellboy_protocol::thread_reply::ThreadDetails;
 use shellboy_tui::ui_action::UiAction;
 use shellboy_tui::ui_update::UiUpdate;

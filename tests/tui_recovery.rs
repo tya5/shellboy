@@ -8,8 +8,9 @@ use shellboy::{
     app::DataOwner,
     control::Control,
     ipc::LocalServer,
-    ui::{self, UiState, activity::ActivityPhase},
+    ui::{self, UiState},
 };
+use shellboy_protocol::activity::ActivityPhase;
 use shellboy_tui::ui_action::UiAction;
 use shellboy_tui::ui_update::UiUpdate;
 use std::{sync::mpsc::Receiver, time::Duration};

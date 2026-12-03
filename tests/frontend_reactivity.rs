@@ -1770,7 +1770,7 @@ async fn scoped_watch_foreign_cli_updates_parent_counts_and_rejects_delayed_retr
     watchdog("scoped Watch CLI lifecycle and stale confirmation", async {
 
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
-    use shellboy::activity::ActivityPhase;
+    use shellboy_protocol::activity::ActivityPhase;
     let (url, mut requests, proxy) = failing_proxy().await;
     let mut fixture = Fixture::new(&url).await;
     let forked = fixture
@@ -2578,7 +2578,7 @@ async fn status_bar_shows_saved_context_usage_for_a_long_thread_through_the_real
     // so force that order and use a real Changed event, not a lucky startup tick.
     let initial = fixture
         .until("initial completed activity", |ui, _| {
-            ui.view().state == shellboy::activity::ActivityPhase::Completed.label()
+            ui.view().state == shellboy_protocol::activity::ActivityPhase::Completed.label()
         })
         .await;
     assert!(

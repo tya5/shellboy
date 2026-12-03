@@ -6608,7 +6608,7 @@ async fn content_filter_recovery_readback_and_real_ui_are_bilingual_and_keep_unk
                 .unwrap();
                 assert_eq!(
                     projection.snapshot.phase,
-                    shellboy::activity::ActivityPhase::Recovery
+                    shellboy_protocol::activity::ActivityPhase::Recovery
                 );
                 assert!(
                     projection

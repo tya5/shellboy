@@ -903,7 +903,7 @@ mod tests {
 #[cfg(test)]
 mod watch_tests {
     use super::*;
-    use crate::activity::ActivityPhase;
+    use shellboy_protocol::activity::ActivityPhase;
     fn observe(browser: &mut Browser, ids: &[&str], parents: &[&str]) {
         browser
             .observe_view(
