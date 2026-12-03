@@ -4,7 +4,7 @@ use self::{composer::TypedCommandDraft, draft::DraftEditing};
 use crate::client_operation::ClientOperation;
 use crate::shared::content_filter::ContentFilterFacts;
 use shellboy_tui::history_layout::{
-    HistoryLayout, HistoryLayoutKey, LayoutEntry, LayoutKey, RenderUnitKey,
+    HistoryLayout, HistoryLayoutKey, LayoutKey, LayoutStorage, RenderUnitKey,
 };
 use shellboy_tui::ui_action::UiAction;
 use shellboy_tui::ui_update::UiUpdate;
@@ -309,8 +309,7 @@ fn render_item_key(
 
 #[derive(Default)]
 struct HistoryLayoutCache {
-    entries: BTreeMap<LayoutKey, LayoutEntry>,
-    bytes: usize,
+    storage: LayoutStorage,
     #[cfg(test)]
     builds: usize,
     #[cfg(test)]
@@ -319,56 +318,13 @@ struct HistoryLayoutCache {
     unit_builds: usize,
 }
 impl HistoryLayoutCache {
-    fn evict_oldest(&mut self, frame: Instant) -> bool {
-        let Some(key) = self
-            .entries
-            .iter()
-            .filter(|(_, entry)| !entry.pinned(Some(frame)))
-            .min_by_key(|(_, entry)| entry.touched)
-            .map(|(key, _)| key.clone())
-        else {
-            return false;
-        };
-        self.bytes -= self.entries.remove(&key).unwrap().bytes;
-        true
-    }
-    fn accounting(&self, frame: Option<Instant>) -> (usize, usize) {
-        let pinned = self
-            .entries
-            .values()
-            .filter(|entry| entry.pinned(frame))
-            .map(|entry| entry.bytes)
-            .sum::<usize>();
-        (self.bytes - pinned, pinned)
-    }
     #[cfg(test)]
     fn evict(&mut self, budget: usize) {
         let boundary = Instant::now();
-        while self.bytes > budget && self.evict_oldest(boundary) {}
-    }
-    fn lookup(&mut self, key: &LayoutKey) -> Option<&Arc<HistoryLayout>> {
-        let entry = self.entries.get_mut(key)?;
-        entry.touched = Instant::now();
-        Some(&entry.value)
-    }
-    fn admit(&mut self, key: LayoutKey, value: Arc<HistoryLayout>, bytes: usize, budget: usize) {
-        if bytes > budget || budget == 0 {
-            return;
-        }
-        if let Some(old) = self.entries.insert(
-            key,
-            LayoutEntry {
-                value,
-                bytes,
-                touched: Instant::now(),
-            },
-        ) {
-            self.bytes -= old.bytes;
-        }
-        self.bytes += bytes;
+        while self.storage.bytes() > budget && self.storage.evict_oldest(boundary) {}
     }
     fn unit(&mut self, key: &RenderUnitKey) -> Option<Arc<HistoryLayout>> {
-        let hit = self.history(&LayoutKey::Unit(key.clone()));
+        let hit = self.storage.history(&LayoutKey::Unit(key.clone()));
         #[cfg(test)]
         {
             self.unit_hits += usize::from(hit.is_some());
@@ -381,63 +337,8 @@ impl HistoryLayoutCache {
             self.unit_builds += 1;
         }
         let bytes = key.bytes();
-        self.insert_history(LayoutKey::Unit(key), value, bytes, budget);
-    }
-    fn remove_deleted(&mut self, threads: &BTreeSet<String>, views: &BTreeSet<String>) {
-        let bytes = &mut self.bytes;
-        self.entries.retain(|key, entry| {
-            let thread = match key {
-                LayoutKey::History(key) => &key.thread,
-                LayoutKey::Unit(key) => &key.thread,
-            };
-            let remove = thread.as_ref().is_some_and(|id| threads.contains(id))
-                || matches!(key, LayoutKey::History(key) if views.contains(&key.view));
-            if remove {
-                *bytes -= entry.bytes;
-            }
-            !remove
-        });
-    }
-    fn discard_old_revision(&mut self, key: &HistoryLayoutKey) {
-        let bytes = &mut self.bytes;
-        self.entries.retain(|old, entry| {
-            if matches!(old, LayoutKey::History(old) if old.view == key.view
-                && (old.history_revision != key.history_revision || old.items_revision != key.items_revision)) {
-                *bytes -= entry.bytes;
-                false
-            } else { true }
-        });
-    }
-    fn history(&mut self, key: &LayoutKey) -> Option<Arc<HistoryLayout>> {
-        self.lookup(key).cloned()
-    }
-    fn get(&mut self, key: &HistoryLayoutKey) -> Option<Arc<HistoryLayout>> {
-        self.history(&LayoutKey::History(key.clone()))
-    }
-    fn insert(&mut self, key: HistoryLayoutKey, value: Arc<HistoryLayout>, budget: usize) {
-        let bytes = key.bytes();
-        self.insert_history(LayoutKey::History(key), value, bytes, budget);
-    }
-    fn insert_history(
-        &mut self,
-        key: LayoutKey,
-        value: Arc<HistoryLayout>,
-        key_bytes: usize,
-        budget: usize,
-    ) {
-        let bytes = key_bytes
-            + value.text.capacity()
-            + shellboy_tui::presentation::line_storage_bytes(&value.styled)
-            + value.targets.capacity() * std::mem::size_of::<Arc<str>>()
-            + value.targets.iter().map(|url| url.len()).sum::<usize>()
-            + value.sources.capacity()
-                * std::mem::size_of::<shellboy_tui::history_items::RowSource>()
-            + shellboy_tui::history_items::region_bytes(&value.sources)
-            + std::mem::size_of::<HistoryLayout>()
-            + std::mem::size_of::<LayoutKey>()
-            + std::mem::size_of::<LayoutEntry>()
-            + 128;
-        self.admit(key, value, bytes, budget);
+        self.storage
+            .insert_history(LayoutKey::Unit(key), value, bytes, budget);
     }
 }
 
@@ -4865,7 +4766,8 @@ cursor: None,
         }
         let working = self.retained_working_node_ids();
         let (retained, pinned) = self.body_cache_bytes(&working, |_, _, _| {});
-        let (layout_retained, layout_pinned) = self.layout_cache.accounting(self.layout_frame);
+        let (layout_retained, layout_pinned) =
+            self.layout_cache.storage.accounting(self.layout_frame);
         UiAction::NativeMemoryObservation {
             action: Box::new(action),
             caches: serde_json::json!({
@@ -4952,7 +4854,9 @@ cursor: None,
         self.layout_frame = Some(frame_start);
         let budget =
             (self.config.cache.layout_bytes as usize).saturating_sub(self.popup_layout_bytes());
-        while self.layout_cache.bytes > budget && self.layout_cache.evict_oldest(frame_start) {}
+        while self.layout_cache.storage.bytes() > budget
+            && self.layout_cache.storage.evict_oldest(frame_start)
+        {}
     }
     fn draw_overlays(
         &mut self,
@@ -7410,7 +7314,7 @@ mod layout_cache_tests {
         });
         open(&mut ui);
         terminal.draw(|frame| draw(frame, &mut ui)).unwrap();
-        let retained = ui.layout_cache.accounting(None).0;
+        let retained = ui.layout_cache.storage.accounting(None).0;
         let pinned = ui.popup_layout_bytes();
         ui.apply_thread_deletion(
             1,
@@ -7424,7 +7328,7 @@ mod layout_cache_tests {
         );
         assert!(pinned > 0);
         assert_eq!(ui.popup_layout_bytes(), 0);
-        assert!(ui.layout_cache.accounting(None).0 < retained);
+        assert!(ui.layout_cache.storage.accounting(None).0 < retained);
         open(&mut ui);
         terminal.draw(|frame| draw(frame, &mut ui)).unwrap();
         let rendered: String = terminal
@@ -7463,9 +7367,9 @@ mod layout_cache_tests {
                 .collect::<Vec<_>>()
         );
         assert!(
-            ui.layout_cache.bytes <= ui.config.cache.layout_bytes as usize,
+            ui.layout_cache.storage.bytes() <= ui.config.cache.layout_bytes as usize,
             "layout bytes {}, limit {}",
-            ui.layout_cache.bytes,
+            ui.layout_cache.storage.bytes(),
             ui.config.cache.layout_bytes
         );
     }
@@ -7579,29 +7483,29 @@ mod layout_cache_tests {
             })
         };
         let mut cache = HistoryLayoutCache::default();
-        cache.insert(key("a"), value(), usize::MAX);
-        let one = cache.bytes;
-        cache.insert(key("b"), value(), 2 * one);
-        let owned = cache.get(&key("a")).unwrap();
+        cache.storage.insert(key("a"), value(), usize::MAX);
+        let one = cache.storage.bytes();
+        cache.storage.insert(key("b"), value(), 2 * one);
+        let owned = cache.storage.get(&key("a")).unwrap();
         let weak = Arc::downgrade(&owned);
-        cache.insert(key("c"), value(), 2 * one);
+        cache.storage.insert(key("c"), value(), 2 * one);
         cache.evict(2 * one);
-        assert!(cache.get(&key("b")).is_none());
-        assert!(cache.get(&key("a")).is_some());
-        assert_eq!(cache.entries.len(), 2);
-        assert!(cache.bytes <= 2 * one);
+        assert!(cache.storage.get(&key("b")).is_none());
+        assert!(cache.storage.get(&key("a")).is_some());
+        assert_eq!(cache.storage.entry_count(), 2);
+        assert!(cache.storage.bytes() <= 2 * one);
         cache.evict(0);
-        assert_eq!(cache.bytes, 0);
-        assert!(cache.entries.is_empty());
+        assert_eq!(cache.storage.bytes(), 0);
+        assert!(cache.storage.entry_count() == 0);
         assert!(
             weak.upgrade().is_some(),
             "current frame can finish after cache eviction"
         );
         drop(owned);
         assert!(weak.upgrade().is_none());
-        cache.insert(key("d"), value(), 0);
-        cache.insert(key("e"), value(), 1);
-        assert!(cache.entries.is_empty());
+        cache.storage.insert(key("d"), value(), 0);
+        cache.storage.insert(key("e"), value(), 1);
+        assert!(cache.storage.entry_count() == 0);
     }
     #[test]
     fn painted_viewport_protects_all_visible_kinds_beyond_three_nodes() {
@@ -8049,7 +7953,7 @@ mod layout_cache_tests {
         assert!(
             layout.sources.capacity()
                 * std::mem::size_of::<shellboy_tui::history_items::RowSource>()
-                <= ui.layout_cache.bytes
+                <= ui.layout_cache.storage.bytes()
         );
         let weak = Arc::downgrade(&layout);
         ui.layout_cache.evict(0);
@@ -9035,7 +8939,7 @@ mod thread_view_boundary_tests {
         assert!(changed.text.contains("changed retained source"));
         ui.view_mut().selection_revision += 1;
         assert!(!Arc::ptr_eq(&changed, &ui.history_layout(40, 8)));
-        assert!(ui.layout_cache.bytes <= ui.config.cache.layout_bytes as usize);
+        assert!(ui.layout_cache.storage.bytes() <= ui.config.cache.layout_bytes as usize);
     }
     #[test]
     fn background_stream_commit_keeps_temporary_source_until_its_owner_is_rebased() {
