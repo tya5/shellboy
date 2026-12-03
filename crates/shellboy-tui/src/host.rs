@@ -168,6 +168,11 @@ pub trait Host: Sized {
     fn paste_fold_lines(config: &Self::Config) -> usize;
     fn help_cache_limits(config: &Self::Config) -> [u64; 4];
     fn thread_details_label(language: shellboy_protocol::startup::UiLanguage) -> String;
+    fn tool_excerpt_bytes(config: &Self::Config) -> u64;
+    fn management_filter_facts(
+        value: &serde_json::Value,
+    ) -> Option<(Self::ContentFilterFacts, bool)>;
+    fn attachment_reload_uncertain(error: &Self::Error) -> bool;
     fn draft_bytes(config: &Self::Config) -> u64;
     fn body_cache_bytes(config: &Self::Config) -> u64;
     fn layout_cache_bytes(config: &Self::Config) -> u64;

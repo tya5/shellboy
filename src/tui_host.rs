@@ -313,6 +313,20 @@ impl Host for Native {
         )
     }
 
+    fn tool_excerpt_bytes(config: &Self::Config) -> u64 {
+        config.limits.tool_excerpt_bytes
+    }
+    fn management_filter_facts(value: &Value) -> Option<(Self::ContentFilterFacts, bool)> {
+        let facts = crate::presentation::content_filter::saved_facts(value)?;
+        let limited = facts.limited;
+        Some((facts, limited))
+    }
+    fn attachment_reload_uncertain(error: &Self::Error) -> bool {
+        error
+            .details
+            .as_ref()
+            .is_some_and(|details| details["request_may_have_been_applied"].as_bool() == Some(true))
+    }
     fn draft_bytes(config: &Self::Config) -> u64 {
         config.limits.draft_bytes
     }

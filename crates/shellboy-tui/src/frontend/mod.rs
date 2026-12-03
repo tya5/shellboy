@@ -519,7 +519,7 @@ async fn prepare_management<H: Host>(
         }
     };
     H::projection_work(move || {
-        management::report_in(language, value, budget.min(MAX_FRAME_BYTES as u64) as usize)
+        management::report_in::<H>(language, value, budget.min(MAX_FRAME_BYTES as u64) as usize)
     })
     .await
 }
@@ -2191,7 +2191,7 @@ where
                     } => {
                         let data_dir = event_directory.clone();
                         let instance = event_instance.clone();
-                        let tool_excerpt_bytes = config.limits.tool_excerpt_bytes;
+                        let tool_excerpt_bytes = H::tool_excerpt_bytes(&config);
                         let sender = updates.worker();
                         let target = thread_id.clone();
                         let requested_key = key.clone();

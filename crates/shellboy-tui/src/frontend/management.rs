@@ -137,7 +137,7 @@ pub(super) fn reload_notice<H: shellboy_tui::host::Host>(
         response.as_ref().map(|_| ()).map_err(|error| {
             (
                 H::error_message(error),
-                H::unknown_compose_operation(error).is_some(),
+                H::attachment_reload_uncertain(error),
             )
         }),
     )
@@ -197,11 +197,23 @@ fn heap_bytes(value: &Value) -> usize {
 }
 #[cfg(test)]
 pub(super) fn report(value: Value, budget: usize) -> Report {
-    report_in(UiLanguage::Ja, value, budget)
+    report_in::<crate::tui_terminal::Native>(UiLanguage::Ja, value, budget)
 }
-pub(super) fn report_in(language: UiLanguage, value: Value, budget: usize) -> Report {
-    let mut filter_fields = Vec::new();
-    crate::presentation::content_filter::append_fields(&mut filter_fields, &value, language);
+pub(super) fn report_in<H: shellboy_tui::host::Host>(
+    language: UiLanguage,
+    value: Value,
+    budget: usize,
+) -> Report {
+    let filter_field = H::management_filter_facts(&value).map(|(facts, limited)| {
+        let render = presentation::content_filter::details(
+            H::filter_reason(&facts),
+            H::filter_verdicts(&facts),
+            limited,
+            H::is_content_filter(&facts),
+            language,
+        );
+        presentation::content_filter::field(render, language)
+    });
     let safe = presentation::safe_detail_value_for_language(value, language);
     if safe.get("filters").is_some() && safe.get("items").is_some() {
         return work_report(language, safe, budget);
@@ -273,7 +285,7 @@ pub(super) fn report_in(language: UiLanguage, value: Value, budget: usize) -> Re
             }
         }
     }
-    fields.extend(filter_fields);
+    fields.extend(filter_field);
     fn order(pointer: &str) -> (String, u8, String) {
         let (parent, key) = pointer.rsplit_once('/').unwrap_or(("", pointer));
         let parent = parent
@@ -1001,7 +1013,8 @@ mod tests {
             let value = serde_json::json!({"error":ApiError::new(ErrorCode::SaveFailed,raw).hint(raw),"raw_status":"native-state","id":"id-42"});
             let expected =
                 shellboy_tui::presentation::safe_detail_value_for_language(value.clone(), language);
-            let localized = report_in(language, value.clone(), usize::MAX);
+            let localized =
+                report_in::<crate::tui_terminal::Native>(language, value.clone(), usize::MAX);
             assert_eq!(localized.detail.as_ref(), Some(&expected));
             let reference = report(value, usize::MAX);
             for (field, baseline) in localized.fields.iter().zip(reference.fields.iter()) {
@@ -1512,7 +1525,8 @@ mod content_filter_tests {
         .unwrap();
         for language in [UiLanguage::En, UiLanguage::Ja] {
             let source = serde_json::json!({"run_id":"saved-run","turn_id":"saved-turn","recovery_hint":hint});
-            let report = report_in(language, source.clone(), 1024 * 1024);
+            let report =
+                report_in::<crate::tui_terminal::Native>(language, source.clone(), 1024 * 1024);
             let field = report
                 .fields
                 .iter()
@@ -1563,7 +1577,8 @@ mod opaque_filter_string_tests {
             shellboy_protocol::startup::UiLanguage::En,
             shellboy_protocol::startup::UiLanguage::Ja,
         ] {
-            let report = report_in(language, source.clone(), 1024 * 1024);
+            let report =
+                report_in::<crate::tui_terminal::Native>(language, source.clone(), 1024 * 1024);
             assert!(
                 report
                     .fields
@@ -1625,7 +1640,8 @@ mod index_recovery_reason_tests {
             (UiLanguage::En, "manual rebuild required"),
             (UiLanguage::Ja, "手動再構築が必要"),
         ] {
-            let report = report_in(language, saved.clone(), usize::MAX);
+            let report =
+                report_in::<crate::tui_terminal::Native>(language, saved.clone(), usize::MAX);
             let field = report
                 .fields
                 .iter()
