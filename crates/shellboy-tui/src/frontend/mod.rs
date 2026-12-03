@@ -26,16 +26,6 @@ mod browser_read;
 use crate::thread_header as header;
 mod draft_saver;
 pub(crate) mod history_reader;
-#[cfg(test)]
-async fn management_request(
-    owner: crate::tui_host::SelectedOwner<'_>,
-    command: Command,
-    cancel: CancellationToken,
-) -> Result<Value, ApiError> {
-    crate::tui_host::management_request(owner, command, cancel)
-        .await
-        .map(management::admission_fields::<Native>)
-}
 use crate::host::{ComposeReceipt, DrainStage, Host, SendMilestone};
 use crate::inspection_external;
 use crate::live_output;
@@ -157,10 +147,6 @@ async fn saved_projection<H: Host>(
     }
 }
 
-#[cfg(test)]
-async fn request(control: &Arc<Control>, command: Command) -> Result<Value, ApiError> {
-    selected_owner(control).call(command).await
-}
 async fn management_update<E, F>(
     sender: &(impl UpdateTarget<E, F> + ?Sized),
     context: Option<ManagementContext>,
