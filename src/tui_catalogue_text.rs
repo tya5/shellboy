@@ -2383,3 +2383,6 @@ fn wire_name(kind: OpKind) -> String {
         .join(".")
         .replace('-', "_")
 }
+
+#[cfg(test)]
+use shellboy_tui::operation_kind::OpKind;
