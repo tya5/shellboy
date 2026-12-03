@@ -1,12 +1,12 @@
 //! Bounded fixed-region projection of work owned by the selected Run.
 //! Saved elapsed bases are independent of the UI-observed Turn clock.
-#[cfg(test)]
-use super::region::fit;
-use super::region::{RegionHit, RegionState};
 use super::*;
 use crate::client_operation::ClientOperation;
 use crate::shared::startup::UiLanguage;
 use crate::ui::text_width::glyphs;
+#[cfg(test)]
+use shellboy_tui::region::fit;
+use shellboy_tui::region::{RegionHit, RegionState};
 use shellboy_tui::ui_action::UiAction;
 #[cfg(test)]
 use shellboy_tui::ui_update::UiUpdate;
@@ -679,7 +679,7 @@ pub(super) fn draw(
         folded: view.region.collapsed,
     }
     .render(view.language);
-    let heading = super::region::heading(
+    let heading = shellboy_tui::region::heading(
         area.width,
         &format!("{name}{hidden_label}{counts}{}", view.clock_suffix()),
         palette,
@@ -688,7 +688,7 @@ pub(super) fn draw(
     let separate_overflow = hidden > 0
         && view.region.visible_rows > 0
         && usize::from(area.height.saturating_sub(2)) > view.region.visible_rows;
-    let mut lines = super::region::heading_lines(area, heading);
+    let mut lines = shellboy_tui::region::heading_lines(area, heading);
     for (index, row) in view
         .rows()
         .iter()
@@ -781,7 +781,12 @@ pub(super) fn draw(
         };
         let prefix = format!(
             "{}{}",
-            super::region::numbered_branch(last_item && !separate_overflow, index + 1, false, kind),
+            shellboy_tui::region::numbered_branch(
+                last_item && !separate_overflow,
+                index + 1,
+                false,
+                kind
+            ),
             linked
                 .map(|i| format!("{} [{}] ", glyphs::arrow(), i + 1))
                 .unwrap_or_default()
@@ -794,7 +799,7 @@ pub(super) fn draw(
         };
         let metadata = format!("{state}{elapsed}{deadline}{age}");
         lines.push(
-            super::region::RegionRow {
+            shellboy_tui::region::RegionRow {
                 prefix,
                 label: if describe_calls && !selected {
                     row.description.as_deref().unwrap_or(&row.label)

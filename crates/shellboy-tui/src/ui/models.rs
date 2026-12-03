@@ -41,8 +41,8 @@ impl ModelPicker {
             "Esc Back | Enter Change\n^v Select | Ctrl+R Refresh | Ctrl+Y Copy"
         ))
     }
-    fn notice_text(&self, notice: &super::observation_notice::ObservationNotice) -> String {
-        use super::observation_notice::{Freshness, NextAction, ObservationKind};
+    fn notice_text(&self, notice: &shellboy_tui::observation_notice::ObservationNotice) -> String {
+        use shellboy_tui::observation_notice::{Freshness, NextAction, ObservationKind};
         if self.language == UiLanguage::Ja {
             return crate::ui::text_width::glyphs::decorate(&notice.text());
         }
@@ -233,23 +233,23 @@ impl ModelPicker {
     pub(super) fn draw(&self, frame: &mut Frame<'_>, area: Rect) {
         let sep = crate::ui::text_width::glyphs::separator();
         let filtered = self.filtered();
-        let notice = super::observation_notice::ObservationNotice {
-            kind: super::observation_notice::ObservationKind::Models,
+        let notice = shellboy_tui::observation_notice::ObservationNotice {
+            kind: shellboy_tui::observation_notice::ObservationKind::Models,
             captured_at: self.captured_at,
             last_attempt_at: self.last_attempt_at,
             freshness: if self.captured_at.is_none() {
-                super::observation_notice::Freshness::Unavailable
+                shellboy_tui::observation_notice::Freshness::Unavailable
             } else if self.loading {
-                super::observation_notice::Freshness::Stale
+                shellboy_tui::observation_notice::Freshness::Stale
             } else if self.error.is_some() {
-                super::observation_notice::Freshness::FailedRefresh
+                shellboy_tui::observation_notice::Freshness::FailedRefresh
             } else {
-                super::observation_notice::Freshness::Captured
+                shellboy_tui::observation_notice::Freshness::Captured
             },
             next_action: if self.loading {
-                super::observation_notice::NextAction::None
+                shellboy_tui::observation_notice::NextAction::None
             } else {
-                super::observation_notice::NextAction::RefreshModels
+                shellboy_tui::observation_notice::NextAction::RefreshModels
             },
             confirmation_enabled: false,
         };
@@ -752,7 +752,7 @@ mod language_rendering_tests {
 
     #[test]
     fn japanese_notices_keep_original_wording_for_all_states() {
-        use super::super::observation_notice::{
+        use shellboy_tui::observation_notice::{
             Freshness, NextAction, ObservationKind, ObservationNotice,
         };
         let picker = ModelPicker {
