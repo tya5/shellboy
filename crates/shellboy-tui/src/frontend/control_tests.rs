@@ -3171,7 +3171,7 @@ async fn external_refresh_failure_keeps_exact_accepted_result_and_reports_failur
     let kind = ObservationKind::StandaloneClient;
     let first = inspection_external::request_identity("thread:a", &"same request", 1).unwrap();
     let mut slot = None;
-    let (reply, report) = super::prepare_external(
+    let (reply, report) = super::prepare_external::<super::Native>(
         shellboy_protocol::startup::UiLanguage::Ja,
         Ok(serde_json::json!({"ok":true,"fact":"original"})),
         65536,
@@ -3193,7 +3193,7 @@ async fn external_refresh_failure_keeps_exact_accepted_result_and_reports_failur
     );
     let second = inspection_external::request_identity("thread:a", &"same request", 2).unwrap();
     let previous = inspection_external::retained_result(&slot, &second, kind).unwrap();
-    let (reply, report) = super::prepare_external(
+    let (reply, report) = super::prepare_external::<super::Native>(
         shellboy_protocol::startup::UiLanguage::Ja,
         Ok(serde_json::json!({"ok":false,"error":"failed"})),
         65536,

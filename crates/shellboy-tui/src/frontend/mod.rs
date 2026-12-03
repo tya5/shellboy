@@ -454,9 +454,9 @@ fn external_owner(context: Option<&ManagementContext>) -> Option<String> {
     ))
 }
 
-async fn prepare_external(
+async fn prepare_external<H: Host>(
     language: UiLanguage,
-    mut response: Result<Value, ApiError>,
+    mut response: Result<Value, H::Error>,
     budget: u64,
     external: Option<(
         shellboy_tui::observation_notice::RequestWitness,
@@ -465,7 +465,7 @@ async fn prepare_external(
     )>,
 ) -> (
     Option<inspection_external::ExternalReply>,
-    Result<management::Report, ApiError>,
+    Result<management::Report, H::Error>,
 ) {
     let reply = external.map(|(identity, kind, previous)| {
         let value = response
@@ -493,19 +493,32 @@ async fn prepare_external(
             result: value.ok_or(()),
         }
     });
-    (reply, prepare_management(language, response, budget).await)
+    (
+        reply,
+        prepare_management::<H>(language, response, budget).await,
+    )
 }
 
-async fn prepare_management(
+async fn prepare_management<H: Host>(
     language: UiLanguage,
-    result: Result<Value, ApiError>,
+    result: Result<Value, H::Error>,
     budget: u64,
-) -> Result<management::Report, ApiError> {
+) -> Result<management::Report, H::Error> {
     let value = match result {
         Ok(value) => value,
-        Err(error) => serde_json::json!({"error":error}),
+        Err(error) => {
+            let facts = H::report_error(&error);
+            let mut fields = serde_json::json!({"code": H::error_code(&error), "message": H::error_message(&error)});
+            if let Some(hint) = facts.hint {
+                fields["hint"] = hint.into();
+            }
+            if let Some(detail) = facts.detail {
+                fields["details"] = detail.clone();
+            }
+            serde_json::json!({"error":fields})
+        }
     };
-    presentation_work(move || {
+    H::projection_work(move || {
         management::report_in(language, value, budget.min(MAX_FRAME_BYTES as u64) as usize)
     })
     .await
@@ -665,7 +678,7 @@ fn dispatch_shown_refresh(
             CancellationToken::new(),
         )
         .await;
-        let result = prepare_management(
+        let result = prepare_management::<Native>(
             language,
             response.map(management::admission_fields::<Native>),
             body_bytes,
@@ -1441,7 +1454,7 @@ pub(crate) async fn run_client(
                             if mutation && let Some(owner) = notice_owner {
                                 update(&outcomes, owner.update(format!("{title}{}{}", shellboy_tui::text_width::glyphs::separator(), if success {i18n::local!(language, "処理結果を受信", "Result received")} else {shellboy_tui::text_width::glyphs::select(i18n::local!(language, "失敗 · 詳細を確認してください", "Failed · Check details"), i18n::local!(language, "失敗 | 詳細を確認してください", "Failed | Check details"))}))).await;
                             }
-                            let (external, result) = prepare_external(language,response, body_bytes, external).await;
+                            let (external, result) = prepare_external::<Native>(language,response, body_bytes, external).await;
                             let _ = sender.send(BackgroundResult::Command { external, work_status: false, context, generation, title, result }).await;
                         });
                     }
@@ -1512,7 +1525,7 @@ pub(crate) async fn run_client(
                                 }
                             }
                             let (external, result) =
-                                prepare_external(language,response, body_bytes, external).await;
+                                prepare_external::<Native>(language,response, body_bytes, external).await;
                             let _ = sender
                                 .send(BackgroundResult::Command { external,
                                     work_status,
@@ -1566,7 +1579,7 @@ pub(crate) async fn run_client(
                                 .await;
                             }
                             let result =
-                                prepare_management(language,response, body_bytes)
+                                prepare_management::<Native>(language,response, body_bytes)
                                     .await;
                             let _ = sender
                                 .send(BackgroundResult::Command { external:None,
@@ -1873,7 +1886,7 @@ pub(crate) async fn run_client(
                         spawn_work(&mut workers,permit,async move {
                             let response=shellboy_tui::watch_action::execute(&crate::tui_host::SelectedOwner::new(&data_dir, &instance),target).await;
                             if output {
-                                let result=prepare_management(language,response,body_bytes).await;
+                                let result=prepare_management::<Native>(language,response,body_bytes).await;
                                 let _=results.send(BackgroundResult::Command { external:None,work_status:false,context:None,generation,title,result}).await;
                             } else {match response {Ok(_)=>status(&outcomes,selected,ui_diagnostics::accepted(language, &title)).await,Err(error) => {
                                 let message = if let Some(operation) = Native::unknown_compose_operation(&error) {
@@ -2362,7 +2375,7 @@ pub(crate) async fn run_client(
                                 let png = Native::capture_clipboard_png(clipboard.as_ref(), timeout, cancel).await?;
                                 Native::upload_draft_image(crate::tui_host::SelectedOwner::new(&data_dir, &instance), &draft_id, png).await
                             }
-                            .await.map_err(|error| image_acquisition_error(error, language));
+                            .await.map_err(|error| Native::image_acquisition_error(error, image_acquisition_suffix(language)));
                             {
                                 let _ = sender
                                     .send(BackgroundResult::Image {
@@ -2509,7 +2522,7 @@ pub(crate) async fn run_client(
                                 return;
                             }
                             let result =
-                                prepare_management(language,Ok(observed), body_bytes)
+                                prepare_management::<Native>(language,Ok(observed), body_bytes)
                                     .await;
                             let _ = sender
                                 .send(BackgroundResult::Command { external:None,
@@ -3029,7 +3042,7 @@ pub(crate) async fn run_client(
                                         "{}\ncode: {:?}\nhint: {}",
                                         error.message,
                                         error.code,
-                                        error.hint.unwrap_or_default()
+                                        Native::report_error(&error).hint.unwrap_or_default()
                                     ),
                                 },
                             )
@@ -3669,19 +3682,15 @@ impl NodePosition {
         }
     }
 }
-fn image_acquisition_error(
-    mut error: ApiError,
-    language: shellboy_protocol::startup::UiLanguage,
-) -> ApiError {
-    error.message.push_str(match language {
+fn image_acquisition_suffix(language: UiLanguage) -> &'static str {
+    match language {
         shellboy_protocol::startup::UiLanguage::Ja => {
             "。画像ファイルがあれば /attach パス で下書きに添付できます"
         }
         shellboy_protocol::startup::UiLanguage::En => {
             ". If you have an image file, use /attach PATH to attach it to the draft"
         }
-    });
-    error
+    }
 }
 
 #[cfg(test)]
@@ -3863,7 +3872,10 @@ mod image_guidance_tests {
                 ". If you have an image file, use /attach PATH to attach it to the draft",
             ),
         ] {
-            let result = super::image_acquisition_error(error.clone(), language);
+            let result = Native::image_acquisition_error(
+                error.clone(),
+                super::image_acquisition_suffix(language),
+            );
             assert_eq!(result.code, error.code);
             assert_eq!(result.details, error.details);
             assert_eq!(result.hint, error.hint);

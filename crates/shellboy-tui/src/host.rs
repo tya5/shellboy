@@ -71,6 +71,11 @@ pub enum DraftValidation {
     EditedInputs,
 }
 
+pub struct ReportError<'a> {
+    pub hint: Option<&'a str>,
+    pub detail: Option<&'a serde_json::Value>,
+}
+
 pub trait Host: Sized {
     type ClientOperation;
     type Clipboard: Send + Sync + ?Sized;
@@ -219,6 +224,9 @@ pub trait Host: Sized {
 
     fn file_prepare_timeout_ms(config: &Self::Config) -> u64;
     fn copy_backend(config: &Self::Config) -> Self::CopyBackend;
+    fn image_acquisition_error(error: Self::Error, suffix: &str) -> Self::Error;
+    fn report_error(error: &Self::Error) -> ReportError<'_>;
+
     fn capture_clipboard_png(
         clipboard: &Self::Clipboard,
         timeout_ms: u64,

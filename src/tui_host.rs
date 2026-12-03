@@ -607,6 +607,18 @@ impl Host for Native {
         config.ui.copy_backend
     }
 
+    fn image_acquisition_error(mut error: Self::Error, suffix: &str) -> Self::Error {
+        error.message.push_str(suffix);
+        error
+    }
+
+    fn report_error(error: &Self::Error) -> shellboy_tui::host::ReportError<'_> {
+        shellboy_tui::host::ReportError {
+            hint: error.hint.as_deref(),
+            detail: error.details.as_ref(),
+        }
+    }
+
     async fn capture_clipboard_png(
         clipboard: &Self::Clipboard,
         timeout_ms: u64,

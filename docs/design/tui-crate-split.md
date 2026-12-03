@@ -64,6 +64,8 @@ Additional approved sites (line anchors at `db85bea2ec`):
 | `uncertain_deletion` | Core native error construction | Existing static diagnostic message | Native uncertain deletion error with existing marker | `frontend/thread_deletion.rs:31`, `:55` | `thread_deletion::{guard,run}` only |
 | `validate_draft` | Core draft and attachment validation policy | Borrowed draft plus positions/restore bound or edited-input mode | Success or original ordered native validation error | `frontend/message_queue.rs:54`, `:178`; `frontend/mod.rs:1748` | `submission_snapshot`, `validate_restore`, and edited send invalid-cwd branch only |
 | `selected_call` (existing) | Core selected IPC decode | Existing `DraftGet`, `DraftList`, `DraftRestore`, `AttachmentReload` | Existing typed result or existing compose diagnostic | `src/tui_host.rs:819`; runner calls at `frontend/mod.rs:1557`, `:3595`; `frontend/message_queue.rs:64`, `:86`, `:170` | Only the existing calls being moved from `compose_call`; no new IPC |
+| `image_acquisition_error` | Core native error construction; TUI selects the existing localized suffix | Native error and borrowed suffix | Same native error with guidance appended to its message; other fields unchanged | `frontend/mod.rs:3672` at `7391f59ee9` | Clipboard paste acquisition/upload failure only |
+| `report_error` | Core native report facts; TUI retains field assembly | Borrowed native error (code/message via existing accessors) | Borrowed optional hint and detail facts; no envelope | `frontend/mod.rs:505`, `:3036` at `7391f59ee9` | `prepare_management` and `BackgroundResult::Command` worker failure display only |
 
 Client shutdown returns a typed forced-drain result; composition creates the
 existing native error. No shutdown Host method is added.
