@@ -6867,11 +6867,6 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "b32c028f582c2978296d5f53c491ec34cc8d2e60ae61d1525c88f616d4d1bba3"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:f2d90a0be0cb1b6e:2": {
-    "category": "a",
-    "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
-    "source_tokens_sha256": "174ac00c3d3f0455fd347f1e4cdd9c5b95352beba47725fa57b11a9c43edc4db"
-  },
   "src/shared/operations.rs:66c5c7f57f6df528:1": {
     "category": "a",
     "reason": "Japanese domain catalogue copy for ThreadListState; English UI projection is in crates/shellboy-tui/src/ui/operations/metadata.rs and CLI help is in src/cli.rs.",
