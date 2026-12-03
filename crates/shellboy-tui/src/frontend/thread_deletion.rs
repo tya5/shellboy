@@ -77,8 +77,8 @@ mod tests {
             )
             .await;
             let error = result.err().expect("panic must become a terminal error");
-            assert_eq!(TestHost::error_code(&error), ErrorCode::IoFailed);
-            assert!(TestHost::error_message(&error).contains(expected));
+            assert_eq!(<TestHost as Host>::error_code(&error), ErrorCode::IoFailed);
+            assert!(<TestHost as Host>::error_message(&error).contains(expected));
         }
         assert!(matches!(
             guard::<TestHost, _>(async { Ok(Outcome::Applied(vec![])) }, UiLanguage::Ja).await,
