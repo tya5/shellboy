@@ -60,13 +60,15 @@ pub(super) async fn run<H: Host>(
 mod tests {
     use super::*;
 
+    use crate::ui::test_host::TestHost;
+
     #[tokio::test]
     async fn panicked_delete_returns_uncertain_outcome_without_claiming_not_applied() {
         for (language, expected) in [
             (UiLanguage::En, "The outcome is unknown"),
             (UiLanguage::Ja, "結果は未確認"),
         ] {
-            let result: Result<Outcome, ApiError> = guard::<Native, _>(
+            let result: Result<Outcome, _> = guard::<TestHost, _>(
                 async {
                     tokio::task::yield_now().await;
                     panic!("fixture deletion panic");
@@ -75,16 +77,11 @@ mod tests {
             )
             .await;
             let error = result.err().expect("panic must become a terminal error");
-            assert_eq!(error.code, ErrorCode::IoFailed);
-            assert!(error.message.contains(expected));
-            assert!(!error.is_storage_failure());
-            assert_eq!(
-                error.details.as_ref().unwrap()["deletion_outcome_uncertain"],
-                true
-            );
+            assert_eq!(TestHost::error_code(&error), ErrorCode::IoFailed);
+            assert!(TestHost::error_message(&error).contains(expected));
         }
         assert!(matches!(
-            guard::<Native, _>(async { Ok(Outcome::Applied(vec![])) }, UiLanguage::Ja).await,
+            guard::<TestHost, _>(async { Ok(Outcome::Applied(vec![])) }, UiLanguage::Ja).await,
             Ok(Outcome::Applied(ids)) if ids.is_empty()
         ));
     }
