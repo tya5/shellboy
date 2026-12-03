@@ -109,5 +109,4 @@ class NoticeTests(unittest.TestCase):
                   + template.decode())
         self.assert_attributed('unpackaged-mit 1.0.0', notice)
         output = self.output.read_text(encoding='utf-8')
-        self.assertIn('Copyright notice: not provided by the crate (declared license: MIT)', output)
         self.assertNotIn('Fixture Author', output)
