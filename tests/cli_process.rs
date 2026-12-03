@@ -2736,10 +2736,7 @@ mod launch_inputs {
         mut command: tokio::process::Command,
     ) -> (
         tokio::process::Child,
-        (
-            Value,
-            BufReader<tokio::process::ChildStdout>,
-        ),
+        (Value, BufReader<tokio::process::ChildStdout>),
     ) {
         let mut child = command
             .stdin(Stdio::null())
