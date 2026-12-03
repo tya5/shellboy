@@ -27,9 +27,10 @@ fn terminal_panic_fixture() {
     let keyboard_support = std::env::var(KEYBOARD_SUPPORT_FIXTURE)
         .map(|value| value == "1")
         .unwrap_or(false);
-    let session =
-        crate::ui::TerminalSession::enter_with_keyboard_enhancement(Some(keyboard_support))
-            .unwrap();
+    let session = crate::tui_terminal::TerminalSession::enter_with_keyboard_enhancement(Some(
+        keyboard_support,
+    ))
+    .unwrap();
     if mode == "owner" {
         panic!("FATAL_UI_OWNER_PANIC");
     }
