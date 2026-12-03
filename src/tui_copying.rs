@@ -301,3 +301,135 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn canonical_code_choices_read_past_a_page_but_never_copy_a_prefix_or_changed_source() {
+    use crate::protocol::ErrorCode;
+    let (_root, owner, control, server) = crate::tui_attached_fixture::fixture().await;
+    let code = "日本語 e\u{301}🙂\n";
+    let long = format!("{}\n\n```text\n{code}```\n", "prose ".repeat(12000));
+    let large_block = format!("```text\n{}\n```", "x".repeat(70000));
+    owner.db.call(move |db| {
+        let tx = db.transaction()?;
+        for (id, text) in [("copy-long", long), ("copy-large-block", large_block),
+            ("copy-too-large", "x".repeat(1024 * 1024 + 1))] {
+            crate::history::append_node(&tx, "thread", id, Some("target-run"), "assistant_response",
+                &serde_json::json!({"role":"assistant","content":[{"type":"output_text","text":text}]}), "now")?;
+        }
+        tx.commit()?;
+        Ok(())
+    }).await.unwrap();
+    let offer = crate::tui_copying::choices(
+        control.store.config.ui.language,
+        &crate::tui_host::selected_owner(&control),
+        "copy-long".into(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(offer.blocks.len(), 1);
+    assert_eq!(offer.blocks[0].chars, code.chars().count());
+    assert_eq!(
+        crate::tui_copying::text(
+            control.store.config.ui.language,
+            &crate::tui_host::selected_owner(&control),
+            "copy-long".into(),
+            Some(0),
+            Some(offer.source_hash.clone())
+        )
+        .await
+        .unwrap(),
+        code
+    );
+    assert_eq!(
+        crate::tui_copying::text(
+            control.store.config.ui.language,
+            &crate::tui_host::selected_owner(&control),
+            "copy-long".into(),
+            None,
+            None
+        )
+        .await
+        .unwrap_err()
+        .code,
+        ErrorCode::InputLimit
+    );
+    assert_eq!(
+        crate::tui_copying::text(
+            control.store.config.ui.language,
+            &crate::tui_host::selected_owner(&control),
+            "copy-long".into(),
+            Some(8),
+            None
+        )
+        .await
+        .unwrap_err()
+        .code,
+        ErrorCode::InvalidArgument
+    );
+    assert_eq!(
+        crate::tui_copying::text(
+            control.store.config.ui.language,
+            &crate::tui_host::selected_owner(&control),
+            "copy-long".into(),
+            Some(128),
+            None
+        )
+        .await
+        .unwrap_err()
+        .code,
+        ErrorCode::InputLimit
+    );
+    assert_eq!(
+        crate::tui_copying::text(
+            control.store.config.ui.language,
+            &crate::tui_host::selected_owner(&control),
+            "copy-large-block".into(),
+            Some(0),
+            None
+        )
+        .await
+        .unwrap_err()
+        .code,
+        ErrorCode::InputLimit
+    );
+    assert_eq!(
+        crate::tui_copying::choices(
+            control.store.config.ui.language,
+            &crate::tui_host::selected_owner(&control),
+            "copy-too-large".into()
+        )
+        .await
+        .unwrap_err()
+        .code,
+        ErrorCode::InputLimit
+    );
+    owner
+        .db
+        .call(|db| {
+            let payload = serde_json::json!({"role":"assistant","content":"```text\nchanged\n```"}).to_string();
+            db.execute(
+                "UPDATE node SET payload_json=?1,payload_bytes=?2,body_hash=?3,payload_revision=payload_revision+1 WHERE id='copy-long'",
+                rusqlite::params![payload, payload.len() as i64, crate::digest::sha256_hex(payload.as_bytes())],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        crate::tui_copying::text(
+            control.store.config.ui.language,
+            &crate::tui_host::selected_owner(&control),
+            "copy-long".into(),
+            Some(0),
+            Some(offer.source_hash)
+        )
+        .await
+        .unwrap_err()
+        .code,
+        ErrorCode::TargetUnavailable
+    );
+    server.shutdown().await.unwrap();
+    control.shutdown().await.unwrap();
+    owner.shutdown().await.unwrap();
+}
