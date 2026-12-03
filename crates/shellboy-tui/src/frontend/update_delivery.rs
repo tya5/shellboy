@@ -312,18 +312,16 @@ mod shutdown_delivery_tests {
             // Owned work is already done; final presentation cannot restart its
             // grace or consume this explicit force without acting on it.
             let deadline = Deadline::new("force while terminal marker is retained");
-            let exit = tokio::time::timeout_at(
-                deadline.at().into(),
-                wait_for_shutdown_delivery_localized(
+            let exit = tokio::select! {
+                exit = wait_for_shutdown_delivery_localized(
                     &mut actions,
                     &out,
                     Duration::from_secs(60),
                     async { result },
                     UiLanguage::En,
-                ),
-            )
-            .await
-            .expect("force must finish before grace");
+                ) => exit,
+                () = tokio::time::sleep_until(deadline.at().into()) => panic!("force must finish before grace"),
+            };
             assert!(matches!(exit, Err(ClientExit::Forced(_))));
         }
     }
@@ -352,32 +350,29 @@ mod shutdown_delivery_tests {
         assert!(matches!(rx.try_recv().unwrap(), UiUpdate::RecoveryBell));
         let mut count = 0;
         let deadline = Deadline::new("terminal marker follows all older results");
-        tokio::time::timeout_at(deadline.at().into(), async {
-            loop {
-                // The first resumed transfer must be made by shutdown itself.
-                // Thereafter release the synthetic one-slot channel explicitly;
-                // FIFO assertions must not require 512 OS timer wakeups in 5s.
-                if count > 0 {
-                    out.flush();
-                }
-                while let Ok(value) = rx.try_recv() {
-                    match value {
-                        UiUpdate::ThreadDeletion { request_id, .. } => {
-                            assert_eq!(request_id, count);
-                            count += 1;
-                        }
-                        UiUpdate::Shutdown => {
-                            assert_eq!(count, CRITICAL_LIMIT as u64);
-                            return;
-                        }
-                        _ => panic!("unexpected terminal update"),
-                    }
-                }
-                tokio::task::yield_now().await;
+        'drain: loop {
+            deadline.check();
+            // The first resumed transfer must be made by shutdown itself.
+            // Thereafter release the synthetic one-slot channel explicitly;
+            // FIFO assertions must not require 512 OS timer wakeups in 5s.
+            if count > 0 {
+                out.flush();
             }
-        })
-        .await
-        .unwrap();
+            while let Ok(value) = rx.try_recv() {
+                match value {
+                    UiUpdate::ThreadDeletion { request_id, .. } => {
+                        assert_eq!(request_id, count);
+                        count += 1;
+                    }
+                    UiUpdate::Shutdown => {
+                        assert_eq!(count, CRITICAL_LIMIT as u64);
+                        break 'drain;
+                    }
+                    _ => panic!("unexpected terminal update"),
+                }
+            }
+            tokio::task::yield_now().await;
+        }
         assert!(task.await.unwrap().is_ok());
         assert!(!out.pending());
     }

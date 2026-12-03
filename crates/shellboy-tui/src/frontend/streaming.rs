@@ -436,16 +436,13 @@ mod tests {
         incoming: &std::sync::mpsc::Receiver<UiUpdate<TestError, FilterFacts>>,
     ) -> UiUpdate<TestError, FilterFacts> {
         let deadline = Deadline::new("stream update");
-        tokio::time::timeout_at(deadline.at().into(), async {
-            loop {
-                if let Ok(update) = incoming.try_recv() {
-                    return update;
-                }
-                tokio::task::yield_now().await;
+        loop {
+            deadline.check();
+            if let Ok(update) = incoming.try_recv() {
+                return update;
             }
-        })
-        .await
-        .expect("stream update watchdog expired")
+            tokio::task::yield_now().await;
+        }
     }
     fn acknowledge(update: UiUpdate<TestError, FilterFacts>) -> Arc<Notify> {
         match update {
