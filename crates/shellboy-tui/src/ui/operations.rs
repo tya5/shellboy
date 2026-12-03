@@ -2500,7 +2500,7 @@ mod entry_tests {
 
 #[cfg(test)]
 mod language_rendering_tests {
-    use super::{Command, Context, FieldId, Form, OpKind, OperationId, metadata};
+    use super::{Command, Context, FieldId, Form, OpKind, OperationId};
     use crate::{shared::startup::UiLanguage, ui::UiState};
     use std::path::Path;
 
