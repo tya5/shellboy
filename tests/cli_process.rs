@@ -2741,7 +2741,11 @@ mod launch_inputs {
             tokio::io::Lines<BufReader<tokio::process::ChildStdout>>,
         ),
     ) {
-        let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).spawn().unwrap();
+        let mut child = command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
         let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
         let ready: Value =
             serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
@@ -2783,8 +2787,11 @@ mod launch_inputs {
             let root = root.path();
             let data = root.join("data");
             let config = root.join("config.toml");
-            let saved = "# preserved\n[[docs.sources]]\nname='saved'\npath='.'\n";
-            std::fs::write(&config, saved).unwrap();
+            let saved = format!(
+                "# preserved\n[[docs.sources]]\nname='saved'\npath={}\n",
+                toml::Value::String(root.to_str().unwrap().into())
+            );
+            std::fs::write(&config, &saved).unwrap();
             for (flags, reason) in [
                 (vec!["--docs-source", "shellboy=."], "bundled_docs_source"),
                 (
@@ -2804,7 +2811,9 @@ mod launch_inputs {
                 assert_eq!(error["error"]["code"], "operation_conflict");
                 assert_eq!(error["error"]["details"]["reason"], reason);
             }
-        }).await.unwrap();
+        })
+        .await
+        .unwrap();
     }
 
     #[tokio::test]
@@ -2816,8 +2825,11 @@ mod launch_inputs {
             let config = root.join("config.toml");
             let file = root.join("instruction.md");
             std::fs::write(&file, "launch instruction\n").unwrap();
-            let saved = "# preserved\n[[docs.sources]]\nname='saved'\npath='.'\n";
-            std::fs::write(&config, saved).unwrap();
+            let saved = format!(
+                "# preserved\n[[docs.sources]]\nname='saved'\npath={}\n",
+                toml::Value::String(root.to_str().unwrap().into())
+            );
+            std::fs::write(&config, &saved).unwrap();
             let (mut child, (ready, _stdout)) = start(command(
                 root,
                 &data,
@@ -2870,7 +2882,9 @@ mod launch_inputs {
             ok(root, &data, &["shutdown"]).await;
             assert!(child.wait().await.unwrap().success());
             assert_eq!(std::fs::read_to_string(config).unwrap(), saved);
-        }).await.unwrap();
+        })
+        .await
+        .unwrap();
     }
 
     #[tokio::test]
