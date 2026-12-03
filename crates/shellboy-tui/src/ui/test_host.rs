@@ -155,8 +155,8 @@ impl<C: FixtureClient> Host for TestHost<C> {
             )],
             ThreadPrune => vec![
                 seed("thread", "Thread fixture", context.thread.clone(), Text),
-                seed("before", "Before fixture", String::new(), Text),
-                seed("dry_run", "Dry run fixture", "false".into(), Boolean),
+                seed("before", "Before fixture", context.node.clone(), Text),
+                seed("dry_run", "Dry run fixture", "true".into(), Boolean),
             ],
             MessageSend | Exec => vec![
                 seed("thread", "Thread fixture", context.thread.clone(), Text),
