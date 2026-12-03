@@ -565,7 +565,7 @@ fn run_tui(cli: Cli, runtime: tokio::runtime::Runtime) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let mut session = match shellboy::ui::TerminalSession::enter() {
+    let mut session = match shellboy::tui_terminal::TerminalSession::enter() {
         Ok(session) => session,
         Err(error) => {
             eprintln!("Terminal error: {error}");

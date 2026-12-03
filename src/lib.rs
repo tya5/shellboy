@@ -66,6 +66,7 @@ pub mod thread_export;
 pub mod thread_import;
 mod tui_client_operations;
 mod tui_host;
+pub mod tui_terminal;
 pub mod tui_termination;
 
 pub(crate) mod tool_description;

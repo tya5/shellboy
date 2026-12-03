@@ -16,7 +16,7 @@ fn probe_fixture() {
     if std::env::var_os(FIXTURE).is_none() {
         return;
     }
-    let mut session = TerminalSession::enter().unwrap();
+    let mut session = crate::tui_terminal::TerminalSession::enter().unwrap();
     session
         .inner
         .terminal
