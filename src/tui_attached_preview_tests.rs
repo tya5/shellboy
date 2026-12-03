@@ -558,3 +558,119 @@ async fn attached_links(
     .await
     .unwrap()
 }
+
+#[tokio::test]
+async fn native_gap_retires_the_old_browser_page_and_reloads_one_bounded_page() {
+    use crate::{
+        ipc::{Invocation, LocalServer},
+        protocol::{Command, DEFAULT_LIST_LIMIT},
+        tui_attached_fixture::unbound_fixture,
+    };
+    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+    use shellboy_tui::ui::UiState;
+    use tokio::sync::{mpsc, oneshot};
+    let (root, owner, control) = unbound_fixture("en").await;
+    let (rpc, mut calls) = mpsc::channel::<Invocation>(16);
+    let server = LocalServer::bind(&owner, rpc).await.unwrap();
+    let (dispatch, requests) = mpsc::channel(16);
+    let dispatcher = tokio::spawn(control.clone().serve(requests));
+    let (ready, baseline) = oneshot::channel();
+    let relay = tokio::spawn(async move {
+        let mut ready = Some(ready);
+        while let Some(invocation) = calls.recv().await {
+            if matches!(&invocation.request.command, Command::EventsWait(args)
+                if args.change_cursor.is_some() && args.thread_ids.is_empty())
+                && let Some(ready) = ready.take()
+            {
+                ready.send(()).unwrap();
+            }
+            if dispatch.send(invocation).await.is_err() {
+                break;
+            }
+        }
+    });
+    let data = owner.db.clone();
+    let mut ui =
+        UiState::<crate::tui_terminal::Native>::new(&control.store.config, root.path().into());
+    let (send, receive) = action_channel::channel::<crate::client_operation::ClientOperation>(32);
+    let (updates, incoming) = std::sync::mpsc::sync_channel(128);
+    let bridge = tokio::spawn(run_attached_fixture(
+        control.clone(),
+        receive,
+        updates,
+        root.path().into(),
+        owner,
+        server,
+    ));
+    crate::test_watchdog::watchdog("native saved event gap through TUI", async {
+        baseline.await.unwrap();
+        ui.insert("/threads", false);
+        for action in ui.event(Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))) {
+            send.try_send(action).unwrap();
+        }
+        assert!(ui.threads_visible());
+        loop {
+            while let Ok(update) = incoming.try_recv() {
+                ui.apply(update);
+            }
+            for action in ui.take_deferred_actions() {
+                send.try_send(action).unwrap();
+            }
+            if !ui.threads().is_empty() {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        let generation = ui.list_generation();
+
+        data.call(|db| {
+            for i in 0..=DEFAULT_LIST_LIMIT {
+                db.execute("INSERT INTO thread(id,title,cwd,agents_path,profile_id,model_id,updated_at) VALUES (?1,'gap fixture','/','','p','m','2026-01-01T00:00:00Z')", [format!("reload-{i:03}")])?;
+            }
+            Ok(())
+        }).await.unwrap();
+        // On this single-threaded runtime the owner cannot consume the wait
+        // between records in this burst. The saved-event cursor must expire.
+        control.expire_saved_event_cursor_for_test();
+        let mut requested = 0;
+        let mut resyncs = 0;
+        let mut pages = 0;
+        loop {
+            while let Ok(update) = incoming.try_recv() {
+                match &update {
+                    UiUpdate::BrowserResync { generation: retired, reason_en, .. } => {
+                        assert_eq!(*retired, generation);
+                        assert!(reason_en.as_deref().unwrap().contains("missed"));
+                        resyncs += 1;
+                    }
+                    UiUpdate::Threads { generation: next, requested_cursor, threads, next_cursor, .. } => {
+                        assert_ne!(*next, generation);
+                        assert!(requested_cursor.is_none());
+                        assert_eq!(threads.len(), DEFAULT_LIST_LIMIT as usize);
+                        assert!(next_cursor.is_some());
+                        pages += 1;
+                    }
+                    _ => {}
+                }
+                ui.apply(update);
+            }
+            for action in ui.take_deferred_actions() {
+                if let UiAction::LoadThreads { generation: next, cursor, .. } = &action {
+                    assert_ne!(*next, generation);
+                    assert!(cursor.is_none());
+                    requested += 1;
+                }
+                send.try_send(action).unwrap();
+            }
+            if pages > 0 { break; }
+            tokio::task::yield_now().await;
+        }
+        assert_eq!((resyncs, requested, pages), (1, 1, 1));
+        assert!(ui.threads().iter().any(|row| row.title == "gap fixture"));
+        assert!(ui.threads_next_cursor().is_some());
+    }).await.unwrap();
+    send.try_send(UiAction::Quit).unwrap();
+    finish_bridge(bridge, &incoming).await;
+    relay.await.unwrap();
+    dispatcher.await.unwrap();
+}

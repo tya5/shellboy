@@ -688,8 +688,10 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
-        assert!(browser.begin_page(3, "a".into()).unwrap().is_some());
+        let active = browser.begin_page(3, "a".into()).unwrap().unwrap();
+        assert!(!active.is_cancelled());
         browser.request_resync("lost IDs");
+        assert!(active.is_cancelled());
         browser.take_resync().unwrap();
         assert!(browser.begin_page(3, "a".into()).unwrap().is_none());
         assert!(browser.begin_page(4, "a".into()).unwrap().is_some());
