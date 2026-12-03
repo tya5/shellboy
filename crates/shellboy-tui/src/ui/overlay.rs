@@ -1465,12 +1465,13 @@ mod tests {
         use ratatui::{Terminal, backend::TestBackend};
         for (width, height) in [(1, 1), (7, 24), (80, 4)] {
             let mut ui = state();
-            ui.visible_links.push(crate::terminal_links::LinkRegion {
-                x: 0,
-                y: 0,
-                width: 1,
-                url: "https://example.test/old".into(),
-            });
+            ui.visible_links
+                .push(shellboy_tui::terminal_links::LinkRegion {
+                    x: 0,
+                    y: 0,
+                    width: 1,
+                    url: "https://example.test/old".into(),
+                });
             let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
             terminal.draw(|frame| draw(frame, &mut ui)).unwrap();
             assert!(!ui.dirty, "tiny frame {width}x{height} must settle");

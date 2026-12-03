@@ -55,15 +55,9 @@ pub mod shell;
 pub mod startup;
 pub mod status;
 pub mod storage;
-mod tui_attempt_fields;
-pub mod terminal_links {
-    pub use shellboy_tui::terminal_links::{
-        HyperlinkBackend, LinkRegion, LinkSnapshot, SharedLinkSnapshot, valid_link_target,
-    };
-    pub(crate) use shellboy_tui::terminal_links::{collect_regions, marker_color};
-}
 pub mod thread_export;
 pub mod thread_import;
+mod tui_attempt_fields;
 pub mod tui_client;
 mod tui_client_operations;
 mod tui_host;

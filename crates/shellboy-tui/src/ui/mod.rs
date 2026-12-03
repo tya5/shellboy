@@ -479,7 +479,7 @@ pub struct UiState {
     program_status_seen: Option<(String, String)>,
     layout_cache: HistoryLayoutCache,
     layout_frame: Option<Instant>,
-    visible_links: Vec<crate::terminal_links::LinkRegion>,
+    visible_links: Vec<shellboy_tui::terminal_links::LinkRegion>,
     // Last actually painted source IDs; bounded by the 128-node projection.
     painted_body_nodes: Option<(String, u64, Vec<String>)>,
     render_width: u16,
@@ -4841,7 +4841,7 @@ cursor: None,
         &mut self,
         frame: &mut Frame<'_>,
         area: Rect,
-    ) -> Vec<crate::terminal_links::LinkRegion> {
+    ) -> Vec<shellboy_tui::terminal_links::LinkRegion> {
         let budget = self.config.cache.layout_bytes as usize;
         let mut link_regions = Vec::new();
         if self.help_visible && !self.help_above_popups {

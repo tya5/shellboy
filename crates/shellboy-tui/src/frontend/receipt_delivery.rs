@@ -87,7 +87,7 @@ impl Batch {
 #[derive(Default)]
 pub(crate) struct Startup {
     pub pending: HashMap<String, PendingReceipt>,
-    pub batch: Batch,
+    pub(super) batch: Batch,
 }
 
 #[cfg(test)]
