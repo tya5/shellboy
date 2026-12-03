@@ -81,7 +81,7 @@ it is absent or null. Do not mistake a bounded observation for a complete list.
 | `docs list/get/search`, `docs index`, `startup`, `rag`, `protocol schema`, `config init/check`, `thread request` | Standalone; no running owner needed. `thread request` inspects the saved database directly. |
 | `docs source list/get/add/update/remove` | Reads or edits the running owner's global Docs registry; never edits the configuration file. |
 | `docs source remove --name NAME [--expected-path PATH]` | Unregister a saved folder. When supplied, `PATH` must equal the stored path; a mismatch returns `state: "changed"`, `removed: false`, and `written: false`. |
-| `storage check`, `storage vacuum` | Standalone maintenance; the owner must be stopped so the command can acquire the data-directory lock. Vacuum also refuses invocation from inside Shellboy. |
+| `storage check`, `storage vacuum`, `storage clear --logs` | Standalone maintenance; the owner must be stopped so the command can acquire the data-directory lock. Vacuum also refuses invocation from inside Shellboy. |
 | `serve`, `shellboy` with no subcommand | `serve` starts an owner and requires an explicit `--data-dir`; it cannot claim one already locked. The native TUI attaches to an existing owner or starts detached `serve` only on confirmed absence. |
 
 ### ID arguments and unique prefixes (#325)
@@ -550,16 +550,25 @@ for snapshot states, pre-retry cursor tracking, unknown/expired epochs and held-
 
 Each space in `index status` adds `int8_scale` when it is int8: stored value = round(element × int8_scale), clipped to ±127. `vector_payload_bytes` is then `segments × dimension × 1`. A retained space (inactive, with vectors) adds `retained_remove_with`, a replaced rebuild candidate adds `partial` and cannot be selected, and the status adds `retained_vector_payload_bytes`, the exact logical payload total across all inactive spaces, even when `spaces_truncated` is true. `distance` is L2 between stored values within that space, not comparable across spaces.
 
-### Storage (2 operations, plus standalone `check` and `vacuum`)
+### Storage (2 operations, plus standalone `check`, `vacuum`, and `clear`)
 
 Common flag: `[--category raw|managed-images|history|index|all]`. Omitted collect uses all; status provides overall information.
 
 | Operation | Main result and conditions |
 |---|---|
-| `storage status` | logical_live_bytes/reclaimable_bytes/db_bytes/wal_bytes/managed_bytes/log_bytes, optional filesystem_free_bytes, `warning_bytes` and `limit_bytes` configured logical-capacity thresholds, database_reusable_bytes, logical category breakdown, warning/limit_reached, and optional `advisories[{reason,hint}]` for degraded capacity. `disk_free_unknown` does not hold new work |
+| `storage status` | logical_live_bytes/reclaimable_bytes/db_bytes/wal_bytes/managed_bytes/log_bytes/rotated_log_bytes, optional filesystem_free_bytes, `warning_bytes` and `limit_bytes` configured logical-capacity thresholds, database_reusable_bytes, logical category breakdown, warning/limit_reached, and optional `advisories[{reason,hint}]` for degraded capacity. `disk_free_unknown` does not hold new work |
 | `storage collect` | raw/managed/index/summary counts/bytes, nodes_tombstoned/history_bytes_collected/deferred; pins/protected resources deferred; category narrows GC |
 
 `shellboy storage vacuum [--dry-run]` is standalone (no owner RPC or receipt) and explicit only. It takes the data-directory owner lock like `storage check` and fails with `invalid_state` while an owner runs, even for `--dry-run`. It rewrites only `shellboy.db` (the standalone RAG store is a separate file and is not touched). It reports `freelist_pages`, `reclaimable_bytes` (freelist pages x `page_size`: a guaranteed lower bound on what is returned, since VACUUM also repacks partly empty pages and can free more), `db_file_bytes`, `wal_bytes`, `live_bytes`, and `required_free_bytes` (= `required_temp_bytes` + `required_wal_bytes` + `shm_bytes`, with `required_free_basis`) against `filesystem_free_bytes`. If free space is below that, the real run fails with `storage_limit` and changes nothing; `--dry-run` reports `sufficient_space: false` instead. A real run first checkpoints the WAL (TRUNCATE); if another process (for example a running `request inspect`) holds a read transaction it fails with `invalid_state` before any change. It then runs VACUUM, checkpoints again and runs `quick_check`, adding `db_file_bytes_before`, `db_file_bytes_after`, `wal_bytes_after`, `bytes_freed`, `freelist_pages_after` and `quick_check`. If VACUUM succeeded but a reader kept the WAL from truncating, it fails with `invalid_state` (database consistent, file not yet shrunk). See [recovery and storage](recovery-and-storage.md#shrinking-the-database-file-explicit-vacuum).
+
+`rotated_log_bytes` counts regular numbered `shellboy.log.N` rotations, not
+`logs/shellboy.log`. With the owner fully stopped, run
+`shellboy storage clear --logs` for the same data directory to remove those
+rotations. The standalone command refuses if the directory lock is held. It
+reports removed paths; on partial failure, the nonzero exit and `io_failed`
+carry `error.details.removed` and per-path `error.details.failures`. The
+current log is kept. Config/credential staging, VACUUM temp, installer scratch,
+and installer rollback copies are not removable with this command.
 
 Logical usage, reclaimable bytes, DB/WAL physical size, and SQLite reusable pages differ. GC need not shrink files by the same amount; no automatic VACUUM (explicit `storage vacuum` below). History GC targets unreachable portions after explicit deletion, never surviving conversations by age alone. See [recovery and storage](recovery-and-storage.md).
 

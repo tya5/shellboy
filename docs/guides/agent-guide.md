@@ -1554,6 +1554,13 @@ Managed clipboard images can also expire (default seven days / total 256MiB); th
 If a Turn ends with `storage_limit`, read `error.details.reason`: `logical_limit` means Shellboy's data limit, `disk_free_low` means the data directory's volume has less free space than `limits.disk_free_min_bytes` (default 5GiB). Either way new model, shell, child, summary and index work is held; stop, `shellboy status`, `storage status` and `storage collect` still work. For `disk_free_low`, `storage collect` and `thread prune` do not return space to the OS (the database file does not shrink), so do not loop on them: tell the user the free bytes and the minimum, and wait for them to free space and retry. Do not retry on your own or work around the hold. The hold only stops new work: commands you already started, and commands you run in your own shell, are not stopped and can still write to the disk, so avoid large writes while the disk is low.
 Collection keeps history references/reasons, not the reclaimed content; conversations have no automatic expiry. See [Recovery and storage](recovery-and-storage.md) and [Configuration](configuration.md) for retention, GC and cache budgets.
 
+Use `storage status` to show the user `rotated_log_bytes` before proposing
+log cleanup. Only after explicit approval and a full owner stop, run
+`storage clear --logs` against the same data directory. The command protects
+the current `shellboy.log`; if it fails in part, report both the removed paths
+and the per-file failures. Do not delete the other leftover groups or work
+around lock contention. See [storage commands](cli-reference.md#storage-2-operations-plus-standalone-check-vacuum-and-clear).
+
 A skipped instruction warning or `storage status` advisory gives a `reason` and
 `hint`; `disk_free_unknown` is not a hold.
 

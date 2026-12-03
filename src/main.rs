@@ -351,6 +351,20 @@ fn main() -> ExitCode {
                 Err(error) => print_error(error, None),
             }
         }
+        Some(CliCommand::Storage {
+            command: shellboy::cli::StorageCommand::Clear { logs: true },
+        }) => {
+            match shellboy::storage::clear_rotated_logs(
+                cli.config.as_deref(),
+                cli.data_dir.as_deref(),
+                &cwd,
+            ) {
+                Ok(result) => standalone_response(
+                    serde_json::json!({"protocol_version":shellboy::protocol::PROTOCOL_VERSION,"ok":true,"result":result}),
+                ),
+                Err(error) => print_error(error, None),
+            }
+        }
         Some(CliCommand::Protocol {
             command: shellboy::cli::ProtocolCommand::Schema,
         }) => {

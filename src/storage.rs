@@ -162,8 +162,10 @@ mod spill_override_decode_tests {
     }
 }
 
+pub(crate) mod logs;
 mod migrate;
 mod migration_integrity;
+pub use logs::clear_rotated_logs;
 pub(crate) mod startup_activity;
 mod vacuum;
 pub use vacuum::vacuum;

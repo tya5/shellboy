@@ -532,6 +532,22 @@ impl Diagnostics {
     }
     /// Starts a dedicated writer; no file open, metadata, or write on the caller.
     pub fn start(directory: PathBuf, settings: Logging) -> Self {
+        Self::start_writer(directory, settings, None)
+    }
+
+    pub(crate) fn start_owned(
+        directory: PathBuf,
+        settings: Logging,
+        owner_lock: Arc<crate::app::OwnerLock>,
+    ) -> Self {
+        Self::start_writer(directory, settings, Some(owner_lock))
+    }
+
+    fn start_writer(
+        directory: PathBuf,
+        settings: Logging,
+        owner_lock: Option<Arc<crate::app::OwnerLock>>,
+    ) -> Self {
         let health = Arc::new(Health {
             failed: AtomicBool::new(false),
             dropped: AtomicU64::new(0),
@@ -541,6 +557,8 @@ impl Diagnostics {
         let join = std::thread::Builder::new()
             .name("shellboy-diagnostics".into())
             .spawn(move || {
+                // Hold exclusion through the final flush, even if shutdown stops waiting.
+                let _owner_lock = owner_lock;
                 let mut writer: Option<File> = None;
                 let mut bytes = 0u64;
                 while let Ok(Record {
@@ -1440,6 +1458,26 @@ fn sanitize_id(id: &str) -> String {
         .filter(|c| c.is_ascii_alphanumeric() || "-_:.".contains(*c))
         .take(128)
         .collect()
+}
+
+#[cfg(test)]
+mod writer_lock_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn rotated_log_writer_holds_owner_lock_until_joined() {
+        let root = tempfile::tempdir().unwrap();
+        let owner_lock = crate::app::OwnerLock::acquire(root.path()).unwrap();
+        let diagnostics = Diagnostics::start_owned(
+            root.path().join("logs"),
+            Logging::default(),
+            owner_lock.clone(),
+        );
+        drop(owner_lock);
+        assert!(crate::app::OwnerLock::acquire(root.path()).is_err());
+        diagnostics.shutdown().await;
+        assert!(crate::app::OwnerLock::acquire(root.path()).is_ok());
+    }
 }
 
 #[cfg(test)]

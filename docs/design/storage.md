@@ -385,6 +385,13 @@ the `db_job_slow` names.
   a full pass from the start (explicit collect) and 0 otherwise.
   `gc.GcService.details` (`storage status`) runs the full split on a reader
   connection through `presentation::work`, not on the writer.
+- **Rotated logs (#567).** The physical scan reports `rotated_log_bytes`
+  separately from `log_bytes`. Only regular `shellboy.log.N` rotations count.
+  The owner lock covers the diagnostic writer through its final flush, even
+  when an observer stops waiting for shutdown. `storage clear --logs` is
+  standalone and holds that same lock across selection and removal. It never
+  removes the live log and records per-path failures without undoing successful
+  removals. No new automatic cleanup policy or storage state is added.
 - **Raw markers (#450, #481).** The marker is part of `shell_execution` and
   goes away with the execution. `RawMarkers` processes per-definition work
   saved in `app_meta` by completed collection or a superseding reservation.
