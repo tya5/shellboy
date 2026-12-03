@@ -254,6 +254,7 @@ mod tests {
             Some(data),
             CancellationToken::new(),
             None,
+            Default::default(),
             move |_, id| {
                 assert_eq!(
                     std::fs::metadata(before_write).unwrap_err().kind(),
