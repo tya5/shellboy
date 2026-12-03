@@ -111,6 +111,23 @@ impl Host for Native {
         config.ui.paste_fold_lines
     }
 
+    fn help_cache_limits(config: &Self::Config) -> [u64; 4] {
+        let cache = &config.cache;
+        [
+            cache.body_bytes,
+            cache.layout_bytes,
+            cache.history_bytes,
+            cache.attachment_base64_bytes,
+        ]
+    }
+
+    fn thread_details_label(language: shellboy_protocol::startup::UiLanguage) -> String {
+        crate::tui_catalogue_text::catalogue_label(
+            crate::shared::operations::OperationId::ThreadGet,
+            language,
+        )
+    }
+
     fn draft_bytes(config: &Self::Config) -> u64 {
         config.limits.draft_bytes
     }
@@ -322,6 +339,14 @@ pub(crate) fn paste_fold_chars(config: &crate::config::Config) -> usize {
 
 pub(crate) fn paste_fold_lines(config: &crate::config::Config) -> usize {
     Native::paste_fold_lines(config)
+}
+
+pub(crate) fn help_cache_limits(config: &crate::config::Config) -> [u64; 4] {
+    Native::help_cache_limits(config)
+}
+
+pub(crate) fn thread_details_label(language: shellboy_protocol::startup::UiLanguage) -> String {
+    Native::thread_details_label(language)
 }
 
 pub(crate) fn draft_bytes(config: &crate::config::Config) -> u64 {
