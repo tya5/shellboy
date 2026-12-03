@@ -762,6 +762,27 @@ mod watch_tests {
         );
     }
     #[test]
+    fn global_watch_admits_dirty_ids_independent_of_the_visible_rows() {
+        let mut browser = Browser::default();
+        observe(&mut browser, &["child"], &["parent"]);
+        let now = Instant::now();
+        let initial = browser.take(now).unwrap();
+        assert!(browser.complete(&initial));
+        let changed = [
+            "answered", "child", "failed", "idle", "noanswer", "parent", "stopped",
+        ];
+        for id in changed {
+            browser.changed(id);
+        }
+        let ticket = browser.take(now + PERIOD).unwrap();
+        assert_eq!(ticket.ids, changed);
+        assert_eq!(ticket.detail_ids, ["child"]);
+        assert!(browser.complete(&ticket));
+        browser.changed("stopped");
+        assert_eq!(browser.take(now + 2 * PERIOD).unwrap().ids, ["stopped"]);
+    }
+
+    #[test]
     fn ticket_copies_only_dirty_ids_and_scope_uses_actual_threads() {
         let mut browser = Browser::default();
         observe(&mut browser, &[], &[]);
