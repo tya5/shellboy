@@ -3,7 +3,6 @@ use crate::protocol::{
     DRAFT_IMAGE_CHUNK_BYTES, DraftImageAction, DraftImageArgs, DraftImageResult, ErrorCode,
 };
 use crate::{
-    frontend::compose_call,
     protocol::{ApiError, Command},
     shared::draft::UiAttachment,
 };
@@ -13,7 +12,7 @@ async fn call(
     draft: &str,
     action: DraftImageAction,
 ) -> Result<DraftImageResult, ApiError> {
-    compose_call(
+    crate::tui_host::compose_call(
         owner,
         Command::DraftImage(DraftImageArgs {
             instance_id: owner.instance.to_owned(),
