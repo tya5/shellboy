@@ -160,7 +160,6 @@ use shellboy_tui::selection::ToolObservation;
 pub use shellboy_tui::ui_action::{
     ClipboardPastePin, CommandSubmission, DraftRecoveryTarget, ManagementFollow,
 };
-use shellboy_tui::ui_diagnostics::CopyScope;
 
 #[derive(Clone, Debug)]
 pub struct PendingSend {
