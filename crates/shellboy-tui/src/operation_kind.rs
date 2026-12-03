@@ -134,3 +134,12 @@ impl OpKind {
         }
     }
 }
+
+/// Existing form values at command construction; the editor stays in the TUI.
+pub struct FormInput<'a> {
+    pub operation: OpKind,
+    pub language: shellboy_protocol::startup::UiLanguage,
+    pub fields: &'a [(&'static str, &'a str)],
+    pub conditions: &'a [shellboy_protocol::command_args::WaitCondition],
+    pub cwd: &'a std::path::Path,
+}

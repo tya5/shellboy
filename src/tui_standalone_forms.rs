@@ -9,7 +9,7 @@ use crate::{
     rag::{IndexMode, IngestKind, RagCommand, RagOptions, SearchMode, SourceCommand},
 };
 
-type ClientBuilder = fn(&Form, &Path) -> Result<ClientOperation, String>;
+type ClientBuilder = fn(&command_builders::Input<'_>, &Path) -> Result<ClientOperation, String>;
 
 pub(super) fn new(operation: OpKind, c: &Context) -> Form {
     use Kind::*;
@@ -517,7 +517,7 @@ pub(super) fn new(operation: OpKind, c: &Context) -> Form {
         reader: std::cell::RefCell::new(popup::Reader::default()),
     }
 }
-fn required(form: &Form, name: &str) -> Result<String, String> {
+fn required(form: &command_builders::Input<'_>, name: &str) -> Result<String, String> {
     let value = form.value(name)?;
     if value.is_empty() {
         Err(match form.language {
@@ -528,10 +528,10 @@ fn required(form: &Form, name: &str) -> Result<String, String> {
         Ok(value.into())
     }
 }
-fn raw_path(form: &Form, name: &str) -> Result<Option<PathBuf>, String> {
+fn raw_path(form: &command_builders::Input<'_>, name: &str) -> Result<Option<PathBuf>, String> {
     Ok(form.optional(name)?.map(PathBuf::from))
 }
-fn lines(form: &Form, name: &str) -> Result<Vec<String>, String> {
+fn lines(form: &command_builders::Input<'_>, name: &str) -> Result<Vec<String>, String> {
     Ok(form
         .value(name)?
         .lines()
@@ -557,7 +557,7 @@ fn bounded(
     }
 }
 fn rag(
-    form: &Form,
+    form: &command_builders::Input<'_>,
     command: RagCommand,
     owned_stdin: Option<String>,
 ) -> Result<ClientOperation, String> {
