@@ -209,6 +209,34 @@ use [`shellboy startup --last 5`](cli-reference.md#standalone-commands).
 
 A new root Thread uses the startup directory as its cwd. Opening a saved Thread uses that Thread's saved cwd without overwriting it with the current startup directory. Check it with `/cwd` or F8's “会話 | 詳細” (conversation details).
 
+### Move older Docs and instruction settings out of TOML
+
+After the first startup on v0.23.0, run `shellboy config get` or owner-wide
+`shellboy status` for the same owner. Look for `extra_instructions_move` and
+`docs_source_move`. Core copies eligible entries into the owner DB; it does
+not rewrite `config.toml`. If a notice says `moved_remove_from_config`, remove
+only the corresponding legacy declaration from the file named in `config_path`:
+the top-level `extra_instructions` key or the `[[docs.sources]]` entries.
+[Notice states and file path](https://github.com/tya5/shellboy/blob/95730e57a8ad8b1cdf5c1e4a1a70f0146b1c3b25/src/config/retired.rs#L55-L95)
+
+If the notice says `changed_after_move`, the current TOML entries were ignored;
+restarting will not import them. Use `shellboy layer list --global` and `layer`
+to inspect and edit instructions, and `shellboy docs source list` and
+`docs source` to inspect and edit registered folders. For `not_applied_*`, keep
+the affected declaration, resolve the reported problem, then restart to retry
+that move. See [instruction layers](configuration.md#global-and-thread-instruction-layers)
+and [Docs registrations](configuration.md#docs-source-registrations).
+[Move outcome codes](https://github.com/tya5/shellboy/blob/95730e57a8ad8b1cdf5c1e4a1a70f0146b1c3b25/src/config/retired.rs#L55-L95)
+
+### Supply files and folders for one owner launch
+
+Pass repeatable `shellboy serve --instructions FILE` flags with absolute UTF-8
+paths to instruction files, and repeat `--docs-source NAME=PATH` for named Docs
+folders. Both declarations are read-only and in memory for that owner process;
+restart with different flags to change them. Fresh Turns read launch instructions
+in flag order after moved legacy files and before other global layers.
+[Launch declarations](https://github.com/tya5/shellboy/blob/c0b388251a2c58095d9312ee1925d99566c65fc6/src/app/launch.rs#L10-L36) · [Instruction order](https://github.com/tya5/shellboy/blob/c0b388251a2c58095d9312ee1925d99566c65fc6/src/control/layers.rs#L121-L144)
+
 ### Choosing a conversation format
 
 Connections default to `api = "responses"`. Set `api = "chat_completions"` for

@@ -119,8 +119,20 @@ Shellboy appends it when settings are first observed, when they change, or
 when the line is no longer on the selected path. Read the latest
 `turn_started` event for current Run and Turn IDs. Its optional
 `change.input_operation_id` is opaque correlation metadata for the client send
-that started the Turn, not a Run, Turn, or History node ID. A `thread_settings`
-event states what changed; your next shell call runs in the cwd of the latest line.
+that started the Turn, not a Run, Turn, or History node ID. If you submitted a
+send, match this value to its operation ID to recognize that Turn before the
+send appears in History. The same optional value is available in `events.wait`
+live-text entries and in `provenance.notification` on the saved Turn-start
+notification. A send that joins a running Turn does not become its trigger;
+a batch held until completion uses its first receipt in delivery order. If the
+ID is absent, do not infer one from a node ID or from a later held send.
+[Turn-start producer](https://github.com/tya5/shellboy/blob/3d4c7f984b6773016b716d2b495d5cf1bd0047e6/src/control/context.rs#L39-L81) ·
+[Live admission](https://github.com/tya5/shellboy/blob/3d4c7f984b6773016b716d2b495d5cf1bd0047e6/src/control/live_admission.rs#L24-L45) ·
+[Saved notification](https://github.com/tya5/shellboy/blob/3d4c7f984b6773016b716d2b495d5cf1bd0047e6/src/history/notification.rs#L74-L91) ·
+[Held release](https://github.com/tya5/shellboy/blob/3d4c7f984b6773016b716d2b495d5cf1bd0047e6/src/control/revisit.rs#L61-L84)
+
+A `thread_settings` event states what changed; your next shell call runs in the
+cwd of the latest line.
 Lifecycle events may be short records. A reply reminder's `message_ids`
 identify requests owed at recording time; check current receipt state before
 replying.
@@ -201,7 +213,9 @@ or remove temporary guidance, ask first and use the
 [layer commands](cli-reference.md#manage-instructions-for-future-turns).
 `changed_by` records who made the change; it does not verify user consent.
 
-A launcher can supply instruction files and Docs folders for its owner's run.
+A launcher can repeat `serve --instructions FILE` with absolute UTF-8 paths,
+and repeat `--docs-source NAME=PATH` for named folders. These are in-memory
+owner-lifetime declarations. [Launch preparation](https://github.com/tya5/shellboy/blob/c0b388251a2c58095d9312ee1925d99566c65fc6/src/app/launch.rs#L10-L36)
 Owner-wide `status` counts launch instruction files and lists launch Docs folders; `layer list` and `docs source list` mark
 the corresponding entries as launch-provided and read-only. Do not try to edit
 them with `config set`, `layer`, or `docs source`; they change only on owner
@@ -209,9 +223,15 @@ restart with different flags. Use persisted layers or Docs registrations for
 user-requested declarations that should survive owner restarts.
 
 
-Use global layers for guidance shared across Threads. Legacy
-`extra_instructions` paths move into the leading global layers on upgrade.
-Use `layer` to change them, not `config set`. Changes take effect on a fresh Turn, not on a retry or continuation
+Use global layers for guidance shared across Threads. On upgrade an owner
+copies eligible `extra_instructions` paths and `[[docs.sources]]` registrations
+from `config.toml`. Check `config get` or owner-wide `status` for the two move
+notices; only `moved_remove_from_config` confirms that the corresponding old
+key or table entries can be removed from the specified file. If the notice says
+`changed_after_move`, use `layer` or `docs source` rather than restarting to
+reimport ignored edits. Keep the old entry and correct the issue before
+restarting only when a notice says `not_applied_*`. [Typed notices](https://github.com/tya5/shellboy/blob/95730e57a8ad8b1cdf5c1e4a1a70f0146b1c3b25/src/config/retired.rs#L55-L95)
+Instruction changes take effect on a fresh Turn, not on a retry or continuation
 of an already prepared Turn. To investigate what actually went into an attempt,
 use [saved request inspection](cli-reference.md#inspect-a-saved-attempt-without-sending-it),
 not the live `layer list` view.
