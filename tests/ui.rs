@@ -2245,7 +2245,7 @@ fn derived_tool_excerpt_moves_by_visible_rows() {
         generation: request.1,
         key: request.2,
         request_revision: request.3,
-        result: Ok(ToolPreview {
+        result: Ok(shellboy_tui::history_items::Preview {
             blocks: vec![shellboy_tui::presentation::PresentationBlock {
                 kind: shellboy_tui::presentation::BlockKind::ToolResult,
                 stream: Some(shellboy_tui::presentation::OutputStream::Stdout),
