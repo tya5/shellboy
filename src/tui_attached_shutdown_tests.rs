@@ -296,3 +296,82 @@ async fn quit_before_initial_draft_restore_cannot_mask_an_existing_saved_draft()
         "saved before startup"
     );
 }
+
+#[tokio::test]
+async fn refused_native_send_restores_the_exact_frozen_draft() {
+    use crate::protocol::{
+        Command, Deliver, DraftListArgs, DraftListKind, DraftListPage, DraftRecord,
+        DraftRestoreArgs, DraftSubmitArgs, ErrorCode, ThreadCreateArgs,
+    };
+    let (_root, owner, control, server) = fixture().await;
+    let operation = format!(
+        "{}:refused-compose",
+        control.store.operation_epoch.current()
+    );
+    let draft = DraftSnapshot {
+        text: "retain this draft".into(),
+        revision: 7,
+        cursor: 4,
+        ..Default::default()
+    };
+    let refused = crate::tui_host::compose_call::<serde_json::Value>(
+        &crate::tui_host::selected_owner(&control),
+        Command::DraftSubmit(Box::new(DraftSubmitArgs {
+            thread_id: Some("thread".into()),
+            expected_thread_revision: Some(99),
+            expected_source_message: None,
+            create: ThreadCreateArgs {
+                agents: None,
+                connection: None,
+                cwd: None,
+                model: None,
+                effort: None,
+                parent_thread_id: None,
+            },
+            draft: Box::new(draft.clone()),
+            deliver: Deliver::Next,
+        })),
+        Some(operation),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(refused.code, ErrorCode::OperationConflict);
+    let native = crate::tui_host::selected_owner(&control);
+    let page: DraftListPage = crate::tui_host::compose_call(
+        &native,
+        Command::DraftList(DraftListArgs {
+            thread_id: Some("thread".into()),
+            kind: DraftListKind::Restorable,
+            limit: 16,
+            cursor: None,
+        }),
+        None,
+    )
+    .await
+    .unwrap();
+    let archive = page
+        .items
+        .into_iter()
+        .find_map(|record| match record {
+            DraftRecord::Unconfirmed { draft_id, excerpt } if excerpt == draft.text => {
+                Some(draft_id)
+            }
+            _ => None,
+        })
+        .expect("refused draft appears among restorable drafts");
+    assert_eq!(
+        crate::tui_host::compose_call::<DraftSnapshot>(
+            &native,
+            Command::DraftRestore(DraftRestoreArgs {
+                archive_id: archive
+            }),
+            None
+        )
+        .await
+        .unwrap(),
+        draft
+    );
+    server.shutdown().await.unwrap();
+    control.shutdown().await.unwrap();
+    owner.shutdown().await.unwrap();
+}
