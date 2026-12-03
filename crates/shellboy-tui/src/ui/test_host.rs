@@ -64,7 +64,7 @@ impl Default for Facts {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct TestError {
     code: ErrorCode,
     message: String,

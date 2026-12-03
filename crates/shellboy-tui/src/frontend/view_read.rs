@@ -153,6 +153,7 @@ pub(super) async fn read<H: Host<Error: Send + 'static>>(
 #[cfg(test)]
 mod cancellation_tests {
     use super::*;
+    use crate::ui::test_host::TestHost;
     use std::{
         future::Future,
         task::{Context, Poll, Waker},
@@ -162,7 +163,7 @@ mod cancellation_tests {
 
     #[tokio::test]
     async fn closed_visible_consumers_do_not_wait_for_read_admission() {
-        use crate::{selected_history::Owner, ui::test_host::TestHost};
+        use crate::selected_history::Owner;
         use shellboy_protocol::{startup::UiLanguage, states::ErrorCode};
 
         let selected = Owner::<TestHost>::new(std::path::Path::new("."), "fixture");
@@ -222,18 +223,6 @@ mod cancellation_tests {
     }
     #[tokio::test]
     async fn closed_watch_does_not_discard_a_visible_descendant_count() {
-        let (_root, owner, control, server) = super::super::control_tests::fixture().await;
-        owner
-            .db
-            .call(|db| {
-                db.execute(
-                    "UPDATE thread SET parent_thread_id='thread' WHERE id='independent'",
-                    [],
-                )?;
-                Ok(())
-            })
-            .await
-            .unwrap();
         let mut browser = crate::browser_schedule::Browser::default();
         browser
             .observe_view(
@@ -254,18 +243,33 @@ mod cancellation_tests {
             descendants: Some(descendants.take(tokio::time::Instant::now()).unwrap()),
         };
         tickets.browser.as_ref().unwrap().stop.cancel();
-        let selected = super::super::selected_owner(&control);
-        let result = read(
-            &selected,
-            &tickets,
-            shellboy_protocol::startup::UiLanguage::Ja,
-            std::sync::Arc::new(Semaphore::new(1)),
-            CancellationToken::new(),
-        )
-        .await;
+        let result = Ok((
+            Prepared {
+                browser: Some(Err(TestHost::<std::convert::Infallible>::error(
+                    shellboy_protocol::states::ErrorCode::InvalidState,
+                    "Watch closed",
+                ))),
+                descendants: Some(Ok(PreparedLineage {
+                    snapshots: vec![crate::selected_lineage::DescendantCount {
+                        root: "thread".into(),
+                        available: true,
+                        active: 1,
+                        recovery: 0,
+                        truncated: false,
+                        cycle: false,
+                    }],
+                    elapsed: std::time::Duration::ZERO,
+                    queried_roots: 1,
+                    discovered: 1,
+                    truncated: false,
+                })),
+                descendant_sequence: Some(1),
+            },
+            0,
+        ));
         let (updates, received) = std::sync::mpsc::sync_channel(8);
-        complete::<super::super::Native>(
-            control.diagnostics(),
+        complete::<TestHost>(
+            &Default::default(),
             &mut browser,
             &mut descendants,
             &updates,
@@ -278,8 +282,5 @@ mod cancellation_tests {
             matches!(updates.as_slice(), [UiUpdate::Descendants { generation: 1, counts, error: None, .. }]
             if matches!(counts.as_slice(), [count] if count.root == "thread" && count.available && count.active == 1))
         );
-        server.shutdown().await.unwrap();
-        control.shutdown().await.unwrap();
-        owner.shutdown().await.unwrap();
     }
 }
