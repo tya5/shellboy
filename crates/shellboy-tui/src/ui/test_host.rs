@@ -73,7 +73,7 @@ pub(crate) struct TestError {
 }
 
 impl TestError {
-    pub(super) fn new(code: ErrorCode, message: impl Into<String>) -> Self {
+    pub(crate) fn new(code: ErrorCode, message: impl Into<String>) -> Self {
         Self {
             code,
             message: message.into(),
@@ -103,6 +103,15 @@ impl std::fmt::Display for TestError {
 pub(crate) struct FilterFacts {
     pub(super) reason: serde_json::Value,
     pub(super) verdicts: Vec<(&'static str, serde_json::Value)>,
+}
+
+impl FilterFacts {
+    pub(crate) fn new(
+        reason: serde_json::Value,
+        verdicts: Vec<(&'static str, serde_json::Value)>,
+    ) -> Self {
+        Self { reason, verdicts }
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]

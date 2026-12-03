@@ -2,11 +2,11 @@
 use super::history_reader::ClientPageCursor;
 use crate::i18n;
 use crate::presentation::{self, PresentationField};
+#[cfg(test)]
+use crate::ui::test_host::{TestError, TestHost};
 use crate::ui_update::UiUpdate;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde_json::Value;
-#[cfg(test)]
-use shellboy_protocol::command_args::ApiError;
 use shellboy_protocol::startup::UiLanguage;
 use shellboy_protocol::{
     Command, DEFAULT_LIST_LIMIT, command_args::*, execution::*, receipt::OperationTarget,
@@ -101,35 +101,6 @@ pub(super) fn admission_notice<H: crate::host::Host>(
     completion_notice(language, title, stop, id, status)
 }
 
-#[cfg(test)]
-pub(super) fn completion_text(
-    language: UiLanguage,
-    title: &str,
-    stop: bool,
-    response: &Result<Value, ApiError>,
-) -> String {
-    let id = response
-        .as_ref()
-        .ok()
-        .and_then(|value| value.get("request_operation_id"))
-        .and_then(Value::as_str);
-    let result = super::management_outcome(response);
-    completion_notice(
-        language,
-        title,
-        stop,
-        id,
-        result.as_ref().map(|_| ()).map_err(|error| {
-            (
-                error.message.as_str(),
-                error.details.as_ref().is_some_and(|details| {
-                    details["request_may_have_been_applied"].as_bool() == Some(true)
-                }),
-            )
-        }),
-    )
-}
-
 pub(super) fn reload_notice<H: crate::host::Host>(
     language: UiLanguage,
     title: &str,
@@ -203,14 +174,24 @@ fn heap_bytes(value: &Value) -> usize {
 }
 #[cfg(test)]
 pub(super) fn report(value: Value, budget: usize) -> Report {
-    report_in::<crate::tui_terminal::Native>(UiLanguage::Ja, value, budget)
+    report_in::<TestHost>(UiLanguage::Ja, value, budget)
 }
 pub(super) fn report_in<H: crate::host::Host>(
     language: UiLanguage,
     value: Value,
     budget: usize,
 ) -> Report {
-    let filter_field = H::management_filter_facts(&value).map(|(facts, limited)| {
+    let facts = H::management_filter_facts(&value);
+    report_with_filter::<H>(language, value, budget, facts)
+}
+
+fn report_with_filter<H: crate::host::Host>(
+    language: UiLanguage,
+    value: Value,
+    budget: usize,
+    facts: Option<(H::ContentFilterFacts, bool)>,
+) -> Report {
+    let filter_field = facts.map(|(facts, limited)| {
         let render = presentation::content_filter::details(
             H::filter_reason(&facts),
             H::filter_verdicts(&facts),
@@ -548,8 +529,8 @@ pub(super) fn follow_target(
     value: &Value,
     pointer: &str,
     mode: crate::ui_action::ManagementFollow,
-) -> Result<Command, ApiError> {
-    follow_target_in::<crate::tui_terminal::Native>(value, pointer, mode, UiLanguage::Ja)
+) -> Result<Command, TestError> {
+    follow_target_in::<TestHost>(value, pointer, mode, UiLanguage::Ja)
 }
 
 pub(super) fn follow_target_in<H: crate::host::Host>(
@@ -611,8 +592,8 @@ pub(super) fn follow(
     value: &Value,
     pointer: &str,
     mode: crate::ui_action::ManagementFollow,
-) -> Result<Command, ApiError> {
-    follow_in::<crate::tui_terminal::Native>(value, pointer, mode, UiLanguage::Ja)
+) -> Result<Command, TestError> {
+    follow_in::<TestHost>(value, pointer, mode, UiLanguage::Ja)
 }
 
 fn follow_in<H: crate::host::Host>(
@@ -1029,14 +1010,18 @@ mod tests {
                 assert_eq!(value, before);
             }
             let raw = "RAW_PROVIDER 原文 /path~key id-42";
-            let response = Err(ApiError::new(ErrorCode::InvalidArgument, raw));
-            assert!(completion_text(language, "RAW_TITLE", false, &response).contains(raw));
-            assert!(completion_text(language, "RAW_TITLE", false, &response).contains("RAW_TITLE"));
-            let value = serde_json::json!({"error":ApiError::new(ErrorCode::SaveFailed,raw).hint(raw),"raw_status":"native-state","id":"id-42"});
+            let response = Err(TestError::new(ErrorCode::InvalidArgument, raw));
+            assert!(
+                admission_notice::<TestHost>(language, "RAW_TITLE", false, &response).contains(raw)
+            );
+            assert!(
+                admission_notice::<TestHost>(language, "RAW_TITLE", false, &response)
+                    .contains("RAW_TITLE")
+            );
+            let value = serde_json::json!({"error":{"code":ErrorCode::SaveFailed,"message":raw,"hint":raw},"raw_status":"native-state","id":"id-42"});
             let expected =
                 crate::presentation::safe_detail_value_for_language(value.clone(), language);
-            let localized =
-                report_in::<crate::tui_terminal::Native>(language, value.clone(), usize::MAX);
+            let localized = report_in::<TestHost>(language, value.clone(), usize::MAX);
             assert_eq!(localized.detail.as_ref(), Some(&expected));
             let reference = report(value, usize::MAX);
             for (field, baseline) in localized.fields.iter().zip(reference.fields.iter()) {
@@ -1138,39 +1123,30 @@ mod tests {
             assert!(preview.contains(text), "{preview}");
         }
         assert!(!preview.contains("/coverage/") && !preview.contains("eligible_sources"));
-        let (raw, cursor) =
-            detail_page::<crate::tui_terminal::Native>(&value, "", None, UiLanguage::Ja).unwrap();
+        let (raw, cursor) = detail_page::<TestHost>(&value, "", None, UiLanguage::Ja).unwrap();
         assert!(cursor.is_none());
         assert!(raw.contains("/coverage/eligible_sources: 3"), "{raw}");
         let raw_array = serde_json::json!({"items":[1,2]});
-        let japanese_count =
-            detail_page::<crate::tui_terminal::Native>(&raw_array, "", None, UiLanguage::Ja)
-                .unwrap()
-                .0;
-        let english_count =
-            detail_page::<crate::tui_terminal::Native>(&raw_array, "", None, UiLanguage::En)
-                .unwrap()
-                .0;
+        let japanese_count = detail_page::<TestHost>(&raw_array, "", None, UiLanguage::Ja)
+            .unwrap()
+            .0;
+        let english_count = detail_page::<TestHost>(&raw_array, "", None, UiLanguage::En)
+            .unwrap()
+            .0;
         assert!(japanese_count.contains("/items: 2 件"), "{japanese_count}");
         assert!(english_count.contains("/items: 2 items"), "{english_count}");
         let source_value = serde_json::json!({"state":"running"});
-        let english_source =
-            detail_page::<crate::tui_terminal::Native>(&source_value, "", None, UiLanguage::En)
-                .unwrap()
-                .0;
+        let english_source = detail_page::<TestHost>(&source_value, "", None, UiLanguage::En)
+            .unwrap()
+            .0;
         assert!(
             english_source.contains("/state: running"),
             "{english_source}"
         );
         assert_eq!(
-            detail_page::<crate::tui_terminal::Native>(
-                &value,
-                "/coverage/eligible_sources",
-                None,
-                UiLanguage::Ja
-            )
-            .unwrap()
-            .0,
+            detail_page::<TestHost>(&value, "/coverage/eligible_sources", None, UiLanguage::Ja)
+                .unwrap()
+                .0,
             ": 3\n"
         );
     }
@@ -1235,14 +1211,18 @@ mod tests {
         );
         let dangerous = serde_json::json!({"targets":[Command::RunStop(shellboy_protocol::command_args::RunStopTarget::exact("owner".into()))]});
         assert!(follow(&dangerous, "", crate::ui_action::ManagementFollow::Inspect).is_err());
-        let english = follow_in(
+        let english = follow_in::<TestHost>(
             &json!({"other":true}),
             "/missing",
             crate::ui_action::ManagementFollow::Inspect,
             shellboy_protocol::startup::UiLanguage::En,
         )
         .unwrap_err();
-        assert!(english.message.contains("No reference target"), "{english}");
+        assert!(
+            <TestHost as crate::host::Host>::error_message(&english)
+                .contains("No reference target"),
+            "{english}"
+        );
     }
     use serde_json::json;
     #[test]
@@ -1262,13 +1242,9 @@ mod tests {
         let mut actual = String::new();
         let mut cursor = None;
         loop {
-            let (page, next) = detail_page::<crate::tui_terminal::Native>(
-                &detail,
-                "/a~1b/~0key",
-                cursor.as_deref(),
-                UiLanguage::Ja,
-            )
-            .unwrap();
+            let (page, next) =
+                detail_page::<TestHost>(&detail, "/a~1b/~0key", cursor.as_deref(), UiLanguage::Ja)
+                    .unwrap();
             assert!(page.len() <= MAX_BODY_BYTES as usize);
             actual.push_str(&page);
             if next.is_none() {
@@ -1278,30 +1254,14 @@ mod tests {
         }
         assert_eq!(actual, text);
         assert!(
-            detail_page::<crate::tui_terminal::Native>(
-                &detail,
-                "/a~1b/~0key",
-                Some("1"),
-                UiLanguage::Ja
-            )
-            .is_err()
+            detail_page::<TestHost>(&detail, "/a~1b/~0key", Some("1"), UiLanguage::Ja).is_err()
         );
-        let (_, next) = detail_page::<crate::tui_terminal::Native>(
-            &detail,
-            "/a~1b/~0key",
-            None,
-            UiLanguage::Ja,
-        )
-        .unwrap();
+        let (_, next) =
+            detail_page::<TestHost>(&detail, "/a~1b/~0key", None, UiLanguage::Ja).unwrap();
         assert_eq!(
-            detail_page::<crate::tui_terminal::Native>(
-                &detail,
-                "/field-149",
-                next.as_deref(),
-                UiLanguage::Ja
-            )
-            .unwrap_err()
-            .code,
+            detail_page::<TestHost>(&detail, "/field-149", next.as_deref(), UiLanguage::Ja)
+                .unwrap_err()
+                .code,
             ErrorCode::CursorExpired
         );
     }
@@ -1523,20 +1483,23 @@ mod content_filter_tests {
     use super::*;
     #[test]
     fn turn_and_run_recovery_details_keep_raw_hint_and_localize_only_generated_advice() {
-        use crate::{shared::content_filter::ContentFilterFacts, shared::startup::UiLanguage};
-        let facts = ContentFilterFacts::from_response(&serde_json::json!({
-            "incomplete_details":{"reason":"content_filter"},
-            "content_filter_results":{"protected_material_code":{"filtered":true,"detected":true}}
-        }));
-        let hint = serde_json::to_string(
-            &ApiError::new(ErrorCode::IoFailed, "raw provider reason")
-                .details(serde_json::json!({"content_filter":facts})),
-        )
-        .unwrap();
+        let hint = r#"{"code":"io_failed","message":"raw provider reason"}"#;
+        let facts = crate::ui::test_host::FilterFacts::new(
+            serde_json::json!("content_filter"),
+            vec![
+                ("protected_material_code/filtered", serde_json::json!(true)),
+                ("protected_material_code/detected", serde_json::json!(true)),
+                ("protected_material_code/severity", serde_json::Value::Null),
+            ],
+        );
         for language in [UiLanguage::En, UiLanguage::Ja] {
             let source = serde_json::json!({"run_id":"saved-run","turn_id":"saved-turn","recovery_hint":hint});
-            let report =
-                report_in::<crate::tui_terminal::Native>(language, source.clone(), 1024 * 1024);
+            let report = report_with_filter::<TestHost>(
+                language,
+                source.clone(),
+                1024 * 1024,
+                Some((facts.clone(), false)),
+            );
             let field = report
                 .fields
                 .iter()
@@ -1573,22 +1536,22 @@ mod opaque_filter_string_tests {
     #[test]
     fn content_filter_json_looking_string_values_are_not_decoded() {
         let raw = r#"{"provider":"still opaque"}"#;
-        let facts = crate::shared::content_filter::ContentFilterFacts::from_response(
-            &serde_json::json!({"incomplete_details":{"reason":"content_filter"},"content_filter_results":{"protected_material_code":{"filtered":true,"diagnostic":raw}}}),
+        let facts = crate::ui::test_host::FilterFacts::new(
+            serde_json::json!("content_filter"),
+            vec![("protected_material_code/diagnostic", serde_json::json!(raw))],
         );
-        let hint = serde_json::to_string(
-            &ApiError::new(ErrorCode::IoFailed, "raw provider diagnosis")
-                .details(serde_json::json!({"content_filter":facts})),
-        )
-        .unwrap();
-        let source = serde_json::json!({"recovery_hint":hint});
+        let source = serde_json::json!({"recovery_hint": raw});
         let expected = format!("/diagnostic={}", serde_json::json!(raw));
         for language in [
             shellboy_protocol::startup::UiLanguage::En,
             shellboy_protocol::startup::UiLanguage::Ja,
         ] {
-            let report =
-                report_in::<crate::tui_terminal::Native>(language, source.clone(), 1024 * 1024);
+            let report = report_with_filter::<TestHost>(
+                language,
+                source.clone(),
+                1024 * 1024,
+                Some((facts.clone(), false)),
+            );
             assert!(
                 report
                     .fields
@@ -1609,31 +1572,36 @@ mod completion_review_tests {
     #[test]
     fn lost_native_archive_reply_is_unknown_and_keeps_receipt_lookup() {
         let id = "00000000-0000-4000-8000-000000000001:00000000-0000-4000-8000-000000000002";
-        let result = crate::tui_host::management_native_failure(
-            ApiError::new(ErrorCode::IoFailed, "lost reply").details(
-                serde_json::json!({"operation_id":id,"request_may_have_been_applied":true}),
-            ),
-        );
-        let result = admission_fields::<crate::tui_terminal::Native>(result);
+        let admission = || crate::host::ManagementAdmission {
+            result: Err(crate::host::ManagementFailure {
+                error: TestError::new(ErrorCode::IoFailed, "lost reply"),
+                uncertain: true,
+                hint: None,
+                detail: None,
+            }),
+            receipt_id: Some(id.into()),
+        };
+        let result = admission_fields::<TestHost>(admission());
         assert!(
             matches!(follow(&result, "/request_operation_id", crate::ui_action::ManagementFollow::Inspect).unwrap(), Command::OperationGet(args) if args.operation_id == id)
         );
-        let response = Ok(result);
-        let english = completion_text(UiLanguage::En, "Archive", false, &response);
+        let response = Ok(admission());
+        let english = admission_notice::<TestHost>(UiLanguage::En, "Archive", false, &response);
         assert!(english.contains("Operation outcome unknown") && english.contains(id));
         assert!(!english.contains("Admission result: failed"));
         assert!(
-            completion_text(UiLanguage::Ja, "Archive", false, &response).contains("結果は未確認")
+            admission_notice::<TestHost>(UiLanguage::Ja, "Archive", false, &response)
+                .contains("結果は未確認")
         );
     }
 
     #[test]
     fn failed_admission_has_ascii_english_punctuation_and_unchanged_japanese() {
-        let response = Err(ApiError::new(ErrorCode::IoFailed, "raw error"));
-        let english = completion_text(UiLanguage::En, "fixture", false, &response);
+        let response = Err(TestError::new(ErrorCode::IoFailed, "raw error"));
+        let english = admission_notice::<TestHost>(UiLanguage::En, "fixture", false, &response);
         assert!(english.contains("Admission result: failed (raw error)"));
         assert!(english.is_ascii());
-        let japanese = completion_text(UiLanguage::Ja, "fixture", false, &response);
+        let japanese = admission_notice::<TestHost>(UiLanguage::Ja, "fixture", false, &response);
         assert!(japanese.contains("受付結果: 失敗（raw error）"));
     }
 }
@@ -1650,8 +1618,7 @@ mod index_recovery_reason_tests {
             (UiLanguage::En, "manual rebuild required"),
             (UiLanguage::Ja, "手動再構築が必要"),
         ] {
-            let report =
-                report_in::<crate::tui_terminal::Native>(language, saved.clone(), usize::MAX);
+            let report = report_in::<TestHost>(language, saved.clone(), usize::MAX);
             let field = report
                 .fields
                 .iter()
