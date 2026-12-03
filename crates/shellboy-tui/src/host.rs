@@ -47,6 +47,8 @@ pub trait Host {
     fn awaiting_human_rows(config: &Self::Config) -> usize;
     fn paste_fold_chars(config: &Self::Config) -> usize;
     fn paste_fold_lines(config: &Self::Config) -> usize;
+    fn help_cache_limits(config: &Self::Config) -> [u64; 4];
+    fn thread_details_label(language: shellboy_protocol::startup::UiLanguage) -> String;
     fn draft_bytes(config: &Self::Config) -> u64;
     fn body_cache_bytes(config: &Self::Config) -> u64;
     fn layout_cache_bytes(config: &Self::Config) -> u64;

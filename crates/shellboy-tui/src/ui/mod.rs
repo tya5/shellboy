@@ -3883,7 +3883,7 @@ impl UiState {
                     })))]
                 } else {
                     let view = self.view();
-                    let cwd = match crate::input_path::utf8(&view.cwd) {
+                    let cwd = match shellboy_protocol::input_path::utf8(&view.cwd) {
                         Ok(cwd) => cwd.to_owned(),
                         Err(_) => {
                             return self.command_error(i18n::local!(crate::tui_host::language(&self.config), "作業場所はUTF-8で表現できる必要があります", "The working directory must be representable in UTF-8"));
