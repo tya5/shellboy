@@ -3,8 +3,19 @@ use serde::de::DeserializeOwned;
 use shellboy_protocol::{Command, states::ErrorCode};
 use std::{future::Future, path::Path};
 
+pub struct ModelDefaults {
+    pub connection: Option<String>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+}
+
 pub trait Host {
+    type Config;
     type Error;
+
+    fn model_defaults(config: &Self::Config) -> ModelDefaults;
+    fn configured_connection(config: &Self::Config, name: Option<&str>) -> Option<String>;
+    fn context_threshold(config: &Self::Config, name: Option<&str>, thread: Option<u64>) -> u64;
     type OperationId;
 
     fn error(code: ErrorCode, message: &'static str) -> Self::Error;
