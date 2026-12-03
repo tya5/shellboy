@@ -515,15 +515,16 @@ mod worker_tests {
                     .unwrap();
                 let (mut terminal, mut result) = (Vec::new(), None);
                 crate::test_watchdog::watchdog("copy worker preserves raw scope budget and distinguishes os completion from terminal request", async {
+                let deadline = crate::test_watchdog::deadline::Deadline::new("attached UI update");
                 while result.is_none() {
-                    while let Ok(update) = incoming.try_recv() {
+                    let first = tokio::task::block_in_place(|| deadline.receive(&incoming)).unwrap();
+                    for update in std::iter::once(first).chain(incoming.try_iter()) {
                         match update {
                             UiUpdate::TerminalRequest { bytes } => terminal.push(bytes),
                             UiUpdate::Status { text, .. } => result = Some(text),
                             _ => {}
                         }
                     }
-                    tokio::task::yield_now().await;
                 }
             })
             .await

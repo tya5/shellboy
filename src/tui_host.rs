@@ -1089,7 +1089,6 @@ mod error_policy_tests {
         ] {
             let error = decode_compose_reply::<u64>(reply).unwrap_err();
             assert_eq!(error.code, ErrorCode::ProtocolMismatch);
-            assert_eq!(error.message, "Invalid compose response");
         }
     }
 

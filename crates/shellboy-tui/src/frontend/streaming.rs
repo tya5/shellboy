@@ -433,16 +433,17 @@ mod tests {
         }
     }
     async fn next(
-        incoming: &std::sync::mpsc::Receiver<UiUpdate<TestError, FilterFacts>>,
-    ) -> UiUpdate<TestError, FilterFacts> {
-        let deadline = Deadline::new("stream update");
-        loop {
-            deadline.check();
-            if let Ok(update) = incoming.try_recv() {
-                return update;
-            }
-            tokio::task::yield_now().await;
-        }
+        incoming: std::sync::mpsc::Receiver<UiUpdate<TestError, FilterFacts>>,
+    ) -> (
+        std::sync::mpsc::Receiver<UiUpdate<TestError, FilterFacts>>,
+        UiUpdate<TestError, FilterFacts>,
+    ) {
+        tokio::task::spawn_blocking(move || {
+            let update = Deadline::new("stream update").receive(&incoming).unwrap();
+            (incoming, update)
+        })
+        .await
+        .unwrap()
     }
     fn acknowledge(update: UiUpdate<TestError, FilterFacts>) -> Arc<Notify> {
         match update {
@@ -490,7 +491,8 @@ mod tests {
                 .deliver::<TestHost>(updates, CancellationToken::new())
                 .await
         });
-        let ack = acknowledge(next(&incoming).await);
+        let (_incoming, update) = next(incoming).await;
+        let ack = acknowledge(update);
         assert!(!job.is_finished());
         ack.notify_one();
         assert!(matches!(job.await.unwrap().unwrap(), Outcome::Queued));
@@ -505,7 +507,8 @@ mod tests {
         let token = cancel.clone();
         let u = updates.clone();
         let job = tokio::spawn(async move { prepared.deliver::<TestHost>(u, token).await });
-        let old_ack = acknowledge(next(&incoming).await);
+        let (incoming, update) = next(incoming).await;
+        let old_ack = acknowledge(update);
         cancel.cancel();
         assert!(matches!(job.await.unwrap().unwrap(), Outcome::Cancelled));
         display.invalidate("thread");
@@ -515,7 +518,8 @@ mod tests {
                 .deliver::<TestHost>(updates, CancellationToken::new())
                 .await
         });
-        let ack = acknowledge(next(&incoming).await);
+        let (_incoming, update) = next(incoming).await;
+        let ack = acknowledge(update);
         assert!(!Arc::ptr_eq(&ack, &old_ack));
         old_ack.notify_one();
         tokio::task::yield_now().await;

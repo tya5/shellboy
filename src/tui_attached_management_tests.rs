@@ -555,14 +555,16 @@ async fn slash_queue_rejection_and_domain_error_recover_input_but_success_releas
         let outcome = crate::test_watchdog::watchdog(
             "slash queue rejection and domain error recover input but success releases it",
             async {
+                let deadline = crate::test_watchdog::deadline::Deadline::new("attached UI update");
                 loop {
-                    while let Ok(update) = incoming.try_recv() {
+                    let first =
+                        tokio::task::block_in_place(|| deadline.receive(&incoming)).unwrap();
+                    for update in std::iter::once(first).chain(incoming.try_iter()) {
                         if let UiUpdate::CommandOutcome { submission, result } = update {
                             assert_eq!(result.is_ok(), successful, "{command}: {result:?}");
                             return UiUpdate::CommandOutcome { submission, result };
                         }
                     }
-                    tokio::task::yield_now().await;
                 }
             },
         )
@@ -587,10 +589,8 @@ async fn slash_queue_rejection_and_domain_error_recover_input_but_success_releas
         crate::test_watchdog::watchdog(
             "slash queue rejection and domain error recover input but success releases it",
             async {
-                while slots.available_permits() == 0 {
-                    drain(&incoming);
-                    tokio::task::yield_now().await;
-                }
+                drop(slots.acquire().await.unwrap());
+                drain(&incoming);
             },
         )
         .await
@@ -726,8 +726,9 @@ async fn stale_mutation_report_retains_authoritative_outcome_on_its_ui_owner() {
             .unwrap();
         sender.try_send(latest).unwrap();
         crate::test_watchdog::watchdog("context", async {
+            // Semaphore admission does not expose a transition notification.
             while slots.available_permits() != 0 {
-                tokio::task::yield_now().await;
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
             }
         })
         .await
@@ -737,8 +738,10 @@ async fn stale_mutation_report_retains_authoritative_outcome_on_its_ui_owner() {
         let mut notices = Vec::new();
         let mut reports = Vec::new();
         crate::test_watchdog::watchdog("context", async {
+            let deadline = crate::test_watchdog::deadline::Deadline::new("attached UI update");
             loop {
-                while let Ok(update) = incoming.try_recv() {
+                let first = tokio::task::block_in_place(|| deadline.receive(&incoming)).unwrap();
+                for update in std::iter::once(first).chain(incoming.try_iter()) {
                     match &update {
                         UiUpdate::Status {
                             thread_id: Some(thread),
@@ -762,7 +765,6 @@ async fn stale_mutation_report_retains_authoritative_outcome_on_its_ui_owner() {
                 if !notices.is_empty() && !reports.is_empty() && slots.available_permits() == 2 {
                     break;
                 }
-                tokio::task::yield_now().await;
             }
         })
         .await
@@ -798,7 +800,7 @@ async fn stale_mutation_report_retains_authoritative_outcome_on_its_ui_owner() {
     }
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn shown_config_result_is_read_again_when_a_saved_credential_change_wakes_the_wait() {
     use crate::ipc::{Invocation, LocalServer};
     use crate::protocol::{
@@ -850,8 +852,10 @@ async fn shown_config_result_is_read_again_when_a_saved_credential_change_wakes_
             .unwrap();
         let mut shown = 0;
         let mut changed = false;
+        let deadline = crate::test_watchdog::deadline::Deadline::new("attached UI update");
         loop {
-            while let Ok(update) = incoming.try_recv() {
+            let first = tokio::task::block_in_place(|| deadline.receive(&incoming)).unwrap();
+            for update in std::iter::once(first).chain(incoming.try_iter()) {
                 if matches!(
                     update,
                     UiUpdate::StructuredManagement { .. } | UiUpdate::ManagementRefreshed { .. }
@@ -879,7 +883,6 @@ async fn shown_config_result_is_read_again_when_a_saved_credential_change_wakes_
             if shown == 2 {
                 break;
             }
-            tokio::task::yield_now().await;
         }
         // With the only command slot taken, the next change is kept as one
         // pending refresh and read when the slot frees.
@@ -924,8 +927,10 @@ async fn shown_config_result_is_read_again_when_a_saved_credential_change_wakes_
             },
         })
         .unwrap();
+        let deadline = crate::test_watchdog::deadline::Deadline::new("attached UI update");
         loop {
-            while let Ok(update) = incoming.try_recv() {
+            let first = tokio::task::block_in_place(|| deadline.receive(&incoming)).unwrap();
+            for update in std::iter::once(first).chain(incoming.try_iter()) {
                 if matches!(
                     update,
                     UiUpdate::StructuredManagement { .. } | UiUpdate::ManagementRefreshed { .. }
@@ -936,7 +941,6 @@ async fn shown_config_result_is_read_again_when_a_saved_credential_change_wakes_
             if shown == 3 {
                 break;
             }
-            tokio::task::yield_now().await;
         }
     })
     .await
@@ -954,7 +958,7 @@ mod deletion_policy_tests {
     use crate::tui_terminal::Native;
     use shellboy_protocol::draft::{DraftSnapshot, ViewAnchor};
     use shellboy_tui::host::Host;
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn delete_projects_known_descendants_and_late_autosave_cannot_recreate_deleted_drafts() {
         use crate::tui_attached_fixture::{finish_bridge, run_attached_fixture};
         use shellboy_tui::{
@@ -1025,8 +1029,12 @@ mod deletion_policy_tests {
             let incoming = &incoming;
             async move {
                 crate::test_watchdog::watchdog("attached deletion reply", async {
+                    let deadline =
+                        crate::test_watchdog::deadline::Deadline::new("attached UI update");
                     loop {
-                        while let Ok(update) = incoming.try_recv() {
+                        let first =
+                            tokio::task::block_in_place(|| deadline.receive(&incoming)).unwrap();
+                        for update in std::iter::once(first).chain(incoming.try_iter()) {
                             if let UiUpdate::ThreadDeletion {
                                 request_id: actual,
                                 result,
@@ -1037,7 +1045,6 @@ mod deletion_policy_tests {
                                 return result;
                             }
                         }
-                        tokio::task::yield_now().await;
                     }
                 })
                 .await
@@ -1396,13 +1403,14 @@ mod queue_recovery {
         })
         .unwrap();
         let result = crate::test_watchdog::watchdog("attached cancellation restore", async {
+            let deadline = crate::test_watchdog::deadline::Deadline::new("attached UI update");
             loop {
-                for update in receive.try_iter() {
+                let first = tokio::task::block_in_place(|| deadline.receive(&receive)).unwrap();
+                for update in std::iter::once(first).chain(receive.try_iter()) {
                     if matches!(update, UiUpdate::DraftRecovery { .. }) {
                         return update;
                     }
                 }
-                tokio::task::yield_now().await;
             }
         })
         .await
@@ -1701,8 +1709,10 @@ mod queue_recovery {
         })
         .unwrap();
         crate::test_watchdog::watchdog("selected consumed draft", async {
+            let deadline = crate::test_watchdog::deadline::Deadline::new("attached UI update");
             loop {
-                for update in incoming.try_iter() {
+                let first = tokio::task::block_in_place(|| deadline.receive(&incoming)).unwrap();
+                for update in std::iter::once(first).chain(incoming.try_iter()) {
                     match update {
                         UiUpdate::Thread {
                             generation: 7,
@@ -1720,7 +1730,6 @@ mod queue_recovery {
                         _ => {}
                     }
                 }
-                tokio::task::yield_now().await;
             }
         })
         .await

@@ -420,13 +420,14 @@ async fn send_preparation_failure_keeps_newer_input_and_the_original_snapshot() 
     let newer = ui.view().draft.clone();
     sender.try_send(actions[0].clone()).unwrap();
     crate::test_watchdog::watchdog("send preparation failure keeps newer input and the original snapshot", async {
+        let deadline = crate::test_watchdog::deadline::Deadline::new("attached UI update");
         loop {
-            while let Ok(update) = incoming.try_recv() {
+            let first = tokio::task::block_in_place(|| deadline.receive(&incoming)).unwrap();
+            for update in std::iter::once(first).chain(incoming.try_iter()) {
                 let failed = matches!(&update, UiUpdate::Receipt { revision: r, status: shellboy_tui::ui_update::ReceiptStatus::Failed, .. } if *r == revision);
                 ui.apply(update);
                 if failed { return; }
             }
-            tokio::task::yield_now().await;
         }
     }).await.unwrap();
     assert_eq!(ui.view().draft, newer);
@@ -494,8 +495,10 @@ async fn recovery_enter_with_new_instructions_resumes_the_same_turn() {
     let (operation_id, message_id) =
         crate::test_watchdog::watchdog("native recovery send accepted", async {
             let (mut operation, mut source) = (None, None);
+            let deadline = crate::test_watchdog::deadline::Deadline::new("attached UI update");
             loop {
-                while let Ok(update) = incoming.try_recv() {
+                let first = tokio::task::block_in_place(|| deadline.receive(&incoming)).unwrap();
+                for update in std::iter::once(first).chain(incoming.try_iter()) {
                     match update {
                         UiUpdate::SendOperation {
                             draft_id: id,
@@ -524,7 +527,6 @@ async fn recovery_enter_with_new_instructions_resumes_the_same_turn() {
                 if let (Some(operation), Some(source)) = (&operation, &source) {
                     return (operation.clone(), source.clone());
                 }
-                tokio::task::yield_now().await;
             }
         })
         .await
@@ -966,7 +968,7 @@ async fn save_consumed_by_submit_does_not_fail_quit_or_replace_view() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn successful_same_thread_save_supersedes_refused_anchor_at_quit() {
     let (root, owner, control, server) = fixture().await;
     use shellboy_protocol::draft::DraftAnchorRefusal;
@@ -995,8 +997,10 @@ async fn successful_same_thread_save_supersedes_refused_anchor_at_quit() {
     })
     .unwrap();
     crate::test_watchdog::watchdog("attached draft refuses displaced anchor", async {
+        let deadline = crate::test_watchdog::deadline::Deadline::new("attached UI update");
         loop {
-            while let Ok(update) = incoming.try_recv() {
+            let first = tokio::task::block_in_place(|| deadline.receive(&incoming)).unwrap();
+            for update in std::iter::once(first).chain(incoming.try_iter()) {
                 if let UiUpdate::DraftViewSaved {
                     thread_id,
                     revision: 0,
@@ -1009,7 +1013,6 @@ async fn successful_same_thread_save_supersedes_refused_anchor_at_quit() {
                     return;
                 }
             }
-            tokio::task::yield_now().await;
         }
     })
     .await

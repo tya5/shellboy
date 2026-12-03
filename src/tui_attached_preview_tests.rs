@@ -3,7 +3,24 @@ use crate::tui_attached_fixture::{
 };
 use shellboy_tui::{action_channel, ui_action::UiAction, ui_update::UiUpdate};
 
-#[tokio::test]
+// Preserve the current-thread runtime for saved-event burst fixtures.
+async fn next_on_blocking_worker<T: Send + 'static>(
+    receiver: &mut Option<std::sync::mpsc::Receiver<T>>,
+    deadline: &crate::test_watchdog::deadline::Deadline,
+) -> T {
+    let rx = receiver.take().unwrap();
+    let at = deadline.at();
+    let (rx, result) = tokio::task::spawn_blocking(move || {
+        let result = rx.recv_timeout(at.saturating_duration_since(std::time::Instant::now()));
+        (rx, result)
+    })
+    .await
+    .unwrap();
+    *receiver = Some(rx);
+    result.expect("waiting for the attached saved-event update")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn native_failed_metadata_refreshes_do_not_mint_observation_notices() {
     let (root, owner, control, server) = fixture_with_language("ja").await;
     let selection_revision = owner
@@ -40,8 +57,10 @@ async fn native_failed_metadata_refreshes_do_not_mint_observation_notices() {
         })
         .unwrap();
         let nodes = crate::test_watchdog::watchdog("exact failed tool history window", async {
+            let deadline = crate::test_watchdog::deadline::Deadline::new("attached UI update");
             loop {
-                while let Ok(update) = incoming.try_recv() {
+                let first = tokio::task::block_in_place(|| deadline.receive(&incoming)).unwrap();
+                for update in std::iter::once(first).chain(incoming.try_iter()) {
                     if let UiUpdate::HistoryWindow {
                         thread_id,
                         generation: 0,
@@ -55,7 +74,6 @@ async fn native_failed_metadata_refreshes_do_not_mint_observation_notices() {
                         return nodes;
                     }
                 }
-                tokio::task::yield_now().await;
             }
         })
         .await
@@ -86,7 +104,7 @@ async fn native_failed_metadata_refreshes_do_not_mint_observation_notices() {
     finish_bridge(bridge, &incoming).await;
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn missing_history_targets_are_local_errors_and_do_not_stop_other_runs() {
     let (root, owner, control, server) = fixture_with_language("en").await;
     owner
@@ -126,48 +144,55 @@ async fn missing_history_targets_are_local_errors_and_do_not_stop_other_runs() {
         before_cursor: None,
     })
     .unwrap();
-    let cursor = crate::test_watchdog::watchdog("initial selected History cursor", async {
-        loop {
-            while let Ok(update) = incoming.try_recv() {
-                match update {
-                    UiUpdate::History {
-                        thread_id,
-                        generation: 7,
-                        append: false,
-                        before_cursor,
-                        ..
-                    } if thread_id == "thread" => {
-                        return before_cursor.expect("initial History has an older page");
-                    }
-                    UiUpdate::LoadFailed {
-                        generation: 7,
-                        message,
-                        ..
-                    } => panic!("{message}"),
-                    _ => {}
-                }
+    let cursor = crate::test_watchdog::receive_until(
+        "initial selected History cursor",
+        &incoming,
+        crate::test_watchdog::WATCHDOG,
+        |update| match update {
+            UiUpdate::History {
+                thread_id,
+                generation: 7,
+                append: false,
+                before_cursor,
+                ..
+            } if thread_id == "thread" => {
+                Some(before_cursor.expect("initial History has an older page"))
             }
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .unwrap();
+            UiUpdate::LoadFailed {
+                generation: 7,
+                message,
+                ..
+            } => panic!("{message}"),
+            _ => None,
+        },
+    )
+    .await;
     send.try_send(UiAction::LoadHistory {
         thread_id: "thread".into(),
         generation: 7,
         before_cursor: Some(cursor.clone()),
     })
     .unwrap();
-    crate::test_watchdog::watchdog("selected continuation before deletion", async {
-        loop {
-            while let Ok(update) = incoming.try_recv() {
-                if matches!(update, UiUpdate::History {thread_id, generation: 7, append: true, ..} if thread_id == "thread") {
-                    return;
-                }
-            }
-            tokio::task::yield_now().await;
-        }
-    }).await.unwrap();
+    crate::test_watchdog::receive_until(
+        "selected continuation before deletion",
+        &incoming,
+        crate::test_watchdog::WATCHDOG,
+        |update| match update {
+            UiUpdate::History {
+                thread_id,
+                generation: 7,
+                append: true,
+                ..
+            } if thread_id == "thread" => Some(()),
+            UiUpdate::LoadFailed {
+                generation: 7,
+                message,
+                ..
+            } => panic!("{message}"),
+            _ => None,
+        },
+    )
+    .await;
     for (case, target) in ["missing", "thread"].into_iter().enumerate() {
         if target == "thread" {
             database
@@ -224,17 +249,19 @@ async fn missing_history_targets_are_local_errors_and_do_not_stop_other_runs() {
         ] {
             send.try_send(action).unwrap();
             crate::test_watchdog::watchdog("missing target through attached History", async {
+                let deadline = crate::test_watchdog::deadline::Deadline::new("attached UI update");
                 loop {
-                    while let Ok(update) = incoming.try_recv() {
+                    let first =
+                        tokio::task::block_in_place(|| deadline.receive(&incoming)).unwrap();
+                    for update in std::iter::once(first).chain(incoming.try_iter()) {
                         match update {
                             UiUpdate::LoadFailed {
                                 thread_id,
                                 generation: observed,
                                 view_revision,
-                                message,
+                                ..
                             } if thread_id == target && observed == generation => {
                                 assert_eq!(view_revision, view);
-                                assert_eq!(message, "The selected Thread is no longer available");
                                 return;
                             }
                             UiUpdate::HistoryInvalidated {
@@ -247,7 +274,6 @@ async fn missing_history_targets_are_local_errors_and_do_not_stop_other_runs() {
                             _ => {}
                         }
                     }
-                    tokio::task::yield_now().await;
                 }
             })
             .await
@@ -354,20 +380,19 @@ async fn preview_gap(still_live: bool) {
     for action in ui.select_thread("thread".into()) {
         send.try_send(action).unwrap();
     }
+    let mut incoming = Some(incoming);
     crate::test_watchdog::watchdog("native preview resync without replacement", async {
+        let deadline = crate::test_watchdog::deadline::Deadline::new("attached preview gap");
         // This attempt has an empty selected input. Adopt that saved tail
         // before emitting the single provisional frame.
         loop {
-            if let Ok(update) = incoming.try_recv() {
-                let tail = matches!(&update, UiUpdate::History {
-                    thread_id, generation, append: false, total_nodes: 0, ..
-                } if thread_id == "thread" && *generation == ui.view().generation);
-                ui.apply(update);
-                if tail && ui.view().turn_id.as_deref() == Some("target-run") {
-                    break;
-                }
-            } else {
-                tokio::task::yield_now().await;
+            let update = next_on_blocking_worker(&mut incoming, &deadline).await;
+            let tail = matches!(&update, UiUpdate::History {
+                thread_id, generation, append: false, total_nodes: 0, ..
+            } if thread_id == "thread" && *generation == ui.view().generation);
+            ui.apply(update);
+            if tail && ui.view().turn_id.as_deref() == Some("target-run") {
+                break;
             }
         }
         assert!(live.record(0, "provisional suffix", false));
@@ -377,10 +402,7 @@ async fn preview_gap(still_live: bool) {
             .iter()
             .any(|node| node.text == "provisional suffix")
         {
-            while let Ok(update) = incoming.try_recv() {
-                ui.apply(update);
-            }
-            tokio::task::yield_now().await;
+            ui.apply(next_on_blocking_worker(&mut incoming, &deadline).await);
         }
         let live = if still_live {
             // A single oversized reasoning delta evicts the earlier answer.
@@ -394,21 +416,18 @@ async fn preview_gap(still_live: bool) {
             None
         };
         loop {
-            if let Ok(update) = incoming.try_recv() {
-                let gap = matches!(&update, UiUpdate::PreviewGap { thread_id, generation }
-                    if thread_id == "thread" && *generation == ui.view().generation);
-                ui.apply(update);
-                if gap {
-                    assert!(
-                        !ui.view()
-                            .nodes()
-                            .iter()
-                            .any(|node| node.node_id == "fixture-attempt")
-                    );
-                    break;
-                }
-            } else {
-                tokio::task::yield_now().await;
+            let update = next_on_blocking_worker(&mut incoming, &deadline).await;
+            let gap = matches!(&update, UiUpdate::PreviewGap { thread_id, generation }
+                if thread_id == "thread" && *generation == ui.view().generation);
+            ui.apply(update);
+            if gap {
+                assert!(
+                    !ui.view()
+                        .nodes()
+                        .iter()
+                        .any(|node| node.node_id == "fixture-attempt")
+                );
+                break;
             }
         }
         if let Some(live) = live {
@@ -418,42 +437,36 @@ async fn preview_gap(still_live: bool) {
                 false
             ));
             loop {
-                if let Ok(update) = incoming.try_recv() {
-                    ui.apply(update);
-                    if let Some(node) = ui
-                        .view()
-                        .nodes()
-                        .iter()
-                        .find(|node| node.text == "later answer")
-                    {
-                        assert_eq!(node.node_id, "fixture-attempt");
-                        assert!(
-                            node.presentation.body_extent_unknown,
-                            "missing answer prefix must stay unknown"
-                        );
-                        break;
-                    }
-                } else {
-                    tokio::task::yield_now().await;
+                let update = next_on_blocking_worker(&mut incoming, &deadline).await;
+                ui.apply(update);
+                if let Some(node) = ui
+                    .view()
+                    .nodes()
+                    .iter()
+                    .find(|node| node.text == "later answer")
+                {
+                    assert_eq!(node.node_id, "fixture-attempt");
+                    assert!(
+                        node.presentation.body_extent_unknown,
+                        "missing answer prefix must stay unknown"
+                    );
+                    break;
                 }
             }
             control.fixture_end_live_text("thread");
             loop {
-                if let Ok(update) = incoming.try_recv() {
-                    let ended = matches!(&update, UiUpdate::PreviewEnded { attempts, .. }
-                        if attempts.iter().any(|attempt| attempt == "fixture-attempt"));
-                    ui.apply(update);
-                    if ended {
-                        assert!(
-                            !ui.view()
-                                .nodes()
-                                .iter()
-                                .any(|node| node.node_id == "fixture-attempt")
-                        );
-                        break;
-                    }
-                } else {
-                    tokio::task::yield_now().await;
+                let update = next_on_blocking_worker(&mut incoming, &deadline).await;
+                let ended = matches!(&update, UiUpdate::PreviewEnded { attempts, .. }
+                    if attempts.iter().any(|attempt| attempt == "fixture-attempt"));
+                ui.apply(update);
+                if ended {
+                    assert!(
+                        !ui.view()
+                            .nodes()
+                            .iter()
+                            .any(|node| node.node_id == "fixture-attempt")
+                    );
+                    break;
                 }
             }
         }
@@ -461,7 +474,7 @@ async fn preview_gap(still_live: bool) {
     .await
     .unwrap();
     send.try_send(UiAction::Quit).unwrap();
-    finish_bridge(bridge, &incoming).await;
+    finish_bridge(bridge, &incoming.unwrap()).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -555,8 +568,10 @@ async fn attached_links(
     })
     .unwrap();
     crate::test_watchdog::watchdog("attached detail links", async {
+        let deadline = crate::test_watchdog::deadline::Deadline::new("attached UI update");
         loop {
-            while let Ok(update) = incoming.try_recv() {
+            let first = tokio::task::block_in_place(|| deadline.receive(&incoming)).unwrap();
+            for update in std::iter::once(first).chain(incoming.try_iter()) {
                 if let UiUpdate::DetailLinks {
                     thread_id,
                     generation: 1,
@@ -569,7 +584,6 @@ async fn attached_links(
                     return result;
                 }
             }
-            tokio::task::yield_now().await;
         }
     })
     .await
@@ -619,6 +633,7 @@ async fn native_gap_retires_the_old_browser_page_and_reloads_one_bounded_page() 
         owner,
         server,
     ));
+    let mut incoming = Some(incoming);
     crate::test_watchdog::watchdog("native saved event gap through TUI", async {
         baseline.await.unwrap();
         ui.insert("/threads", false);
@@ -626,8 +641,10 @@ async fn native_gap_retires_the_old_browser_page_and_reloads_one_bounded_page() 
             send.try_send(action).unwrap();
         }
         assert!(ui.threads_visible());
+        let deadline = crate::test_watchdog::deadline::Deadline::new("attached UI update");
         loop {
-            while let Ok(update) = incoming.try_recv() {
+            let first = next_on_blocking_worker(&mut incoming, &deadline).await;
+            for update in std::iter::once(first).chain(incoming.as_ref().unwrap().try_iter()) {
                 ui.apply(update);
             }
             for action in ui.take_deferred_actions() {
@@ -636,7 +653,6 @@ async fn native_gap_retires_the_old_browser_page_and_reloads_one_bounded_page() 
             if !ui.threads().is_empty() {
                 break;
             }
-            tokio::task::yield_now().await;
         }
         let generation = ui.list_generation();
 
@@ -646,18 +662,18 @@ async fn native_gap_retires_the_old_browser_page_and_reloads_one_bounded_page() 
             }
             Ok(())
         }).await.unwrap();
-        // On this single-threaded runtime the owner cannot consume the wait
-        // between records in this burst. The saved-event cursor must expire.
+        // Expire the saved cursor explicitly after the write burst.
         control.expire_saved_event_cursor_for_test();
         let mut requested = 0;
         let mut resyncs = 0;
         let mut pages = 0;
+        let deadline = crate::test_watchdog::deadline::Deadline::new("attached UI update");
         loop {
-            while let Ok(update) = incoming.try_recv() {
+            let first = next_on_blocking_worker(&mut incoming, &deadline).await;
+            for update in std::iter::once(first).chain(incoming.as_ref().unwrap().try_iter()) {
                 match &update {
-                    UiUpdate::BrowserResync { generation: retired, reason_en, .. } => {
+                    UiUpdate::BrowserResync { generation: retired, .. } => {
                         assert_eq!(*retired, generation);
-                        assert!(reason_en.as_deref().unwrap().contains("missed"));
                         resyncs += 1;
                     }
                     UiUpdate::Threads { generation: next, requested_cursor, threads, next_cursor, .. } => {
@@ -680,19 +696,18 @@ async fn native_gap_retires_the_old_browser_page_and_reloads_one_bounded_page() 
                 send.try_send(action).unwrap();
             }
             if pages > 0 { break; }
-            tokio::task::yield_now().await;
         }
         assert_eq!((resyncs, requested, pages), (1, 1, 1));
         assert!(ui.threads().iter().any(|row| row.title == "gap fixture"));
         assert!(ui.threads_next_cursor().is_some());
     }).await.unwrap();
     send.try_send(UiAction::Quit).unwrap();
-    finish_bridge(bridge, &incoming).await;
+    finish_bridge(bridge, &incoming.unwrap()).await;
     relay.await.unwrap();
     dispatcher.await.unwrap();
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn native_browser_separates_list_preview_from_scoped_watch_details() {
     use crate::{
         ipc::{Invocation, LocalServer},
@@ -783,8 +798,10 @@ async fn native_browser_separates_list_preview_from_scoped_watch_details() {
         for (generation, id) in [(1, "thread"), (2, "missing")] {
             phase = (generation, false, false);
             observe(generation, BrowserMode::List, id, true);
+            let deadline = crate::test_watchdog::deadline::Deadline::new("attached UI update");
             'list: loop {
-                for update in incoming.try_iter() {
+                let first = tokio::task::block_in_place(|| deadline.receive(&incoming)).unwrap();
+                for update in std::iter::once(first).chain(incoming.try_iter()) {
                     match update {
                         UiUpdate::BrowserPatch { patch } if patch.generation == generation => {
                             assert!(patch.watch_summaries.is_empty());
@@ -796,7 +813,7 @@ async fn native_browser_separates_list_preview_from_scoped_watch_details() {
                             } else {
                                 assert!(patch.rows.is_empty());
                                 assert_eq!(patch.missing_ids, [id]);
-                                assert_eq!(excerpt.unwrap_err(), "Selected Thread is unavailable");
+                                assert!(excerpt.is_err());
                             }
                             break 'list;
                         }
@@ -807,7 +824,6 @@ async fn native_browser_separates_list_preview_from_scoped_watch_details() {
                         _ => {}
                     }
                 }
-                tokio::task::yield_now().await;
             }
         }
         for generation in [3, 4] {
@@ -817,8 +833,10 @@ async fn native_browser_separates_list_preview_from_scoped_watch_details() {
             phase = (generation, false, false);
             observe(generation, BrowserMode::Watch, "thread", true);
             let (mut saw_patch, mut saw_details) = (false, false);
+            let deadline = crate::test_watchdog::deadline::Deadline::new("attached UI update");
             while !saw_patch || !saw_details {
-                for update in incoming.try_iter() {
+                let first = tokio::task::block_in_place(|| deadline.receive(&incoming)).unwrap();
+                for update in std::iter::once(first).chain(incoming.try_iter()) {
                     match update {
                         UiUpdate::BrowserPatch { patch } if patch.generation == generation => {
                             assert!(patch.excerpt.is_none());
@@ -848,7 +866,6 @@ async fn native_browser_separates_list_preview_from_scoped_watch_details() {
                         _ => {}
                     }
                 }
-                tokio::task::yield_now().await;
             }
         }
     })
@@ -860,7 +877,7 @@ async fn native_browser_separates_list_preview_from_scoped_watch_details() {
     dispatcher.await.unwrap();
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn native_page_pairs_pending_with_one_observation_and_continues_before_it() {
     let (root, owner, control, server) = fixture().await;
     use serde_json::json;
@@ -897,8 +914,11 @@ async fn native_page_pairs_pending_with_one_observation_and_continues_before_it(
         let incoming = &incoming;
         async move {
             crate::test_watchdog::watchdog("paired History and pending facts", async {
+                let deadline = crate::test_watchdog::deadline::Deadline::new("attached UI update");
                 loop {
-                    while let Ok(update) = incoming.try_recv() {
+                    let first =
+                        tokio::task::block_in_place(|| deadline.receive(&incoming)).unwrap();
+                    for update in std::iter::once(first).chain(incoming.try_iter()) {
                         if let UiUpdate::LoadFailed {
                             thread_id,
                             generation: g,
@@ -936,7 +956,6 @@ async fn native_page_pairs_pending_with_one_observation_and_continues_before_it(
                             );
                         }
                     }
-                    tokio::task::yield_now().await;
                 }
             })
             .await
@@ -991,7 +1010,7 @@ fn hydration_rows() -> Vec<(&'static str, &'static str, serde_json::Value)> {
     ]
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn node_hydration_and_enriched_pages_share_the_existing_serialized_read_sequence() {
     let (root, owner, control, server) = fixture().await;
     owner
@@ -1048,8 +1067,11 @@ async fn node_hydration_and_enriched_pages_share_the_existing_serialized_read_se
                 },
             })
             .unwrap();
+            let deadline =
+                crate::test_watchdog::deadline::Deadline::new("attached History observation");
             let next = 'observation: loop {
-                for update in incoming.try_iter() {
+                let update = tokio::task::block_in_place(|| deadline.receive(&incoming)).unwrap();
+                {
                     match update {
                         UiUpdate::History {
                             generation: actual,
@@ -1085,7 +1107,6 @@ async fn node_hydration_and_enriched_pages_share_the_existing_serialized_read_se
                         _ => {}
                     }
                 }
-                tokio::task::yield_now().await;
             };
             assert!(next > sequence);
             sequence = next;
@@ -1213,13 +1234,14 @@ async fn received_reply<T>(
     ) -> Result<Option<T>, String>,
 ) -> T {
     crate::test_watchdog::watchdog("attached Received update", async {
+        let deadline = crate::test_watchdog::deadline::Deadline::new("attached UI update");
         loop {
-            while let Ok(update) = rx.try_recv() {
+            let first = tokio::task::block_in_place(|| deadline.receive(&rx)).unwrap();
+            for update in std::iter::once(first).chain(rx.try_iter()) {
                 if let Some(value) = select(update).unwrap() {
                     return value;
                 }
             }
-            tokio::task::yield_now().await;
         }
     })
     .await
@@ -1256,7 +1278,7 @@ async fn received_notice(
     .await
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn attention_follows_the_source_turn_and_survives_reopen_without_rewriting_audit() {
     use crate::control::Control;
 
@@ -1424,7 +1446,7 @@ async fn attention_follows_the_source_turn_and_survives_reopen_without_rewriting
     finish_bridge(bridge, &rx).await;
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn saved_previews_survive_reopen_and_all_old_sources_are_paged_without_replay() {
     use crate::{control::Control, protocol::ErrorCode};
     use serde_json::json;

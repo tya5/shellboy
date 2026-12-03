@@ -256,8 +256,10 @@ async fn f8_usage_shows_the_wire_result_once_and_a_resubmission_reads_again() {
         incoming: &std::sync::mpsc::Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
     ) -> Vec<shellboy_tui::presentation::PresentationField> {
         crate::test_watchdog::watchdog("usage result", async {
+            let deadline = crate::test_watchdog::deadline::Deadline::new("attached UI update");
             loop {
-                while let Ok(update) = incoming.try_recv() {
+                let first = tokio::task::block_in_place(|| deadline.receive(&incoming)).unwrap();
+                for update in std::iter::once(first).chain(incoming.try_iter()) {
                     if let UiUpdate::ScopedManagement { context, update } = update
                         && let UiUpdate::StructuredManagement { fields, .. } = *update
                     {
@@ -265,7 +267,6 @@ async fn f8_usage_shows_the_wire_result_once_and_a_resubmission_reads_again() {
                         return fields;
                     }
                 }
-                tokio::task::yield_now().await;
             }
         })
         .await
@@ -386,7 +387,7 @@ async fn slow_usage_trigger_and_scope_follow_existing_owner_request_workers_with
     );
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn ordinary_thread_selection_and_explicit_usage_return_their_scoped_results() {
     use crate::protocol::{Command, UsageGetArgs};
     let (root, owner, control, server) = fixture().await;
@@ -409,8 +410,10 @@ async fn ordinary_thread_selection_and_explicit_usage_return_their_scoped_result
         })
         .unwrap();
         crate::test_watchdog::watchdog("selected Thread details", async {
+            let deadline = crate::test_watchdog::deadline::Deadline::new("attached UI update");
             loop {
-                while let Ok(update) = incoming.try_recv() {
+                let first = tokio::task::block_in_place(|| deadline.receive(&incoming)).unwrap();
+                for update in std::iter::once(first).chain(incoming.try_iter()) {
                     if let UiUpdate::Thread {
                         details,
                         generation: reply,
@@ -423,7 +426,6 @@ async fn ordinary_thread_selection_and_explicit_usage_return_their_scoped_result
                         return;
                     }
                 }
-                tokio::task::yield_now().await;
             }
         })
         .await
@@ -443,8 +445,10 @@ async fn ordinary_thread_selection_and_explicit_usage_return_their_scoped_result
     })
     .unwrap();
     crate::test_watchdog::watchdog("explicit scoped usage", async {
+        let deadline = crate::test_watchdog::deadline::Deadline::new("attached UI update");
         loop {
-            while let Ok(update) = incoming.try_recv() {
+            let first = tokio::task::block_in_place(|| deadline.receive(&incoming)).unwrap();
+            for update in std::iter::once(first).chain(incoming.try_iter()) {
                 if let UiUpdate::ScopedManagement {
                     context: scope,
                     update,
@@ -458,7 +462,6 @@ async fn ordinary_thread_selection_and_explicit_usage_return_their_scoped_result
                     return;
                 }
             }
-            tokio::task::yield_now().await;
         }
     })
     .await
@@ -540,8 +543,10 @@ mod pinned_tool {
         crate::test_watchdog::watchdog(
         "changed refreshes a pinned tool outside the latest fifty nodes without reloading its body",
         async {
+            let deadline = crate::test_watchdog::deadline::Deadline::new("attached UI update");
             loop {
-                while let Ok(update) = incoming.try_recv() {
+                let first = tokio::task::block_in_place(|| deadline.receive(&incoming)).unwrap();
+                for update in std::iter::once(first).chain(incoming.try_iter()) {
                     initial_history_reads += usize::from(
                         matches!(&update,UiUpdate::History{thread_id,..} if thread_id=="thread"),
                     );
@@ -556,7 +561,6 @@ mod pinned_tool {
                 {
                     break;
                 }
-                tokio::task::yield_now().await;
             }
         },
     )
@@ -567,8 +571,10 @@ mod pinned_tool {
         }
         let mut required_window_reads = 0;
         crate::test_watchdog::watchdog("changed refreshes a pinned tool outside the latest fifty nodes without reloading its body", async {
+        let deadline = crate::test_watchdog::deadline::Deadline::new("attached UI update");
         loop {
-            while let Ok(update) = incoming.try_recv() {
+            let first = tokio::task::block_in_place(|| deadline.receive(&incoming)).unwrap();
+            for update in std::iter::once(first).chain(incoming.try_iter()) {
                 required_window_reads+=usize::from(matches!(&update,UiUpdate::HistoryWindow{nodes,..} if nodes.iter().any(|n|n.node_id=="call-node")));
                 ui.apply(update);
                 for action in ui.take_deferred_actions() {
@@ -583,7 +589,6 @@ mod pinned_tool {
             {
                 break;
             }
-            tokio::task::yield_now().await;
         }
     })
     .await
@@ -639,8 +644,10 @@ mod pinned_tool {
         crate::test_watchdog::watchdog(
         "changed refreshes a pinned tool outside the latest fifty nodes without reloading its body",
         async {
+            let deadline = crate::test_watchdog::deadline::Deadline::new("attached UI update");
             loop {
-                while let Ok(update) = incoming.try_recv() {
+                let first = tokio::task::block_in_place(|| deadline.receive(&incoming)).unwrap();
+                for update in std::iter::once(first).chain(incoming.try_iter()) {
                     ui.apply(update);
                     for action in ui.take_deferred_actions() {
                         sender.try_send(action).unwrap();
@@ -663,7 +670,6 @@ mod pinned_tool {
                 {
                     break;
                 }
-                tokio::task::yield_now().await;
             }
         },
     )
@@ -717,8 +723,12 @@ mod pinned_tool {
             let incoming = &incoming;
             async move {
                 crate::test_watchdog::watchdog("attached pinned History read", async {
+                    let deadline =
+                        crate::test_watchdog::deadline::Deadline::new("attached UI update");
                     loop {
-                        while let Ok(update) = incoming.try_recv() {
+                        let first =
+                            tokio::task::block_in_place(|| deadline.receive(&incoming)).unwrap();
+                        for update in std::iter::once(first).chain(incoming.try_iter()) {
                             match &update {
                                 UiUpdate::HistoryWindow {
                                     generation: actual, ..
@@ -734,7 +744,6 @@ mod pinned_tool {
                                 _ => {}
                             }
                         }
-                        tokio::task::yield_now().await;
                     }
                 })
                 .await
@@ -822,7 +831,7 @@ mod pinned_tool {
     }
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn watch_detail_composes_saved_owner_facts_over_ipc() {
     use crate::tui_attached_fixture::unbound_fixture;
     use crate::{
@@ -933,8 +942,11 @@ async fn watch_detail_composes_saved_owner_facts_over_ipc() {
             crate::test_watchdog::watchdog("attached Watch observation", async {
                 let mut patch = None;
                 let mut detail = None;
+                let deadline = crate::test_watchdog::deadline::Deadline::new("attached UI update");
                 loop {
-                    while let Ok(update) = incoming.try_recv() {
+                    let first =
+                        tokio::task::block_in_place(|| deadline.receive(&incoming)).unwrap();
+                    for update in std::iter::once(first).chain(incoming.try_iter()) {
                         match update {
                             UiUpdate::BrowserPatch { patch: value }
                                 if value.generation == generation =>
@@ -962,7 +974,6 @@ async fn watch_detail_composes_saved_owner_facts_over_ipc() {
                     {
                         return (patch, detail);
                     }
-                    tokio::task::yield_now().await;
                 }
             })
             .await
@@ -1097,8 +1108,10 @@ mod current_view {
         })
         .unwrap();
         crate::test_watchdog::watchdog("attached CurrentView refresh", async {
+            let deadline = crate::test_watchdog::deadline::Deadline::new("attached UI update");
             loop {
-                for update in incoming.try_iter() {
+                let first = tokio::task::block_in_place(|| deadline.receive(&incoming)).unwrap();
+                for update in std::iter::once(first).chain(incoming.try_iter()) {
                     match &update {
                         UiUpdate::CurrentView {
                             generation: seen,
@@ -1113,7 +1126,6 @@ mod current_view {
                         _ => {}
                     }
                 }
-                tokio::task::yield_now().await;
             }
         })
         .await
@@ -1220,7 +1232,7 @@ mod current_view {
         tx.execute("INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,run_id,turn_id,state,created_at,path_admission)VALUES(?1,?1,'{\"kind\":\"external_cli\",\"label\":\"human\"}','t',?1,'r','u',?2,?4,?3)",rusqlite::params![id,if admitted {"applied"}else{"held"},if admitted {"admitted"}else{"unadmitted"},at])?;
         Ok(())
     }
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn pending_automatic_title_does_not_claim_selected_path_admission() {
         let root = tempfile::tempdir().unwrap();
         let (owner, control, server) = served(&root).await;
@@ -1298,8 +1310,10 @@ mod current_view {
         generation: u64,
     ) -> shellboy_tui::activity_model::ActivitySnapshot<ContentFilterFacts> {
         crate::test_watchdog::watchdog("attached selected activity", async {
+            let deadline = crate::test_watchdog::deadline::Deadline::new("attached UI update");
             loop {
-                for update in incoming.try_iter() {
+                let first = tokio::task::block_in_place(|| deadline.receive(&incoming)).unwrap();
+                for update in std::iter::once(first).chain(incoming.try_iter()) {
                     match update {
                         UiUpdate::Activity {
                             generation: seen,
@@ -1314,7 +1328,6 @@ mod current_view {
                         _ => {}
                     }
                 }
-                tokio::task::yield_now().await;
             }
         })
         .await
