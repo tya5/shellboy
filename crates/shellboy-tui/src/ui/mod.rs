@@ -37,9 +37,6 @@ mod composer;
 mod details;
 pub mod live_work;
 pub(crate) use shellboy_tui::region;
-pub mod thread_patch {
-    pub use shellboy_tui::thread_patch::BrowserPatch;
-}
 #[path = "watch_mount.rs"]
 pub mod watch;
 pub use details::{DetailSourceFacts, DetailSourceSnapshot};

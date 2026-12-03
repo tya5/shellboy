@@ -1,7 +1,6 @@
 //! Thread-list presentation; previews use the same Markdown parser as history.
 use super::popup;
 use super::theme;
-use super::thread_patch::BrowserPatch;
 use super::watch::{
     BrowserMode, PreparedWatchDetail, WatchActionKind, WatchActionTarget, WatchPageInfo,
     WatchState, WatchSummary,
@@ -19,6 +18,7 @@ use ratatui::{
 };
 use shellboy_protocol::thread_reply::ThreadSummary;
 use shellboy_tui::markdown::plain_preview;
+use shellboy_tui::thread_patch::BrowserPatch;
 use shellboy_tui::ui_action::UiAction;
 #[cfg(test)]
 use shellboy_tui::ui_update::UiUpdate;
@@ -4482,7 +4482,8 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn independent_serve_browser_close_keeps_owner_until_explicit_shutdown() {
-        use crate::{frontend::browser::NativeBrowser, protocol::ThreadListArgs};
+        use crate::{protocol::ThreadListArgs, tui_host::SelectedOwner};
+        use shellboy_tui::selected_browser::Browser;
         use tokio_util::sync::CancellationToken;
         crate::test_watchdog::watchdog("independent serve browser", async {
             let root = tempfile::tempdir().unwrap();
@@ -4518,15 +4519,15 @@ mod tests {
             let (instance, mut events, serve) = start(&data, "wire-thread", "Independent owner thread").await;
             let (other_instance, mut other_events, other_serve) = start(&other, "other-thread", "Other owner thread").await;
             assert_ne!(instance, other_instance);
-            let wrong_owner = NativeBrowser::new(&data, &other_instance);
+            let wrong_owner = Browser::from_owner(SelectedOwner::new(&data, &other_instance));
             assert_eq!(wrong_owner.list(Default::default(), &CancellationToken::new()).await.unwrap_err().code, crate::protocol::ErrorCode::ProtocolMismatch);
             let stop = CancellationToken::new();
             let other_stop = CancellationToken::new();
-            let other_browser = NativeBrowser::new(&other, &other_instance);
+            let other_browser = Browser::from_owner(SelectedOwner::new(&other, &other_instance));
             let page = other_browser.list(Default::default(), &other_stop).await.unwrap();
             assert_eq!(page.items.iter().map(|row| row.thread_id.as_str()).collect::<Vec<_>>(), ["other-thread"]);
             {
-                let client = NativeBrowser::new(&data, &instance);
+                let client = Browser::from_owner(SelectedOwner::new(&data, &instance));
                 let page = client.list(ThreadListArgs::default(), &stop).await.unwrap();
                 assert_eq!(page.items.iter().map(|row| row.thread_id.as_str()).collect::<Vec<_>>(), ["wire-thread"]);
                 let exact = client.list(ThreadListArgs { thread_ids: Some(vec!["other-thread".into(), "wire-thread".into()]), ..Default::default() }, &stop).await.unwrap().items;
@@ -4549,7 +4550,7 @@ mod tests {
                 assert_eq!(client.set_archived("wire-thread".into(), false).await.unwrap(), 1);
                 stop.cancel();
             }
-            let again = NativeBrowser::new(&data, &instance).list(Default::default(), &CancellationToken::new()).await.unwrap();
+            let again = Browser::from_owner(SelectedOwner::new(&data, &instance)).list(Default::default(), &CancellationToken::new()).await.unwrap();
             assert_eq!(again.items[0].thread_id, "wire-thread");
             assert!(!serve.is_finished());
             assert!(crate::ipc::shutdown_owner(&data, None).await.unwrap().ok);

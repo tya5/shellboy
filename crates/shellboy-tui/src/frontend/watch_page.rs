@@ -39,7 +39,7 @@ pub async fn read<H: Host>(
         _ = stop.cancelled() => return Err(H::error(ErrorCode::InvalidState, "Watch page observation closed")),
         permit = progress_slots.acquire_owned() => permit.map_err(|_| H::error(ErrorCode::InvalidState, "Watch page admission closed"))?,
     };
-    let native = Browser::<H>::new(owner.data_dir, owner.instance);
+    let native = Browser::from_owner(*owner);
     let page = native.list(args, &stop).await?;
     drop(_permit);
     let continuation_limited = page.items.is_empty() && page.next_cursor.is_some();
