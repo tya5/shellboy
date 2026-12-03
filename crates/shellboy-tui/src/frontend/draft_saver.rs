@@ -285,7 +285,10 @@ mod tests {
                 .await
                 .unwrap();
                 let mut originals = HashMap::new();
-                let mut ui = crate::ui::UiState::new(&control.store.config, root.path().into());
+                let mut ui = shellboy_tui::ui::UiState::<crate::tui_terminal::Native>::new(
+                    &control.store.config,
+                    root.path().into(),
+                );
                 ui.select_thread("thread-0".into());
                 ui.insert("UI source 🦀 e\u{301}（保持）", false);
                 let ui_before = serde_json::to_value(&ui.view().draft).unwrap();

@@ -70,8 +70,6 @@ pub mod tui_termination;
 pub(crate) mod tool_description;
 #[doc(hidden)]
 pub mod trace_slot;
-#[path = "../crates/shellboy-tui/src/ui/mod.rs"]
-pub mod ui;
 
 mod usage;
 
@@ -86,7 +84,8 @@ pub(crate) mod thread_observation;
 
 #[cfg(test)]
 mod shared_ui_message_tests {
-    use crate::{shared::startup::UiLanguage, ui::i18n::local};
+    use shellboy_protocol::startup::UiLanguage;
+    use shellboy_tui::i18n::local;
 
     #[test]
     fn fixed_messages_are_available_outside_ui_and_evaluate_language_once() {

@@ -2,8 +2,9 @@
 use crate::protocol::ApiError;
 use crate::protocol::*;
 use crate::shared::content_filter::ContentFilterFacts;
-use crate::{shared::startup::UiLanguage, ui::i18n};
 use serde_json::Value;
+use shellboy_protocol::startup::UiLanguage;
+use shellboy_tui::i18n;
 use shellboy_tui::presentation::{self, PresentationField};
 use shellboy_tui::ui_update::UiUpdate;
 use std::mem::size_of;
@@ -95,7 +96,7 @@ pub(super) fn completion_text(
             UiLanguage::En => format!("Admission result: failed ({})", error.message),
         },
     };
-    let separator = crate::ui::text_width::glyphs::separator();
+    let separator = shellboy_tui::text_width::glyphs::separator();
     match language {
         UiLanguage::Ja => format!("{status}{separator}{title}{separator}照会ID {id}"),
         UiLanguage::En => format!("{status}{separator}{title}{separator}Request ID {id}"),
@@ -354,20 +355,22 @@ fn work_report(language: UiLanguage, safe: Value, budget: usize) -> Report {
                 })
                 .as_ref()
                 .and_then(presentation::revisit_label)
-                .map(|label| crate::ui::text_width::glyphs::formatted!(" · {label}", " | {label}"))
+                .map(|label| {
+                    shellboy_tui::text_width::glyphs::formatted!(" · {label}", " | {label}")
+                })
                 .unwrap_or_default();
             let marker = match text(item, "state").as_str() {
-                "failed" | "incomplete" => crate::ui::text_width::glyphs::select("×", "x"),
+                "failed" | "incomplete" => shellboy_tui::text_width::glyphs::select("×", "x"),
                 "completed" | "exited" | "applied" => "✓",
                 "held" | "recovery_wait" => "◷",
-                _ => crate::ui::text_width::glyphs::select("●", "*"),
+                _ => shellboy_tui::text_width::glyphs::select("●", "*"),
             };
             fields.push(PresentationField {
                 value_omitted: false,
                 omission: None,
                 display: None,
                 key: format!("/items/{index}"),
-                label: crate::ui::text_width::glyphs::formatted!(
+                label: shellboy_tui::text_width::glyphs::formatted!(
                     "{marker} {} · {}",
                     "{marker} {} | {}",
                     match text(item, "kind").as_str() {
@@ -382,7 +385,7 @@ fn work_report(language: UiLanguage, safe: Value, budget: usize) -> Report {
                     },
                     presentation::fields::state_label_for(&text(item, "state"), language)
                 ),
-                value: crate::ui::text_width::glyphs::formatted!(
+                value: shellboy_tui::text_width::glyphs::formatted!(
                     "{title} · {short} · {}{revisit}",
                     "{title} | {short} | {}{revisit}",
                     presentation::fields::local_time(&text(item, "activity_at"))
@@ -750,11 +753,11 @@ fn index_preview_text_in(language: UiLanguage, value: &Value) -> String {
     }
     lines.push(
         match language {
-            UiLanguage::Ja => crate::ui::text_width::glyphs::select(
+            UiLanguage::Ja => shellboy_tui::text_width::glyphs::select(
                 "API未送信 · 金額は未見積",
                 "API未送信 | 金額は未見積",
             ),
-            UiLanguage::En => crate::ui::text_width::glyphs::select(
+            UiLanguage::En => shellboy_tui::text_width::glyphs::select(
                 "No API request sent · Cost not estimated",
                 "No API request sent | Cost not estimated",
             ),

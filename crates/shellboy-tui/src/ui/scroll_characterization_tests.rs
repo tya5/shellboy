@@ -8,11 +8,12 @@
 //! The six initially doubtful cases now encode reviewed behaviour; the adopted
 //! reasons and per-case measurements are recorded in docs/design/tui-scrolling.md.
 use super::*;
+#[cfg(test)]
 use crate::client_operation::ClientOperation;
+use crate::ui_action::UiAction;
+use crate::ui_update::UiUpdate;
 use crossterm::event::{Event, KeyEvent, MouseEvent, MouseEventKind};
 use ratatui::{Terminal, backend::TestBackend};
-use shellboy_tui::ui_action::UiAction;
-use shellboy_tui::ui_update::UiUpdate;
 
 const THREAD: &str = "scroll-test";
 

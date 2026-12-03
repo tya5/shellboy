@@ -1,5 +1,5 @@
 use super::{Config, UiState, overlay::Overlay};
-use shellboy_tui::{
+use crate::{
     key_hints::{Cache, Context, detail_footer_for},
     key_vocabulary::{Action, readonly_key},
 };
@@ -7,7 +7,7 @@ use shellboy_tui::{
 #[cfg(test)]
 mod tests {
     use super::*;
-    use shellboy_tui::text_width::UnicodeWidthStr;
+    use crate::text_width::UnicodeWidthStr;
     #[test]
     fn hint_glyphs_follow_width_without_changing_bindings() {
         use crate::ui::text_width::{self, UnicodeWidthStr};
@@ -137,9 +137,9 @@ mod tests {
             Context::Selection,
             Context::Original { next: true },
             Context::Popup,
-            Context::Form(shellboy_tui::key_hints::EnterVerb::Display),
-            Context::Form(shellboy_tui::key_hints::EnterVerb::Execute),
-            Context::Form(shellboy_tui::key_hints::EnterVerb::Send),
+            Context::Form(crate::key_hints::EnterVerb::Display),
+            Context::Form(crate::key_hints::EnterVerb::Execute),
+            Context::Form(crate::key_hints::EnterVerb::Send),
         ] {
             let cache = Cache::default();
             for width in 0..180 {
@@ -231,7 +231,7 @@ mod tests {
     }
     #[test]
     fn form_cache_tracks_catalogue_verb_and_never_uses_the_composer_send_binding() {
-        use shellboy_tui::key_hints::EnterVerb;
+        use crate::key_hints::EnterVerb;
         let cache = Cache::default();
         let mut config = Config::default();
         config.ui.language = shellboy_protocol::startup::UiLanguage::Ja;

@@ -1,9 +1,10 @@
 #[path = "../../branch_panel/test_facts.rs"]
 mod test_facts;
+#[cfg(test)]
 use crate::client_operation::ClientOperation;
+use crate::ui_action::UiAction;
+use crate::ui_update::UiUpdate;
 use crossterm::event::KeyCode;
-use shellboy_tui::ui_action::UiAction;
-use shellboy_tui::ui_update::UiUpdate;
 use test_facts::{key, sample};
 
 use crate::protocol::Command;
@@ -165,7 +166,7 @@ fn prune_opens_the_existing_form_with_the_dry_run_and_the_branch_tip() {
     let (kind, values) = operations
         .open_form_values(&["thread", "before", "dry_run"])
         .expect("form is open");
-    assert_eq!(kind, shellboy_tui::operation_kind::OpKind::ThreadPrune);
+    assert_eq!(kind, crate::operation_kind::OpKind::ThreadPrune);
     assert_eq!(values, ["a", "tip-a", "true"]);
 }
 

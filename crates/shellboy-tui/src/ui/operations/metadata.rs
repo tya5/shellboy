@@ -17,7 +17,7 @@ impl<H: Host> Form<H> {
             operation_for(self.operation).enter_verb(self.effect()),
         ))
     }
-    fn origin(&self, field: &shellboy_tui::operation_kind::FormFieldMetadata) -> &'static str {
+    fn origin(&self, field: &crate::operation_kind::FormFieldMetadata) -> &'static str {
         if !self.follows_current && field.reference_origin {
             local!(
                 self.language,
@@ -30,7 +30,7 @@ impl<H: Host> Form<H> {
     }
     pub(super) fn field_hint_with(
         &self,
-        metadata: Option<&shellboy_tui::operation_kind::FormFieldMetadata>,
+        metadata: Option<&crate::operation_kind::FormFieldMetadata>,
     ) -> String {
         use shellboy_protocol::startup::UiLanguage;
         let language = self.language;
@@ -195,7 +195,7 @@ impl<H: Host> Form<H> {
             help.arguments
                 .into_iter()
                 .map(|(spelling, repeat, takes_value, default)| {
-                    Line::from(shellboy_tui::command_diagnostics::argument_help(
+                    Line::from(crate::command_diagnostics::argument_help(
                         language,
                         spelling,
                         repeat,
@@ -211,13 +211,13 @@ impl<H: Host> Form<H> {
             "Owner and configuration paths are fixed to the selection used to start this TUI."
         )));
         lines.extend(help.globals.into_iter().map(|(spelling, label, meaning)| {
-            Line::from(shellboy_tui::command_diagnostics::global_argument_help(
+            Line::from(crate::command_diagnostics::global_argument_help(
                 spelling, label, meaning,
             ))
         }));
         lines.push(Line::from(help.receipt));
         lines.push(Line::from(help.confirmation));
-        lines.extend(shellboy_tui::command_diagnostics::operation_alias_help(
+        lines.extend(crate::command_diagnostics::operation_alias_help(
             help.aliases.into_iter().map(|path| path.join(" ")),
             language,
         ));
@@ -257,7 +257,7 @@ mod paired_message_tests {
         {
             for language in [UiLanguage::Ja, UiLanguage::En] {
                 let (label, meaning) = argument.localized(language);
-                let rendered = shellboy_tui::command_diagnostics::global_argument_help(
+                let rendered = crate::command_diagnostics::global_argument_help(
                     argument.spelling,
                     label,
                     meaning,

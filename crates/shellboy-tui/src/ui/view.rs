@@ -1,23 +1,23 @@
 //! One Thread generation's source windows and navigation. No I/O or new workers.
 use super::*;
+use crate::host::Host;
 #[cfg(test)]
 use crate::protocol::ApiError;
+use crate::queue_model::PendingMessages;
 #[cfg(test)]
 use crate::shared::content_filter::ContentFilterFacts;
-use shellboy_tui::host::Host;
-use shellboy_tui::queue_model::PendingMessages;
-use shellboy_tui::ui_action::UiAction;
-use shellboy_tui::ui_update::ReceiptStatus;
+use crate::ui_action::UiAction;
+use crate::ui_update::ReceiptStatus;
 #[cfg(test)]
-use shellboy_tui::ui_update::UiUpdate;
-use shellboy_tui::{context_bar::ContextUsage, selection::ToolObservation};
+use crate::ui_update::UiUpdate;
+use crate::{context_bar::ContextUsage, selection::ToolObservation};
 
 mod navigation;
 pub use navigation::Navigation;
 pub(super) use navigation::{NavEvent, ReadEvent};
 
 #[derive(Debug)]
-pub struct ThreadView<H: Host = crate::tui_terminal::Native> {
+pub struct ThreadView<H: Host> {
     pub(super) language: shellboy_protocol::startup::UiLanguage,
     pub(super) palette: theme::Palette,
     pub(super) describe_calls: bool,
@@ -26,8 +26,8 @@ pub struct ThreadView<H: Host = crate::tui_terminal::Native> {
     pub(super) operation_notice: Option<history_interaction::OperationNotice<H::Error>>,
     pub(super) activity: activity::ActivityView<H::ContentFilterFacts>,
     pub(super) live_work: live_work::LiveWorkView,
-    pub(super) held_input: shellboy_tui::region::RegionState<held_input::HeldKey>,
-    pub(super) awaiting_human: shellboy_tui::region::RegionState<String>,
+    pub(super) held_input: crate::region::RegionState<held_input::HeldKey>,
+    pub(super) awaiting_human: crate::region::RegionState<String>,
     pub thread_id: Option<String>,
     pub cwd: PathBuf,
     pub agents_path: String,
@@ -354,7 +354,7 @@ impl<H: Host> ThreadView<H> {
         language: shellboy_protocol::startup::UiLanguage,
         palette: theme::Palette,
         describe_calls: bool,
-        defaults: shellboy_tui::host::ModelDefaults,
+        defaults: crate::host::ModelDefaults,
     ) -> Self {
         let mut live_work = super::live_work::LiveWorkView::default();
         live_work.set_language(language);
@@ -482,7 +482,7 @@ impl<H: Host> ThreadView<H> {
     // A typed, closed result's rendered rows do not depend on its hidden output.
     // Mixed/prose sources and expanded/error previews still need body windows.
     pub(super) fn closed_tool_source(&self, node: &UiNode) -> bool {
-        node.presentation.kind == shellboy_tui::presentation::PresentationKind::ToolResult
+        node.presentation.kind == crate::presentation::PresentationKind::ToolResult
             && !node.presentation.blocks.is_empty()
             && node
                 .presentation
@@ -593,7 +593,7 @@ impl<H: Host> ThreadView<H> {
 }
 
 impl<H: Host> ThreadView<H> {
-    fn accepts_preview(&self, source: &shellboy_tui::presentation::PreviewSource) -> bool {
+    fn accepts_preview(&self, source: &crate::presentation::PreviewSource) -> bool {
         self.saved_tail
             .as_ref()
             .is_none_or(|(_, _, tail)| tail == &source.input_through_node_id)
@@ -726,7 +726,7 @@ impl<H: Host> ThreadView<H> {
         revision: u64,
         total: u64,
     ) {
-        use shellboy_tui::presentation::{BlockKind, ToolReasonKind};
+        use crate::presentation::{BlockKind, ToolReasonKind};
         self.observe_saved_tail(nodes, first, revision, total);
         let Some((previous_revision, ordinal, id)) = self.notice_anchor.as_ref() else {
             if let Some((_, _, Some(id))) = &self.saved_tail {
@@ -770,8 +770,7 @@ impl<H: Host> ThreadView<H> {
             })
         });
         if let Some(tool) = found {
-            self.status =
-                shellboy_tui::presentation::messages::tool_heading(tool, false, self.language);
+            self.status = crate::presentation::messages::tool_heading(tool, false, self.language);
             self.promote_status_notice(super::history_interaction::NoticeKind::Info);
         }
         if let Some(node) = nodes.last() {
@@ -1774,7 +1773,7 @@ impl<H: Host> ThreadView<H> {
                 .draft
                 .text
                 .len()
-                .saturating_add(shellboy_tui::draft_editor::MARKER.len())
+                .saturating_add(crate::draft_editor::MARKER.len())
                 > limit
         {
             self.status = super::i18n::local!(
@@ -1982,7 +1981,7 @@ impl<H: Host> ThreadView<H> {
         if let Some(item) = &self.history_focus_item {
             bytes += size_of::<history_items::ItemRegion>()
                 + 2 * size_of::<usize>()
-                + shellboy_tui::history_items::key_bytes(&item.key)
+                + crate::history_items::key_bytes(&item.key)
                 + string_vec_bytes(&item.source_node_ids)
                 + item.primary_node_id.capacity()
                 + item.outcome.capacity()
@@ -2409,16 +2408,17 @@ mod identical_projection_tests {
                         changed.base_char_offset = 1;
                         changed.total_chars += 1;
                     }
-                    _ => changed.presentation.blocks.push(
-                        shellboy_tui::presentation::PresentationBlock {
-                            rendered: Some(shellboy_tui::presentation::RenderedMarkdown {
+                    _ => changed
+                        .presentation
+                        .blocks
+                        .push(crate::presentation::PresentationBlock {
+                            rendered: Some(crate::presentation::RenderedMarkdown {
                                 width: 35,
                                 lines: vec![],
                                 omitted: false,
                             }),
                             ..Default::default()
-                        },
-                    ),
+                        }),
                 }
                 crate::frontend::stream_metrics::seal(&mut changed);
             }
@@ -2988,8 +2988,8 @@ impl<H: Host> ThreadView<H> {
             node.role = "received_response".into();
             // Saved Turn state is not part of StreamSettled. Keep the paid
             // preview neutral until its DB projection confirms recovery_wait.
-            node.presentation.kind = shellboy_tui::presentation::PresentationKind::Event;
-            node.presentation.event_class = shellboy_tui::presentation::EventClass::Change;
+            node.presentation.kind = crate::presentation::PresentationKind::Event;
+            node.presentation.event_class = crate::presentation::EventClass::Change;
             node.presentation.title = if kind == "model_stream_observation" {
                 crate::ui::text_width::glyphs::localized!(
                     self.language,
@@ -3084,7 +3084,7 @@ mod received_tests {
     use super::*;
     #[test]
     fn anchored_received_preview_refreshes_state_color_without_replacing_its_body_window() {
-        use shellboy_tui::presentation::{EventClass, PresentationField, PresentationKind};
+        use crate::presentation::{EventClass, PresentationField, PresentationKind};
         let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
         ui.select_thread("t".into());
         let generation = ui.view().generation;
@@ -3096,7 +3096,7 @@ mod received_tests {
             base_char_offset: 100,
             total_chars: 200,
             reasoning_ranges: vec![(100, 102)],
-            presentation: shellboy_tui::presentation::project_stream_window(
+            presentation: crate::presentation::project_stream_window(
                 "cached body window",
                 100,
                 &[(100, 102)],
@@ -3135,7 +3135,7 @@ mod received_tests {
                 role: "received_response".into(),
                 text: "different leading window".into(),
                 total_chars: 200,
-                presentation: shellboy_tui::presentation::project_stream_window(
+                presentation: crate::presentation::project_stream_window(
                     "different leading window",
                     0,
                     &[],
@@ -3520,7 +3520,7 @@ mod received_tests {
             base_char_offset: 0,
             total_chars: 4,
             reasoning_ranges: vec![],
-            presentation: shellboy_tui::presentation::project_stream_window("受信本文", 0, &[], 80),
+            presentation: crate::presentation::project_stream_window("受信本文", 0, &[], 80),
             ack: None,
         });
         ui.apply(UiUpdate::StreamSettled {
@@ -3540,11 +3540,11 @@ mod received_tests {
         );
         assert_eq!(
             ui.view().nodes()[0].presentation.kind,
-            shellboy_tui::presentation::PresentationKind::Event
+            crate::presentation::PresentationKind::Event
         );
         assert_eq!(
             ui.view().nodes()[0].presentation.event_class,
-            shellboy_tui::presentation::EventClass::Change
+            crate::presentation::EventClass::Change
         );
         ui.apply(UiUpdate::Stream {
             thread_id: "t".into(),
@@ -3801,8 +3801,8 @@ mod body_accounting_tests {
         node.presentation.projection_stamp = Some([7; 32]);
         node.presentation
             .blocks
-            .push(shellboy_tui::presentation::PresentationBlock {
-                tool: Some(shellboy_tui::presentation::ToolPresentation::default()),
+            .push(crate::presentation::PresentationBlock {
+                tool: Some(crate::presentation::ToolPresentation::default()),
                 ..Default::default()
             });
         view.nodes.push(node);
@@ -4088,7 +4088,7 @@ mod retention_regressions {
     }
     #[test]
     fn discarded_failed_raw_previews_cannot_move_the_retained_tool_body() {
-        use shellboy_tui::presentation::{
+        use crate::presentation::{
             BlockKind, OutputStream, PresentationBlock, PresentationField, PresentationKind,
         };
         for (read, rebase) in [(9, false), (11, true)] {

@@ -1,11 +1,12 @@
 //! UI input ownership, derived from existing overlay state without replacing stacking.
 use super::i18n::local;
 use super::*;
-use crate::client_operation::ClientOperation;
-use shellboy_tui::key_matches::unbound;
-use shellboy_tui::ui_action::UiAction;
 #[cfg(test)]
-use shellboy_tui::ui_update::UiUpdate;
+use crate::client_operation::ClientOperation;
+use crate::key_matches::unbound;
+use crate::ui_action::UiAction;
+#[cfg(test)]
+use crate::ui_update::UiUpdate;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Overlay {
     Shutdown,
@@ -107,8 +108,8 @@ impl<H: Host> UiState<H> {
         }
         if self.active == input_owner && self.view().navigation.follow() != follow_before {
             let view = self.view();
-            self.trace_history(shellboy_tui::ui_diagnostics::UiHistoryTrace {
-                reason: shellboy_tui::ui_diagnostics::UiHistoryReason::UserFollow,
+            self.trace_history(crate::ui_diagnostics::UiHistoryTrace {
+                reason: crate::ui_diagnostics::UiHistoryReason::UserFollow,
                 generation: view.generation,
                 view_revision: view.navigation.view_revision,
                 read_revision: view.delivery_read_revision,
@@ -590,7 +591,7 @@ impl<H: Host> UiState<H> {
                 let page = popup::body_area(
                     popup::viewport(self.viewport),
                     self.help_page.context,
-                    shellboy_tui::help_page::footer(H::language(&self.config)),
+                    crate::help_page::footer(H::language(&self.config)),
                     None,
                 )
                 .height
@@ -998,7 +999,7 @@ mod tests {
         );
         assert_eq!(
             ui.hint_context(),
-            key_hints::Context::Form(shellboy_tui::key_hints::EnterVerb::Execute)
+            key_hints::Context::Form(crate::key_hints::EnterVerb::Execute)
         );
     }
     #[test]
@@ -1057,7 +1058,7 @@ mod tests {
             }),
             Overlay::Details => ui.details = Some(details::Details::new(ui.view(), false)),
             Overlay::Operations => {
-                ui.open_operations(Some(shellboy_tui::operation_kind::OpKind::ThreadGet));
+                ui.open_operations(Some(crate::operation_kind::OpKind::ThreadGet));
             }
             Overlay::Models => {
                 let request = ui.open_models("");
@@ -1245,7 +1246,7 @@ mod tests {
                 total_chars: 5,
                 reasoning_ranges: vec![],
                 presentation: NodePresentation {
-                    links: vec![shellboy_tui::presentation::PresentationLink {
+                    links: vec![crate::presentation::PresentationLink {
                         label: "fixture link".into(),
                         url: "https://example.invalid/exact?keep=all".into(),
                         ..Default::default()
@@ -1377,7 +1378,7 @@ mod tests {
         for (width, height) in [(8, 5), (12, 8), (40, 12), (80, 24), (160, 60)] {
             let mut ui = state();
             ui.config.ui.language = shellboy_protocol::startup::UiLanguage::Ja;
-            ui.show_help(shellboy_tui::help_page::Page::info(
+            ui.show_help(crate::help_page::Page::info(
                 "fixture reader",
                 "fixture",
                 format!("{}END_MARKER", "reader row\n".repeat(120)),
@@ -1466,13 +1467,12 @@ mod tests {
         use ratatui::{Terminal, backend::TestBackend};
         for (width, height) in [(1, 1), (7, 24), (80, 4)] {
             let mut ui = state();
-            ui.visible_links
-                .push(shellboy_tui::terminal_links::LinkRegion {
-                    x: 0,
-                    y: 0,
-                    width: 1,
-                    url: "https://example.test/old".into(),
-                });
+            ui.visible_links.push(crate::terminal_links::LinkRegion {
+                x: 0,
+                y: 0,
+                width: 1,
+                url: "https://example.test/old".into(),
+            });
             let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
             terminal.draw(|frame| draw(frame, &mut ui)).unwrap();
             assert!(!ui.dirty, "tiny frame {width}x{height} must settle");

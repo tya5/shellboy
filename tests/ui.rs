@@ -5,9 +5,9 @@ use shellboy::shared::draft::{EditRequestTarget, UiAttachment, ViewAnchor};
 use shellboy::{
     config::{Config, Connection},
     protocol::{ApiError, ErrorCode},
-    ui::*,
 };
 use shellboy_tui::history_node::UiNode;
+use shellboy_tui::ui::*;
 use shellboy_tui::ui_action::ManagementFollow;
 use shellboy_tui::ui_action::UiAction;
 use shellboy_tui::ui_update::{ReceiptStatus, UiUpdate};
@@ -93,16 +93,16 @@ fn argumentless_restore_edits_only_the_current_saved_threads_input_range() {
 fn cwd() -> PathBuf {
     std::env::temp_dir()
 }
-fn state() -> UiState {
-    UiState::new(&Config::default(), cwd())
+fn state() -> UiState<shellboy::tui_terminal::Native> {
+    UiState::<shellboy::tui_terminal::Native>::new(&Config::default(), cwd())
 }
 fn key(code: KeyCode) -> Event {
     Event::Key(KeyEvent::new(code, KeyModifiers::NONE))
 }
-fn enter(ui: &mut UiState) -> Vec<UiAction<ClientOperation>> {
+fn enter(ui: &mut UiState<shellboy::tui_terminal::Native>) -> Vec<UiAction<ClientOperation>> {
     ui.event(key(KeyCode::Enter))
 }
-fn text(ui: &mut UiState, value: &str) {
+fn text(ui: &mut UiState<shellboy::tui_terminal::Native>, value: &str) {
     for ch in value.chars() {
         ui.event(key(KeyCode::Char(ch)));
     }
@@ -131,7 +131,7 @@ fn japanese_receipts_keep_existing_text_for_every_status() {
         for message in [None, Some("raw-日本語")] {
             let mut config = Config::default();
             config.ui.language = shellboy::shared::startup::UiLanguage::Ja;
-            let mut ui = UiState::new(&config, cwd());
+            let mut ui = UiState::<shellboy::tui_terminal::Native>::new(&config, cwd());
             text(&mut ui, "first");
             let (draft_id, revision) = sent(&enter(&mut ui));
             text(&mut ui, "next");
@@ -184,7 +184,7 @@ fn english_receipt_retains_edited_draft_and_raw_message() {
 fn acceptance_clears_only_its_captured_draft() {
     let mut config = Config::default();
     config.ui.language = shellboy::shared::startup::UiLanguage::Ja;
-    let mut ui = UiState::new(&config, cwd());
+    let mut ui = UiState::<shellboy::tui_terminal::Native>::new(&config, cwd());
     text(&mut ui, "first");
     let actions = enter(&mut ui);
     let (draft_id, revision) = sent(&actions);
@@ -366,7 +366,7 @@ fn configurable_keys_and_interrupt_background_quit_are_explicit_actions() {
     let mut config = Config::default();
     config.ui.send_key = "Ctrl+Enter".into();
     config.ui.newline_keys = vec!["Enter".into()];
-    let mut ui = UiState::new(&config, cwd());
+    let mut ui = UiState::<shellboy::tui_terminal::Native>::new(&config, cwd());
     text(&mut ui, "one");
     assert!(enter(&mut ui).is_empty());
     assert_eq!(ui.view().draft.text, "one\n");
@@ -406,7 +406,7 @@ fn commands_on_new_draft_preserve_configuration_and_resolve_paths_without_io() {
             ..Connection::default()
         },
     );
-    let mut ui = UiState::new(&config, cwd());
+    let mut ui = UiState::<shellboy::tui_terminal::Native>::new(&config, cwd());
     text(&mut ui, "/model fixture arbitrary-model");
     assert!(enter(&mut ui).is_empty());
     assert_eq!(ui.view().model.as_deref(), Some("arbitrary-model"));
@@ -469,7 +469,7 @@ fn clipboard_result_is_bound_to_draft_revision_and_does_not_follow_switch() {
 fn test_backend_renders_status_modes_and_native_unicode_cursor() {
     let mut config = Config::default();
     config.ui.language = shellboy::shared::startup::UiLanguage::Ja;
-    let mut ui = UiState::new(&config, cwd());
+    let mut ui = UiState::<shellboy::tui_terminal::Native>::new(&config, cwd());
     ui.insert("日本語😀", false);
     let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
     terminal.draw(|frame| draw(frame, &mut ui)).unwrap();
@@ -490,7 +490,7 @@ fn test_backend_renders_status_modes_and_native_unicode_cursor() {
 fn draft_byte_limit_rejects_whole_paste_and_keeps_original() {
     let mut config = Config::default();
     config.limits.draft_bytes = 8;
-    let mut ui = UiState::new(&config, cwd());
+    let mut ui = UiState::<shellboy::tui_terminal::Native>::new(&config, cwd());
     text(&mut ui, "old");
     ui.event(Event::Paste("日本語".into()));
     assert_eq!(ui.view().draft.text, "old");
@@ -810,7 +810,7 @@ fn unsaved_model_change_preserves_explicit_effort() {
     config
         .connections
         .insert("profile".into(), Connection::default());
-    let mut ui = UiState::new(&config, cwd());
+    let mut ui = UiState::<shellboy::tui_terminal::Native>::new(&config, cwd());
     text(&mut ui, "/effort high");
     enter(&mut ui);
     text(&mut ui, "/model profile different-model");
@@ -916,7 +916,7 @@ fn local_effort_clear_is_sent_as_explicit_empty_value_and_survives_model_change(
             ..Connection::default()
         },
     );
-    let mut ui = UiState::new(&config, cwd());
+    let mut ui = UiState::<shellboy::tui_terminal::Native>::new(&config, cwd());
     assert_eq!(ui.view().effort.as_deref(), Some("high"));
     text(&mut ui, "/effort none");
     enter(&mut ui);
@@ -925,7 +925,7 @@ fn local_effort_clear_is_sent_as_explicit_empty_value_and_survives_model_change(
     text(&mut ui, "request");
     let actions = enter(&mut ui);
     assert!(matches!(&actions[0],UiAction::Send{effort:Some(effort),..}if effort.is_empty()));
-    let mut ui = UiState::new(&config, cwd());
+    let mut ui = UiState::<shellboy::tui_terminal::Native>::new(&config, cwd());
     text(&mut ui, "/effort none");
     enter(&mut ui);
     ui.view_mut().draft.edit = Some(EditRequestTarget {
@@ -1134,7 +1134,7 @@ fn reasoning_metadata_capacity_counts_towards_nonvisible_body_cache() {
     for (capacity, evicted) in [(1, false), (32 * 1024, true)] {
         let mut config = Config::default();
         config.cache.body_bytes = 128 * 1024;
-        let mut ui = UiState::new(&config, cwd());
+        let mut ui = UiState::<shellboy::tui_terminal::Native>::new(&config, cwd());
         ui.select_thread("old".into());
         let generation = ui.view().generation;
         let mut ranges = Vec::with_capacity(capacity);
@@ -1306,7 +1306,7 @@ fn evicted_history_metadata_recovers_previous_and_next_ordinals() {
     let mut config = Config::default();
     // A large replay budget cannot retain UI metadata past body_bytes.
     config.cache.body_bytes = 1;
-    let mut ui = UiState::new(&config, cwd());
+    let mut ui = UiState::<shellboy::tui_terminal::Native>::new(&config, cwd());
     ui.select_thread("thread".into());
     let generation = ui.view().generation;
     ui.apply(UiUpdate::History {
@@ -1394,7 +1394,7 @@ fn evicted_body_keeps_node_identity_and_reloads_at_original_character_offset() {
     let mut config = Config::default();
     // Retain the small navigation metadata after evicting the large bodies.
     config.cache.body_bytes = 512 * 1024;
-    let mut ui = UiState::new(&config, cwd());
+    let mut ui = UiState::<shellboy::tui_terminal::Native>::new(&config, cwd());
     ui.select_thread("thread".into());
     let generation = ui.view().generation;
     ui.apply(UiUpdate::History {
@@ -1469,7 +1469,7 @@ fn evicted_body_keeps_node_identity_and_reloads_at_original_character_offset() {
 fn zero_body_budget_releases_page_allocations_and_preserves_three_working_nodes() {
     let mut config = Config::default();
     config.cache.body_bytes = 0;
-    let mut ui = UiState::new(&config, cwd());
+    let mut ui = UiState::<shellboy::tui_terminal::Native>::new(&config, cwd());
     ui.select_thread("zero".into());
     let key = ui.active.clone();
     let generation = ui.view().generation;
@@ -1953,7 +1953,11 @@ fn scroll_fixture_node(index: usize, body: String) -> UiNode {
         presentation: Default::default(),
     }
 }
-fn scroll_fixture(nodes: Vec<UiNode>, first: u64, total: u64) -> UiState {
+fn scroll_fixture(
+    nodes: Vec<UiNode>,
+    first: u64,
+    total: u64,
+) -> UiState<shellboy::tui_terminal::Native> {
     let mut ui = state();
     ui.select_thread("scroll-fixture".into());
     ui.apply(UiUpdate::History {
@@ -1970,7 +1974,10 @@ fn scroll_fixture(nodes: Vec<UiNode>, first: u64, total: u64) -> UiState {
     });
     ui
 }
-fn scroll_wheel(ui: &mut UiState, up: bool) -> Vec<UiAction<ClientOperation>> {
+fn scroll_wheel(
+    ui: &mut UiState<shellboy::tui_terminal::Native>,
+    up: bool,
+) -> Vec<UiAction<ClientOperation>> {
     use crossterm::event::{MouseEvent, MouseEventKind};
     ui.event(Event::Mouse(MouseEvent {
         kind: if up {
@@ -1983,7 +1990,10 @@ fn scroll_wheel(ui: &mut UiState, up: bool) -> Vec<UiAction<ClientOperation>> {
         modifiers: KeyModifiers::NONE,
     }))
 }
-fn scroll_cells(ui: &mut UiState, terminal: &mut Terminal<TestBackend>) -> Vec<String> {
+fn scroll_cells(
+    ui: &mut UiState<shellboy::tui_terminal::Native>,
+    terminal: &mut Terminal<TestBackend>,
+) -> Vec<String> {
     terminal.draw(|frame| draw(frame, ui)).unwrap();
     let buffer = terminal.backend().buffer();
     (2..buffer.area.height - 8)
@@ -2732,7 +2742,7 @@ fn zero_cache_navigation_converges_across_many_unknown_nodes_without_pin_growth(
         .collect::<Vec<_>>();
     let mut config = Config::default();
     config.cache.body_bytes = 0;
-    let mut actual = UiState::new(&config, cwd());
+    let mut actual = UiState::<shellboy::tui_terminal::Native>::new(&config, cwd());
     actual.select_thread("scroll-fixture".into());
     actual.view_mut().navigation.select_reading();
     actual.view_mut().navigation.anchor = ViewAnchor {
@@ -3182,8 +3192,8 @@ fn recovery_node(id: &str) -> UiNode {
         presentation: Default::default(),
     }
 }
-fn recovery_view() -> UiState {
-    let mut ui = UiState::new(&Config::default(), cwd());
+fn recovery_view() -> UiState<shellboy::tui_terminal::Native> {
+    let mut ui = UiState::<shellboy::tui_terminal::Native>::new(&Config::default(), cwd());
     ui.select_thread("recovery".into());
     ui.apply(UiUpdate::History {
         pending: Default::default(),
@@ -3521,7 +3531,7 @@ fn rejected_slash_quit_recovers_but_cannot_undo_acknowledged_shutdown() {
 fn editing_while_accepting_uses_next_inputs_own_byte_budget_and_preserves_frozen_copy() {
     let mut config = Config::default();
     config.limits.draft_bytes = 11;
-    let mut ui = UiState::new(&config, cwd());
+    let mut ui = UiState::<shellboy::tui_terminal::Native>::new(&config, cwd());
     ui.insert("日本", false);
     ui.apply(UiUpdate::ClipboardPasteSettled {
         pin: Default::default(),
@@ -3819,7 +3829,7 @@ fn recovery_reason_survives_transient_results_and_retry_targets_the_current_run(
     use shellboy_tui::presentation::PresentationField;
     let mut config = Config::default();
     config.ui.language = shellboy::shared::startup::UiLanguage::Ja;
-    let mut ui = UiState::new(&config, cwd());
+    let mut ui = UiState::<shellboy::tui_terminal::Native>::new(&config, cwd());
     ui.select_thread("current-thread".into());
     ui.view_mut().run_id = Some("stale-view-run".into());
     let generation = ui.view().generation;
@@ -3893,7 +3903,7 @@ fn stopped_recovery_keeps_the_original_reason_and_requires_a_new_explicit_choice
     use shellboy_protocol::activity::ActivityPhase;
     let mut config = Config::default();
     config.ui.language = shellboy::shared::startup::UiLanguage::Ja;
-    let mut ui = UiState::new(&config, cwd());
+    let mut ui = UiState::<shellboy::tui_terminal::Native>::new(&config, cwd());
     ui.select_thread("thread".into());
     ui.apply(UiUpdate::Activity {
         thread_id: "thread".into(),
@@ -4065,7 +4075,7 @@ fn index_management_shows_preview_states_and_global_retry_requires_confirmation(
     use shellboy::protocol::{Command, IndexArgs};
     let mut config = Config::default();
     config.ui.language = shellboy::shared::startup::UiLanguage::Ja;
-    let mut ui = UiState::new(&config, cwd());
+    let mut ui = UiState::<shellboy::tui_terminal::Native>::new(&config, cwd());
     text(&mut ui, "/index");
     enter(&mut ui);
     let mut terminal = Terminal::new(TestBackend::new(110, 34)).unwrap();
@@ -4126,7 +4136,7 @@ fn structured_index_status_cannot_hide_ready_preview() {
     use shellboy::protocol::IndexArgs;
     let mut config = Config::default();
     config.ui.language = shellboy::shared::startup::UiLanguage::Ja;
-    let mut ui = UiState::new(&config, cwd());
+    let mut ui = UiState::<shellboy::tui_terminal::Native>::new(&config, cwd());
     text(&mut ui, "/index all");
     let actions = enter(&mut ui);
     let args = actions

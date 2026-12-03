@@ -11,8 +11,8 @@ use shellboy::{
     control::{Control, EngineEvent},
     ipc::LocalServer,
     protocol::ApiError,
-    ui::UiState,
 };
+use shellboy_tui::ui::UiState;
 use shellboy_tui::ui_action::UiAction;
 use shellboy_tui::ui_update::UiUpdate;
 use std::{path::PathBuf, sync::Arc, time::Instant};
@@ -31,7 +31,7 @@ struct Fixture {
     update_forwarder: std::thread::JoinHandle<()>,
     attached: crate::attached_frontend::AttachedOwner,
     bridge: tokio::task::JoinHandle<Result<(), ApiError>>,
-    ui: UiState,
+    ui: UiState<shellboy::tui_terminal::Native>,
     terminal: Terminal<TestBackend>,
     source_snapshots: Vec<shellboy_tui::ui_update::DetailSourceSnapshot>,
     view_sequences: Vec<u64>,
@@ -140,7 +140,7 @@ impl Fixture {
         .await;
         let mut config_ui = Config::default();
         config_ui.ui.language = language;
-        let mut ui = UiState::new(&config_ui, root.path().into());
+        let mut ui = UiState::<shellboy::tui_terminal::Native>::new(&config_ui, root.path().into());
         for action in ui.select_thread("reactive".into()) {
             actions.send(action).await.unwrap();
         }
@@ -369,7 +369,7 @@ impl Fixture {
         // diff skips it, so stale halves could appear in the text read below.
         let buffer = self
             .terminal
-            .draw(|frame| shellboy::ui::draw(frame, &mut self.ui))
+            .draw(|frame| shellboy_tui::ui::draw(frame, &mut self.ui))
             .unwrap()
             .buffer
             .clone();
@@ -423,7 +423,7 @@ impl Fixture {
     async fn until(
         &mut self,
         label: &str,
-        mut predicate: impl FnMut(&UiState, &str) -> bool,
+        mut predicate: impl FnMut(&UiState<shellboy::tui_terminal::Native>, &str) -> bool,
     ) -> String {
         let result = watchdog("frontend saved-state predicate", async {
             loop {
@@ -2302,7 +2302,8 @@ async fn model_observation_retains_success_after_one_failed_explicit_refresh() {
     .await;
     let mut config = Config::parse(&std::fs::read_to_string(&fixture.config).unwrap()).unwrap();
     config.ui.language = shellboy::shared::startup::UiLanguage::Ja;
-    fixture.ui = UiState::new(&config, fixture.root.path().into());
+    fixture.ui =
+        UiState::<shellboy::tui_terminal::Native>::new(&config, fixture.root.path().into());
     for action in fixture.ui.select_thread("reactive".into()) {
         fixture.actions.send(action).await.unwrap();
     }

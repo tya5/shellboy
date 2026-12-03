@@ -2,20 +2,20 @@
 #[cfg(test)]
 #[path = "activity/timing_mount.rs"]
 mod timing_mount;
+use crate::activity_clock::PhaseClock;
+use crate::animation::phase_label;
+use crate::presentation::messages::Message;
 use shellboy_protocol::startup::UiLanguage;
-use shellboy_tui::activity_clock::PhaseClock;
-use shellboy_tui::animation::phase_label;
-use shellboy_tui::presentation::messages::Message;
 use std::time::{Duration, Instant};
 
+#[cfg(test)]
+use crate::activity_model::AutomaticCompactionSnapshot;
+use crate::activity_model::FooterText;
+#[cfg(test)]
+use crate::activity_model::retry_label;
 use shellboy_protocol::activity::ActivityPhase;
 #[cfg(test)]
 use shellboy_protocol::activity::AutomaticRetrySnapshot;
-#[cfg(test)]
-use shellboy_tui::activity_model::AutomaticCompactionSnapshot;
-use shellboy_tui::activity_model::FooterText;
-#[cfg(test)]
-use shellboy_tui::activity_model::retry_label;
 pub(crate) fn count_label(count: u64, capped: bool, language: UiLanguage) -> String {
     match (language, capped) {
         (UiLanguage::En, true) => format!("at least {count}"),
@@ -27,7 +27,7 @@ pub(crate) fn count_label(count: u64, capped: bool, language: UiLanguage) -> Str
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct ActivityView<F> {
-    pub snapshot: Option<shellboy_tui::activity_model::ActivitySnapshot<F>>,
+    pub snapshot: Option<crate::activity_model::ActivitySnapshot<F>>,
     epoch: Option<u64>,
     received_attempt: Option<String>,
     receive: Option<ReceiveObservation>,
@@ -65,10 +65,9 @@ impl<F: PartialEq> ActivityView<F> {
                 .into_iter()
                 .map(opt_string_bytes)
                 .sum::<usize>()
-                    + s.live_work.as_ref().map_or(
-                        0,
-                        shellboy_tui::live_work_model::LiveWorkSnapshot::retained_bytes,
-                    )
+                    + s.live_work
+                        .as_ref()
+                        .map_or(0, crate::live_work_model::LiveWorkSnapshot::retained_bytes)
                     + s.automatic_compaction
                         .as_ref()
                         .map_or(0, |c| c.started_at.capacity())
@@ -86,14 +85,14 @@ impl<F: PartialEq> ActivityView<F> {
     pub fn accept(
         &mut self,
         epoch: u64,
-        snapshot: shellboy_tui::activity_model::ActivitySnapshot<F>,
+        snapshot: crate::activity_model::ActivitySnapshot<F>,
     ) -> bool {
         self.accept_at(epoch, snapshot, Instant::now())
     }
     pub fn accept_at(
         &mut self,
         epoch: u64,
-        snapshot: shellboy_tui::activity_model::ActivitySnapshot<F>,
+        snapshot: crate::activity_model::ActivitySnapshot<F>,
         at: Instant,
     ) -> bool {
         if self.epoch.is_some_and(|current| epoch < current) {
@@ -455,15 +454,15 @@ mod tests {
     fn missing_end_time_keeps_legacy_japanese_and_has_english_display() {
         let label = FooterText::EndedUnknown;
         assert_eq!(label.key(), "ui.activity.ended_unknown");
-        assert_eq!(label.text(), shellboy_tui::presentation::TIME_TEXT[3].1);
+        assert_eq!(label.text(), crate::presentation::TIME_TEXT[3].1);
         assert_eq!(label.localized(UiLanguage::Ja), label.text());
         assert_eq!(label.localized(UiLanguage::En), "End time unavailable");
     }
 
     #[test]
     fn activity_markers_and_retry_text_follow_measured_width() {
+        use crate::animation::phase_marker;
         use crate::ui::text_width::{self, UnicodeWidthStr};
-        use shellboy_tui::animation::phase_marker;
         let retry = AutomaticRetrySnapshot {
             number: 1,
             limit: 3,
@@ -495,12 +494,9 @@ mod tests {
     }
     fn awaiting(
         attempt: &str,
-    ) -> shellboy_tui::activity_model::ActivitySnapshot<
-        crate::shared::content_filter::ContentFilterFacts,
-    > {
-        shellboy_tui::activity_model::ActivitySnapshot::<
-            crate::shared::content_filter::ContentFilterFacts,
-        > {
+    ) -> crate::activity_model::ActivitySnapshot<crate::shared::content_filter::ContentFilterFacts>
+    {
+        crate::activity_model::ActivitySnapshot::<crate::shared::content_filter::ContentFilterFacts> {
             run_id: Some("run".into()),
             turn_id: Some("turn".into()),
             attempt_id: Some(attempt.into()),
@@ -576,7 +572,7 @@ mod tests {
         assert_eq!(view.receive_gap_note(at + Duration::from_secs(1029)), None);
         view.accept_at(
             4,
-            shellboy_tui::activity_model::ActivitySnapshot::<
+            crate::activity_model::ActivitySnapshot::<
                 crate::shared::content_filter::ContentFilterFacts,
             > {
                 phase: ActivityPhase::Completed,
@@ -598,7 +594,7 @@ mod tests {
             view.receive_gap_note(at + Duration::from_secs(40))
                 .is_some()
         );
-        let retry = shellboy_tui::activity_model::ActivitySnapshot::<
+        let retry = crate::activity_model::ActivitySnapshot::<
             crate::shared::content_filter::ContentFilterFacts,
         > {
             phase: ActivityPhase::Retrying,
@@ -632,7 +628,7 @@ mod tests {
         );
         view.accept_at(
             4,
-            shellboy_tui::activity_model::ActivitySnapshot::<
+            crate::activity_model::ActivitySnapshot::<
                 crate::shared::content_filter::ContentFilterFacts,
             > {
                 phase: ActivityPhase::Completed,
@@ -656,7 +652,7 @@ mod tests {
         let mut view = ActivityView::default();
         view.accept(
             1,
-            shellboy_tui::activity_model::ActivitySnapshot::<
+            crate::activity_model::ActivitySnapshot::<
                 crate::shared::content_filter::ContentFilterFacts,
             > {
                 phase: ActivityPhase::Completed,
@@ -667,7 +663,7 @@ mod tests {
         assert_eq!(view.phase(), ActivityPhase::Completed);
         view.accept(
             2,
-            shellboy_tui::activity_model::ActivitySnapshot::<
+            crate::activity_model::ActivitySnapshot::<
                 crate::shared::content_filter::ContentFilterFacts,
             > {
                 phase: ActivityPhase::AwaitingModel,
@@ -680,7 +676,7 @@ mod tests {
     #[test]
     fn only_the_current_inflight_attempt_can_be_receiving() {
         let mut view = ActivityView::default();
-        let snapshot = shellboy_tui::activity_model::ActivitySnapshot::<
+        let snapshot = crate::activity_model::ActivitySnapshot::<
             crate::shared::content_filter::ContentFilterFacts,
         > {
             attempt_id: Some("attempt".into()),
@@ -698,7 +694,7 @@ mod tests {
         assert_eq!(view.phase(), ActivityPhase::Receiving);
         view.accept(
             5,
-            shellboy_tui::activity_model::ActivitySnapshot::<
+            crate::activity_model::ActivitySnapshot::<
                 crate::shared::content_filter::ContentFilterFacts,
             > {
                 phase: ActivityPhase::Completed,
@@ -709,7 +705,7 @@ mod tests {
         assert_eq!(view.phase(), ActivityPhase::Completed);
         assert!(!view.accept(
             3,
-            shellboy_tui::activity_model::ActivitySnapshot::<
+            crate::activity_model::ActivitySnapshot::<
                 crate::shared::content_filter::ContentFilterFacts,
             > {
                 phase: ActivityPhase::Running,
@@ -722,7 +718,7 @@ mod tests {
     #[test]
     fn turn_observation_clock_pauses_without_inventing_unobserved_or_restart_time() {
         let at = Instant::now();
-        let active = shellboy_tui::activity_model::ActivitySnapshot::<
+        let active = crate::activity_model::ActivitySnapshot::<
             crate::shared::content_filter::ContentFilterFacts,
         > {
             run_id: Some("r".into()),
@@ -737,7 +733,7 @@ mod tests {
             view.elapsed_ms(at + Duration::from_secs(133)),
             Some(133_000)
         );
-        let recovery = shellboy_tui::activity_model::ActivitySnapshot::<
+        let recovery = crate::activity_model::ActivitySnapshot::<
             crate::shared::content_filter::ContentFilterFacts,
         > {
             phase: ActivityPhase::Recovery,
@@ -760,7 +756,7 @@ mod tests {
             view.elapsed_ms(at + Duration::from_secs(9000)),
             Some(140_000)
         );
-        let background = shellboy_tui::activity_model::ActivitySnapshot::<
+        let background = crate::activity_model::ActivitySnapshot::<
             crate::shared::content_filter::ContentFilterFacts,
         > {
             phase: ActivityPhase::Background,
@@ -777,7 +773,7 @@ mod tests {
         assert_eq!(restarted.elapsed_ms(at + Duration::from_secs(100)), None);
         view.accept_at(
             3,
-            shellboy_tui::activity_model::ActivitySnapshot::<
+            crate::activity_model::ActivitySnapshot::<
                 crate::shared::content_filter::ContentFilterFacts,
             > {
                 turn_id: Some("new".into()),
@@ -793,7 +789,7 @@ mod tests {
     #[test]
     fn delayed_observation_timestamps_never_double_count_or_reverse_time() {
         let at = Instant::now();
-        let active = shellboy_tui::activity_model::ActivitySnapshot::<
+        let active = crate::activity_model::ActivitySnapshot::<
             crate::shared::content_filter::ContentFilterFacts,
         > {
             run_id: Some("r".into()),
@@ -813,7 +809,7 @@ mod tests {
     #[test]
     fn late_resume_after_observation_loss_cannot_count_the_same_interval_twice() {
         let at = Instant::now();
-        let active = shellboy_tui::activity_model::ActivitySnapshot::<
+        let active = crate::activity_model::ActivitySnapshot::<
             crate::shared::content_filter::ContentFilterFacts,
         > {
             run_id: Some("r".into()),

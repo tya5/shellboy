@@ -1,11 +1,12 @@
 //! Request-scoped deletion review on the existing confirmation overlay.
 use super::i18n::local;
 use super::*;
+#[cfg(test)]
 use crate::client_operation::ClientOperation;
+use crate::ui_update::ThreadDeletionReply;
+use crate::{host::Host, ui_action::UiAction};
 use serde_json::Value;
 use shellboy_protocol::startup::UiLanguage;
-use shellboy_tui::ui_update::ThreadDeletionReply;
-use shellboy_tui::{host::Host, ui_action::UiAction};
 fn failure_text<H: Host>(error: &H::Error, language: UiLanguage) -> String {
     let uncertain = H::deletion_uncertain(error);
     let message = H::error_message(error);
@@ -210,7 +211,7 @@ impl<H: Host> UiState<H> {
             .items()
             .iter()
             .find(|item| item.thread_id == thread)
-            .map(|item| shellboy_tui::presentation::sanitize_plain(&item.title, 0).0)
+            .map(|item| crate::presentation::sanitize_plain(&item.title, 0).0)
             .filter(|title| !title.trim().is_empty())
             .unwrap_or_else(|| {
                 local!(H::language(&self.config), "タイトルなし", "Untitled").into()

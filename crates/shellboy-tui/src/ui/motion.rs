@@ -2,12 +2,12 @@
 //! already-projected view plus a one-cell overlay on visible cached rows: no
 //! I/O, no layout, cache, source or selection change.
 use super::view::ThreadView;
+use crate::history_items::RowSource;
+use crate::presentation::rows::RowKind;
+#[cfg(test)]
+use crate::rows::{SPINNER_FRAMES, spinner_frame};
 use ratatui::text::Line;
 use shellboy_protocol::activity::ActivityPhase;
-use shellboy_tui::history_items::RowSource;
-use shellboy_tui::presentation::rows::RowKind;
-#[cfg(test)]
-use shellboy_tui::rows::{SPINNER_FRAMES, spinner_frame};
 
 /// The one conversation row allowed to spin. Every other running row keeps
 /// its static #83 mark.
@@ -29,7 +29,7 @@ pub(super) enum MotionTarget {
 /// and never hands the slot to an older visible row. Background intervention
 /// uses the same exact foreground identity before viewport filtering; an
 /// answer or absent target cannot produce an intervention action.
-pub(super) fn select<H: shellboy_tui::host::Host>(view: &ThreadView<H>) -> Option<MotionTarget> {
+pub(super) fn select<H: crate::host::Host>(view: &ThreadView<H>) -> Option<MotionTarget> {
     let snapshot = view.activity.snapshot.as_ref()?;
     if !snapshot.turn_in_progress {
         return None;
@@ -66,7 +66,7 @@ pub(super) fn select<H: shellboy_tui::host::Host>(view: &ThreadView<H>) -> Optio
 
 /// Replace the static mark of the first visible row of `target` with one
 /// one-column spinner frame. Returns whether a row was painted.
-pub(super) fn paint_spinner<H: shellboy_tui::host::Host>(
+pub(super) fn paint_spinner<H: crate::host::Host>(
     lines: &mut [Line<'_>],
     sources: &[RowSource],
     view: &ThreadView<H>,
@@ -107,10 +107,10 @@ pub(super) fn paint_spinner<H: shellboy_tui::host::Host>(
 mod tests {
     use super::super::*;
     use super::*;
-    use crate::ui::text_width::UnicodeWidthStr;
-    use shellboy_tui::presentation::{
+    use crate::presentation::{
         BlockKind, NodePresentation, PresentationBlock, PresentationKind, ToolPresentation,
     };
+    use crate::ui::text_width::UnicodeWidthStr;
 
     fn shell(id: &str, state: &str, background: bool) -> UiNode {
         UiNode {
@@ -162,12 +162,9 @@ mod tests {
     fn activity(
         phase: ActivityPhase,
         in_progress: bool,
-    ) -> shellboy_tui::activity_model::ActivitySnapshot<
-        crate::shared::content_filter::ContentFilterFacts,
-    > {
-        shellboy_tui::activity_model::ActivitySnapshot::<
-            crate::shared::content_filter::ContentFilterFacts,
-        > {
+    ) -> crate::activity_model::ActivitySnapshot<crate::shared::content_filter::ContentFilterFacts>
+    {
+        crate::activity_model::ActivitySnapshot::<crate::shared::content_filter::ContentFilterFacts> {
             run_id: Some("run".into()),
             turn_id: Some("turn".into()),
             attempt_id: Some("attempt".into()),
@@ -178,7 +175,7 @@ mod tests {
     }
     fn view(
         nodes: Vec<UiNode>,
-        snapshot: shellboy_tui::activity_model::ActivitySnapshot<
+        snapshot: crate::activity_model::ActivitySnapshot<
             crate::shared::content_filter::ContentFilterFacts,
         >,
     ) -> ThreadView {
@@ -338,7 +335,7 @@ mod tests {
         assert_eq!(running(&cached), 2);
         for (index, frame) in SPINNER_FRAMES.iter().enumerate() {
             assert_eq!(spinner_frame(index), *frame);
-            let mut painted = shellboy_tui::line_layout::borrowed(&cached);
+            let mut painted = crate::line_layout::borrowed(&cached);
             assert!(paint_spinner(&mut painted, &sources, &view, &target, frame));
             assert_eq!(running(&painted), 1, "other running rows keep ⏵");
             let mut changed = 0;
@@ -357,7 +354,7 @@ mod tests {
             assert_eq!(changed, 1);
         }
         // An off-screen winner leaves visible rows untouched.
-        let mut painted = shellboy_tui::line_layout::borrowed(&cached[..0]);
+        let mut painted = crate::line_layout::borrowed(&cached[..0]);
         assert!(!paint_spinner(
             &mut painted,
             &sources[..0],
@@ -375,7 +372,7 @@ mod tests {
         );
         let (cached, _, sources) = super::super::presentation::history(&view, 80);
         let target = select(&view).unwrap();
-        let mut painted = shellboy_tui::line_layout::borrowed(&cached);
+        let mut painted = crate::line_layout::borrowed(&cached);
         assert!(paint_spinner(&mut painted, &sources, &view, &target, "⠙"));
         let text = super::super::presentation::plain(&painted);
         assert!(text.contains("⠙ 途中の回答"), "{text}");

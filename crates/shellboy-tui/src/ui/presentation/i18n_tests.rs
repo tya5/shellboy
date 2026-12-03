@@ -1,8 +1,8 @@
 use super::*;
+use crate::presentation::{MAX_METADATA_BYTES, project};
 use crate::ui::UiState;
+use crate::ui_update::UiUpdate;
 use serde_json::json;
-use shellboy_tui::presentation::{MAX_METADATA_BYTES, project};
-use shellboy_tui::ui_update::UiUpdate;
 
 fn node(kind: &str, id: &str, payload: serde_json::Value) -> UiNode {
     let text = crate::history::text_of_payload(&payload);
@@ -105,12 +105,12 @@ fn source_provider_error_and_protocol_are_not_translated() {
             serde_json::to_value(&value.presentation).unwrap(),
             serialized
         );
-        let error = shellboy_tui::presentation::ToolPresentation {
+        let error = crate::presentation::ToolPresentation {
             reason: source.into(),
             ..Default::default()
         };
         assert_eq!(
-            shellboy_tui::presentation::messages::tool_reason(&error, lang),
+            crate::presentation::messages::tool_reason(&error, lang),
             source
         );
     }
@@ -139,26 +139,26 @@ fn provenance_is_bounded_with_all_other_metadata_and_does_not_change_original() 
 
 #[test]
 fn generated_tool_failure_reason_is_localized_but_unknown_provider_text_is_verbatim() {
-    use shellboy_tui::presentation::{ToolPresentation, ToolReasonKind};
+    use crate::presentation::{ToolPresentation, ToolReasonKind};
     let tool = ToolPresentation {
         reason: "先行する呼出しの失敗により未実行".into(),
         reason_kind: ToolReasonKind::PriorCallFailed,
         ..Default::default()
     };
     assert_eq!(
-        shellboy_tui::presentation::messages::tool_reason(&tool, UiLanguage::En),
+        crate::presentation::messages::tool_reason(&tool, UiLanguage::En),
         "Not executed because an earlier call failed"
     );
     assert_eq!(
-        shellboy_tui::presentation::messages::tool_reason(&tool, UiLanguage::Ja),
+        crate::presentation::messages::tool_reason(&tool, UiLanguage::Ja),
         tool.reason
     );
 }
 
 #[test]
 fn displayed_values_clip_on_graphemes_in_terminal_cells_without_changing_source() {
+    use crate::presentation::messages::display_value;
     use crate::ui::text_width::UnicodeWidthStr;
-    use shellboy_tui::presentation::messages::display_value;
     let source = "e\u{301}e\u{301}界界🙂";
     for policy in [Some(1), Some(2), None] {
         crate::ui::text_width::set_terminal_width(policy);
@@ -173,7 +173,7 @@ fn displayed_values_clip_on_graphemes_in_terminal_cells_without_changing_source(
 }
 
 fn test_recovery_lines(
-    snapshot: &shellboy_tui::activity_model::ActivitySnapshot<
+    snapshot: &crate::activity_model::ActivitySnapshot<
         crate::shared::content_filter::ContentFilterFacts,
     >,
     language: UiLanguage,
@@ -192,13 +192,13 @@ fn test_recovery_lines(
 #[test]
 fn recovery_keeps_unique_saved_guidance_after_typed_facts() {
     for language in [UiLanguage::En, UiLanguage::Ja] {
-        let localized = shellboy_tui::presentation::content_filter::compact_actions(language);
+        let localized = crate::presentation::content_filter::compact_actions(language);
         let unique = "Remove relevant tool output before retrying.";
-        let snapshot = shellboy_tui::activity_model::ActivitySnapshot::<
+        let snapshot = crate::activity_model::ActivitySnapshot::<
             crate::shared::content_filter::ContentFilterFacts,
         > {
             phase: shellboy_protocol::activity::ActivityPhase::Recovery,
-            recovery: Some(shellboy_tui::activity_model::RecoverySnapshot::<
+            recovery: Some(crate::activity_model::RecoverySnapshot::<
                 crate::shared::content_filter::ContentFilterFacts,
             > {
                 message: "Saved provider reason".into(),
@@ -224,15 +224,15 @@ fn recovery_keeps_unique_saved_guidance_after_typed_facts() {
 
 #[test]
 fn recovery_detail_localizes_only_generated_facts() {
-    use shellboy_tui::activity_model::{
+    use crate::activity_model::{
         ContextReductionSummary, RecoveryStage, RecoveryStageDetails,
         saved_recovery_reason_unavailable,
     };
-    let snapshot = shellboy_tui::activity_model::ActivitySnapshot::<
+    let snapshot = crate::activity_model::ActivitySnapshot::<
         crate::shared::content_filter::ContentFilterFacts,
     > {
         phase: shellboy_protocol::activity::ActivityPhase::Recovery,
-        recovery: Some(shellboy_tui::activity_model::RecoverySnapshot::<
+        recovery: Some(crate::activity_model::RecoverySnapshot::<
             crate::shared::content_filter::ContentFilterFacts,
         > {
             stage: RecoveryStage::ModelContextLimit
@@ -262,7 +262,7 @@ fn recovery_detail_localizes_only_generated_facts() {
     fallback_recovery.stage = "recovery".into();
     fallback_recovery.stage_kind = None;
     fallback_recovery.stage_details = None;
-    let fallback_only = shellboy_tui::activity_model::ActivitySnapshot::<
+    let fallback_only = crate::activity_model::ActivitySnapshot::<
         crate::shared::content_filter::ContentFilterFacts,
     > {
         phase: shellboy_protocol::activity::ActivityPhase::Recovery,
@@ -289,11 +289,11 @@ fn recovery_detail_localizes_only_generated_facts() {
     assert!(japanese_detail.contains("保存された復旧理由を詳細で確認してください"));
     assert!(japanese.contains("自動縮小済み"));
 
-    let source = shellboy_tui::activity_model::ActivitySnapshot::<
+    let source = crate::activity_model::ActivitySnapshot::<
         crate::shared::content_filter::ContentFilterFacts,
     > {
         phase: shellboy_protocol::activity::ActivityPhase::Recovery,
-        recovery: Some(shellboy_tui::activity_model::RecoverySnapshot::<
+        recovery: Some(crate::activity_model::RecoverySnapshot::<
             crate::shared::content_filter::ContentFilterFacts,
         > {
             stage: "raw saved stage".into(),
@@ -334,22 +334,22 @@ fn recovery_banner(ui: &mut UiState) {
         generation: ui.view().generation,
         epoch: 1,
         observed_at: std::time::Instant::now(),
-        snapshot: shellboy_tui::activity_model::ActivitySnapshot::<
+        snapshot: crate::activity_model::ActivitySnapshot::<
             crate::shared::content_filter::ContentFilterFacts,
         > {
             phase: shellboy_protocol::activity::ActivityPhase::Recovery,
             run_id: Some("fixture-run".into()),
-            context_reduction: Some(shellboy_tui::activity_model::ContextReductionSummary {
+            context_reduction: Some(crate::activity_model::ContextReductionSummary {
                 before_characters: 90_000,
                 after_characters: 40_000,
                 spilled_groups: 3,
                 omitted_items: 7,
             }),
-            recovery: Some(shellboy_tui::activity_model::RecoverySnapshot::<
+            recovery: Some(crate::activity_model::RecoverySnapshot::<
                 crate::shared::content_filter::ContentFilterFacts,
             > {
-                stage_kind: Some(shellboy_tui::activity_model::RecoveryStage::ModelRequest),
-                stage_details: Some(shellboy_tui::activity_model::RecoveryStageDetails {
+                stage_kind: Some(crate::activity_model::RecoveryStage::ModelRequest),
+                stage_details: Some(crate::activity_model::RecoveryStageDetails {
                     retries: json!(12),
                     retry_limit: json!(24),
                     request_bytes: json!(1_234_567),
@@ -402,8 +402,8 @@ fn recovery_reason_and_actions_are_drawn_on_a_short_narrow_terminal() {
 
 #[test]
 fn post_enrichment_bounder_drops_translation_before_changing_canonical_projection() {
-    use shellboy_tui::presentation::messages::Message;
-    use shellboy_tui::presentation::{NodePresentation, PresentationField};
+    use crate::presentation::messages::Message;
+    use crate::presentation::{NodePresentation, PresentationField};
     let mut value = NodePresentation::default();
     for index in 0..80 {
         let mut key = format!("/extra/{index}");
@@ -437,7 +437,7 @@ fn post_enrichment_bounder_drops_translation_before_changing_canonical_projectio
 
 #[test]
 fn canonical_only_post_enrichment_pressure_still_runs_the_existing_bounder() {
-    use shellboy_tui::presentation::{NodePresentation, PresentationField};
+    use crate::presentation::{NodePresentation, PresentationField};
     let mut value = NodePresentation::default();
     for index in 0..128 {
         value.fields.push(PresentationField {
@@ -462,13 +462,13 @@ fn saved_removed_child_event_uses_generic_caption_in_both_languages() {
 
 #[test]
 fn typed_current_notice_caption_preserves_raw_command_and_title_in_both_languages() {
-    use shellboy_tui::presentation::messages::{Message, Text};
+    use crate::presentation::messages::{Message, Text};
     let saved = json!({"kind":"child_run_ended","payload":{"thread_id":"child"}});
     let mut value = node("event", "n", json!({"text":saved.to_string()}));
     value
         .presentation
         .fields
-        .push(shellboy_tui::presentation::PresentationField {
+        .push(crate::presentation::PresentationField {
             key: "/ui_notice/title".into(),
             value: "保存された表示 | 現在の名前: 利用者の題名".into(),
             ..Default::default()
@@ -503,7 +503,7 @@ fn typed_current_notice_caption_preserves_raw_command_and_title_in_both_language
 }
 
 fn source_error_after_enter(ui: &mut UiState) {
-    use shellboy_tui::presentation::messages::{Message, Text};
+    use crate::presentation::messages::{Message, Text};
     let saved = json!({"kind":"shell_ended","payload":{"execution_id":"missing-execution"}});
     let mut value = node("event", "notice", json!({"text":saved.to_string()}));
     for (key, text) in [
@@ -514,7 +514,7 @@ fn source_error_after_enter(ui: &mut UiState) {
         value
             .presentation
             .fields
-            .push(shellboy_tui::presentation::PresentationField {
+            .push(crate::presentation::PresentationField {
                 key: format!("/ui_notice/{key}"),
                 value: text.into(),
                 ..Default::default()
@@ -561,7 +561,7 @@ fn activity_fixture(
     quota: bool,
 ) {
     history(ui, Vec::new());
-    let mut snapshot = shellboy_tui::activity_model::ActivitySnapshot::<
+    let mut snapshot = crate::activity_model::ActivitySnapshot::<
         crate::shared::content_filter::ContentFilterFacts,
     > {
         phase,
@@ -588,7 +588,7 @@ fn activity_fixture(
         });
     }
     if quota {
-        snapshot.recovery = Some(shellboy_tui::activity_model::RecoverySnapshot::<
+        snapshot.recovery = Some(crate::activity_model::RecoverySnapshot::<
             crate::shared::content_filter::ContentFilterFacts,
         > {
             stage: "request".into(),
@@ -745,7 +745,7 @@ fn resumed_saved_failures(ui: &mut UiState) {
         value
             .presentation
             .fields
-            .push(shellboy_tui::presentation::PresentationField {
+            .push(crate::presentation::PresentationField {
                 key: format!("/saved_model_failures/{key}"),
                 value: text.into(),
                 ..Default::default()
@@ -769,11 +769,11 @@ fn content_filter_banner_keeps_provider_category_and_recovery_actions_in_both_la
     }));
     for language in [UiLanguage::En, UiLanguage::Ja] {
         for width in [80, 120] {
-            let snapshot = shellboy_tui::activity_model::ActivitySnapshot::<
+            let snapshot = crate::activity_model::ActivitySnapshot::<
                 crate::shared::content_filter::ContentFilterFacts,
             > {
                 phase: shellboy_protocol::activity::ActivityPhase::Recovery,
-                recovery: Some(shellboy_tui::activity_model::RecoverySnapshot::<
+                recovery: Some(crate::activity_model::RecoverySnapshot::<
                     crate::shared::content_filter::ContentFilterFacts,
                 > {
                     content_filter: Some(facts.clone()),

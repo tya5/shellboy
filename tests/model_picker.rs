@@ -5,8 +5,8 @@ use shellboy::shared::draft::DraftSnapshot;
 use shellboy::{
     config::{Config, Connection},
     protocol::Command,
-    ui::*,
 };
+use shellboy_tui::ui::*;
 use shellboy_tui::ui_action::UiAction;
 use shellboy_tui::ui_update::UiUpdate;
 use unicode_width::UnicodeWidthStr;
@@ -26,22 +26,28 @@ fn config() -> Config {
     );
     config
 }
-fn state(saved: bool) -> UiState {
-    let mut state = UiState::new(&config(), std::env::temp_dir());
+fn state(saved: bool) -> UiState<shellboy::tui_terminal::Native> {
+    let mut state = UiState::<shellboy::tui_terminal::Native>::new(&config(), std::env::temp_dir());
     if saved {
         state.select_thread("model-thread".into());
     }
     state
 }
-fn key(state: &mut UiState, code: KeyCode) -> Vec<UiAction<ClientOperation>> {
+fn key(
+    state: &mut UiState<shellboy::tui_terminal::Native>,
+    code: KeyCode,
+) -> Vec<UiAction<ClientOperation>> {
     state.event(Event::Key(KeyEvent::new(code, KeyModifiers::NONE)))
 }
-fn open(state: &mut UiState, command: &str) -> UiAction<ClientOperation> {
+fn open(
+    state: &mut UiState<shellboy::tui_terminal::Native>,
+    command: &str,
+) -> UiAction<ClientOperation> {
     state.insert(command, false);
     key(state, KeyCode::Enter).remove(0)
 }
 fn response(
-    state: &mut UiState,
+    state: &mut UiState<shellboy::tui_terminal::Native>,
     action: &UiAction<ClientOperation>,
     result: Result<Vec<&str>, &str>,
 ) {
@@ -56,7 +62,7 @@ fn response(
             .map_err(String::from),
     });
 }
-fn screen(state: &mut UiState, width: u16, height: u16) -> String {
+fn screen(state: &mut UiState<shellboy::tui_terminal::Native>, width: u16, height: u16) -> String {
     let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
     terminal.draw(|frame| draw(frame, state)).unwrap();
     let buffer = terminal.backend().buffer();

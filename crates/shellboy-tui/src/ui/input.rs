@@ -1,3 +1,8 @@
+use crate::composer::{display, measure, visible};
+#[cfg(test)]
+use crate::ui_action::UiAction;
+#[cfg(test)]
+use crate::ui_update::UiUpdate;
 #[cfg(test)]
 use ratatui::style::Modifier;
 #[cfg(test)]
@@ -5,11 +10,6 @@ use shellboy_protocol::{
     draft::{self, DraftSnapshot},
     startup::UiLanguage,
 };
-use shellboy_tui::composer::{display, measure, visible};
-#[cfg(test)]
-use shellboy_tui::ui_action::UiAction;
-#[cfg(test)]
-use shellboy_tui::ui_update::UiUpdate;
 
 #[cfg(test)]
 pub(super) fn hints(
@@ -60,6 +60,7 @@ pub(super) fn hints(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui_update::ReceiptStatus;
     use crate::{
         config::Config,
         shared::draft::{EditRequestTarget, UiAttachment},
@@ -68,7 +69,6 @@ mod tests {
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
     use ratatui::{Terminal, backend::TestBackend, style::Color};
     use shellboy_protocol::activity::ActivityPhase;
-    use shellboy_tui::ui_update::ReceiptStatus;
     fn key(code: KeyCode, modifiers: KeyModifiers) -> Event {
         Event::Key(KeyEvent::new(code, modifiers))
     }

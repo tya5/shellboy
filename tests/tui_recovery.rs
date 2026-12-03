@@ -4,13 +4,9 @@ use serde_json::{Value, json};
 use shellboy::client_operation::ClientOperation;
 use shellboy::protocol::ApiError;
 use shellboy::shared::content_filter::ContentFilterFacts;
-use shellboy::{
-    app::DataOwner,
-    control::Control,
-    ipc::LocalServer,
-    ui::{self, UiState},
-};
+use shellboy::{app::DataOwner, control::Control, ipc::LocalServer};
 use shellboy_protocol::activity::ActivityPhase;
+use shellboy_tui::ui::{self, UiState};
 use shellboy_tui::ui_action::UiAction;
 use shellboy_tui::ui_update::UiUpdate;
 use std::{sync::mpsc::Receiver, time::Duration};
@@ -77,7 +73,7 @@ async fn proxy() -> (String, mpsc::Receiver<Request>, tokio::task::JoinHandle<()
     });
     (format!("http://{address}/v1"), receive, task)
 }
-fn enter(ui: &mut UiState) -> Vec<UiAction<ClientOperation>> {
+fn enter(ui: &mut UiState<shellboy::tui_terminal::Native>) -> Vec<UiAction<ClientOperation>> {
     ui.event(Event::Key(KeyEvent::new(
         KeyCode::Enter,
         KeyModifiers::NONE,
@@ -95,7 +91,7 @@ fn deliver(
 async fn request_with_ui(
     requests: &mut mpsc::Receiver<Request>,
     incoming: &Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
-    ui: &mut UiState,
+    ui: &mut UiState<shellboy::tui_terminal::Native>,
     sender: &shellboy_tui::action_channel::ActionSender<
         shellboy::client_operation::ClientOperation,
     >,
@@ -128,7 +124,7 @@ async fn request_with_ui(
 }
 async fn phase(
     incoming: &Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
-    ui: &mut UiState,
+    ui: &mut UiState<shellboy::tui_terminal::Native>,
     sender: &shellboy_tui::action_channel::ActionSender<
         shellboy::client_operation::ClientOperation,
     >,
@@ -157,7 +153,7 @@ async fn phase(
     .await
     .unwrap()
 }
-fn screen(ui: &mut UiState) -> String {
+fn screen(ui: &mut UiState<shellboy::tui_terminal::Native>) -> String {
     let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(110, 28)).unwrap();
     terminal.draw(|frame| ui::draw(frame, ui)).unwrap();
     let buffer = terminal.backend().buffer();
@@ -201,7 +197,7 @@ async fn recovery_retry_new_instruction_and_stop_keep_current_targets_and_saved_
         let control = Control::new(&owner, root.path().into());
         let mut ui_config = control.store.config.as_ref().clone();
         ui_config.ui.language = shellboy::shared::startup::UiLanguage::Ja;
-        let mut ui = UiState::new(&ui_config, root.path().into());
+        let mut ui = UiState::<shellboy::tui_terminal::Native>::new(&ui_config, root.path().into());
         let (rpc, receive) = mpsc::channel(16);
         let server = LocalServer::bind(&owner, rpc).await.unwrap();
         tokio::spawn(control.clone().serve(receive));
@@ -456,7 +452,7 @@ async fn multiple_calls_keep_source_order_numbers_commands_background_and_cancel
     let control = Control::new(&owner, root.path().into());
     let mut ui_config = control.store.config.as_ref().clone();
     ui_config.ui.language = shellboy::shared::startup::UiLanguage::Ja;
-    let mut ui = UiState::new(&ui_config, root.path().into());
+    let mut ui = UiState::<shellboy::tui_terminal::Native>::new(&ui_config, root.path().into());
     let (rpc, receive) = mpsc::channel(16);
     let server = LocalServer::bind(&owner, rpc).await.unwrap();
     tokio::spawn(control.clone().serve(receive));

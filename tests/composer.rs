@@ -1,29 +1,33 @@
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{Terminal, backend::TestBackend};
 use shellboy::client_operation::ClientOperation;
+use shellboy::config::Config;
 use shellboy::shared::draft::{PasteFold, UiAttachment};
-use shellboy::{config::Config, ui::*};
 use shellboy_tui::input_recall::RecalledPrompt;
+use shellboy_tui::ui::*;
 use shellboy_tui::ui_action::UiAction;
 use shellboy_tui::ui_update::UiUpdate;
 use unicode_width::UnicodeWidthStr;
 
-fn state() -> UiState {
+fn state() -> UiState<shellboy::tui_terminal::Native> {
     let mut config = Config::default();
     config.ui.language = shellboy::shared::startup::UiLanguage::Ja;
-    let mut ui = UiState::new(&config, std::env::temp_dir());
+    let mut ui = UiState::<shellboy::tui_terminal::Native>::new(&config, std::env::temp_dir());
     ui.select_thread("composer-thread".into());
     ui
 }
-fn key(ui: &mut UiState, code: KeyCode) -> Vec<UiAction<ClientOperation>> {
+fn key(
+    ui: &mut UiState<shellboy::tui_terminal::Native>,
+    code: KeyCode,
+) -> Vec<UiAction<ClientOperation>> {
     ui.event(Event::Key(KeyEvent::new(code, KeyModifiers::NONE)))
 }
-fn type_text(ui: &mut UiState, text: &str) {
+fn type_text(ui: &mut UiState<shellboy::tui_terminal::Native>, text: &str) {
     for ch in text.chars() {
         key(ui, KeyCode::Char(ch));
     }
 }
-fn screen(ui: &mut UiState, width: u16, height: u16) -> String {
+fn screen(ui: &mut UiState<shellboy::tui_terminal::Native>, width: u16, height: u16) -> String {
     let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
     terminal.draw(|frame| draw(frame, ui)).unwrap();
     let buffer = terminal.backend().buffer();
@@ -41,7 +45,11 @@ fn screen(ui: &mut UiState, width: u16, height: u16) -> String {
         .collect::<Vec<_>>()
         .join("\n")
 }
-fn answer(ui: &mut UiState, action: &UiAction<ClientOperation>, item: Option<(u64, &str)>) {
+fn answer(
+    ui: &mut UiState<shellboy::tui_terminal::Native>,
+    action: &UiAction<ClientOperation>,
+    item: Option<(u64, &str)>,
+) {
     let UiAction::RecallInput {
         thread_id,
         generation,
@@ -94,7 +102,7 @@ fn completion_and_recalled_text_respect_the_current_draft_byte_limit() {
     let mut config = Config::default();
     config.ui.language = shellboy::shared::startup::UiLanguage::Ja;
     config.limits.draft_bytes = 4;
-    let mut ui = UiState::new(&config, std::env::temp_dir());
+    let mut ui = UiState::<shellboy::tui_terminal::Native>::new(&config, std::env::temp_dir());
     ui.select_thread("composer-thread".into());
     type_text(&mut ui, "/he");
     key(&mut ui, KeyCode::Tab);

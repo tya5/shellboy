@@ -1562,11 +1562,12 @@ mod ui_history_tests {
 
     #[tokio::test]
     async fn ordinary_ui_refreshes_are_silent_but_history_transitions_are_logged() {
-        use crate::{config::Config, shared::draft::ViewAnchor, ui::UiState};
+        use crate::{config::Config, shared::draft::ViewAnchor, tui_terminal::Native};
         use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+        use shellboy_tui::ui::UiState;
         let root = tempfile::tempdir().unwrap();
         let diagnostics = Diagnostics::start(root.path().join("logs"), Logging::default());
-        let mut ui = UiState::new(&Config::default(), root.path().into());
+        let mut ui = UiState::<Native>::new(&Config::default(), root.path().into());
         ui.set_diagnostics(diagnostics.clone());
         ui.view_mut().thread_id = Some("fixture-thread".into());
         let node = UiNode {

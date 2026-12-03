@@ -1,5 +1,6 @@
-use crate::{frontend::control_tests, protocol::DEFAULT_LIST_LIMIT, ui::UiState};
+use crate::{frontend::control_tests, protocol::DEFAULT_LIST_LIMIT};
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+use shellboy_tui::ui::UiState;
 use shellboy_tui::ui_action::UiAction;
 use shellboy_tui::ui_update::UiUpdate;
 use tokio::sync::mpsc;
@@ -34,7 +35,8 @@ pub(in crate::frontend) fn observe(event: Observed) {
 async fn native_gap_retires_the_old_browser_page_and_reloads_one_bounded_page() {
     let (root, owner, control, server) = control_tests::fixture().await;
     let data = owner.db.clone();
-    let mut ui = UiState::new(&control.store.config, root.path().into());
+    let mut ui =
+        UiState::<crate::tui_terminal::Native>::new(&control.store.config, root.path().into());
     let (send, receive) =
         shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(32);
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
@@ -300,7 +302,8 @@ async fn preview_gap(still_live: bool) {
     let (root, owner, control, server) = control_tests::fixture().await;
     install_preview_attempt(&control).await;
     let live = control.fixture_live_text("thread");
-    let mut ui = UiState::new(&control.store.config, root.path().into());
+    let mut ui =
+        UiState::<crate::tui_terminal::Native>::new(&control.store.config, root.path().into());
     let (send, receive) =
         shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(32);
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);

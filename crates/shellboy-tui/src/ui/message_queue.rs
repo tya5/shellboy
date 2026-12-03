@@ -1,17 +1,18 @@
 //! Current saved input, separate from immutable selected conversation history.
 use super::*;
+#[cfg(test)]
 use crate::client_operation::ClientOperation;
 #[cfg(test)]
 use crate::protocol::ApiError;
 #[cfg(test)]
+use crate::queue_model::PendingMessage;
+use crate::queue_model::PendingMessages;
+#[cfg(test)]
 use crate::shared::content_filter::ContentFilterFacts;
+use crate::ui_action::UiAction;
+#[cfg(test)]
+use crate::ui_update::{ReceiptStatus, UiUpdate};
 use shellboy_protocol::startup::UiLanguage;
-#[cfg(test)]
-use shellboy_tui::queue_model::PendingMessage;
-use shellboy_tui::queue_model::PendingMessages;
-use shellboy_tui::ui_action::UiAction;
-#[cfg(test)]
-use shellboy_tui::ui_update::{ReceiptStatus, UiUpdate};
 fn archive_count(language: UiLanguage, count: usize) -> String {
     let sep = crate::ui::text_width::glyphs::separator();
     match language {
@@ -29,7 +30,7 @@ fn queue_context(language: UiLanguage, total: u64, shown: usize) -> String {
 }
 fn archive_error(language: UiLanguage, error: &str) -> String {
     let sep = crate::ui::text_width::glyphs::separator();
-    let error = shellboy_tui::presentation::sanitize_plain(error, 0).0;
+    let error = crate::presentation::sanitize_plain(error, 0).0;
     match language {
         UiLanguage::Ja => format!("取得できません: {error}{sep}Rで再取得"),
         UiLanguage::En => format!("Could not load: {error}{sep}R Retry"),
@@ -129,8 +130,8 @@ impl QueuePopup {
                     .map(|(id, label)| {
                         popup::Item::new(format!(
                             "{}\n{}",
-                            shellboy_tui::presentation::sanitize_plain(label, 0).0,
-                            shellboy_tui::presentation::sanitize_plain(id, 0).0
+                            crate::presentation::sanitize_plain(label, 0).0,
+                            crate::presentation::sanitize_plain(id, 0).0
                         ))
                     })
                     .collect()
@@ -167,28 +168,24 @@ impl QueuePopup {
                 .items
                 .iter()
                 .map(|item| {
-                    let mut lines = shellboy_tui::line_layout::hanging_wrap(
+                    let mut lines = crate::line_layout::hanging_wrap(
                         vec![
                             Line::from(
-                                shellboy_tui::presentation::sanitize_plain(
-                                    &item.label(language),
-                                    0,
-                                )
-                                .0,
+                                crate::presentation::sanitize_plain(&item.label(language), 0).0,
                             )
                             .style(Style::default().fg(theme::EMPHASIS)),
                         ],
                         body.width.saturating_sub(3).max(1),
                     );
                     if let Some(action) = item.action(language) {
-                        lines.extend(shellboy_tui::line_layout::indented_wrap(
+                        lines.extend(crate::line_layout::indented_wrap(
                             vec![Line::from(action)],
                             body.width.saturating_sub(3),
                         ));
                     }
-                    lines.extend(shellboy_tui::line_layout::indented_wrap(
+                    lines.extend(crate::line_layout::indented_wrap(
                         vec![Line::from(
-                            shellboy_tui::presentation::sanitize_plain(&item.excerpt, 0)
+                            crate::presentation::sanitize_plain(&item.excerpt, 0)
                                 .0
                                 .replace('\n', " "),
                         )],
@@ -214,7 +211,7 @@ pub(super) fn accepting_excerpt(text: &str) -> String {
         .char_indices()
         .nth(512)
         .map_or(text.len(), |(index, _)| index);
-    let mut preview = shellboy_tui::presentation::sanitize_plain(&text[..end], 0)
+    let mut preview = crate::presentation::sanitize_plain(&text[..end], 0)
         .0
         .replace(['\n', '\r', '\t'], " ");
     if end < text.len() {
@@ -342,7 +339,7 @@ impl<H: Host> UiState<H> {
             return vec![];
         }
 
-        let key = shellboy_tui::key_vocabulary::readonly_key(key);
+        let key = crate::key_vocabulary::readonly_key(key);
         let count = self
             .queue_popup
             .archives
@@ -441,8 +438,8 @@ impl<H: Host> UiState<H> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::queue_model::SubmittedMessage;
     use ratatui::{Terminal, backend::TestBackend};
-    use shellboy_tui::queue_model::SubmittedMessage;
     fn key(code: KeyCode, modifiers: KeyModifiers) -> Event {
         Event::Key(KeyEvent::new(code, modifiers))
     }
@@ -501,7 +498,7 @@ mod tests {
             "狭い表示幅でも折り返さずに省略する日本語の抜粋。",
         ] {
             for width in [0, 1, 2, 3, 12, 48] {
-                let shown = shellboy_tui::region::fit(text, width);
+                let shown = crate::region::fit(text, width);
                 assert!(shown.width() <= width, "{width}: {shown}");
                 assert!(!shown.contains('\n'));
             }
@@ -1039,14 +1036,13 @@ mod tests {
     fn escape_dismisses_queue_before_interrupting_exact_turn_and_ctrl_c_stops_run() {
         let mut ui = ui();
         ui.select_thread("thread".into());
-        ui.active_view_mut().activity.snapshot =
-            Some(shellboy_tui::activity_model::ActivitySnapshot::<
-                crate::shared::content_filter::ContentFilterFacts,
-            > {
-                turn_id: Some("turn".into()),
-                turn_in_progress: true,
-                ..Default::default()
-            });
+        ui.active_view_mut().activity.snapshot = Some(crate::activity_model::ActivitySnapshot::<
+            crate::shared::content_filter::ContentFilterFacts,
+        > {
+            turn_id: Some("turn".into()),
+            turn_in_progress: true,
+            ..Default::default()
+        });
         ui.slash("/queue");
         assert!(ui.event(key(KeyCode::Esc, KeyModifiers::NONE)).is_empty());
         assert!(
@@ -1144,9 +1140,9 @@ mod language_tests {
         let raw = "user | · → │ source";
         for (policy, suffix) in [(Some(1), "…"), (Some(2), "."), (None, ".")] {
             text_width::set_terminal_width(policy);
-            assert_eq!(shellboy_tui::region::fit(raw, 120), raw);
+            assert_eq!(crate::region::fit(raw, 120), raw);
             for width in 0..16 {
-                let shown = shellboy_tui::region::fit(raw, width);
+                let shown = crate::region::fit(raw, width);
                 assert!(shown.width() <= width, "{policy:?} {width}: {shown}");
                 if width > 0 && raw.width() > width {
                     assert!(shown.ends_with(suffix), "{shown}");
@@ -1438,10 +1434,8 @@ mod language_tests {
                         "{language:?} width={width}: {body}"
                     );
                     assert_eq!(ui.view().pending_messages, before);
-                    let label = shellboy_tui::region::fit(
-                        &before.items[0].label(language),
-                        usize::from(width),
-                    );
+                    let label =
+                        crate::region::fit(&before.items[0].label(language), usize::from(width));
                     assert!(label.width() <= usize::from(width));
                     if before.items[0].label(language).width() > usize::from(width) {
                         assert!(label.ends_with(crate::ui::text_width::glyphs::ellipsis()));
@@ -1459,7 +1453,7 @@ mod language_tests {
         for observed in [Some(1), Some(2), None] {
             crate::ui::text_width::set_terminal_width(observed);
             for width in 0..60 {
-                let label = shellboy_tui::region::fit(source, width);
+                let label = crate::region::fit(source, width);
                 assert!(label.width() <= width);
                 if label != source && !label.is_empty() {
                     let ellipsis = crate::ui::text_width::glyphs::ellipsis();

@@ -2,12 +2,13 @@
 use super::i18n::local;
 use super::theme;
 use super::*;
-use crate::client_operation::ClientOperation;
-use shellboy_tui::input_recall::RecalledPrompt;
-use shellboy_tui::ui_action::UiAction;
-use shellboy_tui::ui_update::ReceiptStatus;
 #[cfg(test)]
-use shellboy_tui::ui_update::UiUpdate;
+use crate::client_operation::ClientOperation;
+use crate::input_recall::RecalledPrompt;
+use crate::ui_action::UiAction;
+use crate::ui_update::ReceiptStatus;
+#[cfg(test)]
+use crate::ui_update::UiUpdate;
 use std::collections::VecDeque;
 
 // Named text keys keep this local UI copy ready for the #35 translation layer.
@@ -323,7 +324,7 @@ const COMMANDS: &[CommandHint] = &[
 
 #[derive(Debug, Default)]
 pub(super) struct Composer {
-    pub(super) reply: Option<shellboy_tui::queue_model::ReplyTarget>,
+    pub(super) reply: Option<crate::queue_model::ReplyTarget>,
     pub(super) reply_submission: Option<(u64, String)>,
     selection: Option<(String, usize)>,
     dismissed: Option<String>,
@@ -347,7 +348,7 @@ impl Composer {
     pub(super) fn retained_bytes(&self) -> usize {
         self.reply
             .as_ref()
-            .map_or(0, shellboy_tui::queue_model::ReplyTarget::retained_bytes)
+            .map_or(0, crate::queue_model::ReplyTarget::retained_bytes)
             + self
                 .reply_submission
                 .as_ref()
@@ -1116,9 +1117,8 @@ mod contract_tests {
                 )))
                 .remove(0);
             assert!(ui.view().selecting_agents.is_some());
-            let (sender, receiver) = shellboy_tui::action_channel::channel::<
-                crate::client_operation::ClientOperation,
-            >(1);
+            let (sender, receiver) =
+                crate::action_channel::channel::<crate::client_operation::ClientOperation>(1);
             let rejected = if closed {
                 drop(receiver);
                 sender.try_send(action).unwrap_err().into_inner()

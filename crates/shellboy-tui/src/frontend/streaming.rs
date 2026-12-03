@@ -571,7 +571,7 @@ enum RebaseFailure {
 }
 impl RebaseFailure {
     fn message(self, language: crate::shared::startup::UiLanguage) -> &'static str {
-        use crate::ui::i18n::local;
+        use shellboy_tui::i18n::local;
         match self {
             Self::Unavailable => local!(
                 language,
@@ -687,7 +687,7 @@ pub(super) async fn rebase(
     let (offset, note) = match mapped {
         Ok(offset) => (
             offset,
-            crate::ui::i18n::local!(
+            shellboy_tui::i18n::local!(
                 language,
                 "生成中の位置を確定本文と照合しました",
                 "Matched the streaming position to the saved body"

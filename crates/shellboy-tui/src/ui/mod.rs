@@ -1,18 +1,22 @@
 //! Reactive terminal UI. Files, database, network, and clipboard work are routed
 //! through finite action queues; only terminal event/drawing I/O runs here.
 use self::composer::TypedCommandDraft;
+#[cfg(test)]
 use crate::client_operation::ClientOperation;
-use crate::shared::content_filter::ContentFilterFacts;
-use shellboy_tui::history_layout::{
+use crate::history_layout::{
     HistoryLayout, HistoryLayoutKey, LayoutKey, LayoutStorage, RenderUnitKey,
 };
-use shellboy_tui::host::Host;
-use shellboy_tui::ui_action::UiAction;
-use shellboy_tui::ui_update::ReceiptStatus;
-use shellboy_tui::ui_update::UiUpdate;
+use crate::host::Host;
+#[cfg(test)]
+use crate::shared::content_filter::ContentFilterFacts;
+use crate::ui_action::UiAction;
+use crate::ui_update::ReceiptStatus;
+use crate::ui_update::UiUpdate;
 mod autosave;
 mod update_batch;
 
+use crate::presentation::{NodePresentation, PresentationField};
+#[cfg(test)]
 use crate::{config::Config, protocol::ApiError};
 use shellboy_protocol::thread_reply::ThreadDetails;
 use shellboy_protocol::thread_reply::ThreadSummary;
@@ -25,23 +29,22 @@ use shellboy_protocol::{
     },
     states::ContextEditAction,
 };
-use shellboy_tui::presentation::{NodePresentation, PresentationField};
 
 pub mod activity;
-use shellboy_tui::bell;
+use crate::bell;
 #[cfg(test)]
 mod bell_mount;
 // Windows uses native console events; retain the Unix decoder for portable tests.
 #[cfg_attr(windows, allow(dead_code))]
 pub(crate) mod chrome;
 mod code_copy;
-use shellboy_tui::command_diagnostics;
+use crate::command_diagnostics;
 #[cfg_attr(windows, allow(dead_code))]
-use shellboy_tui::terminal_input;
+use crate::terminal_input;
 mod composer;
 mod details;
 pub mod live_work;
-use shellboy_tui::watch;
+use crate::watch;
 #[cfg(test)]
 mod draft_mount;
 use shellboy_protocol::draft::{
@@ -49,12 +52,12 @@ use shellboy_protocol::draft::{
 };
 mod help;
 mod history_interaction;
-use shellboy_tui::history_items;
-use shellboy_tui::history_items::ItemKey;
+use crate::history_items;
+use crate::history_items::ItemKey;
 pub(crate) mod i18n {
     #[cfg(test)]
-    pub(super) use shellboy_tui::i18n::assert_invariant_ui_symbols;
-    pub(crate) use shellboy_tui::i18n::{Message, local};
+    pub(super) use crate::i18n::assert_invariant_ui_symbols;
+    pub(crate) use crate::i18n::{Message, local};
     #[cfg(test)]
     include!("i18n_mount.rs");
 }
@@ -63,7 +66,7 @@ mod branches;
 mod held_input;
 #[cfg(test)]
 mod input;
-use shellboy_tui::key_hints;
+use crate::key_hints;
 #[cfg(test)]
 mod key_hint_tests;
 mod lifecycle;
@@ -81,7 +84,7 @@ mod motion;
 mod operations;
 
 mod overlay;
-use shellboy_tui::popup;
+use crate::popup;
 mod popup_motion;
 mod presentation;
 #[cfg(test)]
@@ -90,19 +93,19 @@ mod redraw;
 #[cfg(all(test, unix))]
 #[path = "terminal_guard_tests.rs"]
 mod terminal_guard_tests;
-pub(crate) use shellboy_tui::text_width;
+pub(crate) use crate::text_width;
 #[cfg(all(test, unix))]
 mod text_width_pty_tests;
-use shellboy_tui::terminal_session::{
+use crate::terminal_session::{
     Session, TerminationPort, UiExitReason, output_closed, set_mouse_capture, write_requests,
 };
-pub(crate) use shellboy_tui::theme;
+pub(crate) use crate::theme;
 
 mod thread_deletion;
 mod threads;
 mod view;
-use shellboy_tui::draft_editor::{DraftEditing, adjust_folds, prev_grapheme};
-use shellboy_tui::watch::{BrowserMode, WatchActionTarget};
+use crate::draft_editor::{DraftEditing, adjust_folds, prev_grapheme};
+use crate::watch::{BrowserMode, WatchActionTarget};
 use view::{NavEvent, ReadEvent};
 pub use view::{Navigation, ThreadView};
 
@@ -125,12 +128,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use shellboy_tui::history_node::{StreamRebase, UiNode};
+use crate::history_node::{StreamRebase, UiNode};
 
-use shellboy_tui::context_bar::ContextUsage;
-use shellboy_tui::management_state::ManagementContext;
-use shellboy_tui::selection::ToolObservation;
-use shellboy_tui::ui_action::{
+use crate::context_bar::ContextUsage;
+use crate::management_state::ManagementContext;
+use crate::selection::ToolObservation;
+use crate::ui_action::{
     ClipboardPastePin, CommandSubmission, DraftRecoveryTarget, ManagementFollow,
 };
 
@@ -167,7 +170,7 @@ pub struct ManagementView {
     pub scroll: u16,
 }
 #[cfg(test)]
-use shellboy_tui::ui_update::ThreadDeletionReply;
+use crate::ui_update::ThreadDeletionReply;
 
 enum Confirmation<H: Host> {
     Watch(WatchActionTarget),
@@ -188,7 +191,7 @@ enum Confirmation<H: Host> {
     },
     ForceQuit,
 }
-fn history_layout_key<H: shellboy_tui::host::Host>(
+fn history_layout_key<H: crate::host::Host>(
     view_key: &str,
     view: &ThreadView<H>,
     width: u16,
@@ -218,7 +221,7 @@ fn history_layout_key<H: shellboy_tui::host::Host>(
     }
 }
 
-fn render_unit_key<H: shellboy_tui::host::Host>(
+fn render_unit_key<H: crate::host::Host>(
     view: &ThreadView<H>,
     start: usize,
     end: usize,
@@ -261,7 +264,7 @@ fn render_unit_key<H: shellboy_tui::host::Host>(
         palette: view.palette,
     })
 }
-fn render_item_key<H: shellboy_tui::host::Host>(
+fn render_item_key<H: crate::host::Host>(
     view: &ThreadView<H>,
     primary: usize,
     block_index: usize,
@@ -431,7 +434,7 @@ impl<H: Host> Confirmation<H> {
         .max(1)
     }
 }
-pub struct UiState<H: Host = crate::tui_terminal::Native> {
+pub struct UiState<H: Host> {
     popup_epoch: u64,
     popup_paint: Option<(overlay::Overlay, u64, popup::PaintBounds)>,
     aux_popup_paint: std::cell::Cell<Option<popup::PaintBounds>>,
@@ -440,12 +443,12 @@ pub struct UiState<H: Host = crate::tui_terminal::Native> {
     palette: theme::Palette,
     diagnostics: Option<H::Diagnostics>,
     bell: bell::Bell,
-    autosave: shellboy_tui::draft_autosave::Autosave,
+    autosave: crate::draft_autosave::Autosave,
     batching_updates: bool,
     retention_pending: bool,
     #[cfg(test)]
     retention_passes: usize,
-    animation: shellboy_tui::animation::Animation,
+    animation: crate::animation::Animation,
     key_hints: key_hints::Cache,
     pub views: BTreeMap<String, ThreadView<H>>,
     pub active: String,
@@ -460,7 +463,7 @@ pub struct UiState<H: Host = crate::tui_terminal::Native> {
     pub help_visible: bool,
     // F1 can temporarily cover a popup without discarding its selection/source.
     help_above_popups: bool,
-    help_page: shellboy_tui::help_page::Page,
+    help_page: crate::help_page::Page,
     help_scroll: u16,
     viewport: Rect,
     confirmation_scroll: u16,
@@ -468,7 +471,7 @@ pub struct UiState<H: Host = crate::tui_terminal::Native> {
     full_redraw_requested: bool,
     painted_overlays: u16,
     painted_history: Option<redraw::HistoryPaint>,
-    lifecycle: shellboy_tui::lifecycle::Lifecycle,
+    lifecycle: crate::lifecycle::Lifecycle,
     // One static UI rejection, no pasted content; cleared by the next input gesture.
     input_notice: Option<&'static str>,
     pub management: management::ManagementPopup,
@@ -481,11 +484,11 @@ pub struct UiState<H: Host = crate::tui_terminal::Native> {
     next_fold: u64,
     deferred_actions: Vec<UiAction<H::ClientOperation>>,
     terminal_requests: Vec<Vec<u8>>,
-    program_status_pending: Option<shellboy_tui::program_status::Snapshot>,
+    program_status_pending: Option<crate::program_status::Snapshot>,
     program_status_seen: Option<(String, String)>,
     layout_cache: HistoryLayoutCache,
     layout_frame: Option<Instant>,
-    visible_links: Vec<shellboy_tui::terminal_links::LinkRegion>,
+    visible_links: Vec<crate::terminal_links::LinkRegion>,
     // Last actually painted source IDs; bounded by the 128-node projection.
     painted_body_nodes: Option<(String, u64, Vec<String>)>,
     render_width: u16,
@@ -615,7 +618,7 @@ impl<H: Host> UiState<H> {
             palette,
             diagnostics: None,
             bell: bell::Bell::default(),
-            animation: shellboy_tui::animation::Animation::new(Instant::now()),
+            animation: crate::animation::Animation::new(Instant::now()),
             key_hints: key_hints::Cache::default(),
             views: BTreeMap::from([(active.clone(), view)]),
             active,
@@ -699,7 +702,7 @@ impl<H: Host> UiState<H> {
             .as_deref()
             .unwrap_or_else(|| H::keyboard(&self.config).1)
     }
-    fn trace_history(&self, trace: shellboy_tui::ui_diagnostics::UiHistoryTrace) {
+    fn trace_history(&self, trace: crate::ui_diagnostics::UiHistoryTrace) {
         if let Some(diagnostics) = &self.diagnostics {
             H::record_ui_history(diagnostics, trace, self.view().thread_id.clone());
         }
@@ -794,8 +797,8 @@ impl<H: Host> UiState<H> {
                 for block in &node.presentation.blocks {
                     if !matches!(
                         block.kind,
-                        shellboy_tui::presentation::BlockKind::Prose
-                            | shellboy_tui::presentation::BlockKind::Reasoning
+                        crate::presentation::BlockKind::Prose
+                            | crate::presentation::BlockKind::Reasoning
                     ) {
                         continue;
                     }
@@ -1060,7 +1063,7 @@ impl<H: Host> UiState<H> {
     fn history_trace_before(
         &self,
         update: &UiUpdate<H::Error, H::ContentFilterFacts>,
-    ) -> Option<(String, shellboy_tui::ui_diagnostics::UiHistoryTrace)> {
+    ) -> Option<(String, crate::ui_diagnostics::UiHistoryTrace)> {
         let (thread, generation, read_revision) = match update {
             UiUpdate::History {
                 thread_id,
@@ -1082,11 +1085,11 @@ impl<H: Host> UiState<H> {
             .find(|view| view.matches(thread, generation))?;
         Some((
             thread.clone(),
-            shellboy_tui::ui_diagnostics::UiHistoryTrace {
+            crate::ui_diagnostics::UiHistoryTrace {
                 reason: if read_revision < view.delivery_read_revision {
-                    shellboy_tui::ui_diagnostics::UiHistoryReason::StaleWindow
+                    crate::ui_diagnostics::UiHistoryReason::StaleWindow
                 } else {
-                    shellboy_tui::ui_diagnostics::UiHistoryReason::WindowApplied
+                    crate::ui_diagnostics::UiHistoryReason::WindowApplied
                 },
                 generation,
                 view_revision: view.navigation.view_revision,
@@ -1097,10 +1100,7 @@ impl<H: Host> UiState<H> {
             },
         ))
     }
-    fn record_history_trace(
-        &self,
-        trace: Option<(String, shellboy_tui::ui_diagnostics::UiHistoryTrace)>,
-    ) {
+    fn record_history_trace(&self, trace: Option<(String, crate::ui_diagnostics::UiHistoryTrace)>) {
         if let Some((thread, mut trace)) = trace
             && let Some(view) = self
                 .views
@@ -1740,13 +1740,12 @@ impl<H: Host> UiState<H> {
                         snapshot.index_pause = pause;
                         self.dirty |= changed;
                     } else if pause.is_some() {
-                        view.activity.snapshot =
-                            Some(shellboy_tui::activity_model::ActivitySnapshot::<
-                                H::ContentFilterFacts,
-                            > {
-                                index_pause: pause,
-                                ..Default::default()
-                            });
+                        view.activity.snapshot = Some(crate::activity_model::ActivitySnapshot::<
+                            H::ContentFilterFacts,
+                        > {
+                            index_pause: pause,
+                            ..Default::default()
+                        });
                         self.dirty = true;
                     }
                 }
@@ -2173,7 +2172,7 @@ impl<H: Host> UiState<H> {
                 if let Some((key, view)) = self.views.iter_mut().find(|(_, view)| {
                     view.thread_id.as_deref() == Some(&thread_id) && view.draft.draft_id == draft_id
                 }) {
-                    let stamp = shellboy_tui::draft_autosave::Signature {
+                    let stamp = crate::draft_autosave::Signature {
                         draft_id,
                         revision,
                         cursor,
@@ -3263,7 +3262,7 @@ impl<H: Host> UiState<H> {
         self.dirty = true;
         actions
     }
-    fn general_help(&self) -> shellboy_tui::help_page::Page {
+    fn general_help(&self) -> crate::help_page::Page {
         help::guide::<H>(&self.config, self.newline_keys())
     }
 
@@ -3288,7 +3287,7 @@ impl<H: Host> UiState<H> {
             self.dirty = true;
         }
         let view = self.view();
-        let demand = shellboy_tui::animation::MotionDemand {
+        let demand = crate::animation::MotionDemand {
             footer: view.footer_phase(),
             spinner: motion::select(view).is_some(),
             blink: view
@@ -3626,8 +3625,8 @@ impl<H: Host> UiState<H> {
                 Err(error) => self.command_error(error.trim()),
             },
             "/config" => match H::config_slash(argument) {
-                Ok(shellboy_tui::host::ConfigSlashAction::Owner(command)) => self.execute_operation(*command),
-                Ok(shellboy_tui::host::ConfigSlashAction::Check) => self.execute_client_operation(
+                Ok(crate::host::ConfigSlashAction::Owner(command)) => self.execute_operation(*command),
+                Ok(crate::host::ConfigSlashAction::Check) => self.execute_client_operation(
                     H::config_check(),
                 ),
                 Err(error) => self.command_error(error.trim()),
@@ -3834,7 +3833,7 @@ impl<H: Host> UiState<H> {
             "/models" => self.open_models(argument),
             "/model" if argument.is_empty() => {
                 let view = self.view();
-                self.show_help(shellboy_tui::help_page::Page::info(
+                self.show_help(crate::help_page::Page::info(
                     i18n::local!(H::language(&self.config), "モデル設定", "Model settings"),
                     i18n::local!(H::language(&self.config), "現在の会話の設定", "Settings for the current conversation"),
                     command_diagnostics::model_settings(H::language(&self.config), view.connection.as_deref(), view.model.as_deref(), view.effort.as_deref()),
@@ -3865,7 +3864,7 @@ impl<H: Host> UiState<H> {
                     })))]
                 }
             }
-            "/agents" if argument.is_empty() => self.show_help(shellboy_tui::help_page::Page::info(
+            "/agents" if argument.is_empty() => self.show_help(crate::help_page::Page::info(
                 i18n::local!(H::language(&self.config), "AGENTS参照", "AGENTS reference"),
                 i18n::local!(H::language(&self.config), "次の新しいTurnで読む指示ファイル（現在Turnのsnapshotは不変）", "Instruction file for the next new Turn (the current Turn snapshot stays unchanged)"),
                 command_diagnostics::agents_path(H::language(&self.config), &self.view().agents_path),
@@ -3900,7 +3899,7 @@ impl<H: Host> UiState<H> {
                     self.select_agents(args)
                 }
             }
-            "/cwd" if argument.is_empty() => self.show_help(shellboy_tui::help_page::Page::info(
+            "/cwd" if argument.is_empty() => self.show_help(crate::help_page::Page::info(
                 i18n::local!(H::language(&self.config), "作業フォルダー", "Working directory"),
                 i18n::local!(H::language(&self.config), "現在の会話でコマンドを実行する場所", "Where commands run in the current conversation"),
                 command_diagnostics::cwd_path(H::language(&self.config), self.view().cwd.display()),
@@ -4032,7 +4031,7 @@ cursor: None,
                     position: view.draft.cursor,
                 };
                 let view = self.active_view_mut();
-                view.clipboard_pins.push((view.draft.draft_id.clone(), shellboy_tui::ui_action::weak_clipboard_pin(&pin)));
+                view.clipboard_pins.push((view.draft.draft_id.clone(), crate::ui_action::weak_clipboard_pin(&pin)));
                 vec![action]
             }
             "/copy" => {
@@ -4346,7 +4345,7 @@ cursor: None,
         }
         actions
     }
-    fn operation_context(&self, references: bool) -> shellboy_tui::operation_kind::Context {
+    fn operation_context(&self, references: bool) -> crate::operation_kind::Context {
         let view = self.view();
         let node_id = self
             .details
@@ -4369,7 +4368,7 @@ cursor: None,
             .as_ref()
             .map_or_else(|| view.turn_id.clone(), |snapshot| snapshot.turn_id.clone())
             .unwrap_or_default();
-        let mut context = shellboy_tui::operation_kind::Context {
+        let mut context = crate::operation_kind::Context {
             phase: view.activity.phase(),
             follows_current: !references,
             thread: view.thread_id.clone().unwrap_or_default(),
@@ -4420,7 +4419,7 @@ cursor: None,
             self.close_confirmation();
         }
     }
-    fn open_operations(&mut self, selected: Option<shellboy_tui::operation_kind::OpKind>) {
+    fn open_operations(&mut self, selected: Option<crate::operation_kind::OpKind>) {
         let context = self.operation_context(selected.is_some());
         self.invalidate_management();
         let mut operations = operations::Operations::new(context);
@@ -4735,7 +4734,7 @@ cursor: None,
             area,
             self.help_page.title,
             self.help_page.context,
-            shellboy_tui::help_page::footer(H::language(&self.config)),
+            crate::help_page::footer(H::language(&self.config)),
             &self.aux_popup_paint,
         );
 
@@ -4864,7 +4863,7 @@ cursor: None,
         &mut self,
         frame: &mut Frame<'_>,
         area: Rect,
-    ) -> Vec<shellboy_tui::terminal_links::LinkRegion> {
+    ) -> Vec<crate::terminal_links::LinkRegion> {
         let budget = H::layout_cache_bytes(&self.config) as usize;
         let mut link_regions = Vec::new();
         if self.help_visible && !self.help_above_popups {
@@ -5010,17 +5009,15 @@ cursor: None,
             threads::ThreadOutcome::None => vec![],
             threads::ThreadOutcome::Load(action) => vec![*action],
             threads::ThreadOutcome::Open(thread) => self.select_thread(thread),
-            threads::ThreadOutcome::Info(body) => {
-                self.show_help(shellboy_tui::help_page::Page::info(
-                    i18n::local!(H::language(&self.config), "会話の情報", "Conversation info"),
-                    i18n::local!(
-                        H::language(&self.config),
-                        "会話一覧で選んだ対象",
-                        "Selected from the conversation list"
-                    ),
-                    body,
-                ))
-            }
+            threads::ThreadOutcome::Info(body) => self.show_help(crate::help_page::Page::info(
+                i18n::local!(H::language(&self.config), "会話の情報", "Conversation info"),
+                i18n::local!(
+                    H::language(&self.config),
+                    "会話一覧で選んだ対象",
+                    "Selected from the conversation list"
+                ),
+                body,
+            )),
         }
     }
     /// Publish derived frame geometry without changing the durable source anchor.
@@ -5158,8 +5155,8 @@ cursor: None,
         view.trim_page_edges(&working, &mut retained, budget);
         if evicted_bodies > 0 {
             let view = self.view();
-            self.trace_history(shellboy_tui::ui_diagnostics::UiHistoryTrace {
-                reason: shellboy_tui::ui_diagnostics::UiHistoryReason::BodyEviction,
+            self.trace_history(crate::ui_diagnostics::UiHistoryTrace {
+                reason: crate::ui_diagnostics::UiHistoryReason::BodyEviction,
                 generation: view.generation,
                 view_revision: view.navigation.view_revision,
                 read_revision: view.delivery_read_revision,
@@ -5172,17 +5169,17 @@ cursor: None,
         }
     }
 }
-fn merge_navigation_window<H: shellboy_tui::host::Host>(
+fn merge_navigation_window<H: crate::host::Host>(
     view: &mut ThreadView<H>,
     incoming: &mut Vec<UiNode>,
     first: &mut u64,
 ) {
     view.merge_navigation_window(incoming, first);
 }
-fn viewport_node_index<H: shellboy_tui::host::Host>(view: &ThreadView<H>) -> usize {
+fn viewport_node_index<H: crate::host::Host>(view: &ThreadView<H>) -> usize {
     view.viewport_node_index()
 }
-fn projection_node_index<H: shellboy_tui::host::Host>(view: &ThreadView<H>) -> usize {
+fn projection_node_index<H: crate::host::Host>(view: &ThreadView<H>) -> usize {
     view.projection_node_index()
 }
 fn working_node_ids<H: Host>(view: &ThreadView<H>) -> Vec<String> {
@@ -5218,14 +5215,14 @@ fn receipt_label(status: &ReceiptStatus) -> &'static str {
         ReceiptStatus::Completed => "完了",
     }
 }
-use shellboy_tui::key_matches::key_matches;
+use crate::key_matches::key_matches;
 
 /// Display representation and byte cursor; folded text remains intact in DraftSnapshot.
 pub fn draft_display(draft: &DraftSnapshot) -> (String, usize) {
-    shellboy_tui::composer::draft_display(draft)
+    crate::composer::draft_display(draft)
 }
 pub fn cursor_position(text: &str, byte_cursor: usize, width: u16) -> (u16, u16) {
-    shellboy_tui::composer::cursor_position(text, byte_cursor, width)
+    crate::composer::cursor_position(text, byte_cursor, width)
 }
 /// Render a cached source window without changing canonical text or offsets.
 fn rendered_node_text(
@@ -5303,7 +5300,7 @@ fn rendered_node_text(
 fn draw_recovery<H: Host>(
     frame: &mut Frame<'_>,
     area: Rect,
-    snapshot: &shellboy_tui::activity_model::ActivitySnapshot<H::ContentFilterFacts>,
+    snapshot: &crate::activity_model::ActivitySnapshot<H::ContentFilterFacts>,
     actions: &presentation::RecoveryActions,
     language: shellboy_protocol::startup::UiLanguage,
 ) {
@@ -5373,7 +5370,7 @@ fn draw_conversation<H: Host>(
         .styled
         .len()
         .min(scroll.saturating_add(content.height as usize));
-    let mut visible = shellboy_tui::line_layout::borrowed(&history.styled[start..end]);
+    let mut visible = crate::line_layout::borrowed(&history.styled[start..end]);
     presentation::paint_live_times(
         &mut visible,
         &history.styled[start..end],
@@ -5406,7 +5403,7 @@ fn paint_conversation_edges<H: Host>(
     frame: &mut Frame<'_>,
     area: Rect,
     lines: &[Line<'static>],
-    sources: &[shellboy_tui::history_items::RowSource],
+    sources: &[crate::history_items::RowSource],
     view: &ThreadView<H>,
 ) {
     for (row, (line, source)) in lines
@@ -5454,15 +5451,15 @@ fn draw_input<H: Host>(
     frame: &mut Frame<'_>,
     input_area: Rect,
     state: &UiState<H>,
-    input: &shellboy_tui::composer::Display,
-    metrics: &shellboy_tui::composer::Metrics,
+    input: &crate::composer::Display,
+    metrics: &crate::composer::Metrics,
 ) -> (u16, u16) {
     let input_width = input_area.width.saturating_sub(2).max(1);
     let input_body_height = input_area.height.saturating_sub(2);
     let (x, y) = metrics.cursor;
     let input_scroll = y.saturating_sub(usize::from(input_body_height.saturating_sub(1)));
     frame.render_widget(
-        Paragraph::new(shellboy_tui::composer::visible(
+        Paragraph::new(crate::composer::visible(
             input,
             input_width,
             input_scroll,
@@ -5514,7 +5511,7 @@ fn draw_status<H: Host>(frame: &mut Frame<'_>, area: Rect, state: &UiState<H>) {
         .map(|r| {
             (
                 if r.usage_limit.is_some() {
-                    shellboy_tui::activity_model::FooterText::RecoveryActions
+                    crate::activity_model::FooterText::RecoveryActions
                         .localized(H::language(&state.config))
                 } else {
                     r.message.as_str()
@@ -5598,9 +5595,9 @@ pub fn draw<H: Host>(frame: &mut Frame<'_>, state: &mut UiState<H>) {
         state.dirty = false;
         return;
     }
-    let input = shellboy_tui::composer::display(&state.view().draft, H::language(&state.config));
+    let input = crate::composer::display(&state.view().draft, H::language(&state.config));
     let input_width = area.width.saturating_sub(2).max(1);
-    let input_metrics = shellboy_tui::composer::measure(&input.text, input.cursor, input_width);
+    let input_metrics = crate::composer::measure(&input.text, input.cursor, input_width);
     let mut input_height = input_metrics
         .rows
         .saturating_add(2)
@@ -5887,11 +5884,12 @@ pub fn draw<H: Host>(frame: &mut Frame<'_>, state: &mut UiState<H>) {
 }
 /// Must run on the main OS thread. Updates should be sent through a bounded
 /// std::sync::mpsc::sync_channel; the UI only calls try_recv and try_send.
-pub(crate) fn run_in_session<H: Host>(
+/// Run the UI on the terminal session entered by composition.
+pub fn run_in_session<H: Host>(
     session: &mut Session,
     diagnostics: Option<&H::Diagnostics>,
     config: &H::Config,
-    actions: shellboy_tui::action_channel::ActionSender<H::ClientOperation>,
+    actions: crate::action_channel::ActionSender<H::ClientOperation>,
     updates: Receiver<UiUpdate<H::Error, H::ContentFilterFacts>>,
     termination: Option<&dyn TerminationPort>,
 ) -> io::Result<UiExitReason> {
@@ -5901,7 +5899,7 @@ pub(crate) fn run_in_session<H: Host>(
     let mut state = UiState::<H>::with_terminal_keys(
         config,
         PathBuf::new(),
-        Some(shellboy_tui::composer::available_newline_keys(
+        Some(crate::composer::available_newline_keys(
             requested_newline_keys,
             session.capabilities.keyboard_enabled,
         )),
@@ -5916,7 +5914,7 @@ pub(crate) fn run_in_session<H: Host>(
     let mut last_save = Instant::now();
     let mut detached = false;
     let mut program_status =
-        shellboy_tui::program_status::Publisher::new(H::program_status_forced(config));
+        crate::program_status::Publisher::new(H::program_status_forced(config));
     loop {
         if termination.is_some_and(TerminationPort::forced) {
             return Ok(UiExitReason::Forced);
@@ -5985,7 +5983,7 @@ pub(crate) fn run_in_session<H: Host>(
                 }
             })?;
             if session.capabilities.take_changed() {
-                state.terminal_newline_keys = Some(shellboy_tui::composer::available_newline_keys(
+                state.terminal_newline_keys = Some(crate::composer::available_newline_keys(
                     requested_newline_keys,
                     session.capabilities.keyboard_enabled,
                 ));
@@ -6036,14 +6034,14 @@ mod layout_cache_tests {
     fn details_refresh_failure_preserves_raw_reason_in_both_languages() {
         let reason = "provider: 更新失敗 | opaque error";
         assert_eq!(
-            shellboy_tui::command_diagnostics::refresh_failure(
+            crate::command_diagnostics::refresh_failure(
                 shellboy_protocol::startup::UiLanguage::En,
                 reason
             ),
             format!("Refresh failed | Previous observation: {reason}")
         );
         assert_eq!(
-            shellboy_tui::command_diagnostics::refresh_failure(
+            crate::command_diagnostics::refresh_failure(
                 shellboy_protocol::startup::UiLanguage::Ja,
                 reason
             ),
@@ -6310,13 +6308,13 @@ mod layout_cache_tests {
     fn markdown_width_change_requests_a_worker_rerender() {
         let source = "# Heading\n\nA paragraph with **bold** and `code`.";
         let mut value = node("answer", source);
-        value.presentation = shellboy_tui::presentation::project(
+        value.presentation = crate::presentation::project(
             "assistant",
             &serde_json::json!({"text":source}),
             source,
             0,
         );
-        shellboy_tui::presentation::render_markdown(&mut value.presentation, 74);
+        crate::presentation::render_markdown(&mut value.presentation, 74);
         let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
         ui.select_thread("t".into());
         *ui.view_mut().nodes_mut_for_test() = vec![value];
@@ -6334,13 +6332,13 @@ mod layout_cache_tests {
         let source = format!("# Large\n\n{}", "**bold** repeated text\n\n".repeat(6000));
         let mut value = node("answer", &source);
         value.total_chars = source.chars().count();
-        value.presentation = shellboy_tui::presentation::project(
+        value.presentation = crate::presentation::project(
             "assistant",
             &serde_json::json!({"text":source}),
             &source,
             0,
         );
-        shellboy_tui::presentation::render_markdown(&mut value.presentation, 76);
+        crate::presentation::render_markdown(&mut value.presentation, 76);
         assert!(value.presentation.blocks.iter().any(|block| {
             block
                 .rendered
@@ -6397,13 +6395,13 @@ mod layout_cache_tests {
         let source = "First **paragraph** with an interior anchor.";
         let mut value = node("answer", source);
         value.total_chars = source.len();
-        value.presentation = shellboy_tui::presentation::project(
+        value.presentation = crate::presentation::project(
             "assistant",
             &serde_json::json!({"text":source}),
             source,
             0,
         );
-        shellboy_tui::presentation::render_markdown(&mut value.presentation, 76);
+        crate::presentation::render_markdown(&mut value.presentation, 76);
         let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
         ui.select_thread("t".into());
         *ui.view_mut().nodes_mut_for_test() = vec![value.clone()];
@@ -6469,13 +6467,9 @@ mod layout_cache_tests {
             let mut value = node("answer", &source[start..end]);
             value.base_char_offset = start;
             value.total_chars = source.len();
-            value.presentation = shellboy_tui::presentation::project(
-                "assistant_response",
-                &payload,
-                &value.text,
-                start,
-            );
-            shellboy_tui::presentation::render_markdown(&mut value.presentation, 76);
+            value.presentation =
+                crate::presentation::project("assistant_response", &payload, &value.text, start);
+            crate::presentation::render_markdown(&mut value.presentation, 76);
             value
         };
         let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
@@ -6658,7 +6652,7 @@ mod layout_cache_tests {
                 generation,
                 epoch,
                 observed_at: Instant::now(),
-                snapshot: shellboy_tui::activity_model::ActivitySnapshot::<
+                snapshot: crate::activity_model::ActivitySnapshot::<
                     crate::shared::content_filter::ContentFilterFacts,
                 > {
                     attempt_id: Some("a".into()),
@@ -6717,7 +6711,7 @@ mod layout_cache_tests {
                 ui.view().operation_notice.is_none(),
                 "same attempt must not repeatedly replace another notice"
             );
-            let mut next = shellboy_tui::activity_model::ActivitySnapshot::<
+            let mut next = crate::activity_model::ActivitySnapshot::<
                 crate::shared::content_filter::ContentFilterFacts,
             > {
                 attempt_id: Some("b".into()),
@@ -6762,7 +6756,7 @@ mod layout_cache_tests {
                 generation,
                 epoch,
                 observed_at: Instant::now(),
-                snapshot: shellboy_tui::activity_model::ActivitySnapshot::<
+                snapshot: crate::activity_model::ActivitySnapshot::<
                     crate::shared::content_filter::ContentFilterFacts,
                 > {
                     phase: shellboy_protocol::activity::ActivityPhase::Running,
@@ -6799,7 +6793,7 @@ mod layout_cache_tests {
             generation,
             epoch,
             observed_at: Instant::now(),
-            snapshot: shellboy_tui::activity_model::ActivitySnapshot::<
+            snapshot: crate::activity_model::ActivitySnapshot::<
                 crate::shared::content_filter::ContentFilterFacts,
             > {
                 phase,
@@ -6868,7 +6862,7 @@ mod layout_cache_tests {
             generation,
             epoch: 1,
             observed_at: at,
-            snapshot: shellboy_tui::activity_model::ActivitySnapshot::<
+            snapshot: crate::activity_model::ActivitySnapshot::<
                 crate::shared::content_filter::ContentFilterFacts,
             > {
                 attempt_id: Some("attempt".into()),
@@ -6927,7 +6921,7 @@ mod layout_cache_tests {
         let layout = ui.history_layout(80, 20);
         let revision = ui.view().history_revision();
         let generation = ui.view().generation;
-        let snapshot = shellboy_tui::activity_model::ActivitySnapshot::<
+        let snapshot = crate::activity_model::ActivitySnapshot::<
             crate::shared::content_filter::ContentFilterFacts,
         > {
             timing: Default::default(),
@@ -6980,7 +6974,7 @@ mod layout_cache_tests {
         ui.animation_tick(now + Duration::from_secs(2));
         assert!(!ui.dirty, "selection pauses animation invalidation");
         ui.selection_mode = false;
-        let completed = shellboy_tui::activity_model::ActivitySnapshot::<
+        let completed = crate::activity_model::ActivitySnapshot::<
             crate::shared::content_filter::ContentFilterFacts,
         > {
             phase: Phase::Completed,
@@ -7014,7 +7008,7 @@ mod layout_cache_tests {
             generation,
             epoch: 2,
             observed_at: at,
-            snapshot: shellboy_tui::activity_model::ActivitySnapshot::<
+            snapshot: crate::activity_model::ActivitySnapshot::<
                 crate::shared::content_filter::ContentFilterFacts,
             > {
                 run_id: Some("r".into()),
@@ -7140,7 +7134,7 @@ mod layout_cache_tests {
         let a = ui.history_layout(20, 8);
         assert_eq!(
             a.lines,
-            Paragraph::new(shellboy_tui::line_layout::borrowed(&a.styled))
+            Paragraph::new(crate::line_layout::borrowed(&a.styled))
                 .wrap(Wrap { trim: false })
                 .line_count(20)
         );
@@ -7230,7 +7224,7 @@ mod layout_cache_tests {
         assert_eq!(layout.styled, lines);
         assert_eq!(
             layout.lines,
-            Paragraph::new(shellboy_tui::line_layout::borrowed(&lines))
+            Paragraph::new(crate::line_layout::borrowed(&lines))
                 .wrap(Wrap { trim: false })
                 .line_count(width)
         );
@@ -7255,7 +7249,7 @@ mod layout_cache_tests {
     }
     #[test]
     fn render_units_reuse_grouped_history_and_keep_links_sources_and_budget_identical() {
-        use shellboy_tui::presentation::{
+        use crate::presentation::{
             BlockKind, EventClass, PresentationBlock, PresentationKind, ToolPresentation,
         };
         fn source(id: String, text: String, width: u16) -> UiNode {
@@ -7263,12 +7257,7 @@ mod layout_cache_tests {
                 node_id: id,
                 role: "assistant".into(),
                 total_chars: text.chars().count(),
-                presentation: shellboy_tui::presentation::project_stream_window(
-                    &text,
-                    0,
-                    &[],
-                    width,
-                ),
+                presentation: crate::presentation::project_stream_window(&text, 0, &[], width),
                 text,
                 ..Default::default()
             };
@@ -7394,8 +7383,8 @@ mod layout_cache_tests {
     }
     #[test]
     fn painted_viewport_protects_all_visible_kinds_beyond_three_nodes() {
+        use crate::presentation::{BlockKind, PresentationBlock, PresentationKind};
         use ratatui::{Terminal, backend::TestBackend};
-        use shellboy_tui::presentation::{BlockKind, PresentationBlock, PresentationKind};
         let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
         ui.select_thread("inactive".into());
         history(&mut ui, "inactive", &"old ".repeat(4096));
@@ -7415,8 +7404,7 @@ mod layout_cache_tests {
                     ..Default::default()
                 });
                 if index % 3 == 2 {
-                    value.presentation.event_class =
-                        shellboy_tui::presentation::EventClass::Attention;
+                    value.presentation.event_class = crate::presentation::EventClass::Attention;
                 }
                 value
             })
@@ -7464,7 +7452,7 @@ mod layout_cache_tests {
     }
     #[test]
     fn evicted_empty_tool_and_event_windows_reload_without_prose_blocks() {
-        use shellboy_tui::presentation::{BlockKind, PresentationBlock, PresentationKind};
+        use crate::presentation::{BlockKind, PresentationBlock, PresentationKind};
         let mut config = Config::default();
         config.ui.language = shellboy_protocol::startup::UiLanguage::Ja;
         let mut ui = UiState::new(&config, std::env::temp_dir());
@@ -7837,8 +7825,7 @@ mod layout_cache_tests {
                 <= 192 * 1024
         );
         assert!(
-            layout.sources.capacity()
-                * std::mem::size_of::<shellboy_tui::history_items::RowSource>()
+            layout.sources.capacity() * std::mem::size_of::<crate::history_items::RowSource>()
                 <= ui.layout_cache.storage.bytes()
         );
         let weak = Arc::downgrade(&layout);
@@ -7870,7 +7857,7 @@ mod layout_cache_tests {
         let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
         ui.select_thread("t".into());
         let mut first = node("event-0", "context changed");
-        first.presentation.kind = shellboy_tui::presentation::PresentationKind::Event;
+        first.presentation.kind = crate::presentation::PresentationKind::Event;
         first.presentation.title = "状態変更 | AGENTS更新".into();
         let mut second = first.clone();
         second.node_id = "event-1".into();
@@ -7924,7 +7911,7 @@ mod recovery_context_tests {
             generation: ui.view().generation,
             epoch: 1,
             observed_at: Instant::now(),
-            snapshot: shellboy_tui::activity_model::ActivitySnapshot::<
+            snapshot: crate::activity_model::ActivitySnapshot::<
                 crate::shared::content_filter::ContentFilterFacts,
             > {
                 run_id: Some("current-run".into()),
@@ -7958,7 +7945,7 @@ mod recovery_context_tests {
             generation: ui.view().generation,
             epoch: 2,
             observed_at: Instant::now(),
-            snapshot: shellboy_tui::activity_model::ActivitySnapshot::<
+            snapshot: crate::activity_model::ActivitySnapshot::<
                 crate::shared::content_filter::ContentFilterFacts,
             >::default(),
         });
@@ -7982,12 +7969,7 @@ mod tool_refresh_tests {
             base_char_offset: 500,
             total_chars: 1000,
             reasoning_ranges: vec![],
-            presentation: shellboy_tui::presentation::project(
-                "assistant_response",
-                &payload,
-                &text,
-                0,
-            ),
+            presentation: crate::presentation::project("assistant_response", &payload, &text, 0),
         };
         node.presentation.blocks[0].source_start = 500;
         node.presentation.blocks[0].source_end = 500 + text.chars().count();
@@ -8135,7 +8117,7 @@ mod tool_refresh_tests {
             total_chars: 9,
             reasoning_ranges: vec![],
             presentation: NodePresentation {
-                preview_source: Some(shellboy_tui::presentation::PreviewSource {
+                preview_source: Some(crate::presentation::PreviewSource {
                     input_through_node_id: None,
                 }),
                 ..Default::default()
@@ -8245,7 +8227,7 @@ mod tool_refresh_tests {
                 total_chars: 10,
                 reasoning_ranges: vec![],
                 presentation: NodePresentation {
-                    preview_source: Some(shellboy_tui::presentation::PreviewSource {
+                    preview_source: Some(crate::presentation::PreviewSource {
                         input_through_node_id: Some("new".into()),
                     }),
                     ..Default::default()
@@ -8290,9 +8272,7 @@ mod tool_refresh_tests {
     }
 
     fn saved_notices(window_first: bool) {
-        use shellboy_tui::presentation::{
-            BlockKind, PresentationBlock, ToolPresentation, ToolReasonKind,
-        };
+        use crate::presentation::{BlockKind, PresentationBlock, ToolPresentation, ToolReasonKind};
         let mut ui = UiState::new(&Config::default(), PathBuf::from("/"));
         ui.select_thread("t".into());
         let cancelled = |id: &str| UiNode {
@@ -8375,7 +8355,7 @@ mod tool_refresh_tests {
 
     #[test]
     fn saved_path_rewrite_is_a_notice_baseline_even_when_old_results_move() {
-        use shellboy_tui::presentation::{BlockKind, PresentationBlock, ToolPresentation};
+        use crate::presentation::{BlockKind, PresentationBlock, ToolPresentation};
         let mut ui = UiState::new(&Config::default(), PathBuf::from("/"));
         ui.select_thread("t".into());
         let result = |id: &str| UiNode {
@@ -8574,7 +8554,7 @@ mod tool_refresh_tests {
             total_chars: 13,
             ..Default::default()
         };
-        user.presentation.kind = shellboy_tui::presentation::PresentationKind::User;
+        user.presentation.kind = crate::presentation::PresentationKind::User;
         user.presentation.input_source = shellboy_protocol::input_source::InputSource::OtherModel;
         user.presentation.created_at = Some("2026-10-31T00:00:00Z".into());
         user.presentation.read_revision = 12;
@@ -8945,7 +8925,7 @@ mod stale_rebase_retry_tests {
 
     fn node(text: &str, read: u64) -> UiNode {
         let mut presentation =
-            shellboy_tui::presentation::project("user", &serde_json::json!({"text":text}), text, 0);
+            crate::presentation::project("user", &serde_json::json!({"text":text}), text, 0);
         presentation.read_revision = read;
         UiNode {
             node_id: "anchor".into(),
@@ -8999,7 +8979,7 @@ mod stale_rebase_retry_tests {
             thread_id: "thread".into(),
             generation,
             nodes: vec![node("not the preserved frame", 20)],
-            pending: shellboy_tui::queue_model::PendingMessages {
+            pending: crate::queue_model::PendingMessages {
                 total: 7,
                 ..Default::default()
             },
@@ -9039,7 +9019,7 @@ mod stale_rebase_retry_tests {
             generation,
             view_revision: revision,
             nodes: vec![node(&text, 21)],
-            pending: shellboy_tui::queue_model::PendingMessages {
+            pending: crate::queue_model::PendingMessages {
                 total: 2,
                 ..Default::default()
             },
@@ -9088,12 +9068,10 @@ mod stale_rebase_retry_tests {
 #[cfg(test)]
 mod paused_tool_preview_tests {
     use super::*;
-    use shellboy_tui::presentation::{
-        BlockKind, OutputStream, PresentationBlock, ToolPresentation,
-    };
+    use crate::presentation::{BlockKind, OutputStream, PresentationBlock, ToolPresentation};
     #[test]
     fn notice_refresh_updates_typed_title_and_keeps_canonical_text() {
-        use shellboy_tui::presentation::messages::Message;
+        use crate::presentation::messages::Message;
         let mut node = UiNode {
             node_id: "n".into(),
             text: "canonical".into(),
@@ -9275,13 +9253,13 @@ mod band_extent_tests {
                     lines: 2,
                     targets: vec![],
                     sources: vec![
-                        shellboy_tui::history_items::RowSource {
+                        crate::history_items::RowSource {
                             node: 0,
                             covered_end: 1,
                             offset: 0,
                             item: Some(region("user")),
                         },
-                        shellboy_tui::history_items::RowSource {
+                        crate::history_items::RowSource {
                             node: 0,
                             covered_end: 1,
                             offset: 5,
@@ -9315,7 +9293,7 @@ mod band_extent_tests {
                     assert_eq!(terminal.backend().buffer()[(width - 1, y)].bg, Color::Reset);
                 }
                 history.styled = vec![Line::raw("plain")];
-                history.sources = vec![shellboy_tui::history_items::RowSource {
+                history.sources = vec![crate::history_items::RowSource {
                     node: 1,
                     covered_end: 2,
                     offset: 0,
@@ -9490,7 +9468,7 @@ impl<H: Host> UiState<H> {
                     if self.view().nodes().iter().any(|node| {
                         node.node_id == *id
                             && node.presentation.kind
-                                == shellboy_tui::presentation::PresentationKind::Event
+                                == crate::presentation::PresentationKind::Event
                             && node.presentation.fields.iter().any(|field| {
                                 matches!(
                                     field.key.as_str(),

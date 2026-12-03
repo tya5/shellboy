@@ -6514,7 +6514,7 @@ async fn content_filter_terminal_preserves_facts_without_automatic_retry() {
 async fn content_filter_recovery_readback_and_real_ui_are_bilingual_and_keep_unknowns() {
     use ratatui::{Terminal, backend::TestBackend};
     use shellboy::shared::startup::UiLanguage;
-    use shellboy::ui::UiState;
+    use shellboy_tui::ui::UiState;
     for (language, name) in [(UiLanguage::En, "en"), (UiLanguage::Ja, "ja")] {
         for streaming in [false, true] {
             let root = tempfile::tempdir().unwrap();
@@ -6616,7 +6616,10 @@ async fn content_filter_recovery_readback_and_real_ui_are_bilingual_and_keep_unk
                         .is_some()
                 );
                 for width in [80, 120] {
-                    let mut ui = UiState::new(&control.store.config, root.path().into());
+                    let mut ui = UiState::<shellboy::tui_terminal::Native>::new(
+                        &control.store.config,
+                        root.path().into(),
+                    );
                     ui.select_thread(target.clone());
                     ui.apply(UiUpdate::Activity {
                         thread_id: target.clone(),
@@ -6627,7 +6630,7 @@ async fn content_filter_recovery_readback_and_real_ui_are_bilingual_and_keep_unk
                     });
                     let mut terminal = Terminal::new(TestBackend::new(width, 28)).unwrap();
                     terminal
-                        .draw(|frame| shellboy::ui::draw(frame, &mut ui))
+                        .draw(|frame| shellboy_tui::ui::draw(frame, &mut ui))
                         .unwrap();
                     let screen: String = terminal
                         .backend()

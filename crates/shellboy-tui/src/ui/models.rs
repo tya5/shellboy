@@ -1,10 +1,11 @@
 //! A live model picker; no built-in model/capability catalog.
 use super::i18n::local;
 use super::*;
+#[cfg(test)]
 use crate::client_operation::ClientOperation;
+use crate::ui_action::UiAction;
 use shellboy_protocol::command_args::ThreadSetArgs;
 use shellboy_protocol::startup::UiLanguage;
-use shellboy_tui::ui_action::UiAction;
 
 pub(super) struct ModelPicker {
     language: UiLanguage,
@@ -41,8 +42,8 @@ impl ModelPicker {
             "Esc Back | Enter Change\n^v Select | Ctrl+R Refresh | Ctrl+Y Copy"
         ))
     }
-    fn notice_text(&self, notice: &shellboy_tui::observation_notice::ObservationNotice) -> String {
-        use shellboy_tui::observation_notice::{Freshness, NextAction, ObservationKind};
+    fn notice_text(&self, notice: &crate::observation_notice::ObservationNotice) -> String {
+        use crate::observation_notice::{Freshness, NextAction, ObservationKind};
         if self.language == UiLanguage::Ja {
             return crate::ui::text_width::glyphs::decorate(&notice.text());
         }
@@ -233,23 +234,23 @@ impl ModelPicker {
     pub(super) fn draw(&self, frame: &mut Frame<'_>, area: Rect) {
         let sep = crate::ui::text_width::glyphs::separator();
         let filtered = self.filtered();
-        let notice = shellboy_tui::observation_notice::ObservationNotice {
-            kind: shellboy_tui::observation_notice::ObservationKind::Models,
+        let notice = crate::observation_notice::ObservationNotice {
+            kind: crate::observation_notice::ObservationKind::Models,
             captured_at: self.captured_at,
             last_attempt_at: self.last_attempt_at,
             freshness: if self.captured_at.is_none() {
-                shellboy_tui::observation_notice::Freshness::Unavailable
+                crate::observation_notice::Freshness::Unavailable
             } else if self.loading {
-                shellboy_tui::observation_notice::Freshness::Stale
+                crate::observation_notice::Freshness::Stale
             } else if self.error.is_some() {
-                shellboy_tui::observation_notice::Freshness::FailedRefresh
+                crate::observation_notice::Freshness::FailedRefresh
             } else {
-                shellboy_tui::observation_notice::Freshness::Captured
+                crate::observation_notice::Freshness::Captured
             },
             next_action: if self.loading {
-                shellboy_tui::observation_notice::NextAction::None
+                crate::observation_notice::NextAction::None
             } else {
-                shellboy_tui::observation_notice::NextAction::RefreshModels
+                crate::observation_notice::NextAction::RefreshModels
             },
             confirmation_enabled: false,
         };
@@ -464,7 +465,7 @@ impl<H: Host> UiState<H> {
             }
             Outcome::Copy(text) => vec![UiAction::CopyText {
                 text,
-                scope: shellboy_tui::ui_diagnostics::CopyScope::Value,
+                scope: crate::ui_diagnostics::CopyScope::Value,
             }],
             Outcome::Select { connection, model } => {
                 self.models = None;
@@ -752,7 +753,7 @@ mod language_rendering_tests {
 
     #[test]
     fn japanese_notices_keep_original_wording_for_all_states() {
-        use shellboy_tui::observation_notice::{
+        use crate::observation_notice::{
             Freshness, NextAction, ObservationKind, ObservationNotice,
         };
         let picker = ModelPicker {

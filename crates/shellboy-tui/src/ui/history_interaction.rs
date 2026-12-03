@@ -1,10 +1,11 @@
 //! Ephemeral conversation focus and bounded explicit tool previews. No I/O.
 use super::*;
-use crate::client_operation::ClientOperation;
-use history_items::{ItemRegion, Preview};
-use shellboy_tui::ui_action::UiAction;
 #[cfg(test)]
-use shellboy_tui::ui_update::UiUpdate;
+use crate::client_operation::ClientOperation;
+use crate::ui_action::UiAction;
+#[cfg(test)]
+use crate::ui_update::UiUpdate;
+use history_items::{ItemRegion, Preview};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum NoticeKind {
@@ -47,7 +48,7 @@ fn is_idle_status(status: &str) -> bool {
     )
 }
 
-impl<H: shellboy_tui::host::Host> ThreadView<H> {
+impl<H: crate::host::Host> ThreadView<H> {
     pub(super) fn clear_operation_notice(&mut self) {
         if self.operation_notice.take().is_some() {
             self.status = self.state.clone();
@@ -197,7 +198,7 @@ impl<H: Host> UiState<H> {
         &mut self,
         key: KeyEvent,
     ) -> Option<Vec<UiAction<H::ClientOperation>>> {
-        let key = shellboy_tui::key_vocabulary::readonly_key(key);
+        let key = crate::key_vocabulary::readonly_key(key);
         if !self.composer_active() {
             return None;
         }
@@ -308,16 +309,16 @@ impl<H: Host> UiState<H> {
                 },
             ),
             KeyCode::Char(' ') => Some(self.toggle_history_item()),
-            code if shellboy_tui::key_vocabulary::Action::Code.matches(code) => {
+            code if crate::key_vocabulary::Action::Code.matches(code) => {
                 Some(self.choose_code(false))
             }
-            code if shellboy_tui::key_vocabulary::Action::Original.matches(code) => {
+            code if crate::key_vocabulary::Action::Original.matches(code) => {
                 Some(self.open_history_details(false, true))
             }
-            code if shellboy_tui::key_vocabulary::Action::Rewind.matches(code) => {
+            code if crate::key_vocabulary::Action::Rewind.matches(code) => {
                 Some(self.rewind_selected())
             }
-            code if shellboy_tui::key_vocabulary::Action::Copy.matches(code) => Some(
+            code if crate::key_vocabulary::Action::Copy.matches(code) => Some(
                 self.selected_history_item()
                     .map(|item| UiAction::Copy {
                         node_id: item.primary_node_id.clone(),
@@ -340,9 +341,7 @@ impl<H: Host> UiState<H> {
             .nodes()
             .iter()
             .find(|n| n.node_id == item.primary_node_id)
-            .filter(|node| {
-                node.presentation.kind == shellboy_tui::presentation::PresentationKind::Event
-            })
+            .filter(|node| node.presentation.kind == crate::presentation::PresentationKind::Event)
             .map(|node| {
                 let field = |key: &str| {
                     node.presentation
@@ -414,7 +413,7 @@ impl<H: Host> UiState<H> {
                 }
                 let language = H::language(&self.config);
                 self.active_view_mut().status = source_error.unwrap_or_else(|| {
-                    shellboy_tui::presentation::messages::Text::SourceOutsideWindow
+                    crate::presentation::messages::Text::SourceOutsideWindow
                         .render(language)
                         .into()
                 });
@@ -664,7 +663,7 @@ impl<H: Host> UiState<H> {
             ItemKey::Tool { .. } | ItemKey::LocalTool { .. } | ItemKey::NoticeGroup(_) => true,
             ItemKey::Node(node_id) => self.view().nodes().iter().any(|node| {
                 &node.node_id == node_id
-                    && node.presentation.kind == shellboy_tui::presentation::PresentationKind::Event
+                    && node.presentation.kind == crate::presentation::PresentationKind::Event
                     && node.role != "received_response"
             }),
         };
@@ -839,7 +838,7 @@ mod tests {
     #[test]
     fn notification_enter_follows_exact_loaded_tool_without_fetching_output() {
         let mut ui = fixture();
-        let tool = shellboy_tui::presentation::ToolPresentation {
+        let tool = crate::presentation::ToolPresentation {
             group_id: Some("group".into()),
             call_id: "call".into(),
             execution_id: Some("execution".into()),
@@ -847,13 +846,13 @@ mod tests {
             command: "fixture".into(),
             ..Default::default()
         };
-        let fields = shellboy_tui::presentation::fields_of_value(
+        let fields = crate::presentation::fields_of_value(
             &serde_json::json!({"kind":"shell_ended", "payload":{"execution_id":"execution"}}),
         );
         let notice = UiNode {
             node_id: "notice".into(),
-            presentation: shellboy_tui::presentation::NodePresentation {
-                kind: shellboy_tui::presentation::PresentationKind::Event,
+            presentation: crate::presentation::NodePresentation {
+                kind: crate::presentation::PresentationKind::Event,
                 title: "saved shell notice".into(),
                 fields,
                 ..Default::default()
@@ -863,10 +862,10 @@ mod tests {
         let nodes = vec![
             UiNode {
                 node_id: "source".into(),
-                presentation: shellboy_tui::presentation::NodePresentation {
-                    kind: shellboy_tui::presentation::PresentationKind::ToolResult,
-                    blocks: vec![shellboy_tui::presentation::PresentationBlock {
-                        kind: shellboy_tui::presentation::BlockKind::ToolResult,
+                presentation: crate::presentation::NodePresentation {
+                    kind: crate::presentation::PresentationKind::ToolResult,
+                    blocks: vec![crate::presentation::PresentationBlock {
+                        kind: crate::presentation::BlockKind::ToolResult,
                         tool: Some(tool),
                         ..Default::default()
                     }],
@@ -920,7 +919,7 @@ mod tests {
         assert_eq!(ui.view().items.focus, Some(ItemKey::Node("notice".into())));
         ui = fixture();
         let mut child = notice;
-        child.presentation.fields = shellboy_tui::presentation::fields_of_value(
+        child.presentation.fields = crate::presentation::fields_of_value(
             &serde_json::json!({"kind":"child_report","payload":{"thread_id":"child"}}),
         );
         apply(&mut ui, vec![child], 4);
@@ -937,16 +936,16 @@ mod tests {
             let mut ui = fixture();
             ui.config.ui.language = language;
             ui.view_mut().language = language;
-            let mut fields = shellboy_tui::presentation::fields_of_value(
+            let mut fields = crate::presentation::fields_of_value(
                 &serde_json::json!({"kind":"shell_ended", "payload":{"execution_id":"missing"}}),
             );
-            fields.push(shellboy_tui::presentation::PresentationField {
+            fields.push(crate::presentation::PresentationField {
                 key: "/ui_notice/source_node".into(),
                 value: "original".into(),
                 ..Default::default()
             });
             for (key, value) in [("group_id", "group"), ("call_id", "call")] {
-                fields.push(shellboy_tui::presentation::PresentationField {
+                fields.push(crate::presentation::PresentationField {
                     key: format!("/ui_notice/{key}"),
                     value: value.into(),
                     ..Default::default()
@@ -956,8 +955,8 @@ mod tests {
                 node_id: "notice".into(),
                 role: "event".into(),
                 text: "canonical notice text".into(),
-                presentation: shellboy_tui::presentation::NodePresentation {
-                    kind: shellboy_tui::presentation::PresentationKind::Event,
+                presentation: crate::presentation::NodePresentation {
+                    kind: crate::presentation::PresentationKind::Event,
                     fields,
                     ..Default::default()
                 },
@@ -997,7 +996,7 @@ mod tests {
     fn expanded_notice_group_preserves_each_original_and_enter_target() {
         let mut ui = fixture();
         let notice = |id: &str, source: &str| {
-            let mut fields = shellboy_tui::presentation::fields_of_value(
+            let mut fields = crate::presentation::fields_of_value(
                 &serde_json::json!({"kind":"shell_ended", "payload":{"execution_id":id}}),
             );
             fields.extend(
@@ -1008,12 +1007,10 @@ mod tests {
                     ("source_node", source),
                 ]
                 .into_iter()
-                .map(|(key, value)| {
-                    shellboy_tui::presentation::PresentationField {
-                        key: format!("/ui_notice/{key}"),
-                        value: value.into(),
-                        ..Default::default()
-                    }
+                .map(|(key, value)| crate::presentation::PresentationField {
+                    key: format!("/ui_notice/{key}"),
+                    value: value.into(),
+                    ..Default::default()
                 }),
             );
             UiNode {
@@ -1021,8 +1018,8 @@ mod tests {
                 role: "event".into(),
                 text: format!("original-{id}"),
                 total_chars: 12,
-                presentation: shellboy_tui::presentation::NodePresentation {
-                    kind: shellboy_tui::presentation::PresentationKind::Event,
+                presentation: crate::presentation::NodePresentation {
+                    kind: crate::presentation::PresentationKind::Event,
                     fields,
                     ..Default::default()
                 },
@@ -1067,7 +1064,7 @@ mod tests {
     }
 
     fn branch_ui(language: shellboy_protocol::startup::UiLanguage) -> UiState {
-        use shellboy_tui::presentation::branch_marker::{Alt, BranchMarker};
+        use crate::presentation::branch_marker::{Alt, BranchMarker};
         let mut config = Config::default();
         config.ui.language = language;
         let mut ui = UiState::new(&config, std::env::temp_dir());
@@ -1077,7 +1074,7 @@ mod tests {
             excerpt: Some(text.into()),
         };
         let body = "answer before the fork".to_owned();
-        let mut presentation = shellboy_tui::presentation::project(
+        let mut presentation = crate::presentation::project(
             "assistant_response",
             &serde_json::json!({"output": [{"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "answer before the fork"}]}]}),
             &body,
@@ -1300,11 +1297,11 @@ mod tests {
     #[test]
     fn independent_operation_failure_remains_visible_during_recovery() {
         let mut ui = fixture();
-        ui.view_mut().activity.snapshot = Some(shellboy_tui::activity_model::ActivitySnapshot::<
+        ui.view_mut().activity.snapshot = Some(crate::activity_model::ActivitySnapshot::<
             crate::shared::content_filter::ContentFilterFacts,
         > {
             phase: shellboy_protocol::activity::ActivityPhase::Recovery,
-            recovery: Some(shellboy_tui::activity_model::RecoverySnapshot::<
+            recovery: Some(crate::activity_model::RecoverySnapshot::<
                 crate::shared::content_filter::ContentFilterFacts,
             > {
                 message: "Saved recovery fact".into(),
@@ -1326,7 +1323,7 @@ mod tests {
     }
     #[test]
     fn stale_outcome_releases_its_preview_slot_without_cancelling_a_new_request() {
-        use shellboy_tui::presentation::{BlockKind, PresentationBlock, ToolPresentation};
+        use crate::presentation::{BlockKind, PresentationBlock, ToolPresentation};
         let mut ui = fixture();
         let tool = ToolPresentation {
             group_id: Some("g".into()),
@@ -1376,7 +1373,7 @@ mod tests {
     }
     #[test]
     fn rejected_preview_action_releases_its_pending_slot() {
-        use shellboy_tui::presentation::{BlockKind, PresentationBlock, ToolPresentation};
+        use crate::presentation::{BlockKind, PresentationBlock, ToolPresentation};
         let mut ui = fixture();
         let tool = ToolPresentation {
             group_id: Some("g".into()),
@@ -1443,14 +1440,14 @@ mod tests {
     #[test]
     fn clicks_on_user_and_model_message_rows_do_not_select_or_toggle() {
         for (role, kind) in [
-            ("user", shellboy_tui::presentation::PresentationKind::User),
+            ("user", crate::presentation::PresentationKind::User),
             (
                 "assistant",
-                shellboy_tui::presentation::PresentationKind::Assistant,
+                crate::presentation::PresentationKind::Assistant,
             ),
             (
                 "received_response",
-                shellboy_tui::presentation::PresentationKind::Event,
+                crate::presentation::PresentationKind::Event,
             ),
         ] {
             let mut ui = fixture();
@@ -1478,7 +1475,7 @@ mod tests {
     #[test]
     fn clicks_on_tool_and_grouped_notice_rows_still_toggle() {
         let mut ui = fixture();
-        let tool = shellboy_tui::presentation::ToolPresentation {
+        let tool = crate::presentation::ToolPresentation {
             group_id: Some("group".into()),
             call_id: "call".into(),
             command: "printf synthetic".into(),
@@ -1491,9 +1488,9 @@ mod tests {
         let tool_outcome = super::presentation::tool_outcome(&tool);
         {
             let node = &mut ui.view_mut().nodes_mut_for_test()[0];
-            node.presentation.kind = shellboy_tui::presentation::PresentationKind::Assistant;
-            node.presentation.blocks = vec![shellboy_tui::presentation::PresentationBlock {
-                kind: shellboy_tui::presentation::BlockKind::ToolCall,
+            node.presentation.kind = crate::presentation::PresentationKind::Assistant;
+            node.presentation.blocks = vec![crate::presentation::PresentationBlock {
+                kind: crate::presentation::BlockKind::ToolCall,
                 tool: Some(tool),
                 ..Default::default()
             }];
@@ -1516,7 +1513,7 @@ mod tests {
         assert!(collapsed.contains("Inspect repository"), "{collapsed}");
         assert!(!collapsed.contains("printf synthetic"), "{collapsed}");
 
-        let local_tool = shellboy_tui::presentation::ToolPresentation {
+        let local_tool = crate::presentation::ToolPresentation {
             command: "printf local".into(),
             status: "completed".into(),
             ..Default::default()
@@ -1533,10 +1530,10 @@ mod tests {
                 node_id: id.into(),
                 text: format!("raw-{id}"),
                 total_chars: 5,
-                presentation: shellboy_tui::presentation::NodePresentation {
-                    kind: shellboy_tui::presentation::PresentationKind::Event,
-                    ui_messages: shellboy_tui::presentation::messages::PresentationMessages {
-                        title: Some(shellboy_tui::presentation::messages::Message::EventTitle {
+                presentation: crate::presentation::NodePresentation {
+                    kind: crate::presentation::PresentationKind::Event,
+                    ui_messages: crate::presentation::messages::PresentationMessages {
+                        title: Some(crate::presentation::messages::Message::EventTitle {
                             kind: kind.into(),
                         }),
                         ..Default::default()
@@ -1575,7 +1572,7 @@ mod tests {
     #[test]
     fn keyboard_toggles_tool_command_preview_with_its_row() {
         let mut ui = fixture();
-        let tool = shellboy_tui::presentation::ToolPresentation {
+        let tool = crate::presentation::ToolPresentation {
             group_id: Some("group".into()),
             call_id: "call".into(),
             command: "printf keyboard".into(),
@@ -1587,8 +1584,8 @@ mod tests {
         let tool_key = ItemKey::tool(&tool, "source", 0);
         let outcome = super::presentation::tool_outcome(&tool);
         ui.view_mut().nodes_mut_for_test()[0].presentation.blocks =
-            vec![shellboy_tui::presentation::PresentationBlock {
-                kind: shellboy_tui::presentation::BlockKind::ToolCall,
+            vec![crate::presentation::PresentationBlock {
+                kind: crate::presentation::BlockKind::ToolCall,
                 tool: Some(tool),
                 ..Default::default()
             }];
@@ -1641,22 +1638,20 @@ mod tests {
             ("title", "saved shell | printf CORRECT"),
         ]
         .into_iter()
-        .map(
-            |(key, value)| shellboy_tui::presentation::PresentationField {
-                key: format!("/ui_notice/{key}"),
-                label: key.into(),
-                value: value.into(),
-                ..Default::default()
-            },
-        )
+        .map(|(key, value)| crate::presentation::PresentationField {
+            key: format!("/ui_notice/{key}"),
+            label: key.into(),
+            value: value.into(),
+            ..Default::default()
+        })
         .collect();
         ui.apply(UiUpdate::History {
             thread_id: "thread".into(),
             generation: ui.view().generation,
             nodes: vec![UiNode {
                 node_id: "notice".into(),
-                presentation: shellboy_tui::presentation::NodePresentation {
-                    kind: shellboy_tui::presentation::PresentationKind::Event,
+                presentation: crate::presentation::NodePresentation {
+                    kind: crate::presentation::PresentationKind::Event,
                     title: "saved shell".into(),
                     fields,
                     ..Default::default()
@@ -1708,7 +1703,7 @@ mod heading_focus_tests {
             lines: 3,
             targets: vec![],
             sources: (0..3)
-                .map(|offset| shellboy_tui::history_items::RowSource {
+                .map(|offset| crate::history_items::RowSource {
                     node: 0,
                     covered_end: 1,
                     offset,
@@ -1783,7 +1778,7 @@ mod heading_focus_tests {
 #[cfg(test)]
 mod description_original_identity_tests {
     use super::*;
-    use shellboy_tui::presentation::{
+    use crate::presentation::{
         BlockKind, NodePresentation, PresentationBlock, PresentationKind, ToolPresentation,
     };
     #[test]

@@ -1,12 +1,13 @@
-use crate::ui::UiState;
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+use shellboy_tui::ui::UiState;
 use shellboy_tui::ui_action::UiAction;
 use shellboy_tui::ui_update::UiUpdate;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_already_queued_management_result_stays_durable_but_cannot_reopen_a_closed_other_view() {
     let (root, owner, control, server) = super::fixture().await;
-    let mut ui = UiState::new(&control.store.config, root.path().into());
+    let mut ui =
+        UiState::<crate::tui_terminal::Native>::new(&control.store.config, root.path().into());
     let (sender, receiver) =
         shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(32);
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);

@@ -1,6 +1,6 @@
 //! Conversation navigation ownership. Structural migration: transitions retain their existing behaviour.
 use super::*;
-use shellboy_tui::ui_action::UiAction;
+use crate::ui_action::UiAction;
 
 mod events;
 mod read;
@@ -150,7 +150,7 @@ enum BoundaryProgress<C> {
     Actions(Vec<UiAction<C>>),
 }
 
-impl<H: shellboy_tui::host::Host> ThreadView<H> {
+impl<H: crate::host::Host> ThreadView<H> {
     fn traverse_boundary(
         &mut self,
         boundary: Option<bool>,

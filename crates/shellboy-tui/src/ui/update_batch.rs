@@ -1,8 +1,10 @@
 //! Synchronous UI notification admission; no I/O or waiting for a producer.
 use super::*;
+#[cfg(test)]
 use crate::protocol::ApiError;
+#[cfg(test)]
 use crate::shared::content_filter::ContentFilterFacts;
-use shellboy_tui::ui_update::UiUpdate;
+use crate::ui_update::UiUpdate;
 const MAX_UPDATES: usize = 32;
 const UPDATE_BUDGET: Duration = Duration::from_millis(4);
 impl<H: Host> UiState<H> {

@@ -1,5 +1,5 @@
 use super::UiState;
-use shellboy_tui::host::Host;
+use crate::host::Host;
 
 impl<H: Host> UiState<H> {
     pub fn is_quitting(&self) -> bool {

@@ -51,7 +51,7 @@ pub(super) async fn read(
             });
             fields.push(shellboy_tui::presentation::PresentationField {
                 key: format!("/received/source/{node_id}"),
-                label: crate::ui::text_width::glyphs::formatted!(
+                label: shellboy_tui::text_width::glyphs::formatted!(
                     "{} · {} · Turn {}",
                     "{} | {} | Turn {}",
                     shellboy_tui::presentation::fields::local_time(&at).unwrap_or_else(|| {
@@ -83,7 +83,7 @@ pub(super) async fn read(
 }
 
 fn title(language: UiLanguage, count: usize, partial: bool) -> String {
-    let separator = crate::ui::text_width::glyphs::separator();
+    let separator = shellboy_tui::text_width::glyphs::separator();
     let plus = if partial { "+" } else { "" };
     match language {
         UiLanguage::Ja => {
@@ -136,7 +136,7 @@ fn display(language: UiLanguage, request: &Option<String>, excerpt: Option<&str>
         .map_or_else(
             || request.clone(),
             |text| {
-                let separator = crate::ui::text_width::glyphs::separator();
+                let separator = shellboy_tui::text_width::glyphs::separator();
                 match language {
                     UiLanguage::Ja => format!("{request}{separator}受信: {text}"),
                     UiLanguage::En => format!("{request}{separator}Received: {text}"),

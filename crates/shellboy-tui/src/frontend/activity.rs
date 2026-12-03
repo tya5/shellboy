@@ -236,7 +236,7 @@ pub(super) fn prepare_in(
                 stage: if let Some((retries, retry_limit, request_bytes, tool_bytes)) =
                     stage_detail_values
                 {
-                    let separator = crate::ui::text_width::glyphs::separator();
+                    let separator = shellboy_tui::text_width::glyphs::separator();
                     format!(
                         "{}{separator}retry {retries}/{retry_limit}{separator}request {request_bytes}B{separator}tool {tool_bytes}B",
                         stage.localized(crate::shared::startup::UiLanguage::Ja)

@@ -1,9 +1,10 @@
 //! Verify visible rows, independently of the scroll state's representation.
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
 use ratatui::{Terminal, backend::TestBackend};
+use shellboy::config::Config;
 use shellboy::shared::draft::ViewAnchor;
-use shellboy::{config::Config, ui::*};
 use shellboy_tui::history_node::UiNode;
+use shellboy_tui::ui::*;
 use shellboy_tui::ui_action::UiAction;
 use shellboy_tui::ui_update::UiUpdate;
 use unicode_width::UnicodeWidthStr;
@@ -19,8 +20,16 @@ fn node(id: &str, text: String) -> UiNode {
         presentation: Default::default(),
     }
 }
-fn fixture(nodes: Vec<UiNode>, width: u16, height: u16) -> (UiState, Terminal<TestBackend>) {
-    let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+fn fixture(
+    nodes: Vec<UiNode>,
+    width: u16,
+    height: u16,
+) -> (
+    UiState<shellboy::tui_terminal::Native>,
+    Terminal<TestBackend>,
+) {
+    let mut ui =
+        UiState::<shellboy::tui_terminal::Native>::new(&Config::default(), std::env::temp_dir());
     ui.select_thread("scroll-test".into());
     ui.apply(UiUpdate::History {
         pending: Default::default(),
@@ -39,7 +48,10 @@ fn fixture(nodes: Vec<UiNode>, width: u16, height: u16) -> (UiState, Terminal<Te
         Terminal::new(TestBackend::new(width, height + 5)).unwrap(),
     )
 }
-fn rows(ui: &mut UiState, terminal: &mut Terminal<TestBackend>) -> Vec<String> {
+fn rows(
+    ui: &mut UiState<shellboy::tui_terminal::Native>,
+    terminal: &mut Terminal<TestBackend>,
+) -> Vec<String> {
     terminal.draw(|frame| draw(frame, ui)).unwrap();
     let buffer = terminal.backend().buffer();
     // Empty composer: one header, body with one-cell padding, three composer
@@ -57,7 +69,7 @@ fn rows(ui: &mut UiState, terminal: &mut Terminal<TestBackend>) -> Vec<String> {
         })
         .collect()
 }
-fn wheel(ui: &mut UiState, kind: MouseEventKind) {
+fn wheel(ui: &mut UiState<shellboy::tui_terminal::Native>, kind: MouseEventKind) {
     ui.event(Event::Mouse(MouseEvent {
         kind,
         column: 10,
@@ -65,7 +77,7 @@ fn wheel(ui: &mut UiState, kind: MouseEventKind) {
         modifiers: KeyModifiers::NONE,
     }));
 }
-fn key(ui: &mut UiState, code: KeyCode) {
+fn key(ui: &mut UiState<shellboy::tui_terminal::Native>, code: KeyCode) {
     ui.event(Event::Key(KeyEvent::new(code, KeyModifiers::NONE)));
 }
 

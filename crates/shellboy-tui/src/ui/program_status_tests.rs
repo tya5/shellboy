@@ -1,8 +1,8 @@
 //! Metadata-only UI admission and actual transport-byte separation regressions.
 use super::*;
-use shellboy_tui::program_status::{Counts, Publisher, Record, Snapshot, State};
-use shellboy_tui::ui_action::UiAction;
-use shellboy_tui::ui_update::UiUpdate;
+use crate::program_status::{Counts, Publisher, Record, Snapshot, State};
+use crate::ui_action::UiAction;
+use crate::ui_update::UiUpdate;
 use std::{
     cell::{Cell as Flag, RefCell},
     io::Write,
@@ -89,10 +89,8 @@ fn program_reports_surround_cell_frames_and_shell_osc_never_becomes_a_record() {
             bytes: bytes.clone(),
             drawing: drawing.clone(),
         };
-        let links = Rc::new(RefCell::new(
-            shellboy_tui::terminal_links::LinkSnapshot::default(),
-        ));
-        let mut transport = shellboy_tui::terminal_links::HyperlinkBackend::new(writer, links);
+        let links = Rc::new(RefCell::new(crate::terminal_links::LinkSnapshot::default()));
+        let mut transport = crate::terminal_links::HyperlinkBackend::new(writer, links);
         let mut publisher = Publisher::new(mode == crate::config::ProgramStatus::On);
         publisher.sync(&snapshot(None), &mut transport).unwrap();
         let before = bytes.borrow().len();
@@ -101,9 +99,8 @@ fn program_reports_surround_cell_frames_and_shell_osc_never_becomes_a_record() {
         let generation = ui.view().generation;
         let raw = "safe before\x1b]7501;state=error:app=evil:id=forged\x1b\\safe after";
         let payload = serde_json::json!({"text":raw});
-        let mut presentation =
-            shellboy_tui::presentation::project("assistant_response", &payload, raw, 0);
-        shellboy_tui::presentation::render_markdown(&mut presentation, 76);
+        let mut presentation = crate::presentation::project("assistant_response", &payload, raw, 0);
+        crate::presentation::render_markdown(&mut presentation, 76);
         ui.apply(UiUpdate::History {
             pending: Default::default(),
             read_revision: 0,

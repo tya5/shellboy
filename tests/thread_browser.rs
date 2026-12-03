@@ -1,7 +1,8 @@
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use shellboy::client_operation::ClientOperation;
-use shellboy::{config::Config, ui::*};
+use shellboy::config::Config;
 use shellboy_protocol::thread_reply::ThreadSummary;
+use shellboy_tui::ui::*;
 use shellboy_tui::ui_action::UiAction;
 use shellboy_tui::ui_update::UiUpdate;
 
@@ -40,16 +41,25 @@ fn item(id: &str, parent: Option<&str>) -> ThreadSummary {
         excerpt_complete: true,
     }
 }
-fn key(ui: &mut UiState, code: KeyCode) -> Vec<UiAction<ClientOperation>> {
+fn key(
+    ui: &mut UiState<shellboy::tui_terminal::Native>,
+    code: KeyCode,
+) -> Vec<UiAction<ClientOperation>> {
     ui.event(Event::Key(KeyEvent::new(code, KeyModifiers::NONE)))
 }
-fn open() -> UiState {
-    let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+fn open() -> UiState<shellboy::tui_terminal::Native> {
+    let mut ui =
+        UiState::<shellboy::tui_terminal::Native>::new(&Config::default(), std::env::temp_dir());
     ui.insert("/threads", false);
     key(&mut ui, KeyCode::Enter);
     ui
 }
-fn page(ui: &mut UiState, cursor: Option<&str>, items: Vec<ThreadSummary>, next: Option<&str>) {
+fn page(
+    ui: &mut UiState<shellboy::tui_terminal::Native>,
+    cursor: Option<&str>,
+    items: Vec<ThreadSummary>,
+    next: Option<&str>,
+) {
     ui.apply(UiUpdate::Threads {
         read_sequence: 0,
         generation: ui.list_generation(),
@@ -62,7 +72,7 @@ fn page(ui: &mut UiState, cursor: Option<&str>, items: Vec<ThreadSummary>, next:
         notice: None,
     });
 }
-fn selected(ui: &UiState) -> &str {
+fn selected(ui: &UiState<shellboy::tui_terminal::Native>) -> &str {
     &ui.threads()[ui.thread_selection()].thread_id
 }
 
@@ -209,7 +219,8 @@ fn loaded_list_is_bounded_and_new_filter_replaces_it() {
 
 #[test]
 fn current_thread_is_initial_selection_even_with_a_different_local_draft() {
-    let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+    let mut ui =
+        UiState::<shellboy::tui_terminal::Native>::new(&Config::default(), std::env::temp_dir());
     ui.insert("keep this local draft", false);
     ui.select_thread("active".into());
     ui.insert("/threads", false);
@@ -255,7 +266,7 @@ fn a_patched_parent_moves_the_whole_subtree_in_the_tree() {
         ],
         None,
     );
-    let order = |ui: &UiState| {
+    let order = |ui: &UiState<shellboy::tui_terminal::Native>| {
         ui.threads()
             .iter()
             .map(|row| row.thread_id.clone())
@@ -277,7 +288,7 @@ fn a_patched_parent_moves_the_whole_subtree_in_the_tree() {
     ui.apply(UiUpdate::BrowserPatch {
         patch: Box::new(patch),
     });
-    let parent_of = |ui: &UiState, id: &str| {
+    let parent_of = |ui: &UiState<shellboy::tui_terminal::Native>, id: &str| {
         ui.threads()
             .iter()
             .find(|row| row.thread_id == id)

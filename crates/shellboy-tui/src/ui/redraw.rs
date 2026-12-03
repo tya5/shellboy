@@ -1,11 +1,11 @@
 //! Explicit repaint requests share the ordinary UI frame budget.
 use super::*;
+use crate::terminal_links::{LinkSnapshot, SharedLinkSnapshot};
+#[cfg(test)]
+use crate::ui_action::UiAction;
+#[cfg(test)]
+use crate::ui_update::UiUpdate;
 use ratatui::backend::Backend;
-use shellboy_tui::terminal_links::{LinkSnapshot, SharedLinkSnapshot};
-#[cfg(test)]
-use shellboy_tui::ui_action::UiAction;
-#[cfg(test)]
-use shellboy_tui::ui_update::UiUpdate;
 
 #[derive(PartialEq, Eq)]
 pub(super) struct HistoryPaint {
@@ -51,7 +51,7 @@ impl<H: Host> UiState<H> {
 
     pub(super) fn request_full_redraw(&mut self, key: KeyEvent) -> bool {
         if !key_matches("Ctrl+L", key)
-            || !shellboy_tui::key_matches::unbound(key, self.send_key(), self.newline_keys())
+            || !crate::key_matches::unbound(key, self.send_key(), self.newline_keys())
         {
             return false;
         }

@@ -737,7 +737,7 @@ impl<'a> HistoryReader<'a> {
             let width=self.width;
             let language = self.language;
             presentation_work(move || {
-                use crate::ui::i18n::local;
+                use shellboy_tui::i18n::local;
                 let mut sources=Vec::with_capacity(rows.len());
                 for (node_id,row,(current,truncated)) in rows {
                     let unavailable = |reason: &str| DetailSourceFacts {
@@ -753,14 +753,14 @@ impl<'a> HistoryReader<'a> {
                     let field=|key:String,label:&str,value:String| shellboy_tui::presentation::PresentationField {
                         key,label:label.into(),value,display:None,value_omitted:false,omission:None,
                     };
-                    fields.push(field("/ui/detail_preview_bounds".into(),local!(language, "詳細の取得範囲", "Detail retrieval limits"),crate::ui::text_width::glyphs::select(local!(language, "最大16呼出し・128項目・128リンク、既存metadata上限内 · O原文で確認", "Up to 16 calls, 128 fields and 128 links within metadata limits · O for original"), local!(language, "最大16呼出し・128項目・128リンク、既存metadata上限内 | O原文で確認", "Up to 16 calls, 128 fields and 128 links within metadata limits | O for original")).into()));
+                    fields.push(field("/ui/detail_preview_bounds".into(),local!(language, "詳細の取得範囲", "Detail retrieval limits"),shellboy_tui::text_width::glyphs::select(local!(language, "最大16呼出し・128項目・128リンク、既存metadata上限内 · O原文で確認", "Up to 16 calls, 128 fields and 128 links within metadata limits · O for original"), local!(language, "最大16呼出し・128項目・128リンク、既存metadata上限内 | O原文で確認", "Up to 16 calls, 128 fields and 128 links within metadata limits | O for original")).into()));
                     if truncated {
-                        fields.push(field("/current_tools/truncated".into(),local!(language, "現在の実行情報", "Current execution details"),crate::ui::text_width::glyphs::select(local!(language, "先頭16呼出しまで · 詳細はCLIで確認", "First 16 calls · use CLI for details"), local!(language, "先頭16呼出しまで | 詳細はCLIで確認", "First 16 calls | use CLI for details")).into()));
+                        fields.push(field("/current_tools/truncated".into(),local!(language, "現在の実行情報", "Current execution details"),shellboy_tui::text_width::glyphs::select(local!(language, "先頭16呼出しまで · 詳細はCLIで確認", "First 16 calls · use CLI for details"), local!(language, "先頭16呼出しまで | 詳細はCLIで確認", "First 16 calls | use CLI for details")).into()));
                     }
                     for (index,(call,execution,state,code,complete,retention,has_output)) in current.into_iter().take(16).enumerate() {
                         let prefix=format!("/current_tools/{index}");
                         let mut call_field=field(format!("{prefix}/call_id"),local!(language, "呼出しID", "Call ID"),call.clone().unwrap_or_default());
-                        if call.is_none() {call_field.display=Some(crate::ui::text_width::glyphs::select(local!(language, "IDが表示上限を超えています · O原文", "ID exceeds display limit · O for original"), local!(language, "IDが表示上限を超えています | O原文", "ID exceeds display limit | O for original")).into());call_field.value_omitted=true;}
+                        if call.is_none() {call_field.display=Some(shellboy_tui::text_width::glyphs::select(local!(language, "IDが表示上限を超えています · O原文", "ID exceeds display limit · O for original"), local!(language, "IDが表示上限を超えています | O原文", "ID exceeds display limit | O for original")).into());call_field.value_omitted=true;}
                         fields.push(call_field);
                         fields.push(field(format!("{prefix}/execution_id"),local!(language, "実行ID", "Execution ID"),execution.unwrap_or_else(||local!(language, "未取得", "Not retrieved").into())));
                         fields.push(field(format!("{prefix}/state"),local!(language, "現在の実行状態", "Current execution state"),state.unwrap_or_else(||local!(language, "利用不可・未実行", "Unavailable or not started").into())));
