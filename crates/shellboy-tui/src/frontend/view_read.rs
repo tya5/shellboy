@@ -1,7 +1,5 @@
 //! Visible browser and descendant observations use independent owner read sequences.
 //! Owner reads and error policy stay in Core; TUI controls read admission.
-#[cfg(test)]
-use super::Control;
 use super::{Host, browser};
 use crate::ui_update::UiUpdate;
 use crate::{lineage_observer, selected_lineage::Prepared as PreparedLineage};
@@ -164,38 +162,63 @@ mod cancellation_tests {
 
     #[tokio::test]
     async fn closed_visible_consumers_do_not_wait_for_read_admission() {
-        crate::test_watchdog::watchdog("closed visible read admission", async {
-            let root=tempfile::tempdir().unwrap();
-            let owner=crate::app::DataOwner::start(None,Some(root.path().join("data")),root.path().into()).await.unwrap();
-            let control=Control::new(&owner,root.path().into());
-            let selected=super::super::selected_owner(&control);
-            let slots=std::sync::Arc::new(Semaphore::new(0));
-            let stop=CancellationToken::new();
-            let empty=Tickets::default();
-            let empty_ready={
-                let mut pending=std::pin::pin!(read(&selected,&empty,shellboy_protocol::startup::UiLanguage::En,slots.clone(),stop.clone()));
-                matches!(pending.as_mut().poll(&mut Context::from_waker(Waker::noop())),Poll::Ready(Err(error)) if error.code==crate::protocol::ErrorCode::InvalidState)
-            };
-            let mut browser=crate::browser_schedule::Browser::default();
-            browser.observe_view(1,"".into(),Some("t".into()),true,crate::watch::BrowserMode::List,None,vec![],vec![]).unwrap();
-            let mut descendants=lineage_observer::Observer::default();
-            descendants.observe(1,vec!["t".into()]).unwrap();
-            let tickets=Tickets { browser:Some(browser.take(tokio::time::Instant::now()).unwrap()), descendants:Some(descendants.take(tokio::time::Instant::now()).unwrap()) };
-            let (single_stays_pending,all_closed_ready)={
-                let mut pending=std::pin::pin!(read(&selected,&tickets,shellboy_protocol::startup::UiLanguage::En,slots.clone(),stop));
-                assert!(pending.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending());
-                tickets.browser.as_ref().unwrap().stop.cancel();
-                let single=pending.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending();
-                tickets.descendants.as_ref().unwrap().stop.cancel();
-                let closed=matches!(pending.as_mut().poll(&mut Context::from_waker(Waker::noop())),Poll::Ready(Err(error)) if error.code==crate::protocol::ErrorCode::InvalidState);
-                (single,closed)
-            };
-            assert_eq!(slots.available_permits(),0);
-            drop(control);owner.shutdown().await.unwrap();
-            assert!(empty_ready,"an empty visible plan must not wait for the shared read slot");
-            assert!(single_stays_pending,"a remaining visible consumer still owns the shared read");
-            assert!(all_closed_ready,"closing all consumers must retire a slot waiter immediately");
-        }).await.unwrap();
+        use crate::{selected_history::Owner, ui::test_host::TestHost};
+        use shellboy_protocol::{startup::UiLanguage, states::ErrorCode};
+
+        let selected = Owner::<TestHost>::new(std::path::Path::new("."), "fixture");
+        let slots = std::sync::Arc::new(Semaphore::new(0));
+        let stop = CancellationToken::new();
+        let empty = Tickets::default();
+        let mut context = Context::from_waker(Waker::noop());
+        let mut pending = std::pin::pin!(read(
+            &selected,
+            &empty,
+            UiLanguage::En,
+            slots.clone(),
+            stop.clone()
+        ));
+        assert!(
+            matches!(pending.as_mut().poll(&mut context), Poll::Ready(Err(error)) if TestHost::<std::convert::Infallible>::error_code(&error) == ErrorCode::InvalidState)
+        );
+
+        let mut browser = crate::browser_schedule::Browser::default();
+        browser
+            .observe_view(
+                1,
+                "".into(),
+                Some("t".into()),
+                true,
+                crate::watch::BrowserMode::List,
+                None,
+                vec![],
+                vec![],
+            )
+            .unwrap();
+        let mut descendants = lineage_observer::Observer::default();
+        descendants.observe(1, vec!["t".into()]).unwrap();
+        let tickets = Tickets {
+            browser: Some(browser.take(tokio::time::Instant::now()).unwrap()),
+            descendants: Some(descendants.take(tokio::time::Instant::now()).unwrap()),
+        };
+        let mut pending = std::pin::pin!(read(
+            &selected,
+            &tickets,
+            UiLanguage::En,
+            slots.clone(),
+            stop
+        ));
+        assert!(pending.as_mut().poll(&mut context).is_pending());
+        tickets.browser.as_ref().unwrap().stop.cancel();
+        assert!(
+            pending.as_mut().poll(&mut context).is_pending(),
+            "a remaining visible consumer still owns the shared read"
+        );
+        tickets.descendants.as_ref().unwrap().stop.cancel();
+        assert!(
+            matches!(pending.as_mut().poll(&mut context), Poll::Ready(Err(error)) if TestHost::<std::convert::Infallible>::error_code(&error) == ErrorCode::InvalidState),
+            "closing all consumers must retire a slot waiter immediately"
+        );
+        assert_eq!(slots.available_permits(), 0);
     }
     #[tokio::test]
     async fn closed_watch_does_not_discard_a_visible_descendant_count() {
