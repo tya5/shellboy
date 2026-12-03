@@ -89,37 +89,6 @@ fn storage_failure(error: rusqlite::Error) -> ApiError {
     crate::storage::save_error(format!("database operation failed: {error}"))
 }
 
-fn declaration(layer: &Layer, thread: Option<&str>, readonly: bool) -> Value {
-    json!({"id":layer.id,"owner":layer.owner,"order":layer.order,"source":layer.source,
-        "scope":if thread.is_some() { "thread" } else { "global" }, "thread_id":thread,
-        "read_only":readonly, "registration_id":layer.registration_id})
-}
-
-pub(super) fn launch_declaration(layer: &Layer) -> Value {
-    let mut value = declaration(layer, None, true);
-    value["launch_provided"] = true.into();
-    value
-}
-
-fn observed(layer: &Layer, thread: Option<&str>, readonly: bool) -> Value {
-    let mut value = declaration(layer, thread, readonly);
-    match layer
-        .source
-        .observe_with_project_limit(readonly && thread.is_some())
-    {
-        Ok(text) => {
-            value["bytes"] = json!(text.len());
-            value["hash"] = json!(crate::digest::sha256_hex(&text));
-        }
-        Err(reason) => {
-            value["bytes"] = Value::Null;
-            value["hash"] = Value::Null;
-            value["skip_reason"] = json!(reason);
-        }
-    }
-    value
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Stage {
     Moved,
@@ -139,10 +108,11 @@ impl Stage {
     ];
 
     fn scope(self, exact: Option<&str>) -> Option<&str> {
-        match self {
-            Self::Moved | Self::Global | Self::Launch => None,
-            Self::Project | Self::Thread => exact,
-        }
+        if self.thread_scoped() { exact } else { None }
+    }
+
+    fn thread_scoped(self) -> bool {
+        matches!(self, Self::Project | Self::Thread)
     }
 
     fn cursor_tag(self) -> u8 {
@@ -156,23 +126,52 @@ impl Stage {
     }
 
     fn stages(exact: Option<&str>) -> impl Iterator<Item = Self> {
-        Self::ORDER.into_iter().filter(move |stage| {
-            matches!(stage, Self::Moved | Self::Global | Self::Launch)
-                || stage.scope(exact).is_some()
-        })
+        Self::ORDER
+            .into_iter()
+            .filter(move |stage| exact.is_some() || !stage.thread_scoped())
     }
 
-    fn observe(self, layer: &Layer, exact: Option<&str>) -> Value {
-        let mut value = observed(
-            layer,
-            self.scope(exact),
-            matches!(self, Self::Project | Self::Launch),
-        );
+    fn saved(exact: Option<&str>) -> Self {
+        if exact.is_some() {
+            Self::Thread
+        } else {
+            Self::Global
+        }
+    }
+
+    fn declaration(self, layer: &Layer, exact: Option<&str>) -> Value {
+        let thread = self.scope(exact);
+        let mut value = json!({"id":layer.id,"owner":layer.owner,"order":layer.order,"source":layer.source,
+            "scope":if thread.is_some() { "thread" } else { "global" }, "thread_id":thread,
+            "read_only":matches!(self, Self::Project | Self::Launch), "registration_id":layer.registration_id});
         if self == Self::Launch {
             value["launch_provided"] = true.into();
         }
         value
     }
+
+    fn observe(self, layer: &Layer, exact: Option<&str>) -> Value {
+        let mut value = self.declaration(layer, exact);
+        match layer
+            .source
+            .observe_with_project_limit(self == Self::Project)
+        {
+            Ok(text) => {
+                value["bytes"] = json!(text.len());
+                value["hash"] = json!(crate::digest::sha256_hex(&text));
+            }
+            Err(reason) => {
+                value["bytes"] = Value::Null;
+                value["hash"] = Value::Null;
+                value["skip_reason"] = json!(reason);
+            }
+        }
+        value
+    }
+}
+
+pub(super) fn launch_declaration(layer: &Layer) -> Value {
+    Stage::Launch.declaration(layer, None)
 }
 
 type Anchor = (Stage, i64, String, String);
@@ -252,7 +251,7 @@ fn point(
                 source,
                 registration_id: Some(registration),
             };
-            reply.layer = Some(declaration(&layer, thread, false));
+            reply.layer = Some(Stage::saved(thread).declaration(&layer, thread));
         }
     }
     Ok((reply, None))
@@ -309,7 +308,8 @@ impl Control {
                             Some(project) => {
                                 Stage::Project.observe(&read.layer, Some(&project.thread))
                             }
-                            None => observed(&read.layer, thread.as_deref(), false),
+                            None => Stage::saved(thread.as_deref())
+                                .observe(&read.layer, thread.as_deref()),
                         })
                     })
                     .await?,

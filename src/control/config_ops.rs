@@ -161,27 +161,19 @@ impl Control {
             })
     }
 
-    pub(super) async fn docs_source_list(&self, operation_id: String) -> Result<Value, ApiError> {
-        let launch = self.launch.clone();
-        self.store
-            .database
-            .call(move |db| crate::docs::registry::list_response(db, &launch.docs, &operation_id))
-            .await
-            .map_err(crate::app::storage_error)
-    }
-
     pub(super) async fn docs_source(
         &self,
         command: crate::docs::SourceCommand,
         disconnected: CancellationToken,
     ) -> Result<Value, ApiError> {
-        use crate::docs::{SourceCommand, registry};
+        use crate::docs::registry::{self, Request, SavedAction};
         let launch = self.launch.clone();
-        if let Some(reply) = registry::launch_override(&launch.docs, &command)? {
-            return Ok(reply);
-        }
-        let command = match command {
-            SourceCommand::Add { name, path } => {
+        let request = match registry::request(&launch.docs, command)? {
+            Request::Launch(reply) => return Ok(reply),
+            Request::Saved {
+                name,
+                action: SavedAction::Write { path, add },
+            } => {
                 let path = self
                     .attachments
                     .control_files()
@@ -189,23 +181,16 @@ impl Control {
                         registry::prepare_path(path)
                     })
                     .await?;
-                SourceCommand::Add { name, path }
+                Request::Saved {
+                    name,
+                    action: SavedAction::Write { path, add },
+                }
             }
-            SourceCommand::Update { name, path } => {
-                let path = self
-                    .attachments
-                    .control_files()
-                    .execute(self.config_deadline(), disconnected, move || {
-                        registry::prepare_path(path)
-                    })
-                    .await?;
-                SourceCommand::Update { name, path }
-            }
-            command => command,
+            request => request,
         };
         self.store
             .database
-            .call(move |db| registry::command(db, command))
+            .call(move |db| registry::execute(db, &launch.docs, request))
             .await
             .map_err(crate::app::storage_error)
     }

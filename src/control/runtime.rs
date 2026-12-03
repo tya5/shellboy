@@ -575,7 +575,10 @@ impl Control {
                 self.config_write(Some(args.expected_hash), None, caller.as_ref())
                     .await
             }
-            Command::DocsSourceList(_) => self.docs_source_list(request.operation_id).await,
+            Command::DocsSourceList(_) => {
+                self.docs_source(crate::docs::SourceCommand::List, disconnected)
+                    .await
+            }
             Command::DocsSourceGet(args) => {
                 self.docs_source(
                     crate::docs::SourceCommand::Get { name: args.name },
