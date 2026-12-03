@@ -2473,7 +2473,8 @@ async fn chat_follow_reads_the_turn_after_the_wait_returns() {
     pending.reply.send(answer("done")).unwrap();
     release.send(()).unwrap();
     // Keep Tokio's clock frozen while the wall-clock watchdog bounds a hang.
-    let watchdog = crate::test_watchdog::Deadline::new("chat finishes after the follow response");
+    let watchdog =
+        crate::test_watchdog::deadline::Deadline::new("chat finishes after the follow response");
     while !task.is_finished() {
         watchdog.check();
         tokio::task::yield_now().await;

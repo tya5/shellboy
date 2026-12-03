@@ -332,7 +332,7 @@ async fn next_clipboard_update<T>(
     bridge: &mut tokio::task::JoinHandle<Result<(), crate::protocol::ApiError>>,
     mut select: impl FnMut(UiUpdate<ApiError, ContentFilterFacts>) -> Option<T>,
 ) -> T {
-    let deadline = crate::test_watchdog::Deadline::new(phase);
+    let deadline = crate::test_watchdog::deadline::Deadline::new(phase);
     let mut observed = 0;
     loop {
         match tokio::task::block_in_place(|| deadline.receive(incoming)) {

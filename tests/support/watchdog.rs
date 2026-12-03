@@ -2,9 +2,9 @@
 use std::{future::Future, panic::Location, time::Duration};
 
 #[path = "deadline.rs"]
-mod deadline;
+pub mod deadline;
 
-pub use deadline::{Deadline, WATCHDOG};
+pub use deadline::WATCHDOG;
 
 /// Deadlock protection only. Callers still decide success from the returned facts.
 #[track_caller]

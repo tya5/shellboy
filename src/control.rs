@@ -1780,8 +1780,9 @@ mod failure_tests {
                 let (started, ready) = tokio::sync::oneshot::channel();
                 let (release, held) = std::sync::mpsc::channel();
                 occupied.push(tokio::spawn(async move {
-                    let deadline =
-                        crate::test_watchdog::Deadline::new("fixture holds the file worker");
+                    let deadline = crate::test_watchdog::deadline::Deadline::new(
+                        "fixture holds the file worker",
+                    );
                     workers
                         .execute(deadline.at().into(), CancellationToken::new(), move || {
                             started.send(()).unwrap();

@@ -1010,7 +1010,8 @@ async fn draft_database_save_failure_stops_admission_and_owned_shell_but_retains
     );
     // Hang watchdog only: the contract is that the owned shell is reaped, not how fast.
     let shell_deadline =
-        crate::test_watchdog::Deadline::new("owned shell stop after draft-save failure").at();
+        crate::test_watchdog::deadline::Deadline::new("owned shell stop after draft-save failure")
+            .at();
     send.send(UiAction::SaveDraft {
         thread_id: thread,
         draft: ui.view().draft.clone(),
