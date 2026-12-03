@@ -1415,6 +1415,14 @@ pub enum ShellSettlementDetail {
     ServiceEndpointRetirementFailed,
 }
 
+/// Why the Windows supervisor could not obtain the process exit status.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ShellProcessExitFailure {
+    ProcessWaitError,
+    ExitUnconfirmedAfterCancellation,
+}
+
 // A wait this shell is running now: the owner's live registration of the
 // operation matches its saved pending record. Absent when no such wait exists;
 // a shell running several waits reports the earliest accepted one.
@@ -1426,6 +1434,7 @@ record!(ShellWait {
     first_condition: WaitCondition
 });
 record!(ShellDetails {
+    #[serde(default, skip_serializing_if = "Option::is_none")] process_exit_failure: Option<ShellProcessExitFailure>,
     #[serde(default, skip_serializing_if = "Option::is_none")] settlement_detail: Option<ShellSettlementDetail>,
     #[serde(default, skip_serializing_if = "Option::is_none")] foreground: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")] wait: Option<ShellWait>,

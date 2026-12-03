@@ -156,6 +156,7 @@ async fn unknown_legacy_facts_stay_unknown_and_mock_unconfirmed_cleanup_stays_fa
         "exit_signal",
         "group_cleanup_confirmed",
         "elapsed_ms",
+        "process_exit_failure",
     ] {
         assert!(
             !unknown.as_object().unwrap().contains_key(field),
@@ -167,6 +168,7 @@ async fn unknown_legacy_facts_stay_unknown_and_mock_unconfirmed_cleanup_stays_fa
         state: ShellState::Exited,
         exit_code: Some(0),
         exit_signal: None,
+        process_exit_failure: None,
         reason: Some("output drain incomplete".into()),
         forced: true,
         output_complete: false,
@@ -222,6 +224,41 @@ async fn unknown_legacy_facts_stay_unknown_and_mock_unconfirmed_cleanup_stays_fa
         None,
         false,
     );
+    for (kind, wire) in [
+        (
+            crate::protocol::ShellProcessExitFailure::ProcessWaitError,
+            "process_wait_error",
+        ),
+        (
+            crate::protocol::ShellProcessExitFailure::ExitUnconfirmedAfterCancellation,
+            "exit_unconfirmed_after_cancellation",
+        ),
+    ] {
+        let run = snapshot.run.clone();
+        let turn = snapshot.turn.clone();
+        control.store.database.call(move |db| {
+            db.execute("INSERT INTO shell_execution(id,owner_run_id,turn_id,operation_id,state,cwd,shell_json,input_encoding,output_encoding,stdin_state,started_at) VALUES(?1,?2,?3,?1,'running','/','{}','UTF-8','UTF-8','closed','now')", params![wire,run,turn])?;
+            Ok(())
+        }).await.unwrap();
+        let completion = ShellCompletion {
+            execution_id: wire.into(),
+            state: ShellState::Failed,
+            exit_code: None,
+            process_exit_failure: Some(kind),
+            ..completion.clone()
+        };
+        save_completion(&control, &shell_owner, wire, &completion, None)
+            .await
+            .unwrap();
+        let facts = reader.get(wire).await.unwrap();
+        assert_eq!(facts.process_exit_failure, Some(kind));
+        assert_eq!(facts.exit_code, None);
+        assert_eq!(facts.state, ShellState::Failed);
+        assert_eq!(
+            serde_json::to_value(facts).unwrap()["process_exit_failure"],
+            wire
+        );
+    }
     drop(snapshot);
     control.shutdown().await.unwrap();
     owner.shutdown().await.unwrap();
@@ -249,6 +286,7 @@ async fn repeated_or_late_completion_keeps_original_facts_and_one_event() {
         state: ShellState::Exited,
         exit_code: Some(0),
         exit_signal: None,
+        process_exit_failure: None,
         reason: None,
         forced: false,
         output_complete: true,

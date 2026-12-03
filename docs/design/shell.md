@@ -51,6 +51,12 @@ Windowsは下記native adapterで生成時Job割当を行う。OS/Job条件に�
 
 `windows_command.rs` のUTF-16 quoting/env組立はmacOSからもfixture試験する。Windows実機向け5ケースはliteral quote/stdout/stderr/exit、明示stdin/EOF、日本語、pipe容量を超える初期入力、自然終了時の子Job回収、停止/詰まったstdin deadlineを含む。公開回帰は [UTF-16 command/env試験](../../tests/shell_windows_command.rs) と [Windows shell試験](../../tests/shell_windows.rs) を参照する。fixtureの存在を実機合格と扱わず、実行OS・native CI・未実施の範囲は [検証状況](../validation/acceptance.md) で確認する。
 
+Windows process exit observation failures (#555) keep the existing terminal state
+and diagnostic `reason`. The supervisor distinguishes a native wait/read error
+from an unconfirmed exit after cancellation and saves the classification in
+`completion.process_exit_failure` in the same transaction as the terminal facts.
+`shell get` exposes it without deriving it from cleanup, output, or reason text.
+
 ## 出力の完全性と複数失敗
 
 初期stdin、process wait、pipe read、receiver切断、raw上限、drain未完了などの理由は内部enumで区別し、種類／streamごとの先頭理由を有限件保持する。公開のreason文字列には発生順で連結して返す。raw切詰めは独立flagに保存し、先行するstdin失敗や文字列の表記によって `output_complete=true` にならない。output_completeはdrain成立と切詰め／出力失敗の有無から決める。内部2型は既存failure mutexの内容を置換し、新しい永続形式・event・worker・依存は追加しない。

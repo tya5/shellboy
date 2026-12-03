@@ -104,11 +104,15 @@ async fn proxy() -> (String, mpsc::UnboundedReceiver<Incoming>, JoinHandle<()>) 
     (url, receive, task)
 }
 async fn runtime_with_io(url: &str, io: &str) -> (tempfile::TempDir, DataOwner, Arc<Control>) {
+    runtime(url, &format!("term_grace_ms=100\ndrain_timeout_ms=100\nself_reply_grace_ms=10\nshutdown_grace_ms=2000\n{io}")).await
+}
+
+async fn runtime(url: &str, io: &str) -> (tempfile::TempDir, DataOwner, Arc<Control>) {
     // These vertical paths exercise explicit recovery/retry and its saved facts.
     // Disable automatic resend here; response_retries exercises that policy.
     let directory = tempfile::tempdir().unwrap();
     let config = directory.path().join("config.toml");
-    std::fs::write(&config,format!("default_connection='test'\ndefault_model='fixture'\n[connections.test]\nbase_url='{url}'\nresponse_max_retries=0\n[io]\nterm_grace_ms=100\ndrain_timeout_ms=100\nself_reply_grace_ms=10\nshutdown_grace_ms=2000\n{io}")).unwrap();
+    std::fs::write(&config,format!("default_connection='test'\ndefault_model='fixture'\n[connections.test]\nbase_url='{url}'\nresponse_max_retries=0\n[io]\n{io}")).unwrap();
     let owner = DataOwner::start(
         Some(config),
         Some(directory.path().join("data")),
@@ -430,6 +434,117 @@ async fn interrupted_foreground_keeps_owned_work_and_carries_queued_input_in_sam
     }).await.unwrap();
     close(control, owner, server).await;
     drop(next);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn background_survives_turn_interrupt_and_explicit_stop_reports_settlement() {
+    let (url, mut requests, server) = proxy().await;
+    let (_directory, owner, control) = runtime(&url, "").await;
+    let accepted = start(&control).await;
+    let first = incoming(&mut requests).await;
+    let mut changes = control.subscribe();
+    first.reply.send(Reply::json(json!({"id":"group","status":"completed","output":[
+        {"type":"function_call","id":"intervention","call_id":"intervention-call","name":"shell","arguments":json!({"command":if cfg!(windows) {"Start-Sleep -Seconds 300"} else {"sleep 300"},"description":"intervention fixture"}).to_string()}
+    ]}))).ok().unwrap();
+    let execution = crate::test_watchdog::watchdog("intervention foreground execution", async {
+        loop {
+            let listed = command(
+                &control,
+                Command::ShellList(
+                    serde_json::from_value(json!({"thread_id":accepted.thread_id})).unwrap(),
+                ),
+            )
+            .await;
+            if let Some(item) = listed["items"].as_array().unwrap().first() {
+                assert!(
+                    !matches!(
+                        item["state"].as_str(),
+                        Some("failed" | "stopped" | "exited")
+                    ),
+                    "before Background: {item}"
+                );
+                if item["state"] == "running" && item["foreground"] == true {
+                    break item["execution_id"].as_str().unwrap().to_owned();
+                }
+            }
+            changed(&mut changes).await;
+        }
+    })
+    .await
+    .unwrap();
+    let target = || ExecutionTarget {
+        execution_id: execution.clone(),
+    };
+    let background = command(&control, Command::ShellBackground(target())).await;
+    assert_eq!(
+        background,
+        json!({"execution_id":execution,"requested":true})
+    );
+    let continued = incoming(&mut requests).await;
+    let output = continued.body["input"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| {
+            item["type"] == "function_call_output" && item["call_id"] == "intervention-call"
+        })
+        .unwrap();
+    let release: Value = serde_json::from_str(output["output"].as_str().unwrap()).unwrap();
+    assert_eq!(release["reason"], "shell_backgrounded");
+    assert_eq!(release["execution_id"], execution);
+
+    let turn = accepted.turn_id.unwrap();
+    let interrupted = command(
+        &control,
+        Command::TurnInterrupt(TurnTarget {
+            turn_id: turn.clone(),
+        }),
+    )
+    .await;
+    assert_eq!(interrupted["requested"], true);
+    saved_state(&control, "turn", &turn, "stopped").await;
+    let surviving = command(&control, Command::ShellGet(target())).await;
+    assert_eq!(surviving["execution_id"], execution);
+    assert_eq!(
+        surviving["state"], "running",
+        "before explicit Stop (not sent): {surviving}"
+    );
+    assert_ne!(surviving["foreground"], true, "{surviving}");
+
+    let stop = command(&control, Command::ShellStop(target())).await;
+    assert_eq!(
+        stop["accepted"], true,
+        "explicit Stop sent for {execution}: {stop}"
+    );
+    let settled = crate::test_watchdog::watchdog("intervention explicit Stop settlement", async {
+        loop {
+            let item = command(&control, Command::ShellGet(target())).await;
+            if matches!(
+                item["state"].as_str(),
+                Some("failed" | "stopped" | "exited")
+            ) {
+                break item;
+            }
+            changed(&mut changes).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(settled["execution_id"], execution);
+    assert_eq!(
+        settled["state"], "stopped",
+        "after explicit Stop (sent and accepted): {settled}"
+    );
+    assert!(settled.get("process_exit_failure").is_none(), "{settled}");
+    assert!(settled.get("reason").is_none(), "{settled}");
+    assert_eq!(settled["group_cleanup_confirmed"], true, "{settled}");
+    assert_eq!(settled["output_complete"], true, "{settled}");
+    if cfg!(windows) {
+        assert_eq!(settled["forced"], true, "{settled}");
+        assert_eq!(settled["exit_code"], 1, "{settled}");
+    }
+    drop(continued);
+    close(control, owner, server).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

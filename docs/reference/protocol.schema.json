@@ -14714,6 +14714,16 @@
         "output_complete": {
           "type": "boolean"
         },
+        "process_exit_failure": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ShellProcessExitFailure"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "reason": {
           "type": [
             "string",
@@ -15224,6 +15234,14 @@
         "end_byte"
       ],
       "type": "object"
+    },
+    "ShellProcessExitFailure": {
+      "description": "Why the Windows supervisor could not obtain the process exit status.",
+      "enum": [
+        "process_wait_error",
+        "exit_unconfirmed_after_cancellation"
+      ],
+      "type": "string"
     },
     "ShellReadArgs": {
       "additionalProperties": false,
@@ -21425,6 +21443,16 @@
         },
         "output_complete": {
           "type": "boolean"
+        },
+        "process_exit_failure": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ShellProcessExitFailure"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "reason": {
           "type": [

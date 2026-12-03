@@ -4,7 +4,7 @@
 use crate::config::ShellKind;
 use crate::{
     config::Config,
-    protocol::{ApiError, ErrorCode, ShellState, ShellToolArgs},
+    protocol::{ApiError, ErrorCode, ShellProcessExitFailure, ShellState, ShellToolArgs},
 };
 #[cfg(unix)]
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -90,6 +90,8 @@ pub struct ShellCompletion {
     pub exit_code: Option<i32>,
     pub exit_signal: Option<i32>,
     pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub process_exit_failure: Option<ShellProcessExitFailure>,
     pub forced: bool,
     pub output_complete: bool,
     pub group_cleanup_confirmed: bool,
@@ -786,6 +788,7 @@ async fn finish_unix_shell(
         exit_code: status.as_ref().ok().and_then(|status| status.code()),
         exit_signal: status.ok().and_then(|status| status.signal()),
         reason: (!reasons.is_empty()).then(|| reasons.join("; ")),
+        process_exit_failure: None,
         forced: cleanup.forced,
         output_complete,
         group_cleanup_confirmed: cleanup.reap_confirmed

@@ -313,6 +313,17 @@ is denied while the owner is in a parent Job, check both the executable's
 permissions and the launcher's Job policy. Shellboy never starts an untracked
 child to bypass that policy.
 
+If `shell get` reports a Windows process exit observation failure, the optional
+`process_exit_failure` field distinguishes two reasons:
+
+- `process_wait_error`: Windows could not wait for the process or read its exit code.
+- `exit_unconfirmed_after_cancellation`: the supervisor did not observe process
+  exit within the existing wait budget after requesting Job termination.
+
+Both can leave the exit code unknown. Read `reason` for diagnostic text, and
+check `forced`, `group_cleanup_confirmed`, and `output_complete` separately.
+An empty Job or fully drained output does not establish a process exit code.
+
 ## PowerShell arguments
 
 Windows uses the configured PowerShell. Write tool commands in PowerShell syntax, for example `Write-Output 'ready'`. CLI environment variable references use forms such as `$env:SHELLBOY_RUN_ID`. Bash's `$SHELLBOY_RUN_ID`, `printf`, and here-documents do not have the same meaning.
