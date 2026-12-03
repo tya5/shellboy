@@ -64,7 +64,7 @@ impl DraftSaver {
                     // refusal still reaches the interactive client.
                     Err(error) if error.code == ErrorCode::TargetUnavailable => {}
                     Err(error) => {
-                        if compose_transport_error(error) {
+                        if Native::compose_transport_error(error) {
                             disconnected.store(true, Ordering::Release);
                         }
                         failure = Some(error.clone());
