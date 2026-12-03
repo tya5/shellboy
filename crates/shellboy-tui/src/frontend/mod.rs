@@ -32,7 +32,7 @@ mod draft_saver;
 mod history_reader;
 use crate::tui_host::{management_request, presentation_work};
 use crate::tui_terminal::Native;
-use shellboy_tui::host::Host;
+use shellboy_tui::host::{DrainStage, Host, SendMilestone};
 #[cfg(test)]
 mod input_history;
 use shellboy_tui::inspection_external;
@@ -90,7 +90,7 @@ mod ui_diagnostics_mount;
 use crate::{
     attachments::clipboard::{ClipboardPixels, CopyOutcome},
     config::CopyBackend,
-    diagnostics::{DiagnosticIds, Diagnostics, MessageSendStage, MessageSendTrace},
+    diagnostics::Diagnostics,
     protocol::*,
 };
 use serde_json::Value;
@@ -232,32 +232,6 @@ async fn status(
         },
     )
     .await;
-}
-fn trace_send(
-    diagnostics: &Diagnostics,
-    trace: &MessageSendTrace,
-    stage: MessageSendStage,
-    thread_id: Option<&str>,
-    value: Option<&Value>,
-) {
-    diagnostics.record_message_send(
-        DiagnosticIds {
-            thread_id: value
-                .and_then(|value| value.get("thread_id"))
-                .and_then(Value::as_str)
-                .or(thread_id)
-                .map(str::to_owned),
-            ..Default::default()
-        },
-        MessageSendTrace {
-            stage,
-            message_id: value
-                .and_then(|value| value.get("message_id"))
-                .and_then(Value::as_str)
-                .map(str::to_owned),
-            ..trace.clone()
-        },
-    );
 }
 struct ProgramStatusSession {
     pub started: chrono::DateTime<chrono::Utc>,
@@ -3331,43 +3305,42 @@ pub(crate) async fn run_client(
     let shutdown_diagnostics = diagnostics.clone();
     // Keep the drain future heap-pinned across the nested shutdown waiters.
     let shutdown = Box::pin(async move {
-        use crate::diagnostics::{ShutdownBoundary as Edge, ShutdownScope, ShutdownStage as Stage};
         let started = std::time::Instant::now();
-        let trace = |stage, boundary| {
-            shutdown_diagnostics.record_shutdown(
-                ShutdownScope::Frontend,
+        let trace = |stage, end| {
+            Native::record_client_drain(
+                &shutdown_diagnostics,
                 stage,
-                boundary,
+                end,
                 u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
-            )
+            );
         };
         // Coalesced autosaves retain the newest snapshot per Thread; FIFO
         // database admission within each Thread is preserved on shutdown too.
-        trace(Stage::DraftEnqueue, Edge::Begin);
+        trace(DrainStage::DraftEnqueue, false);
         let save_worker = draft_saver.finish().await;
-        trace(Stage::DraftEnqueue, Edge::End);
+        trace(DrainStage::DraftEnqueue, true);
         // Retain accepted-send workers until their durable commit/result closes.
-        trace(Stage::AcceptedSends, Edge::Begin);
+        trace(DrainStage::AcceptedSends, false);
         while send_workers.join_next().await.is_some() {}
-        trace(Stage::AcceptedSends, Edge::End);
-        trace(Stage::DraftSave, Edge::Begin);
+        trace(DrainStage::AcceptedSends, true);
+        trace(DrainStage::DraftSave, false);
         let save_result = save_worker
             .await
             .map_err(|_| ApiError::new(ErrorCode::SaveFailed, "Draft save worker failed"))
             .and_then(|result| result);
-        trace(Stage::DraftSave, Edge::End);
-        trace(Stage::ControlTasks, Edge::Begin);
+        trace(DrainStage::DraftSave, true);
+        trace(DrainStage::ControlTasks, false);
         while control_tasks.join_next().await.is_some() {}
-        trace(Stage::ControlTasks, Edge::End);
-        trace(Stage::ReadWorkers, Edge::Begin);
+        trace(DrainStage::ControlTasks, true);
+        trace(DrainStage::ReadWorkers, false);
         while read_workers.join_next().await.is_some() {}
-        trace(Stage::ReadWorkers, Edge::End);
-        trace(Stage::Images, Edge::Begin);
+        trace(DrainStage::ReadWorkers, true);
+        trace(DrainStage::Images, false);
         drop(images);
-        trace(Stage::Images, Edge::End);
-        trace(Stage::Workers, Edge::Begin);
+        trace(DrainStage::Images, true);
+        trace(DrainStage::Workers, false);
         while workers.join_next().await.is_some() {}
-        trace(Stage::Workers, Edge::End);
+        trace(DrainStage::Workers, true);
         if let Some(value) = initialize {
             update(shutdown_updates, value).await;
         }
@@ -3614,34 +3587,33 @@ async fn submit_announced(
         reply = &mut dispatch => { complete = Some(reply); announced.try_recv().ok() },
     };
     let trace = if let Some(operation_id) = id {
-        let trace = MessageSendTrace {
-            stage: MessageSendStage::Queued,
-            draft_id: draft_id.into(),
-            revision,
-            operation_id: operation_id.clone(),
-            message_id: None,
-        };
-        trace_send(diagnostics, &trace, MessageSendStage::Queued, thread, None);
         let submission = shellboy_tui::queue_model::KnownSubmission {
             operation_id,
             draft_id: draft_id.into(),
             revision,
         };
+        Native::record_client_send(
+            diagnostics,
+            &submission,
+            SendMilestone::Queued,
+            thread,
+            None,
+        );
         shellboy_tui::queue_model::remember(known, submission.clone());
         let _ = sender
             .send(BackgroundResult::SendStarted {
                 thread: thread.map(str::to_owned),
-                submission,
+                submission: submission.clone(),
             })
             .await;
-        trace_send(
+        Native::record_client_send(
             diagnostics,
-            &trace,
-            MessageSendStage::Processing,
+            &submission,
+            SendMilestone::Processing,
             thread,
             None,
         );
-        Some(trace)
+        Some(submission)
     } else {
         None
     };
@@ -3650,13 +3622,13 @@ async fn submit_announced(
         None => dispatch.await,
     };
     if let Some(trace) = trace {
-        trace_send(
+        Native::record_client_send(
             diagnostics,
             &trace,
             if result.is_ok() {
-                MessageSendStage::Saved
+                SendMilestone::Saved
             } else {
-                MessageSendStage::Failed
+                SendMilestone::Failed
             },
             thread,
             result.as_ref().ok(),

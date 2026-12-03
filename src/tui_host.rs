@@ -124,6 +124,81 @@ impl Host for Native {
         crate::tui_form_commands::condition(input)
     }
 
+    fn record_client_send(
+        diagnostics: &Self::Diagnostics,
+        submission: &shellboy_tui::queue_model::KnownSubmission,
+        milestone: shellboy_tui::host::SendMilestone,
+        thread_id: Option<&str>,
+        value: Option<&Value>,
+    ) {
+        use crate::diagnostics::{DiagnosticIds, MessageSendStage, MessageSendTrace};
+        use shellboy_tui::host::SendMilestone;
+        let stage = match milestone {
+            SendMilestone::Queued => MessageSendStage::Queued,
+            SendMilestone::Processing => MessageSendStage::Processing,
+            SendMilestone::Saved => MessageSendStage::Saved,
+            SendMilestone::Failed => MessageSendStage::Failed,
+        };
+        diagnostics.record_message_send(
+            DiagnosticIds {
+                thread_id: value
+                    .and_then(|value| value.get("thread_id"))
+                    .and_then(Value::as_str)
+                    .or(thread_id)
+                    .map(str::to_owned),
+                ..Default::default()
+            },
+            MessageSendTrace {
+                stage,
+                message_id: value
+                    .and_then(|value| value.get("message_id"))
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+                draft_id: submission.draft_id.clone(),
+                revision: submission.revision,
+                operation_id: submission.operation_id.clone(),
+            },
+        );
+    }
+
+    fn record_client_drain(
+        diagnostics: &Self::Diagnostics,
+        stage: shellboy_tui::host::DrainStage,
+        end: bool,
+        elapsed_ms: u64,
+    ) {
+        use crate::diagnostics::{ShutdownBoundary, ShutdownScope, ShutdownStage};
+        use shellboy_tui::host::DrainStage;
+        let stage = match stage {
+            DrainStage::DraftEnqueue => ShutdownStage::DraftEnqueue,
+            DrainStage::AcceptedSends => ShutdownStage::AcceptedSends,
+            DrainStage::DraftSave => ShutdownStage::DraftSave,
+            DrainStage::ControlTasks => ShutdownStage::ControlTasks,
+            DrainStage::ReadWorkers => ShutdownStage::ReadWorkers,
+            DrainStage::Images => ShutdownStage::Images,
+            DrainStage::Workers => ShutdownStage::Workers,
+        };
+        let boundary = if end {
+            ShutdownBoundary::End
+        } else {
+            ShutdownBoundary::Begin
+        };
+        diagnostics.record_shutdown(ShutdownScope::Frontend, stage, boundary, elapsed_ms);
+    }
+
+    fn record_client_lineage(
+        diagnostics: &Self::Diagnostics,
+        prepared: &shellboy_tui::selected_lineage::Prepared,
+    ) {
+        diagnostics.record_lineage_query(
+            crate::diagnostics::DiagnosticIds::default(),
+            prepared.elapsed,
+            prepared.queried_roots,
+            prepared.discovered,
+            prepared.truncated,
+        );
+    }
+
     fn record_ui_history(
         diagnostics: &Self::Diagnostics,
         trace: shellboy_tui::ui_diagnostics::UiHistoryTrace,

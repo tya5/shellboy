@@ -318,6 +318,17 @@ impl<C: FixtureClient> Host for TestHost<C> {
         }
     }
 
+    fn record_client_send(
+        _: &Self::Diagnostics,
+        _: &crate::queue_model::KnownSubmission,
+        _: crate::host::SendMilestone,
+        _: Option<&str>,
+        _: Option<&serde_json::Value>,
+    ) {
+    }
+    fn record_client_drain(_: &Self::Diagnostics, _: crate::host::DrainStage, _: bool, _: u64) {}
+    fn record_client_lineage(_: &Self::Diagnostics, _: &crate::selected_lineage::Prepared) {}
+
     fn record_ui_history(
         diagnostics: &Self::Diagnostics,
         trace: crate::ui_diagnostics::UiHistoryTrace,
