@@ -75,12 +75,6 @@ pub use management::ManagementPopup;
 mod motion;
 mod operations;
 
-pub(crate) fn operation_catalogue_label(
-    id: crate::shared::operations::OperationId,
-    language: crate::shared::startup::UiLanguage,
-) -> String {
-    operations::catalogue_label(id, language)
-}
 mod overlay;
 use shellboy_tui::popup;
 mod popup_motion;
@@ -3600,7 +3594,7 @@ impl UiState {
             "/config" => match crate::tui_host::config_slash(argument) {
                 Ok(shellboy_tui::host::ConfigSlashAction::Owner(command)) => self.execute_operation(*command),
                 Ok(shellboy_tui::host::ConfigSlashAction::Check) => self.execute_client_operation(
-                    crate::client_operation::ClientOperation::Config(crate::config_setup::ConfigCommand::Check),
+                    crate::tui_host::config_check(),
                 ),
                 Err(error) => self.command_error(error.trim()),
             },
@@ -4443,11 +4437,11 @@ cursor: None,
     ) -> Vec<UiAction<ClientOperation>> {
         let id = operation.catalogue();
         let language = self.config.ui.language;
-        let meaning = operations::catalogue_meaning(id, language);
+        let meaning = crate::tui_catalogue_text::text_for(id.meaning_text(), language);
         self.details = None;
         self.management.mode = management::ManagementMode::General;
         self.management.open_text(ManagementView {
-            title: operations::catalogue_label(id, language),
+            title: crate::tui_catalogue_text::catalogue_label(id, language),
             text: match language {
                 crate::shared::startup::UiLanguage::Ja => {
                     format!("{meaning}\n処理しています。閉じても受付済みの処理は続行します。")
@@ -5710,12 +5704,12 @@ pub fn draw(frame: &mut Frame<'_>, state: &mut UiState) {
                     pending.status,
                     ReceiptStatus::Failed | ReceiptStatus::Cancelled
                 )
-            }) && !crate::config_setup::report(
+            }) && !crate::tui_host::welcome_setup(
                 &state.config,
                 view.connection.as_deref(),
                 view.model.as_deref(),
-                crate::config_setup::credential_set,
             )
+            .0
             .missing
             .is_empty()))
     {
@@ -9416,11 +9410,14 @@ mod initial_management_language_tests {
             let id = operation.catalogue();
             ui.execute_client_operation(operation);
             let page = ui.management.as_ref().unwrap();
-            assert_eq!(page.title, operations::catalogue_label(id, language));
-            assert!(
-                page.text
-                    .starts_with(operations::catalogue_meaning(id, language))
+            assert_eq!(
+                page.title,
+                crate::tui_catalogue_text::catalogue_label(id, language)
             );
+            assert!(page.text.starts_with(crate::tui_catalogue_text::text_for(
+                id.meaning_text(),
+                language
+            )));
             assert!(page.text.contains(if language == UiLanguage::En {
                 "continues even if this screen is closed"
             } else {

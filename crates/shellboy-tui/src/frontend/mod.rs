@@ -432,7 +432,7 @@ fn catalogue_title(label: &str) -> String {
 }
 fn command_title(command: &Command, language: crate::shared::startup::UiLanguage) -> String {
     let label = crate::shared::operations::OperationId::from_owner_command(command)
-        .map(|id| crate::ui::operation_catalogue_label(id, language))
+        .map(|id| crate::tui_catalogue_text::catalogue_label(id, language))
         .unwrap_or_else(|| "Owner shutdown".to_owned());
     catalogue_title(&label)
 }
@@ -1456,7 +1456,7 @@ pub(crate) async fn run_client(
                         }
                     }
                     UiAction::ClientOperation(operation) => {
-                        let title = catalogue_title(&crate::ui::operation_catalogue_label(operation.catalogue(), language));
+                        let title = catalogue_title(&crate::tui_catalogue_text::catalogue_label(operation.catalogue(), language));
                         let mutation = operation.effect() != crate::shared::operations::Effect::Inspect;
                         let notice_owner = management::NoticeOwner::capture(
                             context.as_ref(), submission.as_ref(),
@@ -4022,10 +4022,14 @@ mod catalogue_glyph_tests {
         for (observed, separator) in [(Some(1), " · "), (Some(2), " | "), (None, " | ")] {
             text_width::set_terminal_width(observed);
             let id = crate::shared::operations::OperationId::ShellList;
-            let en =
-                crate::ui::operation_catalogue_label(id, crate::shared::startup::UiLanguage::En);
-            let ja =
-                crate::ui::operation_catalogue_label(id, crate::shared::startup::UiLanguage::Ja);
+            let en = crate::tui_catalogue_text::catalogue_label(
+                id,
+                crate::shared::startup::UiLanguage::En,
+            );
+            let ja = crate::tui_catalogue_text::catalogue_label(
+                id,
+                crate::shared::startup::UiLanguage::Ja,
+            );
             assert_eq!(catalogue_title(&en), format!("Shell{separator}List"));
             assert_eq!(catalogue_title(&ja), format!("shell{separator}一覧"));
             assert_eq!(catalogue_title("Owner shutdown"), "Owner shutdown");

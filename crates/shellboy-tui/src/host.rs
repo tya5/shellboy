@@ -33,6 +33,7 @@ pub trait Host {
     fn error(code: ErrorCode, message: &'static str) -> Self::Error;
 
     fn config_slash(argument: &str) -> Result<ConfigSlashAction, String>;
+    fn config_check() -> Self::ClientOperation;
     fn slash_path(argument: &str, cwd: &Path)
     -> Result<(std::path::PathBuf, String), &'static str>;
 
