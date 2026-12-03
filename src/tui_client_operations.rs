@@ -274,7 +274,7 @@ mod dispatch_tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn typed_client_dispatch_preserves_scope_failure_and_frozen_startup_paths() {
-        let (root, owner, control, server) = super::super::control_tests::fixture().await;
+        let (root, owner, control, server) = crate::frontend::control_tests::fixture().await;
         let (send, receive) = actions::channel(32);
         let (updates, incoming) = std::sync::mpsc::sync_channel(128);
         let (forward, mut observed) = tokio::sync::mpsc::channel(128);
