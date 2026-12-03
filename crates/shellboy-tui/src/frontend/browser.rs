@@ -504,7 +504,7 @@ pub(super) struct WatchDetailsBatch {
     pub missing_ids: Vec<String>,
 }
 pub(super) struct Observation {
-    pub patch: Option<crate::ui::thread_patch::BrowserPatch>,
+    pub patch: Option<shellboy_tui::thread_patch::BrowserPatch>,
     pub details: Option<Result<WatchDetailsBatch, ApiError>>,
 }
 #[cfg(test)]
@@ -601,7 +601,7 @@ pub(super) fn prepare(raw: RawObservation, read_sequence: u64, generation: u64) 
             .retain(|row| !raw.title_only.contains(&row.thread_id));
         p.watch_summaries
             .retain(|row| !raw.title_only.contains(&row.thread_id));
-        crate::ui::thread_patch::BrowserPatch {
+        shellboy_tui::thread_patch::BrowserPatch {
             generation,
             read_sequence,
             display_times: thread_display_times(&p.rows),
@@ -618,14 +618,12 @@ pub(super) fn prepare(raw: RawObservation, read_sequence: u64, generation: u64) 
     }
 }
 
-pub(crate) use crate::tui_host::SelectedBrowser as NativeBrowser;
-
 pub(super) async fn observe_native(
     owner: &super::native_history::Owner<'_>,
     ticket: &Ticket,
     language: crate::shared::startup::UiLanguage,
 ) -> Result<(Observation, u64), ApiError> {
-    let native = NativeBrowser::new(owner.data_dir, owner.instance);
+    let native = shellboy_tui::selected_browser::Browser::from_owner(*owner);
     let patch = if ticket.ids.is_empty() {
         None
     } else {
@@ -641,7 +639,7 @@ pub(super) async fn observe_native(
             )
             .await?;
         let found: BTreeSet<_> = page.items.iter().map(|r| r.thread_id.as_str()).collect();
-        Some(crate::ui::thread_patch::BrowserPatch {
+        Some(shellboy_tui::thread_patch::BrowserPatch {
             generation: ticket.generation,
             read_sequence: page.read_sequence,
             missing_ids: ticket
@@ -712,7 +710,7 @@ pub(super) async fn observe_list(
     owner: &super::native_history::Owner<'_>,
     ticket: &Ticket,
 ) -> Result<Observation, ApiError> {
-    let page = NativeBrowser::new(owner.data_dir, owner.instance)
+    let page = shellboy_tui::selected_browser::Browser::from_owner(*owner)
         .list(
             ThreadListArgs {
                 thread_ids: Some(ticket.ids.clone()),
@@ -741,7 +739,7 @@ pub(super) async fn observe_list(
         (id.clone(), result)
     });
     Ok(Observation {
-        patch: Some(crate::ui::thread_patch::BrowserPatch {
+        patch: Some(shellboy_tui::thread_patch::BrowserPatch {
             generation: ticket.generation,
             read_sequence: page.read_sequence,
             display_times: thread_display_times(&page.items),
@@ -753,34 +751,6 @@ pub(super) async fn observe_list(
         }),
         details: None,
     })
-}
-
-pub(super) async fn page(
-    owner: &super::native_history::Owner<'_>,
-    args: ThreadListArgs,
-    stop: CancellationToken,
-    progress_slots: Arc<Semaphore>,
-) -> Result<(Page<ThreadSummary>, Vec<ThreadDisplayTime>, u64), ApiError> {
-    let _permit = tokio::select! {biased;
-        _=stop.cancelled()=>return Err(crate::tui_host::browser_observation_closed()),
-        permit=progress_slots.acquire_owned()=>permit.map_err(|_|crate::tui_host::browser_observation_closed())?,
-    };
-    let page = NativeBrowser::new(owner.data_dir, owner.instance)
-        .list(args, &stop)
-        .await?;
-    drop(_permit);
-    presentation_work(move || {
-        let times = thread_display_times(&page.items);
-        (
-            Page {
-                items: page.items,
-                next_cursor: page.next_cursor,
-            },
-            times,
-            page.read_sequence,
-        )
-    })
-    .await
 }
 
 #[cfg(test)]

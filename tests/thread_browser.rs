@@ -264,7 +264,7 @@ fn a_patched_parent_moves_the_whole_subtree_in_the_tree() {
     let visible_before = order(&ui);
     assert!(visible_before.contains(&"c".to_owned()));
     // `thread set --parent-thread b` on c: the patch carries c's new parent (a fresh read sequence).
-    let patch = shellboy::ui::thread_patch::BrowserPatch {
+    let patch = shellboy_tui::thread_patch::BrowserPatch {
         generation: ui.list_generation(),
         read_sequence: 5,
         rows: vec![item("c", Some("b"))],

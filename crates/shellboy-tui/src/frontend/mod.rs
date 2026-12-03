@@ -1424,7 +1424,7 @@ async fn run_client(
                         let instance = event_instance.clone();
                         let sender = updates.worker();
                         spawn_work(&mut workers, permit, async move {
-                            let result = browser::NativeBrowser::new(&data_dir, &instance)
+                            let result = shellboy_tui::selected_browser::Browser::from_owner(native_history::Owner::new(&data_dir, &instance))
                                 .set_archived(thread_id, archive).await;
                             update(&sender, UiUpdate::ThreadsArchived { archive, result }).await;
                         });
@@ -1973,7 +1973,7 @@ async fn run_client(
                                     if mode==BrowserMode::Watch {
                                         watch_page::read(&native_history::Owner::new(&data_dir, &instance),ThreadListArgs {limit:DEFAULT_LIST_LIMIT,cursor,query:(!filter.is_empty()).then_some(filter),archived,root:descendant_root,..Default::default()},page_stop.clone(),progress_slots).await.map(ThreadPageResult::Watch)
                                     } else {
-                                        browser::page(&native_history::Owner::new(&data_dir, &instance),ThreadListArgs {limit:DEFAULT_LIST_LIMIT,cursor,query:(!filter.is_empty()).then_some(filter),archived,..Default::default()},page_stop.clone(),progress_slots).await.map(|(page,times,sequence)|ThreadPageResult::List(page,times,sequence))
+                                        shellboy_tui::selected_browser::Browser::from_owner(native_history::Owner::new(&data_dir, &instance)).page(ThreadListArgs {limit:DEFAULT_LIST_LIMIT,cursor,query:(!filter.is_empty()).then_some(filter),archived,..Default::default()},page_stop.clone(),progress_slots).await.map(|(page,times)|ThreadPageResult::List(Page { items: page.items, next_cursor: page.next_cursor },times,page.read_sequence))
                                     }
                                 }=>value,
                             };

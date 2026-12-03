@@ -1,11 +1,17 @@
 //! Browser requests over the exact selected owner connection.
-use crate::{host::Host, selected_history::Owner};
+use crate::{
+    host::Host,
+    selected_history::Owner,
+    thread_patch::{ThreadDisplayTime, thread_display_times},
+};
 use shellboy_protocol::{
     Command,
     command_args::{ThreadArchiveArgs, ThreadListArgs},
     states::ErrorCode,
     thread_reply::{ThreadArchiveResult, ThreadListPage, ThreadUnarchiveResult},
 };
+use std::sync::Arc;
+use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 
 pub fn observation_closed<H: Host>() -> H::Error {
@@ -17,10 +23,8 @@ pub struct Browser<'a, H> {
     owner: Owner<'a, H>,
 }
 impl<'a, H: Host> Browser<'a, H> {
-    pub fn new(data_dir: &'a std::path::Path, instance: &'a str) -> Self {
-        Self {
-            owner: Owner::new(data_dir, instance),
-        }
+    pub fn from_owner(owner: Owner<'a, H>) -> Self {
+        Self { owner }
     }
     pub async fn list(
         &self,
@@ -46,5 +50,23 @@ impl<'a, H: Host> Browser<'a, H> {
                 self.owner.call(Command::ThreadUnarchive(args)).await?;
             Ok(result.unarchived.len())
         }
+    }
+    pub async fn page(
+        &self,
+        args: ThreadListArgs,
+        stop: CancellationToken,
+        progress_slots: Arc<Semaphore>,
+    ) -> Result<(ThreadListPage, Vec<ThreadDisplayTime>), H::Error> {
+        let _permit = tokio::select! {biased;
+            _=stop.cancelled()=>return Err(observation_closed::<H>()),
+            permit=progress_slots.acquire_owned()=>permit.map_err(|_|observation_closed::<H>())?,
+        };
+        let page = self.list(args, &stop).await?;
+        drop(_permit);
+        H::projection_work(move || {
+            let times = thread_display_times(&page.items);
+            (page, times)
+        })
+        .await
     }
 }
