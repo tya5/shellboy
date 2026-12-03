@@ -137,6 +137,55 @@ pub fn operation_alias_help(
 
 use ratatui::text::Line;
 
+pub struct ClientConfirmation<'a> {
+    pub label: String,
+    pub meaning: &'static str,
+    pub effect: &'static str,
+    pub kind: ClientConfirmationKind<'a>,
+}
+
+pub enum ClientConfirmationKind<'a> {
+    Config,
+    Exec {
+        thread: Option<&'a str>,
+        repairs: u32,
+        timeout: u64,
+    },
+    Rag {
+        database: Option<&'a std::path::Path>,
+        semantic: bool,
+    },
+    Docs,
+}
+
+pub fn client_confirmation(
+    facts: ClientConfirmation<'_>,
+    language: UiLanguage,
+) -> Vec<Line<'static>> {
+    let mut lines = vec![
+        facts.label.into(),
+        facts.meaning.into(),
+        facts.effect.into(),
+        "".into(),
+    ];
+    match facts.kind {
+        ClientConfirmationKind::Config => lines.extend(config_confirmation(language)),
+        ClientConfirmationKind::Exec {
+            thread,
+            repairs,
+            timeout,
+        } => {
+            lines.extend(exec_confirmation(language, thread, repairs, timeout));
+        }
+        ClientConfirmationKind::Rag { database, semantic } => {
+            rag_confirmation(&mut lines, language, database, semantic);
+        }
+        ClientConfirmationKind::Docs => {}
+    }
+    lines.extend(confirmation_footer(language));
+    lines
+}
+
 fn safe(value: &str) -> String {
     shellboy_protocol::plain_text::sanitize_plain(&value.chars().take(256).collect::<String>(), 0).0
 }

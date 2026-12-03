@@ -31,6 +31,10 @@ pub trait Host {
         builder: Self::FormBuilder,
         input: FormInput<'_>,
     ) -> Result<FormSubmission<Self::ClientOperation>, String>;
+    fn client_confirmation(
+        operation: &Self::ClientOperation,
+        language: shellboy_protocol::startup::UiLanguage,
+    ) -> crate::command_diagnostics::ClientConfirmation<'_>;
     fn form_condition(
         input: FormInput<'_>,
     ) -> Result<shellboy_protocol::command_args::WaitCondition, String>;

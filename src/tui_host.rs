@@ -45,6 +45,13 @@ pub(crate) fn build_form(
 {
     Native::build_form(builder, input)
 }
+pub(crate) fn client_confirmation(
+    operation: &crate::client_operation::ClientOperation,
+    language: shellboy_protocol::startup::UiLanguage,
+) -> shellboy_tui::command_diagnostics::ClientConfirmation<'_> {
+    Native::client_confirmation(operation, language)
+}
+
 pub(crate) fn form_condition(
     input: shellboy_tui::operation_kind::FormInput<'_>,
 ) -> Result<shellboy_protocol::command_args::WaitCondition, String> {
@@ -74,6 +81,44 @@ impl Host for Native {
         input: shellboy_tui::operation_kind::FormInput<'_>,
     ) -> Result<shellboy_tui::operation_kind::FormSubmission<Self::ClientOperation>, String> {
         crate::tui_form_commands::build(builder, input)
+    }
+
+    fn client_confirmation(
+        operation: &Self::ClientOperation,
+        language: shellboy_protocol::startup::UiLanguage,
+    ) -> shellboy_tui::command_diagnostics::ClientConfirmation<'_> {
+        use crate::{
+            client_operation::ClientOperation,
+            tui_catalogue_text::{catalogue_label, text_for},
+        };
+        use shellboy_tui::command_diagnostics::{
+            ClientConfirmation, ClientConfirmationKind as Kind,
+        };
+        let id = operation.catalogue();
+        ClientConfirmation {
+            label: catalogue_label(id, language),
+            meaning: text_for(id.meaning_text(), language),
+            effect: text_for(operation.effect().text(), language),
+            kind: match operation {
+                ClientOperation::Config(_) => Kind::Config,
+                ClientOperation::Exec(options) => Kind::Exec {
+                    thread: options.thread_id.as_deref(),
+                    repairs: options.max_repairs,
+                    timeout: options.timeout_ms,
+                },
+                ClientOperation::Rag { options, .. } => Kind::Rag {
+                    database: options.db.as_deref(),
+                    semantic: matches!(
+                        options.command,
+                        crate::rag::RagCommand::Index {
+                            mode: crate::rag::IndexMode::Semantic,
+                            ..
+                        }
+                    ),
+                },
+                ClientOperation::Docs(_) => Kind::Docs,
+            },
+        }
     }
 
     fn form_condition(
