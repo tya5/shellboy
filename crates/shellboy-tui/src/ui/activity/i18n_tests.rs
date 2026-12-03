@@ -1,4 +1,5 @@
 use super::*;
+use shellboy_tui::activity_model::SavedTiming;
 
 #[test]
 fn retry_display_keeps_billing_consequence_before_optional_counts_and_preserves_facts() {
