@@ -23,7 +23,7 @@ pub struct ThreadView {
     pub(super) items: history_items::ItemState,
     pub(super) history_focus_item: Option<Arc<history_items::ItemRegion>>,
     pub(super) operation_notice: Option<history_interaction::OperationNotice>,
-    pub(super) activity: activity::ActivityView,
+    pub(super) activity: activity::ActivityView<crate::shared::content_filter::ContentFilterFacts>,
     pub(super) live_work: live_work::LiveWorkView,
     pub(super) held_input: shellboy_tui::region::RegionState<held_input::HeldKey>,
     pub(super) awaiting_human: shellboy_tui::region::RegionState<String>,
@@ -1961,7 +1961,9 @@ impl ThreadView {
             + draft_storage(&self.draft)
             + self.navigation.retained_bytes()
             + self.composer.retained_bytes()
-            + self.activity.retained_bytes()
+            + self
+                .activity
+                .retained_bytes(crate::tui_host::filter_retained_bytes)
             + self.live_work.retained_bytes()
             + self.pending_messages.retained_bytes()
             + self.held_input.retained_bytes(|key| match key {

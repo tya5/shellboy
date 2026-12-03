@@ -82,6 +82,7 @@ pub trait Host {
     fn configured_connection(config: &Self::Config, name: Option<&str>) -> Option<String>;
     fn context_threshold(config: &Self::Config, name: Option<&str>, thread: Option<u64>) -> u64;
 
+    fn filter_retained_bytes(facts: &Self::ContentFilterFacts) -> usize;
     fn filter_reason(facts: &Self::ContentFilterFacts) -> Option<&serde_json::Value>;
     fn filter_verdicts(
         facts: &Self::ContentFilterFacts,
