@@ -2268,7 +2268,7 @@ fn schedule_add_refuses_retired_positional_command_with_help() {
 #[tokio::test]
 async fn schedule_add_command_round_trips_and_runs_nested_shellboy_send() {
     use std::{path::Path, process::Stdio};
-    use tokio::io::{AsyncBufReadExt, BufReader};
+    use tokio::io::BufReader;
 
     async fn cli(data: &Path, args: &[&str]) -> Value {
         let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_shellboy"))
@@ -2296,13 +2296,7 @@ async fn schedule_add_command_round_trips_and_runs_nested_shellboy_send() {
             .current_dir(root.path()).stdin(Stdio::null()).stdout(Stdio::piped())
             .kill_on_drop(true).spawn().unwrap();
         let mut stdout = BufReader::new(owner.stdout.take().unwrap());
-        let mut line = String::new();
-        stdout.read_line(&mut line).await.unwrap();
-        assert_eq!(serde_json::from_str::<Value>(&line).unwrap()["event"], "starting");
-        line.clear();
-        stdout.read_line(&mut line).await.unwrap();
-        let ready: Value = serde_json::from_str(&line).unwrap();
-        assert_eq!(ready["event"], "ready");
+        crate::serve_stdout::wait_for_serve_ready(&mut stdout).await;
         let thread = cli(&data, &["thread", "create"]).await;
         let thread = thread["thread_id"].as_str().unwrap();
         let command = r#"sh -c 'shellboy message send --thread "$SHELLBOY_THREAD_ID" --text "Review is needed"'"#;

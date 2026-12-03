@@ -886,8 +886,7 @@ async fn connection_test_reports_resets_with_network_action() {
             .spawn()
             .unwrap();
         let mut stdout = tokio::io::BufReader::new(child.stdout.take().unwrap());
-        let mut ready = String::new();
-        assert_ne!(stdout.read_line(&mut ready).await.unwrap(), 0);
+        crate::serve_stdout::wait_for_serve_ready(&mut stdout).await;
         let mut command = cli(root.path());
         command.arg("--data-dir").arg(&data).args([
             "connection",
@@ -1363,7 +1362,6 @@ async fn run_with_stdin(mut command: Process, input: &str) -> (bool, String, Str
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_cli_takes_the_key_from_stdin_only_and_never_prints_it() {
-    use tokio::io::AsyncBufReadExt;
     crate::test_watchdog::watchdog("credentials cli", async {
         let root = tempfile::tempdir().unwrap();
         let data = root.path().join("data");
@@ -1381,8 +1379,7 @@ async fn the_cli_takes_the_key_from_stdin_only_and_never_prints_it() {
             .spawn()
             .unwrap();
         let mut stdout = tokio::io::BufReader::new(child.stdout.take().unwrap());
-        let mut ready = String::new();
-        stdout.read_line(&mut ready).await.unwrap();
+        crate::serve_stdout::wait_for_serve_ready(&mut stdout).await;
         let owner_command = |args: &[&str]| {
             let mut command = cli(root.path());
             command.arg("--data-dir").arg(&data).args(args);

@@ -2663,7 +2663,6 @@ struct HeadlessOwner {
 }
 impl HeadlessOwner {
     async fn start(data: &std::path::Path, config: &std::path::Path) -> Self {
-        use tokio::io::AsyncBufReadExt;
         let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_shellboy"))
             .args(["serve", "--data-dir"])
             .arg(data)
@@ -2678,16 +2677,7 @@ impl HeadlessOwner {
             .unwrap();
         let mut stdout = tokio::io::BufReader::new(child.stdout.take().unwrap());
         let stderr = child.stderr.take().unwrap();
-        let mut line = String::new();
-        stdout.read_line(&mut line).await.unwrap();
-        assert_eq!(
-            serde_json::from_str::<Value>(&line).unwrap()["event"],
-            "starting"
-        );
-        line.clear();
-        stdout.read_line(&mut line).await.unwrap();
-        let ready: Value = serde_json::from_str(&line).unwrap();
-        assert_eq!(ready["event"], "ready");
+        let ready = crate::serve_stdout::wait_for_serve_ready(&mut stdout).await;
         Self {
             child,
             stdout,
