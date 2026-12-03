@@ -239,6 +239,25 @@ pub trait Host: Sized {
     fn unknown_compose_operation(error: &Self::Error) -> Option<&str>;
     fn compose_transport_error(error: &Self::Error) -> bool;
 
+    fn read_activity(
+        owner: crate::selected_history::Owner<'_, Self>,
+        config: &Self::Config,
+        thread: &str,
+        stop: tokio_util::sync::CancellationToken,
+    ) -> impl Future<
+        Output = Result<crate::activity_model::Projection<Self::ContentFilterFacts>, Self::Error>,
+    > + Send;
+
+    fn project_activity(
+        owner: crate::selected_history::Owner<'_, Self>,
+        config: &Self::Config,
+        thread: &str,
+        activity: Option<shellboy_protocol::thread_reply::ThreadActivity>,
+        stop: tokio_util::sync::CancellationToken,
+    ) -> impl Future<
+        Output = Result<crate::activity_model::Projection<Self::ContentFilterFacts>, Self::Error>,
+    > + Send;
+
     fn read_pending_queue(
         owner: crate::selected_history::Owner<'_, Self>,
         thread: &str,
