@@ -42,7 +42,10 @@ fn request(ui: &mut UiState<TestHost>) -> ManagementContext {
     let actions = ui.event(key(KeyCode::Enter));
     context(&actions[0])
 }
-fn report(context: ManagementContext, title: &str) -> UiUpdate<TestError, ()> {
+fn report(
+    context: ManagementContext,
+    title: &str,
+) -> UiUpdate<TestError, crate::ui::test_host::FilterFacts> {
     UiUpdate::ScopedManagement {
         context,
         update: Box::new(UiUpdate::StructuredManagement {
@@ -255,10 +258,11 @@ fn operation_defaults_follow_fresh_activity_without_retargeting_an_open_form() {
         generation,
         epoch,
         observed_at: std::time::Instant::now(),
-        snapshot: crate::activity_model::ActivitySnapshot::<()> {
+        snapshot: crate::activity_model::ActivitySnapshot::<crate::ui::test_host::FilterFacts> {
             phase,
             run_id: Some(run.into()),
-            ..crate::activity_model::ActivitySnapshot::<()>::default()
+            ..crate::activity_model::ActivitySnapshot::<crate::ui::test_host::FilterFacts>::default(
+            )
         },
     };
     ui.apply(update(1, old, ActivityPhase::Recovery));

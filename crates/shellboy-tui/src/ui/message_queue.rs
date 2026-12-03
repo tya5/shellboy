@@ -463,7 +463,7 @@ mod tests {
         revision: u64,
         pending: PendingMessages,
         nodes: Vec<UiNode>,
-    ) -> UiUpdate<TestError, ()> {
+    ) -> UiUpdate<TestError, crate::ui::test_host::FilterFacts> {
         UiUpdate::History {
             thread_id: "thread".into(),
             generation: ui.view().generation,
@@ -1031,12 +1031,13 @@ mod tests {
     fn escape_dismisses_queue_before_interrupting_exact_turn_and_ctrl_c_stops_run() {
         let mut ui = ui();
         ui.select_thread("thread".into());
-        ui.active_view_mut().activity.snapshot =
-            Some(crate::activity_model::ActivitySnapshot::<()> {
-                turn_id: Some("turn".into()),
-                turn_in_progress: true,
-                ..Default::default()
-            });
+        ui.active_view_mut().activity.snapshot = Some(crate::activity_model::ActivitySnapshot::<
+            crate::ui::test_host::FilterFacts,
+        > {
+            turn_id: Some("turn".into()),
+            turn_in_progress: true,
+            ..Default::default()
+        });
         ui.slash("/queue");
         assert!(ui.event(key(KeyCode::Esc, KeyModifiers::NONE)).is_empty());
         assert!(

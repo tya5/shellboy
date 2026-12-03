@@ -160,7 +160,7 @@ fn preparing(ui: &mut UiState<TestHost>) {
         thread_id: "t".into(),
         generation: ui.view().generation,
         epoch: 1,
-        snapshot: crate::activity_model::ActivitySnapshot::<()> {
+        snapshot: crate::activity_model::ActivitySnapshot::<crate::ui::test_host::FilterFacts> {
             phase: shellboy_protocol::activity::ActivityPhase::Preparing,
             run_id: Some("r".into()),
             turn_id: Some("u".into()),
@@ -326,7 +326,9 @@ fn completed_send_with_a_bound_source_outside_the_history_window_is_no_longer_bu
 fn recovery_stays_static_when_a_new_send_is_pending() {
     let mut ui = ui_in(shellboy_protocol::startup::UiLanguage::Ja);
     let _ = send(&mut ui, "resume request");
-    ui.active_view_mut().activity.snapshot = Some(crate::activity_model::ActivitySnapshot::<()> {
+    ui.active_view_mut().activity.snapshot = Some(crate::activity_model::ActivitySnapshot::<
+        crate::ui::test_host::FilterFacts,
+    > {
         phase: shellboy_protocol::activity::ActivityPhase::Recovery,
         ..Default::default()
     });
@@ -386,7 +388,7 @@ fn send_progress_does_not_become_a_stale_operation_notice() {
         generation,
         epoch: 1,
         observed_at: Instant::now(),
-        snapshot: crate::activity_model::ActivitySnapshot::<()> {
+        snapshot: crate::activity_model::ActivitySnapshot::<crate::ui::test_host::FilterFacts> {
             phase: shellboy_protocol::activity::ActivityPhase::Completed,
             ..Default::default()
         },
@@ -432,7 +434,7 @@ fn unknown_activity_is_not_displayed_as_known_idle() {
         generation,
         epoch: 1,
         observed_at: Instant::now(),
-        snapshot: crate::activity_model::ActivitySnapshot::<()> {
+        snapshot: crate::activity_model::ActivitySnapshot::<crate::ui::test_host::FilterFacts> {
             phase: shellboy_protocol::activity::ActivityPhase::Idle,
             ..Default::default()
         },

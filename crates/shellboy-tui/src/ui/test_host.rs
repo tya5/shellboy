@@ -78,9 +78,15 @@ impl std::fmt::Display for TestError {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct FilterFacts {
+    pub(super) reason: serde_json::Value,
+    pub(super) verdicts: Vec<(&'static str, serde_json::Value)>,
+}
+
 impl Host for TestHost {
     type ClientOperation = Infallible;
-    type ContentFilterFacts = ();
+    type ContentFilterFacts = FilterFacts;
     type Config = Facts;
     type Diagnostics = TraceLog;
     type Error = TestError;
@@ -295,25 +301,24 @@ impl Host for TestHost {
     }
 
     fn filter_retained_bytes(facts: &Self::ContentFilterFacts) -> usize {
-        let _ = facts;
-        panic!("filter_retained_bytes is not part of these UI-only fixtures")
+        facts.reason.to_string().len()
     }
 
     fn filter_reason(facts: &Self::ContentFilterFacts) -> Option<&serde_json::Value> {
-        let _ = facts;
-        panic!("filter_reason is not part of these UI-only fixtures")
+        Some(&facts.reason)
     }
 
     fn filter_verdicts(
         facts: &Self::ContentFilterFacts,
     ) -> impl Iterator<Item = (&str, Option<&serde_json::Value>)> + Clone {
-        let _ = facts;
-        std::iter::empty()
+        facts
+            .verdicts
+            .iter()
+            .map(|(name, value)| (*name, Some(value)))
     }
 
     fn is_content_filter(facts: &Self::ContentFilterFacts) -> bool {
-        let _ = facts;
-        panic!("is_content_filter is not part of these UI-only fixtures")
+        facts.reason == "content_filter"
     }
 
     fn attempt_input_bytes(saved: &str) -> Option<(u64, [u64; 13])> {
