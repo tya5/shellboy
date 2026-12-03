@@ -345,7 +345,7 @@ enum BackgroundResult {
     DraftIndexPause(Result<Option<crate::index::PauseReason>, ApiError>),
     ProgramStatus {
         epoch: u64,
-        result: Result<crate::program_status::Snapshot, ApiError>,
+        result: Result<shellboy_tui::program_status::Snapshot, ApiError>,
     },
     ViewFacts {
         tickets: view_read::Tickets,
