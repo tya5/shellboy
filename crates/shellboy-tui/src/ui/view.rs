@@ -348,14 +348,19 @@ impl ThreadView {
         self.tool_refresh_dirty = false;
         self.navigation.on_event(NavEvent::TailRequested);
     }
-    pub(super) fn new(config: &Config, cwd: PathBuf) -> Self {
-        let defaults = crate::tui_host::model_defaults(config);
+    pub(super) fn new(
+        cwd: PathBuf,
+        language: shellboy_protocol::startup::UiLanguage,
+        palette: theme::Palette,
+        describe_calls: bool,
+        defaults: shellboy_tui::host::ModelDefaults,
+    ) -> Self {
         let mut live_work = super::live_work::LiveWorkView::default();
-        live_work.set_language(config.ui.language);
+        live_work.set_language(language);
         Self {
-            language: config.ui.language,
-            palette: theme::Palette::from_capabilities(config.ui.palette, false, true),
-            describe_calls: config.shell.describe_calls,
+            language,
+            palette,
+            describe_calls,
             items: Default::default(),
             history_focus_item: None,
             operation_notice: None,
@@ -373,7 +378,7 @@ impl ThreadView {
             explicit_effort: false,
             effort: defaults.effort,
             auto_compact_at: None,
-            title: super::i18n::local!(config.ui.language, "新しい会話", "New conversation").into(),
+            title: super::i18n::local!(language, "新しい会話", "New conversation").into(),
             state: "idle".into(),
             draft: DraftSnapshot::default(),
             generation: 0,
@@ -391,8 +396,7 @@ impl ThreadView {
             saved_tail: None,
             unconfirmed_preview: None,
             notice_anchor: None,
-            status: crate::ui::i18n::local!(config.ui.language, "入力できます", "Ready for input")
-                .into(),
+            status: crate::ui::i18n::local!(language, "入力できます", "Ready for input").into(),
             pending: BTreeMap::new(),
             pending_messages: PendingMessages::default(),
             delivery_read_revision: 0,
@@ -2159,7 +2163,7 @@ mod owner_tests {
             shellboy_protocol::startup::UiLanguage::Ja
         );
 
-        let mut english = ThreadView::new(&Config::default(), std::env::temp_dir());
+        let mut english = crate::ui::new_thread_view(&Config::default(), std::env::temp_dir());
         english.language = shellboy_protocol::startup::UiLanguage::Ja;
         let whole_same = history_layout_key("owner", &english, 80, 20);
         let unit_same = render_unit_key(&english, 0, 0, 80, &[]).unwrap();
@@ -2175,7 +2179,7 @@ mod owner_tests {
 
     #[test]
     fn scroll_uses_its_own_sources_and_preserves_source_anchor_across_widths() {
-        let mut view = ThreadView::new(&Config::default(), std::env::temp_dir());
+        let mut view = crate::ui::new_thread_view(&Config::default(), std::env::temp_dir());
         let text = (0..60)
             .map(|n| format!("source line {n:02} 日本語 words for wrapping\n"))
             .collect::<String>();
@@ -2328,7 +2332,7 @@ mod stream_refresh_tests {
     }
     #[test]
     fn metadata_history_does_not_erase_preview_or_reinterpret_it_as_canonical() {
-        let mut view = ThreadView::new(&Config::default(), std::env::temp_dir());
+        let mut view = crate::ui::new_thread_view(&Config::default(), std::env::temp_dir());
         view.thread_id = Some("thread".into());
         view.on_stream(stream("前半"));
         assert_eq!(view.provisional_sources()[0].node_id, "attempt");
@@ -2376,7 +2380,7 @@ mod identical_projection_tests {
     }
     #[test]
     fn identical_final_history_retains_layout_and_different_source_envelope_or_width_invalidates() {
-        let mut view = ThreadView::new(&Config::default(), std::env::temp_dir());
+        let mut view = crate::ui::new_thread_view(&Config::default(), std::env::temp_dir());
         let node = prepared(&"unchanged body\n".repeat(200));
         view.on_history(vec![node.clone()], None, false, 0, 1, 1);
         let mut cache = HistoryLayoutCache::default();
@@ -2512,7 +2516,7 @@ mod completion_notice_tests {
     }
     #[test]
     fn read_failure_discards_queued_motion_without_automatic_retry() {
-        let mut view = ThreadView::new(&Config::default(), std::env::temp_dir());
+        let mut view = crate::ui::new_thread_view(&Config::default(), std::env::temp_dir());
         view.navigation.on_event(NavEvent::ReadRequested {
             ticket: (view.navigation.view_revision, None),
             pending: None,
@@ -2547,7 +2551,7 @@ mod completion_notice_tests {
     }
     #[test]
     fn navigation_read_has_an_explicit_footer_indicator() {
-        let mut view = ThreadView::new(&Config::default(), std::env::temp_dir());
+        let mut view = crate::ui::new_thread_view(&Config::default(), std::env::temp_dir());
         view.navigation.on_event(NavEvent::ReadRequested {
             ticket: (view.navigation.view_revision, None),
             pending: None,
@@ -2572,7 +2576,7 @@ mod completion_notice_tests {
     }
     #[test]
     fn cached_rows_remain_navigable_during_a_pending_read() {
-        let mut view = ThreadView::new(&Config::default(), std::env::temp_dir());
+        let mut view = crate::ui::new_thread_view(&Config::default(), std::env::temp_dir());
         let text = (0..100)
             .map(|i| format!("cached line {i:03}\n"))
             .collect::<String>();
@@ -2612,7 +2616,7 @@ mod completion_notice_tests {
     }
     #[test]
     fn pending_read_allows_cached_movement_across_nodes() {
-        let mut view = ThreadView::new(&Config::default(), std::env::temp_dir());
+        let mut view = crate::ui::new_thread_view(&Config::default(), std::env::temp_dir());
         view.nodes = (0..30)
             .map(|i| {
                 let text = format!("cached item {i:02}");
@@ -2646,7 +2650,7 @@ mod completion_notice_tests {
     }
     #[test]
     fn stopped_growth_near_tail_keeps_up_navigation_available() {
-        let mut view = ThreadView::new(&Config::default(), std::env::temp_dir());
+        let mut view = crate::ui::new_thread_view(&Config::default(), std::env::temp_dir());
         let text = (0..100)
             .map(|i| format!("cached line {i:03}\n"))
             .collect::<String>();
@@ -2692,7 +2696,7 @@ mod completion_notice_tests {
     }
     #[test]
     fn rebase_reply_keeps_newer_cached_movement_on_the_same_source() {
-        let mut view = ThreadView::new(&Config::default(), std::env::temp_dir());
+        let mut view = crate::ui::new_thread_view(&Config::default(), std::env::temp_dir());
         let text = "source line\n".repeat(100);
         let node = UiNode {
             node_id: "saved".into(),
@@ -2722,7 +2726,7 @@ mod completion_notice_tests {
     }
     #[test]
     fn rebase_reply_uses_authoritative_offset_without_newer_movement() {
-        let mut view = ThreadView::new(&Config::default(), std::env::temp_dir());
+        let mut view = crate::ui::new_thread_view(&Config::default(), std::env::temp_dir());
         let text = "source line\n".repeat(100);
         let node = UiNode {
             node_id: "saved".into(),
@@ -2747,7 +2751,7 @@ mod completion_notice_tests {
     }
     #[test]
     fn stream_commit_rebase_does_not_discard_queued_navigation() {
-        let mut view = ThreadView::new(&Config::default(), std::env::temp_dir());
+        let mut view = crate::ui::new_thread_view(&Config::default(), std::env::temp_dir());
         view.thread_id = Some("thread".into());
         view.navigation.select_reading();
         view.navigation.anchor = ViewAnchor {
@@ -3211,7 +3215,7 @@ mod received_tests {
                 ..Default::default()
             }
         }
-        let mut view = ThreadView::new(&Config::default(), std::env::temp_dir());
+        let mut view = crate::ui::new_thread_view(&Config::default(), std::env::temp_dir());
         view.nodes = vec![
             node("old-user", "user"),
             node("old-end", "event"),
@@ -3280,7 +3284,7 @@ mod received_tests {
             total_chars: id.len(),
             ..Default::default()
         };
-        let mut view = ThreadView::new(&Config::default(), std::env::temp_dir());
+        let mut view = crate::ui::new_thread_view(&Config::default(), std::env::temp_dir());
         view.nodes = vec![node("n0"), node("n1"), node("n2")];
         view.first_ordinal = 10;
         let mut paid = node("paid");
@@ -3583,7 +3587,7 @@ mod committed_correspondence_tests {
                 ..Default::default()
             }
         }
-        let mut view = ThreadView::new(&Config::default(), std::env::temp_dir());
+        let mut view = crate::ui::new_thread_view(&Config::default(), std::env::temp_dir());
         view.thread_id = Some("thread".into());
         for (attempt, saved, paid) in [
             ("attempt-a", "saved-a", "paid A"),
@@ -3655,7 +3659,7 @@ mod evicted_committed_source_tests {
 
     #[test]
     fn an_evicted_canonical_slot_cannot_retire_the_paid_preview_from_a_late_window() {
-        let mut view = ThreadView::new(&Config::default(), std::env::temp_dir());
+        let mut view = crate::ui::new_thread_view(&Config::default(), std::env::temp_dir());
         view.thread_id = Some("thread".into());
         view.on_stream(UiNode {
             node_id: "attempt".into(),
@@ -3758,7 +3762,7 @@ mod body_accounting_tests {
     use super::*;
     #[test]
     fn streaming_replacement_eviction_and_capacity_compaction_keep_exact_body_totals() {
-        let mut view = ThreadView::new(&Config::default(), std::env::temp_dir());
+        let mut view = crate::ui::new_thread_view(&Config::default(), std::env::temp_dir());
         for n in 0..24 {
             let incoming = UiNode {
                 node_id: "live".into(),
@@ -3789,7 +3793,7 @@ mod body_accounting_tests {
     }
     #[test]
     fn local_tool_observation_failure_invalidates_projection_stamp() {
-        let mut view = ThreadView::new(&Config::default(), std::env::temp_dir());
+        let mut view = crate::ui::new_thread_view(&Config::default(), std::env::temp_dir());
         let mut node = UiNode {
             node_id: "tool".into(),
             ..Default::default()
@@ -3807,7 +3811,7 @@ mod body_accounting_tests {
     }
     #[test]
     fn paused_stream_window_extent_changes_render_unit_identity_without_losing_old_text() {
-        let mut view = ThreadView::new(&Config::default(), std::env::temp_dir());
+        let mut view = crate::ui::new_thread_view(&Config::default(), std::env::temp_dir());
         view.navigation.select_reading();
         view.navigation.anchor.node_id = Some("live".into());
         view.navigation.anchor.char_offset = 0;
@@ -3854,7 +3858,7 @@ mod retention_regressions {
         }
     }
     fn view() -> ThreadView {
-        let mut view = ThreadView::new(&Config::default(), PathBuf::new());
+        let mut view = crate::ui::new_thread_view(&Config::default(), PathBuf::new());
         view.thread_id = Some("thread".into());
         view
     }
@@ -4166,7 +4170,7 @@ mod received_window_retention_tests {
         }
     }
     fn view(follow: bool) -> ThreadView {
-        let mut view = ThreadView::new(&Config::default(), PathBuf::new());
+        let mut view = crate::ui::new_thread_view(&Config::default(), PathBuf::new());
         view.thread_id = Some("thread".into());
         view.on_history(
             vec![

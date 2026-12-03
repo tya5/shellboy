@@ -3101,7 +3101,8 @@ mod tests {
         assert_eq!(notice_symbol(Some("future_notice")), "◌");
         assert_eq!(notice_symbol(Some("shell_ended")), "$");
         for language in [UiLanguage::Ja, UiLanguage::En] {
-            let mut view = ThreadView::new(&crate::config::Config::default(), std::env::temp_dir());
+            let mut view =
+                crate::ui::new_thread_view(&crate::config::Config::default(), std::env::temp_dir());
             view.language = language;
             let event = |id: &str, kind: Option<&str>| UiNode {
                 node_id: id.into(),
@@ -3189,8 +3190,10 @@ mod tests {
         };
         for language in [UiLanguage::Ja, UiLanguage::En] {
             for width in [80, 120] {
-                let mut view =
-                    ThreadView::new(&crate::config::Config::default(), std::env::temp_dir());
+                let mut view = crate::ui::new_thread_view(
+                    &crate::config::Config::default(),
+                    std::env::temp_dir(),
+                );
                 view.language = language;
                 view.describe_calls = true;
                 let line = notice_row(&view, &node, width, "⁂ $ ".into());
@@ -3225,7 +3228,8 @@ mod tests {
     #[test]
     fn shell_exit_and_unknown_signal_are_localized() {
         for language in [UiLanguage::Ja, UiLanguage::En] {
-            let mut view = ThreadView::new(&crate::config::Config::default(), std::env::temp_dir());
+            let mut view =
+                crate::ui::new_thread_view(&crate::config::Config::default(), std::env::temp_dir());
             view.language = language;
             let mut node = UiNode {
                 presentation: shellboy_tui::presentation::NodePresentation {
@@ -3291,8 +3295,10 @@ mod tests {
         for width in [80, 120] {
             for language in [UiLanguage::Ja, UiLanguage::En] {
                 crate::ui::text_width::set_terminal_width(Some(1));
-                let mut view =
-                    ThreadView::new(&crate::config::Config::default(), std::env::temp_dir());
+                let mut view = crate::ui::new_thread_view(
+                    &crate::config::Config::default(),
+                    std::env::temp_dir(),
+                );
                 view.language = language;
                 *view.nodes_mut_for_test() =
                     vec![event("one", "run_started"), event("two", "index_state")];
@@ -3486,7 +3492,7 @@ mod tests {
             },
             ..Default::default()
         };
-        let mut view = ThreadView::new(&japanese_config(), std::env::temp_dir());
+        let mut view = crate::ui::new_thread_view(&japanese_config(), std::env::temp_dir());
         *view.nodes_mut_for_test() = vec![node];
         let (lines, _, sources) = history(&view, 100);
         let head_row = lines
@@ -3652,7 +3658,7 @@ mod tests {
             },
             ..Default::default()
         };
-        let mut view = ThreadView::new(&japanese_config(), std::env::temp_dir());
+        let mut view = crate::ui::new_thread_view(&japanese_config(), std::env::temp_dir());
         *view.nodes_mut_for_test() = vec![call, result];
         let tool = view.nodes()[1].presentation.blocks[0]
             .tool
@@ -3818,7 +3824,7 @@ mod tests {
                 },
                 ..Default::default()
             };
-            let mut view = ThreadView::new(&japanese_config(), std::env::temp_dir());
+            let mut view = crate::ui::new_thread_view(&japanese_config(), std::env::temp_dir());
             view.thread_id = Some("thread".into());
             *view.nodes_mut_for_test() = vec![leading, rendered];
             view.total_nodes = 2;
@@ -3949,7 +3955,7 @@ mod tests {
                 ..Default::default()
             });
         }
-        let mut view = ThreadView::new(&japanese_config(), std::env::temp_dir());
+        let mut view = crate::ui::new_thread_view(&japanese_config(), std::env::temp_dir());
         *view.nodes_mut_for_test() = vec![call];
         view.nodes_mut_for_test().extend(results);
         let shown = plain(&history(&view, 120).0);
@@ -4011,7 +4017,7 @@ mod tests {
                     }
                 }
             }
-            let mut view = ThreadView::new(&japanese_config(), std::env::temp_dir());
+            let mut view = crate::ui::new_thread_view(&japanese_config(), std::env::temp_dir());
             view.describe_calls = true;
             *view.nodes_mut_for_test() = vec![node];
             let shown = plain(&history(&view, 120).0);
@@ -4083,7 +4089,7 @@ mod tests {
             }
         }
         assert_eq!(interruption_group(&[detail.clone(), wrong_section]), None);
-        let mut view = ThreadView::new(&japanese_config(), std::env::temp_dir());
+        let mut view = crate::ui::new_thread_view(&japanese_config(), std::env::temp_dir());
         *view.nodes_mut_for_test() = vec![detail, summary];
         let (lines, _, sources) = history(&view, 100);
         let shown = plain(&lines);
@@ -4155,7 +4161,7 @@ mod tests {
             },
             ..Default::default()
         };
-        let mut view = ThreadView::new(&japanese_config(), std::env::temp_dir());
+        let mut view = crate::ui::new_thread_view(&japanese_config(), std::env::temp_dir());
         *view.nodes_mut_for_test() = vec![call.clone(), result.clone()];
         let (lines, targets, sources) = history(&view, 100);
         assert_eq!(plain(&lines).matches(url).count(), 1);
@@ -4930,7 +4936,7 @@ mod tests {
                 for width in [100u16, 40, 20] {
                     let mut config = crate::config::Config::default();
                     config.ui.language = language;
-                    let mut view = ThreadView::new(&config, std::env::temp_dir());
+                    let mut view = crate::ui::new_thread_view(&config, std::env::temp_dir());
                     *view.nodes_mut_for_test() = vec![marker_summary_node(&event)];
                     let closed = plain(&history(&view, width).0);
                     let word = if manual {
@@ -5232,7 +5238,7 @@ mod tests {
 mod conversation_item_tests {
     #[test]
     fn compaction_marker_stays_one_row_in_the_typed_history_path() {
-        let mut view = ThreadView::new(&japanese_config(), std::env::temp_dir());
+        let mut view = crate::ui::new_thread_view(&japanese_config(), std::env::temp_dir());
         let mut summary = marker_summary_node(&marker_event("compact", "adopted", true));
         // Several body blocks must still yield a single marker row.
         let block = summary
@@ -5263,7 +5269,7 @@ mod conversation_item_tests {
 
     #[test]
     fn boundary_rows_are_unselectable_and_tools_stay_dense() {
-        let mut view = ThreadView::new(&japanese_config(), std::env::temp_dir());
+        let mut view = crate::ui::new_thread_view(&japanese_config(), std::env::temp_dir());
         let call = |group: &str| PresentationBlock {
             kind: BlockKind::ToolCall,
             tool: Some(tool(group, "completed")),
@@ -5322,7 +5328,7 @@ mod conversation_item_tests {
     }
     #[test]
     fn duplicate_result_outcomes_cannot_reopen_a_closed_canonical_header() {
-        let mut view = ThreadView::new(&japanese_config(), std::env::temp_dir());
+        let mut view = crate::ui::new_thread_view(&japanese_config(), std::env::temp_dir());
         let call = tool("shared", "running");
         let mut old = tool("shared", "failed");
         old.exit_code = Some(7);
@@ -5380,7 +5386,7 @@ mod conversation_item_tests {
     }
     #[test]
     fn missing_group_result_uses_its_exact_owner_and_keeps_richer_observed_header() {
-        let mut view = ThreadView::new(&japanese_config(), std::env::temp_dir());
+        let mut view = crate::ui::new_thread_view(&japanese_config(), std::env::temp_dir());
         let mut call = tool("owner", "completed");
         call.result_node_id = Some("legacy".into());
         let key = ItemKey::tool(&call, "call", 0);
@@ -5419,7 +5425,7 @@ mod conversation_item_tests {
     }
     #[test]
     fn empty_exact_result_members_do_not_leave_separate_detail_placeholders() {
-        let mut view = ThreadView::new(&japanese_config(), std::env::temp_dir());
+        let mut view = crate::ui::new_thread_view(&japanese_config(), std::env::temp_dir());
         let mut call = tool("shared", "completed");
         call.result_node_id = Some("empty-result".into());
         let mut result = node("empty-result", "", vec![]);
@@ -5450,7 +5456,7 @@ mod conversation_item_tests {
     #[test]
     fn description_replaces_command_until_existing_focus_or_disclosure_reveals_it() {
         let config = japanese_config();
-        let mut view = ThreadView::new(&config, std::env::temp_dir());
+        let mut view = crate::ui::new_thread_view(&config, std::env::temp_dir());
         let mut value = tool("described", "completed");
         value.description = Some("Inspect repository".into());
         let key = ItemKey::tool(&value, "call", 0);
@@ -5948,7 +5954,7 @@ mod conversation_item_tests {
         live.started_at = Some("2026-10-31T00:00:00Z".into());
         live.elapsed_observation = Some((std::time::Duration::from_secs(316), now));
         live.reason_kind = shellboy_tui::presentation::ToolReasonKind::HumanBackgrounded;
-        let mut view = ThreadView::new(&japanese_config(), std::env::temp_dir());
+        let mut view = crate::ui::new_thread_view(&japanese_config(), std::env::temp_dir());
         *view.nodes_mut_for_test() = vec![node(
             "live",
             "",
@@ -6009,7 +6015,7 @@ mod conversation_item_tests {
     }
     #[test]
     fn notification_region_keeps_sources_without_triggering_output_hydration() {
-        let mut view = ThreadView::new(&japanese_config(), std::env::temp_dir());
+        let mut view = crate::ui::new_thread_view(&japanese_config(), std::env::temp_dir());
         let live = tool("live", "completed");
         let execution = live.execution_id.clone().unwrap();
         let call_id = live.call_node_id.clone().unwrap();
@@ -6096,7 +6102,7 @@ mod conversation_item_tests {
             text: "SECRET_OUTPUT_CLOSED".into(),
             ..Default::default()
         };
-        let mut view = ThreadView::new(&japanese_config(), std::env::temp_dir());
+        let mut view = crate::ui::new_thread_view(&japanese_config(), std::env::temp_dir());
         *view.nodes_mut_for_test() = vec![
             node(
                 "call",
@@ -6150,7 +6156,7 @@ mod conversation_item_tests {
             tool_outcome(&result),
             "metadata hydration cannot change the observed terminal outcome"
         );
-        let mut view = ThreadView::new(&japanese_config(), std::env::temp_dir());
+        let mut view = crate::ui::new_thread_view(&japanese_config(), std::env::temp_dir());
         *view.nodes_mut_for_test() = vec![
             node(
                 "call",
@@ -6208,7 +6214,7 @@ mod conversation_item_tests {
     #[test]
     fn saved_context_lines_render_no_rows_in_plain_or_typed_history() {
         for typed in [false, true] {
-            let mut view = ThreadView::new(&japanese_config(), std::env::temp_dir());
+            let mut view = crate::ui::new_thread_view(&japanese_config(), std::env::temp_dir());
             let mut first = node("first", "FIRST USER", vec![]);
             first.role = "user".into();
             first.presentation.kind = PresentationKind::User;
@@ -6231,7 +6237,7 @@ mod conversation_item_tests {
     }
     #[test]
     fn repeated_quiet_facts_coalesce_with_counts_and_latest_references_without_losing_answers() {
-        let mut view = ThreadView::new(&japanese_config(), std::env::temp_dir());
+        let mut view = crate::ui::new_thread_view(&japanese_config(), std::env::temp_dir());
         let mut first = node("first", "FIRST USER", vec![]);
         first.role = "user".into();
         first.presentation.kind = PresentationKind::User;
@@ -6302,7 +6308,7 @@ mod conversation_item_tests {
     }
     #[test]
     fn canonical_projection_bounds_include_a_quiet_prefix_hidden_by_tail_grouping() {
-        let mut view = ThreadView::new(&japanese_config(), std::env::temp_dir());
+        let mut view = crate::ui::new_thread_view(&japanese_config(), std::env::temp_dir());
         let nodes = (0..270)
             .map(|index| {
                 let mut value = node(
@@ -6342,7 +6348,7 @@ mod conversation_item_tests {
     }
     #[test]
     fn repeated_call_ids_in_other_groups_are_not_collapsed_together() {
-        let mut view = ThreadView::new(&japanese_config(), std::env::temp_dir());
+        let mut view = crate::ui::new_thread_view(&japanese_config(), std::env::temp_dir());
         *view.nodes_mut_for_test() = ["a", "b"]
             .iter()
             .map(|group| {
@@ -6451,7 +6457,7 @@ mod conversation_item_tests {
             user.presentation.input_sender_label = Some("Claude".into());
             user.presentation.created_at = Some("2026-10-31T12:34:00Z".into());
             let original = user.text.clone();
-            let mut view = ThreadView::new(&japanese_config(), std::env::temp_dir());
+            let mut view = crate::ui::new_thread_view(&japanese_config(), std::env::temp_dir());
             *view.nodes_mut_for_test() = vec![user];
             let (lines, _, sources) = history(&view, 80);
             let rows = lines
@@ -6511,7 +6517,7 @@ mod conversation_item_tests {
         user.presentation.kind = PresentationKind::User;
         user.presentation.input_source = InputSource::Human;
         user.presentation.created_at = Some("2026-10-30T12:34:56+09:00".into());
-        let mut view = ThreadView::new(&japanese_config(), std::env::temp_dir());
+        let mut view = crate::ui::new_thread_view(&japanese_config(), std::env::temp_dir());
         *view.nodes_mut_for_test() = vec![
             user,
             node(

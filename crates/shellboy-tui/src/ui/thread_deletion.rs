@@ -413,7 +413,7 @@ impl UiState {
         if keys.contains(&self.active) {
             // Do not call new_chat: it persists the old active draft. Activate
             // a fresh view before removing anything the view accessor needs.
-            let fresh = ThreadView::new(&self.config, self.startup_cwd.clone());
+            let fresh = crate::ui::new_thread_view(&self.config, self.startup_cwd.clone());
             let key = fresh.draft.draft_id.clone();
             self.views.insert(key.clone(), fresh);
             self.active = key;

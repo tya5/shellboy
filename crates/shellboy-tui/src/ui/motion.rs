@@ -182,7 +182,7 @@ mod tests {
             crate::shared::content_filter::ContentFilterFacts,
         >,
     ) -> ThreadView {
-        let mut view = ThreadView::new(&Config::default(), std::env::temp_dir());
+        let mut view = crate::ui::new_thread_view(&Config::default(), std::env::temp_dir());
         *view.nodes_mut_for_test() = nodes;
         view.activity.accept(1, snapshot);
         view

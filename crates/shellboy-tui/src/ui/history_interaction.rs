@@ -1717,7 +1717,7 @@ mod heading_focus_tests {
                 })
                 .collect(),
         };
-        let mut view = ThreadView::new(&Config::default(), std::env::temp_dir());
+        let mut view = crate::ui::new_thread_view(&Config::default(), std::env::temp_dir());
         view.items.active = true;
         view.items.focus = Some(key);
         for mode in [PaletteMode::Dark, PaletteMode::Light] {

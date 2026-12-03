@@ -203,7 +203,8 @@ mod tests {
     fn empty_and_mixed_reply_region_uses_existing_marks() {
         assert_eq!(height(20, false, 1, 0), 0);
         assert_eq!(height(20, false, 1, 1), 3);
-        let mut view = ThreadView::new(&Config::default(), std::path::PathBuf::from("/tmp"));
+        let mut view =
+            crate::ui::new_thread_view(&Config::default(), std::path::PathBuf::from("/tmp"));
         view.pending_messages.awaiting_replies = vec![
             ReplyTarget {
                 message_id: "h".into(),

@@ -287,7 +287,7 @@ impl UiState {
 mod tests {
     use super::*;
     fn view() -> ThreadView {
-        ThreadView::new(&Config::default(), PathBuf::from("/fixture"))
+        crate::ui::new_thread_view(&Config::default(), PathBuf::from("/fixture"))
     }
     fn offer(count: usize) -> CopyOffer {
         CopyOffer {
