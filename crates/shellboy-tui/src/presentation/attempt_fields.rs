@@ -5,7 +5,7 @@ use super::fields::{
 
 /// The displayed value of a request size field. Bytes and tokens are shown
 /// separately as measured or reported; neither is ever derived from the other.
-pub fn attempt_value(
+pub(crate) fn attempt_value(
     key: &str,
     value: &str,
     language: shellboy_protocol::startup::UiLanguage,

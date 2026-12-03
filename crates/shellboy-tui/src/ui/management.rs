@@ -1,9 +1,10 @@
 //! UI-local management content, request lifetime, index selection and drawing.
 use super::i18n::local;
 use super::*;
+#[cfg(test)]
 use crate::client_operation::ClientOperation;
+use crate::ui_action::UiAction;
 use shellboy_protocol::startup::UiLanguage;
-use shellboy_tui::ui_action::UiAction;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ManagementMode {
     General,
@@ -161,7 +162,7 @@ impl ManagementPopup {
             return false;
         }
         let prefix = error.chars().take(512).collect::<String>();
-        let reason = shellboy_tui::presentation::sanitize_plain(&prefix, 0).0;
+        let reason = crate::presentation::sanitize_plain(&prefix, 0).0;
         state.pending_pointer = None;
         state.pending_cursor = None;
         state.detail_error = Some(reason.clone());
@@ -485,7 +486,7 @@ impl ManagementPopup {
         } else {
             text.to_owned()
         };
-        let safe: String = shellboy_tui::presentation::sanitize_plain(&text, 0)
+        let safe: String = crate::presentation::sanitize_plain(&text, 0)
             .0
             .chars()
             .take(4096)
@@ -509,7 +510,7 @@ impl ManagementPopup {
                 "前回の結果 | 古い情報（再確認が必要）",
                 "Previous result | Stale (review again)"
             ))));
-            let safe: String = shellboy_tui::presentation::sanitize_plain(previous, 0)
+            let safe: String = crate::presentation::sanitize_plain(previous, 0)
                 .0
                 .chars()
                 .take(4096)
@@ -518,8 +519,8 @@ impl ManagementPopup {
         } else {
             body.extend(safe.lines().map(|line| Line::from(line.to_owned())));
         }
-        let mut lines = shellboy_tui::line_layout::hanging_wrap(vec![heading], width.max(1));
-        lines.extend(shellboy_tui::line_layout::indented_wrap(body, width));
+        let mut lines = crate::line_layout::hanging_wrap(vec![heading], width.max(1));
+        lines.extend(crate::line_layout::indented_wrap(body, width));
         lines
     }
     fn preview_height(&self, area: Rect) -> u16 {
@@ -662,7 +663,7 @@ impl ManagementPopup {
         page: u16,
         thread_id: Option<String>,
     ) -> Outcome<C> {
-        let key = shellboy_tui::key_vocabulary::readonly_key(key);
+        let key = crate::key_vocabulary::readonly_key(key);
         if key.code == KeyCode::Char('n')
             && key.modifiers.is_empty()
             && self
@@ -846,7 +847,7 @@ impl ManagementPopup {
                     if let Some(page) = &structured.detail {
                         return vec![UiAction::CopyText {
                             text: page.text.clone(),
-                            scope: shellboy_tui::ui_diagnostics::CopyScope::ManagementPage {
+                            scope: crate::ui_diagnostics::CopyScope::ManagementPage {
                                 has_more: page.next_cursor.is_some(),
                             },
                         }];
@@ -867,7 +868,7 @@ impl ManagementPopup {
                         }
                         return vec![UiAction::CopyText {
                             text: field.value.clone(),
-                            scope: shellboy_tui::ui_diagnostics::CopyScope::Value,
+                            scope: crate::ui_diagnostics::CopyScope::Value,
                         }];
                     }
                 }
@@ -1099,7 +1100,7 @@ impl ManagementPopup {
                             .split('/')
                             .next()
                             .unwrap_or("");
-                        let group = shellboy_tui::presentation::fields::display_label(
+                        let group = crate::presentation::fields::display_label(
                             group_key,
                             group,
                             self.language,
@@ -1117,11 +1118,10 @@ impl ManagementPopup {
                         if index == structured.selected {
                             selected_row = items.len();
                         }
-                        let displayed =
-                            shellboy_tui::presentation::localized_value(field, self.language);
-                        let value = shellboy_tui::presentation::sanitize_plain(&displayed, 0).0;
-                        let label = shellboy_tui::presentation::sanitize_plain(
-                            &shellboy_tui::presentation::fields::display_label(
+                        let displayed = crate::presentation::localized_value(field, self.language);
+                        let value = crate::presentation::sanitize_plain(&displayed, 0).0;
+                        let label = crate::presentation::sanitize_plain(
+                            &crate::presentation::fields::display_label(
                                 &field.key,
                                 label,
                                 self.language,
@@ -1139,7 +1139,7 @@ impl ManagementPopup {
                             ),
                             Span::raw(first_value),
                         ])];
-                        lines = shellboy_tui::line_layout::hanging_wrap(
+                        lines = crate::line_layout::hanging_wrap(
                             lines,
                             body.width.saturating_sub(3).max(1),
                         );

@@ -5609,62 +5609,62 @@
     "reason": "Japanese display-label sentinel for a generated management field. The English renderer uses this exact fixed UI label to add the usage-source/count suffix; displayed values and JSON pointers are unchanged. Ja returns the original label. Covered by generated_field_labels_follow_language_without_changing_pointers_or_values.",
     "source_tokens_sha256": "449ceb616e76f187ac65f878a8a6048babb45bc2ac07ea3c939403a59817bae0"
   },
-  "src/tui_attempt_fields.rs:3cd406d72b881487:1": {
+  "crates/shellboy-tui/src/presentation/attempt_fields.rs:3cd406d72b881487:1": {
     "category": "a",
     "reason": "This field UI source remains Japanese for Ja. English projections are explicit: attempt_label/attempt_value and input_bytes_text use UiLanguage match tables; state_label_for covers known states; display_value translates unknown/deep-structure explanations; display_label renders array-count labels. Consumers: crates/shellboy-tui/src/ui/details.rs and crates/shellboy-tui/src/ui/management.rs. Tests cover field labels, all known states, explanatory values, pointers and unchanged raw values.",
     "source_tokens_sha256": "9e81073dad9b11089baaf9d7e6e66981e2fb877dfef8598115dbbafa4541edcc"
   },
-  "src/tui_attempt_fields.rs:ae6f2d8ea150d15d:1": {
+  "crates/shellboy-tui/src/presentation/attempt_fields.rs:ae6f2d8ea150d15d:1": {
     "category": "a",
     "reason": "This field UI source remains Japanese for Ja. English projections are explicit: attempt_label/attempt_value and input_bytes_text use UiLanguage match tables; state_label_for covers known states; display_value translates unknown/deep-structure explanations; display_label renders array-count labels. Consumers: crates/shellboy-tui/src/ui/details.rs and crates/shellboy-tui/src/ui/management.rs. Tests cover field labels, all known states, explanatory values, pointers and unchanged raw values.",
     "source_tokens_sha256": "dd87c0c47ac2883a545a79ad1204819a34bae765f93b39f6ef1f1ff15d3cc5ec"
   },
-  "src/tui_attempt_fields.rs:358d9773f2265f8e:1": {
+  "crates/shellboy-tui/src/presentation/attempt_fields.rs:358d9773f2265f8e:1": {
     "category": "a",
     "reason": "This field UI source remains Japanese for Ja. English projections are explicit: attempt_label/attempt_value and input_bytes_text use UiLanguage match tables; state_label_for covers known states; display_value translates unknown/deep-structure explanations; display_label renders array-count labels. Consumers: crates/shellboy-tui/src/ui/details.rs and crates/shellboy-tui/src/ui/management.rs. Tests cover field labels, all known states, explanatory values, pointers and unchanged raw values.",
     "source_tokens_sha256": "aace58f2587273d746de18ddd544cc196139b0028e9289592c50cde0adf65fc2"
   },
-  "src/tui_attempt_fields.rs:84848997ab9fdca5:1": {
+  "crates/shellboy-tui/src/presentation/attempt_fields.rs:84848997ab9fdca5:1": {
     "category": "a",
     "reason": "This field UI source remains Japanese for Ja. English projections are explicit: attempt_label/attempt_value and input_bytes_text use UiLanguage match tables; state_label_for covers known states; display_value translates unknown/deep-structure explanations; display_label renders array-count labels. Consumers: crates/shellboy-tui/src/ui/details.rs and crates/shellboy-tui/src/ui/management.rs. Tests cover field labels, all known states, explanatory values, pointers and unchanged raw values.",
     "source_tokens_sha256": "46c7af5545dfd4cc109092f038c2712bc3e4f270d6907d6e11d0266c4faf813c"
   },
-  "src/tui_attempt_fields.rs:42cca9082237d867:1": {
+  "crates/shellboy-tui/src/presentation/attempt_fields.rs:42cca9082237d867:1": {
     "category": "a",
     "reason": "This field UI source remains Japanese for Ja. English projections are explicit: attempt_label/attempt_value and input_bytes_text use UiLanguage match tables; state_label_for covers known states; display_value translates unknown/deep-structure explanations; display_label renders array-count labels. Consumers: crates/shellboy-tui/src/ui/details.rs and crates/shellboy-tui/src/ui/management.rs. Tests cover field labels, all known states, explanatory values, pointers and unchanged raw values.",
     "source_tokens_sha256": "736d9b1a6d04d708a97ff107a70cda19d22f3b3efa2c69128dc350201435c81f"
   },
-  "src/tui_attempt_fields.rs:df0ef4ce4c344ba9:1": {
+  "crates/shellboy-tui/src/presentation/attempt_fields.rs:df0ef4ce4c344ba9:1": {
     "category": "a",
     "reason": "This field UI source remains Japanese for Ja. English projections are explicit: attempt_label/attempt_value and input_bytes_text use UiLanguage match tables; state_label_for covers known states; display_value translates unknown/deep-structure explanations; display_label renders array-count labels. Consumers: crates/shellboy-tui/src/ui/details.rs and crates/shellboy-tui/src/ui/management.rs. Tests cover field labels, all known states, explanatory values, pointers and unchanged raw values.",
     "source_tokens_sha256": "04afd1e6a9636030fa6a3fc2496081353eb3baa42c365481485b6f08706999e1"
   },
-  "src/tui_attempt_fields.rs:bf09a3252b4ebbfc:1": {
+  "crates/shellboy-tui/src/presentation/attempt_fields.rs:bf09a3252b4ebbfc:1": {
     "category": "a",
     "reason": "This field UI source remains Japanese for Ja. English projections are explicit: attempt_label/attempt_value and input_bytes_text use UiLanguage match tables; state_label_for covers known states; display_value translates unknown/deep-structure explanations; display_label renders array-count labels. Consumers: crates/shellboy-tui/src/ui/details.rs and crates/shellboy-tui/src/ui/management.rs. Tests cover field labels, all known states, explanatory values, pointers and unchanged raw values.",
     "source_tokens_sha256": "35bef8b04dd9b84f3aa5c5ab6a9788ebe18aebff8107d73e43684fa95b8dcdd7"
   },
-  "src/tui_attempt_fields.rs:b09a08ff5410ab82:1": {
+  "crates/shellboy-tui/src/presentation/attempt_fields.rs:b09a08ff5410ab82:1": {
     "category": "a",
     "reason": "This field UI source remains Japanese for Ja. English projections are explicit: attempt_label/attempt_value and input_bytes_text use UiLanguage match tables; state_label_for covers known states; display_value translates unknown/deep-structure explanations; display_label renders array-count labels. Consumers: crates/shellboy-tui/src/ui/details.rs and crates/shellboy-tui/src/ui/management.rs. Tests cover field labels, all known states, explanatory values, pointers and unchanged raw values.",
     "source_tokens_sha256": "bb9060046a092208bc817e2588620d7f741d5038f65a51a054703a237df7aeee"
   },
-  "src/tui_attempt_fields.rs:9fc7d810ce6cbc9e:1": {
+  "crates/shellboy-tui/src/presentation/attempt_fields.rs:9fc7d810ce6cbc9e:1": {
     "category": "a",
     "reason": "This field UI source remains Japanese for Ja. English projections are explicit: attempt_label/attempt_value and input_bytes_text use UiLanguage match tables; state_label_for covers known states; display_value translates unknown/deep-structure explanations; display_label renders array-count labels. Consumers: crates/shellboy-tui/src/ui/details.rs and crates/shellboy-tui/src/ui/management.rs. Tests cover field labels, all known states, explanatory values, pointers and unchanged raw values.",
     "source_tokens_sha256": "fbe1f6bc84c98eb4ea9b048934f5a180fb8b9f0e7e195a64ced0209b1ebc1a0d"
   },
-  "src/tui_attempt_fields.rs:d668d550336840ac:1": {
+  "crates/shellboy-tui/src/presentation/attempt_fields.rs:d668d550336840ac:1": {
     "category": "a",
     "reason": "This field UI source remains Japanese for Ja. English projections are explicit: attempt_label/attempt_value and input_bytes_text use UiLanguage match tables; state_label_for covers known states; display_value translates unknown/deep-structure explanations; display_label renders array-count labels. Consumers: crates/shellboy-tui/src/ui/details.rs and crates/shellboy-tui/src/ui/management.rs. Tests cover field labels, all known states, explanatory values, pointers and unchanged raw values.",
     "source_tokens_sha256": "d0b36426cfc1662e8b2c6092c9238baa23ee06b99528bb1def928b1901b868da"
   },
-  "src/tui_attempt_fields.rs:8d38c47ecc4c1dc0:1": {
+  "crates/shellboy-tui/src/presentation/attempt_fields.rs:8d38c47ecc4c1dc0:1": {
     "category": "a",
     "reason": "This field UI source remains Japanese for Ja. English projections are explicit: attempt_label/attempt_value and input_bytes_text use UiLanguage match tables; state_label_for covers known states; display_value translates unknown/deep-structure explanations; display_label renders array-count labels. Consumers: crates/shellboy-tui/src/ui/details.rs and crates/shellboy-tui/src/ui/management.rs. Tests cover field labels, all known states, explanatory values, pointers and unchanged raw values.",
     "source_tokens_sha256": "6ac316b1ecb6bf9b0e5a15f38c73972d4dfeac72d1bcd5c9d8721812311196c8"
   },
-  "src/tui_attempt_fields.rs:aded5906dfcb3ee1:1": {
+  "crates/shellboy-tui/src/presentation/attempt_fields.rs:aded5906dfcb3ee1:1": {
     "category": "a",
     "reason": "This field UI source remains Japanese for Ja. English projections are explicit: attempt_label/attempt_value and input_bytes_text use UiLanguage match tables; state_label_for covers known states; display_value translates unknown/deep-structure explanations; display_label renders array-count labels. Consumers: crates/shellboy-tui/src/ui/details.rs and crates/shellboy-tui/src/ui/management.rs. Tests cover field labels, all known states, explanatory values, pointers and unchanged raw values.",
     "source_tokens_sha256": "630e9b36942dce8bcd794e1d73a1be36d5a3f4118cf18111dc0afb451a9a5425"

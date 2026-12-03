@@ -1,10 +1,11 @@
 use super::*;
+#[cfg(test)]
 use crate::client_operation::ClientOperation;
+use crate::queue_model::{PendingMessage, PendingMessages, ReplyTarget, SubmittedMessage};
+use crate::ui_action::UiAction;
+use crate::ui_update::ReceiptStatus;
+use crate::ui_update::UiUpdate;
 use ratatui::{Terminal, backend::TestBackend};
-use shellboy_tui::queue_model::{PendingMessage, PendingMessages, ReplyTarget, SubmittedMessage};
-use shellboy_tui::ui_action::UiAction;
-use shellboy_tui::ui_update::ReceiptStatus;
-use shellboy_tui::ui_update::UiUpdate;
 
 fn ui() -> UiState {
     ui_in(shellboy_protocol::startup::UiLanguage::En)
@@ -157,7 +158,7 @@ fn preparing(ui: &mut UiState) {
         thread_id: "t".into(),
         generation: ui.view().generation,
         epoch: 1,
-        snapshot: shellboy_tui::activity_model::ActivitySnapshot::<
+        snapshot: crate::activity_model::ActivitySnapshot::<
             crate::shared::content_filter::ContentFilterFacts,
         > {
             phase: shellboy_protocol::activity::ActivityPhase::Preparing,
@@ -325,13 +326,12 @@ fn completed_send_with_a_bound_source_outside_the_history_window_is_no_longer_bu
 fn recovery_stays_static_when_a_new_send_is_pending() {
     let mut ui = ui_in(shellboy_protocol::startup::UiLanguage::Ja);
     let _ = send(&mut ui, "resume request");
-    ui.active_view_mut().activity.snapshot =
-        Some(shellboy_tui::activity_model::ActivitySnapshot::<
-            crate::shared::content_filter::ContentFilterFacts,
-        > {
-            phase: shellboy_protocol::activity::ActivityPhase::Recovery,
-            ..Default::default()
-        });
+    ui.active_view_mut().activity.snapshot = Some(crate::activity_model::ActivitySnapshot::<
+        crate::shared::content_filter::ContentFilterFacts,
+    > {
+        phase: shellboy_protocol::activity::ActivityPhase::Recovery,
+        ..Default::default()
+    });
     assert!(footer(&ui).contains("復旧待ち"));
     assert!(footer(&ui).contains("送信受付中"));
     ui.animation_tick(Instant::now());
@@ -388,7 +388,7 @@ fn send_progress_does_not_become_a_stale_operation_notice() {
         generation,
         epoch: 1,
         observed_at: Instant::now(),
-        snapshot: shellboy_tui::activity_model::ActivitySnapshot::<
+        snapshot: crate::activity_model::ActivitySnapshot::<
             crate::shared::content_filter::ContentFilterFacts,
         > {
             phase: shellboy_protocol::activity::ActivityPhase::Completed,
@@ -436,7 +436,7 @@ fn unknown_activity_is_not_displayed_as_known_idle() {
         generation,
         epoch: 1,
         observed_at: Instant::now(),
-        snapshot: shellboy_tui::activity_model::ActivitySnapshot::<
+        snapshot: crate::activity_model::ActivitySnapshot::<
             crate::shared::content_filter::ContentFilterFacts,
         > {
             phase: shellboy_protocol::activity::ActivityPhase::Idle,

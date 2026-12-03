@@ -1,11 +1,14 @@
 use super::*;
+#[cfg(test)]
 use crate::client_operation::ClientOperation;
+use crate::input_recall::RecalledPrompt;
+#[cfg(test)]
 use crate::protocol::ApiError;
+#[cfg(test)]
 use crate::shared::content_filter::ContentFilterFacts;
-use shellboy_tui::input_recall::RecalledPrompt;
-use shellboy_tui::ui_action::UiAction;
-use shellboy_tui::ui_update::ReceiptStatus;
-use shellboy_tui::ui_update::UiUpdate;
+use crate::ui_action::UiAction;
+use crate::ui_update::ReceiptStatus;
+use crate::ui_update::UiUpdate;
 
 fn fixture_cwd() -> PathBuf {
     if cfg!(windows) {
@@ -255,12 +258,12 @@ fn operation_defaults_follow_fresh_activity_without_retargeting_an_open_form() {
         generation,
         epoch,
         observed_at: std::time::Instant::now(),
-        snapshot: shellboy_tui::activity_model::ActivitySnapshot::<
+        snapshot: crate::activity_model::ActivitySnapshot::<
             crate::shared::content_filter::ContentFilterFacts,
         > {
             phase,
             run_id: Some(run.into()),
-            ..shellboy_tui::activity_model::ActivitySnapshot::<
+            ..crate::activity_model::ActivitySnapshot::<
                 crate::shared::content_filter::ContentFilterFacts,
             >::default()
         },

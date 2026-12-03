@@ -2544,7 +2544,10 @@ async fn assert_background_notice(has_remaining_call: bool) {
     )
     .await;
     let accepted = start(&control).await;
-    let mut ui = shellboy::ui::UiState::new(&control.store.config, _directory.path().into());
+    let mut ui = shellboy_tui::ui::UiState::<shellboy::tui_terminal::Native>::new(
+        &control.store.config,
+        _directory.path().into(),
+    );
     for action in ui.select_thread(accepted.thread_id.clone()) {
         actions.send(action).await.unwrap();
     }

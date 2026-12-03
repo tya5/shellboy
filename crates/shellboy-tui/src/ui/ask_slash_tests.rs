@@ -1,8 +1,8 @@
 use super::UiState;
+use crate::ui_action::UiAction;
 use crate::{cli::Cli, config::Config, protocol::*};
 use clap::Parser;
 use shellboy_protocol::thread_reply::ThreadDetails;
-use shellboy_tui::ui_action::UiAction;
 
 #[tokio::test]
 async fn ask_slash_dispatches_the_cli_ask_command() {

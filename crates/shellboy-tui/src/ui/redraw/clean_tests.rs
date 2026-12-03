@@ -1,11 +1,11 @@
 //! Synthetic cell/sequence evidence, not a Windows pixel or font test.
 use super::*;
+use crate::ui_update::UiUpdate;
 use ratatui::{
     backend::{ClearType, WindowSize},
     buffer::Cell,
     layout::{Position, Size},
 };
-use shellboy_tui::ui_update::UiUpdate;
 use std::{cell::RefCell, io, rc::Rc};
 
 #[derive(Clone, Default)]
@@ -21,7 +21,7 @@ impl io::Write for Bytes {
 }
 struct Output {
     bytes: Bytes,
-    inner: shellboy_tui::terminal_links::HyperlinkBackend<Bytes>,
+    inner: crate::terminal_links::HyperlinkBackend<Bytes>,
     size: Size,
 }
 impl Output {
@@ -71,7 +71,7 @@ impl Backend for Output {
 fn terminal(width: u16) -> Terminal<Output> {
     let bytes = Bytes::default();
     Terminal::new(Output {
-        inner: shellboy_tui::terminal_links::HyperlinkBackend::new(bytes.clone(), links()),
+        inner: crate::terminal_links::HyperlinkBackend::new(bytes.clone(), links()),
         bytes,
         size: Size::new(width, 30),
     })

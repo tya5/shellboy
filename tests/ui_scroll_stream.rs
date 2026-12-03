@@ -2,12 +2,10 @@
 use crossterm::event::{Event, KeyModifiers, MouseEvent, MouseEventKind};
 use ratatui::{Terminal, backend::TestBackend};
 use serde_json::json;
-use shellboy::{
-    config::Config,
-    ui::{UiState, draw},
-};
+use shellboy::config::Config;
 use shellboy_tui::history_node::UiNode;
 use shellboy_tui::presentation;
+use shellboy_tui::ui::{UiState, draw};
 use shellboy_tui::ui_action::UiAction;
 use shellboy_tui::ui_update::UiUpdate;
 fn persisted(index: usize, text: String) -> UiNode {
@@ -27,7 +25,8 @@ fn persisted(index: usize, text: String) -> UiNode {
 }
 #[test]
 fn completed_prose_stream_cannot_remain_in_the_selected_path_ordinal_cache() {
-    let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+    let mut ui =
+        UiState::<shellboy::tui_terminal::Native>::new(&Config::default(), std::env::temp_dir());
     ui.select_thread("fixture".into());
     let generation = ui.view().generation;
     let mut selected = (0..100)
@@ -189,7 +188,8 @@ fn visible_history(terminal: &Terminal<TestBackend>) -> Vec<String> {
 }
 #[test]
 fn paused_new_streams_do_not_enter_the_ordered_history_cache() {
-    let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+    let mut ui =
+        UiState::<shellboy::tui_terminal::Native>::new(&Config::default(), std::env::temp_dir());
     ui.select_thread("fixture".into());
     let generation = ui.view().generation;
     ui.apply(UiUpdate::History {
@@ -261,7 +261,8 @@ fn first_saved_row(lines: &[String]) -> usize {
 
 #[test]
 fn late_commit_cannot_rename_a_different_thread_or_generation() {
-    let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+    let mut ui =
+        UiState::<shellboy::tui_terminal::Native>::new(&Config::default(), std::env::temp_dir());
     ui.select_thread("fixture".into());
     let generation = ui.view().generation;
     ui.apply(UiUpdate::History {
@@ -373,7 +374,8 @@ fn late_commit_cannot_rename_a_different_thread_or_generation() {
 
 #[test]
 fn completion_rebases_a_paused_anchor_inside_streamed_code() {
-    let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+    let mut ui =
+        UiState::<shellboy::tui_terminal::Native>::new(&Config::default(), std::env::temp_dir());
     ui.select_thread("fixture".into());
     let generation = ui.view().generation;
     let saved = persisted(0, "earlier saved prose".into());
@@ -493,7 +495,8 @@ fn completion_rebases_a_paused_anchor_inside_streamed_code() {
 async fn dequeued_stale_stream_ack_is_returned_without_reviving_old_attempt() {
     use std::sync::Arc;
     use tokio::sync::Notify;
-    let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+    let mut ui =
+        UiState::<shellboy::tui_terminal::Native>::new(&Config::default(), std::env::temp_dir());
     ui.select_thread("old".into());
     let generation = ui.view().generation;
     ui.select_thread("current".into());

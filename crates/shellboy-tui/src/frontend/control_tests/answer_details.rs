@@ -1,7 +1,8 @@
-use crate::ui::text_width::UnicodeWidthStr;
-use crate::{frontend, ui::UiState};
+use crate::frontend;
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{Terminal, backend::TestBackend};
+use shellboy_tui::text_width::UnicodeWidthStr;
+use shellboy_tui::ui::UiState;
 use shellboy_tui::ui_action::UiAction;
 
 fn screen(terminal: &Terminal<TestBackend>) -> String {
@@ -48,7 +49,8 @@ async fn persisted_canonical_output_flows_through_frontend_into_human_and_intern
         })
         .await
         .unwrap();
-    let mut ui = UiState::new(&control.store.config, root.path().into());
+    let mut ui =
+        UiState::<crate::tui_terminal::Native>::new(&control.store.config, root.path().into());
     ui.select_thread("thread".into());
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
     frontend::HistoryReader::new(
@@ -79,7 +81,7 @@ async fn persisted_canonical_output_flows_through_frontend_into_human_and_intern
     ui.event(key(KeyCode::Enter));
     let mut terminal = Terminal::new(TestBackend::new(120, 40)).unwrap();
     terminal
-        .draw(|frame| crate::ui::draw(frame, &mut ui))
+        .draw(|frame| shellboy_tui::ui::draw(frame, &mut ui))
         .unwrap();
     let human = screen(&terminal);
     assert!(human.contains("本文: 実際の保存形式"), "{human}");
@@ -94,7 +96,7 @@ async fn persisted_canonical_output_flows_through_frontend_into_human_and_intern
     }
     ui.event(key(KeyCode::Char('v')));
     terminal
-        .draw(|frame| crate::ui::draw(frame, &mut ui))
+        .draw(|frame| shellboy_tui::ui::draw(frame, &mut ui))
         .unwrap();
     let internal = screen(&terminal);
     assert!(internal.contains("呼出し群ID: null"));

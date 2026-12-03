@@ -1,12 +1,13 @@
 //! Pending replies for the active Thread, separated by the existing person/model marks.
 use super::*;
+#[cfg(test)]
 use crate::client_operation::ClientOperation;
+use crate::queue_model::ReplyTarget;
+use crate::region::{RegionHit, RegionLayout, RegionRow};
 use crate::ui::text_width::glyphs;
+use crate::ui_action::UiAction;
 use ratatui::style::Style;
 use shellboy_protocol::startup::UiLanguage;
-use shellboy_tui::queue_model::ReplyTarget;
-use shellboy_tui::region::{RegionHit, RegionLayout, RegionRow};
-use shellboy_tui::ui_action::UiAction;
 
 fn rows<H: Host>(view: &ThreadView<H>) -> &[ReplyTarget] {
     &view.pending_messages.awaiting_replies
@@ -69,20 +70,20 @@ pub(super) fn draw<H: Host>(
         };
         title.push_str(&format!("{}{suffix}", glyphs::separator()));
     }
-    let mut lines = shellboy_tui::region::heading_lines(
+    let mut lines = crate::region::heading_lines(
         area,
-        shellboy_tui::region::heading(area.width, &title, view.palette, false),
+        crate::region::heading(area.width, &title, view.palette, false),
     );
     for (index, row) in rows(view).iter().take(state.visible_rows).enumerate() {
         let selected = state.active && state.selected.as_deref() == Some(&row.message_id);
-        let prefix = shellboy_tui::region::numbered_branch(
+        let prefix = crate::region::numbered_branch(
             index + 1 == state.visible_rows && hidden == 0,
             index + 1,
             false,
             if row.to_human {
-                shellboy_tui::presentation::rows::RowKind::Human.mark()
+                crate::presentation::rows::RowKind::Human.mark()
             } else {
-                shellboy_tui::presentation::rows::RowKind::OtherModel.mark()
+                crate::presentation::rows::RowKind::OtherModel.mark()
             },
         );
         let metadata = format!(

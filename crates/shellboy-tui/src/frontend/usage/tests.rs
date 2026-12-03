@@ -1,7 +1,8 @@
 use super::*;
-use crate::{app::DataOwner, control::Control, ui::UiState};
+use crate::{app::DataOwner, control::Control};
 use serde_json::json;
 use shellboy_tui::presentation;
+use shellboy_tui::ui::UiState;
 use shellboy_tui::ui_update::UiUpdate;
 
 fn requests(nodes: &[UiNode]) -> Vec<(usize, String)> {
@@ -177,7 +178,8 @@ async fn history_usage_is_bound_to_exact_adopted_attempt_and_keeps_saved_json_un
         .await
         .unwrap();
     assert_eq!(after, saved, "display enrichment never edits usage_json");
-    let mut ui = UiState::new(&control.store.config, root.path().into());
+    let mut ui =
+        UiState::<crate::tui_terminal::Native>::new(&control.store.config, root.path().into());
     ui.select_thread("t".into());
     let generation = ui.view().generation;
     ui.apply(UiUpdate::History {
@@ -198,7 +200,7 @@ async fn history_usage_is_bound_to_exact_adopted_attempt_and_keeps_saved_json_un
     }
     let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 35)).unwrap();
     terminal
-        .draw(|frame| crate::ui::draw(frame, &mut ui))
+        .draw(|frame| shellboy_tui::ui::draw(frame, &mut ui))
         .unwrap();
     let screen = (0..35)
         .map(|y| {
@@ -218,7 +220,7 @@ async fn history_usage_is_bound_to_exact_adopted_attempt_and_keeps_saved_json_un
     owner.shutdown().await.unwrap();
 }
 
-fn render_details(ui: &mut UiState, nodes: Vec<UiNode>) -> String {
+fn render_details(ui: &mut UiState<crate::tui_terminal::Native>, nodes: Vec<UiNode>) -> String {
     ui.select_thread("t".into());
     let generation = ui.view().generation;
     ui.apply(UiUpdate::History {
@@ -238,7 +240,9 @@ fn render_details(ui: &mut UiState, nodes: Vec<UiNode>) -> String {
         ui.event(Event::Key(KeyEvent::new(key, KeyModifiers::NONE)));
     }
     let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(160, 35)).unwrap();
-    terminal.draw(|frame| crate::ui::draw(frame, ui)).unwrap();
+    terminal
+        .draw(|frame| shellboy_tui::ui::draw(frame, ui))
+        .unwrap();
     (0..35)
         .map(|y| {
             (0..160)
@@ -327,7 +331,7 @@ async fn details_show_request_bytes_beside_reported_tokens_in_both_languages() {
     ] {
         let mut config = (*control.store.config).clone();
         config.ui.language = language;
-        let mut ui = UiState::new(&config, root.path().into());
+        let mut ui = UiState::<crate::tui_terminal::Native>::new(&config, root.path().into());
         let screen = render_details(&mut ui, vec![nodes[0].clone()]);
         // Wide cells leave padding cells; compare without spaces.
         let compact = |text: &str| text.replace(' ', "");
@@ -337,7 +341,7 @@ async fn details_show_request_bytes_beside_reported_tokens_in_both_languages() {
                 "{line}\n{screen}"
             );
         }
-        let mut ui = UiState::new(&config, root.path().into());
+        let mut ui = UiState::<crate::tui_terminal::Native>::new(&config, root.path().into());
         let screen = render_details(&mut ui, vec![nodes[1].clone()]);
         let unknown = match language {
             crate::shared::startup::UiLanguage::Ja => "入力のバイト数（UTF-8）: 未記録",

@@ -1,9 +1,10 @@
+#[cfg(test)]
 use crate::client_operation::ClientOperation;
 #[cfg(test)]
 use crate::config::Config;
-use shellboy_tui::help_page::Page;
-use shellboy_tui::host::Host;
-use shellboy_tui::ui_action::UiAction;
+use crate::help_page::Page;
+use crate::host::Host;
+use crate::ui_action::UiAction;
 
 pub(super) fn guide<H: Host>(config: &H::Config, newline_keys: &[String]) -> Page {
     let language = H::language(config);
@@ -101,7 +102,7 @@ mod tests {
                     }
                     assert!(text.contains(chain), "{policy:?} {language:?}: {text}");
                     assert!(text.contains(arrows), "{policy:?} {language:?}: {text}");
-                    assert!(shellboy_tui::help_page::footer(language).contains(arrows));
+                    assert!(crate::help_page::footer(language).contains(arrows));
                     // Guide rows are wrapped by the popup reader, not Page::lines.
                     let mut ui = UiState::new(&config, std::env::temp_dir());
                     key(&mut ui, KeyCode::F(1));

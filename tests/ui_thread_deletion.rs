@@ -5,18 +5,21 @@ use shellboy::client_operation::ClientOperation;
 use shellboy::{
     config::Config,
     protocol::{ApiError, ErrorCode, ThreadDeleteArgs},
-    ui::{UiState, draw},
 };
 use shellboy_protocol::thread_reply::ThreadSummary;
+use shellboy_tui::ui::{UiState, draw};
 use shellboy_tui::ui_action::UiAction;
 use shellboy_tui::ui_update::ThreadDeletionReply;
 use shellboy_tui::ui_update::UiUpdate;
 use unicode_width::UnicodeWidthStr;
 
-fn key(ui: &mut UiState, code: KeyCode) -> Vec<UiAction<ClientOperation>> {
+fn key(
+    ui: &mut UiState<shellboy::tui_terminal::Native>,
+    code: KeyCode,
+) -> Vec<UiAction<ClientOperation>> {
     ui.event(Event::Key(KeyEvent::new(code, KeyModifiers::NONE)))
 }
-fn list(ui: &mut UiState, ids: &[&str]) {
+fn list(ui: &mut UiState<shellboy::tui_terminal::Native>, ids: &[&str]) {
     if !ui.threads_visible() {
         ui.event(Event::Key(KeyEvent::new(
             KeyCode::Char('t'),
@@ -105,7 +108,12 @@ fn preview(args: &ThreadDeleteArgs, deletable: bool) -> Value {
         "blockers":{"live_run_count":if deletable {0}else{1},"stopping_run_count":0,"runs":if deletable {json!([])}else{json!([{"id":"blocking-run","state":"live"}])}},
         "references":{"shared_path_nodes":2,"completed_replacement_source_nodes":3,"attachment_reference_count":4}})
 }
-fn accept(ui: &mut UiState, id: u64, args: &ThreadDeleteArgs, deletable: bool) {
+fn accept(
+    ui: &mut UiState<shellboy::tui_terminal::Native>,
+    id: u64,
+    args: &ThreadDeleteArgs,
+    deletable: bool,
+) {
     ui.apply(UiUpdate::ThreadDeletion {
         request_id: id,
         args: args.clone(),
@@ -116,7 +124,7 @@ fn accept(ui: &mut UiState, id: u64, args: &ThreadDeleteArgs, deletable: bool) {
         )),
     });
 }
-fn screen(ui: &mut UiState) -> String {
+fn screen(ui: &mut UiState<shellboy::tui_terminal::Native>) -> String {
     let mut terminal = Terminal::new(TestBackend::new(110, 45)).unwrap();
     terminal.draw(|frame| draw(frame, ui)).unwrap();
     let buffer = terminal.backend().buffer();
@@ -134,10 +142,10 @@ fn screen(ui: &mut UiState) -> String {
         .collect::<Vec<_>>()
         .join("\n")
 }
-fn ui() -> UiState {
+fn ui() -> UiState<shellboy::tui_terminal::Native> {
     let mut config = Config::default();
     config.ui.language = shellboy::shared::startup::UiLanguage::Ja;
-    UiState::new(&config, std::env::temp_dir())
+    UiState::<shellboy::tui_terminal::Native>::new(&config, std::env::temp_dir())
 }
 
 #[test]
@@ -571,7 +579,7 @@ fn a_second_target_cannot_overlap_an_inflight_deletion() {
 fn an_overlay_covering_the_browser_does_not_consume_an_unseen_deletion_notice() {
     let mut config = Config::default();
     config.ui.language = shellboy::shared::startup::UiLanguage::Ja;
-    let mut ui = UiState::new(&config, std::env::temp_dir());
+    let mut ui = UiState::<shellboy::tui_terminal::Native>::new(&config, std::env::temp_dir());
     list(&mut ui, &["chosen"]);
     let (id, args) = request(key(&mut ui, KeyCode::Delete), false);
     accept(&mut ui, id, &args, true);

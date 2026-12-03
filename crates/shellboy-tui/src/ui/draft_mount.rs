@@ -1,10 +1,10 @@
+use crate::draft_editor::{DraftEditing, MARKER};
+#[cfg(test)]
+use crate::ui_action::UiAction;
+#[cfg(test)]
+use crate::ui_update::UiUpdate;
 #[cfg(test)]
 use shellboy_protocol::draft::{DraftSnapshot, UiAttachment};
-use shellboy_tui::draft_editor::{DraftEditing, MARKER};
-#[cfg(test)]
-use shellboy_tui::ui_action::UiAction;
-#[cfg(test)]
-use shellboy_tui::ui_update::UiUpdate;
 
 #[cfg(test)]
 mod tests {
@@ -112,7 +112,7 @@ mod tests {
         }
         let (root, owner, control, server) = fixture().await;
         let (send, receive) =
-            shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(16);
+            crate::action_channel::channel::<crate::client_operation::ClientOperation>(16);
         let (updates, incoming) = std::sync::mpsc::sync_channel(128);
         let bridge = tokio::spawn(crate::frontend::control_tests::run_injected_fixture(
             control,
@@ -123,7 +123,7 @@ mod tests {
             server,
             std::sync::Arc::new(Offline),
             std::sync::Arc::new(tokio::sync::Semaphore::new(
-                shellboy_tui::action_channel::COMMAND_CAPACITY,
+                crate::action_channel::COMMAND_CAPACITY,
             )),
         ));
         let mut ui = UiState::new(&Config::default(), root.path().into());
@@ -152,7 +152,7 @@ mod tests {
                 }
             }
             send.try_send(UiAction::SubmittedCommand {
-                submission: shellboy_tui::ui_action::CommandSubmission {
+                submission: crate::ui_action::CommandSubmission {
                     draft_id: draft_id.clone(),
                     revision,
                 },

@@ -1,11 +1,14 @@
 //! UI-owned save responsibility: lightweight signatures, bounded work per turn.
 use super::*;
+#[cfg(test)]
 use crate::client_operation::ClientOperation;
+use crate::draft_autosave::Signature;
+#[cfg(test)]
 use crate::protocol::ApiError;
+#[cfg(test)]
 use crate::shared::content_filter::ContentFilterFacts;
-use shellboy_tui::draft_autosave::Signature;
-use shellboy_tui::ui_action::UiAction;
-use shellboy_tui::ui_update::UiUpdate;
+use crate::ui_action::UiAction;
+use crate::ui_update::UiUpdate;
 #[cfg(test)]
 use std::collections::HashSet;
 pub(super) struct Request<C> {
@@ -75,7 +78,7 @@ impl<H: Host> UiState<H> {
     }
     pub(super) fn submit_saves(
         &mut self,
-        actions: &shellboy_tui::action_channel::ActionSender<H::ClientOperation>,
+        actions: &crate::action_channel::ActionSender<H::ClientOperation>,
     ) {
         for Request {
             key,
@@ -121,7 +124,7 @@ impl<H: Host> UiState<H> {
     pub(super) fn touch_save_update(&mut self, update: &UiUpdate<H::Error, H::ContentFilterFacts>) {
         // These mutate drafts outside active_view_mut/view_for. Queue an ID,
         // never a body, and use the current snapshot when the save becomes due.
-        if let Some(draft) = shellboy_tui::draft_autosave::touched_draft(update)
+        if let Some(draft) = crate::draft_autosave::touched_draft(update)
             && let Some((key, _)) = self.views.iter().find(|(_, view)| {
                 view.draft.draft_id == draft
                     || view.pending.values().any(|p| p.snapshot.draft_id == draft)
@@ -231,7 +234,7 @@ mod tests {
         ui.select_thread("second".into());
         ui.insert("second", false);
         let (sender, mut receiver) =
-            shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(1);
+            crate::action_channel::channel::<crate::client_operation::ClientOperation>(1);
         sender
             .try_send(UiAction::RenderWidth { width: 80 })
             .unwrap();

@@ -1,6 +1,8 @@
 //! Typed TUI operation forms. This module never parses arbitrary JSON or runs CLI.
 use super::i18n::local;
 use super::{popup, prev_grapheme, theme};
+use crate::operation_kind::{Context, FieldKind, FieldSeed, FormInput, FormSubmission, OpKind};
+#[cfg(test)]
 use crate::protocol::*;
 #[cfg(test)]
 use crate::shared::operations::Effect;
@@ -12,17 +14,15 @@ use crate::shared::operations::OperationId;
 use crate::tui_catalogue_text::operation_for;
 use shellboy_protocol::activity::ActivityPhase;
 use shellboy_protocol::startup::UiLanguage;
-use shellboy_tui::operation_kind::{
-    Context, FieldKind, FieldSeed, FormInput, FormSubmission, OpKind,
-};
+use shellboy_protocol::{Command, command_args::WaitCondition};
 #[cfg(test)]
 mod client_forms;
 #[cfg(test)]
 use crate::tui_form_commands;
 mod metadata;
+use crate::host::Host;
 #[cfg(test)]
 use crate::{client_operation::ClientOperation, tui_terminal::Native};
-use shellboy_tui::host::Host;
 #[cfg(test)]
 mod owner_tests;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -94,7 +94,7 @@ fn wire_name(kind: OpKind) -> String {
 fn list_metadata<H: Host>(
     kind: OpKind,
     language: UiLanguage,
-) -> shellboy_tui::operation_kind::FormMetadata {
+) -> crate::operation_kind::FormMetadata {
     H::form_metadata(
         FormInput {
             operation: kind,
@@ -108,7 +108,7 @@ fn list_metadata<H: Host>(
     )
 }
 fn label_for<H: Host>(kind: OpKind, language: UiLanguage) -> String {
-    shellboy_tui::command_diagnostics::catalogue_label(list_metadata::<H>(kind, language).label)
+    crate::command_diagnostics::catalogue_label(list_metadata::<H>(kind, language).label)
 }
 fn cli<H: Host>(kind: OpKind, language: UiLanguage) -> String {
     format!(
@@ -324,7 +324,7 @@ impl<H: Host> Operations<H> {
                     let metadata = list_metadata::<H>(kind, self.language);
                     format!(
                         "{} shellboy {} {} {}",
-                        shellboy_tui::command_diagnostics::catalogue_label(metadata.label),
+                        crate::command_diagnostics::catalogue_label(metadata.label),
                         metadata.path.join(" "),
                         kind.shortcut_for(self.language).unwrap_or(""),
                         metadata.meaning,
@@ -584,7 +584,7 @@ impl<H: Host> Operations<H> {
                     body,
                     form.help_scroll.get(),
                     || {
-                        shellboy_tui::command_diagnostics::client_confirmation(
+                        crate::command_diagnostics::client_confirmation(
                             H::client_confirmation(confirmation, form.language),
                             form.language,
                         )
@@ -697,10 +697,8 @@ impl<H: Host> Operations<H> {
                 body.height -= info_height;
             }
             if let Some(error) = &form.error {
-                let lines = shellboy_tui::line_layout::hanging_wrap(
-                    vec![Line::from(
-                        shellboy_tui::presentation::sanitize_plain(error, 0).0,
-                    )],
+                let lines = crate::line_layout::hanging_wrap(
+                    vec![Line::from(crate::presentation::sanitize_plain(error, 0).0)],
                     body.width.saturating_sub(1).max(1),
                 );
                 let height = (lines.len().min(usize::from(body.height.saturating_sub(1)))) as u16;
@@ -718,7 +716,7 @@ impl<H: Host> Operations<H> {
                 .iter()
                 .map(|field| {
                     popup::item(
-                        &shellboy_tui::presentation::sanitize_plain(
+                        &crate::presentation::sanitize_plain(
                             &format!(
                                 "{}: {}",
                                 form.field_label_for(field),
@@ -817,7 +815,7 @@ impl<H: Host> Operations<H> {
                     let label = format!(
                         "{}{}{}",
                         metadata.list_marker,
-                        shellboy_tui::command_diagnostics::catalogue_label(metadata.label),
+                        crate::command_diagnostics::catalogue_label(metadata.label),
                         kind.display_shortcut_for(self.language)
                             .map(|shortcut| format!("  {shortcut}"))
                             .unwrap_or_default()
@@ -932,7 +930,7 @@ fn english_field_label(label: &str) -> &str {
 }
 
 impl<H: Host> Form<H> {
-    fn render_metadata(&self, help: bool) -> shellboy_tui::operation_kind::FormMetadata {
+    fn render_metadata(&self, help: bool) -> crate::operation_kind::FormMetadata {
         self.with_build_input(Path::new(""), |input| {
             H::form_metadata(
                 input,
@@ -2181,7 +2179,7 @@ mod entry_tests {
         let envelope = serde_json::json!({"section":"shells","items":[]});
         let text = envelope.to_string();
         let payload = serde_json::json!({"text":text});
-        let saved = shellboy_tui::presentation::project("interruption_details", &payload, &text, 0);
+        let saved = crate::presentation::project("interruption_details", &payload, &text, 0);
         let received_source = include_str!("../frontend/received.rs");
         let management_source = include_str!("management.rs");
         let actual = |caption: &str| {
@@ -2673,7 +2671,7 @@ mod language_rendering_tests {
                 .value = value.into();
         }
         let pinned = |ui: &mut UiState| {
-            use shellboy_tui::ui_action::UiAction;
+            use crate::ui_action::UiAction;
             let UiAction::NativeMemoryObservation { caches, .. } = ui
                 .with_native_memory_observation(UiAction::Command(Command::Status(StatusArgs {
                     memory: true,

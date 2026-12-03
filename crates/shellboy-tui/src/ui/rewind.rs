@@ -5,11 +5,12 @@
 //! the real rewind inside a rolled-back savepoint), so the confirmation shows
 //! exactly what the execution will report; nothing is estimated in the UI.
 use super::*;
-use crate::client_operation::ClientOperation;
-use serde_json::Value;
-use shellboy_tui::ui_action::UiAction;
 #[cfg(test)]
-use shellboy_tui::ui_update::UiUpdate;
+use crate::client_operation::ClientOperation;
+use crate::ui_action::UiAction;
+#[cfg(test)]
+use crate::ui_update::UiUpdate;
+use serde_json::Value;
 
 /// The facts a rewind reports, read from the owner's result.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -421,7 +422,7 @@ mod tests {
 
     #[test]
     fn the_rewind_key_conflicts_with_no_binding_in_the_history_focus() {
-        use shellboy_tui::{key_hints::Context, key_vocabulary::Action};
+        use crate::{key_hints::Context, key_vocabulary::Action};
         // Every action offered with a request selected has its own binding,
         // and none is one of the fixed navigation keys of that focus.
         let mut seen = std::collections::BTreeSet::new();

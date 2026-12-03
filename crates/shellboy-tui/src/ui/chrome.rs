@@ -2,13 +2,13 @@
 use super::ThreadView;
 use crate::ui::text_width::{UnicodeWidthStr, glyphs};
 #[cfg(test)]
-use shellboy_tui::ui_action::UiAction;
+use crate::ui_action::UiAction;
 #[cfg(test)]
-use shellboy_tui::ui_update::UiUpdate;
-use shellboy_tui::welcome::fit;
+use crate::ui_update::UiUpdate;
+use crate::welcome::fit;
 
 /// Fixed header surface; metadata occupies a separate right-aligned region.
-pub(super) fn header_line<H: shellboy_tui::host::Host>(
+pub(super) fn header_line<H: crate::host::Host>(
     view: &ThreadView<H>,
     width: u16,
     selection: bool,
@@ -161,11 +161,7 @@ fn frozen_header_label(
 }
 
 #[cfg(test)]
-fn header<H: shellboy_tui::host::Host>(
-    view: &ThreadView<H>,
-    width: u16,
-    selection: bool,
-) -> String {
+fn header<H: crate::host::Host>(view: &ThreadView<H>, width: u16, selection: bool) -> String {
     header_line(
         view,
         width,
@@ -185,10 +181,10 @@ fn header<H: shellboy_tui::host::Host>(
 
 /// Saved reported usage of the Thread's latest adopted attempt plus the effective
 /// `auto_at_tokens` (0 = off). Pure projection: no estimate, no clock.
-pub(super) use shellboy_tui::context_bar::ContextBar;
+pub(super) use crate::context_bar::ContextBar;
 
 /// Two quiet footer rows. Caller owns animation and transient-notice lifetime.
-pub(super) fn footer_lines<H: shellboy_tui::host::Host>(
+pub(super) fn footer_lines<H: crate::host::Host>(
     view: &ThreadView<H>,
     width: u16,
     hints: &str,
@@ -243,10 +239,7 @@ pub(super) fn footer_lines<H: shellboy_tui::host::Host>(
         .as_ref()
         .and_then(|s| s.automatic_retry.as_ref())
     {
-        facts.push(shellboy_tui::activity_model::retry_label(
-            retry,
-            view.language,
-        ));
+        facts.push(crate::activity_model::retry_label(retry, view.language));
     }
     if let Some(limit) = view
         .activity
@@ -265,10 +258,7 @@ pub(super) fn footer_lines<H: shellboy_tui::host::Host>(
         .as_ref()
         .and_then(|snapshot| snapshot.waiting_reason.as_ref())
     {
-        facts.push(shellboy_tui::activity_wait::label_localized(
-            reason,
-            view.language,
-        ));
+        facts.push(crate::activity_wait::label_localized(reason, view.language));
     }
     if !view.navigation.follow() {
         facts.push(if view.navigation.unseen() {
@@ -289,7 +279,7 @@ pub(super) fn footer_lines<H: shellboy_tui::host::Host>(
             snapshot.timing.ended_at.as_ref(),
             chrono::FixedOffset::east_opt(snapshot.timing.local_offset_seconds),
         ) {
-            facts.push(shellboy_tui::presentation::ended_text_localized(
+            facts.push(crate::presentation::ended_text_localized(
                 Some(ended),
                 chrono::Utc::now(),
                 offset,
@@ -297,7 +287,7 @@ pub(super) fn footer_lines<H: shellboy_tui::host::Host>(
             ));
         } else {
             facts.push(
-                shellboy_tui::activity_model::FooterText::EndedUnknown
+                crate::activity_model::FooterText::EndedUnknown
                     .localized(view.language)
                     .into(),
             );
@@ -307,9 +297,9 @@ pub(super) fn footer_lines<H: shellboy_tui::host::Host>(
     if let Some((send_phase, count, started)) = send {
         facts.push(format!(
             "{} {count}{}{}",
-            shellboy_tui::animation::phase_label(send_phase, view.language),
+            crate::animation::phase_label(send_phase, view.language),
             glyphs::separator(),
-            shellboy_tui::presentation::messages::Message::Elapsed {
+            crate::presentation::messages::Message::Elapsed {
                 ms: started.elapsed().as_secs().saturating_mul(1000),
                 decimal: false,
             }
@@ -452,7 +442,7 @@ pub(super) fn footer_lines<H: shellboy_tui::host::Host>(
     ]
 }
 
-pub(super) fn welcome<H: shellboy_tui::host::Host>(
+pub(super) fn welcome<H: crate::host::Host>(
     view: &ThreadView<H>,
     config: &H::Config,
     newline_keys: &[String],
@@ -462,7 +452,7 @@ pub(super) fn welcome<H: shellboy_tui::host::Host>(
 ) -> Vec<ratatui::text::Line<'static>> {
     let (setup, example) =
         H::welcome_setup(config, view.connection.as_deref(), view.model.as_deref());
-    shellboy_tui::welcome::Welcome {
+    crate::welcome::Welcome {
         setup,
         setup_language: view.language,
         example,
@@ -534,12 +524,12 @@ mod tests {
                     false,
                     true,
                 );
-                let auto = shellboy_tui::activity_model::AutomaticCompactionSnapshot {
+                let auto = crate::activity_model::AutomaticCompactionSnapshot {
                     input_tokens: 190_000,
                     threshold: 200_000,
                     started_at: "2026-01-01T00:00:00Z".into(),
                 };
-                let snapshot = shellboy_tui::activity_model::ActivitySnapshot::<
+                let snapshot = crate::activity_model::ActivitySnapshot::<
                     crate::shared::content_filter::ContentFilterFacts,
                 > {
                     phase: ActivityPhase::Preparing,
@@ -558,7 +548,7 @@ mod tests {
                         language,
                     );
                     let context = Some(ContextBar {
-                        usage: shellboy_tui::context_bar::ContextUsage {
+                        usage: crate::context_bar::ContextUsage {
                             input_tokens: Some(190_000),
                             output_tokens: Some(100),
                             ..Default::default()
@@ -583,7 +573,7 @@ mod tests {
                 }
                 ui.view_mut().activity.accept(
                     2,
-                    shellboy_tui::activity_model::ActivitySnapshot::<
+                    crate::activity_model::ActivitySnapshot::<
                         crate::shared::content_filter::ContentFilterFacts,
                     > {
                         automatic_compaction: Some(auto),
@@ -602,7 +592,7 @@ mod tests {
                 );
                 ui.view_mut().activity.accept(
                     3,
-                    shellboy_tui::activity_model::ActivitySnapshot::<
+                    crate::activity_model::ActivitySnapshot::<
                         crate::shared::content_filter::ContentFilterFacts,
                     > {
                         index_pause: Some(PauseReason::Transport),
@@ -663,7 +653,7 @@ mod tests {
                         epoch += 1;
                         ui.view_mut().activity.accept(
                             epoch,
-                            shellboy_tui::activity_model::ActivitySnapshot::<
+                            crate::activity_model::ActivitySnapshot::<
                                 crate::shared::content_filter::ContentFilterFacts,
                             > {
                                 index_pause: Some(reason),
@@ -689,7 +679,7 @@ mod tests {
                     epoch += 1;
                     ui.view_mut().activity.accept(
                         epoch,
-                        shellboy_tui::activity_model::ActivitySnapshot::<
+                        crate::activity_model::ActivitySnapshot::<
                             crate::shared::content_filter::ContentFilterFacts,
                         >::default(),
                     );
@@ -754,7 +744,7 @@ mod tests {
                     assert!(shown.contains("作業場所: "));
                 }
                 let bar = ContextBar {
-                    usage: shellboy_tui::context_bar::ContextUsage {
+                    usage: crate::context_bar::ContextUsage {
                         input_tokens: Some(140_000),
                         output_tokens: Some(20_000),
                         cached_tokens: Some(120_400),
@@ -1078,7 +1068,7 @@ mod tests {
             draft_id,
             revision,
             thread_id: None,
-            status: shellboy_tui::ui_update::ReceiptStatus::Failed,
+            status: crate::ui_update::ReceiptStatus::Failed,
             message: Some("configuration failure".into()),
         });
         let rejected = frame_text(&mut ui, 150, 32);
@@ -1145,7 +1135,7 @@ mod tests {
                 generation: ui.view().generation,
                 epoch: 1,
                 observed_at: std::time::Instant::now(),
-                snapshot: shellboy_tui::activity_model::ActivitySnapshot::<
+                snapshot: crate::activity_model::ActivitySnapshot::<
                     crate::shared::content_filter::ContentFilterFacts,
                 > {
                     phase: ActivityPhase::Recovery,
@@ -1174,7 +1164,7 @@ mod tests {
             generation: ui.view().generation,
             epoch: 1,
             observed_at: std::time::Instant::now(),
-            snapshot: shellboy_tui::activity_model::ActivitySnapshot::<
+            snapshot: crate::activity_model::ActivitySnapshot::<
                 crate::shared::content_filter::ContentFilterFacts,
             > {
                 phase: ActivityPhase::Recovery,
@@ -1303,7 +1293,7 @@ mod tests {
             generation: ui.view().generation,
             epoch: 1,
             observed_at: std::time::Instant::now(),
-            snapshot: shellboy_tui::activity_model::ActivitySnapshot::<
+            snapshot: crate::activity_model::ActivitySnapshot::<
                 crate::shared::content_filter::ContentFilterFacts,
             > {
                 phase: ActivityPhase::Running,
@@ -1321,7 +1311,7 @@ mod tests {
         ui.apply(UiUpdate::Descendants {
             generation,
             read_sequence: 1,
-            counts: vec![shellboy_tui::selected_lineage::DescendantCount {
+            counts: vec![crate::selected_lineage::DescendantCount {
                 root: "t".into(),
                 available: true,
                 active: 2,
@@ -1343,8 +1333,8 @@ mod tests {
 #[cfg(test)]
 mod context_bar_tests {
     use super::*;
+    use crate::context_bar::ContextUsage;
     use shellboy_protocol::startup::UiLanguage;
-    use shellboy_tui::context_bar::ContextUsage;
     fn bar(input: Option<u64>, out: Option<u64>, cached: Option<u64>, auto_at: u64) -> ContextBar {
         ContextBar {
             usage: ContextUsage {
@@ -1358,7 +1348,7 @@ mod context_bar_tests {
     #[test]
     fn token_units() {
         let shown: Vec<_> = [0, 999, 1000, 10_200, 20_000, 140_000, 999_999, 1_200_000]
-            .map(shellboy_tui::render_text::compact_tokens)
+            .map(crate::render_text::compact_tokens)
             .into();
         assert_eq!(
             shown,
@@ -1464,12 +1454,12 @@ mod terminal_time_tests {
         ] {
             view.activity.accept(
                 1,
-                shellboy_tui::activity_model::ActivitySnapshot::<
+                crate::activity_model::ActivitySnapshot::<
                     crate::shared::content_filter::ContentFilterFacts,
                 > {
                     run_id: Some("saved".into()),
                     phase,
-                    timing: shellboy_tui::activity_model::SavedTiming {
+                    timing: crate::activity_model::SavedTiming {
                         ended_at: Some(at),
                         local_offset_seconds: 9 * 3600,
                         ..Default::default()
@@ -1526,7 +1516,7 @@ mod context_wait_footer_tests {
         );
         view.activity.accept(
             1,
-            shellboy_tui::activity_model::ActivitySnapshot::<
+            crate::activity_model::ActivitySnapshot::<
                 crate::shared::content_filter::ContentFilterFacts,
             > {
                 phase: shellboy_protocol::activity::ActivityPhase::Running,
@@ -1543,7 +1533,7 @@ mod context_wait_footer_tests {
         assert!(text.contains("会話要約の完了待ち"), "{text}");
         view.activity.accept(
             2,
-            shellboy_tui::activity_model::ActivitySnapshot::<
+            crate::activity_model::ActivitySnapshot::<
                 crate::shared::content_filter::ContentFilterFacts,
             > {
                 phase: shellboy_protocol::activity::ActivityPhase::AwaitingModel,

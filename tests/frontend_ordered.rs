@@ -3,7 +3,8 @@ use serde_json::{Value, json};
 use shellboy::protocol::ApiError;
 use shellboy::shared::content_filter::ContentFilterFacts;
 use shellboy::shared::draft::{DraftSnapshot, UiAttachment, ViewAnchor};
-use shellboy::{app::DataOwner, control::Control, ipc::LocalServer, protocol::*, ui::*};
+use shellboy::{app::DataOwner, control::Control, ipc::LocalServer, protocol::*};
+use shellboy_tui::ui::*;
 use shellboy_tui::ui_action::UiAction;
 use shellboy_tui::ui_update::{ReceiptStatus, UiUpdate};
 use std::{sync::Arc, time::Duration};
@@ -240,7 +241,10 @@ async fn human_chips_keep_source_positions_through_followups_edit_restore_and_ow
         updates,
     )
     .await;
-    let mut ui = UiState::new(&shellboy::config::Config::default(), root.path().into());
+    let mut ui = UiState::<shellboy::tui_terminal::Native>::new(
+        &shellboy::config::Config::default(),
+        root.path().into(),
+    );
     ui.insert("前", false);
     for (id, path, kind, text) in [
         ("image", image, "image", "中"),

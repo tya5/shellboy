@@ -39,10 +39,8 @@ async fn projection(db: &DbWorker) -> Projection {
 #[tokio::test]
 async fn automatic_reduction_summary_survives_later_failures_without_crossing_generation() {
     use serde_json::{Value, json};
-    use shellboy::{
-        protocol::{ApiError, ErrorCode},
-        ui::UiState,
-    };
+    use shellboy::protocol::{ApiError, ErrorCode};
+    use shellboy_tui::ui::UiState;
     let root = tempfile::tempdir().unwrap();
     let db = DbWorker::open(root.path().join("db")).await.unwrap();
     change(&db,"INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)VALUES('t','/','/AGENTS.md','p','m','now'); INSERT INTO run(id,thread_id,state,created_at)VALUES('r','t','live','now'); INSERT INTO turn(id,thread_id,run_id,state,generation,created_at)VALUES('u','t','r','recovery_wait',2,'now');").await;
@@ -77,7 +75,10 @@ async fn automatic_reduction_summary_survives_later_failures_without_crossing_ge
         observed.snapshot.recovery.as_ref().unwrap().message,
         "connection failed again"
     );
-    let mut ui = UiState::new(&shellboy::config::Config::default(), root.path().into());
+    let mut ui = UiState::<shellboy::tui_terminal::Native>::new(
+        &shellboy::config::Config::default(),
+        root.path().into(),
+    );
     ui.select_thread("t".into());
     ui.apply(UiUpdate::Activity {
         thread_id: "t".into(),
@@ -88,7 +89,7 @@ async fn automatic_reduction_summary_survives_later_failures_without_crossing_ge
     });
     let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(140, 30)).unwrap();
     terminal
-        .draw(|frame| shellboy::ui::draw(frame, &mut ui))
+        .draw(|frame| shellboy_tui::ui::draw(frame, &mut ui))
         .unwrap();
     use unicode_width::UnicodeWidthStr;
     let buffer = terminal.backend().buffer();
@@ -375,12 +376,9 @@ async fn activity_delivery_observes_the_new_selection() {
 #[tokio::test]
 async fn wall_clock_changes_do_not_change_ui_observation_time_or_saved_shell_measurement() {
     use ratatui::{Terminal, backend::TestBackend};
-    use shellboy::{
-        config::Config,
-        history::text_of_payload,
-        ui::{self, UiState},
-    };
+    use shellboy::{config::Config, history::text_of_payload};
     use shellboy_tui::presentation;
+    use shellboy_tui::ui::{self, UiState};
     use std::time::{Duration, Instant};
     let root = tempfile::tempdir().unwrap();
     let db = DbWorker::open(root.path().join("db")).await.unwrap();
@@ -393,11 +391,13 @@ async fn wall_clock_changes_do_not_change_ui_observation_time_or_saved_shell_mea
     }).await.unwrap();
     let mut config = Config::default();
     config.ui.language = shellboy::shared::startup::UiLanguage::Ja;
-    let mut state = UiState::new(&config, root.path().into());
+    let mut state = UiState::<shellboy::tui_terminal::Native>::new(&config, root.path().into());
     state.select_thread("t".into());
     let generation = state.view().generation;
     let at = Instant::now();
-    let apply = |state: &mut UiState, projection: Projection, observed_at| {
+    let apply = |state: &mut UiState<shellboy::tui_terminal::Native>,
+                 projection: Projection,
+                 observed_at| {
         state.apply(projection.progress_update("t"));
         state.apply(UiUpdate::Activity {
             thread_id: "t".into(),
@@ -447,7 +447,7 @@ async fn wall_clock_changes_do_not_change_ui_observation_time_or_saved_shell_mea
         projection(&db).await,
         at + Duration::from_secs(133),
     );
-    fn screen(state: &mut UiState) -> String {
+    fn screen(state: &mut UiState<shellboy::tui_terminal::Native>) -> String {
         let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
         terminal.draw(|frame| ui::draw(frame, state)).unwrap();
         use unicode_width::UnicodeWidthStr;
@@ -628,7 +628,10 @@ async fn human_model_failure_message_keeps_saved_error_and_does_not_guess_prefix
     assert_eq!(recovery.message, model.message);
     let mut config = shellboy::config::Config::default();
     config.ui.language = shellboy::shared::startup::UiLanguage::Ja;
-    let mut ui = shellboy::ui::UiState::new(&config, root.path().into());
+    let mut ui = shellboy_tui::ui::UiState::<shellboy::tui_terminal::Native>::new(
+        &config,
+        root.path().into(),
+    );
     ui.select_thread("t".into());
     let snapshot = projection(&db).await.snapshot;
     ui.apply(UiUpdate::Activity {
@@ -640,7 +643,7 @@ async fn human_model_failure_message_keeps_saved_error_and_does_not_guess_prefix
     });
     let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 30)).unwrap();
     terminal
-        .draw(|frame| shellboy::ui::draw(frame, &mut ui))
+        .draw(|frame| shellboy_tui::ui::draw(frame, &mut ui))
         .unwrap();
     let shown = terminal
         .backend()

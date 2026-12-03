@@ -306,8 +306,10 @@ async fn work_overview_follows_the_saved_execution_to_get_and_raw_output() {
         updates,
     )
     .await;
-    let mut ui =
-        shellboy::ui::UiState::new(&shellboy::config::Config::default(), root.path().into());
+    let mut ui = shellboy_tui::ui::UiState::<shellboy::tui_terminal::Native>::new(
+        &shellboy::config::Config::default(),
+        root.path().into(),
+    );
     for (mode, title, key, value) in [
         (
             ManagementFollow::Inspect,
@@ -906,7 +908,8 @@ async fn attached_quit_does_not_wait_for_the_owner_read() {
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn draft_database_save_failure_stops_admission_and_owned_shell_but_retains_input() {
-    use shellboy::{protocol::*, ui::UiState};
+    use shellboy::protocol::*;
+    use shellboy_tui::ui::UiState;
     use std::time::Duration;
     use tokio::{
         io::{AsyncReadExt, AsyncWriteExt},
@@ -981,7 +984,8 @@ async fn draft_database_save_failure_stops_admission_and_owned_shell_but_retains
         tokio::time::sleep(Duration::from_millis(5)).await;
     }}).await.unwrap();
     owner.db.call(|db|{db.execute_batch("CREATE TRIGGER fixture_draft_save_failure BEFORE INSERT ON draft BEGIN SELECT RAISE(ABORT,'fixture draft source save failure'); END;")?;Ok(())}).await.unwrap();
-    let mut ui = UiState::new(&control.store.config, root.path().into());
+    let mut ui =
+        UiState::<shellboy::tui_terminal::Native>::new(&control.store.config, root.path().into());
     ui.select_thread(thread.clone());
     ui.event(crossterm::event::Event::Paste("未保存😀 input".into()));
     let (rpc_send, rpc_receive) = tokio::sync::mpsc::channel(8);

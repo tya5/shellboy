@@ -1,8 +1,9 @@
 //! A transient canonical-code chooser hosted by the existing Details overlay.
 use super::*;
+#[cfg(test)]
 use crate::client_operation::ClientOperation;
+use crate::ui_action::UiAction;
 use shellboy_protocol::startup::UiLanguage;
-use shellboy_tui::ui_action::UiAction;
 
 fn block_label(language: UiLanguage, block: &CopyBlock) -> String {
     let sep = crate::ui::text_width::glyphs::separator();
@@ -15,7 +16,7 @@ fn block_label(language: UiLanguage, block: &CopyBlock) -> String {
         UiLanguage::En => format!("[{number}] Copy{sep}{chars} characters{sep}{preview}"),
     }
 }
-use shellboy_tui::copy_presentation::{CopyBlock, CopyOffer};
+use crate::copy_presentation::{CopyBlock, CopyOffer};
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Owner {
     draft: String,
@@ -24,7 +25,7 @@ struct Owner {
     focus: Option<ItemKey>,
 }
 impl Owner {
-    fn of<H: shellboy_tui::host::Host>(view: &ThreadView<H>) -> Self {
+    fn of<H: crate::host::Host>(view: &ThreadView<H>) -> Self {
         Self {
             draft: view.draft.draft_id.clone(),
             thread: view.thread_id.clone(),
@@ -45,7 +46,7 @@ pub(super) struct Choices {
     error: Option<String>,
 }
 impl Choices {
-    pub fn new<H: shellboy_tui::host::Host>(
+    pub fn new<H: crate::host::Host>(
         view: &ThreadView<H>,
         node_id: String,
         request_id: u64,
@@ -63,7 +64,7 @@ impl Choices {
             error: None,
         }
     }
-    pub fn accept<H: shellboy_tui::host::Host>(
+    pub fn accept<H: crate::host::Host>(
         &mut self,
         view: &ThreadView<H>,
         request_id: u64,
@@ -110,11 +111,11 @@ impl Choices {
             Some(_) => key_hints::Context::CodeChoices,
         }
     }
-    pub fn matches<H: shellboy_tui::host::Host>(&self, view: &ThreadView<H>) -> bool {
+    pub fn matches<H: crate::host::Host>(&self, view: &ThreadView<H>) -> bool {
         !self.cancel.is_cancelled() && self.owner == Owner::of(view)
     }
     pub fn key<C>(&mut self, key: KeyEvent) -> details::Outcome<C> {
-        let key = shellboy_tui::key_vocabulary::readonly_key(key);
+        let key = crate::key_vocabulary::readonly_key(key);
         if key.code == KeyCode::Esc {
             return details::Outcome::Close;
         }
@@ -131,7 +132,7 @@ impl Choices {
             }
             KeyCode::Home => self.selected = 0,
             KeyCode::End => self.selected = blocks.len().saturating_sub(1),
-            code if shellboy_tui::key_vocabulary::Action::CopyBody.matches(code) => {
+            code if crate::key_vocabulary::Action::CopyBody.matches(code) => {
                 return details::Outcome::Action(Box::new(UiAction::CopySelected {
                     node_id: self.node_id.clone(),
                     code_block: None,
@@ -198,9 +199,7 @@ impl Choices {
             popup::reader(
                 frame,
                 body,
-                &[Line::raw(
-                    shellboy_tui::presentation::sanitize_plain(error, 0).0,
-                )],
+                &[Line::raw(crate::presentation::sanitize_plain(error, 0).0)],
                 0,
             );
         } else if let Some(blocks) = &self.blocks {
@@ -440,7 +439,7 @@ mod tests {
 #[cfg(test)]
 mod language_tests {
     use super::*;
-    use shellboy_tui::markdown::{caption, caption_in};
+    use crate::markdown::{caption, caption_in};
     fn configure(ui: &mut UiState, result: Option<Result<CopyOffer, String>>) {
         let mut details = details::Details::for_node(ui.view(), "source-node".into(), false);
         let mut choices = Choices::new(ui.view(), "source-node".into(), 73, false);

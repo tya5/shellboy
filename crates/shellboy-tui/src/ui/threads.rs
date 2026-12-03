@@ -1,8 +1,18 @@
 //! Thread-list presentation; previews use the same Markdown parser as history.
 use super::popup;
 use super::theme;
+#[cfg(test)]
 use crate::client_operation::ClientOperation;
+use crate::markdown::plain_preview;
+use crate::thread_patch::BrowserPatch;
+use crate::thread_patch::WatchSummary;
 use crate::ui::text_width::UnicodeWidthStr;
+use crate::ui_action::UiAction;
+#[cfg(test)]
+use crate::ui_update::UiUpdate;
+use crate::watch::{
+    BrowserMode, PreparedWatchDetail, WatchActionKind, WatchActionTarget, WatchPageInfo, WatchState,
+};
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::{
     Frame,
@@ -13,15 +23,6 @@ use ratatui::{
 };
 use shellboy_protocol::command_args::ArchivedFilter;
 use shellboy_protocol::thread_reply::ThreadSummary;
-use shellboy_tui::markdown::plain_preview;
-use shellboy_tui::thread_patch::BrowserPatch;
-use shellboy_tui::thread_patch::WatchSummary;
-use shellboy_tui::ui_action::UiAction;
-#[cfg(test)]
-use shellboy_tui::ui_update::UiUpdate;
-use shellboy_tui::watch::{
-    BrowserMode, PreparedWatchDetail, WatchActionKind, WatchActionTarget, WatchPageInfo, WatchState,
-};
 use std::{
     cell::{OnceCell, RefCell},
     collections::{BTreeMap, BTreeSet, VecDeque},
@@ -29,8 +30,8 @@ use std::{
 };
 use unicode_segmentation::UnicodeSegmentation;
 
+use crate::thread_patch::ThreadDisplayTime;
 use shellboy_protocol::startup::UiLanguage;
-use shellboy_tui::thread_patch::ThreadDisplayTime;
 #[derive(Clone, Copy)]
 enum BrowserText {
     ResyncHistory,
@@ -573,7 +574,7 @@ impl BrowserMessage<'_> {
                 thread
                     .revisit
                     .as_ref()
-                    .and_then(shellboy_tui::presentation::revisit_label)
+                    .and_then(crate::presentation::revisit_label)
                     .map(|label| crate::ui::text_width::glyphs::formatted!(
                         "{label} · ",
                         "{label} | "
@@ -613,7 +614,7 @@ impl BrowserMessage<'_> {
                 thread
                     .revisit
                     .as_ref()
-                    .and_then(shellboy_tui::presentation::revisit_label)
+                    .and_then(crate::presentation::revisit_label)
                     .map(|label| crate::ui::text_width::glyphs::formatted!(
                         "{label} · ",
                         "{label} | "
@@ -686,7 +687,7 @@ pub(super) struct ThreadBrowser {
     /// List mode only: which archived Threads the list shows (the TUI uses Exclude or Only).
     archived: ArchivedFilter,
     descendant_root: Option<String>,
-    descendant_count: Option<shellboy_tui::selected_lineage::DescendantCount>,
+    descendant_count: Option<crate::selected_lineage::DescendantCount>,
     descendant_status: Option<String>,
     watch: RefCell<WatchState>,
     watch_summaries: BTreeMap<String, WatchSummary>,
@@ -907,7 +908,7 @@ impl ThreadBrowser {
                     key.capacity()
                         + size_of::<(String, WatchSummary)>()
                         + 64
-                        + shellboy_tui::thread_patch::watch_summary_bytes(summary)
+                        + crate::thread_patch::watch_summary_bytes(summary)
                 })
                 .sum::<usize>()
             + self.watch.borrow().summary_bytes();
@@ -1068,7 +1069,7 @@ impl ThreadBrowser {
             return;
         }
         // Keep a full burst of command completions. Across bursts, disclose eviction.
-        if self.unknown_archive_operations.len() == shellboy_tui::action_channel::COMMAND_CAPACITY {
+        if self.unknown_archive_operations.len() == crate::action_channel::COMMAND_CAPACITY {
             self.unknown_archive_operations.pop_front();
             self.older_archive_operations_omitted = true;
         }
@@ -1151,7 +1152,7 @@ impl ThreadBrowser {
     }
     pub fn set_descendant_count(
         &mut self,
-        count: Option<shellboy_tui::selected_lineage::DescendantCount>,
+        count: Option<crate::selected_lineage::DescendantCount>,
     ) {
         self.descendant_count = count;
     }
@@ -2888,7 +2889,7 @@ impl ThreadBrowser {
         label.push_str(&fit(&title, width.saturating_sub(waits_width)));
         label.push_str(&waits);
         if let Some(summary) = thread.revisit.as_ref()
-            && let Some(revisit) = shellboy_tui::presentation::revisit_label(summary)
+            && let Some(revisit) = crate::presentation::revisit_label(summary)
         {
             // Keep the continuation visible even when the title is long.
             let reserve = revisit.width().saturating_add(3);
@@ -3038,19 +3039,19 @@ impl ThreadBrowser {
                         ratatui::text::Text::from(vec![first, second])
                     };
                     let phase = match detail.category {
-                        shellboy_tui::watch::WatchCategory::Recovery => {
+                        crate::watch::WatchCategory::Recovery => {
                             shellboy_protocol::activity::ActivityPhase::Recovery
                         }
-                        shellboy_tui::watch::WatchCategory::Failed => {
+                        crate::watch::WatchCategory::Failed => {
                             shellboy_protocol::activity::ActivityPhase::Failed
                         }
-                        shellboy_tui::watch::WatchCategory::Unread => {
+                        crate::watch::WatchCategory::Unread => {
                             shellboy_protocol::activity::ActivityPhase::Completed
                         }
-                        shellboy_tui::watch::WatchCategory::Active => {
+                        crate::watch::WatchCategory::Active => {
                             shellboy_protocol::activity::ActivityPhase::Tools
                         }
-                        shellboy_tui::watch::WatchCategory::Background => {
+                        crate::watch::WatchCategory::Background => {
                             shellboy_protocol::activity::ActivityPhase::Background
                         }
                         _ => shellboy_protocol::activity::ActivityPhase::Idle,
@@ -3138,7 +3139,7 @@ fn interrupted_by_app_exit(thread: &ThreadSummary) -> bool {
 }
 
 fn one_line(text: &str) -> String {
-    shellboy_tui::presentation::sanitize_plain(&text.replace('\r', "\n"), 0)
+    crate::presentation::sanitize_plain(&text.replace('\r', "\n"), 0)
         .0
         .split_whitespace()
         .collect::<Vec<_>>()
@@ -3153,7 +3154,7 @@ std::thread_local! {
 /// Keep factual state and clocks visible before fitting flexible source text.
 /// Uses the same shared frame/table geometry as List; no additional row state.
 fn watch_lines(
-    row: &shellboy_tui::watch::WatchRow<'_>,
+    row: &crate::watch::WatchRow<'_>,
     language: UiLanguage,
     marker: &str,
     pending: &str,
@@ -3280,7 +3281,7 @@ fn activity_column_label(thread: &ThreadSummary, language: UiLanguage) -> &str {
     if thread.thread_id.starts_with("draft:") {
         &thread.state
     } else {
-        shellboy_tui::watch::phase_label(thread.activity, language, false)
+        crate::watch::phase_label(thread.activity, language, false)
     }
 }
 fn format_reply_waits(human: u64, exact: bool, threads: u64, language: UiLanguage) -> String {
@@ -3309,7 +3310,7 @@ fn activity_label(thread: &ThreadSummary, language: UiLanguage) -> &str {
     if thread.thread_id.starts_with("draft:") {
         &thread.state
     } else {
-        shellboy_tui::watch::phase_label(thread.activity, language, true)
+        crate::watch::phase_label(thread.activity, language, true)
     }
 }
 fn activity_style(phase: shellboy_protocol::activity::ActivityPhase) -> Style {
@@ -3968,10 +3969,10 @@ mod tests {
 
     #[test]
     fn revisit_watch_drawing_uses_shared_compact_label_in_both_languages_and_widths() {
+        use crate::thread_patch::WatchSummary;
         use crate::ui::text_width::UnicodeWidthStr;
+        use crate::watch::{WatchDetail, WatchState};
         use shellboy_protocol::history_reply::RevisitSummary;
-        use shellboy_tui::thread_patch::WatchSummary;
-        use shellboy_tui::watch::{WatchDetail, WatchState};
         let states = [
             (
                 Some(RevisitSummary {
@@ -4484,8 +4485,8 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn independent_serve_browser_close_keeps_owner_until_explicit_shutdown() {
+        use crate::selected_browser::Browser;
         use crate::{protocol::ThreadListArgs, tui_host::SelectedOwner};
-        use shellboy_tui::selected_browser::Browser;
         use tokio_util::sync::CancellationToken;
         crate::test_watchdog::watchdog("independent serve browser", async {
             let root = tempfile::tempdir().unwrap();
@@ -4838,7 +4839,7 @@ mod filter_tests {
         let mut ui = UiState::new(&japanese_config(), std::path::PathBuf::new());
         let initial = ui.thread_browser.open(String::new(), vec![], None);
         let (sender, _receiver) =
-            shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(1);
+            crate::action_channel::channel::<crate::client_operation::ClientOperation>(1);
         sender.try_send(initial).unwrap();
         ui.thread_browser.key_at(key(KeyCode::Char('a')), now);
         let requests = ui.take_deferred_actions_at(now + FILTER_DELAY);
@@ -5656,7 +5657,7 @@ mod patch_tests {
 #[cfg(test)]
 mod archive_tests {
     use super::*;
-    use shellboy_tui::watch::BrowserMode;
+    use crate::watch::BrowserMode;
 
     fn row(id: &str, archived: bool) -> ThreadSummary {
         ThreadSummary {
@@ -6068,7 +6069,7 @@ mod archive_tests {
     #[test]
     fn unknown_archive_receipt_details_disclose_older_omissions() {
         let mut browser = opened(UiLanguage::En, vec![]);
-        let capacity = shellboy_tui::action_channel::COMMAND_CAPACITY;
+        let capacity = crate::action_channel::COMMAND_CAPACITY;
         for index in 0..capacity {
             browser.retain_unknown_archive(&format!("receipt-{index:04}"));
         }
@@ -6119,8 +6120,8 @@ mod archive_tests {
 mod watch_integration_tests {
     use super::super::UiState;
     use super::*;
+    use crate::watch::{WatchActionKind, WatchDetail};
     use crossterm::event::Event;
-    use shellboy_tui::watch::{WatchActionKind, WatchDetail};
     fn row(id: &str, phase: shellboy_protocol::activity::ActivityPhase) -> ThreadSummary {
         ThreadSummary {
             has_children: false,
@@ -6758,9 +6759,9 @@ mod watch_integration_tests {
     }
     #[test]
     fn narrow_watch_keeps_state_and_age_when_title_or_command_is_long() {
+        use crate::live_work_model::{LiveWorkRow, LiveWorkSnapshot, LiveWorkTarget};
+        use crate::watch::{WatchAge, WatchAgeOrigin};
         use shellboy_protocol::activity::ActivityPhase;
-        use shellboy_tui::live_work_model::{LiveWorkRow, LiveWorkSnapshot, LiveWorkTarget};
-        use shellboy_tui::watch::{WatchAge, WatchAgeOrigin};
         for width in [80, 140] {
             for phase in [ActivityPhase::Recovery, ActivityPhase::Background] {
                 let mut browser = japanese_browser();
@@ -6930,8 +6931,8 @@ mod watch_integration_tests {
 mod language_tests {
     use super::*;
     use crate::ui::UiState;
+    use crate::watch::WatchDetail;
     use shellboy_protocol::activity::ActivityPhase;
-    use shellboy_tui::watch::WatchDetail;
 
     fn record(id: &str, phase: ActivityPhase) -> ThreadSummary {
         ThreadSummary {
@@ -7106,7 +7107,7 @@ mod language_tests {
             ui.apply(UiUpdate::Descendants {
                 generation,
                 read_sequence: 1,
-                counts: vec![shellboy_tui::selected_lineage::DescendantCount {
+                counts: vec![crate::selected_lineage::DescendantCount {
                     root: "root".into(),
                     available: true,
                     active: 2,

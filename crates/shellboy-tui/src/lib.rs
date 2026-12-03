@@ -150,3 +150,6 @@ pub mod setup_report;
 pub mod update_delivery;
 
 pub mod welcome;
+
+/// Reactive UI and terminal loop for the binary composition.
+pub mod ui;

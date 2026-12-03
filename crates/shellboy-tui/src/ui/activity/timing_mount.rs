@@ -3,19 +3,16 @@ use super::*;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use shellboy_tui::activity_model::SavedTiming;
+    use crate::activity_model::SavedTiming;
     fn snapshot(
         id: &str,
         age: i64,
-    ) -> shellboy_tui::activity_model::ActivitySnapshot<
-        crate::shared::content_filter::ContentFilterFacts,
-    > {
+    ) -> crate::activity_model::ActivitySnapshot<crate::shared::content_filter::ContentFilterFacts>
+    {
         let wall = chrono::DateTime::parse_from_rfc3339("2026-10-31T10:00:00Z")
             .unwrap()
             .with_timezone(&chrono::Utc);
-        shellboy_tui::activity_model::ActivitySnapshot::<
-            crate::shared::content_filter::ContentFilterFacts,
-        > {
+        crate::activity_model::ActivitySnapshot::<crate::shared::content_filter::ContentFilterFacts> {
             run_id: Some("r".into()),
             turn_id: Some("u".into()),
             attempt_id: Some(id.into()),
@@ -79,7 +76,7 @@ mod tests {
         view.receive_at("a", at);
         view.accept_at(
             1,
-            shellboy_tui::activity_model::ActivitySnapshot::<
+            crate::activity_model::ActivitySnapshot::<
                 crate::shared::content_filter::ContentFilterFacts,
             > {
                 phase: ActivityPhase::Completed,

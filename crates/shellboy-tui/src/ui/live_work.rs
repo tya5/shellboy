@@ -1,15 +1,16 @@
 //! Bounded fixed-region projection of work owned by the selected Run.
 //! Saved elapsed bases are independent of the UI-observed Turn clock.
 use super::*;
+#[cfg(test)]
 use crate::client_operation::ClientOperation;
+#[cfg(test)]
+use crate::region::fit;
+use crate::region::{RegionHit, RegionState};
 use crate::ui::text_width::glyphs;
+use crate::ui_action::UiAction;
+#[cfg(test)]
+use crate::ui_update::UiUpdate;
 use shellboy_protocol::startup::UiLanguage;
-#[cfg(test)]
-use shellboy_tui::region::fit;
-use shellboy_tui::region::{RegionHit, RegionState};
-use shellboy_tui::ui_action::UiAction;
-#[cfg(test)]
-use shellboy_tui::ui_update::UiUpdate;
 
 fn phase_label(state: &str, language: UiLanguage) -> Option<&'static str> {
     use shellboy_protocol::activity::ActivityPhase::*;
@@ -34,7 +35,7 @@ fn phase_label(state: &str, language: UiLanguage) -> Option<&'static str> {
     ]
     .into_iter()
     .find(|phase| phase.column_label() == state || phase.column_label_for(UiLanguage::En) == state)
-    .map(|phase| shellboy_tui::watch::phase_label(phase, language, false))
+    .map(|phase| crate::watch::phase_label(phase, language, false))
 }
 
 #[derive(Clone, Copy)]
@@ -120,22 +121,22 @@ impl<'a> WorkMessage<'a> {
             (Ja, Self::More(count)) => format!("他{count}件"),
             (En, Self::Elapsed(seconds)) => format!("{seconds}s"),
             (Ja, Self::Elapsed(seconds)) => {
-                shellboy_tui::presentation::elapsed_text(seconds.saturating_mul(1000), false)
+                crate::presentation::elapsed_text(seconds.saturating_mul(1000), false)
             }
             (En, Self::OutputAge(seconds)) => format!("Last output: {seconds}s ago"),
             (Ja, Self::OutputAge(seconds)) => format!(
                 "最後の出力 {}前",
-                shellboy_tui::presentation::elapsed_text(seconds.saturating_mul(1000), false)
+                crate::presentation::elapsed_text(seconds.saturating_mul(1000), false)
             ),
             (En, Self::Oldest(seconds)) => format!("Oldest work: {seconds}s"),
             (Ja, Self::Oldest(seconds)) => format!(
                 "最古 {}",
-                shellboy_tui::presentation::elapsed_text(seconds.saturating_mul(1000), false)
+                crate::presentation::elapsed_text(seconds.saturating_mul(1000), false)
             ),
             (En, Self::Deadline(Some(seconds))) => format!("Deadline estimate: {seconds}s"),
             (Ja, Self::Deadline(Some(seconds))) => format!(
                 "期限目安 {}",
-                shellboy_tui::presentation::elapsed_text(seconds.saturating_mul(1000), false)
+                crate::presentation::elapsed_text(seconds.saturating_mul(1000), false)
             ),
             (En, Self::Deadline(None)) => "Deadline unknown".into(),
             (Ja, Self::Deadline(None)) => "期限不明".into(),
@@ -171,7 +172,7 @@ impl<'a> WorkMessage<'a> {
     }
 }
 
-use shellboy_tui::live_work_model::{LiveWorkRow, LiveWorkSnapshot, LiveWorkTarget, WaitTarget};
+use crate::live_work_model::{LiveWorkRow, LiveWorkSnapshot, LiveWorkTarget, WaitTarget};
 
 fn counts_text(snapshot: &LiveWorkSnapshot, language: UiLanguage) -> String {
     if !snapshot.counts_capped {
@@ -205,7 +206,7 @@ fn more_text(count: u64, capped: bool, language: UiLanguage) -> String {
         UiLanguage::Ja => format!("他{count}件以上"),
     }
 }
-use shellboy_tui::selected_preview::LiveOutputPreview;
+use crate::selected_preview::LiveOutputPreview;
 #[derive(Debug, Default)]
 pub(super) struct LiveWorkView {
     language: UiLanguage,
@@ -222,7 +223,7 @@ pub(super) struct LiveWorkView {
     published: Option<(Vec<String>, Option<String>)>,
 }
 fn bounded(text: &str, limit: usize) -> String {
-    shellboy_tui::presentation::sanitize_plain(&text.chars().take(limit).collect::<String>(), 0)
+    crate::presentation::sanitize_plain(&text.chars().take(limit).collect::<String>(), 0)
         .0
         .replace(['\n', '\r', '\t'], " ")
         .chars()
@@ -554,8 +555,8 @@ impl LiveWorkView {
             Ok(mut preview)
                 if preview.stdout.len().saturating_add(preview.stderr.len()) <= 4096 =>
             {
-                preview.stdout = shellboy_tui::presentation::sanitize_plain(&preview.stdout, 0).0;
-                preview.stderr = shellboy_tui::presentation::sanitize_plain(&preview.stderr, 0).0;
+                preview.stdout = crate::presentation::sanitize_plain(&preview.stdout, 0).0;
+                preview.stderr = crate::presentation::sanitize_plain(&preview.stderr, 0).0;
                 preview
                     .stdout
                     .truncate(byte_boundary(&preview.stdout, 4096));
@@ -676,7 +677,7 @@ pub(super) fn draw(
         folded: view.region.collapsed,
     }
     .render(view.language);
-    let heading = shellboy_tui::region::heading(
+    let heading = crate::region::heading(
         area.width,
         &format!("{name}{hidden_label}{counts}{}", view.clock_suffix()),
         palette,
@@ -685,7 +686,7 @@ pub(super) fn draw(
     let separate_overflow = hidden > 0
         && view.region.visible_rows > 0
         && usize::from(area.height.saturating_sub(2)) > view.region.visible_rows;
-    let mut lines = shellboy_tui::region::heading_lines(area, heading);
+    let mut lines = crate::region::heading_lines(area, heading);
     for (index, row) in view
         .rows()
         .iter()
@@ -778,12 +779,7 @@ pub(super) fn draw(
         };
         let prefix = format!(
             "{}{}",
-            shellboy_tui::region::numbered_branch(
-                last_item && !separate_overflow,
-                index + 1,
-                false,
-                kind
-            ),
+            crate::region::numbered_branch(last_item && !separate_overflow, index + 1, false, kind),
             linked
                 .map(|i| format!("{} [{}] ", glyphs::arrow(), i + 1))
                 .unwrap_or_default()
@@ -796,7 +792,7 @@ pub(super) fn draw(
         };
         let metadata = format!("{state}{elapsed}{deadline}{age}");
         lines.push(
-            shellboy_tui::region::RegionRow {
+            crate::region::RegionRow {
                 prefix,
                 label: if describe_calls && !selected {
                     row.description.as_deref().unwrap_or(&row.label)
@@ -843,7 +839,7 @@ pub(super) fn draw(
                 .collect();
             let available = usize::from(area.height).saturating_sub(lines.len());
             lines.extend(
-                shellboy_tui::line_layout::indented_wrap(rows, area.width)
+                crate::line_layout::indented_wrap(rows, area.width)
                     .into_iter()
                     .take(available),
             );
@@ -864,7 +860,7 @@ pub(super) fn draw(
                     );
                     let available = usize::from(area.height).saturating_sub(lines.len());
                     lines.extend(
-                        shellboy_tui::line_layout::indented_wrap(vec![row], area.width)
+                        crate::line_layout::indented_wrap(vec![row], area.width)
                             .into_iter()
                             .take(available),
                     );
@@ -875,7 +871,7 @@ pub(super) fn draw(
                 let text = text.strip_prefix("  ").unwrap_or(&text).to_owned();
                 let available = usize::from(area.height).saturating_sub(lines.len());
                 lines.extend(
-                    shellboy_tui::line_layout::indented_wrap(
+                    crate::line_layout::indented_wrap(
                         vec![Line::styled(text, Style::default().fg(palette.muted()))],
                         area.width,
                     )
@@ -888,7 +884,7 @@ pub(super) fn draw(
             let text = text.strip_prefix("  ").unwrap_or(&text).to_owned();
             let available = usize::from(area.height).saturating_sub(lines.len());
             lines.extend(
-                shellboy_tui::line_layout::indented_wrap(
+                crate::line_layout::indented_wrap(
                     vec![Line::styled(text, Style::default().fg(palette.muted()))],
                     area.width,
                 )
@@ -942,7 +938,7 @@ impl<H: Host> UiState<H> {
                             operations::TargetKind::Execution,
                             execution_id,
                         );
-                        shellboy_tui::operation_kind::OpKind::ShellGet
+                        crate::operation_kind::OpKind::ShellGet
                     }
                     LiveWorkTarget::Wait { operation_id, .. } => {
                         operations::set_reference(
@@ -950,7 +946,7 @@ impl<H: Host> UiState<H> {
                             operations::TargetKind::Operation,
                             operation_id,
                         );
-                        shellboy_tui::operation_kind::OpKind::OperationGet
+                        crate::operation_kind::OpKind::OperationGet
                     }
                 };
                 self.invalidate_management();
@@ -1000,7 +996,7 @@ impl<H: Host> UiState<H> {
 
 #[cfg(test)]
 mod tests {
-    use shellboy_tui::live_work_model::WaitInfo;
+    use crate::live_work_model::WaitInfo;
     fn japanese_view() -> LiveWorkView {
         let mut view = LiveWorkView::default();
         view.set_language(UiLanguage::Ja);
@@ -1103,7 +1099,7 @@ mod tests {
             thread_id: "thread".into(),
             generation: ui.view().generation,
             epoch: 1,
-            snapshot: shellboy_tui::activity_model::ActivitySnapshot::<
+            snapshot: crate::activity_model::ActivitySnapshot::<
                 crate::shared::content_filter::ContentFilterFacts,
             > {
                 run_id: Some("owner".into()),
@@ -1162,7 +1158,7 @@ mod tests {
             thread_id: "thread".into(),
             generation: ui.view().generation,
             epoch: 1,
-            snapshot: shellboy_tui::activity_model::ActivitySnapshot::<
+            snapshot: crate::activity_model::ActivitySnapshot::<
                 crate::shared::content_filter::ContentFilterFacts,
             > {
                 run_id: Some("owner".into()),
@@ -1270,7 +1266,7 @@ mod tests {
                 thread_id: "thread".into(),
                 generation: ui.view().generation,
                 epoch: 1,
-                snapshot: shellboy_tui::activity_model::ActivitySnapshot::<
+                snapshot: crate::activity_model::ActivitySnapshot::<
                     crate::shared::content_filter::ContentFilterFacts,
                 > {
                     run_id: Some("owner".into()),
@@ -1360,7 +1356,7 @@ mod tests {
             thread_id: "thread".into(),
             generation: ui.view().generation,
             epoch: 1,
-            snapshot: shellboy_tui::activity_model::ActivitySnapshot::<
+            snapshot: crate::activity_model::ActivitySnapshot::<
                 crate::shared::content_filter::ContentFilterFacts,
             > {
                 run_id: Some("owner".into()),
@@ -1924,7 +1920,7 @@ mod tests {
             thread_id: "thread".into(),
             generation: ui.view().generation,
             epoch,
-            snapshot: shellboy_tui::activity_model::ActivitySnapshot::<
+            snapshot: crate::activity_model::ActivitySnapshot::<
                 crate::shared::content_filter::ContentFilterFacts,
             > {
                 run_id: Some("owner".into()),

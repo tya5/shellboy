@@ -1,10 +1,10 @@
+pub(super) use crate::branch_panel::BranchPanel;
+use crate::branch_panel::Outcome;
+use crate::host::Host;
+use crate::i18n::local;
+use crate::ui_action::UiAction;
 use crossterm::event::KeyEvent;
 use serde_json::Value;
-pub(super) use shellboy_tui::branch_panel::BranchPanel;
-use shellboy_tui::branch_panel::Outcome;
-use shellboy_tui::host::Host;
-use shellboy_tui::i18n::local;
-use shellboy_tui::ui_action::UiAction;
 
 #[cfg(test)]
 mod tests;
@@ -102,7 +102,7 @@ impl<H: Host> super::UiState<H> {
                 context.node = node_id;
                 let mut operations = super::operations::Operations::new(context);
                 operations.set_language(H::language(&self.config));
-                operations.select(shellboy_tui::operation_kind::OpKind::ThreadPrune);
+                operations.select(crate::operation_kind::OpKind::ThreadPrune);
                 self.invalidate_management();
                 self.operations = Some(operations);
                 vec![]

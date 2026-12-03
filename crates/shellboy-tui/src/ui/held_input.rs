@@ -1,16 +1,17 @@
 //! Saved input presentation. Receipt admission, source loading and I/O stay outside.
 use super::*;
+#[cfg(test)]
 use crate::client_operation::ClientOperation;
+use crate::presentation::rows::RowKind;
+use crate::queue_model::PendingMessage;
+use crate::region::{RegionHit, RegionLayout};
 use crate::ui::text_width::{UnicodeWidthStr, glyphs};
+use crate::ui_action::UiAction;
+use crate::ui_update::ReceiptStatus;
 #[cfg(test)]
 use ratatui::style::Modifier;
 use shellboy_protocol::sender::SenderKind;
 use shellboy_protocol::startup::UiLanguage;
-use shellboy_tui::presentation::rows::RowKind;
-use shellboy_tui::queue_model::PendingMessage;
-use shellboy_tui::region::{RegionHit, RegionLayout};
-use shellboy_tui::ui_action::UiAction;
-use shellboy_tui::ui_update::ReceiptStatus;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum HeldKey {
@@ -175,29 +176,29 @@ pub(super) fn draw<H: Host>(
     } else {
         String::new()
     };
-    let heading = shellboy_tui::region::heading(
+    let heading = crate::region::heading(
         area.width,
         &format!("{title}{empty}{folded}{suffix}"),
         view.palette,
         false,
     );
-    let mut lines = shellboy_tui::region::heading_lines(area, heading);
+    let mut lines = crate::region::heading_lines(area, heading);
     for (index, row) in rows(view).take(state.visible_rows).enumerate() {
         let selected = state.active && state.selected.as_ref() == Some(&row.key());
-        let prefix = shellboy_tui::region::numbered_branch(
+        let prefix = crate::region::numbered_branch(
             index + 1 == state.visible_rows && !separate_overflow,
             index + 1,
             false,
             row.kind().mark(),
         );
-        let metadata = shellboy_tui::presentation::sanitize_plain(
+        let metadata = crate::presentation::sanitize_plain(
             &row.metadata(language, usize::from(area.width) / 2),
             0,
         )
         .0
         .replace(['\n', '\r', '\t'], " ");
         lines.push(
-            shellboy_tui::region::RegionRow {
+            crate::region::RegionRow {
                 prefix,
                 label: &row.excerpt(),
                 metadata: &metadata,
@@ -422,8 +423,8 @@ impl<H: Host> UiState<H> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::queue_model::PendingMessages;
     use ratatui::{Terminal, backend::TestBackend};
-    use shellboy_tui::queue_model::PendingMessages;
 
     fn item(id: &str) -> PendingMessage {
         PendingMessage {
@@ -656,7 +657,7 @@ mod tests {
     }
     #[test]
     fn cycle_crosses_live_then_held_and_popup_has_input_ownership() {
-        use shellboy_tui::live_work_model::{LiveWorkRow, LiveWorkSnapshot, LiveWorkTarget};
+        use crate::live_work_model::{LiveWorkRow, LiveWorkSnapshot, LiveWorkTarget};
         let mut ui = ui();
         let at = Instant::now();
         let rows = ["one", "two"]

@@ -1,16 +1,13 @@
 //! Transient raw-preview errors must not move a paused reader to older history.
 use crossterm::event::{Event, KeyModifiers, MouseEvent, MouseEventKind};
 use ratatui::{Terminal, backend::TestBackend};
-use shellboy::{
-    config::Config,
-    shared::draft::ViewAnchor,
-    ui::{UiState, draw},
-};
+use shellboy::{config::Config, shared::draft::ViewAnchor};
 use shellboy_tui::history_node::UiNode;
 use shellboy_tui::presentation::{
     BlockKind, NodePresentation, OutputStream, PresentationBlock, PresentationField,
     PresentationKind,
 };
+use shellboy_tui::ui::{UiState, draw};
 use shellboy_tui::ui_update::UiUpdate;
 
 fn tool_node(raw: bool) -> UiNode {
@@ -29,7 +26,10 @@ fn tool_node(raw: bool) -> UiNode {
     }
     node
 }
-fn top_source(ui: &mut UiState, terminal: &mut Terminal<TestBackend>) -> usize {
+fn top_source(
+    ui: &mut UiState<shellboy::tui_terminal::Native>,
+    terminal: &mut Terminal<TestBackend>,
+) -> usize {
     terminal.draw(|frame| draw(frame, ui)).unwrap();
     let buffer = terminal.backend().buffer();
     for row in 2..buffer.area.height - 6 {
@@ -50,7 +50,7 @@ fn top_source(ui: &mut UiState, terminal: &mut Terminal<TestBackend>) -> usize {
     }
     panic!("no numbered source row visible")
 }
-fn down(ui: &mut UiState) {
+fn down(ui: &mut UiState<shellboy::tui_terminal::Native>) {
     ui.event(Event::Mouse(MouseEvent {
         kind: MouseEventKind::ScrollDown,
         column: 10,
@@ -61,7 +61,8 @@ fn down(ui: &mut UiState) {
 
 #[test]
 fn transient_raw_preview_failure_does_not_jump_up_after_a_downward_wheel() {
-    let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+    let mut ui =
+        UiState::<shellboy::tui_terminal::Native>::new(&Config::default(), std::env::temp_dir());
     ui.select_thread("fixture".into());
     let prior = (0..80).map(|i| format!("P{i:03}\n")).collect::<String>();
     ui.apply(UiUpdate::History {
@@ -121,7 +122,8 @@ fn transient_raw_preview_failure_does_not_jump_up_after_a_downward_wheel() {
 
 #[test]
 fn transient_neighbor_preview_failure_cannot_clamp_a_paused_history_refresh_upward() {
-    let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+    let mut ui =
+        UiState::<shellboy::tui_terminal::Native>::new(&Config::default(), std::env::temp_dir());
     ui.select_thread("fixture".into());
     let prior = (0..80).map(|i| format!("P{i:03}\n")).collect::<String>();
     let preceding = UiNode {
@@ -181,8 +183,9 @@ fn transient_neighbor_preview_failure_cannot_clamp_a_paused_history_refresh_upwa
     );
 }
 
-fn paused_tool() -> UiState {
-    let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+fn paused_tool() -> UiState<shellboy::tui_terminal::Native> {
+    let mut ui =
+        UiState::<shellboy::tui_terminal::Native>::new(&Config::default(), std::env::temp_dir());
     ui.select_thread("fixture".into());
     ui.apply(UiUpdate::History {
         pending: Default::default(),
@@ -203,7 +206,7 @@ fn paused_tool() -> UiState {
     };
     ui
 }
-fn body_reply(ui: &mut UiState, node: UiNode) {
+fn body_reply(ui: &mut UiState<shellboy::tui_terminal::Native>, node: UiNode) {
     ui.apply(UiUpdate::NodeWindow {
         thread_id: "fixture".into(),
         generation: ui.view().generation,
@@ -211,7 +214,7 @@ fn body_reply(ui: &mut UiState, node: UiNode) {
         node,
     });
 }
-fn has_raw(ui: &UiState) -> bool {
+fn has_raw(ui: &UiState<shellboy::tui_terminal::Native>) -> bool {
     ui.view().nodes()[0]
         .presentation
         .blocks
@@ -329,7 +332,8 @@ fn following_keeps_paid_raw_after_transient_failure_until_new_successful_preview
 
 #[test]
 fn resize_and_shorter_history_do_not_resume_following_a_paused_reader() {
-    let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+    let mut ui =
+        UiState::<shellboy::tui_terminal::Native>::new(&Config::default(), std::env::temp_dir());
     ui.select_thread("fixture".into());
     let text = (0..80).map(|i| format!("P{i:03}\n")).collect::<String>();
     let mut node = UiNode {

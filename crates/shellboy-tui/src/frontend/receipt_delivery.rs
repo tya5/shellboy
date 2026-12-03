@@ -160,7 +160,10 @@ mod tests {
                     let updates = BufferedUpdates::new(send);
                     let mut config = crate::config::Config::default();
                     config.ui.language = language;
-                    let mut ui = crate::ui::UiState::new(&config, std::env::temp_dir());
+                    let mut ui = shellboy_tui::ui::UiState::<crate::tui_terminal::Native>::new(
+                        &config,
+                        std::env::temp_dir(),
+                    );
                     let enter = crossterm::event::Event::Key(crossterm::event::KeyEvent::new(
                         crossterm::event::KeyCode::Enter,
                         crossterm::event::KeyModifiers::NONE,

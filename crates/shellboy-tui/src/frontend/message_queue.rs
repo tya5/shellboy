@@ -126,7 +126,7 @@ pub(super) async fn archives(
     thread: Option<String>,
 ) -> Result<Vec<(String, String)>, ApiError> {
     use crate::protocol::DraftRecord;
-    let separator = crate::ui::text_width::glyphs::separator();
+    let separator = shellboy_tui::text_width::glyphs::separator();
     draft_records(owner, thread, crate::protocol::DraftListKind::Restorable)
         .await?
         .into_iter()
@@ -344,11 +344,11 @@ pub(super) async fn cancel(
             UiLanguage::En => cancelled_summary(outcome, count),
         })
         .collect::<Vec<_>>()
-        .join(crate::ui::text_width::glyphs::separator());
+        .join(shellboy_tui::text_width::glyphs::separator());
     let message = if newly_cancelled == 0 {
         outcomes
     } else {
-        let separator = crate::ui::text_width::glyphs::separator();
+        let separator = shellboy_tui::text_width::glyphs::separator();
         match language {
             UiLanguage::Ja => {
                 format!("{outcomes}{separator}/restore list に保存済み。編集中の入力は保持します")
@@ -511,7 +511,8 @@ mod tests {
     }
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn unknown_held_input_is_listed_cancelled_and_restored_in_receipt_order_across_restart() {
-        use crate::{app::DataOwner, ui::UiState};
+        use crate::app::DataOwner;
+        use shellboy_tui::ui::UiState;
         let root = tempfile::tempdir().unwrap();
         let config = root.path().join("config.toml");
         std::fs::write(&config, "").unwrap();
@@ -555,7 +556,8 @@ mod tests {
             ["z-first", "a-second"]
         );
         assert!(pending.items.iter().all(|item| item.held && item.uncertain));
-        let mut ui = UiState::new(&owner.loaded.config, root.path().into());
+        let mut ui =
+            UiState::<crate::tui_terminal::Native>::new(&owner.loaded.config, root.path().into());
         ui.select_thread("thread".into());
         let generation = ui.view().generation;
         ui.apply(UiUpdate::History {
@@ -755,7 +757,10 @@ mod retention_tests {
         use crate::protocol::{DraftListArgs, DraftListKind, DraftListPage, DraftRecord};
         use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
         let (root, owner, control, server) = crate::frontend::control_tests::fixture().await;
-        let mut ui = crate::ui::UiState::new(&crate::config::Config::default(), root.path().into());
+        let mut ui = shellboy_tui::ui::UiState::<crate::tui_terminal::Native>::new(
+            &crate::config::Config::default(),
+            root.path().into(),
+        );
         ui.insert("original", false);
         let actions = ui.event(Event::Key(KeyEvent::new(
             KeyCode::Enter,

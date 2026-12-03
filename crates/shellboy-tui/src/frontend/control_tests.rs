@@ -1620,8 +1620,8 @@ async fn thread_stop_remains_available_at_full_receipt_budget_and_saves_outcomes
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn slash_queue_rejection_and_domain_error_recover_input_but_success_releases_it() {
-    use crate::ui::UiState;
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+    use shellboy_tui::ui::UiState;
     let (root, owner, control, server) = fixture().await;
     let (sender, receiver) =
         shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(16);
@@ -1643,7 +1643,8 @@ async fn slash_queue_rejection_and_domain_error_recover_input_but_success_releas
         ("/fork missing-node".into(), false),
         (format!("/cwd {}", root.path().display()), true),
     ] {
-        let mut ui = UiState::new(&control.store.config, root.path().into());
+        let mut ui =
+            UiState::<crate::tui_terminal::Native>::new(&control.store.config, root.path().into());
         ui.select_thread("thread".into());
         ui.insert(&command, false);
         let actions = ui.event(Event::Key(KeyEvent::new(
@@ -1705,8 +1706,9 @@ async fn slash_queue_rejection_and_domain_error_recover_input_but_success_releas
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn send_preparation_failure_keeps_newer_input_and_the_original_snapshot() {
-    use crate::{shared::draft::UiAttachment, ui::UiState};
+    use crate::shared::draft::UiAttachment;
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+    use shellboy_tui::ui::UiState;
     let (root, owner, control, server) = fixture().await;
     let (sender, receiver) =
         shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(16);
@@ -1721,7 +1723,8 @@ async fn send_preparation_failure_keeps_newer_input_and_the_original_snapshot() 
         std::sync::Arc::new(crate::attachments::clipboard::ClipboardAdapter::new().unwrap()),
         std::sync::Arc::new(tokio::sync::Semaphore::new(1)),
     ));
-    let mut ui = UiState::new(&control.store.config, root.path().into());
+    let mut ui =
+        UiState::<crate::tui_terminal::Native>::new(&control.store.config, root.path().into());
     ui.select_thread("thread".into());
     ui.insert("original", false);
     let attachment_position = ui.view().draft.text.len();
@@ -1936,7 +1939,7 @@ async fn seed_pinned_tool_history(control: &std::sync::Arc<crate::control::Contr
 }
 
 fn request_pinned_history_navigation(
-    ui: &mut crate::ui::UiState,
+    ui: &mut shellboy_tui::ui::UiState<crate::tui_terminal::Native>,
 ) -> Vec<UiAction<ClientOperation>> {
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
     let first = ui
@@ -1970,10 +1973,12 @@ fn request_pinned_history_navigation(
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn changed_refreshes_a_pinned_tool_outside_the_latest_fifty_nodes_without_reloading_its_body()
 {
-    use crate::{protocol::Command, ui::UiState};
+    use crate::protocol::Command;
+    use shellboy_tui::ui::UiState;
     let (root, owner, control, server) = fixture().await;
     seed_pinned_tool_history(&control).await;
-    let mut ui = UiState::new(&control.store.config, root.path().into());
+    let mut ui =
+        UiState::<crate::tui_terminal::Native>::new(&control.store.config, root.path().into());
     let (sender, receiver) =
         shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(32);
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
@@ -2164,9 +2169,12 @@ impl super::ClipboardBackend for UnusedClipboard {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn stale_mutation_report_retains_authoritative_outcome_on_its_ui_owner() {
-    use crate::{protocol::*, ui::UiState};
+    use crate::protocol::*;
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
-    fn request(ui: &mut UiState) -> (ManagementContext, UiAction<ClientOperation>) {
+    use shellboy_tui::ui::UiState;
+    fn request(
+        ui: &mut UiState<crate::tui_terminal::Native>,
+    ) -> (ManagementContext, UiAction<ClientOperation>) {
         fn context(action: &UiAction<ClientOperation>) -> ManagementContext {
             match action {
                 UiAction::SubmittedCommand { action, .. } => context(action),
@@ -2223,7 +2231,8 @@ async fn stale_mutation_report_retains_authoritative_outcome_on_its_ui_owner() {
             db.execute("INSERT INTO thread(id,title,cwd,agents_path,profile_id,model_id,updated_at) SELECT 'deletable','delete',cwd,agents_path,profile_id,model_id,updated_at FROM thread WHERE id='thread'", [])?;
             Ok(())
         }).await.unwrap();
-        let mut ui = UiState::new(&control.store.config, root.path().into());
+        let mut ui =
+            UiState::<crate::tui_terminal::Native>::new(&control.store.config, root.path().into());
         ui.select_thread("thread".into());
         let (old, _) = request(&mut ui);
         ui.event(Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)));
@@ -2487,7 +2496,10 @@ async fn copy_worker_preserves_raw_scope_budget_and_distinguishes_os_completion_
 async fn quit_preserves_rejected_inactive_and_active_drafts_at_saturated_admission() {
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
     let (root, owner, control, server) = fixture().await;
-    let mut ui = crate::ui::UiState::new(&owner.loaded.config, root.path().into());
+    let mut ui = shellboy_tui::ui::UiState::<crate::tui_terminal::Native>::new(
+        &owner.loaded.config,
+        root.path().into(),
+    );
     ui.select_thread("thread".into());
     ui.insert("inactive latest 日本語", false);
     let rejected = ui.select_thread("independent".into()).remove(0);
@@ -2565,7 +2577,10 @@ async fn quit_before_initial_draft_restore_cannot_mask_an_existing_saved_draft()
     )
     .await
     .unwrap();
-    let mut ui = crate::ui::UiState::new(&owner.loaded.config, root.path().into());
+    let mut ui = shellboy_tui::ui::UiState::<crate::tui_terminal::Native>::new(
+        &owner.loaded.config,
+        root.path().into(),
+    );
     ui.select_thread("thread".into()); // Deliberately do not deliver Thread restore yet.
     let (sender, receiver) =
         shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(1);
@@ -3012,11 +3027,13 @@ async fn canonical_code_choices_read_past_a_page_but_never_copy_a_prefix_or_chan
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn pinned_history_navigation_keeps_a_required_window_after_a_newer_read() {
-    use crate::ui::UiState;
+    use shellboy_tui::ui::UiState;
     let (root, owner, control, server) = fixture().await;
     seed_pinned_tool_history(&control).await;
-    let mut legacy = UiState::new(&control.store.config, root.path().into());
-    let mut navigated = UiState::new(&control.store.config, root.path().into());
+    let mut legacy =
+        UiState::<crate::tui_terminal::Native>::new(&control.store.config, root.path().into());
+    let mut navigated =
+        UiState::<crate::tui_terminal::Native>::new(&control.store.config, root.path().into());
     let _ = legacy.select_thread("thread".into());
     let _ = navigated.select_thread("thread".into());
     let generation = legacy.view().generation;
@@ -3216,10 +3233,11 @@ mod db_stall;
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn recovery_enter_with_new_instructions_resumes_the_same_turn() {
     use crate::protocol::{Command, OperationTarget};
-    use crate::ui::UiState;
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+    use shellboy_tui::ui::UiState;
     let (root, owner, control, server) = fixture().await;
-    let mut ui = UiState::new(&owner.loaded.config, root.path().into());
+    let mut ui =
+        UiState::<crate::tui_terminal::Native>::new(&owner.loaded.config, root.path().into());
     ui.select_thread("thread".into());
     let activity = super::activity::read(
         &owner.loaded.data_dir,

@@ -176,8 +176,8 @@ pub(super) fn prepare_native(
     evidence: &WatchFacts,
     language: crate::shared::startup::UiLanguage,
 ) -> PreparedWatchDetail {
-    use crate::ui::i18n::local;
     use shellboy_protocol::activity::ActivityPhase;
+    use shellboy_tui::i18n::local;
     use shellboy_tui::watch::WatchReader;
     let observed_at = Instant::now();
     let now = chrono::Utc::now();
