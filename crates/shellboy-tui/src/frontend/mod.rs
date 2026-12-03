@@ -10,6 +10,7 @@ use admission::{spawn_read, spawn_work};
 pub(crate) mod browser;
 #[cfg(test)]
 mod browser_read;
+#[cfg(test)]
 mod compaction_markers;
 pub(crate) mod copying;
 #[cfg(test)]
@@ -49,6 +50,7 @@ use history_reader::{HistoryReader, Reply, WindowReply, WindowRequest};
 use update_delivery::{BufferedUpdates, UpdateTarget};
 mod management;
 use shellboy_tui::management_state;
+#[cfg(test)]
 mod recovery;
 mod refresh;
 mod selection;
@@ -58,8 +60,10 @@ mod streaming;
 mod streams;
 #[cfg(test)]
 use streaming::StreamBody;
+#[cfg(test)]
 mod notices;
 mod tools;
+#[cfg(test)]
 mod usage;
 use shellboy_tui::{
     thread_patch::{limited_thread_titles, thread_display_times},
