@@ -13,6 +13,25 @@ use std::{future::Future, path::Path};
 
 pub(crate) struct TestHost<C = std::convert::Infallible>(std::marker::PhantomData<C>);
 
+tokio::task_local! {
+    static DRAFT_VALIDATION: std::cell::Cell<Option<(
+        shellboy_protocol::draft::DraftSnapshot,
+        crate::host::DraftValidation,
+    )>>;
+}
+
+pub(crate) fn expecting_draft_validation<T>(
+    snapshot: shellboy_protocol::draft::DraftSnapshot,
+    validation: crate::host::DraftValidation,
+    run: impl FnOnce() -> T,
+) -> T {
+    DRAFT_VALIDATION.sync_scope(std::cell::Cell::new(Some((snapshot, validation))), || {
+        let result = run();
+        assert!(DRAFT_VALIDATION.with(std::cell::Cell::take).is_none());
+        result
+    })
+}
+
 pub(super) type TraceLog =
     std::sync::Arc<std::sync::Mutex<Vec<(crate::ui_diagnostics::UiHistoryTrace, Option<String>)>>>;
 
@@ -947,10 +966,21 @@ impl<C: FixtureClient> Host for TestHost<C> {
         TestError::new(ErrorCode::IoFailed, message)
     }
     fn validate_draft(
-        _: &shellboy_protocol::draft::DraftSnapshot,
-        _: crate::host::DraftValidation,
+        snapshot: &shellboy_protocol::draft::DraftSnapshot,
+        validation: crate::host::DraftValidation,
     ) -> Result<(), Self::Error> {
-        panic!("No native draft validation in UI fixture")
+        use crate::host::DraftValidation::*;
+        let (expected, mode) = DRAFT_VALIDATION
+            .try_with(std::cell::Cell::take)
+            .expect("draft validation must be seeded")
+            .expect("expected one draft validation");
+        assert_eq!(snapshot, &expected);
+        match (mode, validation) {
+            (Positions(n), Positions(m)) | (Restore(n), Restore(m)) => assert_eq!(n, m),
+            (EditedInputs, EditedInputs) => (),
+            _ => panic!("unexpected draft validation mode"),
+        }
+        Ok(())
     }
 
     fn selected_call<T: DeserializeOwned>(
