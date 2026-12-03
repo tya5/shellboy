@@ -126,9 +126,9 @@ async fn post_commit_projection<T>(
 }
 
 /// Install the saved projection, or fall back to the pending mark and report why.
-async fn saved_projection(
-    updates: &(impl UpdateTarget<ApiError, ContentFilterFacts> + ?Sized),
-    projection: Option<Result<Box<UiUpdate<ApiError, ContentFilterFacts>>, ApiError>>,
+async fn saved_projection<H: Host>(
+    updates: &(impl UpdateTarget<H::Error, H::ContentFilterFacts> + ?Sized),
+    projection: Option<Result<Box<UiUpdate<H::Error, H::ContentFilterFacts>>, H::Error>>,
     thread: Option<String>,
     draft_id: String,
     revision: u64,
@@ -154,7 +154,7 @@ async fn saved_projection(
                     updates,
                     UiUpdate::Status {
                         thread_id: thread,
-                        text: Native::display_error(&error),
+                        text: H::display_error(&error),
                     },
                 )
                 .await;
@@ -167,10 +167,10 @@ async fn saved_projection(
 async fn request(control: &Arc<Control>, command: Command) -> Result<Value, ApiError> {
     selected_owner(control).call(command).await
 }
-async fn management_update(
-    sender: &(impl UpdateTarget<ApiError, ContentFilterFacts> + ?Sized),
+async fn management_update<E, F>(
+    sender: &(impl UpdateTarget<E, F> + ?Sized),
     context: Option<ManagementContext>,
-    value: UiUpdate<ApiError, ContentFilterFacts>,
+    value: UiUpdate<E, F>,
 ) {
     update(
         sender,
@@ -184,8 +184,8 @@ async fn management_update(
     )
     .await;
 }
-async fn management_status(
-    sender: &(impl UpdateTarget<ApiError, ContentFilterFacts> + ?Sized),
+async fn management_status<E, F>(
+    sender: &(impl UpdateTarget<E, F> + ?Sized),
     context: Option<ManagementContext>,
     text: impl ToString,
 ) {
@@ -200,8 +200,8 @@ async fn management_status(
     .await;
 }
 
-async fn status(
-    sender: &(impl UpdateTarget<ApiError, ContentFilterFacts> + ?Sized),
+async fn status<E, F>(
+    sender: &(impl UpdateTarget<E, F> + ?Sized),
     thread_id: Option<String>,
     text: impl std::fmt::Display,
 ) {
@@ -372,10 +372,10 @@ struct EditableRequest {
 }
 // Report operation acceptance separately from presentation: a report-rendering
 // failure must not invite retrying an already-applied mutation.
-async fn command_outcome<T>(
-    updates: &(impl UpdateTarget<ApiError, ContentFilterFacts> + ?Sized),
+async fn command_outcome<T, E: Clone, F>(
+    updates: &(impl UpdateTarget<E, F> + ?Sized),
     submission: Option<CommandSubmission>,
-    result: &Result<T, ApiError>,
+    result: &Result<T, E>,
 ) {
     if let Some(submission) = submission {
         update(
@@ -388,13 +388,13 @@ async fn command_outcome<T>(
         .await;
     }
 }
-async fn settle_paste(
-    updates: &BufferedUpdates<ApiError, ContentFilterFacts>,
+async fn settle_paste<E: Clone + std::fmt::Display + Send, F: Send>(
+    updates: &BufferedUpdates<E, F>,
     submission: Option<CommandSubmission>,
     pin: shellboy_tui::ui_action::ClipboardPastePin,
     draft_id: String,
     revision: u64,
-    result: Result<UiAttachment, ApiError>,
+    result: Result<UiAttachment, E>,
 ) {
     if submission.is_none()
         && let Err(error) = &result
@@ -1187,7 +1187,7 @@ pub(crate) async fn run_client(
                                         draft: Box::new(snapshot),
                                         deliver: crate::protocol::Deliver::Next,
                                      }));
-                                submit_announced(&data_dir, &instance, command, &sender, &diagnostics, trace_thread.as_deref(), &draft_id, revision, &mut known).await
+                                submit_announced::<Native>(&data_dir, &instance, command, &sender, &diagnostics, trace_thread.as_deref(), &draft_id, revision, &mut known).await
                             }.await;
                             let projection=match &result {
                                 Ok(value)=>post_commit_projection(&projection_stop,
@@ -1208,7 +1208,7 @@ pub(crate) async fn run_client(
                     UiAction::SelectAgents { request_id, draft_id, generation, args } => {
                         let Ok(permit) = command_slots.clone().try_acquire_owned() else {
                             let error=ApiError::new(ErrorCode::InvalidState,"設定の変更キューが満杯です");
-                            command_outcome::<()>(&updates,submission,&Err(error.clone())).await;
+                            command_outcome::<(), _, _>(&updates,submission,&Err(error.clone())).await;
                             update(&updates,UiUpdate::AgentsSelected { request_id,draft_id,generation,result:Err(error) }).await;
                             continue;
                         };
@@ -1231,7 +1231,7 @@ pub(crate) async fn run_client(
                             .copied()
                             .unwrap_or(0);
                         let Ok(permit) = command_slots.clone().try_acquire_owned() else {
-                            command_outcome::<()>(
+                            command_outcome::<(), _, _>(
                                 &updates,
                                 submission,
                                 &Err(ApiError::new(
@@ -1302,7 +1302,7 @@ pub(crate) async fn run_client(
                     // Manage(RunRetry) remains an explicit inspectable report.
                     UiAction::Command(Command::RunRetry(args)) => {
                         let Ok(permit) = command_slots.clone().try_acquire_owned() else {
-                            command_outcome::<()>(
+                            command_outcome::<(), _, _>(
                                 &updates,
                                 submission,
                                 &Err(ApiError::new(
@@ -1443,7 +1443,7 @@ pub(crate) async fn run_client(
                                 ErrorCode::InvalidState,
                                 "操作キューが満杯です。完了後に再操作してください",
                             );
-                            command_outcome::<()>(&updates, submission, &Err(error.clone())).await;
+                            command_outcome::<(), _, _>(&updates, submission, &Err(error.clone())).await;
                             if mutation {
                                 if let Some(owner) = notice_owner {
                                     update(
@@ -1521,7 +1521,7 @@ pub(crate) async fn run_client(
                                 ErrorCode::InvalidState,
                                 "添付操作を準備中です。完了後に再操作してください",
                             );
-                            command_outcome::<()>(&updates, submission, &Err(error.clone())).await;
+                            command_outcome::<(), _, _>(&updates, submission, &Err(error.clone())).await;
                             if let Some(owner) = notice_owner {
                                 update(
                                     &updates,
@@ -1632,7 +1632,7 @@ pub(crate) async fn run_client(
                         // rewind; both are the owner's `thread.rewind`.
                         let Ok(permit) = command_slots.clone().try_acquire_owned() else {
                             let message = i18n::local!(language, "履歴操作を準備中です。完了後に再操作してください", "Preparing a history operation. Wait for completion, then try again");
-                            command_outcome::<()>(&updates, submission, &Err(ApiError::new(ErrorCode::InvalidState, message))).await;
+                            command_outcome::<(), _, _>(&updates, submission, &Err(ApiError::new(ErrorCode::InvalidState, message))).await;
                             update(&updates, UiUpdate::RewindResult { request_id, args, result: Err(message.into()) }).await;
                             continue;
                         };
@@ -1655,7 +1655,7 @@ pub(crate) async fn run_client(
                         draft_revision,
                     } => {
                         let Ok(permit) = command_slots.clone().try_acquire_owned() else {
-                            command_outcome::<()>(
+                            command_outcome::<(), _, _>(
                                 &updates,
                                 submission,
                                 &Err(ApiError::new(
@@ -1739,7 +1739,7 @@ pub(crate) async fn run_client(
                                     draft: Box::new(snapshot),
                                     deliver: crate::protocol::Deliver::Next,
                                  }));
-                                submit_announced(&data_dir, &instance, command, &sender, &diagnostics, trace_thread.as_deref(), &draft_id, revision, &mut known).await
+                                submit_announced::<Native>(&data_dir, &instance, command, &sender, &diagnostics, trace_thread.as_deref(), &draft_id, revision, &mut known).await
                             }.await;
                             let projection=match &result {
                                 Ok(value)=>post_commit_projection(&projection_stop,
@@ -1801,7 +1801,7 @@ pub(crate) async fn run_client(
                                 }
                             }
                         }) {
-                            command_outcome::<()>(
+                            command_outcome::<(), _, _>(
                                 &updates,
                                 rejected,
                                 &Err(ApiError::new(
@@ -2591,7 +2591,7 @@ pub(crate) async fn run_client(
                             CopyScope::Body
                         };
                         let Ok(permit) = clipboard_slots.clone().try_acquire_owned() else {
-                            command_outcome::<()>(
+                            command_outcome::<(), _, _>(
                                 &updates,
                                 submission,
                                 &Err(ApiError::new(
@@ -2662,7 +2662,7 @@ pub(crate) async fn run_client(
                     }
                     UiAction::Background { thread_id, execution_id } => {
                         let Ok(permit) = command_slots.clone().try_acquire_owned() else {
-                            command_outcome::<()>(
+                            command_outcome::<(), _, _>(
                                 &updates,
                                 submission,
                                 &Err(ApiError::new(
@@ -2768,7 +2768,7 @@ pub(crate) async fn run_client(
                         if let Some(operation) = Native::unknown_compose_operation(&error) {
                             compose_unknown.insert(operation.into(), UnknownCompose::Save);
                         }
-                        update(&updates, UiUpdate::StorageFailed { thread_id, message: compose_disconnected_message(&error) }).await;
+                        update(&updates, UiUpdate::StorageFailed { thread_id, message: compose_disconnected_message::<Native>(&error) }).await;
                     } else if Native::is_storage_failure(&error) {
                         update(&updates,UiUpdate::StorageFailed{thread_id,message:ui_diagnostics::save_failed(language, error)}).await;
                     } else {
@@ -2870,7 +2870,7 @@ pub(crate) async fn run_client(
                             .get("thread_id")
                             .and_then(Value::as_str)
                             .map(str::to_owned);
-                        Box::pin(saved_projection(&updates,projection,thread.clone(),draft_id.clone(),revision,generation)).await;
+                        Box::pin(saved_projection::<Native>(&updates,projection,thread.clone(),draft_id.clone(),revision,generation)).await;
                         if let Some(node_id) = value.get("message_id").and_then(Value::as_str) {
                             update(
                                 &updates,
@@ -2900,7 +2900,7 @@ pub(crate) async fn run_client(
                                 revision,
                                 thread_id: None,
                                 status: if Native::unknown_compose_operation(&error).is_some() { ReceiptStatus::Unknown } else { ReceiptStatus::Failed },
-                                message: Some(if Native::compose_transport_error(&error) { compose_disconnected_message(&error) } else { Native::display_error(&error) }),
+                                message: Some(if Native::compose_transport_error(&error) { compose_disconnected_message::<Native>(&error) } else { Native::display_error(&error) }),
                             },
                         )
                         .await;
@@ -2915,7 +2915,7 @@ pub(crate) async fn run_client(
                         if let Some(operation) = Native::unknown_compose_operation(error) {
                             compose_unknown.insert(operation.into(), UnknownCompose::Image { draft_id: draft_id.clone() });
                         }
-                        status(&updates, None, compose_disconnected_message(error)).await;
+                        status(&updates, None, compose_disconnected_message::<Native>(error)).await;
                     }
                     match (images.accept_image(ticket), &mut result) {
                         (Some(threadless), Ok(attachment)) => {
@@ -3364,9 +3364,13 @@ async fn wait_for_shutdown_delivery_localized<F: Future<Output = Result<(), ApiE
     update_delivery::finish(updates, actions, result).await
 }
 
-fn compose_disconnected_message(error: &ApiError) -> String {
-    let mut message = format!("{:?}: {}. /reconnect | /quit", error.code, error.message);
-    if let Some(operation) = Native::unknown_compose_operation(error) {
+fn compose_disconnected_message<H: Host>(error: &H::Error) -> String {
+    let mut message = format!(
+        "{:?}: {}. /reconnect | /quit",
+        H::error_code(error),
+        H::error_message(error)
+    );
+    if let Some(operation) = H::unknown_compose_operation(error) {
         message.push_str(&format!(" ({operation})"));
     }
     message
@@ -3481,17 +3485,17 @@ fn reconcile_compose<'a>(
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn submit_announced(
+async fn submit_announced<H: Host>(
     data: &Path,
     instance: &str,
     command: Command,
-    sender: &mpsc::Sender<BackgroundResult>,
-    diagnostics: &Diagnostics,
+    sender: &mpsc::Sender<BackgroundResult<H::Error>>,
+    diagnostics: &H::Diagnostics,
     thread: Option<&str>,
     draft_id: &str,
     revision: u64,
     known: &mut Vec<shellboy_tui::queue_model::KnownSubmission>,
-) -> Result<Value, ApiError> {
+) -> Result<Value, H::Error> {
     let (announce, mut announced) = tokio::sync::oneshot::channel();
     let mut announce = Some(announce);
     let mut report_id = |id: &str| {
@@ -3499,7 +3503,7 @@ async fn submit_announced(
             let _ = announce.send(id.to_owned());
         }
     };
-    let dispatch = Native::submit_announced(data, instance, command, &mut report_id);
+    let dispatch = H::submit_announced(data, instance, command, &mut report_id);
     tokio::pin!(dispatch);
     let mut complete = None;
     let id = tokio::select! { biased;
@@ -3512,7 +3516,7 @@ async fn submit_announced(
             draft_id: draft_id.into(),
             revision,
         };
-        Native::record_client_send(
+        H::record_client_send(
             diagnostics,
             &submission,
             SendMilestone::Queued,
@@ -3526,7 +3530,7 @@ async fn submit_announced(
                 submission: submission.clone(),
             })
             .await;
-        Native::record_client_send(
+        H::record_client_send(
             diagnostics,
             &submission,
             SendMilestone::Processing,
@@ -3542,7 +3546,7 @@ async fn submit_announced(
         None => dispatch.await,
     };
     if let Some(trace) = trace {
-        Native::record_client_send(
+        H::record_client_send(
             diagnostics,
             &trace,
             if result.is_ok() {
