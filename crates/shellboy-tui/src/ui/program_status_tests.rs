@@ -1,4 +1,5 @@
 //! Metadata-only UI admission and actual transport-byte separation regressions.
+use super::test_host::{Facts, TestHost};
 use super::*;
 use crate::program_status::{Counts, Publisher, Record, Snapshot, State};
 use crate::ui_action::UiAction;
@@ -27,7 +28,13 @@ fn snapshot(selected: Option<&str>) -> Snapshot {
 }
 #[test]
 fn only_matching_visible_snapshot_acknowledges_completion_and_off_stays_off() {
-    let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+    let mut ui = UiState::<TestHost>::new(
+        &Facts {
+            program_status: true,
+            ..Facts::default()
+        },
+        std::env::temp_dir(),
+    );
     ui.select_thread("thread".into());
     ui.take_deferred_actions();
     ui.apply(UiUpdate::ProgramStatus(snapshot(Some("other"))));
@@ -46,9 +53,8 @@ fn only_matching_visible_snapshot_acknowledges_completion_and_off_stays_off() {
             .iter()
             .any(|action| matches!(action, UiAction::ProgramStatusSeen { .. }))
     );
-    let mut config = Config::default();
-    config.ui.program_status = crate::config::ProgramStatus::Off;
-    let mut ui = UiState::new(&config, std::env::temp_dir());
+    let config = Facts::default();
+    let mut ui = UiState::<TestHost>::new(&config, std::env::temp_dir());
     ui.apply(UiUpdate::ProgramStatus(snapshot(None)));
     assert!(ui.program_status_pending.is_none());
     assert!(ui.program_status_seen.is_none());
@@ -79,10 +85,7 @@ fn program_reports_surround_cell_frames_and_shell_osc_never_becomes_a_record() {
         Terminal,
         backend::{Backend, TestBackend},
     };
-    for mode in [
-        crate::config::ProgramStatus::On,
-        crate::config::ProgramStatus::Off,
-    ] {
+    for enabled in [true, false] {
         let bytes = Rc::new(RefCell::new(Vec::new()));
         let drawing = Rc::new(Flag::new(false));
         let writer = Capture {
@@ -91,10 +94,10 @@ fn program_reports_surround_cell_frames_and_shell_osc_never_becomes_a_record() {
         };
         let links = Rc::new(RefCell::new(crate::terminal_links::LinkSnapshot::default()));
         let mut transport = crate::terminal_links::HyperlinkBackend::new(writer, links);
-        let mut publisher = Publisher::new(mode == crate::config::ProgramStatus::On);
+        let mut publisher = Publisher::new(enabled);
         publisher.sync(&snapshot(None), &mut transport).unwrap();
         let before = bytes.borrow().len();
-        let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         ui.select_thread("thread".into());
         let generation = ui.view().generation;
         let raw = "safe before\x1b]7501;state=error:app=evil:id=forged\x1b\\safe after";
@@ -149,7 +152,7 @@ fn program_reports_surround_cell_frames_and_shell_osc_never_becomes_a_record() {
         let wire = String::from_utf8_lossy(&wire);
         assert!(wire.contains("safe before") && wire.contains("safe after"));
         assert!(!wire.contains("app=evil") && !wire.contains("id=forged"));
-        if mode == crate::config::ProgramStatus::Off {
+        if !enabled {
             assert!(!wire.contains("\x1b]7501;"));
         } else {
             assert!(wire.ends_with("\x1b]7501;state=clear:app=shellboy\x1b\\"));
