@@ -1,9 +1,17 @@
 //! Current saved input, separate from immutable selected conversation history.
 use super::*;
+use crate::client_operation::ClientOperation;
+#[cfg(test)]
+use crate::protocol::ApiError;
+#[cfg(test)]
+use crate::shared::content_filter::ContentFilterFacts;
 use crate::shared::startup::UiLanguage;
 pub use shellboy_tui::queue_model::{
     PendingMessage, PendingMessages, ReplyTarget, SubmittedMessage,
 };
+use shellboy_tui::ui_action::UiAction;
+#[cfg(test)]
+use shellboy_tui::ui_update::UiUpdate;
 fn archive_count(language: UiLanguage, count: usize) -> String {
     let sep = crate::ui::text_width::glyphs::separator();
     match language {
@@ -255,7 +263,7 @@ impl UiState {
             thread_id: view.thread_id.clone(),
         }
     }
-    pub(super) fn open_pending_status(&mut self, id: String) -> Vec<UiAction> {
+    pub(super) fn open_pending_status(&mut self, id: String) -> Vec<UiAction<ClientOperation>> {
         self.management.mode = management::ManagementMode::General;
         self.management.open_text(ManagementView {
             title: i18n::local!(self.config.ui.language, "依頼の状態", "Request status").into(),
@@ -269,7 +277,7 @@ impl UiState {
             },
         ))]
     }
-    pub(super) fn open_pending_source(&mut self, id: String) -> Vec<UiAction> {
+    pub(super) fn open_pending_source(&mut self, id: String) -> Vec<UiAction<ClientOperation>> {
         let mut details = details::Details::new(self.view(), false);
         let action = details.open_source(id, &mut self.next_detail_request);
         self.details = Some(details);
@@ -278,7 +286,10 @@ impl UiState {
     /// Cancels exactly the ids painted when the key was pressed. There is no
     /// confirmation: the text is saved for `/restore`, and the outcome is
     /// reported in the status line (a reply duty is not restored).
-    pub(super) fn cancel_pending_messages(&mut self, message_ids: Vec<String>) -> Vec<UiAction> {
+    pub(super) fn cancel_pending_messages(
+        &mut self,
+        message_ids: Vec<String>,
+    ) -> Vec<UiAction<ClientOperation>> {
         if message_ids.is_empty() {
             return vec![];
         }
@@ -288,7 +299,7 @@ impl UiState {
             target: self.recovery_target(),
         }]
     }
-    pub(super) fn queue_key(&mut self, key: KeyEvent) -> Vec<UiAction> {
+    pub(super) fn queue_key(&mut self, key: KeyEvent) -> Vec<UiAction<ClientOperation>> {
         if self.queue_popup.replies {
             let count = self.view().pending_messages.awaiting_replies.len();
             match key.code {
@@ -455,7 +466,7 @@ mod tests {
         revision: u64,
         pending: PendingMessages,
         nodes: Vec<UiNode>,
-    ) -> UiUpdate {
+    ) -> UiUpdate<ApiError, ContentFilterFacts> {
         UiUpdate::History {
             thread_id: "thread".into(),
             generation: ui.view().generation,

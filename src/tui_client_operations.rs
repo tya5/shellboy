@@ -1,9 +1,15 @@
 //! Typed standalone operations on existing workers, never terminal input or subprocesses.
+#[cfg(test)]
+use crate::shared::content_filter::ContentFilterFacts;
 use crate::{
     client_operation::ClientOperation,
     protocol::{ApiError, ErrorCode},
 };
 use serde_json::{Value, json};
+#[cfg(test)]
+use shellboy_tui::ui_action::UiAction;
+#[cfg(test)]
+use shellboy_tui::ui_update::UiUpdate;
 use std::path::{Path, PathBuf};
 
 #[derive(Clone)]
@@ -242,10 +248,10 @@ mod tests {
 #[cfg(test)]
 mod dispatch_tests {
     use super::*;
-    use crate::ui::{ManagementContext, UiAction, UiUpdate, actions};
+    use crate::ui::{ManagementContext, actions};
 
     async fn result(
-        incoming: &mut tokio::sync::mpsc::Receiver<UiUpdate>,
+        incoming: &mut tokio::sync::mpsc::Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
         epoch: u64,
     ) -> Vec<crate::presentation::PresentationField> {
         crate::test_watchdog::watchdog("typed client scoped result", async {

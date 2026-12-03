@@ -1,12 +1,9 @@
+use shellboy::shared::content_filter::ContentFilterFacts;
 use shellboy::{
-    app::DataOwner,
-    config::LoadedConfig,
-    control::Control,
-    frontend,
-    ipc::LocalServer,
-    protocol::ApiError,
-    ui::{UiUpdate, actions::ActionReceiver},
+    app::DataOwner, config::LoadedConfig, control::Control, frontend, ipc::LocalServer,
+    protocol::ApiError, ui::actions::ActionReceiver,
 };
+use shellboy_tui::ui_update::UiUpdate;
 use std::{
     path::PathBuf,
     sync::{Arc, mpsc::SyncSender},
@@ -26,7 +23,7 @@ impl AttachedOwner {
         server: LocalServer,
         cwd: PathBuf,
         actions: impl Into<ActionReceiver>,
-        updates: SyncSender<UiUpdate>,
+        updates: SyncSender<UiUpdate<ApiError, ContentFilterFacts>>,
     ) -> (Self, JoinHandle<Result<(), ApiError>>) {
         let loaded = LoadedConfig {
             config: owner.loaded.config.clone(),

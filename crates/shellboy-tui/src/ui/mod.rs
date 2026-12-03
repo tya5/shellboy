@@ -1,6 +1,10 @@
 //! Reactive terminal UI. Files, database, network, and clipboard work are routed
 //! through finite action queues; only terminal event/drawing I/O runs here.
 use self::{composer::TypedCommandDraft, draft::DraftEditing};
+use crate::client_operation::ClientOperation;
+use crate::shared::content_filter::ContentFilterFacts;
+use shellboy_tui::ui_action::UiAction;
+use shellboy_tui::ui_update::UiUpdate;
 pub mod actions;
 mod autosave;
 mod update_batch;
@@ -151,7 +155,6 @@ use std::{
 pub use shellboy_tui::history_node::{StreamRebase, UiNode};
 pub use shellboy_tui::ui_update::ReceiptStatus;
 
-pub use crate::tui_host::UiAction;
 pub use shellboy_tui::context_bar::ContextUsage;
 pub use shellboy_tui::input_recall::RecalledPrompt;
 pub use shellboy_tui::management_state::ManagementContext;
@@ -160,8 +163,6 @@ pub use shellboy_tui::ui_action::{
     ClipboardPastePin, CommandSubmission, DraftRecoveryTarget, ManagementFollow,
 };
 pub use shellboy_tui::ui_diagnostics::CopyScope;
-
-pub use crate::tui_host::UiUpdate;
 
 #[derive(Clone, Debug)]
 pub struct PendingSend {
@@ -677,7 +678,7 @@ pub struct UiState {
     initialized: bool,
     generation: u64,
     next_fold: u64,
-    deferred_actions: Vec<UiAction>,
+    deferred_actions: Vec<UiAction<ClientOperation>>,
     terminal_requests: Vec<Vec<u8>>,
     program_status_pending: Option<crate::program_status::Snapshot>,
     program_status_seen: Option<(String, String)>,
@@ -750,7 +751,7 @@ impl RenderPreflight {
 }
 
 impl UiState {
-    fn background_visible_shell(&self) -> Option<UiAction> {
+    fn background_visible_shell(&self) -> Option<UiAction<ClientOperation>> {
         let thread_id = self.view().thread_id.clone()?;
         let motion::MotionTarget::Shell { execution_id } = motion::select(self.view())? else {
             return None;
@@ -1065,10 +1066,10 @@ impl UiState {
             _ => None,
         }
     }
-    pub fn take_deferred_actions(&mut self) -> Vec<UiAction> {
+    pub fn take_deferred_actions(&mut self) -> Vec<UiAction<ClientOperation>> {
         self.take_deferred_actions_at(Instant::now())
     }
-    fn take_deferred_actions_at(&mut self, now: Instant) -> Vec<UiAction> {
+    fn take_deferred_actions_at(&mut self, now: Instant) -> Vec<UiAction<ClientOperation>> {
         let generation = self.thread_browser.generation();
         let browser_visible = self.top_overlay() == Some(overlay::Overlay::Threads);
         // Only the latest bounded visibility/filter observation is useful. A
@@ -1149,7 +1150,7 @@ impl UiState {
     pub fn take_terminal_requests(&mut self) -> Vec<Vec<u8>> {
         std::mem::take(&mut self.terminal_requests)
     }
-    pub fn apply(&mut self, update: UiUpdate) {
+    pub fn apply(&mut self, update: UiUpdate<ApiError, ContentFilterFacts>) {
         if let UiUpdate::CurrentView {
             generation,
             details,
@@ -1242,7 +1243,7 @@ impl UiState {
     }
     fn history_trace_before(
         &self,
-        update: &UiUpdate,
+        update: &UiUpdate<ApiError, ContentFilterFacts>,
     ) -> Option<(String, crate::diagnostics::UiHistoryTrace)> {
         let (thread, generation, read_revision) = match update {
             UiUpdate::History {
@@ -1303,8 +1304,8 @@ impl UiState {
         &mut self,
         generation: u64,
         (details, context_usage): (ThreadDetails, ContextUsage),
-        history: UiUpdate,
-        received: Option<Box<UiUpdate>>,
+        history: UiUpdate<ApiError, ContentFilterFacts>,
+        received: Option<Box<UiUpdate<ApiError, ContentFilterFacts>>>,
         tool_facts: Option<ToolObservation>,
         committed: Vec<(String, String)>,
     ) {
@@ -1396,11 +1397,15 @@ impl UiState {
         }
         self.dirty = true;
     }
-    fn apply_inner(&mut self, update: UiUpdate) {
+    fn apply_inner(&mut self, update: UiUpdate<ApiError, ContentFilterFacts>) {
         self.apply_inner_with_settlement(update, false);
     }
 
-    fn apply_inner_with_settlement(&mut self, update: UiUpdate, settled: bool) {
+    fn apply_inner_with_settlement(
+        &mut self,
+        update: UiUpdate<ApiError, ContentFilterFacts>,
+        settled: bool,
+    ) {
         let language = self.config.ui.language;
         if let UiUpdate::ProgramStatus(snapshot) = update {
             if self.config.ui.program_status == crate::config::ProgramStatus::Off {
@@ -2832,7 +2837,7 @@ impl UiState {
         }
         self.dirty = true;
     }
-    fn reject_agents_selection(&mut self, action: &UiAction) -> bool {
+    fn reject_agents_selection(&mut self, action: &UiAction<ClientOperation>) -> bool {
         match action {
             UiAction::SubmittedCommand { action, .. }
             | UiAction::ManagementIntent { action, .. } => self.reject_agents_selection(action),
@@ -2861,7 +2866,7 @@ impl UiState {
         }
     }
 
-    pub fn action_rejected(&mut self, action: &UiAction) {
+    pub fn action_rejected(&mut self, action: &UiAction<ClientOperation>) {
         if let UiAction::NativeMemoryObservation { action, .. } = action {
             self.action_rejected(action);
             return;
@@ -3246,7 +3251,7 @@ impl UiState {
         self.deferred_actions.push(action);
         self.dirty = true;
     }
-    fn persist_active(&self) -> Vec<UiAction> {
+    fn persist_active(&self) -> Vec<UiAction<ClientOperation>> {
         let view = self.view();
         if !autosave::saveable(view) {
             return vec![];
@@ -3321,7 +3326,7 @@ impl UiState {
         self.active = key;
     }
 
-    pub fn select_thread(&mut self, thread_id: String) -> Vec<UiAction> {
+    pub fn select_thread(&mut self, thread_id: String) -> Vec<UiAction<ClientOperation>> {
         self.thread_browser.mark_opened(&thread_id);
         self.operations = None;
         self.invalidate_management();
@@ -3402,7 +3407,7 @@ impl UiState {
         self.dirty = true;
         actions
     }
-    pub fn new_chat(&mut self) -> Vec<UiAction> {
+    pub fn new_chat(&mut self) -> Vec<UiAction<ClientOperation>> {
         self.operations = None;
         self.invalidate_management();
         self.models = None;
@@ -3477,7 +3482,7 @@ impl UiState {
             self.dirty = true;
         }
     }
-    fn submit(&mut self) -> Vec<UiAction> {
+    fn submit(&mut self) -> Vec<UiAction<ClientOperation>> {
         if !self.initialized {
             self.active_view_mut().status = i18n::local!(
                 self.config.ui.language,
@@ -3570,7 +3575,7 @@ impl UiState {
         }
         self.send_current()
     }
-    fn submit_reply(&mut self) -> Vec<UiAction> {
+    fn submit_reply(&mut self) -> Vec<UiAction<ClientOperation>> {
         let language = self.config.ui.language;
         let view = self.active_view_mut();
         if view.composer.reply_submission.is_some() {
@@ -3648,7 +3653,7 @@ impl UiState {
             view.effort = defaults.effort;
         }
     }
-    fn send_current(&mut self) -> Vec<UiAction> {
+    fn send_current(&mut self) -> Vec<UiAction<ClientOperation>> {
         self.refresh_connection_defaults();
         // The next submission ends the "right after the rewind" undo offer.
         self.rewind_undo = None;
@@ -3789,7 +3794,7 @@ impl UiState {
             .to_owned();
         Ok((path, wire))
     }
-    fn slash(&mut self, text: &str) -> Vec<UiAction> {
+    fn slash(&mut self, text: &str) -> Vec<UiAction<ClientOperation>> {
         let mut words = text.splitn(2, char::is_whitespace);
         let command = words.next().unwrap_or("");
         let argument = words.next().unwrap_or("").trim();
@@ -4333,7 +4338,7 @@ cursor: None,
             _ => self.command_error(i18n::local!(self.config.ui.language, "未知のコマンドです。/help を参照してください", "Unknown command. See /help")),
         }
     }
-    fn paste_command(&mut self, argument: &str) -> Vec<UiAction> {
+    fn paste_command(&mut self, argument: &str) -> Vec<UiAction<ClientOperation>> {
         let mut parts = argument.split_whitespace();
         let Some(id) = parts.next().and_then(|s| s.parse::<u64>().ok()) else {
             return self.command_error(i18n::local!(
@@ -4381,7 +4386,7 @@ cursor: None,
         }
         vec![]
     }
-    fn toggle_reasoning(&mut self, argument: &str) -> Vec<UiAction> {
+    fn toggle_reasoning(&mut self, argument: &str) -> Vec<UiAction<ClientOperation>> {
         let node_id = if argument.is_empty() {
             self.view().navigation.anchor.node_id.clone().or_else(|| {
                 self.view()
@@ -4439,7 +4444,7 @@ cursor: None,
         }
         vec![]
     }
-    fn index_command(&mut self, argument: &str) -> Vec<UiAction> {
+    fn index_command(&mut self, argument: &str) -> Vec<UiAction<ClientOperation>> {
         let words: Vec<_> = argument.split_whitespace().collect();
         let (space, parts) = if words.first() == Some(&"space") {
             let Some(id) = words.get(1) else {
@@ -4605,7 +4610,7 @@ cursor: None,
         }
         self.operations = Some(operations);
     }
-    fn detail_key(&mut self, key: KeyEvent) -> Vec<UiAction> {
+    fn detail_key(&mut self, key: KeyEvent) -> Vec<UiAction<ClientOperation>> {
         let mut details = self.details.take().unwrap();
         let mut next = self.next_detail_request;
         let outcome = details.key(key, self.view(), &mut next);
@@ -4622,7 +4627,10 @@ cursor: None,
             _ => vec![],
         }
     }
-    fn select_agents(&mut self, args: crate::protocol::ThreadCreateArgs) -> Vec<UiAction> {
+    fn select_agents(
+        &mut self,
+        args: crate::protocol::ThreadCreateArgs,
+    ) -> Vec<UiAction<ClientOperation>> {
         let view = self.active_view_mut();
         if view.selecting_agents.is_some() {
             return vec![];
@@ -4640,7 +4648,7 @@ cursor: None,
     fn execute_client_operation(
         &mut self,
         operation: crate::client_operation::ClientOperation,
-    ) -> Vec<UiAction> {
+    ) -> Vec<UiAction<ClientOperation>> {
         let id = operation.catalogue();
         let language = self.config.ui.language;
         let meaning = operations::catalogue_meaning(id, language);
@@ -4661,7 +4669,7 @@ cursor: None,
         vec![UiAction::ClientOperation(Box::new(operation))]
     }
 
-    fn execute_operation(&mut self, command: Command) -> Vec<UiAction> {
+    fn execute_operation(&mut self, command: Command) -> Vec<UiAction<ClientOperation>> {
         if let Command::ThreadCreate(args) = &command
             && args.agents.is_some()
             && self.view().thread_id.is_none()
@@ -4771,7 +4779,7 @@ cursor: None,
         });
         vec![UiAction::Manage(command)]
     }
-    fn management_key(&mut self, key: KeyEvent) -> Vec<UiAction> {
+    fn management_key(&mut self, key: KeyEvent) -> Vec<UiAction<ClientOperation>> {
         let page = self
             .management
             .page(popup::viewport(self.viewport), &self.view().status);
@@ -4817,7 +4825,7 @@ cursor: None,
         self.popup_paint = None;
         self.aux_popup_paint.set(None);
     }
-    fn confirmation_key(&mut self, key: KeyEvent) -> Vec<UiAction> {
+    fn confirmation_key(&mut self, key: KeyEvent) -> Vec<UiAction<ClientOperation>> {
         if matches!(self.confirmation, Some(Confirmation::ThreadDeletion(_))) {
             return self.thread_deletion_key(key);
         }
@@ -4881,7 +4889,7 @@ cursor: None,
             None => vec![],
         }
     }
-    fn shutdown_key(&mut self, key: KeyEvent) -> Vec<UiAction> {
+    fn shutdown_key(&mut self, key: KeyEvent) -> Vec<UiAction<ClientOperation>> {
         if matches!(self.confirmation, Some(Confirmation::ForceQuit)) {
             return self.confirmation_key(key);
         }
@@ -4919,7 +4927,10 @@ cursor: None,
             || self.help_page.lines(popup::reader_width(body)).into_owned(),
         );
     }
-    fn with_native_memory_observation(&mut self, action: UiAction) -> UiAction {
+    fn with_native_memory_observation(
+        &mut self,
+        action: UiAction<ClientOperation>,
+    ) -> UiAction<ClientOperation> {
         let mut inner = &action;
         loop {
             match inner {
@@ -5130,7 +5141,7 @@ cursor: None,
         }
         link_regions
     }
-    fn command_error(&mut self, message: &str) -> Vec<UiAction> {
+    fn command_error(&mut self, message: &str) -> Vec<UiAction<ClientOperation>> {
         self.command_rejected = true;
         self.show_command_error(message);
         vec![]
@@ -5143,7 +5154,7 @@ cursor: None,
         self.active_view_mut()
             .promote_status_notice(history_interaction::NoticeKind::Failure);
     }
-    fn open_descendant_watch(&mut self) -> Vec<UiAction> {
+    fn open_descendant_watch(&mut self) -> Vec<UiAction<ClientOperation>> {
         let Some(root) = self.view().thread_id.clone() else {
             return self.command_error(i18n::local!(
                 self.config.ui.language,
@@ -5156,7 +5167,7 @@ cursor: None,
                 .open_watch(String::new(), Some(root), None),
         ]
     }
-    fn thread_key(&mut self, key: KeyEvent) -> Vec<UiAction> {
+    fn thread_key(&mut self, key: KeyEvent) -> Vec<UiAction<ClientOperation>> {
         let outcome = self.thread_browser.key(key);
         self.trim_bodies();
         match outcome {
@@ -5191,7 +5202,7 @@ cursor: None,
         self.active_view_mut()
             .project_viewport(layout, width, height)
     }
-    fn scroll(&mut self, amount: isize) -> Vec<UiAction> {
+    fn scroll(&mut self, amount: isize) -> Vec<UiAction<ClientOperation>> {
         let budget = usize::try_from(self.config.cache.layout_bytes).unwrap_or(usize::MAX);
         self.views
             .get_mut(&self.active)
@@ -6066,7 +6077,7 @@ mod help_copy_tests {
 pub fn run(
     config: &Config,
     actions: impl Into<actions::ActionSender>,
-    updates: Receiver<UiUpdate>,
+    updates: Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
 ) -> io::Result<UiExitReason> {
     let mut session = TerminalSession::enter()?;
     run_in_session(&mut session, config, actions, updates)
@@ -6162,7 +6173,7 @@ pub fn run_in_session(
     session: &mut TerminalSession,
     config: &Config,
     actions: impl Into<actions::ActionSender>,
-    updates: Receiver<UiUpdate>,
+    updates: Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
 ) -> io::Result<UiExitReason> {
     run_session(session, config, actions.into(), updates, None)
 }
@@ -6170,7 +6181,7 @@ pub fn run_in_session_with_termination(
     session: &mut TerminalSession,
     config: &Config,
     actions: impl Into<actions::ActionSender>,
-    updates: Receiver<UiUpdate>,
+    updates: Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
     termination: &termination::Termination,
 ) -> io::Result<UiExitReason> {
     run_session(session, config, actions.into(), updates, Some(termination))
@@ -6179,7 +6190,7 @@ fn run_session(
     session: &mut TerminalSession,
     config: &Config,
     actions: actions::ActionSender,
-    updates: Receiver<UiUpdate>,
+    updates: Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
     termination: Option<&termination::Termination>,
 ) -> io::Result<UiExitReason> {
     let requested_newline_keys = config.ui.newline_keys.clone();
@@ -7836,7 +7847,7 @@ mod layout_cache_tests {
             ui: &mut UiState,
             data_dir: &std::path::Path,
             thread: &str,
-            actions: &[UiAction],
+            actions: &[UiAction<ClientOperation>],
         ) {
             let Some(UiAction::SelectThread {
                 generation,
@@ -8318,7 +8329,11 @@ mod tool_refresh_tests {
             context_usage: None,
         }
     }
-    fn frame(ui: &UiState, read_revision: u64, facts: Option<ToolObservation>) -> UiUpdate {
+    fn frame(
+        ui: &UiState,
+        read_revision: u64,
+        facts: Option<ToolObservation>,
+    ) -> UiUpdate<ApiError, ContentFilterFacts> {
         UiUpdate::CurrentView {
             generation: ui.view().generation,
             details: details(),

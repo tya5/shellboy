@@ -1,6 +1,8 @@
 //! A transient canonical-code chooser hosted by the existing Details overlay.
 use super::*;
+use crate::client_operation::ClientOperation;
 use crate::shared::startup::UiLanguage;
+use shellboy_tui::ui_action::UiAction;
 
 fn block_label(language: UiLanguage, block: &CopyBlock) -> String {
     let sep = crate::ui::text_width::glyphs::separator();
@@ -62,7 +64,7 @@ impl Choices {
         request_id: u64,
         node_id: &str,
         result: Result<CopyOffer, String>,
-    ) -> Option<UiAction> {
+    ) -> Option<UiAction<ClientOperation>> {
         if self.cancel.is_cancelled()
             || self.blocks.is_some()
             || self.owner != Owner::of(view)
@@ -252,7 +254,7 @@ impl UiState {
                     .map(|node| node.node_id.clone())
             })
     }
-    pub(super) fn choose_code(&mut self, prefer: bool) -> Vec<UiAction> {
+    pub(super) fn choose_code(&mut self, prefer: bool) -> Vec<UiAction<ClientOperation>> {
         let Some(node_id) = self.copy_target() else {
             return self.command_error(i18n::local!(
                 self.config.ui.language,

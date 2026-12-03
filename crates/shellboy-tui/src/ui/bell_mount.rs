@@ -1,4 +1,5 @@
-use super::{Config, UiState, UiUpdate};
+use super::{Config, UiState};
+use shellboy_tui::ui_update::UiUpdate;
 use std::time::Instant;
 
 #[test]

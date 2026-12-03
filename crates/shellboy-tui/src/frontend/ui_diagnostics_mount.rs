@@ -1,11 +1,12 @@
 use crate::shared::startup::UiLanguage;
 use crate::ui::i18n;
 use shellboy_tui::ui_diagnostics::*;
+use shellboy_tui::ui_update::UiUpdate;
 
 #[test]
 fn frontend_copy_and_settings_diagnostics_render_in_the_selected_language() {
     use crate::ui::{
-        UiState, UiUpdate, draw,
+        UiState, draw,
         text_width::{self, UnicodeWidthStr},
     };
     use ratatui::{Terminal, backend::TestBackend};

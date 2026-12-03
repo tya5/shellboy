@@ -5,6 +5,7 @@ use shellboy::{
     ipc,
     protocol::{ApiError, ErrorCode, Origin, Response},
 };
+use shellboy_tui::ui_action::UiAction;
 use std::{io::IsTerminal, path::Path, process::ExitCode};
 
 fn print_error(error: ApiError, operation: Option<String>) -> ExitCode {
@@ -683,7 +684,7 @@ fn run_tui(cli: Cli, runtime: tokio::runtime::Runtime) -> ExitCode {
         std::process::exit(1);
     }
     if terminal_result.is_err() {
-        let _ = actions_send.try_send(shellboy::ui::UiAction::Quit);
+        let _ = actions_send.try_send(UiAction::Quit);
     }
     drop(actions_send);
     let result = runtime.block_on(bridge);

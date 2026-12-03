@@ -1,9 +1,11 @@
 use crate::{
     frontend::control_tests,
     protocol::DEFAULT_LIST_LIMIT,
-    ui::{UiAction, UiState, UiUpdate, actions},
+    ui::{UiState, actions},
 };
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+use shellboy_tui::ui_action::UiAction;
+use shellboy_tui::ui_update::UiUpdate;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 

@@ -3,6 +3,8 @@
 use crate::test_watchdog::watchdog;
 use serde_json::{Value, json};
 use shellboy::{app::DataOwner, control::Control, protocol::*};
+use shellboy_tui::ui_action::UiAction;
+use shellboy_tui::ui_update::UiUpdate;
 use std::{sync::Arc, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -2756,7 +2758,7 @@ async fn assert_background_notice(has_remaining_call: bool) {
         .await
         .unwrap();
     actions
-        .send(shellboy::ui::UiAction::Cancel {
+        .send(UiAction::Cancel {
             thread_id: accepted.thread_id.clone(),
         })
         .await
@@ -2772,8 +2774,8 @@ async fn assert_background_notice(has_remaining_call: bool) {
         crate::test_watchdog::watchdog("tests/runtime.rs: assert_background_notice", async {
             loop {
                 match updates_receive.try_recv() {
-                    Ok(update @ shellboy::ui::UiUpdate::Progress { .. }) => {
-                        if let shellboy::ui::UiUpdate::Progress {
+                    Ok(update @ UiUpdate::Progress { .. }) => {
+                        if let UiUpdate::Progress {
                             ref thread_id,
                             ref state,
                             ..
@@ -2794,7 +2796,7 @@ async fn assert_background_notice(has_remaining_call: bool) {
         .unwrap();
     ui.apply(stopped);
     assert_eq!(ui.view().state, "中断済み");
-    actions.send(shellboy::ui::UiAction::Quit).await.unwrap();
+    actions.send(UiAction::Quit).await.unwrap();
     crate::test_watchdog::watchdog("tests/runtime.rs: assert_background_notice", bridge)
         .await
         .unwrap()

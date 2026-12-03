@@ -1,7 +1,10 @@
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{Terminal, backend::TestBackend};
+use shellboy::client_operation::ClientOperation;
 use shellboy::shared::draft::{PasteFold, UiAttachment};
 use shellboy::{config::Config, ui::*};
+use shellboy_tui::ui_action::UiAction;
+use shellboy_tui::ui_update::UiUpdate;
 use unicode_width::UnicodeWidthStr;
 
 fn state() -> UiState {
@@ -11,7 +14,7 @@ fn state() -> UiState {
     ui.select_thread("composer-thread".into());
     ui
 }
-fn key(ui: &mut UiState, code: KeyCode) -> Vec<UiAction> {
+fn key(ui: &mut UiState, code: KeyCode) -> Vec<UiAction<ClientOperation>> {
     ui.event(Event::Key(KeyEvent::new(code, KeyModifiers::NONE)))
 }
 fn type_text(ui: &mut UiState, text: &str) {
@@ -37,7 +40,7 @@ fn screen(ui: &mut UiState, width: u16, height: u16) -> String {
         .collect::<Vec<_>>()
         .join("\n")
 }
-fn answer(ui: &mut UiState, action: &UiAction, item: Option<(u64, &str)>) {
+fn answer(ui: &mut UiState, action: &UiAction<ClientOperation>, item: Option<(u64, &str)>) {
     let UiAction::RecallInput {
         thread_id,
         generation,

@@ -1,11 +1,14 @@
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{Terminal, backend::TestBackend};
+use shellboy::client_operation::ClientOperation;
 use shellboy::shared::draft::{EditRequestTarget, UiAttachment, ViewAnchor};
 use shellboy::{
     config::{Config, Connection},
     protocol::{ApiError, ErrorCode},
     ui::*,
 };
+use shellboy_tui::ui_action::UiAction;
+use shellboy_tui::ui_update::UiUpdate;
 use std::path::PathBuf;
 use unicode_width::UnicodeWidthStr;
 fn screen_text(terminal: &Terminal<TestBackend>) -> String {
@@ -23,7 +26,7 @@ fn screen_text(terminal: &Terminal<TestBackend>) -> String {
     }
     out
 }
-fn command_action(action: &UiAction) -> &UiAction {
+fn command_action(action: &UiAction<ClientOperation>) -> &UiAction<ClientOperation> {
     match action {
         UiAction::SubmittedCommand { action, .. } | UiAction::ManagementIntent { action, .. } => {
             command_action(action)
@@ -31,7 +34,7 @@ fn command_action(action: &UiAction) -> &UiAction {
         action => action,
     }
 }
-fn preview_attempt(actions: &[UiAction]) -> u64 {
+fn preview_attempt(actions: &[UiAction<ClientOperation>]) -> u64 {
     actions
         .iter()
         .find_map(|action| match command_action(action) {
@@ -40,7 +43,7 @@ fn preview_attempt(actions: &[UiAction]) -> u64 {
         })
         .expect("index preview action")
 }
-fn command_actions(actions: &[UiAction]) -> Vec<UiAction> {
+fn command_actions(actions: &[UiAction<ClientOperation>]) -> Vec<UiAction<ClientOperation>> {
     actions
         .iter()
         .map(|action| command_action(action).clone())
@@ -94,7 +97,7 @@ fn state() -> UiState {
 fn key(code: KeyCode) -> Event {
     Event::Key(KeyEvent::new(code, KeyModifiers::NONE))
 }
-fn enter(ui: &mut UiState) -> Vec<UiAction> {
+fn enter(ui: &mut UiState) -> Vec<UiAction<ClientOperation>> {
     ui.event(key(KeyCode::Enter))
 }
 fn text(ui: &mut UiState, value: &str) {
@@ -102,7 +105,7 @@ fn text(ui: &mut UiState, value: &str) {
         ui.event(key(KeyCode::Char(ch)));
     }
 }
-fn sent(action: &[UiAction]) -> (String, u64) {
+fn sent(action: &[UiAction<ClientOperation>]) -> (String, u64) {
     match &action[0] {
         UiAction::Send {
             draft_id, revision, ..
@@ -1646,7 +1649,7 @@ fn typed_conversation_has_inline_markers_and_details_copy_full_urls_without_chan
     ] {
         let mut raw = body.clone();
         raw.tombstone_reason = Some("opaque reason".into());
-        match UiUpdate::original_page_localized(request_id, raw, language) {
+        match UiUpdate::<ApiError, shellboy::shared::content_filter::ContentFilterFacts>::original_page_localized(request_id, raw, language) {
             UiUpdate::OriginalPage {
                 request_id: id,
                 body: actual,
@@ -1964,7 +1967,7 @@ fn scroll_fixture(nodes: Vec<UiNode>, first: u64, total: u64) -> UiState {
     });
     ui
 }
-fn scroll_wheel(ui: &mut UiState, up: bool) -> Vec<UiAction> {
+fn scroll_wheel(ui: &mut UiState, up: bool) -> Vec<UiAction<ClientOperation>> {
     use crossterm::event::{MouseEvent, MouseEventKind};
     ui.event(Event::Mouse(MouseEvent {
         kind: if up {

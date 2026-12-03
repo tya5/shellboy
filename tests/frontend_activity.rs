@@ -5,6 +5,8 @@ use shellboy::{
     storage::DbWorker,
     ui::activity::ActivityPhase,
 };
+use shellboy_tui::ui_action::UiAction;
+use shellboy_tui::ui_update::UiUpdate;
 
 /// The footer's projection of what `thread.get` reports as `activity`.
 async fn thread_get_projection(store: &Store, thread: &str) -> Projection {
@@ -37,7 +39,7 @@ async fn automatic_reduction_summary_survives_later_failures_without_crossing_ge
     use serde_json::{Value, json};
     use shellboy::{
         protocol::{ApiError, ErrorCode},
-        ui::{UiState, UiUpdate},
+        ui::UiState,
     };
     let root = tempfile::tempdir().unwrap();
     let db = DbWorker::open(root.path().join("db")).await.unwrap();
@@ -270,12 +272,7 @@ async fn activity_uses_recorded_run_turn_attempt_priority_and_remains_read_only(
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn activity_delivery_observes_the_new_selection() {
-    use shellboy::{
-        app::DataOwner,
-        control::Control,
-        ipc::LocalServer,
-        ui::{UiAction, UiUpdate},
-    };
+    use shellboy::{app::DataOwner, control::Control, ipc::LocalServer};
     use std::time::Duration;
     let root = tempfile::tempdir().unwrap();
     let config = root.path().join("config.toml");
@@ -380,7 +377,7 @@ async fn wall_clock_changes_do_not_change_ui_observation_time_or_saved_shell_mea
         config::Config,
         history::text_of_payload,
         presentation,
-        ui::{self, UiNode, UiState, UiUpdate},
+        ui::{self, UiNode, UiState},
     };
     use std::time::{Duration, Instant};
     let root = tempfile::tempdir().unwrap();
@@ -497,12 +494,7 @@ async fn wall_clock_changes_do_not_change_ui_observation_time_or_saved_shell_mea
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn failed_activity_read_stops_the_real_frontend_with_storage_error() {
-    use shellboy::{
-        app::DataOwner,
-        control::Control,
-        ipc::LocalServer,
-        ui::{UiAction, UiUpdate},
-    };
+    use shellboy::{app::DataOwner, control::Control, ipc::LocalServer};
 
     let root = tempfile::tempdir().unwrap();
     let config = root.path().join("config.toml");
@@ -637,7 +629,7 @@ async fn human_model_failure_message_keeps_saved_error_and_does_not_guess_prefix
     let mut ui = shellboy::ui::UiState::new(&config, root.path().into());
     ui.select_thread("t".into());
     let snapshot = projection(&db).await.snapshot;
-    ui.apply(shellboy::ui::UiUpdate::Activity {
+    ui.apply(UiUpdate::Activity {
         thread_id: "t".into(),
         generation: ui.view().generation,
         epoch: 1,

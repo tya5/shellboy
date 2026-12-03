@@ -1,6 +1,10 @@
 //! Ephemeral conversation focus and bounded explicit tool previews. No I/O.
 use super::*;
+use crate::client_operation::ClientOperation;
 use history_items::{ItemRegion, Preview};
+use shellboy_tui::ui_action::UiAction;
+#[cfg(test)]
+use shellboy_tui::ui_update::UiUpdate;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum NoticeKind {
@@ -219,7 +223,10 @@ impl UiState {
         });
         self.dirty = true;
     }
-    pub(super) fn history_focus_key(&mut self, key: KeyEvent) -> Option<Vec<UiAction>> {
+    pub(super) fn history_focus_key(
+        &mut self,
+        key: KeyEvent,
+    ) -> Option<Vec<UiAction<ClientOperation>>> {
         let key = key_hints::readonly_key(key);
         if !self.composer_active() {
             return None;
@@ -352,7 +359,7 @@ impl UiState {
             _ => None,
         }
     }
-    fn follow_history_notice(&mut self) -> Option<Vec<UiAction>> {
+    fn follow_history_notice(&mut self) -> Option<Vec<UiAction<ClientOperation>>> {
         let item = self.selected_history_item()?;
         let notice = self
             .view()
@@ -446,7 +453,7 @@ impl UiState {
         }
         None
     }
-    pub(super) fn toggle_history_item(&mut self) -> Vec<UiAction> {
+    pub(super) fn toggle_history_item(&mut self) -> Vec<UiAction<ClientOperation>> {
         let Some(item) = self.selected_history_item() else {
             return vec![];
         };
@@ -464,7 +471,11 @@ impl UiState {
         }
         self.request_tool_preview(&item, true).into_iter().collect()
     }
-    fn request_tool_preview(&mut self, item: &ItemRegion, explicit: bool) -> Option<UiAction> {
+    fn request_tool_preview(
+        &mut self,
+        item: &ItemRegion,
+        explicit: bool,
+    ) -> Option<UiAction<ClientOperation>> {
         let needed = if explicit {
             self.view().items.needs_preview(&item.key, &item.outcome)
         } else {
@@ -586,7 +597,11 @@ impl UiState {
         self.dirty = true;
         true
     }
-    pub(super) fn open_history_details(&mut self, links: bool, original: bool) -> Vec<UiAction> {
+    pub(super) fn open_history_details(
+        &mut self,
+        links: bool,
+        original: bool,
+    ) -> Vec<UiAction<ClientOperation>> {
         let Some(item) = self.selected_history_item() else {
             self.details = Some(details::Details::new(self.view(), links));
             return vec![];
@@ -646,7 +661,11 @@ impl UiState {
         self.details = Some(details);
         action.into_iter().collect()
     }
-    pub(super) fn history_click(&mut self, column: u16, row: u16) -> Vec<UiAction> {
+    pub(super) fn history_click(
+        &mut self,
+        column: u16,
+        row: u16,
+    ) -> Vec<UiAction<ClientOperation>> {
         let Some(area) = self.view().navigation.scroll.area else {
             return vec![];
         };
@@ -799,7 +818,7 @@ mod tests {
             .unwrap();
         ui
     }
-    fn key(ui: &mut UiState, code: KeyCode) -> Vec<UiAction> {
+    fn key(ui: &mut UiState, code: KeyCode) -> Vec<UiAction<ClientOperation>> {
         ui.event(Event::Key(KeyEvent::new(code, KeyModifiers::NONE)))
     }
     fn screen_text(terminal: &Terminal<TestBackend>) -> String {

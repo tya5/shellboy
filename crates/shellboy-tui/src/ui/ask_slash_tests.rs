@@ -1,6 +1,7 @@
-use super::{UiAction, UiState};
+use super::UiState;
 use crate::{cli::Cli, config::Config, protocol::*};
 use clap::Parser;
+use shellboy_tui::ui_action::UiAction;
 
 #[tokio::test]
 async fn ask_slash_dispatches_the_cli_ask_command() {

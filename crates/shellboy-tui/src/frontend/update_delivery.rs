@@ -1,5 +1,9 @@
 //! One bounded, ordered UI outbox shared by the frontend and its finite workers.
 use super::*;
+use crate::protocol::ApiError;
+use crate::shared::content_filter::ContentFilterFacts;
+use shellboy_tui::ui_action::UiAction;
+use shellboy_tui::ui_update::UiUpdate;
 use std::{
     collections::{BTreeMap, VecDeque},
     sync::{
@@ -14,7 +18,7 @@ const ADMISSION_LIMIT: usize = 128;
 const LATEST_LIMIT: usize = 128;
 struct Item {
     sequence: u64,
-    value: UiUpdate,
+    value: UiUpdate<ApiError, ContentFilterFacts>,
 }
 #[derive(Default)]
 struct Pending {
@@ -24,24 +28,33 @@ struct Pending {
 }
 pub(super) trait UpdateTarget: Sync {
     #[allow(clippy::result_large_err)] // Preserve ownership on bounded-channel rejection, without allocation.
-    fn try_send(&self, value: UiUpdate) -> Result<(), std::sync::mpsc::TrySendError<UiUpdate>>;
+    fn try_send(
+        &self,
+        value: UiUpdate<ApiError, ContentFilterFacts>,
+    ) -> Result<(), std::sync::mpsc::TrySendError<UiUpdate<ApiError, ContentFilterFacts>>>;
     fn flush_pending(&self) {}
     /// None means buffered/delivered, Some retains ownership for lossless retry.
-    fn defer(&self, value: UiUpdate) -> Option<UiUpdate> {
+    fn defer(
+        &self,
+        value: UiUpdate<ApiError, ContentFilterFacts>,
+    ) -> Option<UiUpdate<ApiError, ContentFilterFacts>> {
         match self.try_send(value) {
             Ok(()) | Err(std::sync::mpsc::TrySendError::Disconnected(_)) => None,
             Err(std::sync::mpsc::TrySendError::Full(value)) => Some(value),
         }
     }
 }
-impl UpdateTarget for SyncSender<UiUpdate> {
+impl UpdateTarget for SyncSender<UiUpdate<ApiError, ContentFilterFacts>> {
     #[allow(clippy::result_large_err)] // Preserve ownership on bounded-channel rejection, without allocation.
-    fn try_send(&self, value: UiUpdate) -> Result<(), std::sync::mpsc::TrySendError<UiUpdate>> {
+    fn try_send(
+        &self,
+        value: UiUpdate<ApiError, ContentFilterFacts>,
+    ) -> Result<(), std::sync::mpsc::TrySendError<UiUpdate<ApiError, ContentFilterFacts>>> {
         SyncSender::try_send(self, value)
     }
 }
 struct Delivery {
-    raw: SyncSender<UiUpdate>,
+    raw: SyncSender<UiUpdate<ApiError, ContentFilterFacts>>,
     pending: Mutex<Pending>,
     closed: AtomicBool,
     ready: tokio::sync::Notify,
@@ -59,7 +72,7 @@ impl Clone for BufferedUpdates {
     }
 }
 impl BufferedUpdates {
-    pub(super) fn new(raw: SyncSender<UiUpdate>) -> Self {
+    pub(super) fn new(raw: SyncSender<UiUpdate<ApiError, ContentFilterFacts>>) -> Self {
         Self {
             worker: false,
             delivery: Arc::new(Delivery {
@@ -206,7 +219,10 @@ impl UpdateTarget for BufferedUpdates {
         self.flush();
     }
     #[allow(clippy::result_large_err)] // Preserve ownership on bounded-channel rejection, without allocation.
-    fn try_send(&self, value: UiUpdate) -> Result<(), std::sync::mpsc::TrySendError<UiUpdate>> {
+    fn try_send(
+        &self,
+        value: UiUpdate<ApiError, ContentFilterFacts>,
+    ) -> Result<(), std::sync::mpsc::TrySendError<UiUpdate<ApiError, ContentFilterFacts>>> {
         use std::sync::mpsc::TrySendError;
         #[cfg(test)]
         let _observed_attempt = {
@@ -275,7 +291,7 @@ impl UpdateTarget for BufferedUpdates {
         }
     }
 }
-fn latest_key(value: &UiUpdate) -> Option<String> {
+fn latest_key(value: &UiUpdate<ApiError, ContentFilterFacts>) -> Option<String> {
     Some(match value {
         UiUpdate::ProgramStatus(_) => "program_status".into(),
         UiUpdate::Status { thread_id, .. } => format!("status:{thread_id:?}"),
@@ -313,7 +329,10 @@ fn latest_key(value: &UiUpdate) -> Option<String> {
 }
 
 #[cfg(test)]
-pub(crate) fn test_outbox() -> (impl Fn(UiUpdate), impl Fn() -> UiUpdate) {
+pub(crate) fn test_outbox() -> (
+    impl Fn(UiUpdate<ApiError, ContentFilterFacts>),
+    impl Fn() -> UiUpdate<ApiError, ContentFilterFacts>,
+) {
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
     let outbox = BufferedUpdates::new(tx);
     let worker = outbox.worker();
@@ -329,7 +348,7 @@ pub(crate) fn test_outbox() -> (impl Fn(UiUpdate), impl Fn() -> UiUpdate) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn critical(request_id: u64) -> UiUpdate {
+    fn critical(request_id: u64) -> UiUpdate<ApiError, ContentFilterFacts> {
         UiUpdate::ThreadDeletion {
             request_id,
             args: ThreadDeleteArgs {

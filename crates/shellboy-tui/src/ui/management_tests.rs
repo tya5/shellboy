@@ -1,4 +1,9 @@
 use super::*;
+use crate::client_operation::ClientOperation;
+use crate::protocol::ApiError;
+use crate::shared::content_filter::ContentFilterFacts;
+use shellboy_tui::ui_action::UiAction;
+use shellboy_tui::ui_update::UiUpdate;
 
 fn fixture_cwd() -> PathBuf {
     if cfg!(windows) {
@@ -11,15 +16,15 @@ fn fixture_cwd() -> PathBuf {
 fn key(code: KeyCode) -> Event {
     Event::Key(KeyEvent::new(code, KeyModifiers::NONE))
 }
-fn context(action: &UiAction) -> ManagementContext {
+fn context(action: &UiAction<ClientOperation>) -> ManagementContext {
     match action {
         UiAction::SubmittedCommand { action, .. } => context(action),
         UiAction::ManagementIntent { context, .. } => context.clone(),
         _ => panic!("missing management display context: {action:?}"),
     }
 }
-fn preview_attempt(actions: &[UiAction]) -> u64 {
-    fn unwrap(action: &UiAction) -> Option<u64> {
+fn preview_attempt(actions: &[UiAction<ClientOperation>]) -> u64 {
+    fn unwrap(action: &UiAction<ClientOperation>) -> Option<u64> {
         match action {
             UiAction::SubmittedCommand { action, .. }
             | UiAction::ManagementIntent { action, .. } => unwrap(action),
@@ -37,7 +42,7 @@ fn request(ui: &mut UiState) -> ManagementContext {
     let actions = ui.event(key(KeyCode::Enter));
     context(&actions[0])
 }
-fn report(context: ManagementContext, title: &str) -> UiUpdate {
+fn report(context: ManagementContext, title: &str) -> UiUpdate<ApiError, ContentFilterFacts> {
     UiUpdate::ScopedManagement {
         context,
         update: Box::new(UiUpdate::StructuredManagement {
@@ -230,7 +235,7 @@ fn index_preview_is_invalidated_on_close_and_same_scope_reopening_but_not_detail
 #[test]
 fn operation_defaults_follow_fresh_activity_without_retargeting_an_open_form() {
     use super::activity::{ActivityPhase, ActivitySnapshot};
-    fn command(action: &UiAction) -> &Command {
+    fn command(action: &UiAction<ClientOperation>) -> &Command {
         match action {
             UiAction::ManagementIntent { action, .. }
             | UiAction::SubmittedCommand { action, .. } => command(action),
@@ -283,7 +288,7 @@ fn frame_content_and_status_navigation_do_not_depend_on_display_title() {
     let owner = request(&mut ui);
     ui.apply(report(owner, "翻訳済みの別タイトル"));
     let actions = ui.event(key(KeyCode::Char('r')));
-    fn follow(action: &UiAction) -> bool {
+    fn follow(action: &UiAction<ClientOperation>) -> bool {
         match action {
             UiAction::ManagementIntent { action, .. } => follow(action),
             UiAction::FollowManagement {
@@ -464,7 +469,7 @@ fn mutation_owner_survives_saved_draft_install_receipt_body_eviction_and_other_r
 
 #[test]
 fn received_list_opens_an_off_path_original_and_rejects_closed_list_results() {
-    fn owner(action: &UiAction) -> ManagementContext {
+    fn owner(action: &UiAction<ClientOperation>) -> ManagementContext {
         match action {
             UiAction::SubmittedCommand { action, .. } => owner(action),
             UiAction::ManagementIntent { context, .. } => context.clone(),
@@ -499,7 +504,7 @@ fn received_list_opens_an_off_path_original_and_rejects_closed_list_results() {
 
 #[test]
 fn recalled_return_to_slash_draft_uses_the_same_scope_and_respects_overlay_ownership() {
-    fn answer(ui: &mut UiState, request: &UiAction, item: Option<&str>) {
+    fn answer(ui: &mut UiState, request: &UiAction<ClientOperation>, item: Option<&str>) {
         let UiAction::RecallInput {
             thread_id,
             generation,
@@ -625,7 +630,7 @@ fn older_same_scope_preview_and_rejection_cannot_replace_new_attempt() {
     let old_action = first
         .iter()
         .find(|action| {
-            fn is_preview(action: &UiAction) -> bool {
+            fn is_preview(action: &UiAction<ClientOperation>) -> bool {
                 match action {
                     UiAction::SubmittedCommand { action, .. }
                     | UiAction::ManagementIntent { action, .. } => is_preview(action),

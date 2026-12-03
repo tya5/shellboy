@@ -1,7 +1,12 @@
+use crate::client_operation::ClientOperation;
+use crate::protocol::ApiError;
+use crate::shared::content_filter::ContentFilterFacts;
 use crate::{
     shared::draft::{DraftSnapshot, ViewAnchor},
-    ui::{UiAction, actions},
+    ui::actions,
 };
+use shellboy_tui::ui_action::UiAction;
+use shellboy_tui::ui_update::UiUpdate;
 
 #[test]
 fn unexpected_no_rows_is_not_reclassified_as_a_missing_ui_target() {
@@ -61,7 +66,7 @@ async fn missing_history_targets_are_local_errors_and_do_not_stop_other_runs() {
         .await
         .unwrap();
     assert!(
-        matches!(incoming.try_recv(),Ok(crate::ui::UiUpdate::History {thread_id,generation:7,append:true,..}) if thread_id=="thread")
+        matches!(incoming.try_recv(),Ok(UiUpdate::History {thread_id,generation:7,append:true,..}) if thread_id=="thread")
     );
     for target in ["missing", "thread"] {
         if target == "thread" {
@@ -116,7 +121,7 @@ async fn missing_history_targets_are_local_errors_and_do_not_stop_other_runs() {
     owner.shutdown().await.unwrap();
 }
 
-fn save(text: &str, revision: u64) -> UiAction {
+fn save(text: &str, revision: u64) -> UiAction<ClientOperation> {
     UiAction::SaveDraft {
         thread_id: "thread".into(),
         draft: DraftSnapshot {
@@ -488,12 +493,12 @@ async fn watch_detail_composes_saved_owner_facts_over_ipc() {
     assert!(
         !delivered
             .iter()
-            .any(|update| matches!(update, crate::ui::UiUpdate::BrowserPatchFailed { .. }))
+            .any(|update| matches!(update, UiUpdate::BrowserPatchFailed { .. }))
     );
     let patch = delivered
         .into_iter()
         .find_map(|update| match update {
-            crate::ui::UiUpdate::BrowserPatch { patch }
+            UiUpdate::BrowserPatch { patch }
                 if patch.rows.iter().any(|row| {
                     row.thread_id == "thread"
                         && row.activity == crate::activity::ActivityPhase::Completed
@@ -746,7 +751,6 @@ async fn normal_refresh_retires_only_the_observed_submission() {
     use crate::{
         ipc::{Invocation, LocalServer},
         protocol::{Command, DraftGetArgs, DraftState},
-        ui::UiUpdate,
     };
     use std::sync::{Arc, Mutex};
     use tokio::sync::{mpsc, oneshot};
@@ -812,7 +816,7 @@ async fn normal_refresh_retires_only_the_observed_submission() {
             .unwrap();
 
         async fn await_refresh(
-            incoming: &mut mpsc::Receiver<UiUpdate>,
+            incoming: &mut mpsc::Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
             operation: Option<&str>,
         ) -> (u64, Vec<crate::ui::SubmittedMessage>) {
             while let Some(update) = incoming.recv().await {
@@ -1115,7 +1119,7 @@ async fn recurring_management_reads_are_instance_fenced_without_fallback() {
     owner.shutdown().await.unwrap();
 }
 
-fn drain(updates: &std::sync::mpsc::Receiver<crate::ui::UiUpdate>) {
+fn drain(updates: &std::sync::mpsc::Receiver<UiUpdate<ApiError, ContentFilterFacts>>) {
     while updates.try_recv().is_ok() {}
 }
 
@@ -1124,7 +1128,7 @@ fn drain(updates: &std::sync::mpsc::Receiver<crate::ui::UiUpdate>) {
 // a test runtime busy with yield_now polling during filesystem/IPC shutdown.
 pub(super) async fn finish_bridge(
     mut bridge: tokio::task::JoinHandle<Result<(), crate::protocol::ApiError>>,
-    incoming: &std::sync::mpsc::Receiver<crate::ui::UiUpdate>,
+    incoming: &std::sync::mpsc::Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
 ) {
     let mut last_progress = None;
     let completed = crate::test_watchdog::watchdog("finish bridge", async {
@@ -1132,7 +1136,7 @@ pub(super) async fn finish_bridge(
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             while let Ok(update) = incoming.try_recv() {
-                if let crate::ui::UiUpdate::ShutdownProgress {
+                if let UiUpdate::ShutdownProgress {
                     elapsed_ms,
                     detail,
                     force_available,
@@ -1354,7 +1358,6 @@ async fn saturated_queue_quit_persists_prior_send_and_latest_snapshot_without_st
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn reserved_shutdown_choices_keep_the_existing_grace_wait_and_force_boundaries() {
-    use crate::ui::UiUpdate;
     let (sender, mut receiver) = actions::channel(1);
     sender
         .try_send(UiAction::RenderWidth { width: 20 })
@@ -1373,7 +1376,10 @@ async fn reserved_shutdown_choices_keep_the_existing_grace_wait_and_force_bounda
         )
         .await
     });
-    async fn progress(incoming: &std::sync::mpsc::Receiver<UiUpdate>, wanted: bool) {
+    async fn progress(
+        incoming: &std::sync::mpsc::Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
+        wanted: bool,
+    ) {
         crate::test_watchdog::watchdog("progress", async{
             loop {
                 while let Ok(update)=incoming.try_recv(){if matches!(update,UiUpdate::ShutdownProgress{force_available,..} if force_available==wanted){return;}}
@@ -1597,7 +1603,7 @@ async fn thread_stop_remains_available_at_full_receipt_budget_and_saves_outcomes
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn slash_queue_rejection_and_domain_error_recover_input_but_success_releases_it() {
-    use crate::ui::{UiState, UiUpdate};
+    use crate::ui::UiState;
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
     let (root, owner, control, server) = fixture().await;
     let (sender, receiver) = actions::channel(16);
@@ -1683,7 +1689,7 @@ async fn slash_queue_rejection_and_domain_error_recover_input_but_success_releas
 async fn send_preparation_failure_keeps_newer_input_and_the_original_snapshot() {
     use crate::{
         shared::draft::UiAttachment,
-        ui::{ReceiptStatus, UiState, UiUpdate},
+        ui::{ReceiptStatus, UiState},
     };
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
     let (root, owner, control, server) = fixture().await;
@@ -1913,7 +1919,9 @@ async fn seed_pinned_tool_history(control: &std::sync::Arc<crate::control::Contr
     }).await.unwrap();
 }
 
-fn request_pinned_history_navigation(ui: &mut crate::ui::UiState) -> Vec<UiAction> {
+fn request_pinned_history_navigation(
+    ui: &mut crate::ui::UiState,
+) -> Vec<UiAction<ClientOperation>> {
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
     let first = ui
         .view()
@@ -1946,10 +1954,7 @@ fn request_pinned_history_navigation(ui: &mut crate::ui::UiState) -> Vec<UiActio
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn changed_refreshes_a_pinned_tool_outside_the_latest_fifty_nodes_without_reloading_its_body()
 {
-    use crate::{
-        protocol::Command,
-        ui::{UiState, UiUpdate},
-    };
+    use crate::{protocol::Command, ui::UiState};
     let (root, owner, control, server) = fixture().await;
     seed_pinned_tool_history(&control).await;
     let mut ui = UiState::new(&control.store.config, root.path().into());
@@ -2144,11 +2149,11 @@ impl super::ClipboardBackend for UnusedClipboard {
 async fn stale_mutation_report_retains_authoritative_outcome_on_its_ui_owner() {
     use crate::{
         protocol::*,
-        ui::{ManagementContext, UiState, UiUpdate},
+        ui::{ManagementContext, UiState},
     };
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
-    fn request(ui: &mut UiState) -> (ManagementContext, UiAction) {
-        fn context(action: &UiAction) -> ManagementContext {
+    fn request(ui: &mut UiState) -> (ManagementContext, UiAction<ClientOperation>) {
+        fn context(action: &UiAction<ClientOperation>) -> ManagementContext {
             match action {
                 UiAction::SubmittedCommand { action, .. } => context(action),
                 UiAction::ManagementIntent { context, .. } => context.clone(),
@@ -2357,7 +2362,7 @@ impl super::ClipboardBackend for ScopeClipboard {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn copy_worker_preserves_raw_scope_budget_and_distinguishes_os_completion_from_terminal_request()
  {
-    use crate::ui::{CopyScope, UiUpdate};
+    use crate::ui::CopyScope;
     let (root, owner, control, server) = fixture_with_language("ja").await;
     let clipboard = std::sync::Arc::new(ScopeClipboard::default());
     let (sender, receiver) = actions::channel(16);
@@ -2586,7 +2591,7 @@ async fn quit_before_initial_draft_restore_cannot_mask_an_existing_saved_draft()
 async fn f8_usage_shows_the_wire_result_once_and_a_resubmission_reads_again() {
     use crate::{
         protocol::{Command, UsageGetArgs},
-        ui::{ManagementContext, UiUpdate},
+        ui::ManagementContext,
     };
     let (root, owner, control, server) = fixture().await;
     owner.db.call(|db|{
@@ -2628,7 +2633,7 @@ async fn f8_usage_shows_the_wire_result_once_and_a_resubmission_reads_again() {
     let known = "/model_attempts/completed/input_tokens/known_sum";
     assert_eq!(expected.pointer(known), Some(&serde_json::json!(10)));
     async fn shown(
-        incoming: &std::sync::mpsc::Receiver<UiUpdate>,
+        incoming: &std::sync::mpsc::Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
     ) -> Vec<crate::presentation::PresentationField> {
         crate::test_watchdog::watchdog("usage result", async {
             loop {
@@ -2833,7 +2838,7 @@ async fn ordinary_thread_selection_and_explicit_usage_return_their_scoped_result
         .unwrap();
         let mut found = false;
         while let Ok(update) = incoming.try_recv() {
-            if let crate::ui::UiUpdate::Thread { details, .. } = update {
+            if let UiUpdate::Thread { details, .. } = update {
                 assert!(!details.agents_path.is_empty());
                 found = true;
             }
@@ -2990,7 +2995,7 @@ async fn canonical_code_choices_read_past_a_page_but_never_copy_a_prefix_or_chan
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn pinned_history_navigation_keeps_a_required_window_after_a_newer_read() {
-    use crate::ui::{UiState, UiUpdate};
+    use crate::ui::UiState;
     let (root, owner, control, server) = fixture().await;
     seed_pinned_tool_history(&control).await;
     let mut legacy = UiState::new(&control.store.config, root.path().into());
@@ -3194,7 +3199,7 @@ mod db_stall;
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn recovery_enter_with_new_instructions_resumes_the_same_turn() {
     use crate::protocol::{Command, OperationTarget};
-    use crate::ui::{UiState, UiUpdate};
+    use crate::ui::UiState;
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
     let (root, owner, control, server) = fixture().await;
     let mut ui = UiState::new(&owner.loaded.config, root.path().into());
@@ -3392,7 +3397,7 @@ pub(super) async fn run_injected_client(
 pub(crate) async fn run_attached_fixture(
     control: std::sync::Arc<crate::control::Control>,
     actions: impl Into<actions::ActionReceiver>,
-    updates: std::sync::mpsc::SyncSender<crate::ui::UiUpdate>,
+    updates: std::sync::mpsc::SyncSender<UiUpdate<ApiError, ContentFilterFacts>>,
     cwd: std::path::PathBuf,
     owner: crate::app::DataOwner,
     server: crate::ipc::LocalServer,
@@ -3415,7 +3420,7 @@ pub(crate) async fn run_attached_fixture(
 pub(crate) async fn run_injected_fixture(
     control: std::sync::Arc<crate::control::Control>,
     actions: impl Into<actions::ActionReceiver>,
-    updates: std::sync::mpsc::SyncSender<crate::ui::UiUpdate>,
+    updates: std::sync::mpsc::SyncSender<UiUpdate<ApiError, ContentFilterFacts>>,
     cwd: std::path::PathBuf,
     owner: crate::app::DataOwner,
     server: crate::ipc::LocalServer,

@@ -1,10 +1,13 @@
 //! One active management response; bounded immutable detail pages, never JSON dumps.
+use crate::protocol::ApiError;
+use crate::shared::content_filter::ContentFilterFacts;
 use crate::{
     presentation::{self, PresentationField},
     protocol::*,
 };
 use crate::{shared::startup::UiLanguage, ui::i18n};
 use serde_json::Value;
+use shellboy_tui::ui_update::UiUpdate;
 use std::mem::size_of;
 
 /// The UI that issued an action, distinct from IDs referenced by that action.
@@ -32,13 +35,13 @@ impl NoticeOwner {
             .or_else(|| thread.map(|id| Self::Thread(id.into())))
             .or_else(|| draft.map(|id| Self::Draft(id.into())))
     }
-    pub(super) fn update(self, text: String) -> crate::ui::UiUpdate {
+    pub(super) fn update(self, text: String) -> UiUpdate<ApiError, ContentFilterFacts> {
         match self {
-            Self::Thread(thread_id) => crate::ui::UiUpdate::Status {
+            Self::Thread(thread_id) => UiUpdate::Status {
                 thread_id: Some(thread_id),
                 text,
             },
-            Self::Draft(draft_id) => crate::ui::UiUpdate::DraftStatus { draft_id, text },
+            Self::Draft(draft_id) => UiUpdate::DraftStatus { draft_id, text },
         }
     }
 }

@@ -4,6 +4,8 @@
 //! parameter names are bounded and sanitized before admission.
 use crate::config::Logging;
 use serde::{Deserialize, Serialize};
+#[cfg(test)]
+use shellboy_tui::ui_update::UiUpdate;
 use std::{
     fs::{File, OpenOptions},
     io::Write,
@@ -1569,7 +1571,7 @@ mod ui_history_tests {
         use crate::{
             config::Config,
             shared::draft::ViewAnchor,
-            ui::{UiNode, UiState, UiUpdate},
+            ui::{UiNode, UiState},
         };
         use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
         let root = tempfile::tempdir().unwrap();

@@ -1,10 +1,14 @@
+use shellboy::protocol::ApiError;
+use shellboy::shared::content_filter::ContentFilterFacts;
 use shellboy::{
     app::DataOwner,
     control::Control,
     ipc::{Invocation, LocalServer},
     protocol::Command,
-    ui::{RecalledPrompt, UiAction, UiUpdate},
+    ui::RecalledPrompt,
 };
+use shellboy_tui::ui_action::UiAction;
+use shellboy_tui::ui_update::UiUpdate;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -12,7 +16,7 @@ use std::sync::{
 use tokio::sync::mpsc;
 
 async fn recalled(
-    incoming: &mut mpsc::UnboundedReceiver<UiUpdate>,
+    incoming: &mut mpsc::UnboundedReceiver<UiUpdate<ApiError, ContentFilterFacts>>,
     expected_id: u64,
 ) -> Result<Option<RecalledPrompt>, String> {
     crate::test_watchdog::watchdog("tests/input_history_backend.rs: recalled", async {

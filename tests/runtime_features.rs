@@ -7,6 +7,7 @@ use shellboy::{
     control::{Control, EngineEvent},
     protocol::*,
 };
+use shellboy_tui::ui_update::UiUpdate;
 use std::{collections::VecDeque, sync::Arc, time::Duration};
 #[path = "runtime_features/compaction_failure_memory.rs"]
 mod compaction_failure_memory;
@@ -6616,7 +6617,7 @@ async fn content_filter_recovery_readback_and_real_ui_are_bilingual_and_keep_unk
                 for width in [80, 120] {
                     let mut ui = UiState::new(&control.store.config, root.path().into());
                     ui.select_thread(target.clone());
-                    ui.apply(shellboy::ui::UiUpdate::Activity {
+                    ui.apply(UiUpdate::Activity {
                         thread_id: target.clone(),
                         generation: ui.view().generation,
                         epoch: 1,

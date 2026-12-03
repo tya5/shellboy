@@ -1,11 +1,12 @@
 //! Thread-list presentation; previews use the same Markdown parser as history.
+use super::popup;
 use super::theme;
 use super::thread_patch::BrowserPatch;
 use super::watch::{
     BrowserMode, PreparedWatchDetail, WatchActionKind, WatchActionTarget, WatchPageInfo,
     WatchState, WatchSummary,
 };
-use super::{UiAction, popup};
+use crate::client_operation::ClientOperation;
 use crate::protocol::{ArchivedFilter, ThreadSummary};
 use crate::ui::text_width::UnicodeWidthStr;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
@@ -17,6 +18,9 @@ use ratatui::{
     widgets::{Block, Borders, Cell, Paragraph, Row, Table, TableState},
 };
 use shellboy_tui::markdown::plain_preview;
+use shellboy_tui::ui_action::UiAction;
+#[cfg(test)]
+use shellboy_tui::ui_update::UiUpdate;
 use std::{
     cell::{OnceCell, RefCell},
     collections::{BTreeMap, BTreeSet, VecDeque},
@@ -737,7 +741,7 @@ struct BrowserObservation {
 }
 pub(super) enum ThreadOutcome {
     None,
-    Load(Box<UiAction>),
+    Load(Box<UiAction<ClientOperation>>),
     Open(String),
     Delete(String),
     /// Archive (`true`) or unarchive (`false`) a Thread and its descendants.
@@ -975,7 +979,7 @@ impl ThreadBrowser {
         self.notice = None;
         self.notice_en = None;
     }
-    fn begin(&mut self, cursor: Option<String>) -> UiAction {
+    fn begin(&mut self, cursor: Option<String>) -> UiAction<ClientOperation> {
         self.filter_deadline = None;
         if cursor.is_none() {
             self.invalidate(None);
@@ -987,7 +991,10 @@ impl ThreadBrowser {
         }
         self.request(cursor)
     }
-    pub(super) fn take_filter_request(&mut self, now: Instant) -> Option<UiAction> {
+    pub(super) fn take_filter_request(
+        &mut self,
+        now: Instant,
+    ) -> Option<UiAction<ClientOperation>> {
         if !self.visible
             || self
                 .observed_scope
@@ -1012,7 +1019,7 @@ impl ThreadBrowser {
         self.filter_deadline
             .map(|deadline| deadline.saturating_duration_since(now))
     }
-    fn request(&self, cursor: Option<String>) -> UiAction {
+    fn request(&self, cursor: Option<String>) -> UiAction<ClientOperation> {
         UiAction::LoadThreads {
             cursor,
             filter: self.filter.clone(),
@@ -1170,7 +1177,7 @@ impl ThreadBrowser {
         filter: String,
         root: Option<String>,
         preferred: Option<String>,
-    ) -> UiAction {
+    ) -> UiAction<ClientOperation> {
         self.open_scope(BrowserMode::Watch, filter, root, vec![], preferred)
     }
     pub fn open(
@@ -1178,7 +1185,7 @@ impl ThreadBrowser {
         filter: String,
         drafts: Vec<ThreadSummary>,
         preferred: Option<String>,
-    ) -> UiAction {
+    ) -> UiAction<ClientOperation> {
         self.open_scope(BrowserMode::List, filter, None, drafts, preferred)
     }
     fn open_scope(
@@ -1188,7 +1195,7 @@ impl ThreadBrowser {
         root: Option<String>,
         drafts: Vec<ThreadSummary>,
         preferred: Option<String>,
-    ) -> UiAction {
+    ) -> UiAction<ClientOperation> {
         self.remember_scope_rows();
         self.watch.get_mut().close();
         self.visible = true;
@@ -1550,7 +1557,7 @@ impl ThreadBrowser {
                 .then_with(|| b.thread_id.cmp(&a.thread_id))
         });
     }
-    pub fn observe(&mut self, visible: bool) -> Option<UiAction> {
+    pub fn observe(&mut self, visible: bool) -> Option<UiAction<ClientOperation>> {
         let visible = visible && self.visible;
         if !visible {
             self.clear_watch_detail_scope();
@@ -6105,8 +6112,8 @@ mod archive_tests {
 
 #[cfg(test)]
 mod watch_integration_tests {
+    use super::super::UiState;
     use super::super::watch::{WatchActionKind, WatchDetail};
-    use super::super::{UiState, UiUpdate};
     use super::*;
     use crossterm::event::Event;
     fn row(id: &str, phase: crate::activity::ActivityPhase) -> ThreadSummary {
@@ -7090,7 +7097,7 @@ mod language_tests {
             else {
                 panic!("new root must be observed");
             };
-            ui.apply(crate::ui::UiUpdate::Descendants {
+            ui.apply(UiUpdate::Descendants {
                 generation,
                 read_sequence: 1,
                 counts: vec![super::super::watch::DescendantCount {
@@ -7110,7 +7117,7 @@ mod language_tests {
         }
         fn stale(ui: &mut UiState) {
             let generation = descendant_count(ui);
-            ui.apply(crate::ui::UiUpdate::Descendants {
+            ui.apply(UiUpdate::Descendants {
                 generation,
                 read_sequence: 2,
                 counts: vec![],

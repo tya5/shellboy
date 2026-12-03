@@ -1,4 +1,8 @@
 use super::*;
+use crate::protocol::ApiError;
+use crate::shared::content_filter::ContentFilterFacts;
+use shellboy_tui::ui_action::UiAction;
+use shellboy_tui::ui_update::UiUpdate;
 
 pub(super) fn assert_reason_and_event(
     db: &rusqlite::Connection,
@@ -203,7 +207,7 @@ async fn preparation_recovery_also_publishes_only_the_new_transition() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn frontend_delivers_background_and_child_recovery_without_selecting_them() {
-    use crate::ui::{UiAction, UiUpdate, actions};
+    use crate::ui::actions;
     let (root, owner, control, accepted) =
         preparation_tests::fixture("http://127.0.0.1:9/v1").await;
     let snapshot = preparation_tests::ready(&control, &accepted).await;
@@ -237,7 +241,9 @@ async fn frontend_delivers_background_and_child_recovery_without_selecting_them(
     recover(&control, &snapshot, error.clone(), None)
         .await
         .unwrap();
-    async fn expect_bell(incoming: &std::sync::mpsc::Receiver<UiUpdate>) {
+    async fn expect_bell(
+        incoming: &std::sync::mpsc::Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
+    ) {
         crate::test_watchdog::watchdog(
             "src/control/driver/recovery_notification_tests.rs: expect_bell",
             async {

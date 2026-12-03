@@ -11,7 +11,7 @@ pub fn apply(nodes: &mut [UiNode], markers: &[HistoryWindowCompaction]) {
             continue;
         };
         if node.presentation.kind == PresentationKind::Summary {
-            node.presentation.title = crate::presentation::compaction_marker::render(
+            node.presentation.title = crate::compaction_marker::render(
                 &marker.facts,
                 shellboy_protocol::startup::UiLanguage::Ja,
             );

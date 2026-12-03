@@ -1,8 +1,10 @@
 use crate::{
     frontend,
     protocol::{Command, ThreadDetails, ThreadGetArgs, ThreadSetArgs},
-    ui::{UiAction, UiState, UiUpdate, actions},
+    ui::{UiState, actions},
 };
+use shellboy_tui::ui_action::UiAction;
+use shellboy_tui::ui_update::UiUpdate;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn external_settings_notify_after_commit_and_refresh_metadata_without_resuming_recovery() {

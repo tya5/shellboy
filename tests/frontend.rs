@@ -1,12 +1,16 @@
 use crate::test_watchdog::watchdog;
+use shellboy::protocol::ApiError;
+use shellboy::shared::content_filter::ContentFilterFacts;
 use shellboy::{
     app::DataOwner,
     control::Control,
     frontend,
     ipc::LocalServer,
     shared::draft::{DraftSnapshot, ViewAnchor},
-    ui::{ReceiptStatus, UiAction, UiUpdate},
+    ui::ReceiptStatus,
 };
+use shellboy_tui::ui_action::UiAction;
+use shellboy_tui::ui_update::UiUpdate;
 
 // These legacy wording tests explicitly exercise Japanese UI; data stays original.
 fn japanese_ui_fixture_config(path: &std::path::Path) {
@@ -432,8 +436,8 @@ async fn work_overview_follows_the_saved_execution_to_get_and_raw_output() {
     attached.shutdown().await;
 }
 async fn next_update<T>(
-    receive: &mut std::sync::mpsc::Receiver<UiUpdate>,
-    mut select: impl FnMut(UiUpdate) -> Option<T>,
+    receive: &mut std::sync::mpsc::Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
+    mut select: impl FnMut(UiUpdate<ApiError, ContentFilterFacts>) -> Option<T>,
 ) -> T {
     watchdog("frontend synchronous update channel", async {
         loop {
@@ -455,8 +459,8 @@ async fn next_update<T>(
 }
 
 fn select_frontend_update<T>(
-    update: UiUpdate,
-    select: &mut impl FnMut(UiUpdate) -> Option<T>,
+    update: UiUpdate<ApiError, ContentFilterFacts>,
+    select: &mut impl FnMut(UiUpdate<ApiError, ContentFilterFacts>) -> Option<T>,
 ) -> Option<T> {
     match update {
         UiUpdate::SavedMessage {
@@ -484,8 +488,8 @@ fn select_frontend_update<T>(
 // Targeted state-driven receiver: the existing shared diagnostic budget is
 // unchanged, but no scheduler polling delay is part of progress.
 async fn next_state_update<T>(
-    receive: &mut std::sync::mpsc::Receiver<UiUpdate>,
-    mut select: impl FnMut(UiUpdate) -> Option<T>,
+    receive: &mut std::sync::mpsc::Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
+    mut select: impl FnMut(UiUpdate<ApiError, ContentFilterFacts>) -> Option<T>,
 ) -> T {
     crate::test_watchdog::receive_until(
         "frontend state update",
