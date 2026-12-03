@@ -3116,6 +3116,7 @@ dependencies = [
  "chrono",
  "crossterm",
  "libc",
+ "pulldown-cmark",
  "ratatui",
  "serde",
  "shellboy-protocol",
