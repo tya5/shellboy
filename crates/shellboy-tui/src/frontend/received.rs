@@ -1,5 +1,4 @@
 //! Read-only display of saved failed responses; never a model replay source.
-use super::native_history::DisplayLayout;
 use super::*;
 #[cfg(test)]
 use crate::history::display_source::received_body as body;
@@ -9,6 +8,7 @@ use crate::presentation::{EventClass, PresentationKind};
 use crate::shared::startup::UiLanguage;
 #[cfg(test)]
 use shellboy_tui::received_projection::ROLE;
+#[cfg(test)]
 pub(super) use shellboy_tui::received_projection::project;
 
 #[cfg(test)]

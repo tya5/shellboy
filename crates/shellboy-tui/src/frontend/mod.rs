@@ -4060,18 +4060,6 @@ impl NodePosition {
         }
     }
 }
-fn node_role(kind: &str) -> &'static str {
-    match kind {
-        "user" | "user_message" | "message" => "user",
-        "tool_result" => "tool",
-        "event" => "shellboy",
-        // The model's saved context line (#183); not a transcript row.
-        "context" => "context",
-        "summary" | "compact_summary" => "summary",
-        "spill" => "spill",
-        _ => "assistant",
-    }
-}
 fn image_acquisition_error(
     mut error: ApiError,
     language: crate::shared::startup::UiLanguage,
