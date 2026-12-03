@@ -6054,32 +6054,32 @@
     "reason": "Japanese ReceiptStatus label; the same exhaustive ReceiptStatus enum is rendered by receipt_english in English mode.",
     "source_tokens_sha256": "0836af43e77fd7106a5b95e7ef16d20c8cc18574b4136f91983fed865a1c1ed7"
   },
-  "crates/shellboy-tui/src/frontend/notices.rs:7f713b9b0bf08ff6:1": {
+  "crates/shellboy-tui/src/frontend/notice_projection.rs:7f713b9b0bf08ff6:1": {
     "category": "a",
     "reason": "Japanese fallback in NoticeText::text, consumed by Message::Text variants that provide the English Source result is unavailable projection. Re-reviewed for #276: child Run count/notice branches removed; this remaining shell/source or explicit Japanese Watch arm retains its existing English typed projection.",
     "source_tokens_sha256": "039d658f1151c29edb9541339bdfde9984175c435ed413d898da1f7b4e058413"
   },
-  "crates/shellboy-tui/src/frontend/notices.rs:f65ca4881c729da1:1": {
+  "crates/shellboy-tui/src/frontend/notice_projection.rs:f65ca4881c729da1:1": {
     "category": "a",
     "reason": "Japanese fallback in NoticeText::text, consumed by Message::Text variants that provide the English Call information is unavailable projection. Re-reviewed for #276: child Run count/notice branches removed; this remaining shell/source or explicit Japanese Watch arm retains its existing English typed projection.",
     "source_tokens_sha256": "34e0900016c267eb271ee09d4bb9fe8b35e47314187676c5d5f303ef56ff64be"
   },
-  "crates/shellboy-tui/src/frontend/notices.rs:c884e192dcebf635:1": {
+  "crates/shellboy-tui/src/frontend/notice_projection.rs:c884e192dcebf635:1": {
     "category": "a",
     "reason": "Japanese fallback in NoticeText::text, consumed by Message::CommandNotice; Text::NoticeCommandUnrecorded supplies English Command not recorded. Re-reviewed for #276: child Run count/notice branches removed; this remaining shell/source or explicit Japanese Watch arm retains its existing English typed projection.",
     "source_tokens_sha256": "42992204950aa4c9a4a915023f5297fd293a162c26243e8cf379fc48994ef3fe"
   },
-  "crates/shellboy-tui/src/frontend/notices.rs:c97c0f0010d7a143:1": {
+  "crates/shellboy-tui/src/frontend/notice_projection.rs:c97c0f0010d7a143:1": {
     "category": "a",
     "reason": "Japanese branch of CommandNotice background rendering; Message::CommandNotice has the English Background requested arm. Re-reviewed for #276: child Run count/notice branches removed; this remaining shell/source or explicit Japanese Watch arm retains its existing English typed projection.",
     "source_tokens_sha256": "3f06eb3ab1cd630601091a251be70545cf30a94b5f710c8bdfb309f6f7dbd174"
   },
-  "crates/shellboy-tui/src/frontend/notices.rs:75fe79c38dd167f9:1": {
+  "crates/shellboy-tui/src/frontend/notice_projection.rs:75fe79c38dd167f9:1": {
     "category": "a",
     "reason": "Japanese branch of CommandNotice background rendering; Message::CommandNotice has the English Background not requested arm. Re-reviewed for #276: child Run count/notice branches removed; this remaining shell/source or explicit Japanese Watch arm retains its existing English typed projection.",
     "source_tokens_sha256": "f15ef780efb40187662183d0a0d292dbc29b4ebd212f20a488b634fbff38f2b4"
   },
-  "crates/shellboy-tui/src/frontend/notices.rs:f7545ffa42521f23:1": {
+  "crates/shellboy-tui/src/frontend/notice_projection.rs:f7545ffa42521f23:1": {
     "category": "a",
     "reason": "Japanese branch of CommandNotice background rendering; Message::CommandNotice has the English Background request not recorded arm. Re-reviewed for #276: child Run count/notice branches removed; this remaining shell/source or explicit Japanese Watch arm retains its existing English typed projection.",
     "source_tokens_sha256": "12dd07a0b477d6848515403ba3c984d63e6ed11998e4efd4c133ebed4f705a7a"
