@@ -866,7 +866,7 @@ impl Animation {
     pub fn spinner(&self, now: Instant) -> Option<&'static str> {
         self.demand.filter(|demand| demand.spinner)?;
         let tenths = now.saturating_duration_since(self.origin).as_millis() / 100;
-        Some(super::motion::spinner_frame(tenths as usize))
+        Some(shellboy_tui::rows::spinner_frame(tenths as usize))
     }
     /// Whether the owned-work heading mark is in its dim half-period.
     /// At most one transition per second, on the section's seconds boundary.
