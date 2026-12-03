@@ -1,4 +1,6 @@
-use super::*;
+use crate::history::window_facts::tools::*;
+use crate::protocol::ErrorCode;
+use rusqlite::Connection;
 use serde_json::{Value, json};
 
 fn fixture() -> Connection {

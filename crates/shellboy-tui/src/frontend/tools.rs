@@ -8,8 +8,6 @@ pub(super) use crate::history_observation::tools::{apply_window, reset_observati
 use crate::protocol::ErrorCode;
 #[cfg(test)]
 use crate::{control::Control, protocol::ApiError};
-#[cfg(test)]
-use rusqlite::Connection;
 
 /// Resolve a saved source relation, never an execution borrowed by call ID alone.
 #[cfg(test)]
@@ -50,9 +48,6 @@ pub(super) async fn preview_source(
         .await
         .map_err(|error| error.into_api_error())
 }
-
-#[cfg(test)]
-mod tests;
 
 #[cfg(test)]
 mod identity_tests {
@@ -159,6 +154,3 @@ mod identity_tests {
         owner.shutdown().await.unwrap();
     }
 }
-
-#[cfg(test)]
-mod batch_tests;

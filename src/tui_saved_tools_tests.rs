@@ -1,13 +1,17 @@
-use super::*;
+use crate::control::Control;
+use crate::history::window_facts::tools::*;
+use crate::protocol::ApiError;
+use shellboy_tui::history_observation::tools::apply_window;
+mod batch_tests;
 use crate::app::DataOwner;
-use crate::history_node::UiNode;
-use crate::presentation;
-use crate::presentation::BlockKind;
 use serde_json::json;
+use shellboy_tui::history_node::UiNode;
+use shellboy_tui::presentation;
+use shellboy_tui::presentation::BlockKind;
 
 /// The native install path: the owner's window readers, then client apply.
 async fn enrich(control: &Control, nodes: &mut [UiNode]) -> Result<(), ApiError> {
-    crate::tui_runner::window_facts::apply_saved(
+    crate::tui_saved_window_fixture::apply_saved(
         control,
         nodes,
         shellboy_protocol::startup::UiLanguage::Ja,
