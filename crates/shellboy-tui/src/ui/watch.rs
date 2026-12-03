@@ -16,6 +16,74 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub fn saved_age(
+    value: Option<&str>,
+    observed_at: Instant,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Option<WatchAge> {
+    crate::live_work_model::age(value, now).map(|elapsed_base| WatchAge {
+        elapsed_base,
+        observed_at,
+        origin: WatchAgeOrigin::SavedTransition,
+        saved_at: value
+            .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+            .map(|t| t.with_timezone(&chrono::Utc)),
+    })
+}
+
+pub enum Parent {
+    Available(String),
+    Deleted,
+}
+
+pub fn parent_label(parent: Option<&Parent>, language: UiLanguage) -> String {
+    use crate::i18n::local;
+    match parent {
+        Some(Parent::Deleted) => local!(language, "削除済みの親", "Deleted parent").into(),
+        Some(Parent::Available(title)) => title.clone(),
+        None => local!(
+            language,
+            "親の名称は取得範囲外",
+            "Parent title outside retrieval limit"
+        )
+        .into(),
+    }
+}
+
+pub fn answer_label(
+    excerpt: Option<&str>,
+    truncated: bool,
+    has_answer: bool,
+    language: UiLanguage,
+) -> Option<String> {
+    use crate::i18n::local;
+    if let Some(excerpt) = excerpt {
+        Some(if truncated {
+            format!("{excerpt}…")
+        } else {
+            excerpt.into()
+        })
+    } else if truncated {
+        Some(
+            local!(
+                language,
+                "回答本文は取得範囲外（会話を開いて確認）",
+                "Answer outside retrieval limit (open conversation)"
+            )
+            .into(),
+        )
+    } else {
+        has_answer.then(|| {
+            local!(
+                language,
+                "回答本文は未取得（会話を開いて確認）",
+                "Answer not retrieved (open conversation)"
+            )
+            .into()
+        })
+    }
+}
+
 pub fn phase_label(phase: ActivityPhase, language: UiLanguage, full: bool) -> &'static str {
     if language == UiLanguage::Ja {
         return if full {
@@ -1324,6 +1392,40 @@ mod tests {
         });
         facts.prepare_in(UiLanguage::Ja)
     }
+    #[test]
+    fn detail_preview_preserves_saved_age_and_unavailable_labels() {
+        let now = chrono::DateTime::parse_from_rfc3339("2026-01-01T00:00:03Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+        let observed = Instant::now();
+        let age = saved_age(Some("2026-01-01T00:00:00Z"), observed, now).unwrap();
+        assert_eq!(age.observed_at, observed);
+        assert_eq!(age.elapsed_base, Duration::from_secs(3));
+        assert!(matches!(age.origin, WatchAgeOrigin::SavedTransition));
+        assert!(saved_age(Some("invalid"), observed, now).is_none());
+        assert_eq!(
+            parent_label(Some(&Parent::Deleted), UiLanguage::En),
+            "Deleted parent"
+        );
+        assert_eq!(
+            parent_label(None, UiLanguage::En),
+            "Parent title outside retrieval limit"
+        );
+        assert_eq!(
+            answer_label(Some("saved"), true, true, UiLanguage::En).as_deref(),
+            Some("saved…")
+        );
+        assert_eq!(
+            answer_label(None, true, true, UiLanguage::En).as_deref(),
+            Some("Answer outside retrieval limit (open conversation)")
+        );
+        assert_eq!(
+            answer_label(None, false, true, UiLanguage::En).as_deref(),
+            Some("Answer not retrieved (open conversation)")
+        );
+        assert_eq!(answer_label(None, false, false, UiLanguage::En), None);
+    }
+
     #[test]
     fn stopped_rows_name_saved_interruption_only() {
         let mut state = japanese_watch();
