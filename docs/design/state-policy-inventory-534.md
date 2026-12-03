@@ -9,7 +9,7 @@ Source-only snapshot: [Core main c9e7e8a](https://github.com/tya5/shellboy/tree/
 | F01 `data_dir` | TOML hand edit only; startup flags/env also select it | Next startup, subject to precedence; `config set` refuses to retarget an owner |
 | F02 `default_connection` | TOML hand edit / `config set` | Live adoption, then new root creation; existing IDs and child inheritance unchanged |
 | F03 `default_model` | TOML hand edit / `config set` | Like F02, not `thread set --model` |
-| F04 `extra_instructions` | Ordered TOML path list; hand edit / `config set` | Live adoption, then next fresh Turn's instruction snapshot, not a retry; unlike Thread AGENTS path this is owner-wide |
+| F04 Global instructions | Owner DB, written by `layer` commands; startup copies legacy `extra_instructions` once | Next fresh Turn, not a retry; the old TOML key is diagnostic-only |
 | F05 `connections.<name>` registry | TOML hand edit / `config set` add or unset the named object | Connection; running default and embedding entry cannot be removed. Other removed IDs may put a referencing Thread in recovery on its next Run |
 | C `api` | `connections.<name>.api` in TOML | Connection |
 | C `models.include` | `connections.<name>.models.include` in TOML | Connection |
@@ -142,7 +142,7 @@ Source-only snapshot: [Core main c9e7e8a](https://github.com/tya5/shellboy/tree/
 | X09 In-memory caches and pins | Core/TUI memory plus owner runtime pins where needed; reads, navigation, admission, eviction | Usable while retained; neither setting a cache budget nor eviction deletes saved history; not authoritative user storage |
 | X10 TUI resume anchor / follow-tail | Owner DB `view_state`, written by TUI through `draft.save` with view state | Reopen uses last saved view; distinct from unsaved in-memory viewport and from TUI startup preferences |
 | X11 Studio Guide preference | Studio config dir `guide-preference.json`; bridge `GET/POST /guide-preference` | Saved opt-out read by bridge/UI registration; absent means enabled. Not a Core config field and not the instruction pointer |
-| X12 Studio Guide pointer | Studio-owned file, separately registered as Core `extra_instructions` where supported | Bridge reconciliation uses public hash-checked config API, then F04/X03 rules apply; preference off is not removal of an existing pointer |
+| X12 Studio Guide pointer | Studio-owned file; older integrations registered it through `extra_instructions` | The owner migrates eligible legacy paths under F04; `config set` no longer accepts the old registration key. Preference off does not remove a persisted layer |
 | X13 Studio browser preferences | Browser local storage `shellboy-studio.prefs`; changed through Studio UI | Client reads on app load and applies edits locally; distinct from the bridge-owned Guide opt-out. [Browser store](https://github.com/tya5/shellboy-studio/blob/476be3abe7dd64651bccf334eb78e25d5c984bc1/web/app/main.ts) |
 | X14 Diagnostics and exported files | Diagnostic logs under selected data directory and explicit export destinations | Writer/app action creates output; retention/export policy is separate; neither is canonical settings or a resource edit |
 

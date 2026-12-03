@@ -1234,15 +1234,14 @@ still requires explicit `storage vacuum` to shrink; logical usage decreases as c
 Dry-run returns `counts_exact: true` and exact numeric projections, and can take time proportional to index size.
 The actual decision never calls these COUNT queries, even before its short write transaction.
 
-## #270 common instruction configuration and inspection
+## Global instructions and capture inspection
 
-The root configuration field `extra_instructions` is an ordered array of absolute UTF-8 file paths, default `[]`.
-`config.get` exposes it and hash-checked `config.set` accepts its replacement. Path/list validation occurs before
-writing; file readability and captured-content bounds are checked during Turn preparation. Runtime edits report
-`applied_to_running_owner: true`, `restart_required: false` for this field; independent mixed-field flags retain
-existing semantics. A hash-checked edit reconciles the loaded live values even if the file already matches.
-`written: false` with `applied_to_running_owner: true` means the owner changed without a disk write. Disk edits
-alone are not watched. Configuration success is not evidence that files exist or that consent was obtained.
+`layer` commands manage global instructions and apply to fresh Turns. A
+legacy `extra_instructions` list is copied at startup; a matching user-owned
+global file registration stays in place. `config.set` refuses the old key.
+`config.get` and owner-wide `status` report `extra_instructions_move` while
+the key remains. Do not treat a move notice as evidence that a file is readable.
+
 An unreadable or invalid common file is skipped, with `instruction_warnings: [{path,reason,hint}]` on Run status
 items and on `thread.get` for the latest Run (#377, v18). The field is omitted
 when empty, and warnings contain no captured content. `reason` is one of
@@ -1253,7 +1252,7 @@ or `invalid_utf8`. At most eight common files can be registered.
 after preparing common instructions. It omits bodies and is historical, not live file/config state. `thread request`
 also returns `instruction_sources` with extra metadata, `agents_path` and `local_present`, alongside the usual
 per-request item hashes/character counts. Request body output intentionally includes saved text. Saved source order
-matches the instruction-prefix order. No schema migration or new daemon task is required.
+matches the captured instruction order.
 
 #270 review correction: raw user AGENTS JSON is always literal text. Bundle representation uses a writer-owned
 persisted digest-kind namespace; no JSON field in a user file activates source decoding. `instruction_sources` omits

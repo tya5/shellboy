@@ -555,7 +555,7 @@ case-sensitive `*` and `?` wildcards; invalid patterns fail config validation.
 ## Configuration read and write (#266, 2026-11-07)
 
 `config.get`, `config.set` and `config.adopt` are owner operations; `config init` and `config check` stay standalone. `config.set` stages only the named edits against the current live generation. A hand edit is read-only until `config adopt --expected-hash HASH` explicitly publishes the file's live settings. Both publish under the existing write guard and hash fence. Readback distinguishes pending values and their application boundary.
-Credential values never leave the owner, `default_connection`, `default_model`, `extra_instructions` and non-embedding connection changes apply live (every other change, including the embedding connection, requires a restart) and there is no standalone edit path. See
+Credential values never leave the owner, `default_connection`, `default_model` and non-embedding connection changes apply live (every other change, including the embedding connection, requires a restart) and there is no standalone edit path. Shared instructions are owner-held global layers, not live TOML settings. See
 [config](config.md#reading-and-changing-through-the-owner-266) and
 [protocol](protocol.md#reading-and-changing-the-configuration-file-configget-configset-266).
 

@@ -88,3 +88,24 @@ impl MoveReceipt {
         })
     }
 }
+
+/// A validated contribution, or a diagnostic that requires no write.
+pub(crate) enum PreparedMove<T> {
+    Pending { path: String, hash: String, rows: T },
+    Settled(MoveReceipt),
+}
+
+impl<T> PreparedMove<T> {
+    pub(crate) fn contribute(
+        self,
+        insert: impl FnOnce(&str, &str, T) -> Result<(), crate::storage::StorageError>,
+    ) -> Result<MoveReceipt, crate::storage::StorageError> {
+        match self {
+            Self::Pending { path, hash, rows } => {
+                insert(&path, &hash, rows)?;
+                Ok(MoveReceipt::committed(path, hash))
+            }
+            Self::Settled(receipt) => Ok(receipt),
+        }
+    }
+}

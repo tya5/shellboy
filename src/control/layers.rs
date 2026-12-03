@@ -30,8 +30,11 @@ fn missing() -> ApiError {
     fail(ErrorCode::NotFound, "Instruction layer not found")
 }
 
+// Prefix is also the first stage of the paged global view.
+const STORED_LAYER_ORDER: &str = "moved_prefix DESC,layer_order,id,owner";
+
 pub(super) fn scoped_layers(db: &Connection, thread: Option<&str>) -> rusqlite::Result<Vec<Layer>> {
-    let mut stmt = db.prepare("SELECT id,owner,layer_order,source_json,registration_id FROM instruction_layer WHERE thread_id IS ?1 ORDER BY moved_prefix DESC,layer_order,id,owner")?;
+    let mut stmt = db.prepare(&format!("SELECT id,owner,layer_order,source_json,registration_id FROM instruction_layer WHERE thread_id IS ?1 ORDER BY {STORED_LAYER_ORDER}"))?;
     stmt.query_map([thread], read_layer)?.collect()
 }
 
@@ -353,7 +356,7 @@ fn layer_page(
                 let (order, id, owner) = after.map_or((i64::MIN, "", ""), |key| {
                     (key.1, key.2.as_str(), key.3.as_str())
                 });
-                let mut stmt = db.prepare_cached("SELECT id,owner,layer_order,source_json,registration_id FROM instruction_layer WHERE thread_id IS ?1 AND moved_prefix=?2 AND (layer_order,id,owner)>(?3,?4,?5) ORDER BY layer_order,id,owner LIMIT ?6").map_err(storage_failure)?;
+                let mut stmt = db.prepare_cached(&format!("SELECT id,owner,layer_order,source_json,registration_id FROM instruction_layer WHERE thread_id IS ?1 AND moved_prefix=?2 AND (layer_order,id,owner)>(?3,?4,?5) ORDER BY {STORED_LAYER_ORDER} LIMIT ?6")).map_err(storage_failure)?;
                 for row in stmt
                     .query_map(
                         params![thread, stage == Stage::Moved, order, id, owner, left as i64],

@@ -33,4 +33,10 @@ returns its normal `input_limit` with the notice in `error.details`.
 no longer lists it as a setting and, with owner-wide activity status, may
 report `extra_instructions_move` using the same typed diagnostic as Docs.
 `layer.list` displays moved paths as editable global registrations, not
-read-only `static` declarations. The move does not edit `config.toml`.
+read-only `static` declarations. A matching user-owned global file keeps its
+registration ID and position rather than appearing twice.
+
+Startup imports eligible Docs and instruction rows and their receipts in one
+owner database transaction. Invalid legacy input or a Docs budget refusal
+adds neither rows nor a receipt for that key; the other eligible key can still
+move. Existing receipts prevent replay. Startup does not edit `config.toml`.

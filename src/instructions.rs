@@ -82,16 +82,14 @@ impl<'a> ProjectLayer<&'a str> {
     }
 }
 
+fn valid_file_path(path: &std::path::Path) -> bool {
+    path.is_absolute() && path.to_str().is_some() && path.as_os_str().len() <= 4096
+}
+
 impl LayerSource {
     pub(crate) fn validate(&self) -> Result<(), &'static str> {
         match self {
-            Self::File { path }
-                if path.is_absolute()
-                    && path.to_str().is_some()
-                    && path.as_os_str().len() <= 4096 =>
-            {
-                Ok(())
-            }
+            Self::File { path } if valid_file_path(path) => Ok(()),
             Self::Text { text } if !text.trim().is_empty() && text.len() <= 4096 => Ok(()),
             Self::File { .. } => {
                 Err("Instruction file path must be absolute UTF-8 and at most 4096 bytes")
