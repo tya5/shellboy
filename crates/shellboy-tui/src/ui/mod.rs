@@ -13,6 +13,8 @@ use crate::ui_action::UiAction;
 use crate::ui_update::ReceiptStatus;
 use crate::ui_update::UiUpdate;
 mod autosave;
+#[cfg(test)]
+mod test_host;
 mod update_batch;
 
 use crate::presentation::{NodePresentation, PresentationField};

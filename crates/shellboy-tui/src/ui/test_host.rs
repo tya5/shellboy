@@ -1,0 +1,375 @@
+//! Synthetic facts for private UI tests, not a substitute for Core policy.
+use crate::host::{ConfigSlashAction, Host, ModelDefaults};
+use crate::operation_kind::{Context, FieldSeed, FormInput, FormSubmission, OpKind};
+use serde::de::DeserializeOwned;
+use shellboy_protocol::{
+    Command,
+    startup::{MotionMode, PaletteMode, UiLanguage},
+    states::ErrorCode,
+};
+use std::{convert::Infallible, future::Future, path::Path};
+
+pub(super) struct TestHost;
+
+#[derive(Clone)]
+pub(super) struct Facts {
+    pub(super) language: UiLanguage,
+    pub(super) send_key: String,
+    pub(super) newline_keys: Vec<String>,
+    pub(super) body_cache_bytes: u64,
+    pub(super) layout_cache_bytes: u64,
+    pub(super) motion: MotionMode,
+}
+
+impl Default for Facts {
+    fn default() -> Self {
+        Self {
+            language: UiLanguage::En,
+            send_key: "Enter".into(),
+            newline_keys: vec!["Ctrl+J".into(), "Shift+Enter".into()],
+            body_cache_bytes: 1_048_576,
+            layout_cache_bytes: 1_048_576,
+            motion: MotionMode::Off,
+        }
+    }
+}
+
+impl Host for TestHost {
+    type ClientOperation = Infallible;
+    type ContentFilterFacts = ();
+    type Config = Facts;
+    type Diagnostics = ();
+    type Error = Infallible;
+    type FormBuilder = ();
+    fn form_definition(
+        operation: OpKind,
+        context: &Context,
+    ) -> (Vec<FieldSeed>, Self::FormBuilder, bool, bool) {
+        let _ = (operation, context);
+        panic!("form_definition is not part of these UI-only fixtures")
+    }
+
+    fn build_form(
+        builder: Self::FormBuilder,
+        input: FormInput<'_>,
+    ) -> Result<FormSubmission<Self::ClientOperation>, String> {
+        let _ = (builder, input);
+        panic!("build_form is not part of these UI-only fixtures")
+    }
+
+    fn client_confirmation(
+        operation: &Self::ClientOperation,
+        language: shellboy_protocol::startup::UiLanguage,
+    ) -> crate::command_diagnostics::ClientConfirmation<'_> {
+        let _ = (operation, language);
+        panic!("client_confirmation is not part of these UI-only fixtures")
+    }
+
+    fn form_metadata(
+        input: FormInput<'_>,
+        selected: Option<&str>,
+        help: bool,
+    ) -> crate::operation_kind::FormMetadata {
+        let _ = (input, selected, help);
+        panic!("form_metadata is not part of these UI-only fixtures")
+    }
+
+    fn form_condition(
+        input: FormInput<'_>,
+    ) -> Result<shellboy_protocol::command_args::WaitCondition, String> {
+        let _ = input;
+        panic!("form_condition is not part of these UI-only fixtures")
+    }
+
+    fn record_ui_history(
+        diagnostics: &Self::Diagnostics,
+        trace: crate::ui_diagnostics::UiHistoryTrace,
+        thread_id: Option<String>,
+    ) {
+        let _ = (diagnostics, trace, thread_id);
+        panic!("record_ui_history is not part of these UI-only fixtures")
+    }
+
+    fn record_terminal_width(diagnostics: &Self::Diagnostics, width: Option<u8>) {
+        let _ = (diagnostics, width);
+        panic!("record_terminal_width is not part of these UI-only fixtures")
+    }
+
+    fn keyboard(config: &Self::Config) -> (&str, &[String]) {
+        (&config.send_key, &config.newline_keys)
+    }
+
+    fn language(config: &Self::Config) -> shellboy_protocol::startup::UiLanguage {
+        config.language
+    }
+
+    fn detect_palette(choice: shellboy_protocol::startup::PaletteMode) -> crate::theme::Palette {
+        crate::theme::Palette::from_capabilities(choice, false, true)
+    }
+
+    fn decode_draft_text(
+        text: &str,
+        attachments: Vec<shellboy_protocol::draft::UiAttachment>,
+    ) -> Result<String, String> {
+        let _ = (text, attachments);
+        panic!("decode_draft_text is not part of these UI-only fixtures")
+    }
+
+    fn palette_mode(config: &Self::Config) -> shellboy_protocol::startup::PaletteMode {
+        let _ = config;
+        PaletteMode::Dark
+    }
+
+    fn describe_calls(config: &Self::Config) -> bool {
+        let _ = config;
+        false
+    }
+
+    fn live_work_rows(config: &Self::Config) -> usize {
+        let _ = config;
+        3
+    }
+
+    fn held_input_rows(config: &Self::Config) -> usize {
+        let _ = config;
+        3
+    }
+
+    fn awaiting_human_rows(config: &Self::Config) -> usize {
+        let _ = config;
+        1
+    }
+
+    fn paste_fold_chars(config: &Self::Config) -> usize {
+        let _ = config;
+        1_000
+    }
+
+    fn paste_fold_lines(config: &Self::Config) -> usize {
+        let _ = config;
+        3
+    }
+
+    fn help_cache_limits(config: &Self::Config) -> [u64; 4] {
+        [
+            config.body_cache_bytes,
+            config.layout_cache_bytes,
+            4_194_304,
+            8_388_608,
+        ]
+    }
+
+    fn thread_details_label(language: shellboy_protocol::startup::UiLanguage) -> String {
+        match language {
+            UiLanguage::En => "Fixture conversation",
+            UiLanguage::Ja => "会話の確認",
+        }
+        .into()
+    }
+
+    fn draft_bytes(config: &Self::Config) -> u64 {
+        let _ = config;
+        1_048_576
+    }
+
+    fn body_cache_bytes(config: &Self::Config) -> u64 {
+        config.body_cache_bytes
+    }
+
+    fn layout_cache_bytes(config: &Self::Config) -> u64 {
+        config.layout_cache_bytes
+    }
+
+    fn clean_redraw(config: &Self::Config) -> bool {
+        let _ = config;
+        false
+    }
+
+    fn max_fps(config: &Self::Config) -> u32 {
+        let _ = config;
+        30
+    }
+
+    fn motion_enabled(config: &Self::Config) -> bool {
+        config.motion == MotionMode::On
+    }
+
+    fn bell_enabled(config: &Self::Config) -> bool {
+        let _ = config;
+        false
+    }
+
+    fn program_status_enabled(config: &Self::Config) -> bool {
+        let _ = config;
+        false
+    }
+
+    fn program_status_forced(config: &Self::Config) -> bool {
+        let _ = config;
+        false
+    }
+
+    fn welcome_setup(
+        config: &Self::Config,
+        connection: Option<&str>,
+        model: Option<&str>,
+    ) -> (crate::setup_report::SetupReport, &'static str) {
+        let _ = (config, connection, model);
+        (
+            crate::setup_report::SetupReport {
+                config_path: None,
+                config_file_present: false,
+                data_dir: None,
+                missing: Vec::new(),
+                credential_env: None,
+                credential_set: None,
+                precedence: String::new(),
+                next: String::new(),
+            },
+            "",
+        )
+    }
+
+    fn config_paths(config: &Self::Config) -> (Option<&Path>, Option<&Path>) {
+        let _ = config;
+        (None, None)
+    }
+
+    fn model_defaults(config: &Self::Config) -> ModelDefaults {
+        let _ = config;
+        ModelDefaults {
+            connection: None,
+            model: None,
+            effort: None,
+        }
+    }
+
+    fn configured_connection(config: &Self::Config, name: Option<&str>) -> Option<String> {
+        let _ = (config, name);
+        None
+    }
+
+    fn context_threshold(config: &Self::Config, name: Option<&str>, thread: Option<u64>) -> u64 {
+        let _ = (config, name);
+        thread.unwrap_or(0)
+    }
+
+    fn filter_retained_bytes(facts: &Self::ContentFilterFacts) -> usize {
+        let _ = facts;
+        panic!("filter_retained_bytes is not part of these UI-only fixtures")
+    }
+
+    fn filter_reason(facts: &Self::ContentFilterFacts) -> Option<&serde_json::Value> {
+        let _ = facts;
+        panic!("filter_reason is not part of these UI-only fixtures")
+    }
+
+    fn filter_verdicts(
+        facts: &Self::ContentFilterFacts,
+    ) -> impl Iterator<Item = (&str, Option<&serde_json::Value>)> + Clone {
+        let _ = facts;
+        std::iter::empty()
+    }
+
+    fn is_content_filter(facts: &Self::ContentFilterFacts) -> bool {
+        let _ = facts;
+        panic!("is_content_filter is not part of these UI-only fixtures")
+    }
+
+    fn attempt_input_bytes(saved: &str) -> Option<(u64, [u64; 13])> {
+        let _ = saved;
+        panic!("attempt_input_bytes is not part of these UI-only fixtures")
+    }
+
+    fn error_details(error: &Self::Error) -> String {
+        let _ = error;
+        panic!("error_details is not part of these UI-only fixtures")
+    }
+
+    fn error_message(error: &Self::Error) -> &str {
+        let _ = error;
+        panic!("error_message is not part of these UI-only fixtures")
+    }
+
+    fn error_code(error: &Self::Error) -> ErrorCode {
+        let _ = error;
+        panic!("error_code is not part of these UI-only fixtures")
+    }
+
+    fn stored_recovery_message(reason: &str) -> Option<String> {
+        let _ = reason;
+        panic!("stored_recovery_message is not part of these UI-only fixtures")
+    }
+
+    fn unknown_archive(error: &Self::Error) -> Option<Option<&str>> {
+        let _ = error;
+        panic!("unknown_archive is not part of these UI-only fixtures")
+    }
+
+    fn deletion_uncertain(error: &Self::Error) -> bool {
+        let _ = error;
+        panic!("deletion_uncertain is not part of these UI-only fixtures")
+    }
+
+    fn json_retained_bytes(value: &serde_json::Value) -> usize {
+        let _ = value;
+        panic!("json_retained_bytes is not part of these UI-only fixtures")
+    }
+
+    fn operation_notice_error_bytes(error: &Self::Error) -> usize {
+        let _ = error;
+        panic!("operation_notice_error_bytes is not part of these UI-only fixtures")
+    }
+
+    fn deletion_error_bytes(error: &Self::Error) -> usize {
+        let _ = error;
+        panic!("deletion_error_bytes is not part of these UI-only fixtures")
+    }
+
+    fn error(code: ErrorCode, message: &'static str) -> Self::Error {
+        let _ = (code, message);
+        panic!("error is not part of these UI-only fixtures")
+    }
+
+    fn config_slash(argument: &str) -> Result<ConfigSlashAction, String> {
+        let _ = argument;
+        panic!("config_slash is not part of these UI-only fixtures")
+    }
+
+    fn config_check() -> Self::ClientOperation {
+        panic!("config_check is not part of these UI-only fixtures")
+    }
+
+    fn slash_path(
+        argument: &str,
+        cwd: &Path,
+    ) -> Result<(std::path::PathBuf, String), &'static str> {
+        let _ = (argument, cwd);
+        panic!("slash_path is not part of these UI-only fixtures")
+    }
+
+    fn ask_slash(argument: &str) -> Result<Command, String> {
+        let _ = argument;
+        panic!("ask_slash is not part of these UI-only fixtures")
+    }
+
+    fn scheduled_work_slash(text: &str) -> Result<Command, String> {
+        let _ = text;
+        panic!("scheduled_work_slash is not part of these UI-only fixtures")
+    }
+
+    fn selected_call<T: DeserializeOwned>(
+        data_dir: &Path,
+        instance: &str,
+        command: Command,
+    ) -> impl Future<Output = Result<T, Self::Error>> + Send {
+        let _ = (data_dir, instance, command);
+        async { panic!("owner transport is not a UI-only fixture") }
+    }
+
+    fn projection_work<T: Send + 'static>(
+        work: impl FnOnce() -> T + Send + 'static,
+    ) -> impl Future<Output = Result<T, Self::Error>> + Send {
+        async move { Ok(work()) }
+    }
+}

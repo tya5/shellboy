@@ -1,10 +1,11 @@
 use shellboy_protocol::startup::UiLanguage;
+use crate::ui::test_host::{Facts, TestHost};
 
 /// Register a synthetic UI-only screen and its essential translated phrases.
 /// Stage B screens reuse the same sizes, terminal policies and border checks.
 #[cfg(test)]
 pub(super) fn verify_screen(
-    configure: fn(&mut super::UiState),
+    configure: fn(&mut super::UiState<TestHost>),
     expected: fn(UiLanguage) -> &'static [&'static str],
 ) {
     use crate::ui::text_width::UnicodeWidthStr;
@@ -13,8 +14,8 @@ pub(super) fn verify_screen(
         crate::ui::text_width::set_terminal_width(observed);
         for width in [80, 120] {
             for language in [UiLanguage::En, UiLanguage::Ja] {
-                let mut config = crate::config::Config::default();
-                config.ui.language = language;
+                let mut config = Facts::default();
+                config.language = language;
                 let mut ui = super::UiState::new(&config, std::path::PathBuf::new());
                 configure(&mut ui);
                 let mut terminal = Terminal::new(TestBackend::new(width, 30)).unwrap();
