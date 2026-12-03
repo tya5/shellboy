@@ -472,3 +472,6 @@ pub(crate) fn detect_palette(
         && (term.contains("256color") || matches!(color.as_str(), "truecolor" | "24bit"));
     shellboy_tui::theme::Palette::from_capabilities(choice, no_color, rich)
 }
+
+#[cfg(test)]
+mod form_tests;

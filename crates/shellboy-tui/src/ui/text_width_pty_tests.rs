@@ -1,5 +1,8 @@
 //! Disposable PTY: the real session draws before any terminal reply is sent.
 use super::*;
+
+#[path = "../../../../tests/support/watchdog.rs"]
+mod watchdog;
 use std::{
     fs::File,
     io::{Read, Write},
@@ -16,22 +19,25 @@ fn probe_fixture() {
     if std::env::var_os(FIXTURE).is_none() {
         return;
     }
-    let mut session = crate::tui_terminal::TerminalSession::enter().unwrap();
+    let mut session = Session::enter(None, None).unwrap();
     session
-        .inner
         .terminal
         .draw(|frame| {
             frame.render_widget(Paragraph::new("FIRST_FRAME_WITHOUT_REPLIES"), frame.area());
         })
         .unwrap();
     eprintln!("FRAME_WRITTEN");
-    assert_eq!(session.width_observation(), None);
+    assert_eq!(session.capabilities.width_observation, None);
     let mut typed = String::new();
     let mut pasted = String::new();
-    let deadline = crate::test_watchdog::Deadline::new("terminal capability input");
+    let deadline = watchdog::Deadline::new("terminal capability input");
     loop {
         assert!(!deadline.expired(), "input stalled: {typed:?}");
-        if let Some(event) = session.poll_input(Duration::from_millis(25)).unwrap() {
+        if let Some(event) = session
+            .capabilities
+            .poll(Duration::from_millis(25), &session._guard, |_| {})
+            .unwrap()
+        {
             match event {
                 Event::Key(KeyEvent {
                     code: KeyCode::Char('q'),
@@ -48,8 +54,7 @@ fn probe_fixture() {
     }
     eprintln!(
         "PROBE_RESULT={:?};KEYBOARD={};TYPED={typed:?};PASTE={pasted:?}",
-        session.width_observation(),
-        session.inner.capabilities.keyboard_enabled
+        session.capabilities.width_observation, session.capabilities.keyboard_enabled
     );
 }
 
@@ -106,7 +111,7 @@ fn run_fixture(replies: &[u8]) -> String {
     }
     let mut child = command.spawn().unwrap();
     drop(slave);
-    let deadline = crate::test_watchdog::Deadline::new("capability PTY child");
+    let deadline = watchdog::Deadline::new("capability PTY child");
     let mut output = Vec::new();
     let mut sent = false;
     loop {

@@ -53,6 +53,33 @@ fn command_actions(actions: &[UiAction<ClientOperation>]) -> Vec<UiAction<Client
 }
 
 #[test]
+fn operation_form_help_and_submission_use_native_catalogue() {
+    use shellboy::protocol::Command;
+    use shellboy_protocol::startup::UiLanguage;
+
+    let mut config = Config::default();
+    config.ui.language = UiLanguage::Ja;
+    let mut ui = UiState::<shellboy::tui_terminal::Native>::new(&config, cwd());
+    let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    ui.insert("/operations", false);
+    assert!(enter(&mut ui).is_empty());
+    terminal.draw(|frame| draw(frame, &mut ui)).unwrap();
+    let legend = screen_text(&terminal);
+    assert!(legend.contains("[変更]保存"), "{legend}");
+    assert!(legend.contains("[制御]処理"), "{legend}");
+
+    text(&mut ui, "index probe");
+    assert!(enter(&mut ui).is_empty());
+    ui.event(key(KeyCode::F(1)));
+    terminal.draw(|frame| draw(frame, &mut ui)).unwrap();
+    let help = screen_text(&terminal);
+    assert!(help.contains("shellboy index probe"), "{help}");
+    ui.event(key(KeyCode::Esc));
+    let actions = enter(&mut ui);
+    assert!(command_actions(&actions).iter().any(|action| matches!(action, UiAction::Command(Command::IndexProbe(args)) if args.dimensions.is_none())), "{actions:?}");
+}
+
+#[test]
 fn argumentless_restore_edits_only_the_current_saved_threads_input_range() {
     use shellboy::protocol::{Command, ContextEditAction, ContextEditArgs};
     let mut ui = state();
