@@ -681,7 +681,7 @@ pub struct UiState {
     next_fold: u64,
     deferred_actions: Vec<UiAction<ClientOperation>>,
     terminal_requests: Vec<Vec<u8>>,
-    program_status_pending: Option<crate::program_status::Snapshot>,
+    program_status_pending: Option<shellboy_tui::program_status::Snapshot>,
     program_status_seen: Option<(String, String)>,
     layout_cache: HistoryLayoutCache,
     layout_frame: Option<Instant>,
@@ -6219,7 +6219,9 @@ fn run_session(
     let mut selecting = false;
     let mut last_save = Instant::now();
     let mut detached = false;
-    let mut program_status = crate::program_status::Publisher::new(config.ui.program_status);
+    let mut program_status = shellboy_tui::program_status::Publisher::new(
+        config.ui.program_status == crate::config::ProgramStatus::On,
+    );
     loop {
         if termination.is_some_and(termination::Termination::forced) {
             return Ok(UiExitReason::Forced);
