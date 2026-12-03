@@ -258,9 +258,15 @@ async fn native_preview_is_scoped_answer_only_and_instance_fenced() {
     assert!(selected.record(0, "synthetic reasoning", true));
     assert!(selected.record(19, "visible answer", false));
     selected.received(std::time::Instant::now());
-    let page = super::wait_scoped(data_dir, instance, None, false, Some("thread".into()))
-        .await
-        .unwrap();
+    let page = shellboy_tui::selected_events::wait_scoped::<crate::tui_terminal::Native>(
+        data_dir,
+        instance,
+        None,
+        false,
+        Some("thread".into()),
+    )
+    .await
+    .unwrap();
     let attempts = page.live_text.unwrap();
     assert_eq!(attempts.len(), 1);
     assert_eq!(attempts[0].thread_id, "thread");
@@ -268,9 +274,15 @@ async fn native_preview_is_scoped_answer_only_and_instance_fenced() {
     assert!(attempts[0].receive_age_ms.is_some());
     assert_eq!(attempts[0].deltas.len(), 1);
     assert_eq!(attempts[0].deltas[0].text, "visible answer");
-    let error = super::wait_scoped(data_dir, "wrong-owner", None, false, Some("thread".into()))
-        .await
-        .unwrap_err();
+    let error = shellboy_tui::selected_events::wait_scoped::<crate::tui_terminal::Native>(
+        data_dir,
+        "wrong-owner",
+        None,
+        false,
+        Some("thread".into()),
+    )
+    .await
+    .unwrap_err();
     assert_eq!(error.code, crate::protocol::ErrorCode::ProtocolMismatch);
     drop(selected);
     drop(hidden);
