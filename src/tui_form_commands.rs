@@ -1,4 +1,5 @@
 use super::*;
+use crate::shared::operations::CompactMode;
 
 impl Form {
     pub(super) fn effect(&self) -> Effect {
