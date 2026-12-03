@@ -56,6 +56,47 @@ impl Message {
     }
 }
 
+/// Use on synthetic UI-only fixtures, not on cells containing user/model text.
+#[cfg(any(test, feature = "width-test-support"))]
+pub fn assert_invariant_ui_symbols(buffer: &ratatui::buffer::Buffer, policy: Option<u8>) {
+    use unicode_width::UnicodeWidthChar;
+    // Only the five pre-#139 Markdown alert icons are accepted, and only
+    // under the measured-narrow policy. The renderer checks their real width.
+    crate::text_width::set_terminal_width(Some(1));
+    let alerts = [
+        tui_markdown::AlertKind::Note,
+        tui_markdown::AlertKind::Tip,
+        tui_markdown::AlertKind::Important,
+        tui_markdown::AlertKind::Warning,
+        tui_markdown::AlertKind::Caution,
+    ]
+    .map(crate::text_width::glyphs::alert_icon);
+    crate::text_width::set_terminal_width(policy);
+    for cell in &buffer.content {
+        if policy == Some(1) && alerts.contains(&cell.symbol()) {
+            continue;
+        }
+        for value in cell.symbol().chars() {
+            assert!(
+                !matches!(value, '\u{fe0f}' | '\u{200d}')
+                    && !('\u{1f000}'..='\u{1faff}').contains(&value)
+                    && !crate::text_width::is_emoji_variation_base(value),
+                "emoji in generated UI symbol {value:?}"
+            );
+            crate::text_width::set_terminal_width(Some(1));
+            let narrow = value.width();
+            crate::text_width::set_terminal_width(Some(2));
+            let wide = value.width_cjk();
+            assert!(
+                narrow == wide
+                    || (policy == Some(1) && "·├└─│→…↑↓←┌┐┘┤┬┴┼●■█—–×≥┊".contains(value)),
+                "ambiguous UI symbol {value:?} under {policy:?}"
+            );
+        }
+    }
+    crate::text_width::set_terminal_width(policy);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -145,45 +186,4 @@ mod tests {
             "1 件の会話を削除しました"
         );
     }
-}
-
-/// Use on synthetic UI-only fixtures, not on cells containing user/model text.
-#[cfg(any(test, feature = "width-test-support"))]
-pub fn assert_invariant_ui_symbols(buffer: &ratatui::buffer::Buffer, policy: Option<u8>) {
-    use unicode_width::UnicodeWidthChar;
-    // Only the five pre-#139 Markdown alert icons are accepted, and only
-    // under the measured-narrow policy. The renderer checks their real width.
-    crate::text_width::set_terminal_width(Some(1));
-    let alerts = [
-        tui_markdown::AlertKind::Note,
-        tui_markdown::AlertKind::Tip,
-        tui_markdown::AlertKind::Important,
-        tui_markdown::AlertKind::Warning,
-        tui_markdown::AlertKind::Caution,
-    ]
-    .map(crate::text_width::glyphs::alert_icon);
-    crate::text_width::set_terminal_width(policy);
-    for cell in &buffer.content {
-        if policy == Some(1) && alerts.contains(&cell.symbol()) {
-            continue;
-        }
-        for value in cell.symbol().chars() {
-            assert!(
-                !matches!(value, '\u{fe0f}' | '\u{200d}')
-                    && !('\u{1f000}'..='\u{1faff}').contains(&value)
-                    && !crate::text_width::is_emoji_variation_base(value),
-                "emoji in generated UI symbol {value:?}"
-            );
-            crate::text_width::set_terminal_width(Some(1));
-            let narrow = value.width();
-            crate::text_width::set_terminal_width(Some(2));
-            let wide = value.width_cjk();
-            assert!(
-                narrow == wide
-                    || (policy == Some(1) && "·├└─│→…↑↓←┌┐┘┤┬┴┼●■█—–×≥┊".contains(value)),
-                "ambiguous UI symbol {value:?} under {policy:?}"
-            );
-        }
-    }
-    crate::text_width::set_terminal_width(policy);
 }
