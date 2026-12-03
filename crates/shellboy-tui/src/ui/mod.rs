@@ -458,7 +458,7 @@ pub struct UiState {
     retention_pending: bool,
     #[cfg(test)]
     retention_passes: usize,
-    animation: activity::Animation,
+    animation: shellboy_tui::animation::Animation,
     key_hints: key_hints::Cache,
     pub views: BTreeMap<String, ThreadView>,
     pub active: String,
@@ -620,7 +620,7 @@ impl UiState {
             palette,
             diagnostics: None,
             bell: bell::Bell::default(),
-            animation: activity::Animation::new(Instant::now()),
+            animation: shellboy_tui::animation::Animation::new(Instant::now()),
             key_hints: key_hints::Cache::default(),
             views: BTreeMap::from([(active.clone(), view)]),
             active,
@@ -3280,7 +3280,7 @@ impl UiState {
             self.dirty = true;
         }
         let view = self.view();
-        let demand = activity::MotionDemand {
+        let demand = shellboy_tui::animation::MotionDemand {
             footer: view.footer_phase(),
             spinner: motion::select(view).is_some(),
             blink: view

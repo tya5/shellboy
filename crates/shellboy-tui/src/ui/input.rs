@@ -5,7 +5,7 @@ use shellboy_protocol::{
     draft::{self, DraftSnapshot},
     startup::UiLanguage,
 };
-use shellboy_tui::composer::{cursor_position, display, draft_display, measure, visible};
+use shellboy_tui::composer::{display, measure, visible};
 #[cfg(test)]
 use shellboy_tui::ui_action::UiAction;
 #[cfg(test)]
