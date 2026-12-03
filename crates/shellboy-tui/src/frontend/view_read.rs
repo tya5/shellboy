@@ -7,27 +7,8 @@ use crate::shared::content_filter::ContentFilterFacts;
 use shellboy_tui::ui_update::UiUpdate;
 use shellboy_tui::{lineage_observer, selected_lineage::Prepared as PreparedLineage};
 
-#[derive(Clone, Default)]
-pub(super) struct Tickets {
-    pub browser: Option<shellboy_tui::browser_schedule::Ticket>,
-    pub descendants: Option<lineage_observer::Ticket>,
-}
-impl Tickets {
-    pub fn is_empty(&self) -> bool {
-        self.browser.is_none() && self.descendants.is_none()
-    }
-    async fn closed(&self) {
-        async fn closed(stop: Option<&tokio_util::sync::CancellationToken>) {
-            if let Some(stop) = stop {
-                stop.cancelled().await;
-            }
-        }
-        tokio::join!(
-            closed(self.browser.as_ref().map(|ticket| &ticket.stop)),
-            closed(self.descendants.as_ref().map(|ticket| &ticket.stop)),
-        );
-    }
-}
+use shellboy_tui::browser_schedule::Tickets;
+
 pub(super) struct Prepared {
     pub browser: Option<Result<browser::Observation, ApiError>>,
     pub descendants: Option<Result<PreparedLineage, ApiError>>,
@@ -204,7 +185,7 @@ mod cancellation_tests {
                 matches!(pending.as_mut().poll(&mut Context::from_waker(Waker::noop())),Poll::Ready(Err(error)) if error.code==crate::protocol::ErrorCode::InvalidState)
             };
             let mut browser=shellboy_tui::browser_schedule::Browser::default();
-            browser.observe(1,"".into(),Some("t".into()),true).unwrap();
+            browser.observe_view(1,"".into(),Some("t".into()),true,shellboy_tui::watch::BrowserMode::List,None,vec![],vec![]).unwrap();
             let mut descendants=lineage_observer::Observer::default();
             descendants.observe(1,vec!["t".into()]).unwrap();
             let tickets=Tickets { browser:Some(browser.take(tokio::time::Instant::now()).unwrap()), descendants:Some(descendants.take(tokio::time::Instant::now()).unwrap()) };
