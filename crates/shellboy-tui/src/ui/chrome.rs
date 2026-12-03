@@ -1445,7 +1445,7 @@ mod context_bar_tests {
 #[cfg(test)]
 mod terminal_time_tests {
     use super::*;
-    use crate::{config::Config, ui::view::ThreadView};
+    use crate::config::Config;
     use shellboy_protocol::activity::ActivityPhase;
     #[test]
     fn ended_footer_uses_saved_date_only_for_terminal_phases() {
