@@ -8,6 +8,7 @@ use shellboy::{
     ipc::LocalServer,
     shared::draft::{DraftSnapshot, ViewAnchor},
 };
+use shellboy_tui::ui_action::ManagementFollow;
 use shellboy_tui::ui_action::UiAction;
 use shellboy_tui::ui_update::ReceiptStatus;
 use shellboy_tui::ui_update::UiUpdate;
@@ -262,7 +263,7 @@ fn copy_code_blocks_follow_markdown_order_indentation_and_eof() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn work_overview_follows_the_saved_execution_to_get_and_raw_output() {
-    use shellboy::{protocol::*, ui::ManagementFollow};
+    use shellboy::protocol::*;
     let root = tempfile::tempdir().unwrap();
     let config = root.path().join("config.toml");
     std::fs::write(&config, "[ui]\nlanguage='ja'\n").unwrap();
@@ -2319,12 +2320,12 @@ async fn persisted_output_identity_is_delivered_before_each_history_window() {
     for (text, expected_offset) in [("persisted final prose", 9), ("ordinary prose考え 後半", 0)]
     {
         send.send(UiAction::RebaseStream(Box::new(
-            shellboy::ui::StreamRebase {
+            shellboy_tui::history_node::StreamRebase {
                 thread_id: thread.clone(),
                 generation,
                 view_revision: 42,
                 node_id: node.clone(),
-                source: shellboy::ui::UiNode {
+                source: shellboy_tui::history_node::UiNode {
                     node_id: attempt.clone(),
                     role: "assistant".into(),
                     text: text.into(),

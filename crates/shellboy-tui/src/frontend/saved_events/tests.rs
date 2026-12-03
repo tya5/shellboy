@@ -218,7 +218,7 @@ async fn shown_config_result_is_read_again_when_a_saved_credential_change_wakes_
         // Any other command worker finishing frees the slot for the refresh.
         send.try_send(UiAction::CancelMessages {
             message_ids: vec!["unknown".into()],
-            target: crate::ui::DraftRecoveryTarget {
+            target: shellboy_tui::ui_action::DraftRecoveryTarget {
                 draft_id: "draft".into(),
                 revision: 0,
                 generation: 0,

@@ -3,7 +3,7 @@ use super::i18n::local;
 use super::key_hints::Action;
 use super::popup::Item as ListItem;
 use super::theme;
-use super::{ThreadView, UiNode, popup};
+use super::{ThreadView, popup};
 use crate::client_operation::ClientOperation;
 use crate::shared::startup::UiLanguage;
 use crossterm::event::{KeyCode, KeyEvent};
@@ -14,6 +14,7 @@ use ratatui::{
     text::{Line, Span},
 };
 use shellboy_protocol::history_reply::HistoryBody;
+use shellboy_tui::history_node::UiNode;
 use shellboy_tui::presentation::{PresentationField, PresentationKind};
 use shellboy_tui::ui_action::UiAction;
 #[cfg(test)]
@@ -1769,10 +1770,7 @@ mod tests {
         assert_eq!(node.text, "canonical raw");
     }
 
-    use crate::{
-        config::Config,
-        ui::{UiNode, UiState},
-    };
+    use crate::{config::Config, ui::UiState};
     use crossterm::event::KeyModifiers;
     use ratatui::{Terminal, backend::TestBackend};
     use shellboy_tui::presentation::{NodePresentation, PresentationLink};

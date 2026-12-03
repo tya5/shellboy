@@ -34,7 +34,7 @@ pub(super) fn observe_tools(
     scope.nodes = scope
         .nodes
         .iter()
-        .filter_map(crate::ui::UiNode::tool_stub)
+        .filter_map(shellboy_tui::history_node::UiNode::tool_stub)
         .collect();
     selection.tool_scope = Some(scope);
     Ok(true)
@@ -92,7 +92,7 @@ pub(super) async fn publish_activity(
 #[cfg(test)]
 mod refresh_scope_tests {
     use super::*;
-    use crate::ui::UiNode;
+    use shellboy_tui::history_node::UiNode;
     use shellboy_tui::presentation::{BlockKind, PresentationBlock, ToolPresentation};
     #[test]
     fn finished_observation_retires_generation_without_admitting_stale_results() {

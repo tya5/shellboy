@@ -3,9 +3,10 @@ pub(super) use shellboy_tui::notice_projection::apply;
 #[cfg(test)]
 mod tests {
     use super::apply;
-    use crate::{history::window_facts::notices::*, ui::UiNode};
+    use crate::history::window_facts::notices::*;
     use rusqlite::Connection;
     use serde_json::json;
+    use shellboy_tui::history_node::UiNode;
     use shellboy_tui::notice_projection::PREFIX;
     use shellboy_tui::presentation::{
         PresentationKind,

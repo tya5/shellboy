@@ -1,13 +1,13 @@
 //! Bounded saved source facts for presentation, never inferred from rendered roles.
 #[cfg(test)]
-use crate::ui::UiNode;
-#[cfg(test)]
 use crate::{
     history::window_facts::message_sources::{RawSource, SourceFacts, read_tx},
     storage::StorageError,
 };
 #[cfg(test)]
 use rusqlite::{Connection, params};
+#[cfg(test)]
+use shellboy_tui::history_node::UiNode;
 pub(super) use shellboy_tui::source_projection::apply_pinned;
 #[cfg(test)]
 use shellboy_tui::source_projection::apply_reply;

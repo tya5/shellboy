@@ -3,7 +3,10 @@ pub mod activity;
 use crate::protocol::ApiError;
 use crate::shared::content_filter::ContentFilterFacts;
 use shellboy_tui::admission;
+use shellboy_tui::history_node::UiNode;
+use shellboy_tui::management_state::ManagementContext;
 use shellboy_tui::ui_action::UiAction;
+use shellboy_tui::ui_action::{CommandSubmission, DraftRecoveryTarget};
 use shellboy_tui::ui_diagnostics::CopyScope;
 use shellboy_tui::ui_update::ReceiptStatus;
 use shellboy_tui::watch::{self, BrowserMode, WatchPageInfo};
@@ -396,7 +399,7 @@ enum BackgroundResult {
     },
     Image {
         ticket: u64,
-        pin: crate::ui::ClipboardPastePin,
+        pin: shellboy_tui::ui_action::ClipboardPastePin,
         draft_id: String,
         revision: u64,
         position: usize,
@@ -470,7 +473,7 @@ async fn command_outcome<T>(
 async fn settle_paste(
     updates: &BufferedUpdates,
     submission: Option<CommandSubmission>,
-    pin: crate::ui::ClipboardPastePin,
+    pin: shellboy_tui::ui_action::ClipboardPastePin,
     draft_id: String,
     revision: u64,
     result: Result<UiAttachment, ApiError>,

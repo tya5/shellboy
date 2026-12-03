@@ -410,7 +410,7 @@ async fn recovery_retry_new_instruction_and_stop_keep_current_targets_and_saved_
 }
 
 #[cfg(unix)]
-fn ordered_tool_group_visible(nodes: &[ui::UiNode]) -> bool {
+fn ordered_tool_group_visible(nodes: &[shellboy_tui::history_node::UiNode]) -> bool {
     let tools = nodes
         .iter()
         .flat_map(|node| &node.presentation.blocks)

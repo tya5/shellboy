@@ -7,6 +7,8 @@ use crate::{
 };
 use serde_json::{Value, json};
 #[cfg(test)]
+use shellboy_tui::management_state::ManagementContext;
+#[cfg(test)]
 use shellboy_tui::ui_action::UiAction;
 #[cfg(test)]
 use shellboy_tui::ui_update::UiUpdate;
@@ -252,7 +254,7 @@ mod tests {
 #[cfg(test)]
 mod dispatch_tests {
     use super::*;
-    use crate::ui::{ManagementContext, actions};
+    use crate::ui::actions;
 
     async fn result(
         incoming: &mut tokio::sync::mpsc::Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
