@@ -1296,7 +1296,7 @@ pub(super) fn history_with_cache(
         };
         let unit_key = cache
             .as_ref()
-            .and_then(|_| super::RenderUnitKey::new(view, index, unit_end, width, &links));
+            .and_then(|_| super::render_unit_key(view, index, unit_end, width, &links));
         if let Some(hit) = unit_key
             .as_ref()
             .and_then(|key| cache.as_mut().and_then(|cache| cache.unit(key)))
@@ -1576,7 +1576,7 @@ pub(super) fn history_with_cache(
         if let (Some(key), Some(cache)) = (unit_key, cache.as_mut()) {
             cache.insert_unit(
                 key,
-                std::sync::Arc::new(super::HistoryLayout {
+                std::sync::Arc::new(shellboy_tui::history_layout::HistoryLayout {
                     text: String::new(),
                     styled: lines[row_start..].to_vec(),
                     lines: lines.len() - row_start,
@@ -2093,9 +2093,9 @@ fn append_node_cached(
 ) {
     let language = view.language;
     let key = ItemKey::Node(node.node_id.clone());
-    let unit_key = cache.as_ref().and_then(|_| {
-        super::RenderUnitKey::item(view, index, block_index, None, &key, width, links)
-    });
+    let unit_key = cache
+        .as_ref()
+        .and_then(|_| super::render_item_key(view, index, block_index, None, &key, width, links));
     if let Some(hit) = unit_key
         .as_ref()
         .and_then(|key| cache.as_mut().and_then(|cache| cache.unit(key)))
@@ -2153,7 +2153,7 @@ fn append_node_cached(
     if let (Some(key), Some(cache)) = (unit_key, cache.as_mut()) {
         cache.insert_unit(
             key,
-            Arc::new(super::HistoryLayout {
+            Arc::new(shellboy_tui::history_layout::HistoryLayout {
                 text: String::new(),
                 styled: lines[row_start..].to_vec(),
                 lines: lines.len() - row_start,
@@ -2468,7 +2468,7 @@ fn typed_history(
                         .as_ref()
                         .expect("typed tool");
                     let unit_key = cache.as_ref().and_then(|_| {
-                        super::RenderUnitKey::item(
+                        super::render_item_key(
                             view,
                             index,
                             block_index,
@@ -2693,7 +2693,7 @@ fn typed_history(
                     if let (Some(key), Some(cache)) = (unit_key, cache.as_mut()) {
                         cache.insert_unit(
                             key,
-                            Arc::new(super::HistoryLayout {
+                            Arc::new(shellboy_tui::history_layout::HistoryLayout {
                                 text: String::new(),
                                 styled: lines[row_start..].to_vec(),
                                 lines: lines.len() - row_start,
