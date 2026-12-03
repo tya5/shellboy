@@ -7,7 +7,7 @@ use shellboy_tui::{ui::UiState, ui_action::UiAction, ui_update::UiUpdate};
 #[tokio::test]
 async fn fresh_ui_restores_owner_draft_and_reading_anchor() {
     use crate::protocol::{DraftGetArgs, DraftSaveArgs, DraftState, ThreadGetArgs};
-    let (root, owner, control, server) = crate::tui_runner::control_tests::fixture().await;
+    let (root, owner, control, server) = crate::tui_attached_fixture::fixture().await;
     owner
         .db
         .call(|db| {
@@ -148,7 +148,7 @@ async fn fresh_ui_restores_owner_draft_and_reading_anchor() {
 async fn disconnected_paste_reports_one_refusal_and_one_settlement_per_action() {
     use crate::{
         protocol::{ApiError, ErrorCode},
-        tui_runner::control_tests::fixture,
+        tui_attached_fixture::fixture,
     };
     struct Offline;
     impl crate::frontend::ClipboardBackend for Offline {
@@ -181,7 +181,7 @@ async fn disconnected_paste_reports_one_refusal_and_one_settlement_per_action() 
     let (send, receive) =
         shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(16);
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
-    let bridge = tokio::spawn(crate::tui_runner::control_tests::run_injected_fixture(
+    let bridge = tokio::spawn(crate::tui_attached_fixture::run_injected_fixture(
         control,
         receive,
         updates,

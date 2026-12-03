@@ -167,6 +167,22 @@ fn invalid() -> ApiError {
     )
 }
 
+#[cfg(test)]
+fn observed_tail(thread: &str) -> shellboy_protocol::command_args::HistoryWindowArgs {
+    shellboy_protocol::command_args::HistoryWindowArgs {
+        thread_id: thread.to_owned(),
+        include_observation: true,
+        observe_node_ids: Vec::new(),
+        items: false,
+        ordinal: None,
+        node_id: None,
+        expect_node_id: None,
+        before: 0,
+        after: 0,
+        excerpt_chars: 0,
+    }
+}
+
 /// The selected Thread's installed queue, read as one tail install would.
 #[cfg(test)]
 pub(crate) async fn read_queue(
@@ -174,15 +190,7 @@ pub(crate) async fn read_queue(
     thread: &str,
 ) -> Result<PendingMessages, ApiError> {
     let owner = crate::tui_host::selected_owner(control);
-    let window = owner
-        .window(crate::tui_runner::history_reader::window_args(
-            thread,
-            crate::tui_runner::history_reader::Anchor::Tail,
-            0,
-            0,
-            Vec::new(),
-        ))
-        .await?;
+    let window = owner.window(observed_tail(thread)).await?;
     queue(
         &owner,
         thread,
@@ -201,7 +209,7 @@ mod tests {
     /// known submissions settled by exact receipt, and tracked receipts.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn native_queue_reads_rows_duties_submissions_and_receipts() {
-        let (_root, owner, control, server) = crate::tui_runner::control_tests::fixture().await;
+        let (_root, owner, control, server) = crate::tui_attached_fixture::fixture().await;
         let instance = control.store.instance_id.clone();
         owner.db.call(move |db| {
             let tx = db.transaction()?;
@@ -218,16 +226,7 @@ mod tests {
             Ok(())
         }).await.unwrap();
         let owner_read = crate::tui_host::selected_owner(&control);
-        let window = owner_read
-            .window(crate::tui_runner::history_reader::window_args(
-                "thread",
-                crate::tui_runner::history_reader::Anchor::Tail,
-                0,
-                0,
-                Vec::new(),
-            ))
-            .await
-            .unwrap();
+        let window = owner_read.window(observed_tail("thread")).await.unwrap();
         let known = [
             KnownSubmission {
                 operation_id: "submit-op".into(),

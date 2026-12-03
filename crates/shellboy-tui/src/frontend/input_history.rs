@@ -1,7 +1,7 @@
 #![cfg(test)]
+use crate::input_recall::recall;
 use crate::protocol::*;
 use shellboy_protocol::history_reply::HistoryRecallResult;
-use shellboy_tui::input_recall::recall;
 
 #[cfg(test)]
 mod tests {

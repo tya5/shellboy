@@ -1,10 +1,10 @@
 //! Bounded frontend deletion observations; Core remains the mutation authority.
 use super::*;
+#[cfg(test)]
+use crate::ui_action::UiAction;
+#[cfg(test)]
+use crate::ui_update::UiUpdate;
 use shellboy_protocol::startup::UiLanguage;
-#[cfg(test)]
-use shellboy_tui::ui_action::UiAction;
-#[cfg(test)]
-use shellboy_tui::ui_update::UiUpdate;
 use std::{
     future::poll_fn,
     panic::{AssertUnwindSafe, catch_unwind},
@@ -37,7 +37,7 @@ pub(super) enum Outcome {
     Applied(Vec<String>),
 }
 pub(super) async fn run<H: Host>(
-    owner: shellboy_tui::selected_history::Owner<'_, H>,
+    owner: crate::selected_history::Owner<'_, H>,
     args: ThreadDeleteArgs,
     execute: bool,
 ) -> Result<Outcome, H::Error> {
@@ -384,7 +384,7 @@ mod tests {
     {
         let (root, owner, control, server) = crate::tui_runner::control_tests::fixture().await;
         let (sender, receiver) =
-            shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(16);
+            crate::action_channel::channel::<crate::client_operation::ClientOperation>(16);
         let (updates, incoming) = std::sync::mpsc::sync_channel(128);
         let bridge = tokio::spawn(crate::tui_runner::control_tests::run_injected_fixture(
             control,

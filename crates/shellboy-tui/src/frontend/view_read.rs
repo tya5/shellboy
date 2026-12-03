@@ -3,10 +3,10 @@
 #[cfg(test)]
 use super::Control;
 use super::{Host, browser};
-use shellboy_tui::ui_update::UiUpdate;
-use shellboy_tui::{lineage_observer, selected_lineage::Prepared as PreparedLineage};
+use crate::ui_update::UiUpdate;
+use crate::{lineage_observer, selected_lineage::Prepared as PreparedLineage};
 
-use shellboy_tui::browser_schedule::Tickets;
+use crate::browser_schedule::Tickets;
 
 pub(super) struct Prepared<E> {
     pub browser: Option<Result<browser::Observation<E>, E>>,
@@ -15,7 +15,7 @@ pub(super) struct Prepared<E> {
 }
 pub(super) async fn complete<H: Host<Error: Clone>>(
     diagnostics: &H::Diagnostics,
-    browser: &mut shellboy_tui::browser_schedule::Browser,
+    browser: &mut crate::browser_schedule::Browser,
     descendants: &mut lineage_observer::Observer,
     updates: &(impl super::UpdateTarget<H::Error, H::ContentFilterFacts> + ?Sized),
     tickets: Tickets,
@@ -94,27 +94,26 @@ pub(super) async fn complete<H: Host<Error: Clone>>(
     }
 }
 pub(super) async fn read<H: Host<Error: Send + 'static>>(
-    owner: &shellboy_tui::selected_history::Owner<'_, H>,
+    owner: &crate::selected_history::Owner<'_, H>,
     tickets: &Tickets,
     language: shellboy_protocol::startup::UiLanguage,
     progress_slots: std::sync::Arc<tokio::sync::Semaphore>,
     stop: tokio_util::sync::CancellationToken,
 ) -> Result<(Prepared<H::Error>, u64), H::Error> {
-    use shellboy_tui::admission::{ReadClosed, run_read};
+    use crate::admission::{ReadClosed, run_read};
     run_read(progress_slots, &stop, tickets.closed(), async {
         let (descendants, browser) = tokio::join!(
             async {
                 match &tickets.descendants {
                     Some(ticket) => Some(
-                        shellboy_tui::selected_lineage::read(owner, &ticket.roots, &ticket.stop)
-                            .await,
+                        crate::selected_lineage::read(owner, &ticket.roots, &ticket.stop).await,
                     ),
                     None => None,
                 }
             },
             async {
                 match &tickets.browser {
-                    Some(ticket) if ticket.mode == shellboy_tui::watch::BrowserMode::List => {
+                    Some(ticket) if ticket.mode == crate::watch::BrowserMode::List => {
                         Some(browser::observe_list(owner, ticket).await.map(|p| (p, 0)))
                     }
                     Some(ticket) => Some(browser::observe_native(owner, ticket, language).await),
@@ -177,8 +176,8 @@ mod cancellation_tests {
                 let mut pending=std::pin::pin!(read(&selected,&empty,shellboy_protocol::startup::UiLanguage::En,slots.clone(),stop.clone()));
                 matches!(pending.as_mut().poll(&mut Context::from_waker(Waker::noop())),Poll::Ready(Err(error)) if error.code==crate::protocol::ErrorCode::InvalidState)
             };
-            let mut browser=shellboy_tui::browser_schedule::Browser::default();
-            browser.observe_view(1,"".into(),Some("t".into()),true,shellboy_tui::watch::BrowserMode::List,None,vec![],vec![]).unwrap();
+            let mut browser=crate::browser_schedule::Browser::default();
+            browser.observe_view(1,"".into(),Some("t".into()),true,crate::watch::BrowserMode::List,None,vec![],vec![]).unwrap();
             let mut descendants=lineage_observer::Observer::default();
             descendants.observe(1,vec!["t".into()]).unwrap();
             let tickets=Tickets { browser:Some(browser.take(tokio::time::Instant::now()).unwrap()), descendants:Some(descendants.take(tokio::time::Instant::now()).unwrap()) };
@@ -212,14 +211,14 @@ mod cancellation_tests {
             })
             .await
             .unwrap();
-        let mut browser = shellboy_tui::browser_schedule::Browser::default();
+        let mut browser = crate::browser_schedule::Browser::default();
         browser
             .observe_view(
                 1,
                 "".into(),
                 Some("independent".into()),
                 true,
-                shellboy_tui::watch::BrowserMode::Watch,
+                crate::watch::BrowserMode::Watch,
                 Some("thread".into()),
                 vec!["independent".into()],
                 vec!["thread".into()],

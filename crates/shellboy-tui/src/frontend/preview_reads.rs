@@ -1,17 +1,17 @@
 //! Untimed, bounded preview preparation in the existing frontend read workers.
-use shellboy_protocol::startup::UiLanguage;
-use shellboy_tui::{
+use crate::{
     history_items::Preview,
     selected_preview::{Source, tool_preview},
 };
+use shellboy_protocol::startup::UiLanguage;
 
-pub(super) async fn load<H: shellboy_tui::host::Host>(
-    owner: shellboy_tui::selected_history::Owner<'_, H>,
+pub(super) async fn load<H: crate::host::Host>(
+    owner: crate::selected_history::Owner<'_, H>,
     source: Source<'_>,
     limit: usize,
     language: UiLanguage,
 ) -> Result<Preview, String> {
-    let page = shellboy_tui::selected_preview::load(owner, source, limit)
+    let page = crate::selected_preview::load(owner, source, limit)
         .await
         .map_err(|error| error.to_string())?;
     Ok(tool_preview(page, language))
@@ -19,7 +19,7 @@ pub(super) async fn load<H: shellboy_tui::host::Host>(
 
 #[cfg(test)]
 mod cancelled_reader_tests {
-    use shellboy_tui::history_items::{ItemKey, ItemState};
+    use crate::history_items::{ItemKey, ItemState};
     use std::{
         sync::{
             Arc,

@@ -1,8 +1,8 @@
 use crate::protocol::{Command, ThreadGetArgs, ThreadSetArgs};
+use crate::ui::UiState;
+use crate::ui_action::UiAction;
+use crate::ui_update::UiUpdate;
 use shellboy_protocol::thread_reply::ThreadDetails;
-use shellboy_tui::ui::UiState;
-use shellboy_tui::ui_action::UiAction;
-use shellboy_tui::ui_update::UiUpdate;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn external_settings_notify_after_commit_and_refresh_metadata_without_resuming_recovery() {
@@ -15,7 +15,7 @@ async fn external_settings_notify_after_commit_and_refresh_metadata_without_resu
     let instance = control.store.instance_id.clone();
     let native = crate::tui_host::SelectedOwner::new(&data_dir, &instance);
     let (sender, receiver) =
-        shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(32);
+        crate::action_channel::channel::<crate::client_operation::ClientOperation>(32);
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
     use crate::tui_runner::saved_events::tests::{Observed, observe_run};
     let (observe, mut observed) = tokio::sync::mpsc::channel(4);
@@ -137,7 +137,7 @@ async fn unsaved_agents_round_trip_adopts_origin_draft_and_next_send_uses_same_t
         let mut ui =
             UiState::<crate::tui_terminal::Native>::new(&control.store.config, root.path().into());
         let (sender, receiver) =
-            shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(32);
+            crate::action_channel::channel::<crate::client_operation::ClientOperation>(32);
         let (updates, incoming) = std::sync::mpsc::sync_channel(128);
         let bridge = tokio::spawn(crate::tui_runner::control_tests::run_attached_fixture(
             control.clone(),

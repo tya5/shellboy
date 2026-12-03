@@ -1,9 +1,9 @@
 //! Core-backed selected History parity and generation fixtures.
 mod tests {
+    use crate::history_observation::apply_observation;
     use crate::protocol::{ErrorCode, HistoryDisplayPosition, HistoryDisplaySelection};
     use crate::tui_host::SelectedOwner;
     use shellboy_protocol::history_display::HistoryDisplayRange;
-    use shellboy_tui::history_observation::apply_observation;
 
     /// The saved-payload projection the TUI used before native extents: the
     /// parity oracle for the owner's display reads.
@@ -21,8 +21,8 @@ mod tests {
             position: Option<super::super::NodePosition>,
             width: u16,
             language: shellboy_protocol::startup::UiLanguage,
-        ) -> shellboy_tui::history_node::UiNode {
-            use shellboy_tui::history_node::UiNode;
+        ) -> crate::history_node::UiNode {
+            use crate::history_node::UiNode;
             if crate::history::is_legacy_admission_node(&self.id, &self.kind) {
                 return UiNode {
                     node_id: self.id,
@@ -65,13 +65,13 @@ mod tests {
                 );
             }
             let mut presentation =
-                shellboy_tui::presentation::project(&self.kind, &payload, &text, base_char_offset);
+                crate::presentation::project(&self.kind, &payload, &text, base_char_offset);
             presentation.output_limited = self.output_limited;
-            shellboy_tui::presentation::render_markdown(&mut presentation, width.max(1));
+            crate::presentation::render_markdown(&mut presentation, width.max(1));
             UiNode {
                 presentation,
                 node_id: self.id,
-                role: shellboy_tui::history_extent::node_role(&self.kind).into(),
+                role: crate::history_extent::node_role(&self.kind).into(),
                 text,
                 base_char_offset,
                 total_chars,
@@ -131,7 +131,7 @@ mod tests {
         assert_eq!(projection.blocks.len(), 1);
         assert_eq!(
             projection.blocks[0].kind,
-            shellboy_tui::presentation::BlockKind::Reasoning
+            crate::presentation::BlockKind::Reasoning
         );
         assert_eq!(projection.blocks[0].text, text);
         assert_eq!(
@@ -469,7 +469,7 @@ mod tests {
         assert!(call.background);
         let answer = native.iter().find(|node| node.node_id == "answer").unwrap();
         assert!(answer.presentation.fields.iter().any(|field| field.key
-            == shellboy_tui::presentation::fields::ATTEMPT_CACHED_TOKENS
+            == crate::presentation::fields::ATTEMPT_CACHED_TOKENS
             && field.value == "17"));
         let notice = native
             .iter()
@@ -497,7 +497,7 @@ mod tests {
 
     /// Wall-clock elapsed observations differ between two reads by design;
     /// every other projected fact, field labels included, must match.
-    fn comparable(node: &shellboy_tui::history_node::UiNode) -> shellboy_tui::history_node::UiNode {
+    fn comparable(node: &crate::history_node::UiNode) -> crate::history_node::UiNode {
         let mut node = node.clone();
         for tool in node
             .presentation
@@ -512,8 +512,8 @@ mod tests {
 
     /// Name the differing parts so a parity failure reports every gap at once.
     fn difference(
-        native: &shellboy_tui::history_node::UiNode,
-        expected: &shellboy_tui::history_node::UiNode,
+        native: &crate::history_node::UiNode,
+        expected: &crate::history_node::UiNode,
     ) -> String {
         let (n, e) = (&native.presentation, &expected.presentation);
         let mut parts = Vec::new();
@@ -536,7 +536,7 @@ mod tests {
         check("kind/title", (&n.kind, &n.title) == (&e.kind, &e.title));
         check("ui_messages", n.ui_messages == e.ui_messages);
         check("blocks", n.blocks == e.blocks);
-        let keyed = |p: &shellboy_tui::presentation::NodePresentation| {
+        let keyed = |p: &crate::presentation::NodePresentation| {
             p.fields
                 .iter()
                 .map(|f| {
@@ -550,7 +550,7 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         check("field values", keyed(n) == keyed(e));
-        let labels = |p: &shellboy_tui::presentation::NodePresentation| {
+        let labels = |p: &crate::presentation::NodePresentation| {
             p.fields.iter().map(|f| f.label.clone()).collect::<Vec<_>>()
         };
         check("field labels", labels(n) == labels(e));
@@ -569,7 +569,7 @@ mod tests {
                 e.body_extent_unknown,
             ),
         );
-        let rest = |p: &shellboy_tui::presentation::NodePresentation| {
+        let rest = |p: &crate::presentation::NodePresentation| {
             let mut p = p.clone();
             p.blocks.clear();
             p.fields.clear();

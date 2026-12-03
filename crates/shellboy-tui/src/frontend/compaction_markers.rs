@@ -1,7 +1,7 @@
 //! Owner-backed tests for saved compaction markers.
-use shellboy_tui::history_node::UiNode;
-use shellboy_tui::history_observation::compaction::apply;
-use shellboy_tui::presentation::messages::Message;
+use crate::history_node::UiNode;
+use crate::history_observation::compaction::apply;
+use crate::presentation::messages::Message;
 
 #[cfg(test)]
 mod tests {
@@ -25,7 +25,7 @@ mod tests {
             node_id: id.into(),
             role: role.into(),
             total_chars: text.chars().count(),
-            presentation: shellboy_tui::presentation::project(role, &payload, &text, 0),
+            presentation: crate::presentation::project(role, &payload, &text, 0),
             text,
             base_char_offset: 0,
             reasoning_ranges: vec![],
@@ -126,10 +126,10 @@ mod tests {
         assert!(nodes[0].presentation.title.starts_with("自動要約："));
         // The first request after the adoption reported 32K input.
         assert!(
-            shellboy_tui::presentation::compaction_marker::render(&facts, UiLanguage::En)
+            crate::presentation::compaction_marker::render(&facts, UiLanguage::En)
                 .ends_with("input after 32K"),
             "{}",
-            shellboy_tui::presentation::compaction_marker::render(&facts, UiLanguage::En)
+            crate::presentation::compaction_marker::render(&facts, UiLanguage::En)
         );
         // Adopted-with-summary attempts do not duplicate onto the response.
         assert!(nodes[1].presentation.compaction_note.is_none());

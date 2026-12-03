@@ -1,10 +1,10 @@
 use super::{ActivityProjection, UpdateTarget, status, update};
 #[cfg(test)]
 use super::{ApiError, ContentFilterFacts};
-use shellboy_tui::selection::Selection;
+use crate::selection::Selection;
 #[cfg(test)]
-use shellboy_tui::selection::ToolObservation;
-use shellboy_tui::ui_update::UiUpdate;
+use crate::selection::ToolObservation;
+use crate::ui_update::UiUpdate;
 
 pub(super) async fn handle_initial_activity<E: std::fmt::Display, F>(
     selection: &mut Selection,
@@ -75,8 +75,8 @@ pub(super) async fn publish_activity<E: std::fmt::Display, F>(
 #[cfg(test)]
 mod refresh_scope_tests {
     use super::*;
-    use shellboy_tui::history_node::UiNode;
-    use shellboy_tui::presentation::{BlockKind, PresentationBlock, ToolPresentation};
+    use crate::history_node::UiNode;
+    use crate::presentation::{BlockKind, PresentationBlock, ToolPresentation};
     #[test]
     fn finished_observation_retires_generation_without_admitting_stale_results() {
         let mut selection = Selection::default();
@@ -101,7 +101,7 @@ mod refresh_scope_tests {
                 role: "assistant".into(),
                 text: "BODY_MUST_NOT_BE_RETAINED".into(),
                 total_chars: 25,
-                presentation: shellboy_tui::presentation::NodePresentation {
+                presentation: crate::presentation::NodePresentation {
                     blocks: vec![PresentationBlock {
                         kind: BlockKind::ToolCall,
                         text: "raw block".into(),

@@ -210,32 +210,39 @@ async fn frontend_delivers_background_and_child_recovery_without_selecting_them(
     let (root, owner, control, accepted) =
         preparation_tests::fixture("http://127.0.0.1:9/v1").await;
     let snapshot = preparation_tests::ready(&control, &accepted).await;
-    let (rpc, requests) = tokio::sync::mpsc::channel(16);
+    let (rpc, mut incoming_rpc) = tokio::sync::mpsc::channel::<crate::ipc::Invocation>(16);
     let server = crate::ipc::LocalServer::bind(&owner, rpc).await.unwrap();
+    let (dispatch, requests) = tokio::sync::mpsc::channel(16);
     let serving = tokio::spawn(control.clone().serve(requests));
+    let (baseline, observed) = tokio::sync::oneshot::channel();
+    let relay = tokio::spawn(async move {
+        let mut baseline = Some(baseline);
+        while let Some(invocation) = incoming_rpc.recv().await {
+            if matches!(&invocation.request.command, crate::protocol::Command::EventsWait(args) if args.change_cursor.is_some() && args.thread_ids.is_empty())
+                && let Some(baseline) = baseline.take()
+            {
+                let _ = baseline.send(());
+            }
+            if dispatch.send(invocation).await.is_err() {
+                break;
+            }
+        }
+    });
     let (sender, receiver) = shellboy_tui::action_channel::channel(16);
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
-    let (observation, mut observed) = tokio::sync::mpsc::channel(4);
-    let bridge = tokio::spawn(crate::tui_runner::observe_saved_event_run(
-        observation,
-        crate::tui_runner::control_tests::run_attached_fixture(
-            control.clone(),
-            receiver,
-            updates,
-            root.path().into(),
-            owner,
-            server,
-        ),
+    let bridge = tokio::spawn(crate::tui_attached_fixture::run_attached_fixture(
+        control.clone(),
+        receiver,
+        updates,
+        root.path().into(),
+        owner,
+        server,
     ));
-    // Wait for the native cursor, not Initialize (which can arrive first).
-    // Leave the UI on its empty draft: the recovering Thread is not selected.
-    let baseline = crate::test_watchdog::watchdog("recovery bell native baseline", observed.recv())
+    // A cursor-bearing wait proves the client has installed the native baseline.
+    crate::test_watchdog::watchdog("recovery bell native baseline", observed)
         .await
+        .unwrap()
         .unwrap();
-    assert!(matches!(
-        baseline,
-        Some(crate::tui_runner::SavedEventObservation::Baseline)
-    ));
     let error = ApiError::new(ErrorCode::InvalidState, "synthetic background failure");
     recover(&control, &snapshot, error.clone(), None)
         .await
@@ -296,6 +303,7 @@ async fn frontend_delivers_background_and_child_recovery_without_selecting_them(
     .await
     .unwrap();
     bridge.await.unwrap().unwrap();
+    relay.await.unwrap();
     serving.await.unwrap();
 }
 

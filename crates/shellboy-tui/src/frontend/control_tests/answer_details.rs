@@ -1,12 +1,12 @@
+use crate::text_width::UnicodeWidthStr;
+use crate::ui::UiState;
+use crate::ui_action::UiAction;
 use crate::{
     tui_host::selected_owner,
     tui_runner::{HistoryReader, Reply},
 };
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{Terminal, backend::TestBackend};
-use shellboy_tui::text_width::UnicodeWidthStr;
-use shellboy_tui::ui::UiState;
-use shellboy_tui::ui_action::UiAction;
 
 fn screen(terminal: &Terminal<TestBackend>) -> String {
     let buffer = terminal.backend().buffer();
@@ -80,7 +80,7 @@ async fn persisted_canonical_output_flows_through_frontend_into_human_and_intern
     ui.event(key(KeyCode::Enter));
     let mut terminal = Terminal::new(TestBackend::new(120, 40)).unwrap();
     terminal
-        .draw(|frame| shellboy_tui::ui::draw(frame, &mut ui))
+        .draw(|frame| crate::ui::draw(frame, &mut ui))
         .unwrap();
     let human = screen(&terminal);
     assert!(human.contains("本文: 実際の保存形式"), "{human}");
@@ -95,7 +95,7 @@ async fn persisted_canonical_output_flows_through_frontend_into_human_and_intern
     }
     ui.event(key(KeyCode::Char('v')));
     terminal
-        .draw(|frame| shellboy_tui::ui::draw(frame, &mut ui))
+        .draw(|frame| crate::ui::draw(frame, &mut ui))
         .unwrap();
     let internal = screen(&terminal);
     assert!(internal.contains("呼出し群ID: null"));

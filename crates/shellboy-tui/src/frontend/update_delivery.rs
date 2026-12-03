@@ -2,11 +2,11 @@
 #[cfg(test)]
 use super::*;
 #[cfg(test)]
-use shellboy_tui::pending_updates::{CRITICAL_LIMIT, WORKER_LIMIT};
+use crate::pending_updates::{CRITICAL_LIMIT, WORKER_LIMIT};
 #[cfg(test)]
 mod tests {
     use super::*;
-    use shellboy_tui::ui_update::ThreadDeletionReply;
+    use crate::ui_update::ThreadDeletionReply;
 
     type TestUpdate = UiUpdate<ApiError, ContentFilterFacts>;
     fn critical(request_id: u64) -> UiUpdate<ApiError, ContentFilterFacts> {
@@ -24,11 +24,11 @@ mod tests {
     fn receipt_startup() -> receipt_delivery::Startup {
         let mut pending = HashMap::new();
         let mut receipts = Vec::new();
-        for revision in 0..shellboy_tui::queue_model::BATCH_LIMIT as u64 {
+        for revision in 0..crate::queue_model::BATCH_LIMIT as u64 {
             let message = format!("message-{revision}");
             pending.insert(
                 message.clone(),
-                shellboy_tui::queue_model::PendingReceipt {
+                crate::queue_model::PendingReceipt {
                     thread: "thread".into(),
                     draft: "draft".into(),
                     revision,
@@ -138,7 +138,7 @@ mod tests {
             assert!(out.defer(critical(n as u64)).is_none());
         }
         let (sender, receiver) =
-            shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(64);
+            crate::action_channel::channel::<crate::client_operation::ClientOperation>(64);
         sender
             .try_send(UiAction::RenderWidth { width: 120 })
             .unwrap();
@@ -314,9 +314,8 @@ mod tests {
             for n in 0..CRITICAL_LIMIT {
                 assert!(out.defer(critical(n as u64)).is_none());
             }
-            let (sender, mut actions) = shellboy_tui::action_channel::channel::<
-                crate::client_operation::ClientOperation,
-            >(1);
+            let (sender, mut actions) =
+                crate::action_channel::channel::<crate::client_operation::ClientOperation>(1);
             sender.try_send(UiAction::ForceQuit).unwrap();
             let result = if failed {
                 Err(ApiError::new(
@@ -349,7 +348,7 @@ mod tests {
             assert!(out.defer(critical(n as u64)).is_none());
         }
         let (_sender, mut actions) =
-            shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(1);
+            crate::action_channel::channel::<crate::client_operation::ClientOperation>(1);
         let producer = out.clone();
         let task = tokio::spawn(async move {
             wait_for_shutdown_delivery(&mut actions, &producer, Duration::from_secs(60), async {

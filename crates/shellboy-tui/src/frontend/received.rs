@@ -2,17 +2,17 @@
 use super::*;
 #[cfg(test)]
 use crate::history::display_source::received_body as body;
+#[cfg(test)]
+use crate::ui_update::UiUpdate;
 use shellboy_protocol::history_reply::HistoryWindowObservation;
-#[cfg(test)]
-use shellboy_tui::ui_update::UiUpdate;
 mod list;
+#[cfg(test)]
+use crate::presentation::{EventClass, PresentationKind};
+#[cfg(test)]
+use crate::received_projection::ROLE;
+#[cfg(test)]
+pub(super) use crate::received_projection::project;
 use shellboy_protocol::startup::UiLanguage;
-#[cfg(test)]
-use shellboy_tui::presentation::{EventClass, PresentationKind};
-#[cfg(test)]
-use shellboy_tui::received_projection::ROLE;
-#[cfg(test)]
-pub(super) use shellboy_tui::received_projection::project;
 
 #[cfg(test)]
 use crate::history::display_source::received_preview_visible as preview_visible;
@@ -104,7 +104,7 @@ pub(super) async fn apply(
 }
 
 pub(super) async fn read_native<H: Host>(
-    owner: &shellboy_tui::selected_history::Owner<'_, H>,
+    owner: &crate::selected_history::Owner<'_, H>,
     page: &history_reader::Page,
     width: u16,
     language: UiLanguage,
@@ -120,7 +120,7 @@ pub(super) async fn read_native<H: Host>(
 }
 
 async fn read_observation<H: Host>(
-    owner: &shellboy_tui::selected_history::Owner<'_, H>,
+    owner: &crate::selected_history::Owner<'_, H>,
     observation: &HistoryWindowObservation,
     selection_revision: u64,
     width: u16,
@@ -153,11 +153,11 @@ async fn read_observation<H: Host>(
 }
 
 pub(super) async fn list<H: Host>(
-    owner: &shellboy_tui::selected_history::Owner<'_, H>,
+    owner: &crate::selected_history::Owner<'_, H>,
     language: UiLanguage,
     thread: String,
     cursor: Option<String>,
-) -> Result<(String, Vec<shellboy_tui::presentation::PresentationField>), H::Error> {
+) -> Result<(String, Vec<crate::presentation::PresentationField>), H::Error> {
     list::read(owner, language, thread, cursor).await
 }
 
@@ -280,11 +280,11 @@ mod tests {
         for (kind, expected) in [
             (
                 "incomplete_response",
-                shellboy_tui::presentation::messages::Text::ReceivedResponse,
+                crate::presentation::messages::Text::ReceivedResponse,
             ),
             (
                 "model_stream_observation",
-                shellboy_tui::presentation::messages::Text::StreamDifference,
+                crate::presentation::messages::Text::StreamDifference,
             ),
         ] {
             let node = project(
@@ -302,7 +302,7 @@ mod tests {
             let message = node.presentation.ui_messages.title.unwrap();
             assert_eq!(
                 message,
-                shellboy_tui::presentation::messages::Message::Text(expected)
+                crate::presentation::messages::Message::Text(expected)
             );
             let english = message.render(shellboy_protocol::startup::UiLanguage::En);
             assert!(english.is_ascii(), "{english}");

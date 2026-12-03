@@ -1,5 +1,5 @@
 //! Bounded continuation of receipt projections, owned by the client loop.
-use super::shellboy_tui::{
+use crate::{
     pending_updates::UpdateTarget,
     queue_model::{BATCH_LIMIT, PendingReceipt},
     ui_update::{ReceiptStatus, UiUpdate},

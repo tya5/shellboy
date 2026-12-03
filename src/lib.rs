@@ -31,7 +31,6 @@ pub mod index;
 mod input_path;
 pub mod instructions;
 pub mod ipc;
-use shellboy_protocol::json_pointer;
 pub mod maintenance;
 pub mod memory;
 pub mod model;
@@ -56,6 +55,8 @@ pub mod status;
 pub mod storage;
 pub mod thread_export;
 pub mod thread_import;
+#[cfg(test)]
+mod tui_attached_fixture;
 mod tui_catalogue_text;
 pub mod tui_client;
 mod tui_client_operations;
@@ -66,8 +67,6 @@ mod tui_host;
 mod tui_live_work;
 mod tui_native_page;
 mod tui_program_status;
-#[path = "../crates/shellboy-tui/src/frontend/mod.rs"]
-mod tui_runner;
 mod tui_standalone_forms;
 pub mod tui_terminal;
 pub mod tui_termination;

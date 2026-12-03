@@ -1,8 +1,8 @@
 //! Incremental model source window; independent of UI queue and persistence.
 #[cfg(test)]
 use crate::shared::content_filter::ContentFilterFacts;
+use crate::ui_update::UiUpdate;
 use shellboy_protocol::wire_defaults::MAX_BODY_BYTES;
-use shellboy_tui::ui_update::UiUpdate;
 
 #[derive(Default)]
 pub(super) struct StreamBody {
@@ -13,7 +13,7 @@ pub(super) struct StreamBody {
     dirty: bool,
     revision: u64,
     gap: bool,
-    source: Option<shellboy_tui::presentation::PreviewSource>,
+    source: Option<crate::presentation::PreviewSource>,
 }
 impl StreamBody {
     pub(super) fn append(&mut self, text: &str, reasoning: bool) {
@@ -88,7 +88,7 @@ pub(super) struct Prepared {
     gap: bool,
     node: Option<UiNode>,
     prepared: bool,
-    source: Option<shellboy_tui::presentation::PreviewSource>,
+    source: Option<crate::presentation::PreviewSource>,
 }
 pub(super) enum Outcome {
     Queued,
@@ -196,7 +196,7 @@ impl Display {
         attempt: &str,
         text: &str,
         gap: bool,
-        source: &shellboy_tui::presentation::PreviewSource,
+        source: &crate::presentation::PreviewSource,
     ) {
         // Provisional answer coordinates exclude all private reasoning bytes.
         let offset = self
@@ -274,7 +274,7 @@ impl Prepared {
         if !self.prepared {
             self = H::projection_work(move || {
                 if let Some(node) = &mut self.node {
-                    node.presentation = shellboy_tui::presentation::project_stream_window(
+                    node.presentation = crate::presentation::project_stream_window(
                         &node.text,
                         node.base_char_offset,
                         &node.reasoning_ranges,
@@ -583,7 +583,7 @@ enum RebaseFailure {
 }
 impl RebaseFailure {
     fn message(self, language: shellboy_protocol::startup::UiLanguage) -> &'static str {
-        use shellboy_tui::i18n::local;
+        use crate::i18n::local;
         match self {
             Self::Unavailable => local!(
                 language,
@@ -623,7 +623,7 @@ fn corresponding_offset(
     canonical: &UiNode,
     offset: usize,
 ) -> Result<usize, RebaseFailure> {
-    if canonical.presentation.kind != shellboy_tui::presentation::PresentationKind::Assistant {
+    if canonical.presentation.kind != crate::presentation::PresentationKind::Assistant {
         return Err(RebaseFailure::Unavailable);
     }
     if canonical.base_char_offset != 0
@@ -676,16 +676,16 @@ fn corresponding_offset(
     Ok(start + offset - source.base_char_offset)
 }
 pub(super) async fn rebase<H: Host>(
-    owner: shellboy_tui::selected_history::Owner<'_, H>,
+    owner: crate::selected_history::Owner<'_, H>,
     language: shellboy_protocol::startup::UiLanguage,
     updates: &dyn super::UpdateTarget<H::Error, H::ContentFilterFacts>,
-    request: shellboy_tui::history_node::StreamRebase,
+    request: crate::history_node::StreamRebase,
     width: u16,
 ) -> Result<(), H::Error> {
     let canonical = super::HistoryReader::new(owner, language, updates, width)
         .node(request.node_id.clone(), 0, &request.thread_id)
         .await?;
-    let shellboy_tui::history_node::StreamRebase {
+    let crate::history_node::StreamRebase {
         thread_id,
         generation,
         view_revision,
@@ -699,7 +699,7 @@ pub(super) async fn rebase<H: Host>(
     let (offset, note) = match mapped {
         Ok(offset) => (
             offset,
-            shellboy_tui::i18n::local!(
+            crate::i18n::local!(
                 language,
                 "生成中の位置を確定本文と照合しました",
                 "Matched the streaming position to the saved body"
@@ -750,8 +750,8 @@ mod anchor_tests {
     use super::*;
     fn source(text: &str) -> UiNode {
         UiNode {
-            presentation: shellboy_tui::presentation::NodePresentation {
-                kind: shellboy_tui::presentation::PresentationKind::Assistant,
+            presentation: crate::presentation::NodePresentation {
+                kind: crate::presentation::PresentationKind::Assistant,
                 ..Default::default()
             },
             text: text.into(),
@@ -831,7 +831,7 @@ mod reasoning_anchor_tests {
             ..Default::default()
         };
         let mut canonical = source.clone();
-        canonical.presentation.kind = shellboy_tui::presentation::PresentationKind::Assistant;
+        canonical.presentation.kind = crate::presentation::PresentationKind::Assistant;
         assert_eq!(corresponding_offset(&source, &canonical, 2), Ok(2));
         let source = UiNode {
             base_char_offset: 100,
