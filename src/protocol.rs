@@ -20,8 +20,15 @@ pub use shellboy_protocol::history_reply::{
     OutputLimitSource, RevisitSummary, RunWaitReason, SpillToolSource, SpillToolSources,
     ToolDescriptor, ToolDetailAvailability, ToolFieldAvailability,
 };
-use shellboy_protocol::record;
 pub use shellboy_protocol::sender::{MessageSender, SenderKind};
+pub use shellboy_protocol::thread_reply::{
+    ThreadActivity, ThreadActivityAttempt, ThreadActivityCompaction, ThreadActivityRecoveryCounts,
+    ThreadActivityReduction, ThreadActivityRetry, ThreadActivityRetryExhausted, ThreadActivityRun,
+    ThreadActivityTools, ThreadActivityTurn, ThreadArchiveResult, ThreadAvailability,
+    ThreadAvailabilityEntry, ThreadCompletion, ThreadDescendants, ThreadListFilters,
+    ThreadListPage, ThreadSummary, ThreadTitleFallback, ThreadUnarchiveResult,
+};
+use shellboy_protocol::{record, states, wire_defaults::default_true};
 
 pub use shellboy_protocol::execution::{
     ExecutionTarget, ExpectedRunSelection, ExpectedTurn, RunListArgs, RunRetryArgs, RunStopTarget,
@@ -48,29 +55,11 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
-macro_rules! states {
-    ($name:ident { $($variant:ident => $wire:literal),+ $(,)? }) => {
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-        pub enum $name { $(#[serde(rename = $wire)] $variant),+ }
-        impl $name {
-            pub const VALUES: &'static [Self] = &[$(Self::$variant),+];
-            pub const NAMES: &'static [&'static str] = &[$($wire),+];
-            pub const fn as_str(self) -> &'static str {
-                match self { $(Self::$variant => $wire),+ }
-            }
-            pub fn parse(value: &str) -> Option<Self> {
-                match value { $($wire => Some(Self::$variant)),+, _ => None }
-            }
-        }
-    };
-}
-
 states!(EventsWaitStatus {
     Baseline => "baseline", Changed => "changed", Text => "text", Timeout => "timeout", ResyncRequired => "resync_required"
 });
 states!(HistoryExportReferenceScope { Internal => "internal", External => "external", Missing => "missing" });
 states!(HistoryExportRole { Current => "current", ReplacedSource => "replaced_source" });
-states!(ThreadAvailability { Available => "available", Deleted => "deleted", Missing => "missing" });
 states!(RunStopSettlementFailure { Storage => "storage", Invariant => "invariant" });
 states!(HistoryNodeAvailability {
     Available => "available", Tombstoned => "tombstoned", ThreadDeleted => "thread_deleted"
@@ -478,23 +467,6 @@ record!(ThreadDisplayCoverage {
     #[serde(default, skip_serializing_if = "Option::is_none")] title: Option<ThreadTitleFallback>,
     #[serde(default, skip_serializing_if = "is_false")] recovery_limited: bool,
 });
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum ThreadTitleFallback {
-    Limited,
-    Untitled,
-    NotSent,
-}
-impl ThreadTitleFallback {
-    pub(crate) fn default_title(self) -> &'static str {
-        match self {
-            Self::Limited => "Untitled (original text is outside the captured range)",
-            Self::Untitled => "Untitled",
-            Self::NotSent => "Not sent",
-        }
-    }
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct AttachmentReloadResult {
     pub thread_id: String,
@@ -554,12 +526,6 @@ pub enum HistoryRecallResult {
         revision: u64,
     },
     End,
-}
-fn is_true(value: &bool) -> bool {
-    *value
-}
-fn default_true() -> bool {
-    true
 }
 record!(HistoryExportPage {items: Vec<HistoryExportRecord>, next_cursor: Option<String>, change_position: u64});
 record!(HistoryExportNode {id: String, order: i64, current_ordinal: Option<i64>, #[serde(skip_serializing_if = "Option::is_none")] payload_json: Option<String>, #[serde(default, skip_serializing_if = "Vec::is_empty")] import_origins: Vec<ImportOrigin>, provenance: NodeProvenance});
@@ -829,38 +795,6 @@ impl<T, F> RecordPage<T, F> {
     }
 }
 
-record!(ThreadListFilters {
-    #[serde(default, skip_serializing_if = "Option::is_none")] root: Option<String>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")] include_descendant_count: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")] include_activity: bool,
-    #[serde(skip_serializing_if = "Option::is_none")] order: Option<ThreadListOrder>,
-    #[serde(skip_serializing_if = "Option::is_none")] archived: Option<ArchivedFilter>,
-    #[serde(skip_serializing_if = "Option::is_none")] state: Option<ThreadListState>,
-    #[serde(skip_serializing_if = "Option::is_none")] thread_ids: Option<Vec<String>>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")] tags_omitted: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")] awaiting_omitted: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")] cwd_omitted: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")] query_omitted: bool,
-});
-record!(ThreadAvailabilityEntry {
-    thread_id: String,
-    availability: ThreadAvailability
-});
-record!(ThreadListPage {
-    #[serde(default, skip_serializing_if = "Option::is_none")] availability: Option<Vec<ThreadAvailabilityEntry>>,
-    items: Vec<ThreadSummary>,
-    limit: u32,
-    filters: ThreadListFilters,
-    #[serde(skip_serializing_if = "Option::is_none")] next_cursor: Option<String>,
-    read_sequence: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")] root_count: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")] root_count_exact: Option<bool>,
-});
-record!(ThreadCompletion {
-    run_id: String,
-    ended_at: String,
-});
-
 record!(MessageListFilters {
     #[serde(default, skip_serializing_if = "Option::is_none")] reply_state: Option<MessageListReplyState>,
     #[serde(skip_serializing_if = "Option::is_none")] owed_by_thread_id: Option<String>,
@@ -1049,21 +983,6 @@ fn frame_io(error: std::io::Error) -> ApiError {
 }
 
 // Core result records deliberately retain provider-specific bodies as JSON payloads.
-record!(ThreadDescendants {
-    total: u64,
-    by_state: std::collections::BTreeMap<ThreadListState, u64>,
-    capped: bool,
-    cycle: bool,
-});
-record!(ThreadSummary {
-    has_children: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    title_fallback: Option<ThreadTitleFallback>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    title_truncated: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")] descendants: Option<ThreadDescendants>,
-    #[serde(default, skip_serializing_if = "Option::is_none")] activity_detail: Option<ThreadActivity>,
-    #[serde(default, skip_serializing_if = "Option::is_none")] latest_completion: Option<ThreadCompletion>, #[serde(default)] awaiting_reply: u64, #[serde(default)] awaiting_thread_replies: u64, awaiting_replies: u64, awaiting_replies_count_exact: bool, awaiting_thread_count_exact: bool, awaiting_named_count_exact: bool, #[schemars(description = "Pending replies for the selected name (human by default): exact through 16; 17 with exact=false means 17 or more.")] awaiting_named_count: u64, #[serde(default, skip_serializing_if = "Option::is_none")] awaiting_named_oldest_at: Option<String>, awaiting_thread_count: u64, #[serde(default)] last_end_message: Option<Value>, #[serde(default)] last_input: Option<Value>, activity: crate::activity::ActivityPhase, thread_id: String, title: String, cwd: String, #[serde(default, skip_serializing_if = "Option::is_none")] parent_thread_id: Option<String>, state: String, latest_run_stop_reason: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] revisit: Option<RevisitSummary>, updated_at: String, created_at: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] archived_at: Option<String>, #[serde(default, skip_serializing_if = "Vec::is_empty")] tags: Vec<String>, excerpt: String, #[serde(default = "default_true", skip_serializing_if = "is_true")] #[schemars(description = "False if the excerpt scan ended before reaching older selected history.")] excerpt_complete: bool });
 record!(PendingReplyCount {
     count: u64,
     exact: bool
@@ -1102,85 +1021,6 @@ record!(InstructionWarning {
     path: std::path::PathBuf,
     reason: InstructionWarningReason,
     #[serde(default, skip_serializing_if = "Option::is_none")] hint: Option<String>
-});
-// The selected Thread's latest Run, its latest Turn and that Turn's latest
-// attempt, as one owner projection (the history.window activity IDs come from
-// the same read). Counts stop at 128; `capped` means "128 or more".
-record!(ThreadActivity {
-    run: ThreadActivityRun,
-    #[serde(default, skip_serializing_if = "Option::is_none")] turn: Option<ThreadActivityTurn>,
-    #[serde(default, skip_serializing_if = "Option::is_none")] current_attempt: Option<ThreadActivityAttempt>,
-    #[serde(default, skip_serializing_if = "Option::is_none")] automatic_compaction: Option<ThreadActivityCompaction>
-});
-record!(ThreadActivityRun {
-    run_id: String,
-    state: RunState,
-    #[serde(default, skip_serializing_if = "Option::is_none")] stop_reason: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")] ended_at: Option<String>,
-    #[schemars(description = "Starting, running or stopping shells owned by this Run, at most 128.")] owned_shells: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")] revisit: Option<RevisitSummary>,
-    #[serde(default, skip_serializing_if = "Option::is_none")] waiting_reason: Option<RunWaitReason>
-});
-record!(ThreadActivityTurn {
-    turn_id: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")] answer_node_id: Option<String>,
-    generation: i64,
-    state: TurnState,
-    #[serde(default, skip_serializing_if = "Option::is_none")] recovery_reason: Option<String>,
-    tools: ThreadActivityTools,
-    #[serde(default, skip_serializing_if = "Option::is_none")] recovery_counts: Option<ThreadActivityRecoveryCounts>,
-    #[serde(default, skip_serializing_if = "Option::is_none")] context_reduction: Option<ThreadActivityReduction>
-});
-record!(ThreadActivityTools {
-    #[serde(default, skip_serializing_if = "Option::is_none")] running_since: Option<String>,
-    spawned: u64,
-    results: u64,
-    cancelled: u64,
-    capped: bool
-});
-// Present whenever the Turn has a saved recovery reason.
-record!(ThreadActivityRecoveryCounts {
-    receipts: u64,
-    results: u64,
-    active_shells: u64,
-    uncollected_shells: u64,
-    capped: bool
-});
-record!(ThreadActivityReduction {
-    before_characters: u64,
-    after_characters: u64,
-    spilled_groups: u64,
-    omitted_items: u64
-});
-// Generation-scoped facts (retry, attachments, error) are present only when the
-// attempt belongs to the Turn's current generation.
-record!(ThreadActivityAttempt {
-    attempt_id: String,
-    state: AttemptState,
-    #[serde(default, skip_serializing_if = "Option::is_none")] started_at: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")] automatic_retry: Option<ThreadActivityRetry>,
-    #[serde(default, skip_serializing_if = "Option::is_none")] retry_exhausted: Option<ThreadActivityRetryExhausted>,
-    #[serde(default, skip_serializing_if = "Option::is_none")] error_kind: Option<ThreadActivityErrorKind>,
-    #[serde(default, skip_serializing_if = "Option::is_none")] error_message: Option<String>,
-    attachment_unavailable: bool,
-    attachment_unsupported: bool,
-    attachment_check_limited: bool
-});
-record!(ThreadActivityRetry {
-    number: u64,
-    limit: u64,
-    delay_ms: u64,
-    partial_response_discarded: bool
-});
-record!(ThreadActivityRetryExhausted {
-    retries: u32,
-    limit: u32
-});
-// The Turn's saved recovery reason is exactly this attempt's model error.
-record!(ThreadActivityCompaction {
-    input_tokens: u64,
-    threshold: u64,
-    started_at: String
 });
 record!(ThreadDetails { #[serde(default, skip_serializing_if = "Option::is_none")] display_coverage: Option<ThreadDisplayCoverage>, #[serde(default, skip_serializing_if = "Vec::is_empty")] instruction_warnings: Vec<InstructionWarning>, #[serde(default, skip_serializing_if = "Option::is_none")] instruction_sources: Option<Value>, #[serde(default)] auto_compact_at: Option<u64>, #[serde(default, skip_serializing_if = "Option::is_none")] effective_auto_compact_at: Option<u64>, #[serde(default)] auto_compact_target_percent: Option<u64>, #[serde(default)] summary_max_chars: Option<u64>, #[serde(default,skip_serializing_if="Option::is_none")] effective_auto_compact_target_percent: Option<u64>, #[serde(default,skip_serializing_if="Option::is_none")] effective_summary_max_chars: Option<u64>, #[serde(default)] max_tokens: Option<u64>, #[serde(default)] spill: Option<bool>, #[serde(default = "default_true")] effective_spill: bool, #[serde(default,skip_serializing_if="Option::is_none")] effective_max_tokens: Option<u64>, #[serde(default)] pending_replies: PendingReplyCounts, #[serde(default)] last_end_message: Option<Value>, #[serde(default)] last_input: Option<Value>, #[serde(default,skip_serializing_if="Option::is_none")] last_compaction:Option<Value>, summarizing: bool, #[serde(default, skip_serializing_if = "Option::is_none")] activity: Option<ThreadActivity>, agents_path: String, #[serde(default, skip_serializing_if = "Option::is_none")] context_usage: Option<Value>, #[serde(default, skip_serializing_if = "Option::is_none")] context: Option<crate::context::ExecutionContext>, thread_id: String, title: String, cwd: String, connection: String, model: String, #[serde(default, skip_serializing_if = "Option::is_none")] effort: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] parent_thread_id: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] run_id: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] turn_id: Option<String>, shells_count: u64, #[serde(default, skip_serializing_if = "Option::is_none")] archived_at: Option<String>, #[serde(default, skip_serializing_if = "Vec::is_empty")] tags: Vec<String>, #[serde(default, skip_serializing_if = "Option::is_none")] recovery_reason: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] parent_change: Option<ParentChange> });
 
@@ -1918,16 +1758,6 @@ record!(ConfigGetResult {
     embedding_connection: Option<StartupEmbeddingConnection>,
     restart: ConfigRestartView,
     #[serde(default, flatten)] additional_properties: std::collections::BTreeMap<String, Value>
-});
-// Archive mutations return changed IDs, not an acceptance acknowledgement.
-// Unknown response fields remain open and lossless, including explicit nulls.
-record!(ThreadArchiveResult {
-    archived: Vec<String>, already: Vec<String>, not_found: Vec<String>, descendants: bool,
-    #[serde(flatten)] additional_properties: std::collections::BTreeMap<String, Value>
-});
-record!(ThreadUnarchiveResult {
-    unarchived: Vec<String>, already: Vec<String>, not_found: Vec<String>, descendants: bool,
-    #[serde(flatten)] additional_properties: std::collections::BTreeMap<String, Value>
 });
 record!(Accepted { accepted: bool });
 record!(ThreadDeleteResult {

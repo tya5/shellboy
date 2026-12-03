@@ -27,6 +27,7 @@ pub mod service;
 pub mod startup;
 pub mod states;
 pub mod thread_filter;
+pub mod thread_reply;
 pub mod tool_description;
 pub mod usage_limit;
 
@@ -46,5 +47,24 @@ macro_rules! record {
         $(#[$struct_meta])*
         #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
         pub struct $name { $($(#[$meta])* pub $field: $ty),* }
+    };
+}
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! states {
+    ($name:ident { $($variant:ident => $wire:literal),+ $(,)? }) => {
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+        pub enum $name { $(#[serde(rename = $wire)] $variant),+ }
+        impl $name {
+            pub const VALUES: &'static [Self] = &[$(Self::$variant),+];
+            pub const NAMES: &'static [&'static str] = &[$($wire),+];
+            pub const fn as_str(self) -> &'static str {
+                match self { $(Self::$variant => $wire),+ }
+            }
+            pub fn parse(value: &str) -> Option<Self> {
+                match value { $($wire => Some(Self::$variant)),+, _ => None }
+            }
+        }
     };
 }
