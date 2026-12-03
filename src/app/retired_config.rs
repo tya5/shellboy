@@ -92,6 +92,7 @@ mod tests {
             &db,
             crate::docs::SourceCommand::Remove {
                 name: "guide".into(),
+                expected_path: None,
             },
         )
         .unwrap();

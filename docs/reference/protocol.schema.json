@@ -3716,6 +3716,12 @@
     "DocsSourceRemoveArgs": {
       "additionalProperties": false,
       "properties": {
+        "expected_path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "name": {
           "type": "string"
         }
@@ -3724,6 +3730,12 @@
         "name"
       ],
       "type": "object"
+    },
+    "DocsSourceRemoveState": {
+      "enum": [
+        "changed"
+      ],
+      "type": "string"
     },
     "DocsSourceUpdateArgs": {
       "additionalProperties": false,
@@ -20072,6 +20084,16 @@
         },
         "source": {
           "$ref": "#/definitions/Registration"
+        },
+        "state": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/DocsSourceRemoveState"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "written": {
           "type": "boolean"

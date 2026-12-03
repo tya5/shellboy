@@ -608,7 +608,10 @@ impl Control {
             }
             Command::DocsSourceRemove(args) => {
                 self.docs_source(
-                    crate::docs::SourceCommand::Remove { name: args.name },
+                    crate::docs::SourceCommand::Remove {
+                        name: args.name,
+                        expected_path: args.expected_path,
+                    },
                     CancellationToken::new(),
                 )
                 .await

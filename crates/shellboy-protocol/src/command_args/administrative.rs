@@ -31,7 +31,11 @@ args!(DocsSourceUpdateArgs {
     name: String,
     path: String
 });
-args!(DocsSourceRemoveArgs { name: String });
+args!(DocsSourceRemoveArgs {
+    name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    expected_path: Option<String>
+});
 args!(ConfigSetArgs {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     expected_hash: Option<String>,
