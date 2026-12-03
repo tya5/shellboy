@@ -430,7 +430,7 @@ pub struct UiState {
     palette: theme::Palette,
     diagnostics: Option<crate::diagnostics::Diagnostics>,
     bell: bell::Bell,
-    autosave: autosave::Autosave,
+    autosave: shellboy_tui::draft_autosave::Autosave,
     batching_updates: bool,
     retention_pending: bool,
     #[cfg(test)]
@@ -2150,7 +2150,7 @@ impl UiState {
                 if let Some((key, view)) = self.views.iter_mut().find(|(_, view)| {
                     view.thread_id.as_deref() == Some(&thread_id) && view.draft.draft_id == draft_id
                 }) {
-                    let stamp = autosave::Signature {
+                    let stamp = shellboy_tui::draft_autosave::Signature {
                         draft_id,
                         revision,
                         cursor,
@@ -2161,7 +2161,7 @@ impl UiState {
                         anchor_refusal,
                         Some(shellboy_protocol::draft::DraftAnchorRefusal::CursorExpired)
                     ) && !stamp.follow
-                        && stamp == autosave::Signature::of(view)
+                        && stamp == autosave::signature(view)
                     {
                         view.status = "Saved view anchor is no longer selected".into();
                         if key == &self.active {
@@ -4797,7 +4797,8 @@ cursor: None,
                     && view.draft.edit.is_none()
                     && view.pending.is_empty()
             } else {
-                self.autosave.reconstructible(key, view)
+                !autosave::saveable(view)
+                    || self.autosave.committed(key, &autosave::signature(view))
             }
     }
     // Keep observation and eviction on the same accounting and eligibility rules.
