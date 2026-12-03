@@ -2929,6 +2929,12 @@ mod launch_inputs {
                     missing.to_str().unwrap(),
                 ],
             );
+            // Winsock can expand %SystemRoot% when loading its provider DLL.
+            #[cfg(windows)]
+            owner.env(
+                "SystemRoot",
+                std::env::var_os("SystemRoot").expect("Windows test host has SystemRoot"),
+            );
             // Clearing the environment does not disable OS proxy discovery.
             owner.env("NO_PROXY", "127.0.0.1");
             let (mut child, (_ready, _stdout)) = start(owner).await;
