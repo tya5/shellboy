@@ -76,6 +76,19 @@ pub fn failed_operation(
         ),
     }
 }
+/// Render paths selected by the Core CLI catalogue, without importing it.
+pub fn operation_alias_help<H: crate::host::Host>(
+    id: H::OperationId,
+    language: UiLanguage,
+) -> impl Iterator<Item = ratatui::text::Line<'static>> {
+    H::alias_paths(id).map(move |path| {
+        ratatui::text::Line::from(match language {
+            UiLanguage::Ja => format!("同じ操作の短縮形: shellboy {path}"),
+            UiLanguage::En => format!("Alias for the same operation: shellboy {path}"),
+        })
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
