@@ -355,6 +355,7 @@ pub(crate) fn test_outbox() -> (
 #[cfg(test)]
 mod tests {
     use super::*;
+    use shellboy_tui::ui_update::ThreadDeletionReply;
     fn critical(request_id: u64) -> UiUpdate<ApiError, ContentFilterFacts> {
         UiUpdate::ThreadDeletion {
             request_id,

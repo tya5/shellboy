@@ -3,6 +3,7 @@ use super::i18n::local;
 use super::theme;
 use super::*;
 use crate::client_operation::ClientOperation;
+use shellboy_tui::input_recall::RecalledPrompt;
 use shellboy_tui::ui_action::UiAction;
 #[cfg(test)]
 use shellboy_tui::ui_update::UiUpdate;

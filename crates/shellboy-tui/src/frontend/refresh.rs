@@ -9,6 +9,7 @@ use history_reader::{Anchor, Page};
 use native_history::Owner;
 use native_page::KnownSubmission;
 use shellboy_tui::ui_update::UiUpdate;
+use shellboy_tui::{context_bar::ContextUsage, selection::ToolObservation};
 
 pub(super) struct Query {
     pub data_dir: std::path::PathBuf,
@@ -32,16 +33,16 @@ struct Current {
     before_cursor: Option<String>,
     received: Option<received::Prepared>,
     activity: activity::Projection,
-    context_usage: crate::ui::ContextUsage,
+    context_usage: ContextUsage,
     tool_scope: Option<ToolObservation>,
 }
 
 /// Provider-reported tokens of `thread.get`'s last successful attempt; all
 /// unknown when the owner reported none or could not bound that evidence.
-fn reported_context_usage(usage: Option<&Value>) -> crate::ui::ContextUsage {
+fn reported_context_usage(usage: Option<&Value>) -> ContextUsage {
     let latest = usage.map(|usage| &usage["last_successful_attempt"]);
     let tokens = |key: &str| latest.and_then(|latest| latest[key].as_u64());
-    crate::ui::ContextUsage {
+    ContextUsage {
         input_tokens: tokens("input_tokens"),
         cached_tokens: tokens("cached_tokens"),
         output_tokens: tokens("output_tokens"),
@@ -224,7 +225,7 @@ mod tests {
         progress: Option<Result<activity::Projection, ApiError>>,
         view: Option<(
             ThreadDetails,
-            crate::ui::ContextUsage,
+            ContextUsage,
             Box<UiUpdate<ApiError, ContentFilterFacts>>,
             Option<ToolObservation>,
         )>,
@@ -495,7 +496,7 @@ mod tests {
         assert_eq!(details.model, "m");
         assert_eq!(
             context_usage,
-            crate::ui::ContextUsage {
+            ContextUsage {
                 input_tokens: Some(140),
                 cached_tokens: Some(120),
                 output_tokens: Some(20)

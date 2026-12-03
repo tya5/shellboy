@@ -7,6 +7,7 @@ use crate::shared::content_filter::ContentFilterFacts;
 use shellboy_tui::ui_action::UiAction;
 #[cfg(test)]
 use shellboy_tui::ui_update::UiUpdate;
+use shellboy_tui::{context_bar::ContextUsage, selection::ToolObservation};
 
 mod navigation;
 pub use navigation::Navigation;
