@@ -5,7 +5,7 @@ use crate::ui::text_width::{UnicodeWidthStr, glyphs};
 use shellboy_tui::ui_action::UiAction;
 #[cfg(test)]
 use shellboy_tui::ui_update::UiUpdate;
-use unicode_segmentation::UnicodeSegmentation;
+use shellboy_tui::welcome::fit;
 
 /// Fixed header surface; metadata occupies a separate right-aligned region.
 pub(super) fn header_line(
@@ -448,7 +448,6 @@ pub(super) fn footer_lines(
     ]
 }
 
-/// No filesystem observation: only settings and the worker-provided cwd are projected.
 pub(super) fn welcome(
     view: &ThreadView,
     config: &crate::config::Config,
@@ -456,200 +455,26 @@ pub(super) fn welcome(
     width: u16,
     height: u16,
 ) -> Vec<ratatui::text::Line<'static>> {
-    use ratatui::{
-        style::{Modifier, Style},
-        text::{Line, Span},
-    };
-    let setup = crate::config_setup::report(
-        config,
-        view.connection.as_deref(),
-        view.model.as_deref(),
-        crate::config_setup::credential_set,
-    );
-    if !setup.missing.is_empty() {
-        return setup
-            .render(view.language, Some(crate::config_setup::MINIMAL))
-            .lines()
-            .map(|line| Line::from(shellboy_tui::presentation::sanitize_plain(line, 0).0))
-            .collect();
-    }
-    let (cwd_label, waiting, prompt) = match config.ui.language {
-        crate::shared::startup::UiLanguage::Ja => {
-            ("作業場所: ", "取得待ち", "依頼を入力してください")
-        }
-        crate::shared::startup::UiLanguage::En => {
-            ("Working directory: ", "Waiting", "Enter a request")
-        }
-    };
-    let cwd = if view.cwd.as_os_str().is_empty() {
-        waiting.to_owned()
-    } else {
-        fit(
-            &view.cwd.to_string_lossy(),
-            usize::from(width).saturating_sub(cwd_label.width()),
-            true,
-        )
-    };
-    if width >= LOGO_MIN_WIDTH && height >= LOGO_MIN_HEIGHT {
-        return welcome_with_logo(view, config, palette, width, waiting);
-    }
-    let bindings = match config.ui.language {
-        crate::shared::startup::UiLanguage::Ja => glyphs::formatted!(
-            "送信: {} · 改行: {}",
-            "送信: {} | 改行: {}",
-            config.ui.send_key,
-            config.ui.newline_keys.join(" / ")
+    shellboy_tui::welcome::Welcome {
+        setup: crate::config_setup::report(
+            config,
+            view.connection.as_deref(),
+            view.model.as_deref(),
+            crate::config_setup::credential_set,
         ),
-        crate::shared::startup::UiLanguage::En => glyphs::formatted!(
-            "Send: {} · Newline: {}",
-            "Send: {} | Newline: {}",
-            config.ui.send_key,
-            config.ui.newline_keys.join(" / ")
-        ),
-    };
-    vec![
-        Line::from(Span::styled(
-            prompt,
-            Style::default().add_modifier(Modifier::BOLD),
-        )),
-        Line::from(bindings),
-        Line::from(format!("{cwd_label}{cwd}")),
-        Line::from(format!(
-            "AGENTS: {}",
-            fit(
-                &view.agents_path,
-                usize::from(width).saturating_sub(8),
-                true
-            )
-        )),
-        Line::from(match (config.ui.language, width >= 55) {
-            (crate::shared::startup::UiLanguage::Ja, true) => glyphs::select(
-                "/ コマンド · /image 画像を添付 · F1 操作ガイド",
-                "/ コマンド | /image 画像を添付 | F1 操作ガイド",
-            ),
-            (crate::shared::startup::UiLanguage::Ja, false) => {
-                glyphs::select("/ コマンド · F1 操作ガイド", "/ コマンド | F1 操作ガイド")
-            }
-            (crate::shared::startup::UiLanguage::En, true) => glyphs::select(
-                "/ Commands · /image Attach image · F1 Guide",
-                "/ Commands | /image Attach image | F1 Guide",
-            ),
-            (crate::shared::startup::UiLanguage::En, false) => {
-                glyphs::select("/ Commands · F1 Guide", "/ Commands | F1 Guide")
-            }
-        }),
-    ]
-}
-
-/// ASCII logo: five rows of exactly `LOGO_WIDTH` columns (the artwork is 39 wide because of the y descender), as fixed constants.
-const LOGO: [&str; 5] = [
-    r" ___  _          _  _  _               ",
-    r"/ __|| |_   ___ | || || |__  ___  _  _ ",
-    r"\__ \| ' \ / -_)| || || '_ \/ _ \| || |",
-    r"|___/|_||_|\___||_||_||_.__/\___/ \_, |",
-    r"|____________________________________/ ",
-];
-const LOGO_WIDTH: usize = 39;
-const LOGO_GAP: usize = 3;
-/// Narrowest info column: label column plus a little value room.
-const LOGO_MIN_INFO: usize = 22;
-const LOGO_MIN_WIDTH: u16 = (LOGO_WIDTH + LOGO_GAP + LOGO_MIN_INFO) as u16;
-/// Logo rows plus one spare row so the block never fills the whole body.
-const LOGO_MIN_HEIGHT: u16 = 7;
-
-fn welcome_with_logo(
-    view: &ThreadView,
-    config: &crate::config::Config,
-    palette: super::theme::Palette,
-    width: u16,
-    waiting: &str,
-) -> Vec<ratatui::text::Line<'static>> {
-    use ratatui::{
-        style::{Modifier, Style},
-        text::{Line, Span},
-    };
-    let info = usize::from(width) - LOGO_WIDTH - LOGO_GAP;
-    let labels = match config.ui.language {
-        crate::shared::startup::UiLanguage::Ja => ["モデル", "作業場所", "設定", "データ"],
-        crate::shared::startup::UiLanguage::En => ["model", "cwd", "config", "data"],
-    };
-    let label_width = labels.iter().map(|label| label.width()).max().unwrap_or(0) + 2;
-    let muted = Style::default().fg(palette.muted());
-    let row = |label: &str, value: String| {
-        vec![
-            Span::styled(
-                format!("{label}{}", " ".repeat(label_width - label.width())),
-                muted,
-            ),
-            Span::raw(value),
-        ]
-    };
-    let room = info.saturating_sub(label_width);
-    let path = |path: Option<&std::path::Path>| match path {
-        Some(path) if !path.as_os_str().is_empty() => fit(&path.to_string_lossy(), room, true),
-        Some(_) => waiting.to_owned(),
-        None => "-".to_owned(),
-    };
-    let rows = [
-        vec![Span::styled(
-            format!("shellboy {}", env!("CARGO_PKG_VERSION")),
-            Style::default().add_modifier(Modifier::BOLD),
-        )],
-        row(
-            labels[0],
-            fit(view.model.as_deref().unwrap_or("-"), room, false),
-        ),
-        row(labels[1], path(Some(&view.cwd))),
-        row(
-            labels[2],
-            path(config.source.as_ref().map(|source| source.path.as_path())),
-        ),
-        row(labels[3], path(config.data_dir.as_deref())),
-    ];
-    LOGO.iter()
-        .zip(rows)
-        .map(|(logo, info_spans)| {
-            let mut spans = vec![
-                Span::styled(*logo, palette.live_work()),
-                Span::raw(" ".repeat(LOGO_GAP)),
-            ];
-            spans.extend(info_spans);
-            Line::from(spans)
-        })
-        .collect()
-}
-
-fn fit(text: &str, width: usize, tail: bool) -> String {
-    if width == 0 {
-        return String::new();
+        setup_language: view.language,
+        example: crate::config_setup::MINIMAL,
+        language: config.ui.language,
+        send_key: &config.ui.send_key,
+        newline_keys: &config.ui.newline_keys,
+        model: view.model.as_deref(),
+        cwd: &view.cwd,
+        agents: &view.agents_path,
+        config_path: config.source.as_ref().map(|source| source.path.as_path()),
+        data_dir: config.data_dir.as_deref(),
+        version: env!("CARGO_PKG_VERSION"),
     }
-    let safe = shellboy_tui::presentation::sanitize_plain(text, 0).0;
-    let safe = safe.split_whitespace().collect::<Vec<_>>().join(" ");
-    if safe.width() <= width {
-        return safe;
-    }
-    let mut result = String::new();
-    let mut cells = 1;
-    let graphemes = safe.graphemes(true).collect::<Vec<_>>();
-    if tail {
-        for grapheme in graphemes.into_iter().rev() {
-            if cells + grapheme.width() > width {
-                break;
-            }
-            result.insert_str(0, grapheme);
-            cells += grapheme.width();
-        }
-        format!("{}{result}", glyphs::ellipsis())
-    } else {
-        for grapheme in graphemes {
-            if cells + grapheme.width() > width {
-                break;
-            }
-            result.push_str(grapheme);
-            cells += grapheme.width();
-        }
-        format!("{result}{}", glyphs::ellipsis())
-    }
+    .lines(palette, width, height)
 }
 
 #[cfg(test)]
@@ -1031,14 +856,6 @@ mod tests {
     }
 
     #[test]
-    fn logo_rows_are_ascii_and_exactly_39_columns() {
-        for row in LOGO {
-            assert!(row.is_ascii(), "{row}");
-            assert_eq!(row.width(), 39, "{row:?}");
-        }
-    }
-
-    #[test]
     fn welcome_logo_renders_in_both_languages_and_palettes() {
         use shellboy_protocol::startup::{PaletteMode, UiLanguage};
         for language in [UiLanguage::En, UiLanguage::Ja] {
@@ -1096,6 +913,8 @@ mod tests {
     #[test]
     fn welcome_falls_back_when_narrow_or_short() {
         use shellboy_protocol::startup::{PaletteMode, UiLanguage};
+        const LOGO_MIN_WIDTH: u16 = 64;
+        const LOGO_MIN_HEIGHT: u16 = 7;
         for language in [UiLanguage::En, UiLanguage::Ja] {
             let at_min = logo_welcome(language, PaletteMode::Dark, false, LOGO_MIN_WIDTH, 20);
             assert_eq!(at_min.len(), 5);

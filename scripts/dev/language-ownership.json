@@ -17,6 +17,7 @@
   "crates/shellboy-tui/src/ui/activity/timing.rs": "defer B-6",
   "crates/shellboy-tui/src/ui/activity/wait.rs": "defer B-6",
   "crates/shellboy-tui/src/ui/chrome.rs": "defer B-6",
+  "crates/shellboy-tui/src/welcome.rs": "defer B-6",
   "crates/shellboy-tui/src/ui/command_diagnostics.rs": "defer B-6",
   "crates/shellboy-tui/src/ui/details.rs": "defer B-5",
   "crates/shellboy-tui/src/ui/history_interaction.rs": "defer B-6",
