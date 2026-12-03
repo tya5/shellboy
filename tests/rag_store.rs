@@ -718,10 +718,12 @@ async fn concurrent_writer_is_bounded_busy_and_short_keywords_survive_partial_fi
     lock.lock_exclusive().unwrap();
     let busy = index(root, None, IndexMode::Keyword).await;
     assert_eq!(busy["error"]["code"], "busy");
+    // Release the lease even if a concurrently spawned process inherited the handle.
+    FileExt::unlock(&lock).unwrap();
     drop(lock);
     std::fs::write(root.join("notes/bad.md"), [0xff, 0xfe, 0xfd]).unwrap();
     let partial = index(root, None, IndexMode::Keyword).await;
-    assert_eq!(partial["ok"], false);
+    assert_eq!(partial["error"]["code"], "partial_failure", "{partial}");
     assert_eq!(partial["result"]["failure_count"], 1);
     assert_eq!(
         search(root, "source:notes", "復旧", SearchMode::Keyword).await["result"]["items"]
