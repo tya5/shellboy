@@ -34,7 +34,7 @@ fn phase_label(state: &str, language: UiLanguage) -> Option<&'static str> {
     ]
     .into_iter()
     .find(|phase| phase.column_label() == state || phase.column_label_for(UiLanguage::En) == state)
-    .map(|phase| super::watch::phase_label(phase, language, false))
+    .map(|phase| shellboy_tui::watch::phase_label(phase, language, false))
 }
 
 #[derive(Clone, Copy)]

@@ -5,6 +5,7 @@ use crate::shared::content_filter::ContentFilterFacts;
 use shellboy_tui::admission;
 use shellboy_tui::ui_action::UiAction;
 use shellboy_tui::ui_diagnostics::CopyScope;
+use shellboy_tui::watch::{self, BrowserMode, WatchPageInfo};
 use shellboy_tui::{
     selection::ToolObservation,
     ui_update::{ThreadDeletionReply, UiUpdate},

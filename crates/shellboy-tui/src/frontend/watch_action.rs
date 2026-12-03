@@ -1,6 +1,6 @@
 //! Human Watch actions retain exact saved target identities through dispatch.
 use super::*;
-use crate::ui::watch::WatchActionKind;
+use shellboy_tui::watch::{WatchActionKind, WatchActionTarget};
 
 pub(super) async fn execute(
     owner: &native_history::Owner<'_>,

@@ -1,10 +1,6 @@
 //! Thread-list presentation; previews use the same Markdown parser as history.
 use super::popup;
 use super::theme;
-use super::watch::{
-    BrowserMode, PreparedWatchDetail, WatchActionKind, WatchActionTarget, WatchPageInfo,
-    WatchState, WatchSummary,
-};
 use crate::client_operation::ClientOperation;
 use crate::protocol::ArchivedFilter;
 use crate::ui::text_width::UnicodeWidthStr;
@@ -19,9 +15,13 @@ use ratatui::{
 use shellboy_protocol::thread_reply::ThreadSummary;
 use shellboy_tui::markdown::plain_preview;
 use shellboy_tui::thread_patch::BrowserPatch;
+use shellboy_tui::thread_patch::WatchSummary;
 use shellboy_tui::ui_action::UiAction;
 #[cfg(test)]
 use shellboy_tui::ui_update::UiUpdate;
+use shellboy_tui::watch::{
+    BrowserMode, PreparedWatchDetail, WatchActionKind, WatchActionTarget, WatchPageInfo, WatchState,
+};
 use std::{
     cell::{OnceCell, RefCell},
     collections::{BTreeMap, BTreeSet, VecDeque},
@@ -686,7 +686,7 @@ pub(super) struct ThreadBrowser {
     /// List mode only: which archived Threads the list shows (the TUI uses Exclude or Only).
     archived: ArchivedFilter,
     descendant_root: Option<String>,
-    descendant_count: Option<super::watch::DescendantCount>,
+    descendant_count: Option<shellboy_tui::selected_lineage::DescendantCount>,
     descendant_status: Option<String>,
     watch: RefCell<WatchState>,
     watch_summaries: BTreeMap<String, WatchSummary>,
@@ -1160,7 +1160,10 @@ impl ThreadBrowser {
         self.notice_en = Some(en);
         self.notice_seen.set(false);
     }
-    pub fn set_descendant_count(&mut self, count: Option<super::watch::DescendantCount>) {
+    pub fn set_descendant_count(
+        &mut self,
+        count: Option<shellboy_tui::selected_lineage::DescendantCount>,
+    ) {
         self.descendant_count = count;
     }
     pub fn set_descendant_status(&mut self, status: Option<String>) {
@@ -3037,19 +3040,19 @@ impl ThreadBrowser {
                         ratatui::text::Text::from(vec![first, second])
                     };
                     let phase = match detail.category {
-                        super::watch::WatchCategory::Recovery => {
+                        shellboy_tui::watch::WatchCategory::Recovery => {
                             shellboy_protocol::activity::ActivityPhase::Recovery
                         }
-                        super::watch::WatchCategory::Failed => {
+                        shellboy_tui::watch::WatchCategory::Failed => {
                             shellboy_protocol::activity::ActivityPhase::Failed
                         }
-                        super::watch::WatchCategory::Unread => {
+                        shellboy_tui::watch::WatchCategory::Unread => {
                             shellboy_protocol::activity::ActivityPhase::Completed
                         }
-                        super::watch::WatchCategory::Active => {
+                        shellboy_tui::watch::WatchCategory::Active => {
                             shellboy_protocol::activity::ActivityPhase::Tools
                         }
-                        super::watch::WatchCategory::Background => {
+                        shellboy_tui::watch::WatchCategory::Background => {
                             shellboy_protocol::activity::ActivityPhase::Background
                         }
                         _ => shellboy_protocol::activity::ActivityPhase::Idle,
@@ -3152,7 +3155,7 @@ std::thread_local! {
 /// Keep factual state and clocks visible before fitting flexible source text.
 /// Uses the same shared frame/table geometry as List; no additional row state.
 fn watch_lines(
-    row: &super::watch::WatchRow<'_>,
+    row: &shellboy_tui::watch::WatchRow<'_>,
     language: UiLanguage,
     marker: &str,
     pending: &str,
@@ -3279,7 +3282,7 @@ fn activity_column_label(thread: &ThreadSummary, language: UiLanguage) -> &str {
     if thread.thread_id.starts_with("draft:") {
         &thread.state
     } else {
-        super::watch::phase_label(thread.activity, language, false)
+        shellboy_tui::watch::phase_label(thread.activity, language, false)
     }
 }
 fn format_reply_waits(human: u64, exact: bool, threads: u64, language: UiLanguage) -> String {
@@ -3308,7 +3311,7 @@ fn activity_label(thread: &ThreadSummary, language: UiLanguage) -> &str {
     if thread.thread_id.starts_with("draft:") {
         &thread.state
     } else {
-        super::watch::phase_label(thread.activity, language, true)
+        shellboy_tui::watch::phase_label(thread.activity, language, true)
     }
 }
 fn activity_style(phase: shellboy_protocol::activity::ActivityPhase) -> Style {
@@ -3967,9 +3970,10 @@ mod tests {
 
     #[test]
     fn revisit_watch_drawing_uses_shared_compact_label_in_both_languages_and_widths() {
-        use super::super::watch::{WatchDetail, WatchState, WatchSummary};
         use crate::ui::text_width::UnicodeWidthStr;
         use shellboy_protocol::history_reply::RevisitSummary;
+        use shellboy_tui::thread_patch::WatchSummary;
+        use shellboy_tui::watch::{WatchDetail, WatchState};
         let states = [
             (
                 Some(RevisitSummary {
@@ -5653,7 +5657,7 @@ mod patch_tests {
 #[cfg(test)]
 mod archive_tests {
     use super::*;
-    use crate::ui::watch::BrowserMode;
+    use shellboy_tui::watch::BrowserMode;
 
     fn row(id: &str, archived: bool) -> ThreadSummary {
         ThreadSummary {
@@ -6115,9 +6119,9 @@ mod archive_tests {
 #[cfg(test)]
 mod watch_integration_tests {
     use super::super::UiState;
-    use super::super::watch::{WatchActionKind, WatchDetail};
     use super::*;
     use crossterm::event::Event;
+    use shellboy_tui::watch::{WatchActionKind, WatchDetail};
     fn row(id: &str, phase: shellboy_protocol::activity::ActivityPhase) -> ThreadSummary {
         ThreadSummary {
             has_children: false,
@@ -6756,8 +6760,8 @@ mod watch_integration_tests {
     #[test]
     fn narrow_watch_keeps_state_and_age_when_title_or_command_is_long() {
         use super::super::live_work::{LiveWorkRow, LiveWorkSnapshot, LiveWorkTarget};
-        use super::super::watch::{WatchAge, WatchAgeOrigin};
         use shellboy_protocol::activity::ActivityPhase;
+        use shellboy_tui::watch::{WatchAge, WatchAgeOrigin};
         for width in [80, 140] {
             for phase in [ActivityPhase::Recovery, ActivityPhase::Background] {
                 let mut browser = japanese_browser();
@@ -6925,10 +6929,10 @@ mod watch_integration_tests {
 
 #[cfg(test)]
 mod language_tests {
-    use super::super::watch::WatchDetail;
     use super::*;
     use crate::ui::UiState;
     use shellboy_protocol::activity::ActivityPhase;
+    use shellboy_tui::watch::WatchDetail;
 
     fn record(id: &str, phase: ActivityPhase) -> ThreadSummary {
         ThreadSummary {
@@ -7095,14 +7099,15 @@ mod language_tests {
             populate(ui, true);
             ui.thread_browser.descendant_root = Some("root".into());
             let Some(UiAction::ObserveDescendants { generation, .. }) =
-                ui.descendants.observe(vec!["root".into()])
+                ui.descendants
+                    .observe::<crate::client_operation::ClientOperation>(vec!["root".into()])
             else {
                 panic!("new root must be observed");
             };
             ui.apply(UiUpdate::Descendants {
                 generation,
                 read_sequence: 1,
-                counts: vec![super::super::watch::DescendantCount {
+                counts: vec![shellboy_tui::selected_lineage::DescendantCount {
                     root: "root".into(),
                     available: true,
                     active: 2,

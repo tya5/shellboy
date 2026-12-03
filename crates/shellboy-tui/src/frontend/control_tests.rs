@@ -313,7 +313,6 @@ async fn watch_detail_composes_saved_owner_facts_over_ipc() {
     use crate::{
         ipc::{Invocation, LocalServer},
         protocol::{ApiError, Command, ErrorCode, Response},
-        ui::watch::WatchReader,
     };
     let (_root, owner, control) = unbound_fixture("en").await;
     owner.db.call(|db| {
@@ -381,7 +380,7 @@ async fn watch_detail_composes_saved_owner_facts_over_ipc() {
             String::new(),
             Some("thread".into()),
             true,
-            crate::ui::watch::BrowserMode::Watch,
+            shellboy_tui::watch::BrowserMode::Watch,
             None,
             vec!["thread".into()],
             vec!["independent".into()],
@@ -431,7 +430,10 @@ async fn watch_detail_composes_saved_owner_facts_over_ipc() {
     let facts = details.details[0].facts();
     assert!(details.missing_ids.is_empty());
     assert_eq!(facts.pending_messages, None);
-    assert_eq!(facts.refused_readers, [WatchReader::Pending]);
+    assert_eq!(
+        facts.refused_readers,
+        [shellboy_tui::watch::WatchReader::Pending]
+    );
     assert_eq!(facts.parent_title.as_deref(), Some("Deleted parent"));
     assert_eq!(
         facts.answer_preview.as_deref(),
@@ -446,7 +448,10 @@ async fn watch_detail_composes_saved_owner_facts_over_ipc() {
     assert_eq!(observation.patch.unwrap().rows[0].thread_id, "thread");
     let details = observation.details.unwrap().unwrap();
     let facts = details.details[0].facts();
-    assert_eq!(facts.refused_readers, [WatchReader::Turn]);
+    assert_eq!(
+        facts.refused_readers,
+        [shellboy_tui::watch::WatchReader::Turn]
+    );
     assert_eq!(facts.pending_messages, Some((1, true)));
     assert!(facts.answer_id.is_none() && facts.answer_preview.is_none());
 
@@ -510,7 +515,7 @@ async fn watch_detail_composes_saved_owner_facts_over_ipc() {
         })
         .expect("the Browser row patch must deliver the completed Thread");
     assert!(browser.deadline().is_none());
-    let mut watch = crate::ui::watch::WatchState::default();
+    let mut watch = shellboy_tui::watch::WatchState::default();
     watch.open(patch.generation, patch.watch_summaries);
     assert!(watch.row("thread").is_some());
     assert!(watch.mark_opened("thread").is_none());

@@ -4,13 +4,11 @@ use crate::protocol::{
     MessagePendingArgs, MessagePendingItem, MessagePendingResult, ShellListArgs, ShellListItem,
     ShellListResult, ThreadListArgs, TurnListArgs, TurnListResult, TurnSummary,
 };
-use crate::ui::{
-    live_work::{LiveWorkRow, LiveWorkSnapshot, LiveWorkTarget},
-    watch::{PreparedWatchDetail, WatchAge, WatchAgeOrigin, WatchDetail},
-};
+use crate::ui::live_work::{LiveWorkRow, LiveWorkSnapshot, LiveWorkTarget};
 use shellboy_protocol::thread_reply::ThreadAvailability;
 use shellboy_protocol::thread_reply::ThreadListPage;
 use shellboy_protocol::thread_reply::ThreadSummary;
+use shellboy_tui::watch::{PreparedWatchDetail, WatchAge, WatchAgeOrigin, WatchDetail};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
@@ -181,8 +179,9 @@ pub(super) fn prepare_native(
     evidence: &WatchFacts,
     language: crate::shared::startup::UiLanguage,
 ) -> PreparedWatchDetail {
-    use crate::ui::{i18n::local, watch::WatchReader};
+    use crate::ui::i18n::local;
     use shellboy_protocol::activity::ActivityPhase;
+    use shellboy_tui::watch::WatchReader;
     let observed_at = Instant::now();
     let now = chrono::Utc::now();
     let age = |value: Option<&str>| {

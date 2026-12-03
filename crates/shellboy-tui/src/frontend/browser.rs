@@ -1,6 +1,6 @@
 //! One bounded visible-browser observer on existing frontend read admission.
 use super::*;
-use crate::ui::watch::BrowserMode;
+use shellboy_tui::watch::BrowserMode;
 use std::collections::{BTreeMap, BTreeSet};
 
 mod output;
@@ -72,7 +72,7 @@ impl Browser {
     pub fn accept_details(
         &mut self,
         ticket: &Ticket,
-        details: &[crate::ui::watch::PreparedWatchDetail],
+        details: &[shellboy_tui::watch::PreparedWatchDetail],
     ) {
         if !self.details_current(ticket) || ticket.mode != BrowserMode::Watch {
             return;
@@ -500,7 +500,7 @@ impl Browser {
 }
 
 pub(super) struct WatchDetailsBatch {
-    pub details: Vec<crate::ui::watch::PreparedWatchDetail>,
+    pub details: Vec<shellboy_tui::watch::PreparedWatchDetail>,
     pub missing_ids: Vec<String>,
 }
 pub(super) struct Observation {
@@ -1185,11 +1185,9 @@ mod watch_tests {
         thread: &str,
         execution: &str,
         at: std::time::Instant,
-    ) -> crate::ui::watch::PreparedWatchDetail {
-        use crate::ui::{
-            live_work::{LiveWorkRow, LiveWorkSnapshot, LiveWorkTarget},
-            watch::WatchDetail,
-        };
+    ) -> shellboy_tui::watch::PreparedWatchDetail {
+        use crate::ui::live_work::{LiveWorkRow, LiveWorkSnapshot, LiveWorkTarget};
+        use shellboy_tui::watch::WatchDetail;
         WatchDetail {
             thread_id: thread.into(),
             latest_run_id: Some(format!("run-{thread}")),

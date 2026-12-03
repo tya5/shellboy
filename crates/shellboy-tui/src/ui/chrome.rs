@@ -1481,14 +1481,15 @@ mod tests {
             },
         });
         let Some(UiAction::ObserveDescendants { generation, .. }) =
-            ui.descendants.observe(vec!["t".into()])
+            ui.descendants
+                .observe::<crate::client_operation::ClientOperation>(vec!["t".into()])
         else {
             panic!("count scope")
         };
         ui.apply(UiUpdate::Descendants {
             generation,
             read_sequence: 1,
-            counts: vec![super::super::watch::DescendantCount {
+            counts: vec![shellboy_tui::selected_lineage::DescendantCount {
                 root: "t".into(),
                 available: true,
                 active: 2,

@@ -38,10 +38,9 @@ use shellboy_tui::terminal_input;
 mod composer;
 mod details;
 pub mod live_work;
-pub(crate) use shellboy_tui::region;
-#[path = "watch_mount.rs"]
-pub mod watch;
 pub use details::{DetailSourceFacts, DetailSourceSnapshot};
+pub(crate) use shellboy_tui::region;
+use shellboy_tui::watch;
 #[path = "draft_mount.rs"]
 pub(crate) mod draft;
 use crate::shared::draft::{DraftSnapshot, EditRequestTarget, PasteFold, UiAttachment, ViewAnchor};
@@ -111,13 +110,10 @@ mod thread_deletion;
 mod threads;
 mod view;
 use draft::{adjust_folds, prev_grapheme};
+use shellboy_tui::watch::{BrowserMode, WatchActionTarget};
 pub use threads::ThreadDisplayTime;
 use view::{NavEvent, ReadEvent};
 pub use view::{Navigation, ThreadView};
-pub use watch::{
-    BrowserMode, DescendantCount, PreparedWatchDetail, WatchActionTarget, WatchPageInfo,
-    WatchSummary,
-};
 
 use crossterm::event::{
     self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEventKind,
