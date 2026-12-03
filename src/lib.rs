@@ -79,6 +79,8 @@ mod tui_draft_image_transport;
 mod tui_form_commands;
 mod tui_host;
 mod tui_live_work;
+#[cfg(test)]
+mod tui_native_history_tests;
 mod tui_native_page;
 mod tui_program_status;
 #[cfg(test)]
