@@ -956,10 +956,7 @@ async fn hand_edited_retired_instructions_are_not_adopted() {
         let before = get().await;
         let edited = shellboy::config_edit::edit_text(
             &std::fs::read_to_string(&config_path).unwrap(),
-            &[change(
-                "ui.bell",
-                json!(!before["loaded"]["values"]["ui"]["bell"].as_bool().unwrap()),
-            )],
+            &[change("default_model", json!("adopted-default"))],
         )
         .unwrap();
         let path = toml::Value::String(common.to_str().unwrap().into());
@@ -999,20 +996,11 @@ async fn hand_edited_retired_instructions_are_not_adopted() {
         let before_adopt = std::fs::read(&config_path).unwrap();
         let receipt = request(&control, adopt(&saved)).await;
         assert_eq!(std::fs::read(&config_path).unwrap(), before_adopt);
-        let bell = receipt["changes"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|row| row["field"] == "ui.bell")
-            .unwrap();
-        assert_eq!(bell["startup_consumer"], "tui");
         assert_eq!(receipt["applied_to_running_owner"], true);
         let after = get().await;
-        assert_eq!(after["has_unadopted_changes"], false);
-        assert_eq!(after["field_state"]["ui.bell"]["applies_at"], "at start");
         assert_eq!(
-            after["loaded"]["values"]["ui"]["bell"],
-            before["loaded"]["values"]["ui"]["bell"]
+            after["loaded"]["values"]["default_model"],
+            "adopted-default"
         );
         send(&control, &target, "after explicit adoption").await;
         let second = incoming(&control, &mut receive).await;

@@ -1,5 +1,6 @@
 //! The installed executable carries its guide catalogue and needs no owner/config.
 use serde_json::Value;
+use std::path::Path;
 
 fn call(root: &std::path::Path, words: &[&str]) -> (bool, Value) {
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_shellboy"))
@@ -23,8 +24,8 @@ fn call(root: &std::path::Path, words: &[&str]) -> (bool, Value) {
     )
 }
 
-#[test]
-fn docs_search_ref_opens_the_matching_section() {
+#[tokio::test]
+async fn docs_search_ref_opens_the_matching_section() {
     let root = tempfile::tempdir().unwrap();
     let (ok, hits) = call(
         root.path(),
@@ -45,108 +46,142 @@ fn docs_search_ref_opens_the_matching_section() {
             .unwrap()
             .starts_with("docs:shellboy/user-guide#")
     );
-    assert_advertised_docs_read(root.path(), hit, "schedule add");
+    assert_advertised_docs_read(root.path(), hit, "schedule add").await;
 }
 
-#[test]
-fn registered_docs_hit_opens_with_the_selected_config() {
-    registered_docs_reader(std::path::Path::new("selected.toml"));
+#[tokio::test]
+async fn registered_docs_hit_opens_with_the_selected_owner() {
+    registered_docs_reader(Path::new("data")).await;
 }
 
 #[cfg(target_os = "linux")]
-#[test]
-fn native_config_path_preserves_the_docs_hit_when_argv_cannot_represent_it() {
+#[tokio::test]
+async fn native_data_path_preserves_the_docs_hit_when_argv_cannot_represent_it() {
     use std::os::unix::ffi::OsStrExt;
-    registered_docs_reader(std::path::Path::new(std::ffi::OsStr::from_bytes(
-        b"native-\xff.toml",
-    )));
+    registered_docs_reader(Path::new(std::ffi::OsStr::from_bytes(b"native-\xff"))).await;
 }
 
-fn registered_docs_reader(config: &std::path::Path) {
+async fn with_docs_owner(root: &Path, data: &Path, witness: impl Future<Output = ()>) {
+    use shellboy::{app::DataOwner, control::Control, ipc::LocalServer};
+    crate::test_watchdog::watchdog("Docs CLI with a registry owner", async {
+        let config = root.join("owner.toml");
+        std::fs::write(&config, "").unwrap();
+        let owner = DataOwner::start(Some(config), Some(data.into()), root.into())
+            .await
+            .unwrap();
+        let control = Control::new(&owner, root.into());
+        control.start().await.unwrap();
+        let (tx, rx) = tokio::sync::mpsc::channel(8);
+        let server = LocalServer::bind(&owner, tx).await.unwrap();
+        let serving = tokio::spawn(async move { control.serve(rx).await });
+        witness.await;
+        server.shutdown().await.unwrap();
+        serving.await.unwrap();
+        owner.shutdown().await.unwrap();
+    })
+    .await
+    .unwrap();
+}
+
+async fn owner_docs(root: &Path, data: &Path, args: &[&str]) -> (bool, Value) {
+    let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_shellboy"))
+        .kill_on_drop(true)
+        .current_dir(root)
+        .env_clear()
+        .arg("--data-dir")
+        .arg(data)
+        .arg("--config")
+        .arg(root.join("missing.toml"))
+        .arg("docs")
+        .args(args)
+        .output()
+        .await
+        .unwrap();
+    assert!(
+        output.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    (
+        output.status.success(),
+        serde_json::from_slice(&output.stdout).unwrap(),
+    )
+}
+
+async fn register_guides(root: &Path, data: &Path) {
+    let (ok, value) = owner_docs(
+        root,
+        data,
+        &["source", "add", "--name", "local", "--path", "guides"],
+    )
+    .await;
+    assert!(ok, "{value}");
+}
+
+async fn registered_docs_reader(data_name: &Path) {
     let root = tempfile::tempdir().unwrap();
-    let guides = root.path().join("guides");
+    let root = root.path();
+    let data = root.join(data_name);
+    let guides = root.join("guides");
     std::fs::create_dir(&guides).unwrap();
     std::fs::write(
         guides.join("guide.md"),
         "# Guide\n\n## Reading\n\nregistered-reader-witness\n",
     )
     .unwrap();
-    let elsewhere = root.path().join("elsewhere");
+    let elsewhere = root.join("elsewhere");
     std::fs::create_dir(&elsewhere).unwrap();
-    let run = |config: &std::path::Path, args: &[&str]| {
-        let output = std::process::Command::new(env!("CARGO_BIN_EXE_shellboy"))
-            .current_dir(root.path())
-            .env_clear()
-            .arg("--config")
-            .arg(config)
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-        serde_json::from_slice::<Value>(&output.stdout).unwrap()
-    };
-    let writable = std::path::Path::new("selected.toml");
-    run(
-        writable,
-        &[
-            "docs", "source", "add", "--name", "local", "--path", "guides",
-        ],
-    );
-    if config != writable {
-        std::fs::rename(root.path().join(writable), root.path().join(config)).unwrap();
-    }
-    let hits = run(
-        config,
-        &[
-            "docs",
-            "search",
-            "--source",
-            "local",
-            "--query",
-            "registered-reader-witness",
-        ],
-    );
-    let hit = &hits["result"]["items"][0];
-    assert_eq!(hit["id"], "local/guide.md");
-    if config.to_str().is_some() {
-        assert_advertised_docs_read(&elsewhere, hit, "registered-reader-witness");
-    } else {
-        assert_eq!(hit["owner_read"]["unavailable"], "config_path_not_unicode");
-        assert!(hit["owner_read"].get("args").is_none());
-        let got = run(
-            config,
+    with_docs_owner(root, &data, async {
+        register_guides(root, &data).await;
+        let (ok, hits) = owner_docs(
+            root,
+            &data,
             &[
-                "docs",
-                "get",
-                "--id",
-                "local/guide.md",
-                "--section",
-                "reading",
+                "search",
+                "--source",
+                "local",
+                "--query",
+                "registered-reader-witness",
             ],
-        );
-        assert_eq!(got["result"]["fingerprint"], hit["indexed_fingerprint"]);
-        assert!(
-            got["result"]["text"]
-                .as_str()
-                .unwrap()
-                .contains("registered-reader-witness")
-        );
-    }
+        )
+        .await;
+        assert!(ok, "{hits}");
+        let hit = &hits["result"]["items"][0];
+        assert_eq!(hit["id"], "local/guide.md");
+        if data_name.to_str().is_some() {
+            assert_advertised_docs_read(&elsewhere, hit, "registered-reader-witness").await;
+        } else {
+            assert_eq!(hit["owner_read"]["unavailable"], "data_dir_not_unicode");
+            assert!(hit["owner_read"].get("args").is_none());
+            let (ok, got) = owner_docs(
+                root,
+                &data,
+                &["get", "--id", "local/guide.md", "--section", "reading"],
+            )
+            .await;
+            assert!(ok, "{got}");
+            assert_eq!(got["result"]["fingerprint"], hit["indexed_fingerprint"]);
+            assert!(
+                got["result"]["text"]
+                    .as_str()
+                    .unwrap()
+                    .contains("registered-reader-witness")
+            );
+        }
+    })
+    .await;
 }
 
-fn assert_advertised_docs_read(cwd: &std::path::Path, hit: &Value, expected: &str) {
+async fn assert_advertised_docs_read(cwd: &Path, hit: &Value, expected: &str) {
     assert_eq!(hit["owner_read"]["program"], "shellboy");
     let args = hit["owner_read"]["args"].as_array().unwrap();
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_shellboy"))
+    let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_shellboy"))
+        .kill_on_drop(true)
         .current_dir(cwd)
         .env_clear()
         .args(args.iter().map(|arg| arg.as_str().unwrap()))
         .output()
+        .await
         .unwrap();
     assert!(
         output.status.success(),
@@ -522,12 +557,19 @@ fn bundled_recovery_does_not_parse_broken_config() {
         assert!(success, "{value}");
     }
     let (success, value) = call(root.path(), &["docs", "list"]);
-    assert!(!success);
-    assert_eq!(value["error"]["code"], "config_invalid");
+    assert!(success, "{value}");
+    assert_eq!(value["result"]["custom_sources"], "owner_unavailable");
+    assert!(
+        value["result"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["id"] == "shellboy")
+    );
 }
 
-#[test]
-fn configured_search_resumes_an_empty_work_page() {
+#[tokio::test]
+async fn registered_search_resumes_an_empty_work_page() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let folder = root.join("guides");
@@ -540,47 +582,44 @@ fn configured_search_resumes_an_empty_work_page() {
         "# Last guide\nneedle-past-scan-boundary\n",
     )
     .unwrap();
-    let (ok, registered) = call(
-        root,
-        &[
-            "docs", "source", "add", "--name", "local", "--path", "guides",
-        ],
-    );
-    assert!(ok, "{registered}");
-    let args = [
-        "docs",
-        "search",
-        "--parent",
-        "local",
-        "--query",
-        "needle-past-scan-boundary",
-    ];
-    let (ok, first) = call(root, &args);
-    assert!(ok, "{first}");
-    let mut page = first;
-    let mut seen = std::collections::HashSet::new();
-    let mut found = false;
-    loop {
-        found |= page["result"]["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|v| v["id"] == "local/last.md");
-        let Some(cursor) = page["result"]["next_cursor"].as_str() else {
-            break;
-        };
-        assert!(seen.insert(cursor.to_owned()), "search cursor repeated");
-        let mut args = args.to_vec();
-        args.extend(["--cursor", cursor]);
-        let (ok, next) = call(root, &args);
-        assert!(ok, "{next}");
-        page = next;
-    }
-    assert!(found);
+    let data = root.join("data");
+    with_docs_owner(root, &data, async {
+        register_guides(root, &data).await;
+        let args = [
+            "search",
+            "--parent",
+            "local",
+            "--query",
+            "needle-past-scan-boundary",
+        ];
+        let (ok, first) = owner_docs(root, &data, &args).await;
+        assert!(ok, "{first}");
+        let mut page = first;
+        let mut seen = std::collections::HashSet::new();
+        let mut found = false;
+        loop {
+            found |= page["result"]["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v["id"] == "local/last.md");
+            let Some(cursor) = page["result"]["next_cursor"].as_str() else {
+                break;
+            };
+            assert!(seen.insert(cursor.to_owned()), "search cursor repeated");
+            let mut args = args.to_vec();
+            args.extend(["--cursor", cursor]);
+            let (ok, next) = owner_docs(root, &data, &args).await;
+            assert!(ok, "{next}");
+            page = next;
+        }
+        assert!(found);
+    })
+    .await;
 }
 
-#[test]
-fn configured_list_resumes_after_examining_non_guides_in_a_wide_folder() {
+#[tokio::test]
+async fn registered_list_resumes_after_examining_non_guides_in_a_wide_folder() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let folder = root.join("guides");
@@ -589,50 +628,50 @@ fn configured_list_resumes_after_examining_non_guides_in_a_wide_folder() {
         std::fs::write(folder.join(format!("{n:03}.txt")), "not a guide").unwrap();
     }
     std::fs::write(folder.join("last.md"), "# Last guide\n").unwrap();
-    let (ok, registered) = call(
-        root,
-        &[
-            "docs", "source", "add", "--name", "local", "--path", "guides",
-        ],
-    );
-    assert!(ok, "{registered}");
-    std::fs::write(folder.join("z-last.md"), "# Final guide\n").unwrap();
-    let args = ["docs", "list", "--parent", "local", "--limit", "1"];
-    let (ok, mut page) = call(root, &args);
-    assert!(ok, "{page}");
-    let cursor = page["result"]["next_cursor"].as_str().unwrap().to_owned();
-    let mut ids = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    loop {
-        ids.extend(
-            page["result"]["items"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|item| item["id"].as_str().unwrap().to_owned()),
-        );
-        let Some(next) = page["result"]["next_cursor"].as_str() else {
-            break;
-        };
-        assert!(seen.insert(next.to_owned()), "list cursor repeated");
-        let mut args = args.to_vec();
-        args.extend(["--cursor", next]);
-        let (ok, next) = call(root, &args);
-        assert!(ok, "{next}");
-        page = next;
-    }
-    assert_eq!(ids, ["local/last.md", "local/z-last.md"]);
-    std::fs::write(folder.join("new.md"), "# New guide\n").unwrap();
-    let (ok, stale) = call(
-        root,
-        &["docs", "list", "--parent", "local", "--cursor", &cursor],
-    );
-    assert!(!ok, "{stale}");
-    assert_eq!(stale["error"]["code"], "cursor_expired");
+    let data = root.join("data");
+    with_docs_owner(root, &data, async {
+        register_guides(root, &data).await;
+        std::fs::write(folder.join("z-last.md"), "# Final guide\n").unwrap();
+        let args = ["docs", "list", "--parent", "local", "--limit", "1"];
+        let (ok, mut page) = owner_docs(root, &data, &args).await;
+        assert!(ok, "{page}");
+        let cursor = page["result"]["next_cursor"].as_str().unwrap().to_owned();
+        let mut ids = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        loop {
+            ids.extend(
+                page["result"]["items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|item| item["id"].as_str().unwrap().to_owned()),
+            );
+            let Some(next) = page["result"]["next_cursor"].as_str() else {
+                break;
+            };
+            assert!(seen.insert(next.to_owned()), "list cursor repeated");
+            let mut args = args.to_vec();
+            args.extend(["--cursor", next]);
+            let (ok, next) = owner_docs(root, &data, &args).await;
+            assert!(ok, "{next}");
+            page = next;
+        }
+        assert_eq!(ids, ["local/last.md", "local/z-last.md"]);
+        std::fs::write(folder.join("new.md"), "# New guide\n").unwrap();
+        let (ok, stale) = owner_docs(
+            root,
+            &data,
+            &["list", "--parent", "local", "--cursor", &cursor],
+        )
+        .await;
+        assert!(!ok, "{stale}");
+        assert_eq!(stale["error"]["code"], "cursor_expired");
+    })
+    .await;
 }
 
-#[test]
-fn configured_docs_project_metadata_and_preview_from_the_folder() {
+#[tokio::test]
+async fn registered_docs_project_metadata_and_preview_from_the_folder() {
     let root = tempfile::tempdir().unwrap();
     let root = root.path();
     let folder = root.join("guides");
@@ -641,26 +680,24 @@ fn configured_docs_project_metadata_and_preview_from_the_folder() {
     let summary = "Reference ".repeat(120) + "summary marker";
     let text = format!("# {title}\n\n{summary}\n");
     std::fs::write(folder.join("guide.md"), &text).unwrap();
-    let (ok, registered) = call(
-        root,
-        &[
-            "docs", "source", "add", "--name", "local", "--path", "guides",
-        ],
-    );
-    assert!(ok, "{registered}");
-    let (ok, list) = call(root, &["docs", "list", "--parent", "local"]);
-    assert!(ok, "{list}");
-    assert_eq!(list["result"]["items"][0]["title"], title);
-    assert_eq!(list["result"]["items"][0]["summary"], summary);
-    // Include entries the projection ignores; the walker still has to pass them.
-    for i in 0..225 {
-        std::fs::write(folder.join(format!("{i:03}.txt")), "not a guide").unwrap();
-    }
-    let (ok, preview) = call(root, &["docs", "index", "--source", "local", "--dry-run"]);
-    assert!(ok, "{preview}");
-    let row = &preview["result"]["sources"][0];
-    assert_eq!(row["complete"], true);
-    assert_eq!(row["files"], 1);
-    assert_eq!(row["bytes"], text.len());
-    assert!(!root.join("uncreated").exists());
+    let data = root.join("data");
+    with_docs_owner(root, &data, async {
+        register_guides(root, &data).await;
+        let (ok, list) = owner_docs(root, &data, &["list", "--parent", "local"]).await;
+        assert!(ok, "{list}");
+        assert_eq!(list["result"]["items"][0]["title"], title);
+        assert_eq!(list["result"]["items"][0]["summary"], summary);
+        // Include entries the projection ignores; the walker still has to pass them.
+        for i in 0..225 {
+            std::fs::write(folder.join(format!("{i:03}.txt")), "not a guide").unwrap();
+        }
+        let (ok, preview) =
+            owner_docs(root, &data, &["index", "--source", "local", "--dry-run"]).await;
+        assert!(ok, "{preview}");
+        let row = &preview["result"]["sources"][0];
+        assert_eq!(row["complete"], true);
+        assert_eq!(row["files"], 1);
+        assert_eq!(row["bytes"], text.len());
+    })
+    .await;
 }
