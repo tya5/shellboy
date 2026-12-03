@@ -18,7 +18,7 @@ struct Delivery<E, F> {
     pending: Mutex<Pending<E, F>>,
     closed: AtomicBool,
     ready: tokio::sync::Notify,
-    #[cfg(feature = "outbox-test-support")]
+    #[cfg(feature = "frontend-test-support")]
     observed_attempt: tokio::sync::Notify,
 }
 pub struct BufferedUpdates<E, F> {
@@ -40,7 +40,7 @@ impl<E, F> BufferedUpdates<E, F> {
                 pending: Mutex::new(Pending::default()),
                 closed: AtomicBool::new(false),
                 ready: tokio::sync::Notify::new(),
-                #[cfg(feature = "outbox-test-support")]
+                #[cfg(feature = "frontend-test-support")]
                 observed_attempt: tokio::sync::Notify::new(),
             }),
         }
@@ -105,11 +105,11 @@ impl<E, F> BufferedUpdates<E, F> {
         }
         false
     }
-    #[cfg(feature = "outbox-test-support")]
+    #[cfg(feature = "frontend-test-support")]
     pub fn observed_attempt(&self) -> &tokio::sync::Notify {
         &self.delivery.observed_attempt
     }
-    #[cfg(feature = "outbox-test-support")]
+    #[cfg(feature = "frontend-test-support")]
     pub fn inspect_pending<R>(&self, inspect: impl FnOnce(&Pending<E, F>) -> R) -> R {
         inspect(&self.delivery.pending.lock().unwrap())
     }
@@ -128,7 +128,7 @@ impl<E: Send, F: Send> UpdateTarget<E, F> for BufferedUpdates<E, F> {
         value: UiUpdate<E, F>,
     ) -> Result<(), std::sync::mpsc::TrySendError<UiUpdate<E, F>>> {
         use std::sync::mpsc::TrySendError;
-        #[cfg(feature = "outbox-test-support")]
+        #[cfg(feature = "frontend-test-support")]
         let _observed_attempt = {
             struct WakeOnReturn<'a>(&'a tokio::sync::Notify);
             impl Drop for WakeOnReturn<'_> {
