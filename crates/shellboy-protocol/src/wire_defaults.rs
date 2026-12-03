@@ -40,6 +40,6 @@ pub fn is_false(value: &bool) -> bool {
 pub(crate) fn is_true(value: &bool) -> bool {
     *value
 }
-pub fn default_true() -> bool {
+pub(crate) fn default_true() -> bool {
     true
 }

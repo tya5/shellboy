@@ -2,10 +2,11 @@
 use crate::{
     activity::ActivityPhase,
     command_args::{ArchivedFilter, ThreadListOrder, ThreadListState},
+    execution::ExecutionContext,
     history_reply::{RevisitSummary, RunWaitReason},
     record, states,
     states::{AttemptState, RunState, ThreadActivityErrorKind, TurnState},
-    wire_defaults::{default_true, is_true},
+    wire_defaults::{default_true, is_false, is_true},
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -169,3 +170,52 @@ record!(ThreadUnarchiveResult {
     unarchived: Vec<String>, already: Vec<String>, not_found: Vec<String>, descendants: bool,
     #[serde(flatten)] additional_properties: std::collections::BTreeMap<String, Value>
 });
+
+record!(ThreadDisplayCoverage {
+    #[serde(default, skip_serializing_if = "Option::is_none")] title: Option<ThreadTitleFallback>,
+    #[serde(default, skip_serializing_if = "is_false")] recovery_limited: bool,
+});
+
+record!(PendingReplyCount {
+    count: u64,
+    exact: bool
+});
+impl Default for PendingReplyCount {
+    fn default() -> Self {
+        Self {
+            count: 0,
+            exact: true,
+        }
+    }
+}
+record!(AwaitingOwnAsk {
+    message_id: String,
+    blocking_message_id: String
+});
+record!(
+    #[derive(Default)]
+    PendingReplyCounts {
+        owed_by: PendingReplyCount,
+        asked_by: PendingReplyCount,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")] awaiting_own_ask: Vec<AwaitingOwnAsk>
+    }
+);
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum InstructionWarningReason {
+    NotFound,
+    PermissionDenied,
+    IoFailed,
+    NotRegularFile,
+    InputLimit,
+    InvalidUtf8,
+}
+record!(InstructionWarning {
+    path: std::path::PathBuf,
+    reason: InstructionWarningReason,
+    #[serde(default, skip_serializing_if = "Option::is_none")] hint: Option<String>
+});
+record!(ThreadDetails { #[serde(default, skip_serializing_if = "Option::is_none")] display_coverage: Option<ThreadDisplayCoverage>, #[serde(default, skip_serializing_if = "Vec::is_empty")] instruction_warnings: Vec<InstructionWarning>, #[serde(default, skip_serializing_if = "Option::is_none")] instruction_sources: Option<Value>, #[serde(default)] auto_compact_at: Option<u64>, #[serde(default, skip_serializing_if = "Option::is_none")] effective_auto_compact_at: Option<u64>, #[serde(default)] auto_compact_target_percent: Option<u64>, #[serde(default)] summary_max_chars: Option<u64>, #[serde(default,skip_serializing_if="Option::is_none")] effective_auto_compact_target_percent: Option<u64>, #[serde(default,skip_serializing_if="Option::is_none")] effective_summary_max_chars: Option<u64>, #[serde(default)] max_tokens: Option<u64>, #[serde(default)] spill: Option<bool>, #[serde(default = "default_true")] effective_spill: bool, #[serde(default,skip_serializing_if="Option::is_none")] effective_max_tokens: Option<u64>, #[serde(default)] pending_replies: PendingReplyCounts, #[serde(default)] last_end_message: Option<Value>, #[serde(default)] last_input: Option<Value>, #[serde(default,skip_serializing_if="Option::is_none")] last_compaction:Option<Value>, summarizing: bool, #[serde(default, skip_serializing_if = "Option::is_none")] activity: Option<ThreadActivity>, agents_path: String, #[serde(default, skip_serializing_if = "Option::is_none")] context_usage: Option<Value>, #[serde(default, skip_serializing_if = "Option::is_none")] context: Option<ExecutionContext>, thread_id: String, title: String, cwd: String, connection: String, model: String, #[serde(default, skip_serializing_if = "Option::is_none")] effort: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] parent_thread_id: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] run_id: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] turn_id: Option<String>, shells_count: u64, #[serde(default, skip_serializing_if = "Option::is_none")] archived_at: Option<String>, #[serde(default, skip_serializing_if = "Vec::is_empty")] tags: Vec<String>, #[serde(default, skip_serializing_if = "Option::is_none")] recovery_reason: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] parent_change: Option<ParentChange> });
+
+// Present only in the result of a `thread set --parent-thread` that moved the Thread: where it was and which live Run still answers to its previous owner (#222).
+record!(ParentChange { #[serde(default)] previous_parent_id: Option<String>, #[serde(default)] live_run_id: Option<String> });
