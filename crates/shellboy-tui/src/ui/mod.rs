@@ -7,6 +7,7 @@ use shellboy_tui::history_layout::{
     HistoryLayout, HistoryLayoutKey, LayoutKey, LayoutStorage, RenderUnitKey,
 };
 use shellboy_tui::ui_action::UiAction;
+use shellboy_tui::ui_update::ReceiptStatus;
 use shellboy_tui::ui_update::UiUpdate;
 pub mod actions;
 mod autosave;
@@ -70,7 +71,6 @@ mod models;
 #[allow(dead_code)]
 pub(crate) use shellboy_tui::observation_notice;
 mod rewind;
-pub use message_queue::{PendingMessage, PendingMessages, ReplyTarget, SubmittedMessage};
 #[cfg(test)]
 mod scroll_characterization_tests;
 #[cfg(test)]
@@ -134,7 +134,6 @@ use std::{
 };
 
 pub use shellboy_tui::history_node::{StreamRebase, UiNode};
-pub use shellboy_tui::ui_update::ReceiptStatus;
 
 use shellboy_tui::context_bar::ContextUsage;
 pub use shellboy_tui::management_state::ManagementContext;
@@ -9022,7 +9021,7 @@ mod stale_rebase_retry_tests {
             thread_id: "thread".into(),
             generation,
             nodes: vec![node("not the preserved frame", 20)],
-            pending: crate::ui::message_queue::PendingMessages {
+            pending: shellboy_tui::queue_model::PendingMessages {
                 total: 7,
                 ..Default::default()
             },
@@ -9062,7 +9061,7 @@ mod stale_rebase_retry_tests {
             generation,
             view_revision: revision,
             nodes: vec![node(&text, 21)],
-            pending: crate::ui::message_queue::PendingMessages {
+            pending: shellboy_tui::queue_model::PendingMessages {
                 total: 2,
                 ..Default::default()
             },

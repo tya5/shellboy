@@ -6,6 +6,8 @@ use crate::shared::content_filter::ContentFilterFacts;
 use shellboy_tui::pending_updates::MAIN_RESERVE;
 use shellboy_tui::pending_updates::{ADMISSION_LIMIT, CRITICAL_LIMIT, Pending, WORKER_LIMIT};
 use shellboy_tui::ui_action::UiAction;
+#[cfg(test)]
+use shellboy_tui::ui_update::ReceiptStatus;
 use shellboy_tui::ui_update::UiUpdate;
 use std::sync::{
     Mutex,

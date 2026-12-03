@@ -6,12 +6,12 @@ use crate::protocol::ApiError;
 #[cfg(test)]
 use crate::shared::content_filter::ContentFilterFacts;
 use crate::shared::startup::UiLanguage;
-pub use shellboy_tui::queue_model::{
-    PendingMessage, PendingMessages, ReplyTarget, SubmittedMessage,
-};
+#[cfg(test)]
+use shellboy_tui::queue_model::PendingMessage;
+use shellboy_tui::queue_model::PendingMessages;
 use shellboy_tui::ui_action::UiAction;
 #[cfg(test)]
-use shellboy_tui::ui_update::UiUpdate;
+use shellboy_tui::ui_update::{ReceiptStatus, UiUpdate};
 fn archive_count(language: UiLanguage, count: usize) -> String {
     let sep = crate::ui::text_width::glyphs::separator();
     match language {
@@ -442,6 +442,7 @@ impl UiState {
 mod tests {
     use super::*;
     use ratatui::{Terminal, backend::TestBackend};
+    use shellboy_tui::queue_model::SubmittedMessage;
     fn key(code: KeyCode, modifiers: KeyModifiers) -> Event {
         Event::Key(KeyEvent::new(code, modifiers))
     }

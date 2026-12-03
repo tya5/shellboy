@@ -1,7 +1,9 @@
 use super::*;
 use crate::client_operation::ClientOperation;
 use ratatui::{Terminal, backend::TestBackend};
+use shellboy_tui::queue_model::{PendingMessage, PendingMessages, ReplyTarget, SubmittedMessage};
 use shellboy_tui::ui_action::UiAction;
+use shellboy_tui::ui_update::ReceiptStatus;
 use shellboy_tui::ui_update::UiUpdate;
 
 fn ui() -> UiState {

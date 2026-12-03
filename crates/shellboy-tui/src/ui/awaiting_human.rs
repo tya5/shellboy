@@ -5,6 +5,7 @@ use crate::client_operation::ClientOperation;
 use crate::shared::startup::UiLanguage;
 use crate::ui::text_width::glyphs;
 use ratatui::style::Style;
+use shellboy_tui::queue_model::ReplyTarget;
 use shellboy_tui::ui_action::UiAction;
 
 fn rows(view: &ThreadView) -> &[ReplyTarget] {

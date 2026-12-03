@@ -1,5 +1,7 @@
 //! Existing autosave queue, per-Thread coalescing and worker lifetime.
 use super::*;
+#[cfg(test)]
+use shellboy_tui::ui_update::ReceiptStatus;
 use shellboy_tui::ui_update::UiUpdate;
 type Snapshot = (String, DraftSnapshot, ViewAnchor, bool);
 struct PendingSave {

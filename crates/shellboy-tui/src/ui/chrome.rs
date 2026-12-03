@@ -1246,7 +1246,7 @@ mod tests {
             draft_id,
             revision,
             thread_id: None,
-            status: crate::ui::ReceiptStatus::Failed,
+            status: shellboy_tui::ui_update::ReceiptStatus::Failed,
             message: Some("configuration failure".into()),
         });
         let rejected = frame_text(&mut ui, 150, 32);

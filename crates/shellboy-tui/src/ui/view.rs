@@ -4,7 +4,9 @@ use crate::client_operation::ClientOperation;
 use crate::protocol::ApiError;
 #[cfg(test)]
 use crate::shared::content_filter::ContentFilterFacts;
+use shellboy_tui::queue_model::PendingMessages;
 use shellboy_tui::ui_action::UiAction;
+use shellboy_tui::ui_update::ReceiptStatus;
 #[cfg(test)]
 use shellboy_tui::ui_update::UiUpdate;
 use shellboy_tui::{context_bar::ContextUsage, selection::ToolObservation};

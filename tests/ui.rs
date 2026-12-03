@@ -8,7 +8,7 @@ use shellboy::{
     ui::*,
 };
 use shellboy_tui::ui_action::UiAction;
-use shellboy_tui::ui_update::UiUpdate;
+use shellboy_tui::ui_update::{ReceiptStatus, UiUpdate};
 use std::path::PathBuf;
 use unicode_width::UnicodeWidthStr;
 fn screen_text(terminal: &Terminal<TestBackend>) -> String {

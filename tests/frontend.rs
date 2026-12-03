@@ -7,9 +7,9 @@ use shellboy::{
     frontend,
     ipc::LocalServer,
     shared::draft::{DraftSnapshot, ViewAnchor},
-    ui::ReceiptStatus,
 };
 use shellboy_tui::ui_action::UiAction;
+use shellboy_tui::ui_update::ReceiptStatus;
 use shellboy_tui::ui_update::UiUpdate;
 
 // These legacy wording tests explicitly exercise Japanese UI; data stays original.
