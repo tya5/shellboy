@@ -66,13 +66,12 @@ mod refresh;
 mod selection;
 mod streaming;
 mod streams;
-#[cfg(test)]
-use streaming::StreamBody;
-mod tools;
 use crate::{
     thread_patch::{limited_thread_titles, thread_display_times},
     watch_page,
 };
+#[cfg(test)]
+use streaming::StreamBody;
 mod watch_read;
 
 use crate::i18n;

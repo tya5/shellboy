@@ -103,8 +103,8 @@ async fn read_current<H: Host>(
         let mut nodes = std::mem::take(&mut scope.nodes);
         nodes = H::projection_work(move || {
             crate::source_projection::apply_pinned(&mut nodes, &sources);
-            tools::reset_observations(&mut nodes);
-            tools::apply_window(&mut nodes, &tools);
+            crate::history_observation::tools::reset_observations(&mut nodes);
+            crate::history_observation::tools::apply_window(&mut nodes, &tools);
             for node in &mut nodes {
                 node.presentation.read_revision = read_revision;
             }
@@ -433,7 +433,7 @@ mod tests {
         };
         for (facts, state) in [(&old.tools, "completed"), (&fresh.tools, "failed")] {
             let mut nodes = [node.clone()];
-            tools::apply_window(&mut nodes, facts);
+            crate::history_observation::tools::apply_window(&mut nodes, facts);
             let blocks = &nodes[0].presentation.blocks;
             assert_eq!(blocks[0].tool.as_ref().unwrap().status, state);
             assert_eq!(blocks[1].tool.as_ref().unwrap().status, "requested");
