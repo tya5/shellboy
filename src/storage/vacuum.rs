@@ -199,24 +199,45 @@ pub(super) fn vacuum_directory(
     std::fs::create_dir_all(&temp_dir)
         .and_then(|()| std::fs::create_dir(&temp))
         .map_err(|error| ApiError::new(ErrorCode::IoFailed, error.to_string()))?;
-    connection
-        .pragma_update(
-            None,
-            "temp_store_directory",
-            temp.to_string_lossy().as_ref(),
-        )
-        .map_err(sqlite)?;
-    // temp_store_directory is process-global in SQLite: restore it afterwards so
-    // a deleted directory cannot break later connections in the same process.
-    struct ResetTemp<'a>(&'a Connection);
-    impl Drop for ResetTemp<'_> {
+    if let Err(error) = connection.pragma_update(
+        None,
+        "temp_store_directory",
+        temp.to_string_lossy().as_ref(),
+    ) {
+        let _ = std::fs::remove_dir(&temp);
+        return Err(sqlite(error));
+    }
+    // Clear SQLite's process-global setting before releasing this invocation's
+    // directory. If reset fails or the directory is not empty, leave it intact.
+    struct VacuumTemp<'a> {
+        connection: &'a Connection,
+        path: std::path::PathBuf,
+    }
+    impl Drop for VacuumTemp<'_> {
         fn drop(&mut self) {
-            let _ = self.0.pragma_update(None, "temp_store_directory", "");
+            if self
+                .connection
+                .pragma_update(None, "temp_store_directory", "")
+                .is_ok()
+            {
+                let _ = std::fs::remove_dir(&self.path);
+            }
         }
     }
-    let reset = ResetTemp(&connection);
+    let scratch = VacuumTemp {
+        connection: &connection,
+        path: temp,
+    };
     #[cfg(test)]
     if crate::app::startup_crash_tests::crash_selected("vacuum_in_progress") {
+        let configured: String = connection
+            .pragma_query_value(None, "temp_store_directory", |row| row.get(0))
+            .unwrap();
+        assert_eq!(Path::new(&configured), scratch.path);
+        assert!(scratch.path.is_dir());
+        let prefix = format!("vacuum-pid-{}-", std::process::id());
+        let name = scratch.path.file_name().unwrap().to_str().unwrap();
+        uuid::Uuid::parse_str(name.strip_prefix(&prefix).unwrap()).unwrap();
         connection
             .progress_handler(
                 100,
@@ -229,7 +250,7 @@ pub(super) fn vacuum_directory(
     }
     // VACUUM is atomic: a failure or crash leaves the previous database intact.
     connection.execute_batch("VACUUM").map_err(sqlite)?;
-    drop(reset);
+    drop(scratch);
     let (busy, log, done) = checkpoint_truncate(&connection)?;
     if busy != 0 || log != done {
         // VACUUM committed (the DB is consistent) but a reader keeps the WAL
@@ -334,18 +355,15 @@ mod tests {
         let before = vacuum_directory(root.path(), true, &real).unwrap();
         #[cfg(unix)]
         let ino = std::os::unix::fs::MetadataExt::ino(&std::fs::metadata(&path).unwrap());
+        let unrelated = root.path().join("tmp/vacuum-pid-123-leftover");
+        std::fs::create_dir(&unrelated).unwrap();
         let out = vacuum_directory(root.path(), false, &real).unwrap();
         let reclaim = before["reclaimable_bytes"].as_u64().unwrap();
         assert_eq!(out["db_file_bytes_before"], before["db_file_bytes"]);
         assert_eq!(out["bytes_freed"].as_u64().unwrap(), reclaim);
-        let mut scratch = std::fs::read_dir(root.path().join("tmp")).unwrap();
-        let entry = scratch.next().unwrap().unwrap();
-        assert!(entry.file_type().unwrap().is_dir());
-        let name = entry.file_name();
-        let prefix = format!("vacuum-pid-{}-", std::process::id());
-        let unique = name.to_str().unwrap().strip_prefix(&prefix).unwrap();
-        uuid::Uuid::parse_str(unique).unwrap();
-        assert!(scratch.next().is_none());
+        let mut remaining = std::fs::read_dir(root.path().join("tmp")).unwrap();
+        assert_eq!(remaining.next().unwrap().unwrap().path(), unrelated);
+        assert!(remaining.next().is_none());
         assert_eq!(out["freelist_pages_after"], 0);
         assert_eq!(out["wal_bytes_after"], 0);
         assert_eq!(

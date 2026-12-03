@@ -233,7 +233,8 @@ built not to quote values, and no values.
 `Config::parse` (the same rules `config check` applies when loading; the catalog GET and the setup report are
 not repeated); build and bound the result; write a temporary file in the target's directory, keep the mode on
 Unix, `sync_all`; hash the file again; replace. The temporary file is created `0600`. A failure removes it and
-leaves the file as it was; a crash can leave a `.config.toml.<uuid>.tmp` beside the file.
+leaves the file as it was; a crash can leave a `.config.toml.pid-<writer-pid>.<uuid>.tmp` beside the file. The PID identifies the writer,
+not whether the file can be discarded.
 
 - A symlink resolves to its target, so a linked dotfile stays linked. A read-only file is refused.
 - Unix replaces with `rename`. Windows uses `ReplaceFileW` for an existing file, which keeps its ACL and

@@ -178,7 +178,12 @@ On Windows, if the replace is interrupted midway, Shellboy finishes it with a pl
 `warning`. If that fails too, the error's `details.recovery_file` holds the new contents to move into place.
 
 The file's owner on Unix becomes the user running the owner, if that differs. A crash during a write can leave
-a `.config.toml.*.tmp` file beside it, which is safe to delete and may hold the same values as the file.
+a `.config.toml.pid-<writer-pid>.<uuid>.tmp` file beside it. The PID identifies the writing process;
+it does not tell you whether the file is disposable. Leave the file untouched while the writer may
+still be active. After the writer exits, preserve the staging file (especially any path named by
+`details.recovery_file`) and inspect it alongside the destination and any backup before deciding
+what to restore. On Windows, an interrupted replace can leave the staging file as the only copy.
+Treat it as private configuration data.
 
 ## Starting on each platform
 
