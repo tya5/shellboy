@@ -7636,7 +7636,13 @@ mod layout_cache_tests {
     }
     #[test]
     fn projection_work_and_row_metadata_are_bounded_independently_of_retained_history() {
-        let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
+        let mut ui = UiState::<TestHost>::new(
+            &Facts {
+                layout_cache_bytes: 16 * 1024 * 1024,
+                ..Facts::default()
+            },
+            std::env::temp_dir(),
+        );
         *ui.view_mut().nodes_mut_for_test() = (0..32)
             .map(|i| node(&format!("n{i}"), &"word ".repeat(12_800)))
             .collect();

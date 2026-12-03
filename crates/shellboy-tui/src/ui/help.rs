@@ -129,7 +129,7 @@ mod tests {
                     "/ask --thread ID --text TEXT",
                     "F6 / Ctrl+C",
                     "F8",
-                    "Conversation",
+                    "Fixture conversation",
                 ],
                 UiLanguage::Ja => &[
                     "よく使う操作",
