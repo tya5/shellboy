@@ -2,6 +2,7 @@
 use super::Registration;
 use crate::{
     config::retired::{MoveReceipt, PreparedMove, digest},
+    protocol::ApiError,
     storage::StorageError,
 };
 use rusqlite::{Connection, OptionalExtension, params};
@@ -245,52 +246,51 @@ pub(crate) enum SavedAction {
     Write { path: PathBuf, add: bool },
 }
 
-pub(crate) enum Request {
+pub(crate) enum Resolution {
+    Immediate(Result<serde_json::Value, ApiError>),
+    Database(DatabaseRequest),
+}
+
+pub(crate) enum DatabaseRequest {
     List,
-    Launch(serde_json::Value),
     Saved { name: String, action: SavedAction },
 }
 
-pub(crate) fn request(
-    launch: &[Registration],
-    command: super::SourceCommand,
-) -> Result<Request, crate::protocol::ApiError> {
+pub(crate) fn resolve(launch: &[Registration], command: super::SourceCommand) -> Resolution {
     use super::SourceCommand::*;
-    use crate::protocol::{ApiError, ErrorCode};
+    use crate::protocol::ErrorCode;
     let (name, action) = match command {
-        List => return Ok(Request::List),
+        List => return Resolution::Database(DatabaseRequest::List),
         Get { name } => (name, SavedAction::Get),
         Remove { name } => (name, SavedAction::Remove),
         Add { name, path } => (name, SavedAction::Write { path, add: true }),
         Update { name, path } => (name, SavedAction::Write { path, add: false }),
     };
     if let Some(row) = launch.iter().find(|row| row.name == name) {
-        return if matches!(action, SavedAction::Get) {
-            Ok(Request::Launch(
-                serde_json::json!({"source": entry(row.clone(), true)}),
-            ))
+        return Resolution::Immediate(if matches!(action, SavedAction::Get) {
+            Ok(serde_json::json!({"source": entry(row.clone(), true)}))
         } else {
             Err(launch_collision(&name, "active_launch_docs_source"))
-        };
+        });
     }
     if !super::sources::valid_name(&name) {
-        return Err(ApiError::new(
+        return Resolution::Immediate(Err(ApiError::new(
             ErrorCode::InvalidArgument,
             "Invalid or reserved docs source name",
-        ));
+        )));
     }
-    Ok(Request::Saved { name, action })
+    Resolution::Database(DatabaseRequest::Saved { name, action })
 }
 
 pub(crate) fn execute(
     db: &Connection,
     launch: &[Registration],
-    request: Request,
+    request: DatabaseRequest,
 ) -> Result<serde_json::Value, StorageError> {
-    use crate::protocol::{ApiError, DocsSourceListResult, ErrorCode};
+    use crate::protocol::{DocsSourceListResult, ErrorCode};
     use serde_json::json;
     let (name, action) = match request {
-        Request::List => {
+        DatabaseRequest::List => {
             let items = list(db)?
                 .into_iter()
                 .map(|row| entry(row, false))
@@ -298,8 +298,7 @@ pub(crate) fn execute(
                 .collect();
             return Ok(json!(DocsSourceListResult { items }));
         }
-        Request::Launch(reply) => return Ok(reply),
-        Request::Saved { name, action } => (name, action),
+        DatabaseRequest::Saved { name, action } => (name, action),
     };
     let name = &name;
     let existing: Option<String> = db
@@ -362,7 +361,10 @@ pub(crate) fn command(
     db: &Connection,
     command: super::SourceCommand,
 ) -> Result<serde_json::Value, StorageError> {
-    execute(db, &[], request(&[], command)?)
+    match resolve(&[], command) {
+        Resolution::Immediate(reply) => Ok(reply?),
+        Resolution::Database(request) => execute(db, &[], request),
+    }
 }
 
 fn admit(
@@ -409,12 +411,7 @@ mod tests {
         )
         .unwrap();
         reserve_launch(&db, &launch).unwrap();
-        let reply = execute(
-            &db,
-            &launch,
-            request(&launch, super::super::SourceCommand::List).unwrap(),
-        )
-        .unwrap();
+        let reply = execute(&db, &launch, DatabaseRequest::List).unwrap();
         assert_eq!(reply["items"][0]["name"], name);
         assert_eq!(reply["items"][0]["path"], "ab");
         assert_eq!(reply["items"][1]["name"], "launch");

@@ -166,11 +166,14 @@ impl Control {
         command: crate::docs::SourceCommand,
         disconnected: CancellationToken,
     ) -> Result<Value, ApiError> {
-        use crate::docs::registry::{self, Request, SavedAction};
+        use crate::docs::registry::{self, DatabaseRequest, Resolution, SavedAction};
         let launch = self.launch.clone();
-        let request = match registry::request(&launch.docs, command)? {
-            Request::Launch(reply) => return Ok(reply),
-            Request::Saved {
+        let request = match registry::resolve(&launch.docs, command) {
+            Resolution::Immediate(reply) => return reply,
+            Resolution::Database(request) => request,
+        };
+        let request = match request {
+            DatabaseRequest::Saved {
                 name,
                 action: SavedAction::Write { path, add },
             } => {
@@ -181,7 +184,7 @@ impl Control {
                         registry::prepare_path(path)
                     })
                     .await?;
-                Request::Saved {
+                DatabaseRequest::Saved {
                     name,
                     action: SavedAction::Write { path, add },
                 }
