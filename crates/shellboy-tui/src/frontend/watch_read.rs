@@ -2,13 +2,15 @@
 use crate::protocol::{
     ApiError, Command, HistoryNodeObservation, HistoryNodeSelection, HistoryReadArgs,
     MessagePendingArgs, MessagePendingItem, MessagePendingResult, ShellListArgs, ShellListItem,
-    ShellListResult, ThreadAvailability, ThreadListArgs, ThreadListPage, ThreadSummary,
-    TurnListArgs, TurnListResult, TurnSummary,
+    ShellListResult, ThreadListArgs, TurnListArgs, TurnListResult, TurnSummary,
 };
 use crate::ui::{
     live_work::{LiveWorkRow, LiveWorkSnapshot, LiveWorkTarget},
     watch::{PreparedWatchDetail, WatchAge, WatchAgeOrigin, WatchDetail},
 };
+use shellboy_protocol::thread_reply::ThreadAvailability;
+use shellboy_protocol::thread_reply::ThreadListPage;
+use shellboy_protocol::thread_reply::ThreadSummary;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
@@ -175,7 +177,7 @@ pub(super) async fn read_native(
 }
 
 pub(super) fn prepare_native(
-    row: &crate::protocol::ThreadSummary,
+    row: &shellboy_protocol::thread_reply::ThreadSummary,
     evidence: &WatchFacts,
     language: crate::shared::startup::UiLanguage,
 ) -> PreparedWatchDetail {

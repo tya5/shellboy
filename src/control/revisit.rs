@@ -6,9 +6,9 @@
 //! is shut down or enters recovery wait, the waiting messages become ordinary
 //! held input with that situation's hold reason, and the existing message
 //! rules decide what happens next. No separate store, event kind or counter exists.
-use crate::protocol::RevisitSummary;
 use rusqlite::{Connection, Transaction, params};
 use serde_json::json;
+use shellboy_protocol::history_reply::RevisitSummary;
 
 /// Hold reason while waiting, and the saved delivery-context reason afterwards.
 pub(crate) const RUN_COMPLETION: &str = "run_completion";

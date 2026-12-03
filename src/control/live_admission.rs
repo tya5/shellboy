@@ -52,8 +52,8 @@ impl Control {
         &self,
         thread: &str,
         attempt: &str,
-        outcome: crate::protocol::EventAttemptOutcome,
-        output_limit: Option<crate::protocol::AttemptOutputLimit>,
+        outcome: shellboy_protocol::event_reply::EventAttemptOutcome,
+        output_limit: Option<shellboy_protocol::history_reply::AttemptOutputLimit>,
     ) {
         self.change_clock
             .record_attempt_end(thread, attempt, outcome, output_limit);

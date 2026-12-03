@@ -9,6 +9,9 @@ use shellboy::{
     },
     protocol::*,
 };
+use shellboy_protocol::history_reply::HistoryExecutionLink;
+use shellboy_protocol::history_reply::HistoryItem;
+use shellboy_protocol::history_reply::HistoryWindow;
 
 fn db() -> Connection {
     let db = Connection::open_in_memory().unwrap();

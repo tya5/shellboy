@@ -3,9 +3,10 @@ use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
 
 use crate::protocol::{
-    ApiError, ErrorCode, HistoryRelation, HistoryRelationsArgs, MAX_LIST_LIMIT, NodeProvenance,
-    PageCursor, RecordPage, RelationItem, RelationListFilters, RelationListPage,
+    ApiError, ErrorCode, HistoryRelation, HistoryRelationsArgs, MAX_LIST_LIMIT, PageCursor,
+    RecordPage, RelationItem, RelationListFilters, RelationListPage,
 };
+use shellboy_protocol::history_reply::NodeProvenance;
 
 use super::sql_error;
 
@@ -431,7 +432,10 @@ mod tests {
         .unwrap();
         let provenance = provenance(&db, "reply").unwrap();
         let sender = provenance.sender.unwrap();
-        assert_eq!(sender.kind, crate::protocol::SenderKind::ExternalCli);
+        assert_eq!(
+            sender.kind,
+            shellboy_protocol::sender::SenderKind::ExternalCli
+        );
         assert_eq!(sender.label.as_deref(), Some("reviewer"));
         assert_eq!(provenance.kind, "user");
     }

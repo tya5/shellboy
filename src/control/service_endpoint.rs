@@ -1,9 +1,8 @@
 //! Per-execution publication owned by the scheduled shell collector.
 use super::{Control, schedule::service_not_found, storage_error};
-use crate::protocol::{
-    ApiError, ErrorCode, ServiceEndpoint, ServiceEndpointArgs, ShellSettlementDetail,
-};
+use crate::protocol::{ApiError, ErrorCode, ServiceEndpoint, ServiceEndpointArgs};
 use rusqlite::OptionalExtension;
+use shellboy_protocol::shell_reply::ShellSettlementDetail;
 use std::{
     fs::OpenOptions,
     io::Read,

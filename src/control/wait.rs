@@ -4,6 +4,7 @@ use super::{Control, foreground::ForegroundSlot};
 use crate::protocol::*;
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Value, json};
+use shellboy_protocol::shell_reply::ShellWait;
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex as StdMutex},

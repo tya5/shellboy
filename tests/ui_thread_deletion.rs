@@ -4,9 +4,10 @@ use serde_json::{Value, json};
 use shellboy::client_operation::ClientOperation;
 use shellboy::{
     config::Config,
-    protocol::{ApiError, ErrorCode, ThreadDeleteArgs, ThreadSummary},
+    protocol::{ApiError, ErrorCode, ThreadDeleteArgs},
     ui::{ThreadDeletionReply, UiState, draw},
 };
+use shellboy_protocol::thread_reply::ThreadSummary;
 use shellboy_tui::ui_action::UiAction;
 use shellboy_tui::ui_update::UiUpdate;
 use unicode_width::UnicodeWidthStr;

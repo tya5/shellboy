@@ -1,13 +1,18 @@
 //! The selected Thread's current work as one bounded owner projection. The
 //! history.window activity IDs and `thread.get` activity both come from here.
-use crate::protocol::{
-    ApiError, AttemptState, RunState, ThreadActivity, ThreadActivityAttempt,
-    ThreadActivityCompaction, ThreadActivityErrorKind, ThreadActivityRecoveryCounts,
-    ThreadActivityReduction, ThreadActivityRetry, ThreadActivityRetryExhausted, ThreadActivityRun,
-    ThreadActivityTools, ThreadActivityTurn, TurnState,
-};
+use crate::protocol::{ApiError, AttemptState, RunState, ThreadActivityErrorKind, TurnState};
 use crate::storage::StorageError;
 use rusqlite::{Connection, OptionalExtension};
+use shellboy_protocol::thread_reply::ThreadActivity;
+use shellboy_protocol::thread_reply::ThreadActivityAttempt;
+use shellboy_protocol::thread_reply::ThreadActivityCompaction;
+use shellboy_protocol::thread_reply::ThreadActivityRecoveryCounts;
+use shellboy_protocol::thread_reply::ThreadActivityReduction;
+use shellboy_protocol::thread_reply::ThreadActivityRetry;
+use shellboy_protocol::thread_reply::ThreadActivityRetryExhausted;
+use shellboy_protocol::thread_reply::ThreadActivityRun;
+use shellboy_protocol::thread_reply::ThreadActivityTools;
+use shellboy_protocol::thread_reply::ThreadActivityTurn;
 
 type Result<T> = std::result::Result<T, StorageError>;
 

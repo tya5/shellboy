@@ -50,7 +50,7 @@ fn args() -> HistoryWindowArgs {
     }
 }
 
-fn ordinals(result: &shellboy::protocol::HistoryWindow) -> Vec<u64> {
+fn ordinals(result: &shellboy_protocol::history_reply::HistoryWindow) -> Vec<u64> {
     result.items.iter().map(|i| i.selection.ordinal).collect()
 }
 
@@ -256,7 +256,7 @@ fn append_keeps_every_earlier_position_valid() {
             after.revision > before.revision,
             "revision advances on append"
         );
-        let ids = |w: &shellboy::protocol::HistoryWindow| {
+        let ids = |w: &shellboy_protocol::history_reply::HistoryWindow| {
             w.items
                 .iter()
                 .map(|i| i.node_id.clone())

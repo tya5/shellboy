@@ -1,6 +1,8 @@
 //! Bounded selected-path input recall.
 use crate::{protocol::*, storage::StorageError};
 use rusqlite::{Connection, OptionalExtension, params};
+use shellboy_protocol::history_reply::HistoryRecallResult;
+use shellboy_protocol::history_reply::HistoryRecalledInput;
 
 pub(crate) fn read(
     db: &Connection,

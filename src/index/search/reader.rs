@@ -332,7 +332,7 @@ mod tests {
                     node_id: (*id).into(),
                     excerpt: "old snapshot".into(),
                     distance: 0.5,
-                    provenance: crate::protocol::NodeProvenance {
+                    provenance: shellboy_protocol::history_reply::NodeProvenance {
                         output_limit: None,
                         notification: None,
                         message: None,

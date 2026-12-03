@@ -349,7 +349,10 @@ fn work_report(language: UiLanguage, safe: Value, budget: usize) -> Report {
                 .get("revisit")
                 .cloned()
                 .and_then(|value| {
-                    serde_json::from_value::<crate::protocol::RevisitSummary>(value).ok()
+                    serde_json::from_value::<shellboy_protocol::history_reply::RevisitSummary>(
+                        value,
+                    )
+                    .ok()
                 })
                 .as_ref()
                 .and_then(presentation::revisit_label)

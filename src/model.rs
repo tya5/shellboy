@@ -328,7 +328,7 @@ pub struct ModelResponse {
     pub calls: Vec<ToolCall>,
     pub text: String,
     pub stream_observation: Option<StreamObservation>,
-    pub(crate) output_limit: Option<crate::protocol::AttemptOutputLimit>,
+    pub(crate) output_limit: Option<shellboy_protocol::history_reply::AttemptOutputLimit>,
     pub http_observation: Option<http::HttpObservation>,
     /// HTTP metadata, including absent observations for requests not sent.
     pub response_facts: http::ResponseFacts,
@@ -471,7 +471,7 @@ fn output_limit_error(raw: &Value) -> Option<ModelError> {
 impl ModelResponse {
     pub(crate) fn truncated(
         failure: http::AttemptFailure,
-        limit: crate::protocol::AttemptOutputLimit,
+        limit: shellboy_protocol::history_reply::AttemptOutputLimit,
     ) -> Self {
         let raw = failure.raw_response.unwrap_or(Value::Null);
         let mut output = Vec::new();

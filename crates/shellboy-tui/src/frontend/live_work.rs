@@ -3,11 +3,13 @@
 use crate::{
     protocol::{
         ApiError, Command, DEFAULT_LIST_LIMIT, ErrorCode, RunListArgs, RunListResult,
-        ShellListArgs, ShellWait, ThreadListArgs, ThreadListPage, ThreadTitleFallback,
-        TurnListArgs, TurnListResult, WaitCondition,
+        ShellListArgs, ThreadListArgs, TurnListArgs, TurnListResult, WaitCondition,
     },
     ui::live_work::{LiveWorkRow, LiveWorkSnapshot, LiveWorkTarget, WaitInfo, WaitTarget},
 };
+use shellboy_protocol::shell_reply::ShellWait;
+use shellboy_protocol::thread_reply::ThreadListPage;
+use shellboy_protocol::thread_reply::ThreadTitleFallback;
 use std::{
     collections::{BTreeMap, BTreeSet},
     time::{Duration, Instant},

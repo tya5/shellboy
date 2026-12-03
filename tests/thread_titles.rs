@@ -1,6 +1,8 @@
 //! Blank stored titles are resolved from the selected user path without writes.
 use serde_json::{Value, json};
 use shellboy::{config::Config, control::db::Store, protocol::*, storage::DbWorker};
+use shellboy_protocol::thread_reply::ThreadDetails;
+use shellboy_protocol::thread_reply::ThreadSummary;
 use std::sync::Arc;
 use unicode_segmentation::UnicodeSegmentation;
 

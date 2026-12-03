@@ -73,7 +73,7 @@ fn saved(
         } else {
             vec![PendingMessage {
                 held_by: None,
-                sender_kind: crate::protocol::SenderKind::Human,
+                sender_kind: shellboy_protocol::sender::SenderKind::Human,
                 completion_scheduled: false,
                 expect_reply: false,
                 message_id: node.into(),

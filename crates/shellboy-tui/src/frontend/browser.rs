@@ -59,7 +59,7 @@ impl Drop for Browser {
 }
 impl Browser {
     /// Committed output for a shown Watch shell re-reads that Thread's detail.
-    pub fn output(&mut self, output: &[crate::protocol::EventOutput]) {
+    pub fn output(&mut self, output: &[shellboy_protocol::event_reply::EventOutput]) {
         if self
             .scope
             .as_ref()
@@ -1264,7 +1264,7 @@ mod watch_tests {
     }
     #[test]
     fn output_dirties_only_the_current_detail_owner_and_never_metadata_or_hidden_consumers() {
-        let entry = |execution: &str| crate::protocol::EventOutput {
+        let entry = |execution: &str| shellboy_protocol::event_reply::EventOutput {
             thread_id: "owner".into(),
             execution_id: execution.into(),
             output_at: "2026-11-27T00:00:00Z".into(),

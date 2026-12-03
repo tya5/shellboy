@@ -1,10 +1,11 @@
 //! Finite browser observations inside the caller's existing read transaction.
 use crate::{
     control::db::thread_summary,
-    protocol::{ApiError, ErrorCode, ThreadSummary},
+    protocol::{ApiError, ErrorCode},
     storage::StorageError,
 };
 use rusqlite::Connection;
+use shellboy_protocol::thread_reply::ThreadSummary;
 #[cfg(test)]
 use std::collections::HashSet;
 

@@ -1626,7 +1626,7 @@ fn typed_conversation_has_inline_markers_and_details_copy_full_urls_without_chan
         ] if id == node_id => *request_id,
         _ => panic!("original action"),
     };
-    let body = shellboy::protocol::HistoryBody {
+    let body = shellboy_protocol::history_reply::HistoryBody {
         display: None,
         fingerprint: None,
         context: serde_json::from_value(serde_json::json!({"state":"present","node_id":node_id,"created_at":"2026-10-25T00:00:00Z"})).unwrap(),
@@ -3028,7 +3028,7 @@ fn dense_thread_rows_and_selected_preview_stay_compact() {
         display_times: vec![],
         next_cursor: None,
         threads: (0..30)
-            .map(|i| shellboy::protocol::ThreadSummary {
+            .map(|i| shellboy_protocol::thread_reply::ThreadSummary {
                 has_children: false,
                 title_fallback: None,
                 descendants: None,
@@ -4040,8 +4040,8 @@ fn omitted_long_and_deep_metadata_use_the_complete_value_reader_for_copy() {
     }
 }
 
-fn shellboy_provenance_fixture() -> shellboy::protocol::NodeProvenance {
-    shellboy::protocol::NodeProvenance {
+fn shellboy_provenance_fixture() -> shellboy_protocol::history_reply::NodeProvenance {
+    shellboy_protocol::history_reply::NodeProvenance {
         output_limit: None,
         notification: None,
         message: None,

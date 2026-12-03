@@ -2,6 +2,7 @@
 use super::*;
 use crate::app::DataOwner;
 use crate::protocol::*;
+use shellboy_protocol::history_reply::HistoryWindow;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},

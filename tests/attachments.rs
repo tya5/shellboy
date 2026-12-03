@@ -831,6 +831,7 @@ async fn explicit_reload_detects_an_attribute_preserving_rewrite() {
 async fn attachment_reload_reports_updated_hash_without_sending_or_changing_selection() {
     use crate::runtime_features::{owner, request, thread};
     use shellboy::{control::Control, protocol::*};
+    use shellboy_protocol::thread_reply::ThreadDetails;
 
     let root = tempfile::tempdir().unwrap();
     let owner = owner(root.path(), "http://127.0.0.1:9/v1").await;

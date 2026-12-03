@@ -211,7 +211,7 @@ mod tests {
     use rusqlite::Connection;
     use serde_json::json;
 
-    fn items(window: &crate::protocol::HistoryWindow) -> Vec<(String, String)> {
+    fn items(window: &shellboy_protocol::history_reply::HistoryWindow) -> Vec<(String, String)> {
         window
             .items
             .iter()
@@ -906,7 +906,7 @@ mod tests {
         pending.receive().await.unwrap();
         let response = native_window.unwrap().unwrap();
         assert!(response.ok, "{:?}", response.error);
-        let window: crate::protocol::HistoryWindow =
+        let window: shellboy_protocol::history_reply::HistoryWindow =
             serde_json::from_value(response.result.unwrap()).unwrap();
         assert_eq!(window.thread_id, "t");
         let observation = window.observation.expect("opted-in observation");
@@ -918,12 +918,15 @@ mod tests {
         assert!(!observation.pending.items[0].excerpt_truncated);
         assert_eq!(observation.pending.items[0].attachment_count, 0);
         let row = &observation.pending.items[0];
-        assert_eq!(row.sender.kind, crate::protocol::SenderKind::ExternalCli);
+        assert_eq!(
+            row.sender.kind,
+            shellboy_protocol::sender::SenderKind::ExternalCli
+        );
         assert_eq!(row.sender.label.as_deref(), Some("human"));
         assert!(!row.expect_reply && !row.admission_uncertain && !row.completion_scheduled);
         assert_eq!(
             observation.pending.items[0].held_by,
-            Some(crate::protocol::MessageHeldBy::Unknown)
+            Some(shellboy_protocol::history_reply::MessageHeldBy::Unknown)
         );
         assert_eq!(observation.activity.run_id.as_deref(), Some("r"));
         assert_eq!(observation.activity.turn_id.as_deref(), Some("u"));
@@ -943,7 +946,7 @@ mod tests {
         )
         .await
         .unwrap();
-        let window: crate::protocol::HistoryWindow =
+        let window: shellboy_protocol::history_reply::HistoryWindow =
             serde_json::from_value(response.result.unwrap()).unwrap();
         let row = &window.observation.unwrap().pending.items[0];
         assert!(row.expect_reply && row.admission_uncertain && row.completion_scheduled);
@@ -951,13 +954,16 @@ mod tests {
         for (reason, held_by) in [
             (
                 "terminal_before_path_admission",
-                crate::protocol::MessageHeldBy::TerminalBeforePathAdmission,
+                shellboy_protocol::history_reply::MessageHeldBy::TerminalBeforePathAdmission,
             ),
             (
                 "previous_instance_interrupted",
-                crate::protocol::MessageHeldBy::PreviousInstanceInterrupted,
+                shellboy_protocol::history_reply::MessageHeldBy::PreviousInstanceInterrupted,
             ),
-            ("stopping", crate::protocol::MessageHeldBy::Stopping),
+            (
+                "stopping",
+                shellboy_protocol::history_reply::MessageHeldBy::Stopping,
+            ),
         ] {
             owner
                 .db
@@ -981,7 +987,7 @@ mod tests {
             )
             .await
             .unwrap();
-            let window: crate::protocol::HistoryWindow =
+            let window: shellboy_protocol::history_reply::HistoryWindow =
                 serde_json::from_value(response.result.unwrap()).unwrap();
             assert_eq!(
                 window.observation.unwrap().pending.items[0].held_by,

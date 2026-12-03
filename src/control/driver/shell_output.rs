@@ -7,11 +7,12 @@ use crate::shell::OutputChunk;
 use crate::{
     app::storage_error,
     control::Control,
-    protocol::{ApiError, ErrorCode, ShellSettlementDetail, ShellState},
+    protocol::{ApiError, ErrorCode, ShellState},
     shell::{OutputStream, ShellCompletion, ShellEvent},
 };
 use rusqlite::{OptionalExtension, params};
 use serde_json::{Value, json};
+use shellboy_protocol::shell_reply::ShellSettlementDetail;
 use std::sync::Arc;
 
 /// Keep original chunks/sequences and their permits; only the transaction

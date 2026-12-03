@@ -8,13 +8,14 @@ use crate::{
     model::ModelError,
     protocol::{
         ApiError, ErrorCode, HistorySearchArgs, IndexArgs, IndexScope, IndexStatus,
-        IndexStatusArgs, NodeProvenance, SearchMatch,
+        IndexStatusArgs, SearchMatch,
     },
     storage::{DbWorker, StorageError},
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use shellboy_protocol::history_reply::NodeProvenance;
 use std::{
     collections::{HashMap, HashSet},
     sync::{

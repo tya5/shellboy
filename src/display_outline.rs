@@ -6,12 +6,16 @@ use std::mem::size_of;
 
 use shellboy_protocol::history_display::summary;
 
-use crate::protocol::{
-    HistoryDisplayBlock as Block, HistoryDisplayField as Field, HistoryDisplayLink as Link,
-    HistoryDisplayNode as Node, HistoryDisplayOutline as Outline, HistoryDisplayRange as Range,
-    HistoryDisplayRole as Role, HistoryDisplayText as Text, HistoryDisplayTool as Tool,
-};
 use crate::shared::payload::{LeafKind, visit};
+use shellboy_protocol::history_display::HistoryDisplayBlock as Block;
+use shellboy_protocol::history_display::HistoryDisplayField as Field;
+use shellboy_protocol::history_display::HistoryDisplayLink as Link;
+use shellboy_protocol::history_display::HistoryDisplayNode as Node;
+use shellboy_protocol::history_display::HistoryDisplayOutline as Outline;
+use shellboy_protocol::history_display::HistoryDisplayRange as Range;
+use shellboy_protocol::history_display::HistoryDisplayRole as Role;
+use shellboy_protocol::history_display::HistoryDisplayText as Text;
+use shellboy_protocol::history_display::HistoryDisplayTool as Tool;
 use shellboy_protocol::history_display::fields::{
     MAX_BLOCKS, MAX_FIELDS, bounded_plain, fields_of_value, parse_envelope, path_shape,
 };

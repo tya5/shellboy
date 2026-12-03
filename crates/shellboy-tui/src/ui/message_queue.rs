@@ -447,7 +447,7 @@ mod tests {
     fn queued(id: &str) -> PendingMessage {
         PendingMessage {
             held_by: None,
-            sender_kind: crate::protocol::SenderKind::Human,
+            sender_kind: shellboy_protocol::sender::SenderKind::Human,
             completion_scheduled: false,
             expect_reply: false,
             message_id: id.into(),
@@ -967,7 +967,7 @@ mod tests {
         ui.select_thread("thread".into());
         let mut foreign = queued("second");
         foreign.sender_thread = Some("other-thread".into());
-        foreign.held_by = Some(crate::protocol::MessageHeldBy::Unknown);
+        foreign.held_by = Some(shellboy_protocol::history_reply::MessageHeldBy::Unknown);
         foreign.excerpt = "safe\x1b[2Jtext".into();
         let update = page(
             &mut ui,
@@ -1057,7 +1057,8 @@ mod tests {
         let mut pending = queued("id");
         pending.excerpt = "visible\x1b[2J text".into();
         pending.held = true;
-        pending.held_by = Some(crate::protocol::MessageHeldBy::TerminalBeforePathAdmission);
+        pending.held_by =
+            Some(shellboy_protocol::history_reply::MessageHeldBy::TerminalBeforePathAdmission);
         ui.active_view_mut().pending_messages = PendingMessages {
             items: vec![pending],
             total: 1,
@@ -1156,8 +1157,8 @@ mod language_tests {
     }
     fn item(id: &str) -> PendingMessage {
         PendingMessage {
-            held_by: Some(crate::protocol::MessageHeldBy::RecoveryWait),
-            sender_kind: crate::protocol::SenderKind::Human,
+            held_by: Some(shellboy_protocol::history_reply::MessageHeldBy::RecoveryWait),
+            sender_kind: shellboy_protocol::sender::SenderKind::Human,
             completion_scheduled: false,
             expect_reply: false,
             message_id: id.into(),
@@ -1330,7 +1331,7 @@ mod language_tests {
     fn state_projection_shows_only_typed_holds_and_keeps_source_facts() {
         let mut pending = item("raw-message-id");
         pending.sender_thread = Some("原文·👩‍💻-thread".into());
-        pending.held_by = Some(crate::protocol::MessageHeldBy::Unknown);
+        pending.held_by = Some(shellboy_protocol::history_reply::MessageHeldBy::Unknown);
         pending.excerpt = "source-原文·👩‍💻".into();
         let original = pending.clone();
         for language in [UiLanguage::En, UiLanguage::Ja] {
@@ -1363,7 +1364,8 @@ mod language_tests {
         let item = &mut ui.view_mut().pending_messages.items[0];
         item.sender_thread = Some("12345678-rest".into());
         item.uncertain = true;
-        item.held_by = Some(crate::protocol::MessageHeldBy::TerminalBeforePathAdmission);
+        item.held_by =
+            Some(shellboy_protocol::history_reply::MessageHeldBy::TerminalBeforePathAdmission);
     }
     #[test]
     fn pending_popup_shows_the_full_action_in_both_languages() {

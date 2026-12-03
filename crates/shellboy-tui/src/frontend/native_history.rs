@@ -8,9 +8,8 @@ pub(super) use shellboy_tui::history_observation::apply_observation;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::protocol::{
-        ErrorCode, HistoryDisplayPosition, HistoryDisplayRange, HistoryDisplaySelection,
-    };
+    use crate::protocol::{ErrorCode, HistoryDisplayPosition, HistoryDisplaySelection};
+    use shellboy_protocol::history_display::HistoryDisplayRange;
 
     /// The saved-payload projection the TUI used before native extents: the
     /// parity oracle for the owner's display reads.
@@ -151,7 +150,7 @@ mod tests {
         assert_eq!(extent.outline.blocks.len(), 1);
         assert_eq!(
             extent.outline.blocks[0].role,
-            crate::protocol::HistoryDisplayRole::Reasoning
+            shellboy_protocol::history_display::HistoryDisplayRole::Reasoning
         );
         assert_eq!(
             extent.outline.blocks[0].range,
@@ -494,8 +493,8 @@ mod tests {
         data.shutdown().await.unwrap();
     }
 
-    fn no_tools() -> crate::protocol::HistoryWindowTools {
-        crate::protocol::HistoryWindowTools {
+    fn no_tools() -> shellboy_protocol::history_reply::HistoryWindowTools {
+        shellboy_protocol::history_reply::HistoryWindowTools {
             calls: Vec::new(),
             limited_node_ids: Vec::new(),
             notices: Vec::new(),

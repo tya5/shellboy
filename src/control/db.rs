@@ -31,6 +31,9 @@ use crate::{
     protocol::*,
     storage::{DbWorker, StorageError},
 };
+use shellboy_protocol::history_reply::HistoryWindow;
+use shellboy_protocol::sender::MessageSender;
+use shellboy_protocol::thread_reply::ThreadDetails;
 
 pub(super) enum ReplyIntent<'a> {
     None,
@@ -2998,8 +3001,11 @@ fn thread_title_projection(
     connection: &Connection,
     id: &str,
     stored: &str,
-) -> Result<(String, Option<crate::protocol::ThreadTitleFallback>)> {
-    use crate::protocol::ThreadTitleFallback;
+) -> Result<(
+    String,
+    Option<shellboy_protocol::thread_reply::ThreadTitleFallback>,
+)> {
+    use shellboy_protocol::thread_reply::ThreadTitleFallback;
     if !stored.trim().is_empty() {
         return Ok((stored.into(), None));
     }
@@ -4492,7 +4498,7 @@ mod receipt_wait_tests {
         assert!(outcome.accepted);
         assert_eq!(
             outcome.anchor_refusal,
-            Some(crate::protocol::DraftAnchorRefusal::CursorExpired)
+            Some(shellboy_protocol::draft::DraftAnchorRefusal::CursorExpired)
         );
         assert_eq!(store.execute(request, None).await.unwrap().result, saved);
         args.draft.revision = 1;
@@ -5779,6 +5785,7 @@ mod agents_reference_tests {
 
     #[tokio::test]
     async fn sender_human_is_recorded_only_by_internal_submission_and_history_lists_it() {
+        use shellboy_protocol::sender::SenderKind;
         let (_root, store) = fixture().await;
         let accepted = store
             .send_new_thread(

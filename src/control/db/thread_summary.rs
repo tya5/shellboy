@@ -1,6 +1,9 @@
 //! Shared owned saved-summary facts; titles and excerpts remain caller policy.
 use crate::{protocol::*, storage::StorageError};
 use rusqlite::{Connection, Row};
+use shellboy_protocol::thread_reply::ThreadAvailability;
+use shellboy_protocol::thread_reply::ThreadAvailabilityEntry;
+use shellboy_protocol::thread_reply::ThreadSummary;
 
 /// Aliases t/latest/u/a are shared by summary and bounded lineage readers.
 pub(crate) const ACTIVITY_COLUMNS: &str = "latest.state,u.state,
@@ -425,6 +428,7 @@ fn ids_summary_sql() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use shellboy_protocol::history_reply::RevisitSummary;
     fn fixture() -> Connection {
         let db = Connection::open_in_memory().unwrap();
         db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();

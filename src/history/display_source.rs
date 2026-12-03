@@ -1,10 +1,12 @@
 //! Canonical text and reasoning coordinates for conversation display.
 use crate::protocol::{
-    ApiError, ErrorCode, HistoryDisplayPage, HistoryDisplayPosition, HistoryDisplayRange,
-    HistoryDisplayRead, HistoryReadArgs, MAX_BODY_BYTES,
+    ApiError, ErrorCode, HistoryDisplayPosition, HistoryDisplayRead, HistoryReadArgs,
+    MAX_BODY_BYTES,
 };
 use rusqlite::Connection;
 use serde_json::Value;
+use shellboy_protocol::history_display::HistoryDisplayPage;
+use shellboy_protocol::history_display::HistoryDisplayRange;
 
 /// Canonical history text plus visible reasoning ranges; opaque continuations
 /// are excluded by the same known-field rule as the history reader.

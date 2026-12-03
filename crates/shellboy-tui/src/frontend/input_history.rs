@@ -1,5 +1,6 @@
 #![cfg(test)]
 use crate::protocol::*;
+use shellboy_protocol::history_reply::HistoryRecallResult;
 use shellboy_tui::input_recall::recall;
 
 #[cfg(test)]

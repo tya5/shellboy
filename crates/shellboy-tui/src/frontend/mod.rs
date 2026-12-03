@@ -90,6 +90,9 @@ use crate::{
     ui::*,
 };
 use serde_json::Value;
+use shellboy_protocol::history_reply::HistoryBody;
+use shellboy_protocol::thread_reply::ThreadDetails;
+use shellboy_protocol::thread_reply::ThreadSummary;
 use std::{
     collections::{HashMap, HashSet},
     future::Future,
@@ -3222,7 +3225,7 @@ async fn run_client(
                 match event {
                     Ok(page) => {
                         #[cfg(test)]
-                        if page.status == crate::protocol::EventsWaitStatus::Baseline {
+                        if page.status == shellboy_protocol::event_reply::EventsWaitStatus::Baseline {
                             saved_events::tests::observe(saved_events::tests::Observed::Baseline);
                         }
                         let resync = saved_events::schedule_reload(&page, &mut browser);
@@ -3299,7 +3302,7 @@ async fn run_client(
                 match event {
                     Ok(page) => {
                         let live_text = page.live_text.unwrap_or_default();
-                        let resync = page.status == crate::protocol::EventsWaitStatus::ResyncRequired;
+                        let resync = page.status == shellboy_protocol::event_reply::EventsWaitStatus::ResyncRequired;
                         if resync || live_text.iter().any(|live| &live.thread_id == thread && live.gap) {
                             // With no frame in flight, this ordered update retires any
                             // already displayed preview before a retained suffix can arrive.

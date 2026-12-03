@@ -3,6 +3,7 @@ use crate::{cli::ThreadCreateOptions, ipc, protocol::*};
 use clap::{Args, ValueEnum};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
+use shellboy_protocol::history_reply::HistoryBody;
 use std::path::{Path, PathBuf};
 use tokio::{
     io::AsyncReadExt,
