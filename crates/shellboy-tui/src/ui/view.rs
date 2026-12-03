@@ -17,7 +17,7 @@ pub use navigation::Navigation;
 pub(super) use navigation::{NavEvent, ReadEvent};
 
 #[derive(Debug)]
-pub struct ThreadView<H: Host = crate::tui_host::Native> {
+pub struct ThreadView<H: Host = crate::tui_terminal::Native> {
     pub(super) language: shellboy_protocol::startup::UiLanguage,
     pub(super) palette: theme::Palette,
     pub(super) describe_calls: bool,

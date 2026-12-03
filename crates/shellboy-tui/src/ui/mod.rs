@@ -170,7 +170,7 @@ use shellboy_tui::ui_update::ThreadDeletionReply;
 
 enum Confirmation {
     Watch(WatchActionTarget),
-    ThreadDeletion(thread_deletion::DeletionDialog<crate::tui_host::Native>),
+    ThreadDeletion(thread_deletion::DeletionDialog<crate::tui_terminal::Native>),
     /// One-key rewind (#246): the owner's dry-run facts, executed on Y.
     Rewind {
         args: ThreadRewindArgs,
@@ -491,7 +491,7 @@ pub struct UiState {
     render_pending: BTreeSet<(String, u64, u64, String, u16, usize)>,
     omitted_render_retries: BTreeSet<OmittedRenderAttempt>,
     details: Option<details::Details>,
-    operations: Option<operations::Operations<crate::tui_host::Native>>,
+    operations: Option<operations::Operations<crate::tui_terminal::Native>>,
     models: Option<models::ModelPicker>,
     branches: Option<branches::BranchPanel>,
     next_branches_request: u64,
@@ -628,7 +628,7 @@ impl UiState {
             selection_frozen_at: None,
             help_visible: false,
             help_above_popups: false,
-            help_page: help::guide::<crate::tui_host::Native>(
+            help_page: help::guide::<crate::tui_terminal::Native>(
                 config,
                 terminal_newline_keys
                     .as_deref()
@@ -3277,7 +3277,7 @@ impl UiState {
         actions
     }
     fn general_help(&self) -> shellboy_tui::help_page::Page {
-        help::guide::<crate::tui_host::Native>(&self.config, self.newline_keys())
+        help::guide::<crate::tui_terminal::Native>(&self.config, self.newline_keys())
     }
 
     /// Animation deadlines only invalidate the visible footer; no worker action

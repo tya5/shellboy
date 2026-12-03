@@ -29,9 +29,24 @@ const STORAGE_CHOICES: &[&str] = &[
 
 type BuildCommand = fn(&Input<'_>, &Path) -> Result<Command, String>;
 #[derive(Clone, Copy)]
-pub(crate) enum FormBuilder {
+pub struct FormBuilder(Builder);
+
+#[derive(Clone, Copy)]
+enum Builder {
     Owner(BuildCommand),
     Client(fn(&Input<'_>, &Path) -> Result<ClientOperation, String>),
+}
+
+impl FormBuilder {
+    pub(crate) fn standalone(
+        build: fn(&Input<'_>, &Path) -> Result<ClientOperation, String>,
+    ) -> Self {
+        Self(Builder::Client(build))
+    }
+
+    pub(crate) fn is_standalone(self) -> bool {
+        matches!(self.0, Builder::Client(_))
+    }
 }
 
 pub(crate) fn effect<'a>(
@@ -185,9 +200,9 @@ pub(crate) fn build(
     form: FormBuilder,
     input: FormInput<'_>,
 ) -> Result<FormSubmission<ClientOperation>, String> {
-    match form {
-        FormBuilder::Owner(_) => build_owner(form, input).map(FormSubmission::Owner),
-        FormBuilder::Client(build) => {
+    match form.0 {
+        Builder::Owner(_) => build_owner(form, input).map(FormSubmission::Owner),
+        Builder::Client(build) => {
             let cwd = input.cwd;
             if input
                 .fields
@@ -208,7 +223,7 @@ pub(crate) fn build(
     }
 }
 pub(crate) fn build_owner(builder: FormBuilder, input: FormInput<'_>) -> Result<Command, String> {
-    let FormBuilder::Owner(build) = builder else {
+    let Builder::Owner(build) = builder.0 else {
         return Err(local!(
             input.language,
             "この操作は独立クライアントとして実行します",
@@ -1528,5 +1543,5 @@ pub(super) fn definition(operation: OpKind, c: &Context) -> (Vec<FieldSeed>, For
             },
         ),
     };
-    (fields, FormBuilder::Owner(build))
+    (fields, FormBuilder(Builder::Owner(build)))
 }

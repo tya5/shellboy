@@ -21,7 +21,7 @@ mod client_forms;
 use crate::tui_form_commands;
 mod metadata;
 #[cfg(test)]
-use crate::{client_operation::ClientOperation, tui_host::Native};
+use crate::{client_operation::ClientOperation, tui_terminal::Native};
 use shellboy_tui::host::Host;
 #[cfg(test)]
 mod owner_tests;
