@@ -1474,6 +1474,7 @@ mod tests {
     #[test]
     fn clicks_on_tool_and_grouped_notice_rows_still_toggle() {
         let mut ui = fixture();
+        ui.view_mut().describe_calls = true;
         let tool = crate::presentation::ToolPresentation {
             group_id: Some("group".into()),
             call_id: "call".into(),
@@ -1571,6 +1572,7 @@ mod tests {
     #[test]
     fn keyboard_toggles_tool_command_preview_with_its_row() {
         let mut ui = fixture();
+        ui.view_mut().describe_calls = true;
         let tool = crate::presentation::ToolPresentation {
             group_id: Some("group".into()),
             call_id: "call".into(),
@@ -1786,6 +1788,7 @@ mod description_original_identity_tests {
     #[test]
     fn described_original_targets_exact_call_source_not_adjacent_result() {
         let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
+        ui.view_mut().describe_calls = true;
         ui.active_view_mut().navigation.scroll.width = 80;
         ui.active_view_mut().navigation.scroll.height = 24;
         let tools = ["a", "b"].map(|call| ToolPresentation {

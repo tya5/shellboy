@@ -744,7 +744,13 @@ mod tests {
     use super::*;
     use crate::ui::test_host::{Facts, TestHost};
     fn state() -> UiState<TestHost> {
-        UiState::<TestHost>::new(&Facts::default(), PathBuf::from("/"))
+        UiState::<TestHost>::new(
+            &Facts {
+                configured: true,
+                ..Facts::default()
+            },
+            PathBuf::from("/"),
+        )
     }
     #[test]
     fn invalid_watch_confirmation_shows_localized_notice_without_action() {
@@ -970,7 +976,9 @@ mod tests {
     }
     #[test]
     fn f1_above_client_confirmation_neither_executes_nor_drops_the_choice() {
-        let mut ui = state();
+        use crate::ui::test_host::FixtureOperation;
+        let mut ui =
+            UiState::<TestHost<FixtureOperation>>::new(&Facts::default(), PathBuf::from("/"));
         for event in [
             key(KeyCode::F(8), KeyModifiers::NONE),
             Event::Paste("config init".into()),

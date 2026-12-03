@@ -50,7 +50,7 @@ impl Default for Facts {
             config_path: None,
             config_present: false,
             data_dir: None,
-            motion: MotionMode::Off,
+            motion: MotionMode::On,
         }
     }
 }
@@ -153,7 +153,13 @@ impl<C: FixtureClient> Host for TestHost<C> {
                 context.current_run.clone(),
                 Text,
             )],
+            ThreadPrune => vec![
+                seed("thread", "Thread fixture", context.thread.clone(), Text),
+                seed("before", "Before fixture", String::new(), Text),
+                seed("dry_run", "Dry run fixture", "false".into(), Boolean),
+            ],
             MessageSend | Exec => vec![
+                seed("thread", "Thread fixture", context.thread.clone(), Text),
                 seed("schema", "Schema fixture", String::new(), Text),
                 seed("text", "Text fixture", "hello".into(), Multiline),
             ],
@@ -188,6 +194,12 @@ impl<C: FixtureClient> Host for TestHost<C> {
             ))),
             OpKind::MessageSend => Ok(FormSubmission::Client(C::from_fixture(
                 FixtureOperation::Confirm(value("text").to_owned()),
+            ))),
+            OpKind::RunRetry => Ok(FormSubmission::Owner(Command::RunRetry(
+                shellboy_protocol::execution::RunRetryArgs::exact(value("run").into()),
+            ))),
+            OpKind::RunStop => Ok(FormSubmission::Owner(Command::RunStop(
+                shellboy_protocol::execution::RunStopTarget::exact(value("run").into()),
             ))),
             OpKind::Status if matches!(value("all"), "true" | "false") => {
                 Ok(FormSubmission::Owner(Command::Status(Default::default())))
@@ -224,6 +236,7 @@ impl<C: FixtureClient> Host for TestHost<C> {
             OpKind::ThreadSet => ("Saved fixture", &["thread", "set"], "[saved]"),
             OpKind::RunStop => ("Stop fixture", &["run", "stop"], "[runtime]"),
             OpKind::RunGet => ("Inspect fixture", &["run", "get"], ""),
+            OpKind::ConfigInit => ("Initialize fixture", &["config", "init"], ""),
             _ => ("Fixture action", &["fixture"], ""),
         };
         FormMetadata {
@@ -232,7 +245,11 @@ impl<C: FixtureClient> Host for TestHost<C> {
             list_marker: marker,
             meaning: "Synthetic metadata",
             effect: "Read",
-            verb: crate::key_hints::EnterVerb::Display,
+            verb: if input.operation == OpKind::ConfigInit {
+                crate::key_hints::EnterVerb::Execute
+            } else {
+                crate::key_hints::EnterVerb::Display
+            },
             verb_label: if input.language == UiLanguage::Ja {
                 "表示"
             } else {
@@ -473,8 +490,7 @@ impl<C: FixtureClient> Host for TestHost<C> {
     }
 
     fn configured_connection(config: &Self::Config, name: Option<&str>) -> Option<String> {
-        let _ = (config, name);
-        None
+        (config.configured && name == Some("fixture")).then(|| "fixture".into())
     }
 
     fn context_threshold(config: &Self::Config, name: Option<&str>, thread: Option<u64>) -> u64 {
