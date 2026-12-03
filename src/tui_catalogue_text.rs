@@ -2,6 +2,13 @@
 use crate::shared::operations::{Discovery, Effect, FieldId, OperationId, Term, Text};
 use shellboy_tui::i18n::local;
 
+pub(crate) fn catalogue_label(
+    id: OperationId,
+    language: crate::shared::startup::UiLanguage,
+) -> String {
+    shellboy_tui::command_diagnostics::catalogue_label(text_for(id.label_text(), language))
+}
+
 fn operation_label_for(
     id: OperationId,
     language: crate::shared::startup::UiLanguage,

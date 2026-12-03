@@ -3,6 +3,10 @@ use super::i18n;
 use shellboy_protocol::startup::UiLanguage;
 use std::fmt::Display;
 
+pub fn catalogue_label(label: &str) -> String {
+    label.replace(" · ", crate::text_width::glyphs::separator())
+}
+
 pub fn model_settings(
     language: UiLanguage,
     connection: Option<&str>,

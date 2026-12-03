@@ -18,13 +18,6 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{Frame, layout::Rect, style::Style, text::Line, widgets::Paragraph};
 use std::path::{Path, PathBuf};
 
-pub(super) fn catalogue_label(id: OperationId, language: UiLanguage) -> String {
-    metadata::display_label(id, language)
-}
-pub(super) fn catalogue_meaning(id: OperationId, language: UiLanguage) -> &'static str {
-    crate::tui_catalogue_text::text_for(id.meaning_text(), language)
-}
-
 // A smaller initial management page leaves room to inspect each row in the TUI.
 const MANAGEMENT_LIST_LIMIT: u32 = 20;
 const ATTACHMENT_CHOICES: &[&str] = &[
@@ -156,7 +149,7 @@ impl Context {
 impl OpKind {
     #[cfg(test)]
     pub fn label(self) -> String {
-        metadata::display_label(self.catalogue(), UiLanguage::Ja)
+        crate::tui_catalogue_text::catalogue_label(self.catalogue(), UiLanguage::Ja)
     }
     #[cfg(test)]
     fn wire_name(self) -> String {
@@ -167,7 +160,7 @@ impl OpKind {
             .replace('-', "_")
     }
     fn label_for(self, language: UiLanguage) -> String {
-        metadata::display_label(self.catalogue(), language)
+        crate::tui_catalogue_text::catalogue_label(self.catalogue(), language)
     }
     fn shortcut_for(self, language: UiLanguage) -> Option<&'static str> {
         if self == Self::AttachmentAdd {

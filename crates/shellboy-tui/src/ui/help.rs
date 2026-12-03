@@ -10,7 +10,7 @@ pub(super) fn guide(config: &Config) -> Page {
         ui.language,
         &ui.send_key,
         &ui.newline_keys,
-        &super::operations::catalogue_label(
+        &crate::tui_catalogue_text::catalogue_label(
             crate::shared::operations::OperationId::ThreadGet,
             ui.language,
         ),
@@ -161,7 +161,7 @@ mod tests {
         let anchor = ui.view().navigation.anchor.clone();
         key(&mut ui, KeyCode::F(1));
         let first = screen(&mut ui, 80, 24);
-        let details = super::super::operations::catalogue_label(
+        let details = crate::tui_catalogue_text::catalogue_label(
             crate::shared::operations::OperationId::ThreadGet,
             config.ui.language,
         );
