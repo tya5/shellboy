@@ -362,3 +362,17 @@ mod tests {
         assert_ne!(state.state.load(Ordering::Acquire) & EXPLICIT_FORCE, 0);
     }
 }
+
+impl shellboy_tui::terminal_session::TerminationPort for Termination {
+    fn requested(&self) -> bool {
+        Self::requested(self)
+    }
+
+    fn forced(&self) -> bool {
+        Self::forced(self)
+    }
+
+    fn terminal_lost(&self) {
+        Self::terminal_lost(self);
+    }
+}
