@@ -15,6 +15,7 @@ pub mod compaction_marker;
 pub mod execution;
 pub mod history_display;
 pub mod history_reply;
+pub mod index_reply;
 pub mod input_path;
 pub mod input_source;
 pub mod json_pointer;

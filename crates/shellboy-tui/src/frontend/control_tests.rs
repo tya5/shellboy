@@ -3429,7 +3429,7 @@ pub(super) async fn run_injected_client(
         .await?
         .expect("fixture owner listening");
     assert_eq!(welcome.instance_id, owner.instance_id);
-    Box::pin(super::run_client(
+    Box::pin(super::run_client::<super::Native>(
         crate::diagnostics::Diagnostics::disabled(),
         actions,
         updates,

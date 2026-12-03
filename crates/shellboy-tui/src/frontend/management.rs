@@ -1,7 +1,6 @@
 //! One active management response; bounded immutable detail pages, never JSON dumps.
 use crate::protocol::ApiError;
 use crate::protocol::*;
-use crate::shared::content_filter::ContentFilterFacts;
 use serde_json::Value;
 use shellboy_protocol::startup::UiLanguage;
 use shellboy_tui::i18n;
@@ -34,7 +33,7 @@ impl NoticeOwner {
             .or_else(|| thread.map(|id| Self::Thread(id.into())))
             .or_else(|| draft.map(|id| Self::Draft(id.into())))
     }
-    pub(super) fn update(self, text: String) -> UiUpdate<ApiError, ContentFilterFacts> {
+    pub(super) fn update<E, F>(self, text: String) -> UiUpdate<E, F> {
         match self {
             Self::Thread(thread_id) => UiUpdate::Status {
                 thread_id: Some(thread_id),
@@ -96,6 +95,7 @@ pub(super) fn admission_notice<H: shellboy_tui::host::Host>(
     completion_notice(language, title, stop, id, status)
 }
 
+#[cfg(test)]
 pub(super) fn completion_text(
     language: UiLanguage,
     title: &str,
@@ -119,6 +119,25 @@ pub(super) fn completion_text(
                 error.details.as_ref().is_some_and(|details| {
                     details["request_may_have_been_applied"].as_bool() == Some(true)
                 }),
+            )
+        }),
+    )
+}
+
+pub(super) fn reload_notice<H: shellboy_tui::host::Host>(
+    language: UiLanguage,
+    title: &str,
+    response: &Result<Value, H::Error>,
+) -> String {
+    completion_notice(
+        language,
+        title,
+        false,
+        None,
+        response.as_ref().map(|_| ()).map_err(|error| {
+            (
+                H::error_message(error),
+                H::unknown_compose_operation(error).is_some(),
             )
         }),
     )
@@ -514,27 +533,27 @@ pub(super) fn follow_target(
     pointer: &str,
     mode: shellboy_tui::ui_action::ManagementFollow,
 ) -> Result<Command, ApiError> {
-    follow_target_in(value, pointer, mode, UiLanguage::Ja)
+    follow_target_in::<crate::tui_terminal::Native>(value, pointer, mode, UiLanguage::Ja)
 }
 
-pub(super) fn follow_target_in(
+pub(super) fn follow_target_in<H: shellboy_tui::host::Host>(
     value: &Value,
     pointer: &str,
     mode: shellboy_tui::ui_action::ManagementFollow,
     language: UiLanguage,
-) -> Result<Command, ApiError> {
+) -> Result<Command, H::Error> {
     use shellboy_tui::ui_action::ManagementFollow;
     if matches!(mode, ManagementFollow::Inspect | ManagementFollow::Read)
         && let Some((parent, "attachment_id")) = pointer.rsplit_once('/')
     {
         let row = value.pointer(parent).ok_or_else(|| {
-            ApiError::new(
+            H::error(
                 ErrorCode::TargetUnavailable,
                 "Saved attachment record is unavailable",
             )
         })?;
         if matches!(mode, ManagementFollow::Read) {
-            let source=row.get("source_node_id").and_then(Value::as_str).filter(|s|!s.is_empty()).ok_or_else(||ApiError::new(ErrorCode::TargetUnavailable,"Saved attachment source node is unavailable; select its metadata to inspect saved selection"))?;
+            let source=row.get("source_node_id").and_then(Value::as_str).filter(|s|!s.is_empty()).ok_or_else(||H::error(ErrorCode::TargetUnavailable,"Saved attachment source node is unavailable; select its metadata to inspect saved selection"))?;
             return Ok(Command::HistoryRead(HistoryReadArgs {
                 excerpt_chars: None,
                 node_ids: None,
@@ -547,13 +566,13 @@ pub(super) fn follow_target_in(
                 limit_bytes: MAX_BODY_BYTES,
             }));
         }
-        let thread=row.get("thread_id").and_then(Value::as_str).filter(|s|!s.is_empty()).ok_or_else(||ApiError::new(ErrorCode::TargetUnavailable,"The selected attachment record has no explicit Thread; inspect its Thread attachment list"))?;
+        let thread=row.get("thread_id").and_then(Value::as_str).filter(|s|!s.is_empty()).ok_or_else(||H::error(ErrorCode::TargetUnavailable,"The selected attachment record has no explicit Thread; inspect its Thread attachment list"))?;
         let id = row
             .get("attachment_id")
             .and_then(Value::as_str)
             .filter(|id| !id.is_empty())
             .ok_or_else(|| {
-                ApiError::new(
+                H::error(
                     ErrorCode::TargetUnavailable,
                     "Saved attachment identity is unavailable",
                 )
@@ -567,7 +586,7 @@ pub(super) fn follow_target_in(
             },
         ));
     }
-    follow_in(value, pointer, mode, language)
+    follow_in::<H>(value, pointer, mode, language)
 }
 
 /// Resolve only explicit saved identifiers and read commands; never execute mutations from a view.
@@ -577,18 +596,18 @@ pub(super) fn follow(
     pointer: &str,
     mode: shellboy_tui::ui_action::ManagementFollow,
 ) -> Result<Command, ApiError> {
-    follow_in(value, pointer, mode, UiLanguage::Ja)
+    follow_in::<crate::tui_terminal::Native>(value, pointer, mode, UiLanguage::Ja)
 }
 
-fn follow_in(
+fn follow_in<H: shellboy_tui::host::Host>(
     value: &Value,
     pointer: &str,
     mode: shellboy_tui::ui_action::ManagementFollow,
     language: UiLanguage,
-) -> Result<Command, ApiError> {
+) -> Result<Command, H::Error> {
     use shellboy_tui::ui_action::ManagementFollow;
     let unavailable = || {
-        ApiError::new(
+        H::error(
             ErrorCode::InvalidArgument,
             i18n::local!(
                 language,
@@ -607,7 +626,7 @@ fn follow_in(
             .get("next_cursor")
             .and_then(Value::as_str)
             .ok_or_else(|| {
-                ApiError::new(
+                H::error(
                     ErrorCode::InvalidArgument,
                     i18n::local!(language, "次の範囲はありません", "No next coverage window"),
                 )
@@ -628,7 +647,7 @@ fn follow_in(
                     .get("next_cursor")
                     .and_then(Value::as_str)
                     .ok_or_else(|| {
-                        ApiError::new(
+                        H::error(
                             ErrorCode::InvalidArgument,
                             i18n::local!(language, "次の一覧pageはありません", "No next list page"),
                         )
@@ -735,7 +754,10 @@ fn tree(
             for (key, value) in items {
                 tree(
                     value,
-                    &format!("{path}/{}", crate::json_pointer::escape_segment(key)),
+                    &format!(
+                        "{path}/{}",
+                        shellboy_protocol::json_pointer::escape_segment(key)
+                    ),
                     labels,
                     language,
                     emit,
@@ -852,26 +874,33 @@ fn preview_text(value: &Value) -> String {
     });
     text
 }
-pub(super) fn detail_page(
+pub(super) fn detail_page<H: shellboy_tui::host::Host>(
     value: &Value,
     pointer: &str,
     cursor: Option<&str>,
     language: UiLanguage,
-) -> Result<(String, Option<String>), ApiError> {
+) -> Result<(String, Option<String>), H::Error> {
     let selected = value.pointer(pointer).ok_or_else(|| {
-        ApiError::new(
+        H::error(
             ErrorCode::TargetUnavailable,
             "Selected result field is unavailable; reload the result",
         )
     })?;
     let offset = cursor
         .map(|cursor| {
-            PageCursor::decode(cursor, "ui_management_detail", pointer, 0, Some("UTF-8"))?
+            PageCursor::decode(cursor, "ui_management_detail", pointer, 0, Some("UTF-8"))
+                .map_err(|error| match error.code {
+                    ErrorCode::CursorEncodingMismatch => {
+                        H::error(ErrorCode::CursorEncodingMismatch, "cursor encoding changed")
+                    }
+                    _ => H::error(
+                        ErrorCode::CursorExpired,
+                        "cursor no longer matches this query",
+                    ),
+                })?
                 .last_sort_key
                 .parse::<usize>()
-                .map_err(|_| {
-                    ApiError::new(ErrorCode::CursorExpired, "Invalid management detail cursor")
-                })
+                .map_err(|_| H::error(ErrorCode::CursorExpired, "Invalid management detail cursor"))
         })
         .transpose()?
         .unwrap_or(0);
@@ -903,7 +932,7 @@ pub(super) fn detail_page(
         tree(selected, "", None, language, &mut emit);
     }
     if invalid || offset > position {
-        return Err(ApiError::new(
+        return Err(H::error(
             ErrorCode::CursorExpired,
             "Management detail cursor is outside this field",
         ));
@@ -923,6 +952,7 @@ pub(super) fn detail_page(
                     encoding: Some("UTF-8".into()),
                 }
                 .encode()
+                .map_err(|_| H::error(ErrorCode::InvalidArgument, "cursor cannot be encoded"))
             })
             .transpose()?,
     ))
@@ -1073,26 +1103,39 @@ mod tests {
             assert!(preview.contains(text), "{preview}");
         }
         assert!(!preview.contains("/coverage/") && !preview.contains("eligible_sources"));
-        let (raw, cursor) = detail_page(&value, "", None, UiLanguage::Ja).unwrap();
+        let (raw, cursor) =
+            detail_page::<crate::tui_terminal::Native>(&value, "", None, UiLanguage::Ja).unwrap();
         assert!(cursor.is_none());
         assert!(raw.contains("/coverage/eligible_sources: 3"), "{raw}");
         let raw_array = serde_json::json!({"items":[1,2]});
-        let japanese_count = detail_page(&raw_array, "", None, UiLanguage::Ja).unwrap().0;
-        let english_count = detail_page(&raw_array, "", None, UiLanguage::En).unwrap().0;
+        let japanese_count =
+            detail_page::<crate::tui_terminal::Native>(&raw_array, "", None, UiLanguage::Ja)
+                .unwrap()
+                .0;
+        let english_count =
+            detail_page::<crate::tui_terminal::Native>(&raw_array, "", None, UiLanguage::En)
+                .unwrap()
+                .0;
         assert!(japanese_count.contains("/items: 2 件"), "{japanese_count}");
         assert!(english_count.contains("/items: 2 items"), "{english_count}");
         let source_value = serde_json::json!({"state":"running"});
-        let english_source = detail_page(&source_value, "", None, UiLanguage::En)
-            .unwrap()
-            .0;
+        let english_source =
+            detail_page::<crate::tui_terminal::Native>(&source_value, "", None, UiLanguage::En)
+                .unwrap()
+                .0;
         assert!(
             english_source.contains("/state: running"),
             "{english_source}"
         );
         assert_eq!(
-            detail_page(&value, "/coverage/eligible_sources", None, UiLanguage::Ja)
-                .unwrap()
-                .0,
+            detail_page::<crate::tui_terminal::Native>(
+                &value,
+                "/coverage/eligible_sources",
+                None,
+                UiLanguage::Ja
+            )
+            .unwrap()
+            .0,
             ": 3\n"
         );
     }
@@ -1196,8 +1239,13 @@ mod tests {
         let mut actual = String::new();
         let mut cursor = None;
         loop {
-            let (page, next) =
-                detail_page(&detail, "/a~1b/~0key", cursor.as_deref(), UiLanguage::Ja).unwrap();
+            let (page, next) = detail_page::<crate::tui_terminal::Native>(
+                &detail,
+                "/a~1b/~0key",
+                cursor.as_deref(),
+                UiLanguage::Ja,
+            )
+            .unwrap();
             assert!(page.len() <= MAX_BODY_BYTES as usize);
             actual.push_str(&page);
             if next.is_none() {
@@ -1206,12 +1254,31 @@ mod tests {
             cursor = next;
         }
         assert_eq!(actual, text);
-        assert!(detail_page(&detail, "/a~1b/~0key", Some("1"), UiLanguage::Ja).is_err());
-        let (_, next) = detail_page(&detail, "/a~1b/~0key", None, UiLanguage::Ja).unwrap();
+        assert!(
+            detail_page::<crate::tui_terminal::Native>(
+                &detail,
+                "/a~1b/~0key",
+                Some("1"),
+                UiLanguage::Ja
+            )
+            .is_err()
+        );
+        let (_, next) = detail_page::<crate::tui_terminal::Native>(
+            &detail,
+            "/a~1b/~0key",
+            None,
+            UiLanguage::Ja,
+        )
+        .unwrap();
         assert_eq!(
-            detail_page(&detail, "/field-149", next.as_deref(), UiLanguage::Ja)
-                .unwrap_err()
-                .code,
+            detail_page::<crate::tui_terminal::Native>(
+                &detail,
+                "/field-149",
+                next.as_deref(),
+                UiLanguage::Ja
+            )
+            .unwrap_err()
+            .code,
             ErrorCode::CursorExpired
         );
     }

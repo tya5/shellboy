@@ -53,7 +53,7 @@ pub async fn run_attached(
         data_dir: loaded.data_dir,
         cwd: cwd.clone(),
     };
-    Box::pin(run_client(
+    Box::pin(run_client::<crate::tui_terminal::Native>(
         Diagnostics::disabled(),
         actions.into(),
         BufferedUpdates::new(updates),
