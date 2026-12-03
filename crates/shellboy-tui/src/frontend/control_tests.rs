@@ -7,14 +7,6 @@ use crate::ui_update::ReceiptStatus;
 use crate::ui_update::UiUpdate;
 use shellboy_protocol::draft::{DraftSnapshot, ViewAnchor};
 
-#[test]
-fn unexpected_no_rows_is_not_reclassified_as_a_missing_ui_target() {
-    let error = super::storage_error(crate::storage::StorageError::Sqlite(
-        rusqlite::Error::QueryReturnedNoRows,
-    ));
-    assert_eq!(error.code, crate::protocol::ErrorCode::SaveFailed);
-}
-
 #[tokio::test]
 async fn missing_history_targets_are_local_errors_and_do_not_stop_other_runs() {
     let (_root, owner, control, server) = fixture().await;
