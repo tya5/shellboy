@@ -102,10 +102,12 @@ impl Host for Native {
             ClientConfirmation, ClientConfirmationKind as Kind,
         };
         let id = operation.catalogue();
+        let effect = operation.effect();
         ClientConfirmation {
             label: catalogue_label(id, language),
             meaning: text_for(id.meaning_text(), language),
-            effect: text_for(operation.effect().text(), language),
+            effect: text_for(effect.text(), language),
+            requires_confirmation: effect != crate::shared::operations::Effect::Inspect,
             kind: match operation {
                 ClientOperation::Config(_) => Kind::Config,
                 ClientOperation::Exec(options) => Kind::Exec {

@@ -4483,13 +4483,13 @@ cursor: None,
         &mut self,
         operation: crate::client_operation::ClientOperation,
     ) -> Vec<UiAction<ClientOperation>> {
-        let id = operation.catalogue();
         let language = crate::tui_host::language(&self.config);
-        let meaning = crate::tui_catalogue_text::text_for(id.meaning_text(), language);
+        let facts = crate::tui_host::client_confirmation(&operation, language);
+        let meaning = facts.meaning;
         self.details = None;
         self.management.mode = management::ManagementMode::General;
         self.management.open_text(ManagementView {
-            title: crate::tui_catalogue_text::catalogue_label(id, language),
+            title: facts.label,
             text: match language {
                 shellboy_protocol::startup::UiLanguage::Ja => {
                     format!("{meaning}\n処理しています。閉じても受付済みの処理は続行します。")
