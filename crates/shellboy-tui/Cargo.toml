@@ -10,6 +10,7 @@ license = "MIT"
 width-test-support = ["dep:unicode-properties"]
 
 [dependencies]
+sha2 = "=0.11.1"
 shellboy-protocol = { path = "../shellboy-protocol" }
 chrono = "=0.4.45"
 serde = { version = "=1.0.229" }
