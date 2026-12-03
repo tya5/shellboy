@@ -49,7 +49,7 @@ mod watch_action;
 use history_reader::{HistoryReader, Reply, WindowReply, WindowRequest};
 use update_delivery::{BufferedUpdates, UpdateTarget};
 mod management;
-mod management_state;
+use shellboy_tui::management_state;
 mod recovery;
 mod refresh;
 mod selection;

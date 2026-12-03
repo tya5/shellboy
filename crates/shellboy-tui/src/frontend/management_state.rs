@@ -1,21 +1,28 @@
 //! Result generation and wait-observation ownership, independent of draft images.
-use crate::protocol::{Command, EventsWaitResult};
-use crate::ui::ManagementContext;
 use serde_json::Value;
+use shellboy_protocol::{Command, event_reply::EventsWaitResult};
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
+/// Identity of a UI display request; it never cancels a durable operation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ManagementContext {
+    pub epoch: u64,
+    pub owner_draft: String,
+    pub owner_thread: Option<String>,
+}
+
 /// A shown result that the saved-change wake can read again.
 #[derive(Clone)]
-pub(super) struct Shown {
-    pub(super) command: Command,
-    pub(super) title: String,
-    pub(super) context: Option<ManagementContext>,
-    pub(super) work_status: bool,
+pub struct Shown {
+    pub command: Command,
+    pub title: String,
+    pub context: Option<ManagementContext>,
+    pub work_status: bool,
 }
 impl Shown {
     /// The commands whose results the wake's marks describe: `config.get`,
     /// `index.status` and `storage.status`.
-    pub(super) fn of(
+    pub fn of(
         command: &Command,
         title: &str,
         context: &Option<ManagementContext>,
@@ -33,7 +40,7 @@ impl Shown {
         })
     }
     /// Whether this wake page reports a change to what the command reads.
-    pub(super) fn is_stale_after(&self, page: &EventsWaitResult, resync: bool) -> bool {
+    pub fn is_stale_after(&self, page: &EventsWaitResult, resync: bool) -> bool {
         resync
             || match self.command {
                 Command::ConfigGet(_) => page.config_changed,
@@ -53,7 +60,7 @@ enum Flight {
     Refresh,
 }
 /// How an accepted result is applied.
-pub(super) enum Arrival {
+pub enum Arrival {
     /// A new view with this request id.
     Replace(u64),
     /// The shown result read again: update it where it stands.
@@ -65,9 +72,9 @@ pub(super) enum Arrival {
 /// one pending flag; the flag is cleared only when a refresh read starts, and
 /// a refresh never discards a user command result.
 #[derive(Default)]
-pub(super) struct Management {
-    pub(super) request_id: u64,
-    pub(super) detail: Option<Arc<Value>>,
+pub struct Management {
+    pub request_id: u64,
+    pub detail: Option<Arc<Value>>,
     generation: u64,
     wait_cancel: CancellationToken,
     flight: Flight,
@@ -78,12 +85,12 @@ pub(super) struct Management {
     refresh_pending: bool,
 }
 impl Management {
-    pub(super) fn dispatched(&mut self, generation: u64, shown: Option<Shown>) {
+    pub fn dispatched(&mut self, generation: u64, shown: Option<Shown>) {
         self.pending_shown = shown.map(|shown| (generation, shown));
     }
     /// A matching mark for the shown result. True when the read may start now;
     /// otherwise the mark is kept as the one pending refresh.
-    pub(super) fn wants_refresh(&mut self, page: &EventsWaitResult, resync: bool) -> bool {
+    pub fn wants_refresh(&mut self, page: &EventsWaitResult, resync: bool) -> bool {
         let Some(shown) = &self.shown else {
             return false;
         };
@@ -97,15 +104,15 @@ impl Management {
         true
     }
     /// Every command slot was taken when the read was due.
-    pub(super) fn defer_refresh(&mut self) {
+    pub fn defer_refresh(&mut self) {
         self.refresh_pending = true;
     }
     /// A pending refresh can start: nothing is in flight.
-    pub(super) fn refresh_ready(&self) -> bool {
+    pub fn refresh_ready(&self) -> bool {
         self.refresh_pending && self.flight == Flight::Idle && self.shown.is_some()
     }
     /// Start the read of the shown result, consuming the pending flag.
-    pub(super) fn start_refresh(&mut self) -> Option<(u64, Shown)> {
+    pub fn start_refresh(&mut self) -> Option<(u64, Shown)> {
         let shown = self.shown.clone()?;
         self.refresh_pending = false;
         self.generation = self.generation.wrapping_add(1);
@@ -113,7 +120,7 @@ impl Management {
         Some((self.generation, shown))
     }
     /// F8 closed: no refresh is read for it any more.
-    pub(super) fn close(&mut self) {
+    pub fn close(&mut self) {
         self.cancel_wait();
         self.shown = None;
         self.pending_shown = None;
@@ -123,22 +130,22 @@ impl Management {
             self.flight = Flight::Idle;
         }
     }
-    pub(super) fn next_generation(&mut self) -> u64 {
+    pub fn next_generation(&mut self) -> u64 {
         self.generation = self.generation.wrapping_add(1);
         self.flight = Flight::User;
         self.generation
     }
-    pub(super) fn accepts(&self, generation: u64) -> bool {
+    pub fn accepts(&self, generation: u64) -> bool {
         self.generation == generation
     }
-    pub(super) fn detail_source(&self, pointer: &str) -> Option<(Arc<Value>, String)> {
+    pub fn detail_source(&self, pointer: &str) -> Option<(Arc<Value>, String)> {
         self.detail
             .as_ref()
             .map(|value| (Arc::clone(value), pointer.into()))
     }
     /// Apply an accepted result. A user result starts a new view and the shown
     /// command it carries; pending is left for the slot-free check.
-    pub(super) fn begin_result(&mut self) -> Arrival {
+    pub fn begin_result(&mut self) -> Arrival {
         if std::mem::take(&mut self.flight) == Flight::Refresh {
             return Arrival::Refresh;
         }
@@ -150,14 +157,14 @@ impl Management {
         };
         Arrival::Replace(self.request_id)
     }
-    pub(super) fn observe(&self, command: &Command) -> CancellationToken {
+    pub fn observe(&self, command: &Command) -> CancellationToken {
         if matches!(command, Command::Wait(_)) {
             self.wait_cancel.child_token()
         } else {
             CancellationToken::new()
         }
     }
-    pub(super) fn cancel_wait(&mut self) {
+    pub fn cancel_wait(&mut self) {
         self.wait_cancel.cancel();
         self.wait_cancel = CancellationToken::new();
     }
@@ -165,7 +172,7 @@ impl Management {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::protocol::{Command, ConfigGetArgs, IndexStatusArgs};
+    use shellboy_protocol::command_args::{ConfigGetArgs, IndexStatusArgs};
 
     fn index_changed() -> EventsWaitResult {
         serde_json::from_value(serde_json::json!({
