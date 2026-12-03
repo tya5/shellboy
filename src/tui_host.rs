@@ -493,3 +493,6 @@ fn motion_configuration_accepts_only_supported_modes_and_defaults_to_on() {
 
 #[cfg(test)]
 mod draft_tests;
+
+#[cfg(test)]
+mod browser_tests;
