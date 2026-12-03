@@ -228,6 +228,29 @@ where
 mod tests {
     use super::*;
 
+    use crate::test_deadline::Deadline;
+    use crate::ui::test_host::{FilterFacts, TestError, TestHost};
+
+    fn local_saver(
+        results: mpsc::Sender<BackgroundResult<TestError, FilterFacts>>,
+    ) -> DraftSaver<TestHost> {
+        DraftSaver::new(
+            crate::selected_history::Owner::new(std::path::Path::new("unused"), "local"),
+            UiLanguage::Ja,
+            results,
+            Default::default(),
+        )
+    }
+
+    async fn stop_worker(saver: &DraftSaver<TestHost>) {
+        saver.worker.abort();
+        let deadline = Deadline::new("draft worker closes its mailbox");
+        tokio::select! {
+            () = saver.sender.closed() => (),
+            () = tokio::time::sleep_until(deadline.at().into()) => panic!("aborted draft worker did not close its mailbox"),
+        }
+    }
+
     #[tokio::test]
     async fn worker_notice_uses_loaded_language_and_preserves_reserved_delivery_and_raw_drafts() {
         assert_eq!(UiLanguage::default(), UiLanguage::En);
@@ -408,14 +431,8 @@ mod tests {
     }
     #[tokio::test]
     async fn full_backlog_distinguishes_stopped_worker_before_and_after_pump() {
-        let (_root, owner, control, server) = crate::tui_runner::control_tests::fixture().await;
-        let (results, _incoming) = mpsc::channel(1);
-        let mut saver = DraftSaver::new(
-            selected_owner(&control),
-            control.store.config.ui.language,
-            results,
-            Default::default(),
-        );
+        let (results, mut incoming) = mpsc::channel(1);
+        let mut saver = local_saver(results);
         for number in 0..64 {
             assert!(saver.enqueue(
                 format!("thread-{number}"),
@@ -438,8 +455,7 @@ mod tests {
             saver.rejected_message(UiLanguage::Ja),
             "下書き保存キューが満杯です。本文を保持しています。空きができてから再操作してください"
         );
-        saver.worker.abort();
-        saver.sender.closed().await;
+        stop_worker(&saver).await;
         assert!(!saver.closed, "pump has not observed closure yet");
         let stopped_message = saver.rejected_message(UiLanguage::Ja);
         assert_eq!(
@@ -484,9 +500,13 @@ mod tests {
         assert_eq!(saver.pump(), Some("closing".into()));
         assert!(saver.pump().is_none());
         assert!(saver.finish().await.await.unwrap_err().is_cancelled());
-        server.shutdown().await.unwrap();
-        control.shutdown().await.unwrap();
-        owner.shutdown().await.unwrap();
+        assert!(
+            matches!(
+                incoming.try_recv(),
+                Err(mpsc::error::TryRecvError::Disconnected)
+            ),
+            "closed worker did not take persistence work"
+        );
     }
     #[tokio::test]
     async fn save_consumed_by_submit_does_not_fail_quit_or_replace_view() {
@@ -703,20 +723,11 @@ mod tests {
     }
     #[tokio::test]
     async fn closed_worker_projects_one_failure_across_ticks_and_keeps_newest_snapshot() {
-        let (_root, owner, control, server) = crate::tui_runner::control_tests::fixture().await;
-        let (results, _incoming) = mpsc::channel(1);
-        let mut saver = DraftSaver::new(
-            selected_owner(&control),
-            control.store.config.ui.language,
-            results,
-            Default::default(),
-        );
-        saver.worker.abort();
-        crate::test_watchdog::watchdog("src/frontend/draft_saver.rs: closed_worker_projects_one_failure_across_ticks_and_keeps_newest_snapshot", saver.sender.closed())
-            .await
-            .unwrap();
+        let (results, mut incoming) = mpsc::channel(1);
+        let mut saver = local_saver(results);
+        stop_worker(&saver).await;
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
-        tx.send(UiUpdate::<ApiError, ContentFilterFacts>::RecoveryBell)
+        tx.send(UiUpdate::<TestError, FilterFacts>::RecoveryBell)
             .unwrap();
         let updates = BufferedUpdates::new(tx);
         assert!(saver.enqueue(
@@ -809,30 +820,19 @@ mod tests {
         );
         let joined = saver.finish().await.await.unwrap_err();
         assert!(joined.is_cancelled());
-        let saved: i64 = owner
-            .db
-            .call(|db| Ok(db.query_row("SELECT count(*) FROM draft", [], |row| row.get(0))?))
-            .await
-            .unwrap();
-        assert_eq!(saved, 0);
-        server.shutdown().await.unwrap();
-        control.shutdown().await.unwrap();
-        owner.shutdown().await.unwrap();
+        assert!(
+            matches!(
+                incoming.try_recv(),
+                Err(mpsc::error::TryRecvError::Disconnected)
+            ),
+            "closed worker did not take persistence work"
+        );
     }
     #[tokio::test]
     async fn closed_worker_reports_its_unsaved_owner_and_cannot_return_success_on_shutdown() {
-        let (_root, owner, control, server) = crate::tui_runner::control_tests::fixture().await;
-        let (results, _incoming) = mpsc::channel(1);
-        let mut saver = DraftSaver::new(
-            selected_owner(&control),
-            control.store.config.ui.language,
-            results,
-            Default::default(),
-        );
-        saver.worker.abort();
-        crate::test_watchdog::watchdog("src/frontend/draft_saver.rs: closed_worker_reports_its_unsaved_owner_and_cannot_return_success_on_shutdown", saver.sender.closed())
-            .await
-            .unwrap();
+        let (results, mut incoming) = mpsc::channel(1);
+        let mut saver = local_saver(results);
+        stop_worker(&saver).await;
         assert!(saver.enqueue(
             "thread".into(),
             DraftSnapshot {
@@ -846,14 +846,12 @@ mod tests {
         assert_eq!(saver.pump(), Some("thread".into()));
         let failure = saver.finish().await.await.unwrap_err();
         assert!(failure.is_cancelled());
-        let count: i64 = owner
-            .db
-            .call(|db| Ok(db.query_row("SELECT count(*) FROM draft", [], |r| r.get(0))?))
-            .await
-            .unwrap();
-        assert_eq!(count, 0);
-        server.shutdown().await.unwrap();
-        control.shutdown().await.unwrap();
-        owner.shutdown().await.unwrap();
+        assert!(
+            matches!(
+                incoming.try_recv(),
+                Err(mpsc::error::TryRecvError::Disconnected)
+            ),
+            "closed worker did not take persistence work"
+        );
     }
 }
