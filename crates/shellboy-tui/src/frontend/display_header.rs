@@ -1,9 +1,9 @@
-use crate::{
-    protocol::{ThreadDetails, ThreadTitleFallback},
-    shared::startup::UiLanguage,
+use shellboy_protocol::{
+    startup::UiLanguage,
+    thread_reply::{ThreadDetails, ThreadTitleFallback},
 };
 
-pub(super) fn project(mut details: ThreadDetails, language: UiLanguage) -> ThreadDetails {
+pub fn project(mut details: ThreadDetails, language: UiLanguage) -> ThreadDetails {
     if let Some(coverage) = details.display_coverage.take() {
         if let Some(fallback) = coverage.title {
             details.title = title_fallback(fallback, language);
@@ -18,7 +18,7 @@ pub(super) fn project(mut details: ThreadDetails, language: UiLanguage) -> Threa
     details
 }
 
-pub(super) fn title_fallback(fallback: ThreadTitleFallback, language: UiLanguage) -> String {
+pub fn title_fallback(fallback: ThreadTitleFallback, language: UiLanguage) -> String {
     match language {
         UiLanguage::En => fallback.default_title(),
         UiLanguage::Ja => match fallback {

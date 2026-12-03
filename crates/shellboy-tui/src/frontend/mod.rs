@@ -13,9 +13,9 @@ mod browser_read;
 mod client_operations;
 mod compaction_markers;
 pub(crate) mod copying;
-mod display_header;
 #[cfg(test)]
 use crate::thread_header as header;
+use shellboy_tui::display_header;
 mod draft_images;
 mod draft_saver;
 mod history_reader;
