@@ -684,4 +684,140 @@ mod pinned_tool {
         sender.try_send(UiAction::Quit).unwrap();
         finish_bridge(bridge, &incoming).await;
     }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn pinned_history_navigation_keeps_a_required_window_after_a_newer_read() {
+        use shellboy_tui::ui::UiState;
+        let (root, owner, control, server) = fixture().await;
+        seed_pinned_tool_history(&control).await;
+        let mut legacy =
+            UiState::<crate::tui_terminal::Native>::new(&control.store.config, root.path().into());
+        let mut navigated =
+            UiState::<crate::tui_terminal::Native>::new(&control.store.config, root.path().into());
+        let _ = legacy.select_thread("thread".into());
+        let _ = navigated.select_thread("thread".into());
+        let generation = legacy.view().generation;
+        let (send, receive) = shellboy_tui::action_channel::channel(8);
+        let (updates, incoming) = std::sync::mpsc::sync_channel(128);
+        let bridge = tokio::spawn(run_attached_fixture(
+            control,
+            receive,
+            updates,
+            root.path().into(),
+            owner,
+            server,
+        ));
+        let load = || UiAction::LoadHistory {
+            thread_id: "thread".into(),
+            generation,
+            before_cursor: None,
+        };
+        let read = |action, window| {
+            send.try_send(action).unwrap();
+            let incoming = &incoming;
+            async move {
+                crate::test_watchdog::watchdog("attached pinned History read", async {
+                    loop {
+                        while let Ok(update) = incoming.try_recv() {
+                            match &update {
+                                UiUpdate::HistoryWindow {
+                                    generation: actual, ..
+                                } if window && *actual == generation => return update,
+                                UiUpdate::History {
+                                    generation: actual, ..
+                                } if !window && *actual == generation => return update,
+                                UiUpdate::LoadFailed {
+                                    generation: actual,
+                                    message,
+                                    ..
+                                } if *actual == generation => panic!("{message}"),
+                                _ => {}
+                            }
+                        }
+                        tokio::task::yield_now().await;
+                    }
+                })
+                .await
+                .unwrap()
+            }
+        };
+        let initial = read(load(), false).await;
+        legacy.apply(initial.clone());
+        navigated.apply(initial);
+        assert_eq!(legacy.view().total_nodes, 61);
+        assert_eq!(legacy.view().first_ordinal, 11);
+        assert!(
+            !legacy
+                .view()
+                .nodes()
+                .iter()
+                .any(|n| n.node_id == "call-node")
+        );
+        legacy.view_mut().navigation.select_reading();
+        legacy.view_mut().navigation.anchor = ViewAnchor {
+            node_id: Some("call-node".into()),
+            char_offset: 0,
+        };
+
+        let unsolicited = read(
+            UiAction::LoadHistoryWindow {
+                thread_id: "thread".into(),
+                generation,
+                view_revision: legacy.view().navigation.view_revision,
+                ordinal: 0,
+                char_offset: 0,
+                from_end: false,
+                selection_revision: legacy.view().selection_revision,
+            },
+            true,
+        )
+        .await;
+        let required = read(
+            request_pinned_tool_navigation(&mut navigated)
+                .into_iter()
+                .find(|a| matches!(a, UiAction::LoadHistoryWindow { .. }))
+                .unwrap(),
+            true,
+        )
+        .await;
+        assert!(
+            matches!(&required, UiUpdate::HistoryWindow { nodes, .. } if nodes.iter().any(|n| n.node_id == "call-node"))
+        );
+        // Deliver the newer read before either of the older replies reaches the UI.
+        let newer = read(load(), false).await;
+        let newer_sequence = match &newer {
+            UiUpdate::History { read_revision, .. } => *read_revision,
+            _ => unreachable!(),
+        };
+        assert!(
+            matches!(&required,UiUpdate::HistoryWindow{read_revision,..} if *read_revision<newer_sequence)
+        );
+        legacy.apply(newer.clone());
+        navigated.apply(newer);
+        legacy.apply(unsolicited);
+        navigated.apply(required);
+        assert!(
+            !legacy
+                .view()
+                .nodes()
+                .iter()
+                .any(|n| n.node_id == "call-node"),
+            "unregistered stale reply is correctly rejected"
+        );
+        assert!(
+            navigated
+                .view()
+                .nodes()
+                .iter()
+                .any(|n| n.node_id == "call-node"),
+            "registered navigation remains required despite newer queue facts"
+        );
+        assert_eq!(
+            navigated.view().delivery_read_revision,
+            newer_sequence,
+            "queue facts cannot regress"
+        );
+        send.try_send(UiAction::Quit).unwrap();
+        finish_bridge(bridge, &incoming).await;
+    }
 }
