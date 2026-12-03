@@ -549,7 +549,7 @@ impl Details {
         self.reader_cache.borrow().layout_bytes()
     }
     pub(super) fn reader_body_bytes(&self) -> usize {
-        super::presentation::bytes(&self.original_lines)
+        shellboy_tui::presentation::line_storage_bytes(&self.original_lines)
             + self
                 .original
                 .as_ref()
@@ -1599,7 +1599,7 @@ impl Details {
                         .fg(theme::LINK)
                         .underline_color(crate::terminal_links::marker_color(index));
                     lines.push(Line::from(Span::styled(safe(&link.url), style)));
-                    ListItem::new(super::presentation::hanging_wrap(
+                    ListItem::new(shellboy_tui::line_layout::hanging_wrap(
                         lines,
                         body.width.saturating_sub(3).max(1),
                     ))

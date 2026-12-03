@@ -231,7 +231,7 @@ struct HistoryLayout {
     styled: Vec<Line<'static>>,
     lines: usize,
     targets: Vec<Arc<str>>,
-    sources: Vec<presentation::RowSource>,
+    sources: Vec<shellboy_tui::history_items::RowSource>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct RenderUnitKey {
@@ -325,7 +325,10 @@ impl RenderUnitKey {
         std::mem::size_of::<Self>()
             + self.thread.as_ref().map_or(0, String::capacity)
             + self.stamps.capacity() * std::mem::size_of::<([u8; 32], usize, usize)>()
-            + self.item.as_ref().map_or(0, history_interaction::key_bytes)
+            + self
+                .item
+                .as_ref()
+                .map_or(0, shellboy_tui::history_items::key_bytes)
             + self.expanded.capacity()
             + self.preceding_links.capacity() * std::mem::size_of::<Arc<str>>()
             + self
@@ -392,7 +395,7 @@ impl HistoryLayoutKey {
             + self
                 .focused_item
                 .as_ref()
-                .map_or(0, history_interaction::key_bytes)
+                .map_or(0, shellboy_tui::history_items::key_bytes)
             + self.anchor.as_ref().map_or(0, String::capacity)
             + self.expanded.capacity() * std::mem::size_of::<String>()
             + self.expanded.iter().map(String::capacity).sum::<usize>()
@@ -507,11 +510,12 @@ impl HistoryLayoutCache {
     ) {
         let bytes = key_bytes
             + value.text.capacity()
-            + presentation::bytes(&value.styled)
+            + shellboy_tui::presentation::line_storage_bytes(&value.styled)
             + value.targets.capacity() * std::mem::size_of::<Arc<str>>()
             + value.targets.iter().map(|url| url.len()).sum::<usize>()
-            + value.sources.capacity() * std::mem::size_of::<presentation::RowSource>()
-            + history_interaction::region_bytes(&value.sources)
+            + value.sources.capacity()
+                * std::mem::size_of::<shellboy_tui::history_items::RowSource>()
+            + shellboy_tui::history_items::region_bytes(&value.sources)
             + std::mem::size_of::<HistoryLayout>()
             + std::mem::size_of::<LayoutKey>()
             + std::mem::size_of::<LayoutEntry>()
@@ -5549,7 +5553,7 @@ fn draw_conversation(
         .styled
         .len()
         .min(scroll.saturating_add(content.height as usize));
-    let mut visible = presentation::borrowed(&history.styled[start..end]);
+    let mut visible = shellboy_tui::line_layout::borrowed(&history.styled[start..end]);
     presentation::paint_live_times(
         &mut visible,
         &history.styled[start..end],
@@ -5582,7 +5586,7 @@ fn paint_conversation_edges(
     frame: &mut Frame<'_>,
     area: Rect,
     lines: &[Line<'static>],
-    sources: &[presentation::RowSource],
+    sources: &[shellboy_tui::history_items::RowSource],
     view: &ThreadView,
 ) {
     for (row, (line, source)) in lines
@@ -7435,7 +7439,7 @@ mod layout_cache_tests {
         let a = ui.history_layout(20, 8);
         assert_eq!(
             a.lines,
-            Paragraph::new(presentation::borrowed(&a.styled))
+            Paragraph::new(shellboy_tui::line_layout::borrowed(&a.styled))
                 .wrap(Wrap { trim: false })
                 .line_count(20)
         );
@@ -7525,7 +7529,7 @@ mod layout_cache_tests {
         assert_eq!(layout.styled, lines);
         assert_eq!(
             layout.lines,
-            Paragraph::new(presentation::borrowed(&lines))
+            Paragraph::new(shellboy_tui::line_layout::borrowed(&lines))
                 .wrap(Wrap { trim: false })
                 .line_count(width)
         );
@@ -8126,7 +8130,8 @@ mod layout_cache_tests {
                 <= 192 * 1024
         );
         assert!(
-            layout.sources.capacity() * std::mem::size_of::<presentation::RowSource>()
+            layout.sources.capacity()
+                * std::mem::size_of::<shellboy_tui::history_items::RowSource>()
                 <= ui.layout_cache.bytes
         );
         let weak = Arc::downgrade(&layout);
@@ -9554,13 +9559,13 @@ mod band_extent_tests {
                     lines: 2,
                     targets: vec![],
                     sources: vec![
-                        presentation::RowSource {
+                        shellboy_tui::history_items::RowSource {
                             node: 0,
                             covered_end: 1,
                             offset: 0,
                             item: Some(region("user")),
                         },
-                        presentation::RowSource {
+                        shellboy_tui::history_items::RowSource {
                             node: 0,
                             covered_end: 1,
                             offset: 5,
@@ -9594,7 +9599,7 @@ mod band_extent_tests {
                     assert_eq!(terminal.backend().buffer()[(width - 1, y)].bg, Color::Reset);
                 }
                 history.styled = vec![Line::raw("plain")];
-                history.sources = vec![presentation::RowSource {
+                history.sources = vec![shellboy_tui::history_items::RowSource {
                     node: 1,
                     covered_end: 2,
                     offset: 0,
