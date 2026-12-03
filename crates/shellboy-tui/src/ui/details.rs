@@ -3,7 +3,8 @@ use super::i18n::local;
 use super::key_hints::Action;
 use super::popup::Item as ListItem;
 use super::theme;
-use super::{ThreadView, UiAction, UiNode, popup};
+use super::{ThreadView, UiNode, popup};
+use crate::client_operation::ClientOperation;
 use crate::shared::startup::UiLanguage;
 use crate::{
     presentation::{PresentationField, PresentationKind},
@@ -16,6 +17,9 @@ use ratatui::{
     style::{Color, Style},
     text::{Line, Span},
 };
+use shellboy_tui::ui_action::UiAction;
+#[cfg(test)]
+use shellboy_tui::ui_update::UiUpdate;
 pub use shellboy_tui::ui_update::{DetailSourceFacts, DetailSourceSnapshot};
 use std::{
     cell::Cell,
@@ -102,7 +106,7 @@ pub(super) struct Details {
 pub(super) enum Outcome {
     None,
     Close,
-    Action(Box<UiAction>),
+    Action(Box<UiAction<ClientOperation>>),
     Operation(super::operations::OpKind),
 }
 fn safe(text: &str) -> String {
@@ -749,7 +753,7 @@ impl Details {
         generation: u64,
         next: &mut u64,
         now: Instant,
-    ) -> Option<UiAction> {
+    ) -> Option<UiAction<ClientOperation>> {
         if self.copy_choices.is_some()
             || !self.sources_dirty
             || self.links_pending
@@ -766,7 +770,7 @@ impl Details {
         thread_id: String,
         generation: u64,
         next: &mut u64,
-    ) -> UiAction {
+    ) -> UiAction<ClientOperation> {
         self.request_links_at(thread_id, generation, next, Instant::now())
     }
     fn request_links_at(
@@ -775,7 +779,7 @@ impl Details {
         generation: u64,
         next: &mut u64,
         now: Instant,
-    ) -> UiAction {
+    ) -> UiAction<ClientOperation> {
         *next = next.wrapping_add(1);
         self.links_request_id = *next;
         self.links_pending = true;
@@ -1039,7 +1043,11 @@ impl Details {
             .map(|value| format!("共有assistant原文（隣接callを含む） | {value} | "))
             .unwrap_or_default()
     }
-    pub(super) fn open_source(&mut self, node_id: String, next: &mut u64) -> UiAction {
+    pub(super) fn open_source(
+        &mut self,
+        node_id: String,
+        next: &mut u64,
+    ) -> UiAction<ClientOperation> {
         self.change_source(node_id);
         self.original(None, next)
     }
@@ -1070,7 +1078,7 @@ impl Details {
         }
         self.node_id = node_id;
     }
-    pub(super) fn load_sender(&mut self, next: &mut u64) -> UiAction {
+    pub(super) fn load_sender(&mut self, next: &mut u64) -> UiAction<ClientOperation> {
         *next = next.wrapping_add(1);
         self.request_id = *next;
         UiAction::LoadOriginal {
@@ -1079,7 +1087,7 @@ impl Details {
             request_id: self.request_id,
         }
     }
-    fn original(&mut self, cursor: Option<String>, next: &mut u64) -> UiAction {
+    fn original(&mut self, cursor: Option<String>, next: &mut u64) -> UiAction<ClientOperation> {
         *next = next.wrapping_add(1);
         self.request_id = *next;
         self.mode = Mode::Original;
@@ -1950,7 +1958,7 @@ mod tests {
             details.mode = Mode::Original;
             details.request_id = 42;
             ui.details = Some(details);
-            ui.apply(crate::ui::UiUpdate::original_page_localized(
+            ui.apply(UiUpdate::original_page_localized(
                 42,
                 body,
                 ui.config.ui.language,
@@ -2403,7 +2411,7 @@ mod tests {
                         .expect("dirty detail source schedules a bounded read")
                 };
                 let old = request(&mut ui, base);
-                let reply = |request_id, unavailable| super::super::UiUpdate::DetailLinks {
+                let reply = |request_id, unavailable| UiUpdate::DetailLinks {
                     thread_id: "anonymous".into(),
                     generation,
                     request_id,
@@ -2424,11 +2432,11 @@ mod tests {
                 if old_reply_before_hint {
                     ui.apply(reply(old, false));
                 }
-                let hint = || super::super::UiUpdate::DetailSourcesChanged {
+                let hint = || UiUpdate::DetailSourcesChanged {
                     thread_id: "anonymous".into(),
                     generation,
                 };
-                let failure = || super::super::UiUpdate::LoadFailed {
+                let failure = || UiUpdate::LoadFailed {
                     thread_id: "anonymous".into(),
                     generation,
                     view_revision: None,
@@ -2497,7 +2505,7 @@ mod tests {
             }],
         };
         let first = request(&mut ui, base);
-        ui.apply(super::super::UiUpdate::DetailLinks {
+        ui.apply(UiUpdate::DetailLinks {
             thread_id: "anonymous".into(),
             generation,
             request_id: first,
@@ -2514,7 +2522,7 @@ mod tests {
         let changed = || {
             serde_json::from_value(serde_json::json!({"thread_id":"anonymous","title":"changed","summarizing":false,"cwd":"/synthetic","connection":"fixture","model":"fixture","agents_path":"","shells_count":0})).unwrap()
         };
-        ui.apply(super::super::UiUpdate::Thread {
+        ui.apply(UiUpdate::Thread {
             generation,
             details: changed(),
             draft: None,
@@ -2525,7 +2533,7 @@ mod tests {
                 .any(|action| matches!(action, UiAction::LoadDetailLinks { .. }))
         );
         let second = request(&mut ui, base + Duration::from_millis(500));
-        ui.apply(super::super::UiUpdate::DetailLinks {
+        ui.apply(UiUpdate::DetailLinks {
             thread_id: "anonymous".into(),
             generation,
             request_id: second,
@@ -2536,13 +2544,13 @@ mod tests {
             .draw(|frame| super::super::draw(frame, &mut ui))
             .unwrap();
         assert!(screen(&terminal).contains("exited"));
-        ui.apply(super::super::UiUpdate::Thread {
+        ui.apply(UiUpdate::Thread {
             generation,
             details: changed(),
             draft: None,
         });
         let third = request(&mut ui, base + Duration::from_millis(1000));
-        ui.apply(super::super::UiUpdate::DetailLinks {
+        ui.apply(UiUpdate::DetailLinks {
             thread_id: "anonymous".into(),
             generation,
             request_id: third,
@@ -2620,7 +2628,7 @@ mod tests {
             .unwrap()
             .result_node_id = Some("later-result".into());
         ui.view_mut().tool_refresh = Some(before);
-        ui.apply(super::super::UiUpdate::ToolFacts {
+        ui.apply(UiUpdate::ToolFacts {
             thread_id: "anonymous".into(),
             generation,
             revision: before,
@@ -2638,7 +2646,7 @@ mod tests {
             ui.details.as_ref().unwrap().source_node_ids,
             ["source-node", "later-result"]
         );
-        ui.apply(super::super::UiUpdate::DetailLinks {
+        ui.apply(UiUpdate::DetailLinks {
             thread_id: "anonymous".into(),
             generation,
             request_id: old,
@@ -2651,7 +2659,7 @@ mod tests {
             url: "https://example.invalid/new-result".into(),
             ..Default::default()
         };
-        ui.apply(super::super::UiUpdate::DetailLinks {
+        ui.apply(UiUpdate::DetailLinks {
             thread_id: "anonymous".into(),
             generation,
             request_id: next,

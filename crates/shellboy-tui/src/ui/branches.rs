@@ -1,15 +1,20 @@
+use crate::client_operation::ClientOperation;
 use crossterm::event::KeyEvent;
 use serde_json::Value;
 pub(super) use shellboy_tui::branch_panel::BranchPanel;
 use shellboy_tui::branch_panel::Outcome;
 use shellboy_tui::i18n::local;
+use shellboy_tui::ui_action::UiAction;
 
 #[cfg(test)]
 mod tests;
 
 impl super::UiState {
     /// Open the panel and ask for the first page (a read on the DB worker).
-    pub(super) fn open_branches(&mut self, thread: Option<String>) -> Vec<super::UiAction> {
+    pub(super) fn open_branches(
+        &mut self,
+        thread: Option<String>,
+    ) -> Vec<UiAction<ClientOperation>> {
         let Some(thread_id) = thread.or_else(|| self.view().thread_id.clone()) else {
             return self.command_error(local!(
                 self.config.ui.language,
@@ -24,7 +29,7 @@ impl super::UiState {
             thread_id.clone(),
             request_id,
         ));
-        vec![super::UiAction::LoadBranches {
+        vec![UiAction::LoadBranches {
             thread_id,
             request_id,
             cursor: None,
@@ -47,7 +52,7 @@ impl super::UiState {
             Err(message) => panel.fail(message),
         }
     }
-    pub(super) fn branches_key(&mut self, key: KeyEvent) -> Vec<super::UiAction> {
+    pub(super) fn branches_key(&mut self, key: KeyEvent) -> Vec<UiAction<ClientOperation>> {
         let Some(panel) = self.branches.as_mut() else {
             return vec![];
         };
@@ -62,7 +67,7 @@ impl super::UiState {
                 self.next_branches_request += 1;
                 let request_id = self.next_branches_request;
                 panel.begin_page(request_id);
-                vec![super::UiAction::LoadBranches {
+                vec![UiAction::LoadBranches {
                     thread_id: panel.viewed.clone(),
                     request_id,
                     cursor: Some(cursor),
@@ -79,14 +84,14 @@ impl super::UiState {
             }
             Outcome::Fork { thread_id, node_id } => {
                 self.branches = None;
-                vec![super::UiAction::Command(
-                    crate::protocol::Command::ThreadFork(crate::protocol::ThreadForkArgs {
+                vec![UiAction::Command(crate::protocol::Command::ThreadFork(
+                    crate::protocol::ThreadForkArgs {
                         agents: None,
                         thread_id,
                         node_id,
                         cwd: None,
-                    }),
-                )]
+                    },
+                ))]
             }
             Outcome::Prune { thread_id, node_id } => {
                 // Prune is irreversible: the existing form opens with the dry run

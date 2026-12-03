@@ -1,14 +1,17 @@
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{Terminal, backend::TestBackend};
 use serde_json::{Value, json};
+use shellboy::client_operation::ClientOperation;
 use shellboy::{
     config::Config,
     protocol::{ApiError, ErrorCode, ThreadDeleteArgs, ThreadSummary},
-    ui::{ThreadDeletionReply, UiAction, UiState, UiUpdate, draw},
+    ui::{ThreadDeletionReply, UiState, draw},
 };
+use shellboy_tui::ui_action::UiAction;
+use shellboy_tui::ui_update::UiUpdate;
 use unicode_width::UnicodeWidthStr;
 
-fn key(ui: &mut UiState, code: KeyCode) -> Vec<UiAction> {
+fn key(ui: &mut UiState, code: KeyCode) -> Vec<UiAction<ClientOperation>> {
     ui.event(Event::Key(KeyEvent::new(code, KeyModifiers::NONE)))
 }
 fn list(ui: &mut UiState, ids: &[&str]) {
@@ -74,7 +77,10 @@ fn list(ui: &mut UiState, ids: &[&str]) {
         notice: None,
     });
 }
-fn request(actions: Vec<UiAction>, execute_expected: bool) -> (u64, ThreadDeleteArgs) {
+fn request(
+    actions: Vec<UiAction<ClientOperation>>,
+    execute_expected: bool,
+) -> (u64, ThreadDeleteArgs) {
     let action = actions
         .into_iter()
         .find(|action| matches!(action, UiAction::ThreadDeletion { .. }))
@@ -358,7 +364,7 @@ fn images_in_an_edit_fork_draft_are_owned_by_the_source_thread_for_deletion() {
     draft.cursor = draft.text.len();
     draft.literal_paste = false;
     let actions = key(&mut ui, KeyCode::Enter);
-    fn capture_owner(action: &UiAction) -> Option<&str> {
+    fn capture_owner(action: &UiAction<ClientOperation>) -> Option<&str> {
         match action {
             UiAction::PasteImage { thread_id, .. } => thread_id.as_deref(),
             UiAction::SubmittedCommand { action, .. } => capture_owner(action),

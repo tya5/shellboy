@@ -1,5 +1,8 @@
 //! Incremental model source window; independent of UI queue and persistence.
 use crate::protocol::MAX_BODY_BYTES;
+#[cfg(test)]
+use crate::shared::content_filter::ContentFilterFacts;
+use shellboy_tui::ui_update::UiUpdate;
 
 #[derive(Default)]
 pub(super) struct StreamBody {
@@ -45,7 +48,7 @@ impl StreamBody {
     }
 }
 
-use super::{ApiError, UiNode, UiUpdate, UpdateTarget, presentation_work};
+use super::{ApiError, UiNode, UpdateTarget, presentation_work};
 use std::{
     collections::VecDeque,
     sync::{Arc, mpsc::TrySendError},
@@ -429,7 +432,9 @@ mod tests {
             );
         }
     }
-    async fn next(incoming: &std::sync::mpsc::Receiver<UiUpdate>) -> UiUpdate {
+    async fn next(
+        incoming: &std::sync::mpsc::Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
+    ) -> UiUpdate<ApiError, ContentFilterFacts> {
         crate::test_watchdog::watchdog("src/frontend/streaming.rs: next", async {
             loop {
                 if let Ok(update) = incoming.try_recv() {
@@ -441,7 +446,7 @@ mod tests {
         .await
         .unwrap()
     }
-    fn acknowledge(update: UiUpdate) -> Arc<Notify> {
+    fn acknowledge(update: UiUpdate<ApiError, ContentFilterFacts>) -> Arc<Notify> {
         match update {
             UiUpdate::Stream {
                 ack: Some(ack),

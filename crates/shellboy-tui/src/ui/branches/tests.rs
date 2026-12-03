@@ -1,10 +1,13 @@
 #[path = "../../branch_panel/test_facts.rs"]
 mod test_facts;
+use crate::client_operation::ClientOperation;
 use crossterm::event::KeyCode;
+use shellboy_tui::ui_action::UiAction;
+use shellboy_tui::ui_update::UiUpdate;
 use test_facts::{key, sample};
 
 use crate::protocol::Command;
-use crate::ui::{UiAction, UiState, UiUpdate};
+use crate::ui::UiState;
 
 fn state() -> UiState {
     let mut config = crate::config::Config {
@@ -130,7 +133,7 @@ fn fork_sends_thread_fork_from_the_branch_tip() {
     ui.event(crossterm::event::Event::Key(key(KeyCode::Down)));
     let actions = ui.event(crossterm::event::Event::Key(key(KeyCode::Char('f'))));
     assert!(ui.branches.is_none());
-    fn command(action: &UiAction) -> Option<&Command> {
+    fn command(action: &UiAction<ClientOperation>) -> Option<&Command> {
         match action {
             UiAction::ManagementIntent { action, .. }
             | UiAction::SubmittedCommand { action, .. } => command(action),

@@ -1,5 +1,5 @@
-use super::UiAction;
 use crate::client_operation::ClientOperation;
+use shellboy_tui::ui_action::UiAction;
 use std::future::Future;
 use tokio::sync::mpsc;
 
@@ -11,15 +11,15 @@ pub fn channel(capacity: usize) -> (ActionSender, ActionReceiver) {
 
 /// Existing callers can continue using an ordinary Tokio receiver for shutdown.
 pub trait ActionStream {
-    fn next_action(&mut self) -> impl Future<Output = Option<UiAction>> + Send;
+    fn next_action(&mut self) -> impl Future<Output = Option<UiAction<ClientOperation>>> + Send;
 }
 impl ActionStream for ActionReceiver {
-    fn next_action(&mut self) -> impl Future<Output = Option<UiAction>> + Send {
+    fn next_action(&mut self) -> impl Future<Output = Option<UiAction<ClientOperation>>> + Send {
         self.recv()
     }
 }
-impl ActionStream for mpsc::Receiver<UiAction> {
-    fn next_action(&mut self) -> impl Future<Output = Option<UiAction>> + Send {
+impl ActionStream for mpsc::Receiver<UiAction<ClientOperation>> {
+    fn next_action(&mut self) -> impl Future<Output = Option<UiAction<ClientOperation>>> + Send {
         self.recv()
     }
 }

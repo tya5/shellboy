@@ -12,6 +12,8 @@ use ratatui::{
     text::{Line, Span},
 };
 pub(super) use shellboy_tui::line_layout::{borrowed, hanging_wrap, indented_wrap};
+#[cfg(test)]
+use shellboy_tui::ui_action::UiAction;
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
@@ -580,7 +582,7 @@ fn node_lines_inner(
                 format!(
                     "{}\u{a0}{}",
                     RowKind::Notice.mark(),
-                    crate::presentation::compaction_marker::render(note, language)
+                    shellboy_tui::presentation::compaction_marker::render(note, language)
                 ),
                 Style::default().fg(theme::MUTED),
             ))],
@@ -2994,9 +2996,10 @@ fn marker_event(kind: &str, state: &str, summary: bool) -> serde_json::Value {
 fn marker_summary_node(event: &serde_json::Value) -> UiNode {
     let payload = serde_json::json!({"text":"要約の本文","source_node_ids":["one","two"]});
     let text = crate::history::text_of_payload(&payload);
-    let facts = crate::shared::compaction_marker::MarkerFacts::from_event(event).unwrap();
+    let facts = shellboy_protocol::compaction_marker::MarkerFacts::from_event(event).unwrap();
     let mut presentation = crate::presentation::project("summary", &payload, &text, 0);
-    presentation.title = crate::presentation::compaction_marker::render(&facts, UiLanguage::Ja);
+    presentation.title =
+        shellboy_tui::presentation::compaction_marker::render(&facts, UiLanguage::Ja);
     presentation.ui_messages.title = Some(Message::CompactionMarker(facts));
     UiNode {
         node_id: "sum".into(),
@@ -3875,7 +3878,7 @@ mod tests {
             let mut requested = false;
             for _ in 0..150 {
                 for action in view.scroll(1, "fixture", &mut cache, budget) {
-                    if let crate::ui::UiAction::LoadNodeWindow {
+                    if let UiAction::LoadNodeWindow {
                         node_id,
                         char_offset,
                         ..
@@ -4959,11 +4962,9 @@ mod tests {
             ("rejected", "採用せず", "not adopted"),
             ("unknown", "結果", "outcome"),
         ] {
-            let facts = crate::shared::compaction_marker::MarkerFacts::from_event(&marker_event(
-                "automatic_reduction",
-                state,
-                false,
-            ))
+            let facts = shellboy_protocol::compaction_marker::MarkerFacts::from_event(
+                &marker_event("automatic_reduction", state, false),
+            )
             .unwrap();
             let text = "回答".to_owned();
             let mut presentation =

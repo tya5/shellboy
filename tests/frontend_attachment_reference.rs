@@ -1,13 +1,17 @@
 //! Actual frontend reference dispatch; saved facts only, no native file/API access.
 use crate::test_watchdog::watchdog;
+use shellboy::protocol::ApiError;
+use shellboy::shared::content_filter::ContentFilterFacts;
 use shellboy::{
     app::DataOwner,
     control::Control,
     ipc::LocalServer,
     presentation::PresentationField,
     protocol::{AttachmentListArgs, Command, OperationTarget},
-    ui::{ManagementFollow, UiAction, UiUpdate},
+    ui::ManagementFollow,
 };
+use shellboy_tui::ui_action::UiAction;
+use shellboy_tui::ui_update::UiUpdate;
 
 fn field<'a>(fields: &'a [PresentationField], key: &str) -> Option<&'a str> {
     fields
@@ -16,7 +20,7 @@ fn field<'a>(fields: &'a [PresentationField], key: &str) -> Option<&'a str> {
         .map(|f| f.value.as_str())
 }
 async fn report(
-    incoming: &mut tokio::sync::mpsc::Receiver<UiUpdate>,
+    incoming: &mut tokio::sync::mpsc::Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
     ready: impl Fn(&[PresentationField]) -> bool,
 ) -> (u64, Vec<PresentationField>) {
     watchdog("saved attachment reference report", async {
@@ -249,7 +253,10 @@ async fn foreign_observation_shows_its_latest_answer_and_attachments_without_ret
         updates,
     )
     .await;
-    async fn selected(incoming: &mut tokio::sync::mpsc::Receiver<UiUpdate>, title: &str) {
+    async fn selected(
+        incoming: &mut tokio::sync::mpsc::Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
+        title: &str,
+    ) {
         watchdog("current conversation remains viewer", async {
                 while let Some(update) = incoming.recv().await {
                     if let UiUpdate::CurrentView { generation, details, history, .. } = update {

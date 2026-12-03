@@ -1,8 +1,10 @@
 //! At most two visible count scopes on existing frontend read admission.
+use crate::shared::content_filter::ContentFilterFacts;
 use crate::{
     protocol::{ApiError, ErrorCode},
-    ui::{UiUpdate, watch::DescendantCount},
+    ui::watch::DescendantCount,
 };
+use shellboy_tui::ui_update::UiUpdate;
 use std::{
     collections::{BTreeMap, BTreeSet},
     time::Duration,
@@ -186,7 +188,7 @@ impl Observer {
     }
 }
 pub(super) struct Completion {
-    pub update: Option<UiUpdate>,
+    pub update: Option<UiUpdate<ApiError, ContentFilterFacts>>,
 }
 #[cfg(test)]
 mod tests {

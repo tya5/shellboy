@@ -1,7 +1,8 @@
 use super::*;
 use crate::presentation::{MAX_METADATA_BYTES, project};
-use crate::ui::{UiState, UiUpdate};
+use crate::ui::UiState;
 use serde_json::json;
+use shellboy_tui::ui_update::UiUpdate;
 
 fn node(kind: &str, id: &str, payload: serde_json::Value) -> UiNode {
     let text = crate::history::text_of_payload(&payload);

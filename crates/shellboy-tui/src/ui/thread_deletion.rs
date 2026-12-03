@@ -1,8 +1,10 @@
 //! Request-scoped deletion review on the existing confirmation overlay.
 use super::i18n::local;
 use super::*;
+use crate::client_operation::ClientOperation;
 use crate::shared::startup::UiLanguage;
 use serde_json::Value;
+use shellboy_tui::ui_action::UiAction;
 fn failure_text(error: &crate::protocol::ApiError, language: UiLanguage) -> String {
     let uncertain = error
         .details
@@ -171,21 +173,24 @@ impl DeletionDialog {
     }
 }
 impl UiState {
-    fn deletion_action(&self, dialog: &DeletionDialog, execute: bool) -> UiAction {
+    fn deletion_action(&self, dialog: &DeletionDialog, execute: bool) -> UiAction<ClientOperation> {
         UiAction::ThreadDeletion {
             request_id: dialog.request_id,
             args: dialog.args.clone(),
             execute,
         }
     }
-    pub(super) fn begin_thread_deletion(&mut self, thread: String) -> Vec<UiAction> {
+    pub(super) fn begin_thread_deletion(
+        &mut self,
+        thread: String,
+    ) -> Vec<UiAction<ClientOperation>> {
         self.begin_thread_deletion_scope(thread, false)
     }
     pub(super) fn begin_thread_deletion_scope(
         &mut self,
         thread: String,
         descendants: bool,
-    ) -> Vec<UiAction> {
+    ) -> Vec<UiAction<ClientOperation>> {
         if thread.starts_with("draft:") {
             let message = local!(
                 self.config.ui.language,
@@ -233,7 +238,7 @@ impl UiState {
         self.dirty = true;
         vec![action]
     }
-    pub(super) fn thread_deletion_key(&mut self, key: KeyEvent) -> Vec<UiAction> {
+    pub(super) fn thread_deletion_key(&mut self, key: KeyEvent) -> Vec<UiAction<ClientOperation>> {
         if key.kind == KeyEventKind::Release {
             return vec![];
         }
@@ -440,7 +445,7 @@ impl UiState {
     }
 }
 fn targets_deleted(
-    action: &UiAction,
+    action: &UiAction<ClientOperation>,
     threads: &BTreeSet<String>,
     drafts: &BTreeSet<String>,
 ) -> bool {

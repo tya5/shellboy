@@ -4,8 +4,12 @@
 use super::region::fit;
 use super::region::{RegionHit, RegionState};
 use super::*;
+use crate::client_operation::ClientOperation;
 use crate::shared::startup::UiLanguage;
 use crate::ui::text_width::glyphs;
+use shellboy_tui::ui_action::UiAction;
+#[cfg(test)]
+use shellboy_tui::ui_update::UiUpdate;
 
 fn phase_label(state: &str, language: UiLanguage) -> Option<&'static str> {
     use crate::activity::ActivityPhase::*;
@@ -450,7 +454,12 @@ impl LiveWorkView {
         }
         changed
     }
-    pub fn observe(&mut self, thread: String, generation: u64, visible: bool) -> Option<UiAction> {
+    pub fn observe(
+        &mut self,
+        thread: String,
+        generation: u64,
+        visible: bool,
+    ) -> Option<UiAction<ClientOperation>> {
         let executions = if visible && self.region.area.is_some() {
             self.rows()
                 .iter()
@@ -486,7 +495,11 @@ impl LiveWorkView {
             open: desired.1,
         })
     }
-    pub fn deactivate(&mut self, thread: String, generation: u64) -> Option<UiAction> {
+    pub fn deactivate(
+        &mut self,
+        thread: String,
+        generation: u64,
+    ) -> Option<UiAction<ClientOperation>> {
         self.region.active = false;
         self.region.area = None;
         self.region.visible_rows = 0;
@@ -904,7 +917,10 @@ impl UiState {
         self.live_work_mut().configure(collapsed, rows);
         self.dirty = true;
     }
-    pub(super) fn live_work_key(&mut self, key: KeyEvent) -> Option<Vec<UiAction>> {
+    pub(super) fn live_work_key(
+        &mut self,
+        key: KeyEvent,
+    ) -> Option<Vec<UiAction<ClientOperation>>> {
         if !self.composer_active() || self.has_completions() {
             return None;
         }

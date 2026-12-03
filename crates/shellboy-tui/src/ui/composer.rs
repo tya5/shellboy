@@ -2,6 +2,10 @@
 use super::i18n::local;
 use super::theme;
 use super::*;
+use crate::client_operation::ClientOperation;
+use shellboy_tui::ui_action::UiAction;
+#[cfg(test)]
+use shellboy_tui::ui_update::UiUpdate;
 use std::collections::VecDeque;
 
 // Named text keys keep this local UI copy ready for the #35 translation layer.
@@ -411,7 +415,7 @@ impl UiState {
             .map_or(0, |(_, index)| *index)
             .min(count.saturating_sub(1))
     }
-    pub(super) fn composer_key(&mut self, key: KeyEvent) -> Option<Vec<UiAction>> {
+    pub(super) fn composer_key(&mut self, key: KeyEvent) -> Option<Vec<UiAction<ClientOperation>>> {
         if key_matches(&self.config.ui.send_key, key)
             && self
                 .view()
@@ -491,7 +495,7 @@ impl UiState {
         }
         None
     }
-    fn recall_input(&mut self, older: bool) -> Vec<UiAction> {
+    fn recall_input(&mut self, older: bool) -> Vec<UiAction<ClientOperation>> {
         let Some(thread_id) = self.view().thread_id.clone() else {
             return vec![];
         };
@@ -840,7 +844,7 @@ mod contract_tests {
         }
     }
 
-    fn enter(ui: &mut UiState) -> Vec<UiAction> {
+    fn enter(ui: &mut UiState) -> Vec<UiAction<ClientOperation>> {
         ui.event(crossterm::event::Event::Key(KeyEvent::new(
             KeyCode::Enter,
             KeyModifiers::NONE,

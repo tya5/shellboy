@@ -2,9 +2,13 @@
 //! observation with its display extents and queue, and the bounded pinned
 //! tool nodes' facts from the same observation.
 use super::*;
+use crate::protocol::ApiError;
+#[cfg(test)]
+use crate::shared::content_filter::ContentFilterFacts;
 use history_reader::{Anchor, Page};
 use native_history::Owner;
 use native_page::KnownSubmission;
+use shellboy_tui::ui_update::UiUpdate;
 
 pub(super) struct Query {
     pub data_dir: std::path::PathBuf,
@@ -221,7 +225,7 @@ mod tests {
         view: Option<(
             ThreadDetails,
             crate::ui::ContextUsage,
-            Box<UiUpdate>,
+            Box<UiUpdate<ApiError, ContentFilterFacts>>,
             Option<ToolObservation>,
         )>,
     }

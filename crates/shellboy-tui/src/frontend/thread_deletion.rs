@@ -2,6 +2,10 @@
 use super::*;
 use crate::shared::startup::UiLanguage;
 use futures_util::FutureExt;
+#[cfg(test)]
+use shellboy_tui::ui_action::UiAction;
+#[cfg(test)]
+use shellboy_tui::ui_update::UiUpdate;
 
 /// Keep request ownership intact if the operation future panics. The existing
 /// worker still delivers a terminal reply and releases its admission permit;

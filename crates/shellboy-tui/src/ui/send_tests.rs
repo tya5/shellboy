@@ -1,5 +1,8 @@
 use super::*;
+use crate::client_operation::ClientOperation;
 use ratatui::{Terminal, backend::TestBackend};
+use shellboy_tui::ui_action::UiAction;
+use shellboy_tui::ui_update::UiUpdate;
 
 fn ui() -> UiState {
     ui_in(crate::shared::startup::UiLanguage::En)
@@ -13,7 +16,7 @@ fn ui_in(language: crate::shared::startup::UiLanguage) -> UiState {
     });
     ui
 }
-fn send(ui: &mut UiState, text: &str) -> (String, u64, UiAction) {
+fn send(ui: &mut UiState, text: &str) -> (String, u64, UiAction<ClientOperation>) {
     ui.insert(text, false);
     let key = (ui.view().draft.draft_id.clone(), ui.view().draft.revision);
     let action = ui.submit().remove(0);

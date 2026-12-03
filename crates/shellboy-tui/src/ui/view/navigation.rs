@@ -1,5 +1,7 @@
 //! Conversation navigation ownership. Structural migration: transitions retain their existing behaviour.
 use super::*;
+use crate::client_operation::ClientOperation;
+use shellboy_tui::ui_action::UiAction;
 
 mod events;
 mod read;
@@ -146,7 +148,7 @@ impl Navigation {
 enum BoundaryProgress {
     Clear,
     Advance,
-    Actions(Vec<UiAction>),
+    Actions(Vec<UiAction<ClientOperation>>),
 }
 
 impl ThreadView {
@@ -261,7 +263,7 @@ impl ThreadView {
         view_key: &str,
         cache: &mut HistoryLayoutCache,
         budget: usize,
-    ) -> Option<Vec<UiAction>> {
+    ) -> Option<Vec<UiAction<ClientOperation>>> {
         if self.navigation.is_loading() {
             if self.navigation.request().is_some() {
                 if self.navigation.pending() != 0 {
@@ -324,7 +326,7 @@ impl ThreadView {
         }
         None
     }
-    fn hydrate_scroll_anchor(&mut self, amount: isize) -> Option<Vec<UiAction>> {
+    fn hydrate_scroll_anchor(&mut self, amount: isize) -> Option<Vec<UiAction<ClientOperation>>> {
         if !self.navigation.follow() {
             let view = &mut *self;
             if let Some(node) = view
@@ -436,7 +438,7 @@ impl ThreadView {
         view_key: &str,
         cache: &mut HistoryLayoutCache,
         budget: usize,
-    ) -> Vec<UiAction> {
+    ) -> Vec<UiAction<ClientOperation>> {
         let amount = if self.navigation.request().is_none() {
             amount.saturating_add(
                 self.navigation

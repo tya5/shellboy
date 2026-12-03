@@ -1,5 +1,7 @@
+use crate::client_operation::ClientOperation;
 use crate::config::Config;
 pub(super) use shellboy_tui::help_page::{Page, footer};
+use shellboy_tui::ui_action::UiAction;
 
 pub(super) fn guide(config: &Config) -> Page {
     let ui = &config.ui;
@@ -23,7 +25,7 @@ pub(super) fn guide(config: &Config) -> Page {
 }
 
 impl super::UiState {
-    pub(super) fn show_help(&mut self, page: Page) -> Vec<super::UiAction> {
+    pub(super) fn show_help(&mut self, page: Page) -> Vec<UiAction<ClientOperation>> {
         self.help_cache.clear();
         self.invalidate_popup_paint();
         self.help_above_popups = false;

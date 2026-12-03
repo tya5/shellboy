@@ -125,17 +125,17 @@ mod tests {
         assert!(nodes[0].presentation.title.starts_with("自動要約："));
         // The first request after the adoption reported 32K input.
         assert!(
-            crate::presentation::compaction_marker::render(&facts, UiLanguage::En)
+            shellboy_tui::presentation::compaction_marker::render(&facts, UiLanguage::En)
                 .ends_with("input after 32K"),
             "{}",
-            crate::presentation::compaction_marker::render(&facts, UiLanguage::En)
+            shellboy_tui::presentation::compaction_marker::render(&facts, UiLanguage::En)
         );
         // Adopted-with-summary attempts do not duplicate onto the response.
         assert!(nodes[1].presentation.compaction_note.is_none());
         let note = nodes[2].presentation.compaction_note.clone().unwrap();
         assert_eq!(
             note.outcome,
-            crate::shared::compaction_marker::Outcome::Skipped
+            shellboy_protocol::compaction_marker::Outcome::Skipped
         );
         assert_eq!(note.fired_at, Some(206000));
     }
@@ -145,7 +145,7 @@ mod tests {
         super::super::streams::seal_node(&mut node);
         let plain = node.presentation.projection_stamp;
         assert!(plain.is_some());
-        let facts = crate::shared::compaction_marker::MarkerFacts::from_event(
+        let facts = shellboy_protocol::compaction_marker::MarkerFacts::from_event(
             &json!({"kind":"automatic_reduction","state":"no_target","metrics":{}}),
         )
         .unwrap();

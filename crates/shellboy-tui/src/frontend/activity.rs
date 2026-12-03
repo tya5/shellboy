@@ -1,15 +1,14 @@
 //! One activity projection from the owner's `thread.get` activity, the
 //! running shells' waits and the index pause; no new core state.
+use crate::shared::content_filter::ContentFilterFacts;
 use crate::{
     protocol::{ApiError, ThreadActivity, ThreadActivityErrorKind},
-    ui::{
-        UiUpdate,
-        activity::{
-            ActivitySnapshot, AutomaticRetrySnapshot, RecoverySnapshot, RecoveryStage,
-            RecoveryStageDetails,
-        },
+    ui::activity::{
+        ActivitySnapshot, AutomaticRetrySnapshot, RecoverySnapshot, RecoveryStage,
+        RecoveryStageDetails,
     },
 };
+use shellboy_tui::ui_update::UiUpdate;
 
 #[derive(Clone, Debug)]
 pub struct Projection {
@@ -30,7 +29,7 @@ impl Projection {
         thread: &str,
         generation: u64,
         epoch: u64,
-    ) -> UiUpdate {
+    ) -> UiUpdate<ApiError, ContentFilterFacts> {
         UiUpdate::Activity {
             thread_id: thread.into(),
             generation,
@@ -39,7 +38,7 @@ impl Projection {
             observed_at: self.observed_at,
         }
     }
-    pub fn progress_update(&self, thread: &str) -> UiUpdate {
+    pub fn progress_update(&self, thread: &str) -> UiUpdate<ApiError, ContentFilterFacts> {
         UiUpdate::Progress {
             thread_id: thread.into(),
             tool_calls: self.tool_calls,

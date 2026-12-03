@@ -5,6 +5,7 @@ use ratatui::{
     buffer::Cell,
     layout::{Position, Size},
 };
+use shellboy_tui::ui_update::UiUpdate;
 use std::{cell::RefCell, io, rc::Rc};
 
 #[derive(Clone, Default)]

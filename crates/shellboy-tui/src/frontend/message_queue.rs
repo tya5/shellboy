@@ -1,5 +1,10 @@
 //! Bounded current-input reads and source-backed draft restoration.
 use super::*;
+use crate::protocol::ApiError;
+use crate::shared::content_filter::ContentFilterFacts;
+#[cfg(test)]
+use shellboy_tui::ui_action::UiAction;
+use shellboy_tui::ui_update::UiUpdate;
 use std::sync::atomic::{AtomicU64, Ordering};
 static READ_REVISION: AtomicU64 = AtomicU64::new(1);
 pub(crate) fn read_revision() -> u64 {
@@ -74,7 +79,7 @@ pub(super) async fn exact_submission(
     draft_id: &str,
     revision: u64,
     generation: u64,
-) -> Result<(String, UiUpdate), ApiError> {
+) -> Result<(String, UiUpdate<ApiError, ContentFilterFacts>), ApiError> {
     use crate::protocol::{DraftGetArgs, DraftRecord, DraftState};
     let saved: DraftState = compose_call(
         owner,

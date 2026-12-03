@@ -1,7 +1,11 @@
 //! Real UI -> frontend -> receipt/source -> HTTP ordered human inputs.
 use serde_json::{Value, json};
+use shellboy::protocol::ApiError;
+use shellboy::shared::content_filter::ContentFilterFacts;
 use shellboy::shared::draft::{DraftSnapshot, UiAttachment, ViewAnchor};
 use shellboy::{app::DataOwner, control::Control, ipc::LocalServer, protocol::*, ui::*};
+use shellboy_tui::ui_action::UiAction;
+use shellboy_tui::ui_update::UiUpdate;
 use std::{sync::Arc, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -68,8 +72,8 @@ async fn incoming(receive: &mut mpsc::Receiver<Incoming>) -> Incoming {
         .unwrap()
 }
 async fn update<T>(
-    receive: &std::sync::mpsc::Receiver<UiUpdate>,
-    mut take: impl FnMut(UiUpdate) -> Option<T>,
+    receive: &std::sync::mpsc::Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
+    mut take: impl FnMut(UiUpdate<ApiError, ContentFilterFacts>) -> Option<T>,
 ) -> T {
     crate::test_watchdog::watchdog("tests/frontend_ordered.rs: update", async {
         loop {

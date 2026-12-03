@@ -1,5 +1,6 @@
-use super::{UiAction, UiState};
+use super::UiState;
 use crate::{config::Config, protocol::*};
+use shellboy_tui::ui_action::UiAction;
 
 fn assert_dispatch(text: &str, expected: Command) {
     let mut ui = UiState::new(&Config::default(), std::env::temp_dir());

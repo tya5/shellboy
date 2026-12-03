@@ -1,11 +1,14 @@
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
 use ratatui::{Terminal, backend::TestBackend};
+use shellboy::client_operation::ClientOperation;
 use shellboy::shared::draft::DraftSnapshot;
 use shellboy::{
     config::{Config, Connection},
     protocol::Command,
     ui::*,
 };
+use shellboy_tui::ui_action::UiAction;
+use shellboy_tui::ui_update::UiUpdate;
 use unicode_width::UnicodeWidthStr;
 fn config() -> Config {
     let mut config = Config {
@@ -30,14 +33,18 @@ fn state(saved: bool) -> UiState {
     }
     state
 }
-fn key(state: &mut UiState, code: KeyCode) -> Vec<UiAction> {
+fn key(state: &mut UiState, code: KeyCode) -> Vec<UiAction<ClientOperation>> {
     state.event(Event::Key(KeyEvent::new(code, KeyModifiers::NONE)))
 }
-fn open(state: &mut UiState, command: &str) -> UiAction {
+fn open(state: &mut UiState, command: &str) -> UiAction<ClientOperation> {
     state.insert(command, false);
     key(state, KeyCode::Enter).remove(0)
 }
-fn response(state: &mut UiState, action: &UiAction, result: Result<Vec<&str>, &str>) {
+fn response(
+    state: &mut UiState,
+    action: &UiAction<ClientOperation>,
+    result: Result<Vec<&str>, &str>,
+) {
     let UiAction::LoadModels { request_id, .. } = action else {
         panic!("{action:?}")
     };

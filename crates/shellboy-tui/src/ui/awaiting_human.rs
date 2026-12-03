@@ -1,9 +1,11 @@
 //! Pending replies for the active Thread, separated by the existing person/model marks.
 use super::region::{RegionHit, RegionLayout, RegionRow};
 use super::*;
+use crate::client_operation::ClientOperation;
 use crate::shared::startup::UiLanguage;
 use crate::ui::text_width::glyphs;
 use ratatui::style::Style;
+use shellboy_tui::ui_action::UiAction;
 
 fn rows(view: &ThreadView) -> &[ReplyTarget] {
     &view.pending_messages.awaiting_replies
@@ -134,7 +136,7 @@ impl UiState {
         }
         self.dirty = true;
     }
-    pub(super) fn human_key(&mut self, key: KeyEvent) -> Option<Vec<UiAction>> {
+    pub(super) fn human_key(&mut self, key: KeyEvent) -> Option<Vec<UiAction<ClientOperation>>> {
         if !self.view().awaiting_human.active {
             return None;
         }

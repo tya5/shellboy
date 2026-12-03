@@ -1,7 +1,9 @@
 //! UI-local management content, request lifetime, index selection and drawing.
 use super::i18n::local;
 use super::*;
+use crate::client_operation::ClientOperation;
 use crate::shared::startup::UiLanguage;
+use shellboy_tui::ui_action::UiAction;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ManagementMode {
     General,
@@ -98,7 +100,7 @@ impl Default for ManagementPopup {
 }
 pub(super) enum Outcome {
     Original(String),
-    Actions(Vec<UiAction>),
+    Actions(Vec<UiAction<ClientOperation>>),
     Close,
     Operations,
     Confirm {
@@ -773,7 +775,12 @@ impl ManagementPopup {
             Outcome::Actions(self.navigate(key, page, thread_id))
         }
     }
-    fn navigate(&mut self, key: KeyEvent, page: u16, thread_id: Option<String>) -> Vec<UiAction> {
+    fn navigate(
+        &mut self,
+        key: KeyEvent,
+        page: u16,
+        thread_id: Option<String>,
+    ) -> Vec<UiAction<ClientOperation>> {
         let is_status = self.mode == ManagementMode::Status;
         let is_index = self.mode == ManagementMode::Index;
         let is_attachments = self.mode == ManagementMode::Attachments;
@@ -1383,7 +1390,7 @@ mod initial_management_screen_tests {
             ui.initialized = true;
             ui.insert("/index", false);
             let actions = ui.submit();
-            fn command(action: &UiAction) -> Option<&Command> {
+            fn command(action: &UiAction<ClientOperation>) -> Option<&Command> {
                 match action {
                     UiAction::SubmittedCommand { action, .. }
                     | UiAction::ManagementIntent { action, .. } => command(action),

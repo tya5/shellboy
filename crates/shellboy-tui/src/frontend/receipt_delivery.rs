@@ -1,5 +1,8 @@
 //! Bounded continuation of receipt projections, owned by the frontend loop.
 use super::*;
+#[cfg(test)]
+use shellboy_tui::ui_action::UiAction;
+use shellboy_tui::ui_update::UiUpdate;
 
 /// A terminal Turn is not evidence that its original input was cancelled or
 /// answered. Shared recovery owns that distinction in the saved receipt.
@@ -237,7 +240,7 @@ mod tests {
                     let (draft_id, revision) = action
                         .iter()
                         .find_map(|action| match action {
-                            crate::ui::UiAction::Send {
+                            UiAction::Send {
                                 draft_id, revision, ..
                             } => Some((draft_id.clone(), *revision)),
                             _ => None,

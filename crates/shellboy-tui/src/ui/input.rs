@@ -9,6 +9,10 @@ pub(super) use shellboy_tui::composer::{
     Display, Metrics, available_newline_keys, cursor_position, display, draft_display, measure,
     visible,
 };
+#[cfg(test)]
+use shellboy_tui::ui_action::UiAction;
+#[cfg(test)]
+use shellboy_tui::ui_update::UiUpdate;
 
 #[cfg(test)]
 pub(super) fn hints(
@@ -62,7 +66,7 @@ mod tests {
     use crate::{
         config::Config,
         shared::draft::{EditRequestTarget, UiAttachment},
-        ui::{ReceiptStatus, UiAction, UiState, UiUpdate, activity::ActivityPhase},
+        ui::{ReceiptStatus, UiState, activity::ActivityPhase},
     };
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
     use ratatui::{Terminal, backend::TestBackend, style::Color};
@@ -287,7 +291,7 @@ mod language_tests {
     use crate::{
         config::Config,
         shared::draft::{PasteFold, UiAttachment},
-        ui::{UiAction, UiState},
+        ui::UiState,
     };
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 

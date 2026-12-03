@@ -1,6 +1,10 @@
 //! UI input ownership, derived from existing overlay state without replacing stacking.
 use super::i18n::local;
 use super::*;
+use crate::client_operation::ClientOperation;
+use shellboy_tui::ui_action::UiAction;
+#[cfg(test)]
+use shellboy_tui::ui_update::UiUpdate;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Overlay {
     Shutdown,
@@ -61,7 +65,7 @@ impl UiState {
     pub(super) fn history_links_active(&self) -> bool {
         self.history_mouse_active()
     }
-    pub fn event(&mut self, event: Event) -> Vec<UiAction> {
+    pub fn event(&mut self, event: Event) -> Vec<UiAction<ClientOperation>> {
         if matches!(&event, Event::Paste(_))
             || matches!(&event, Event::Key(key) if key.kind != KeyEventKind::Release)
         {
@@ -120,8 +124,11 @@ impl UiState {
         }
         self.scope_management_actions(actions)
     }
-    pub(super) fn scope_management_actions(&mut self, mut actions: Vec<UiAction>) -> Vec<UiAction> {
-        fn needs_scope(action: &UiAction) -> bool {
+    pub(super) fn scope_management_actions(
+        &mut self,
+        mut actions: Vec<UiAction<ClientOperation>>,
+    ) -> Vec<UiAction<ClientOperation>> {
+        fn needs_scope(action: &UiAction<ClientOperation>) -> bool {
             match action {
                 UiAction::SubmittedCommand { action, .. } => needs_scope(action),
                 UiAction::LoadReceived { .. }
@@ -137,7 +144,10 @@ impl UiState {
                 _ => false,
             }
         }
-        fn scope(action: UiAction, context: &ManagementContext) -> UiAction {
+        fn scope(
+            action: UiAction<ClientOperation>,
+            context: &ManagementContext,
+        ) -> UiAction<ClientOperation> {
             match action {
                 UiAction::SubmittedCommand { submission, action } => UiAction::SubmittedCommand {
                     submission,
@@ -151,7 +161,7 @@ impl UiState {
             }
         }
 
-        fn starts_scope(action: &UiAction) -> bool {
+        fn starts_scope(action: &UiAction<ClientOperation>) -> bool {
             match action {
                 UiAction::SubmittedCommand { action, .. } => starts_scope(action),
                 UiAction::LoadManagementDetail { .. } => false,
@@ -180,7 +190,7 @@ impl UiState {
         }
         actions
     }
-    fn event_inner(&mut self, event: Event) -> Vec<UiAction> {
+    fn event_inner(&mut self, event: Event) -> Vec<UiAction<ClientOperation>> {
         match event {
             Event::Paste(text) => {
                 self.dirty = true;
@@ -286,7 +296,7 @@ impl UiState {
             _ => vec![],
         }
     }
-    pub(super) fn key(&mut self, key: KeyEvent) -> Vec<UiAction> {
+    pub(super) fn key(&mut self, key: KeyEvent) -> Vec<UiAction<ClientOperation>> {
         self.expire_rewind_undo();
         if let Some(actions) = self.global_key(key) {
             return actions;
@@ -506,7 +516,7 @@ impl UiState {
         }
         vec![]
     }
-    fn global_key(&mut self, key: KeyEvent) -> Option<Vec<UiAction>> {
+    fn global_key(&mut self, key: KeyEvent) -> Option<Vec<UiAction<ClientOperation>>> {
         if self.is_stopped() {
             return Some(vec![]);
         }
@@ -567,7 +577,7 @@ impl UiState {
         }
         None
     }
-    fn overlay_key(&mut self, owner: Overlay, key: KeyEvent) -> Vec<UiAction> {
+    fn overlay_key(&mut self, owner: Overlay, key: KeyEvent) -> Vec<UiAction<ClientOperation>> {
         match owner {
             Overlay::Queue => self.queue_key(key),
             Overlay::Models => self.models_key(key),
@@ -815,7 +825,7 @@ mod tests {
 
     #[test]
     fn ctrl_t_remembers_browser_mode_but_explicit_threads_and_new_ui_start_in_list() {
-        fn mode(actions: &[UiAction]) -> watch::BrowserMode {
+        fn mode(actions: &[UiAction<ClientOperation>]) -> watch::BrowserMode {
             match actions {
                 [UiAction::LoadThreads { mode, .. }] => *mode,
                 _ => panic!("one browser request expected"),
@@ -1104,7 +1114,7 @@ mod tests {
         Overlay::Confirmation,
         Overlay::Shutdown,
     ];
-    fn command(action: &UiAction) -> Option<&Command> {
+    fn command(action: &UiAction<ClientOperation>) -> Option<&Command> {
         match action {
             UiAction::ManagementIntent { action, .. }
             | UiAction::SubmittedCommand { action, .. } => command(action),

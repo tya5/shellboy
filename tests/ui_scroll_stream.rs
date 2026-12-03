@@ -5,8 +5,10 @@ use serde_json::json;
 use shellboy::{
     config::Config,
     presentation,
-    ui::{UiAction, UiNode, UiState, UiUpdate, draw},
+    ui::{UiNode, UiState, draw},
 };
+use shellboy_tui::ui_action::UiAction;
+use shellboy_tui::ui_update::UiUpdate;
 fn persisted(index: usize, text: String) -> UiNode {
     let payload =
         json!({"output":[{"type":"message","content":[{"type":"output_text","text":text}]}]});

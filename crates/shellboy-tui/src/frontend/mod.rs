@@ -1,6 +1,10 @@
 //! Async TUI adapter. Files, clipboard, DB, and preparation never run on the UI.
 pub mod activity;
+use crate::protocol::ApiError;
+use crate::shared::content_filter::ContentFilterFacts;
 use shellboy_tui::admission;
+use shellboy_tui::ui_action::UiAction;
+use shellboy_tui::ui_update::UiUpdate;
 mod program_status;
 use crate::shared::draft::{DraftSnapshot, UiAttachment, ViewAnchor};
 pub use crate::tui_host::copy_source;
@@ -155,7 +159,7 @@ async fn post_commit_projection<T>(
 /// Install the saved projection, or fall back to the pending mark and report why.
 async fn saved_projection(
     updates: &(impl UpdateTarget + ?Sized),
-    projection: Option<Result<Box<UiUpdate>, ApiError>>,
+    projection: Option<Result<Box<UiUpdate<ApiError, ContentFilterFacts>>, ApiError>>,
     thread: Option<String>,
     draft_id: String,
     revision: u64,
@@ -190,7 +194,10 @@ async fn saved_projection(
     }
 }
 
-async fn update(sender: &(impl UpdateTarget + ?Sized), mut value: UiUpdate) {
+async fn update(
+    sender: &(impl UpdateTarget + ?Sized),
+    mut value: UiUpdate<ApiError, ContentFilterFacts>,
+) {
     loop {
         let Some(next) = sender.defer(value) else {
             return;
@@ -244,7 +251,7 @@ async fn management_request(
 async fn management_update(
     sender: &(impl UpdateTarget + ?Sized),
     context: Option<ManagementContext>,
-    value: UiUpdate,
+    value: UiUpdate<ApiError, ContentFilterFacts>,
 ) {
     update(
         sender,
@@ -390,7 +397,7 @@ enum BackgroundResult {
     },
     Sent {
         generation: u64,
-        projection: Option<Result<Box<UiUpdate>, ApiError>>,
+        projection: Option<Result<Box<UiUpdate<ApiError, ContentFilterFacts>>, ApiError>>,
         draft_id: String,
         revision: u64,
         attachments: HashSet<String>,
@@ -720,7 +727,7 @@ pub async fn run_attached(
     welcome: crate::ipc::Welcome,
     cwd: PathBuf,
     actions: impl Into<crate::ui::actions::ActionReceiver>,
-    updates: SyncSender<UiUpdate>,
+    updates: SyncSender<UiUpdate<ApiError, ContentFilterFacts>>,
 ) -> Result<(), ApiError> {
     let context = client_operations::ClientContext {
         config_path: loaded.config_path,
@@ -3484,7 +3491,7 @@ async fn wait_for_shutdown_delivery_localized<F: Future<Output = Result<(), ApiE
 /// becomes available only after the configured grace and is always explicit.
 pub async fn wait_for_shutdown<F: Future<Output = Result<(), ApiError>>>(
     actions: &mut impl crate::ui::actions::ActionStream,
-    updates: &SyncSender<UiUpdate>,
+    updates: &SyncSender<UiUpdate<ApiError, ContentFilterFacts>>,
     grace: Duration,
     shutdown: F,
 ) -> Result<(), ApiError> {
@@ -3931,7 +3938,7 @@ pub async fn progress(
     data_dir: &std::path::Path,
     instance: &str,
     ui: &crate::config::Ui,
-    updates: &SyncSender<UiUpdate>,
+    updates: &SyncSender<UiUpdate<ApiError, ContentFilterFacts>>,
     thread: &str,
 ) -> Result<bool, ApiError> {
     let projection = activity::read(data_dir, instance, ui, thread).await?;
