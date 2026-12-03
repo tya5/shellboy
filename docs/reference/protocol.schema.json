@@ -1,5 +1,5 @@
 {
-  "$id": "https://shellboy.dev/schema/protocol-v82.json",
+  "$id": "https://shellboy.dev/schema/protocol-v83.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "capabilities": [
     "events.reasoning_activity",
@@ -23054,6 +23054,6 @@
     "context.remove": "experimental",
     "context.set": "experimental"
   },
-  "protocol_version": 82,
-  "title": "Shellboy local RPC protocol v82"
+  "protocol_version": 83,
+  "title": "Shellboy local RPC protocol v83"
 }

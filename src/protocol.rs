@@ -63,7 +63,7 @@ states!(HistoryNodeAvailability {
     Available => "available", Tombstoned => "tombstoned", ThreadDeleted => "thread_deleted"
 });
 
-pub const PROTOCOL_VERSION: u32 = 82;
+pub const PROTOCOL_VERSION: u32 = 83;
 pub const PROTOCOL_CAPABILITIES: &[&str] = &[
     "events.reasoning_activity",
     "id.resolve",
