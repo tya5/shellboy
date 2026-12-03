@@ -61,6 +61,9 @@ pub enum SourceCommand {
     Remove {
         #[arg(long)]
         name: String,
+        /// Remove only if the stored path matches this exact string.
+        #[arg(long)]
+        expected_path: Option<String>,
     },
 }
 fn refusal(code: ErrorCode, message: impl Into<String>) -> ApiError {
