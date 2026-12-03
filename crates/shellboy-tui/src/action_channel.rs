@@ -335,6 +335,130 @@ pub async fn recv_with_admission<C>(
 #[cfg(test)]
 mod output_admission_tests {
     use super::*;
+    use shellboy_protocol::draft::{DraftSnapshot, ViewAnchor};
+
+    fn save(text: &str, revision: u64) -> UiAction<()> {
+        UiAction::SaveDraft {
+            thread_id: "thread".into(),
+            draft: DraftSnapshot {
+                text: text.into(),
+                revision,
+                ..DraftSnapshot::default()
+            },
+            anchor: ViewAnchor::default(),
+            follow: true,
+        }
+    }
+
+    #[tokio::test]
+    async fn cancel_has_a_reserved_bounded_coalesced_mailbox_and_closed_receiver_rejects() {
+        let (sender, mut receiver) = channel::<()>(1);
+        sender
+            .try_send(UiAction::RenderWidth { width: 10 })
+            .unwrap();
+        for _ in 0..1000 {
+            sender
+                .try_send(UiAction::Cancel {
+                    thread_id: "first".into(),
+                })
+                .unwrap();
+        }
+        assert!(
+            matches!(receiver.recv().await,Some(UiAction::Cancel{thread_id}) if thread_id=="first")
+        );
+        // The in-flight target also occupies its one reserved entry.
+        for i in 0..31 {
+            sender
+                .try_send(UiAction::Cancel {
+                    thread_id: format!("pending-{i}"),
+                })
+                .unwrap();
+        }
+        assert!(matches!(
+            sender.try_send(UiAction::Cancel {
+                thread_id: "overflow".into()
+            }),
+            Err(tokio::sync::mpsc::error::TrySendError::Full(_))
+        ));
+        assert!(matches!(
+            receiver.recv().await,
+            Some(UiAction::RenderWidth { .. })
+        ));
+        receiver.complete_cancel();
+        assert!(matches!(
+            receiver.recv().await,
+            Some(UiAction::Cancel { .. })
+        ));
+        drop(receiver);
+        assert!(matches!(
+            sender.try_send(UiAction::Quit),
+            Err(tokio::sync::mpsc::error::TrySendError::Closed(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn quit_bypasses_full_normal_queue_but_preserves_accepted_send_and_drafts_in_order() {
+        let (sender, mut receiver) = channel::<()>(3);
+        sender
+            .try_send(UiAction::Send {
+                generation: 0,
+                selection_revision: 0,
+                snapshot: None,
+                draft_id: "send".into(),
+                revision: 0,
+                thread_id: Some("thread".into()),
+                cwd: "/tmp".into(),
+                text: "accepted send".into(),
+                attachments: vec![],
+                connection: None,
+                model: None,
+                effort: None,
+            })
+            .unwrap();
+        sender.try_send(save("accepted older draft", 1)).unwrap();
+        sender
+            .try_send(UiAction::RenderWidth { width: 10 })
+            .unwrap();
+        assert!(
+            sender
+                .try_send_batch(vec![save("latest active draft", 2), UiAction::Quit])
+                .is_empty()
+        );
+        assert!(
+            sender
+                .try_send_batch(vec![save("duplicate must not replace", 3), UiAction::Quit])
+                .is_empty()
+        );
+        assert!(matches!(
+            sender.try_send(UiAction::RenderWidth { width: 20 }),
+            Err(tokio::sync::mpsc::error::TrySendError::Closed(_))
+        ));
+        assert!(
+            matches!(receiver.recv().await,Some(UiAction::Send{text,..}) if text=="accepted send")
+        );
+        assert!(receiver.is_closing());
+        assert!(matches!(
+            sender.try_send(UiAction::RenderWidth { width: 20 }),
+            Err(tokio::sync::mpsc::error::TrySendError::Closed(_))
+        ));
+        assert!(
+            matches!(receiver.recv().await,Some(UiAction::SaveDraft{draft,..}) if draft.text=="accepted older draft")
+        );
+        assert!(
+            matches!(receiver.recv().await,Some(UiAction::SaveDraft{draft,..}) if draft.text=="latest active draft")
+        );
+        assert!(matches!(receiver.recv().await, Some(UiAction::Quit)));
+        for _ in 0..1000 {
+            sender.try_send(UiAction::WaitForShutdown).unwrap();
+            sender.try_send(UiAction::ForceQuit).unwrap();
+        }
+        assert!(matches!(
+            receiver.recv().await,
+            Some(UiAction::WaitForShutdown)
+        ));
+        assert!(matches!(receiver.recv().await, Some(UiAction::ForceQuit)));
+    }
+
     #[tokio::test]
     async fn paused_normal_admission_preserves_priority_cancel_and_quit() {
         let (sender, mut receiver) = channel::<()>(1);
