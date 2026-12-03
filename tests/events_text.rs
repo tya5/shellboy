@@ -290,6 +290,15 @@ async fn saved(control: &Arc<Control>, thread: &str) -> String {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn idle_and_completion_held_sends_identify_their_own_turns() {
+    witness_held_send_identity(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn oversized_legacy_first_held_send_delivers_without_input_operation_id() {
+    witness_held_send_identity(true).await;
+}
+
+async fn witness_held_send_identity(legacy: bool) {
     bounded(
         "send operation identity in Turn-start and live facts",
         async {
@@ -297,7 +306,7 @@ async fn idle_and_completion_held_sends_identify_their_own_turns() {
             let control = fixture.control.clone();
             let t = thread(&control).await;
             let epoch = control.store.operation_epoch.current();
-            let build_send = |operation: &str, deliver| {
+            let build_send = |operation: &str, deliver, text: &str| {
                 Request::new(
                     operation,
                     Command::MessageSend(MessageSendArgs {
@@ -307,45 +316,62 @@ async fn idle_and_completion_held_sends_identify_their_own_turns() {
                         sender_label: None,
                         deliver,
                         thread_id: Some(t.clone()),
-                        text: "send witness".into(),
+                        text: text.into(),
                     }),
                 )
             };
             let first_id = format!("{epoch}:{}", "a".repeat(1024 - epoch.len() - 1));
             let too_long = format!("{first_id}a");
-            let refused = control.request(build_send(&too_long, Deliver::Next)).await;
+            let refused = control.request(build_send(&too_long, Deliver::Next, "refused send")).await;
             let error = refused
                 .error
                 .expect("oversized ID refused before admitting the send");
             assert_eq!(error.code, ErrorCode::InvalidArgument);
             assert_eq!(error.details.unwrap()["field"], "operation_id");
-            let first = control.request(build_send(&first_id, Deliver::Next)).await;
+            let first = control.request(build_send(&first_id, Deliver::Next, "idle send")).await;
             assert!(first.ok, "{:?}", first.error);
             let first = first.result.unwrap();
             let first_provider = fixture.next_request().await;
-            let second_id = format!("{epoch}:held-send");
-            let held = control
-                .request(build_send(&second_id, Deliver::Complete))
-                .await;
-            assert!(held.ok, "{:?}", held.error);
-            assert_eq!(held.result.unwrap()["delivery_status"], "held");
+            let held_first_id = format!("{epoch}:held-first");
+            let held_last_id = format!("{epoch}:held-last");
+            for (operation_id, text) in [(&held_first_id, "first held send"), (&held_last_id, "last held send")] {
+                let response = control.request(build_send(operation_id, Deliver::Complete, text)).await;
+                assert!(response.ok, "{:?}", response.error);
+                assert_eq!(response.result.unwrap()["delivery_status"], "held");
+            }
+            if legacy {
+                // Public admission cannot create this pre-upgrade receipt anymore.
+                let regular_id = held_first_id.clone();
+                control.store.database.call(move |db| {
+                    assert_eq!(db.execute(
+                        "UPDATE receipt SET client_operation_id=?2 WHERE client_operation_id=?1 AND state='held'",
+                        rusqlite::params![regular_id, too_long],
+                    )?, 1);
+                    Ok(())
+                }).await.unwrap();
+            }
             let mut at = cursor(&poll(&control, None, &[&t], 0).await);
             first_provider.delta("first");
             read_text(&control, &mut at, &t, 0, "first").await;
             let live = poll(&control, None, &[&t], 0).await;
             assert_eq!(entry(&live, &t).unwrap()["input_operation_id"], first_id);
-            let first_start = turn_start_for_operation(&first_provider.body, &first_id);
-            assert_eq!(first_start["turn_id"], first["turn_id"]);
+            let first_start = turn_start(&first_provider.body, |change| change["turn_id"] == first["turn_id"]);
+            assert_eq!(first_start["input_operation_id"], first_id);
             first_provider.complete("first");
 
             let second_provider = fixture.next_request().await;
-            let second_start = turn_start_for_operation(&second_provider.body, &second_id);
-            assert_ne!(second_start["turn_id"], first_start["turn_id"]);
+            let second_start = turn_start(&second_provider.body, |change| change["turn_id"] != first_start["turn_id"]);
             assert_eq!(second_start["run_id"], first_start["run_id"]);
+            let expected = (!legacy).then_some(held_first_id.as_str());
+            assert_eq!(second_start.get("input_operation_id"), expected.map(Value::from).as_ref());
+            for text in ["first held send", "last held send"] {
+                assert!(second_provider.body["input"].as_array().unwrap().iter().any(|item|
+                    item["role"] == "user" && item["content"].as_array().unwrap().iter().any(|part| part["text"] == text)), "held send missing: {text}");
+            }
             second_provider.delta("second");
             read_text(&control, &mut at, &t, 0, "second").await;
             let live = poll(&control, None, &[&t], 0).await;
-            assert_eq!(entry(&live, &t).unwrap()["input_operation_id"], second_id);
+            assert_eq!(entry(&live, &t).unwrap().get("input_operation_id"), expected.map(Value::from).as_ref());
             second_provider.complete("second");
             settled(&control, &t).await;
             fixture.close().await;
@@ -354,7 +380,7 @@ async fn idle_and_completion_held_sends_identify_their_own_turns() {
     .await;
 }
 
-fn turn_start_for_operation(body: &Value, operation_id: &str) -> Value {
+fn turn_start(body: &Value, matches: impl Fn(&Value) -> bool) -> Value {
     body["input"]
         .as_array()
         .unwrap()
@@ -362,10 +388,8 @@ fn turn_start_for_operation(body: &Value, operation_id: &str) -> Value {
         .flat_map(|item| item["content"].as_array().into_iter().flatten())
         .filter_map(|part| part["text"].as_str()?.strip_prefix("Shellboy event v1: "))
         .filter_map(|text| serde_json::from_str::<Value>(text).ok())
-        .find(|event| {
-            event["kind"] == "turn_started" && event["change"]["input_operation_id"] == operation_id
-        })
-        .unwrap_or_else(|| panic!("no Turn start for {operation_id}"))["change"]
+        .find(|event| event["kind"] == "turn_started" && matches(&event["change"]))
+        .expect("provider input contains the Turn-start fact")["change"]
         .clone()
 }
 
