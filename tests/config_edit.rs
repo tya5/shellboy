@@ -1826,7 +1826,13 @@ async fn docs_registry_imports_once_and_cli_uses_owner_not_toml() {
             .result
             .unwrap();
         assert_eq!(got["source"]["path"], json!(moved));
-        let filtered = docs(vec!["list", "--source", "extra", "--source", "legacy"]).await;
+        let (ok, filtered) = crate::docs_cli::docs(
+            root.path(),
+            &data,
+            &["list", "--source", "extra", "--source", "legacy"],
+        )
+        .await;
+        assert!(ok, "{filtered}");
         let ids: Vec<_> = filtered["result"]["items"]
             .as_array()
             .unwrap()
