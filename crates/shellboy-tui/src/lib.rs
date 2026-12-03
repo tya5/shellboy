@@ -112,6 +112,8 @@ pub mod live_work_model;
 
 #[path = "ui/watch.rs"]
 pub mod watch;
+#[path = "frontend/watch_action.rs"]
+pub mod watch_action;
 
 #[path = "frontend/copy_presentation.rs"]
 pub mod copy_presentation;
