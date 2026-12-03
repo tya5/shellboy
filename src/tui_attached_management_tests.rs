@@ -797,3 +797,152 @@ async fn stale_mutation_report_retains_authoritative_outcome_on_its_ui_owner() {
         finish_bridge(bridge, &incoming).await;
     }
 }
+
+#[tokio::test]
+async fn shown_config_result_is_read_again_when_a_saved_credential_change_wakes_the_wait() {
+    use crate::ipc::{Invocation, LocalServer};
+    use crate::protocol::{
+        Command, ConfigGetArgs, CredentialsClearArgs, CredentialsSetArgs, Request,
+    };
+    use tokio::sync::{mpsc, watch};
+    let (root, owner, control) = unbound_fixture("en").await;
+    let (rpc, mut calls) = mpsc::channel::<Invocation>(16);
+    let server = LocalServer::bind(&owner, rpc).await.unwrap();
+    let (dispatch, requests) = mpsc::channel(16);
+    let dispatcher = tokio::spawn(control.clone().serve(requests));
+    let (cursor, mut observed) = watch::channel(None);
+    let relay = tokio::spawn(async move {
+        while let Some(invocation) = calls.recv().await {
+            if let Command::EventsWait(args) = &invocation.request.command
+                && args.thread_ids.is_empty()
+                && args.change_cursor.is_some()
+            {
+                cursor.send_if_modified(|last| {
+                    if *last == args.change_cursor {
+                        return false;
+                    }
+                    last.clone_from(&args.change_cursor);
+                    true
+                });
+            }
+            if dispatch.send(invocation).await.is_err() {
+                break;
+            }
+        }
+    });
+    let (send, receive) =
+        shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(32);
+    let (updates, incoming) = std::sync::mpsc::sync_channel(128);
+    let slots = std::sync::Arc::new(tokio::sync::Semaphore::new(1));
+    let bridge = tokio::spawn(run_injected_fixture(
+        control.clone(),
+        receive,
+        updates,
+        root.path().into(),
+        owner,
+        server,
+        std::sync::Arc::new(UnusedClipboard),
+        slots.clone(),
+    ));
+    crate::test_watchdog::watchdog("F8 refresh on a saved change", async {
+        let initial = observed.wait_for(Option::is_some).await.unwrap().clone();
+        send.try_send(UiAction::Manage(Command::ConfigGet(ConfigGetArgs {})))
+            .unwrap();
+        let mut shown = 0;
+        let mut changed = false;
+        loop {
+            while let Ok(update) = incoming.try_recv() {
+                if matches!(
+                    update,
+                    UiUpdate::StructuredManagement { .. } | UiUpdate::ManagementRefreshed { .. }
+                ) {
+                    shown += 1;
+                }
+            }
+            if shown == 1 && !changed {
+                changed = true;
+                let response = control
+                    .request(Request::new(
+                        format!(
+                            "{}:{}",
+                            control.store.operation_epoch.current(),
+                            uuid::Uuid::new_v4()
+                        ),
+                        Command::CredentialsSet(CredentialsSetArgs {
+                            connection: "fixture".into(),
+                            value: "sk-fixture-key".into(),
+                        }),
+                    ))
+                    .await;
+                assert!(response.ok);
+            }
+            if shown == 2 {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        // With the only command slot taken, the next change is kept as one
+        // pending refresh and read when the slot frees.
+        let previous = observed
+            .wait_for(|current| *current != initial)
+            .await
+            .unwrap()
+            .clone();
+        let held = slots.clone().acquire_owned().await.unwrap();
+        let response = control
+            .request(Request::new(
+                format!(
+                    "{}:{}",
+                    control.store.operation_epoch.current(),
+                    uuid::Uuid::new_v4()
+                ),
+                Command::CredentialsClear(CredentialsClearArgs {
+                    connection: "fixture".into(),
+                }),
+            ))
+            .await;
+        assert!(response.ok);
+        // The next cursor-bearing wait proves the clear event was processed
+        // while the refresh worker's only slot was held.
+        observed
+            .wait_for(|current| *current != previous)
+            .await
+            .unwrap();
+        assert!(incoming.try_iter().all(|update| !matches!(
+            update,
+            UiUpdate::StructuredManagement { .. } | UiUpdate::ManagementRefreshed { .. }
+        )));
+        drop(held);
+        // Any other command worker finishing frees the slot for the refresh.
+        send.try_send(UiAction::CancelMessages {
+            message_ids: vec!["unknown".into()],
+            target: shellboy_tui::ui_action::DraftRecoveryTarget {
+                draft_id: "draft".into(),
+                revision: 0,
+                generation: 0,
+                thread_id: None,
+            },
+        })
+        .unwrap();
+        loop {
+            while let Ok(update) = incoming.try_recv() {
+                if matches!(
+                    update,
+                    UiUpdate::StructuredManagement { .. } | UiUpdate::ManagementRefreshed { .. }
+                ) {
+                    shown += 1;
+                }
+            }
+            if shown == 3 {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    send.try_send(UiAction::Quit).unwrap();
+    finish_bridge(bridge, &incoming).await;
+    relay.await.unwrap();
+    dispatcher.await.unwrap();
+}
