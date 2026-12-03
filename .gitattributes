@@ -11,3 +11,6 @@ tests/fixtures/chat/*.sse text eol=lf whitespace=-blank-at-eof
 # Released instruction-snapshot records must keep the exact persisted bytes.
 tests/fixtures/instructions/v0.21.0-bundle binary
 tests/fixtures/instructions/v0.21.0-content-hash binary
+
+# Reviewed notice sources are checksum-pinned; preserve their exact bytes.
+scripts/notice-sources/* -text
