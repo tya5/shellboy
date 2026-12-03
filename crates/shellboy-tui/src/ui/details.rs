@@ -3700,7 +3700,7 @@ mod tests {
         let details = ui.details.as_ref().unwrap();
         assert_eq!(details.scroll.get(), 180);
         assert_eq!(details.original.as_ref().unwrap().text, before);
-        assert!(ui.layout_cache.bytes <= ui.config.cache.layout_bytes as usize);
+        assert!(ui.layout_cache.storage.bytes() <= ui.config.cache.layout_bytes as usize);
     }
 }
 
