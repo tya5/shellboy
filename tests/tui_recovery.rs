@@ -503,7 +503,7 @@ async fn multiple_calls_keep_source_order_numbers_commands_background_and_cancel
                 }
                 let update = tokio::task::block_in_place(|| deadline.receive(&incoming)).expect("frontend update while waiting for Thread adoption and shell start");
                 if let UiUpdate::Receipt {
-                    status: ui::ReceiptStatus::Failed | ui::ReceiptStatus::Unknown,
+                    status: shellboy_tui::ui_update::ReceiptStatus::Failed | shellboy_tui::ui_update::ReceiptStatus::Unknown,
                     message,
                     ..
                 } = &update {

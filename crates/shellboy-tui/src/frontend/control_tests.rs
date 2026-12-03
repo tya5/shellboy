@@ -6,6 +6,7 @@ use crate::{
     ui::actions,
 };
 use shellboy_tui::ui_action::UiAction;
+use shellboy_tui::ui_update::ReceiptStatus;
 use shellboy_tui::ui_update::UiUpdate;
 
 #[test]
@@ -823,7 +824,7 @@ async fn normal_refresh_retires_only_the_observed_submission() {
         async fn await_refresh(
             incoming: &mut mpsc::Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
             operation: Option<&str>,
-        ) -> (u64, Vec<crate::ui::SubmittedMessage>) {
+        ) -> (u64, Vec<shellboy_tui::queue_model::SubmittedMessage>) {
             while let Some(update) = incoming.recv().await {
                 if let UiUpdate::CurrentView {
                     generation: 7,
@@ -932,7 +933,7 @@ async fn normal_refresh_retires_only_the_observed_submission() {
             let (_, submitted) = await_refresh(&mut incoming, Some(&operation)).await;
             assert_eq!(
                 submitted,
-                vec![crate::ui::SubmittedMessage {
+                vec![shellboy_tui::queue_model::SubmittedMessage {
                     operation_id: operation,
                     source_draft_id: draft.into(),
                     revision,
@@ -1666,7 +1667,7 @@ async fn slash_queue_rejection_and_domain_error_recover_input_but_success_releas
             assert_eq!(ui.view().draft.text, command);
             assert_eq!(
                 ui.view().pending[&revision].status,
-                crate::ui::ReceiptStatus::Failed
+                shellboy_tui::ui_update::ReceiptStatus::Failed
             );
         }
         // First rejection is deterministic frontend admission, not a core reply.
@@ -1692,10 +1693,7 @@ async fn slash_queue_rejection_and_domain_error_recover_input_but_success_releas
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn send_preparation_failure_keeps_newer_input_and_the_original_snapshot() {
-    use crate::{
-        shared::draft::UiAttachment,
-        ui::{ReceiptStatus, UiState},
-    };
+    use crate::{shared::draft::UiAttachment, ui::UiState};
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
     let (root, owner, control, server) = fixture().await;
     let (sender, receiver) = actions::channel(16);
@@ -3256,26 +3254,44 @@ async fn recovery_enter_with_new_instructions_resumes_the_same_turn() {
     };
     let (draft_id, revision) = (draft_id.clone(), *revision);
     assert!(sender.try_send_batch(actions).is_empty());
-    let (operation_id, message_id) = crate::test_watchdog::watchdog("native recovery send accepted", async {
-        let (mut operation, mut source) = (None, None);
-        loop {
-            while let Ok(update) = incoming.try_recv() {
-                match update {
-                    UiUpdate::SendOperation { draft_id: id, revision: rev, operation_id }
-                        if id == draft_id && rev == revision => operation = Some(operation_id),
-                    UiUpdate::ReceiptSource { draft_id: id, revision: rev, node_id }
-                        if id == draft_id && rev == revision => source = Some(node_id),
-                    UiUpdate::Receipt { draft_id: id, revision: rev, status: crate::ui::ReceiptStatus::Failed | crate::ui::ReceiptStatus::Unknown, message, .. }
-                        if id == draft_id && rev == revision => panic!("native recovery send failed: {message:?}"),
-                    _ => {}
+    let (operation_id, message_id) =
+        crate::test_watchdog::watchdog("native recovery send accepted", async {
+            let (mut operation, mut source) = (None, None);
+            loop {
+                while let Ok(update) = incoming.try_recv() {
+                    match update {
+                        UiUpdate::SendOperation {
+                            draft_id: id,
+                            revision: rev,
+                            operation_id,
+                        } if id == draft_id && rev == revision => operation = Some(operation_id),
+                        UiUpdate::ReceiptSource {
+                            draft_id: id,
+                            revision: rev,
+                            node_id,
+                        } if id == draft_id && rev == revision => source = Some(node_id),
+                        UiUpdate::Receipt {
+                            draft_id: id,
+                            revision: rev,
+                            status:
+                                shellboy_tui::ui_update::ReceiptStatus::Failed
+                                | shellboy_tui::ui_update::ReceiptStatus::Unknown,
+                            message,
+                            ..
+                        } if id == draft_id && rev == revision => {
+                            panic!("native recovery send failed: {message:?}")
+                        }
+                        _ => {}
+                    }
                 }
+                if let (Some(operation), Some(source)) = (&operation, &source) {
+                    return (operation.clone(), source.clone());
+                }
+                tokio::task::yield_now().await;
             }
-            if let (Some(operation), Some(source)) = (&operation, &source) {
-                return (operation.clone(), source.clone());
-            }
-            tokio::task::yield_now().await;
-        }
-    }).await.unwrap();
+        })
+        .await
+        .unwrap();
     let receipt = super::request(
         &control,
         Command::OperationGet(OperationTarget { operation_id }),

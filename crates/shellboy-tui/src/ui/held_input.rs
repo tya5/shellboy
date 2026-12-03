@@ -8,7 +8,9 @@ use crate::ui::text_width::{UnicodeWidthStr, glyphs};
 use ratatui::style::Modifier;
 use shellboy_protocol::sender::SenderKind;
 use shellboy_tui::presentation::rows::RowKind;
+use shellboy_tui::queue_model::PendingMessage;
 use shellboy_tui::ui_action::UiAction;
+use shellboy_tui::ui_update::ReceiptStatus;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum HeldKey {
@@ -405,6 +407,7 @@ impl UiState {
 mod tests {
     use super::*;
     use ratatui::{Terminal, backend::TestBackend};
+    use shellboy_tui::queue_model::PendingMessages;
 
     fn item(id: &str) -> PendingMessage {
         PendingMessage {

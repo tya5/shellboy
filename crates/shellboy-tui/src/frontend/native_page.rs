@@ -6,13 +6,13 @@ use crate::protocol::{
     OperationReceiptDetails, OperationTarget, TurnDetails, TurnState, TurnTarget,
 };
 use crate::tui_host::SelectedOwner;
-use crate::ui::ReceiptStatus;
 use serde_json::Value;
 use shellboy_protocol::history_reply::HistoryWindowPending;
 use shellboy_tui::queue_model::{
     KNOWN_SUBMISSIONS, KnownSubmission, PendingMessages, ReplyTarget, SubmittedMessage,
     pending_message,
 };
+use shellboy_tui::ui_update::ReceiptStatus;
 
 /// The queue the selected page installs: pending membership and holds come
 /// from the window observation; duties and submissions are separate reads.
