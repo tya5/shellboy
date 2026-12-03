@@ -749,7 +749,7 @@ fn content_filter_banner_keeps_provider_category_and_recovery_actions_in_both_la
         reason: json!("content_filter"),
         verdicts: vec![(
             "protected_material_code",
-            json!({"filtered":true,"detected":true}),
+            Some(json!({"filtered":true,"detected":true})),
         )],
     };
     for language in [UiLanguage::En, UiLanguage::Ja] {

@@ -1209,7 +1209,7 @@ mod tests {
         assert!(
             matches!(follow(&value,"",crate::ui_action::ManagementFollow::Refresh).unwrap(),Command::Status(a) if a.cursor.is_none())
         );
-        let dangerous = serde_json::json!({"targets":[Command::RunStop(shellboy_protocol::command_args::RunStopTarget::exact("owner".into()))]});
+        let dangerous = serde_json::json!({"targets":[Command::RunStop(shellboy_protocol::execution::RunStopTarget::exact("owner".into()))]});
         assert!(follow(&dangerous, "", crate::ui_action::ManagementFollow::Inspect).is_err());
         let english = follow_in::<TestHost>(
             &json!({"other":true}),
