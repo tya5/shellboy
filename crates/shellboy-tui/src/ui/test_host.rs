@@ -1,6 +1,8 @@
 //! Synthetic facts for private UI tests, not a substitute for Core policy.
 use crate::host::{ConfigSlashAction, Host, ModelDefaults};
-use crate::operation_kind::{Context, FieldSeed, FormInput, FormSubmission, OpKind};
+use crate::operation_kind::{
+    Context, FieldKind, FieldSeed, FormInput, FormMetadata, FormSubmission, OpKind,
+};
 use serde::de::DeserializeOwned;
 use shellboy_protocol::{
     Command,
@@ -105,8 +107,18 @@ impl Host for TestHost {
         operation: OpKind,
         context: &Context,
     ) -> (Vec<FieldSeed>, Self::FormBuilder, bool, bool) {
-        let _ = (operation, context);
-        panic!("form_definition is not part of these UI-only fixtures")
+        assert_eq!(operation, OpKind::Wait, "unconfigured form fixture");
+        (
+            vec![FieldSeed::new(
+                "target",
+                "Target",
+                &context.turn,
+                FieldKind::Text,
+            )],
+            (),
+            context.follows_current,
+            false,
+        )
     }
 
     fn build_form(
@@ -130,15 +142,44 @@ impl Host for TestHost {
         selected: Option<&str>,
         help: bool,
     ) -> crate::operation_kind::FormMetadata {
-        let _ = (input, selected, help);
-        panic!("form_metadata is not part of these UI-only fixtures")
+        let _ = (selected, help);
+        FormMetadata {
+            label: if input.operation == OpKind::Wait {
+                "Observe fixture"
+            } else {
+                "Fixture action"
+            },
+            path: if input.operation == OpKind::Wait {
+                &["wait"]
+            } else {
+                &["fixture"]
+            },
+            list_marker: "",
+            meaning: "Synthetic metadata",
+            effect: "Read",
+            verb: crate::key_hints::EnterVerb::Display,
+            verb_label: "Display",
+            field: None,
+            help: None,
+        }
     }
 
     fn form_condition(
         input: FormInput<'_>,
     ) -> Result<shellboy_protocol::command_args::WaitCondition, String> {
-        let _ = input;
-        panic!("form_condition is not part of these UI-only fixtures")
+        assert_eq!(input.operation, OpKind::Wait);
+        let target = input
+            .fields
+            .iter()
+            .find_map(|(name, value)| (*name == "target").then_some(*value));
+        match target {
+            Some(turn) if !turn.is_empty() => Ok(
+                shellboy_protocol::command_args::WaitCondition::TurnCompleted {
+                    turn_id: turn.to_owned(),
+                },
+            ),
+            _ => Err("Missing fixture target".into()),
+        }
     }
 
     fn record_ui_history(
