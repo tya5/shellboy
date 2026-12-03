@@ -117,6 +117,7 @@ pub trait Host: Sized {
     fn body_cache_bytes(config: &Self::Config) -> u64;
     fn layout_cache_bytes(config: &Self::Config) -> u64;
     fn clean_redraw(config: &Self::Config) -> bool;
+    fn shutdown_grace_ms(config: &Self::Config) -> u64;
     fn max_fps(config: &Self::Config) -> u32;
     fn motion_enabled(config: &Self::Config) -> bool;
     fn bell_enabled(config: &Self::Config) -> bool;
@@ -142,6 +143,10 @@ pub trait Host: Sized {
 
     /// Total and ordered category byte counts, only for a validated saved measurement.
     fn attempt_input_bytes(saved: &str) -> Option<(u64, [u64; 13])>;
+    fn is_storage_failure(error: &Self::Error) -> bool;
+    fn display_error(error: &Self::Error) -> String;
+    fn command_title(command: &Command, language: shellboy_protocol::startup::UiLanguage)
+    -> String;
     fn error_details(error: &Self::Error) -> String;
     fn error_message(error: &Self::Error) -> &str;
     fn error_code(error: &Self::Error) -> ErrorCode;

@@ -298,7 +298,9 @@ pub(super) fn prepare_native(
         saved_turn
             .and_then(|t| t.recovery_error.as_ref())
             .map(|error| match language {
-                shellboy_protocol::startup::UiLanguage::Ja => crate::config_setup::tui_error(error),
+                shellboy_protocol::startup::UiLanguage::Ja => {
+                    <crate::tui_terminal::Native as shellboy_tui::host::Host>::display_error(error)
+                }
                 shellboy_protocol::startup::UiLanguage::En => error.message.clone(),
             })
     };

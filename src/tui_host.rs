@@ -275,6 +275,10 @@ impl Host for Native {
         config.ui.clean_redraw
     }
 
+    fn shutdown_grace_ms(config: &Self::Config) -> u64 {
+        config.io.shutdown_grace_ms
+    }
+
     fn max_fps(config: &Self::Config) -> u32 {
         config.ui.max_fps
     }
@@ -379,6 +383,23 @@ impl Host for Native {
         let value = serde_json::from_str(saved).ok()?;
         let bytes = crate::shared::wire_bytes::InputBytes::from_value(&value)?;
         Some((bytes.total, bytes.counts))
+    }
+
+    fn is_storage_failure(error: &Self::Error) -> bool {
+        error.is_storage_failure()
+    }
+
+    fn display_error(error: &Self::Error) -> String {
+        crate::config_setup::tui_error(error)
+    }
+
+    fn command_title(
+        command: &Command,
+        language: shellboy_protocol::startup::UiLanguage,
+    ) -> String {
+        crate::shared::operations::OperationId::from_owner_command(command)
+            .map(|id| crate::tui_catalogue_text::catalogue_label(id, language))
+            .unwrap_or_else(|| "Owner shutdown".to_owned())
     }
 
     fn error_details(error: &Self::Error) -> String {

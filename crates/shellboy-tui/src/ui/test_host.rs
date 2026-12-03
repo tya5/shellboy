@@ -452,6 +452,10 @@ impl<C: FixtureClient> Host for TestHost<C> {
         config.clean_redraw
     }
 
+    fn shutdown_grace_ms(_: &Self::Config) -> u64 {
+        5000
+    }
+
     fn max_fps(config: &Self::Config) -> u32 {
         let _ = config;
         30
@@ -550,6 +554,18 @@ impl<C: FixtureClient> Host for TestHost<C> {
     fn attempt_input_bytes(saved: &str) -> Option<(u64, [u64; 13])> {
         let _ = saved;
         panic!("attempt_input_bytes is not part of these UI-only fixtures")
+    }
+
+    fn is_storage_failure(_: &Self::Error) -> bool {
+        false
+    }
+
+    fn display_error(error: &Self::Error) -> String {
+        error.message.clone()
+    }
+
+    fn command_title(_: &Command, _: UiLanguage) -> String {
+        "Fixture command".into()
     }
 
     fn error_details(error: &Self::Error) -> String {
