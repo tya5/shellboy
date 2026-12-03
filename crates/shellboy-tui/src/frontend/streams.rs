@@ -9,67 +9,9 @@ use crate::control::{
 use crate::presentation::{BlockKind, OutputStream, PresentationBlock, PresentationField};
 use crate::{protocol::*, ui::UiNode};
 
-pub(super) struct PreviewPage {
-    pub stdout: String,
-    pub stderr: String,
-    pub skipped: bool,
-    pub decode_uncertain: bool,
-    pub decode_errors: bool,
-    pub terminal: bool,
-    pub output_complete: bool,
-}
-
-/// Preview-only terminal current-line overwrite. The input has already been
-/// byte-bounded; no terminal execution or unbounded scrollback is involved.
-fn normalize(text: &str, budget: usize) -> String {
-    let mut out = String::new();
-    let mut line = Vec::new();
-    let mut column = 0;
-    // Strip terminal control sequences per CR-delimited segment so invisible
-    // ANSI bytes cannot consume display columns during overwrite handling.
-    for (part, raw) in text.split('\r').enumerate() {
-        if part != 0 {
-            column = 0;
-        }
-        let (safe, _) = crate::presentation::sanitize_plain(raw, 0);
-        for ch in safe.chars() {
-            match ch {
-                '\n' => {
-                    out.extend(line.drain(..));
-                    out.push('\n');
-                    column = 0;
-                }
-                '\u{00ad}'
-                | '\u{061c}'
-                | '\u{200b}'..='\u{200f}'
-                | '\u{202a}'..='\u{202e}'
-                | '\u{2060}'..='\u{206f}'
-                | '\u{feff}' => {}
-                _ => {
-                    if column < line.len() {
-                        line[column] = ch;
-                    } else {
-                        line.push(ch);
-                    }
-                    column += 1;
-                }
-            }
-        }
-    }
-    out.extend(line);
-    let (mut text, _) = crate::presentation::sanitize_plain(&out, 0);
-    if text.len() > budget {
-        let start = text.ceil_char_boundary(text.len() - budget);
-        text.drain(..start);
-    }
-    text
-}
-
-fn normalize_page(page: &mut PreviewPage, budget: usize) {
-    // Reserve stderr first, with all decoded text sharing one total allowance.
-    page.stderr = normalize(&page.stderr, budget);
-    page.stdout = normalize(&page.stdout, budget.saturating_sub(page.stderr.len()));
-}
+pub(super) use shellboy_tui::selected_preview::PreviewPage;
+#[cfg(test)]
+use shellboy_tui::selected_preview::normalize_page;
 
 #[cfg(test)]
 pub(super) async fn execution_preview(
@@ -118,45 +60,6 @@ pub(super) async fn execution_preview(
         Ok(page)
     })
     .await?
-}
-
-pub(super) fn from_native_tail(
-    execution: &str,
-    output: ShellOutput,
-    limit: usize,
-    terminal: bool,
-) -> Result<PreviewPage, ApiError> {
-    let invalid = || ApiError::new(ErrorCode::IoFailed, "Invalid shell tail response");
-    if output.execution_id != execution || output.raw_bytes > limit as u64 {
-        return Err(invalid());
-    }
-    let mut page = PreviewPage {
-        stdout: String::new(),
-        stderr: String::new(),
-        skipped: output.tail_skipped,
-        decode_uncertain: output.decode_uncertain,
-        decode_errors: output.decode_errors,
-        terminal,
-        output_complete: output.output_complete,
-    };
-    let mut end = 0;
-    for segment in output.segments {
-        let start = segment.start_byte as usize;
-        if start != end {
-            return Err(invalid());
-        }
-        end = segment.end_byte as usize;
-        let text = output.text.get(start..end).ok_or_else(invalid)?;
-        match segment.stream {
-            crate::shell::OutputStream::Stdout => page.stdout.push_str(text),
-            crate::shell::OutputStream::Stderr => page.stderr.push_str(text),
-        }
-    }
-    if end != output.text.len() {
-        return Err(invalid());
-    }
-    normalize_page(&mut page, limit);
-    Ok(page)
 }
 
 #[cfg(test)]
@@ -726,20 +629,6 @@ mod tests {
             );
         }
         owner.shutdown().await.unwrap();
-    }
-
-    #[test]
-    fn carriage_return_preview_keeps_current_line_and_removes_invisible_controls() {
-        assert_eq!(
-            normalize("10%\r20%\r100%\nnext\rLAST\u{202e}", 2048),
-            "100%\nLAST"
-        );
-        assert_eq!(normalize("prefix😀tail", 5), "tail");
-        assert_eq!(
-            normalize("\u{1b}[31m10%\r\u{1b}[32m20%\u{1b}[0m", 2048),
-            "20%"
-        );
-        assert_eq!(normalize("long\nsecond", 0), "");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

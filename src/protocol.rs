@@ -1087,32 +1087,7 @@ record!(CredentialsClearResult {
     #[schemars(schema_with = "nullable_origin_identity")]
     changed_by: Option<OriginIdentity>,
 });
-record!(ShellOutputSegment {
-    stream: crate::shell::OutputStream,
-    start_byte: u32,
-    end_byte: u32,
-});
-record!(ShellOutput {
-    execution_id: String,
-    text: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    segments: Vec<ShellOutputSegment>,
-    encoding: String,
-    cursor: String,
-    raw_bytes: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    oldest_sequence: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    stdout_start_offset: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    stderr_start_offset: Option<u64>,
-    output_complete: bool,
-    decode_errors: bool,
-    #[serde(default, skip_serializing_if = "is_false")]
-    tail_skipped: bool,
-    #[serde(default, skip_serializing_if = "is_false")]
-    decode_uncertain: bool,
-});
+pub use shellboy_protocol::shell_reply::{ShellOutput, ShellOutputSegment};
 record!(ShellWriteResult {
     bytes_written: u64,
     status: ShellWriteStatus,
