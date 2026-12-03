@@ -27,6 +27,7 @@ pub mod markdown;
 #[path = "presentation/markdown_links.rs"]
 pub mod markdown_links;
 pub mod original_page;
+pub mod pending_updates;
 pub mod render_text;
 pub mod selected_browser;
 pub mod selected_events;
