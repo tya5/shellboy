@@ -71,3 +71,34 @@ pub fn safe_watch_text(text: &str, chars: usize) -> String {
         .take(chars)
         .collect()
 }
+
+pub fn thread_display_times(threads: &[ThreadSummary]) -> Vec<ThreadDisplayTime> {
+    threads
+        .iter()
+        .map(|thread| {
+            let (date_time, time) = match chrono::DateTime::parse_from_rfc3339(&thread.updated_at) {
+                Ok(time) => {
+                    let local = time.with_timezone(&chrono::Local);
+                    (
+                        local.format("%m-%d %H:%M").to_string(),
+                        local.format("%H:%M").to_string(),
+                    )
+                }
+                Err(_) => (thread.updated_at.clone(), thread.updated_at.clone()),
+            };
+            ThreadDisplayTime {
+                thread_id: thread.thread_id.clone(),
+                raw_updated_at: thread.updated_at.clone(),
+                date_time,
+                time,
+            }
+        })
+        .collect()
+}
+
+pub fn limited_thread_titles(rows: &[ThreadSummary]) -> Vec<String> {
+    rows.iter()
+        .filter(|row| row.title_truncated)
+        .map(|row| row.thread_id.clone())
+        .collect()
+}
