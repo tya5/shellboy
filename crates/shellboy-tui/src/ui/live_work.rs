@@ -309,14 +309,7 @@ fn more_text(count: u64, capped: bool, language: UiLanguage) -> String {
         UiLanguage::Ja => format!("他{count}件以上"),
     }
 }
-#[derive(Clone, Debug)]
-pub struct LiveOutputPreview {
-    pub stdout: String,
-    pub stderr: String,
-    pub decode_uncertain: bool,
-    pub skipped: bool,
-    pub complete: bool,
-}
+pub use shellboy_tui::selected_preview::LiveOutputPreview;
 #[derive(Debug, Default)]
 pub(super) struct LiveWorkView {
     language: UiLanguage,

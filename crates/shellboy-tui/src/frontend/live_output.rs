@@ -192,51 +192,7 @@ impl Observation {
 }
 
 pub(super) async fn read(owner: &native_history::Owner<'_>, ticket: &Ticket) -> ReadResult {
-    use crate::protocol::{
-        ExecutionTarget, ShellDetails, ShellOutput, ShellReadArgs, ShellReadOwner, ShellState,
-    };
-    const LIMIT: usize = 4096;
-    let execution = &ticket.execution;
-    let shell: ShellDetails = owner
-        .call(Command::ShellGet(ExecutionTarget {
-            execution_id: execution.clone(),
-        }))
-        .await
-        .map_err(|error| error.to_string())?;
-    let run_id = shell
-        .run_id
-        .filter(|_| {
-            shell.execution_id == *execution && shell.thread_id.as_deref() == Some(&ticket.thread)
-        })
-        .ok_or_else(|| "Live output owner changed".to_owned())?;
-    let output: ShellOutput = owner
-        .call(Command::ShellRead(ShellReadArgs {
-            execution_id: execution.clone(),
-            expected_owner: Some(ShellReadOwner {
-                thread_id: ticket.thread.clone(),
-                run_id,
-            }),
-            tail: true,
-            segments: true,
-            cursor: None,
-            encoding: None,
-            limit_bytes: LIMIT as u32,
-        }))
-        .await
-        .map_err(|error| error.to_string())?;
-    let terminal = matches!(
-        shell.state,
-        ShellState::Exited | ShellState::Failed | ShellState::Stopped
-    );
-    let page = crate::tui_host::from_native_tail(execution, output, LIMIT, terminal)
-        .map_err(|error| error.to_string())?;
-    Ok(LiveOutputPreview {
-        stdout: page.stdout,
-        stderr: page.stderr,
-        decode_uncertain: page.decode_uncertain || page.decode_errors,
-        skipped: page.skipped,
-        complete: page.terminal && page.output_complete,
-    })
+    shellboy_tui::selected_preview::live_output(owner, &ticket.thread, &ticket.execution).await
 }
 
 #[cfg(test)]

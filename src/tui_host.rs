@@ -36,15 +36,6 @@ pub(crate) async fn wait_scoped_events(
         .await
 }
 
-pub(crate) fn from_native_tail(
-    execution: &str,
-    output: crate::protocol::ShellOutput,
-    limit: usize,
-    terminal: bool,
-) -> Result<shellboy_tui::selected_preview::PreviewPage, ApiError> {
-    shellboy_tui::selected_preview::from_native_tail::<Native>(execution, output, limit, terminal)
-}
-
 impl Host for Native {
     type Error = ApiError;
     type OperationId = crate::shared::operations::OperationId;
