@@ -14,6 +14,7 @@ pub mod host;
 #[path = "ui/i18n.rs"]
 pub mod i18n;
 mod input_decoder;
+pub mod input_recall;
 #[path = "frontend/live_output.rs"]
 pub mod live_output;
 #[path = "presentation/markdown.rs"]

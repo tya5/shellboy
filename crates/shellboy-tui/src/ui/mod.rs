@@ -161,12 +161,7 @@ pub enum ReceiptStatus {
     Cancelled,
     Completed,
 }
-#[derive(Clone, Debug)]
-pub struct RecalledPrompt {
-    pub ordinal: u64,
-    pub node_id: String,
-    pub text: String,
-}
+pub use shellboy_tui::input_recall::RecalledPrompt;
 pub use shellboy_tui::management_state::ManagementContext;
 /// Correlates a slash operation with its immutable UI input, never a core receipt.
 #[derive(Clone, Debug)]
