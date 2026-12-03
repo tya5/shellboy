@@ -5,6 +5,7 @@ pub mod activity_model;
 pub mod admission;
 #[path = "presentation/branch_marker.rs"]
 pub mod branch_marker;
+pub mod branch_panel;
 #[path = "presentation/compaction_marker.rs"]
 pub mod compaction_marker;
 pub mod composer;

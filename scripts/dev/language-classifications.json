@@ -6507,26 +6507,6 @@
     "reason": "Reviewed branch marker: Japanese side of a (current?, English?) match whose English arms are in the same match.",
     "source_tokens_sha256": "bb4b35f25abe62cae1ba3d1ecfe1ef77414c3eac98cf0669dc478d7cae914e88"
   },
-  "crates/shellboy-tui/src/ui/branches.rs:cfafaad8d2833cf9:1": {
-    "category": "a",
-    "reason": "Reviewed branch panel: Japanese side of a language match or if-else whose English branch is adjacent.",
-    "source_tokens_sha256": "f3f89705f3813b89007bb6d136c34737304328b3a7ddf70a450f1d4b7ad3d903"
-  },
-  "crates/shellboy-tui/src/ui/branches.rs:9f9a9a570e8c7988:1": {
-    "category": "a",
-    "reason": "Reviewed branch panel: Japanese side of a language match or if-else whose English branch is adjacent.",
-    "source_tokens_sha256": "7dbc535ae3b857541f116d455d2f190fcf8c7b9be2c72fba6d84d94446e08763"
-  },
-  "crates/shellboy-tui/src/ui/branches.rs:7c3fe5f7f01a3282:1": {
-    "category": "a",
-    "reason": "Reviewed branch panel: Japanese side of a language match or if-else whose English branch is adjacent.",
-    "source_tokens_sha256": "bb580974330ed09988d6a8252373a42cfd34735d0aed928ae634cb83a7fe1e2e"
-  },
-  "crates/shellboy-tui/src/ui/branches.rs:8ad7f589ba7df4f7:1": {
-    "category": "a",
-    "reason": "Reviewed branch panel: Japanese side of a language match or if-else whose English branch is adjacent.",
-    "source_tokens_sha256": "df204c439e086fd2facd4803c5d75bc92bffecdfcbb1b690774d31787602ca16"
-  },
   "src/shared/operations.rs:7510ff6a9cff0cb6:1": {
     "category": "a",
     "reason": "Operation label Japanese source for OperationId::ThreadArchive; the same-ID English arm is the brace-form `OperationId::ThreadArchive => { local!(language, ..., \"Conversation · Archive\") }` in operation_label_for (as ThreadRewind). No command value changes. Re-reviewed for S6a Thread spill policy: adding SpillPolicy to the operation catalogue invalidates the enclosing FIELD_SPECS/SPECS scope fingerprint; this unchanged Japanese literal remains UI-only under the existing bilingual catalogue projection. Re-reviewed for #327: AttachmentList now declares Limit and Cursor in operation metadata; the existing Japanese catalogue literals and bilingual UI projection are unchanged.",
@@ -6981,5 +6961,25 @@
     "category": "a",
     "reason": "ASCII separator variant paired with the legacy Japanese minute-window suffix; both are selected by terminal width in the Japanese-compatible helper. The UI-language-specific English helper emits \"{n}-minute window\". No saved limit value is localized or rewritten.",
     "source_tokens_sha256": "5b0ebbcf2eb9db115338922c7ddbc65c8b2646ae41a2f19a87d42a3e1729a458"
+  },
+  "crates/shellboy-tui/src/branch_panel.rs:cfafaad8d2833cf9:1": {
+    "category": "a",
+    "reason": "Reviewed branch panel: Japanese side of a language match or if-else whose English branch is adjacent.",
+    "source_tokens_sha256": "f3f89705f3813b89007bb6d136c34737304328b3a7ddf70a450f1d4b7ad3d903"
+  },
+  "crates/shellboy-tui/src/branch_panel.rs:9f9a9a570e8c7988:1": {
+    "category": "a",
+    "reason": "Reviewed branch panel: Japanese side of a language match or if-else whose English branch is adjacent.",
+    "source_tokens_sha256": "7dbc535ae3b857541f116d455d2f190fcf8c7b9be2c72fba6d84d94446e08763"
+  },
+  "crates/shellboy-tui/src/branch_panel.rs:7c3fe5f7f01a3282:1": {
+    "category": "a",
+    "reason": "Reviewed branch panel: Japanese side of a language match or if-else whose English branch is adjacent.",
+    "source_tokens_sha256": "bb580974330ed09988d6a8252373a42cfd34735d0aed928ae634cb83a7fe1e2e"
+  },
+  "crates/shellboy-tui/src/branch_panel.rs:8ad7f589ba7df4f7:1": {
+    "category": "a",
+    "reason": "Reviewed branch panel: Japanese side of a language match or if-else whose English branch is adjacent.",
+    "source_tokens_sha256": "df204c439e086fd2facd4803c5d75bc92bffecdfcbb1b690774d31787602ca16"
   }
 }
