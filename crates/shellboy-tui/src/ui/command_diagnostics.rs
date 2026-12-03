@@ -113,6 +113,49 @@ pub fn argument_help(
     }
 }
 
+pub fn global_argument_help(
+    spelling: &str,
+    label: &str,
+    meaning: &str,
+    language: UiLanguage,
+) -> String {
+    let rendered = match spelling {
+        "--data-dir" => Some(i18n::local!(
+            language,
+            "--data-dir | 所有者のデータパス: CLI指定、環境変数、TOML、OS既定の優先順です。TUIの所有者操作は現在の所有者へ固定されます。",
+            "--data-dir | Owner data path: CLI, environment, TOML, then OS default. TUI owner operations use the running owner."
+        )),
+        "--config" => Some(i18n::local!(
+            language,
+            "--config | 設定ファイル: CLI指定がOS既定より優先されます。config checkはそのファイルの既定接続を確認し、実行中の所有者設定は再起動時に反映します。",
+            "--config | Configuration file: CLI takes precedence over the OS default. config check inspects that file's default connection; owner settings change on restart."
+        )),
+        "--operation-id" => Some(i18n::local!(
+            language,
+            "--operation-id | この要求のoperation ID: 所有者操作の再送または照会要求の識別子です。execと独立config/docs/RAGでは使用できません。operation getの照会対象は--operationです。",
+            "--operation-id | This request's operation ID: Identifies an owner-operation resend or lookup. Not available for exec or standalone config/docs/RAG; operation get uses --operation for its target."
+        )),
+        "--db" => Some(i18n::local!(
+            language,
+            "--db | 独立RAGデータベース: 明示パス、未指定は解決済みDATA_DIR/rag.dbです。所有者の会話DBとは別です。",
+            "--db | Independent RAG database: An explicit path, or resolved DATA_DIR/rag.db when omitted. This is separate from the owner's conversation database."
+        )),
+        _ => None,
+    };
+    match rendered {
+        Some(message) => crate::text_width::glyphs::decorate(message),
+        None => {
+            let sep = crate::text_width::glyphs::separator();
+            match language {
+                UiLanguage::Ja => format!("{spelling}{sep}{label}: {meaning}"),
+                UiLanguage::En => {
+                    format!("{spelling}{sep}See CLI help for this option")
+                }
+            }
+        }
+    }
+}
+
 /// Render paths selected by the Core CLI catalogue, without importing it.
 pub fn operation_alias_help(
     paths: impl Iterator<Item = String>,

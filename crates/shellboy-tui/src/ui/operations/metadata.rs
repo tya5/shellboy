@@ -498,15 +498,17 @@ impl Form {
             "所有者・設定のパスは、このTUIを起動したときの選択に固定されています。",
             "Owner and configuration paths are fixed to the selection used to start this TUI."
         )));
-        for argument in crate::shared::operations::GLOBAL_ARGUMENTS {
-            lines.push(Line::from(global_argument_text(argument, language)));
-        }
-        if spec.route == Route::Rag {
-            lines.push(Line::from(global_argument_text(
-                &crate::shared::operations::RAG_DB_ARGUMENT,
+        let globals = crate::shared::operations::GLOBAL_ARGUMENTS.iter().chain(
+            (spec.route == Route::Rag).then_some(&crate::shared::operations::RAG_DB_ARGUMENT),
+        );
+        lines.extend(globals.map(|argument| {
+            Line::from(shellboy_tui::command_diagnostics::global_argument_help(
+                argument.spelling,
+                argument.label,
+                argument.meaning,
                 language,
-            )));
-        }
+            ))
+        }));
         lines.push(Line::from(match id.request_id_policy() {
             RequestIdPolicy::OwnerOperation => local!(
                 language,
@@ -2419,50 +2421,6 @@ pub(super) fn text_for(value: Text, language: crate::shared::startup::UiLanguage
     rendered
 }
 
-fn global_argument_text(
-    argument: &crate::shared::operations::GlobalArgument,
-    language: crate::shared::startup::UiLanguage,
-) -> String {
-    let rendered = match argument.spelling {
-        "--data-dir" => Some(local!(
-            language,
-            "--data-dir | 所有者のデータパス: CLI指定、環境変数、TOML、OS既定の優先順です。TUIの所有者操作は現在の所有者へ固定されます。",
-            "--data-dir | Owner data path: CLI, environment, TOML, then OS default. TUI owner operations use the running owner."
-        )),
-        "--config" => Some(local!(
-            language,
-            "--config | 設定ファイル: CLI指定がOS既定より優先されます。config checkはそのファイルの既定接続を確認し、実行中の所有者設定は再起動時に反映します。",
-            "--config | Configuration file: CLI takes precedence over the OS default. config check inspects that file's default connection; owner settings change on restart."
-        )),
-        "--operation-id" => Some(local!(
-            language,
-            "--operation-id | この要求のoperation ID: 所有者操作の再送または照会要求の識別子です。execと独立config/docs/RAGでは使用できません。operation getの照会対象は--operationです。",
-            "--operation-id | This request's operation ID: Identifies an owner-operation resend or lookup. Not available for exec or standalone config/docs/RAG; operation get uses --operation for its target."
-        )),
-        "--db" => Some(local!(
-            language,
-            "--db | 独立RAGデータベース: 明示パス、未指定は解決済みDATA_DIR/rag.dbです。所有者の会話DBとは別です。",
-            "--db | Independent RAG database: An explicit path, or resolved DATA_DIR/rag.db when omitted. This is separate from the owner's conversation database."
-        )),
-        _ => None,
-    };
-    match rendered {
-        Some(message) => crate::ui::text_width::glyphs::decorate(message),
-        None => {
-            let sep = crate::ui::text_width::glyphs::separator();
-            match language {
-                crate::shared::startup::UiLanguage::Ja => format!(
-                    "{}{sep}{}: {}",
-                    argument.spelling, argument.label, argument.meaning
-                ),
-                crate::shared::startup::UiLanguage::En => {
-                    format!("{}{sep}See CLI help for this option", argument.spelling)
-                }
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod paired_message_tests {
     use super::*;
@@ -2490,13 +2448,23 @@ mod paired_message_tests {
             .chain(std::iter::once(&crate::shared::operations::RAG_DB_ARGUMENT))
         {
             assert_eq!(
-                global_argument_text(argument, UiLanguage::Ja),
+                shellboy_tui::command_diagnostics::global_argument_help(
+                    argument.spelling,
+                    argument.label,
+                    argument.meaning,
+                    UiLanguage::Ja
+                ),
                 format!(
                     "{} | {}: {}",
                     argument.spelling, argument.label, argument.meaning
                 )
             );
-            let en = global_argument_text(argument, UiLanguage::En);
+            let en = shellboy_tui::command_diagnostics::global_argument_help(
+                argument.spelling,
+                argument.label,
+                argument.meaning,
+                UiLanguage::En,
+            );
             assert!(en.starts_with(argument.spelling), "{en}");
             assert!(en.is_ascii(), "{en}");
         }
