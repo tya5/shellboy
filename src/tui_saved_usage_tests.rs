@@ -1,16 +1,22 @@
-use super::*;
-use crate::presentation;
-use crate::ui::UiState;
-use crate::ui_update::UiUpdate;
+use crate::history::window_facts::usage::*;
 use crate::{app::DataOwner, control::Control};
 use serde_json::json;
+use shellboy_tui::history_node::UiNode;
+use shellboy_tui::history_observation::usage::apply_window;
+use shellboy_tui::presentation;
+use shellboy_tui::presentation::fields::{
+    ATTEMPT_CACHED_TOKENS as FIELD, ATTEMPT_ID as ATTEMPT, ATTEMPT_INPUT_BYTES as BYTES,
+    ATTEMPT_INPUT_TOKENS as TOKENS, NOT_RECORDED, NOT_REPORTED,
+};
+use shellboy_tui::ui::UiState;
+use shellboy_tui::ui_update::UiUpdate;
 
 fn requests(nodes: &[UiNode]) -> Vec<(usize, String)> {
     nodes
         .iter()
         .enumerate()
         .filter(|(_, node)| {
-            node.presentation.kind == crate::presentation::PresentationKind::Assistant
+            node.presentation.kind == shellboy_tui::presentation::PresentationKind::Assistant
                 && !node.presentation.provisional_stream
         })
         .map(|(index, node)| (index, node.node_id.clone()))
@@ -19,20 +25,12 @@ fn requests(nodes: &[UiNode]) -> Vec<(usize, String)> {
 
 /// The native install path: the owner's window readers, then client apply.
 async fn enrich(control: &Control, nodes: &mut [UiNode]) -> Result<(), crate::protocol::ApiError> {
-    crate::tui_runner::window_facts::apply_saved(
+    crate::tui_saved_window_fixture::apply_saved(
         control,
         nodes,
         shellboy_protocol::startup::UiLanguage::Ja,
     )
     .await
-}
-
-#[test]
-fn cached_usage_never_turns_missing_or_invalid_counts_into_zero() {
-    assert_eq!(cached_tokens(None), "未報告");
-    for count in [0, 12345, i64::MAX as u64] {
-        assert_eq!(cached_tokens(Some(count)), count.to_string());
-    }
 }
 
 fn node(id: &str) -> UiNode {
@@ -145,7 +143,7 @@ async fn history_usage_is_bound_to_exact_adopted_attempt_and_keeps_saved_json_un
     assert_eq!(field(&nodes[3], FIELD), Some("未報告"));
     use shellboy_protocol::startup::UiLanguage::En;
     assert_eq!(
-        crate::presentation::fields::attempt_label(FIELD, En),
+        shellboy_tui::presentation::fields::attempt_label(FIELD, En),
         Some("Cached input tokens (provider-reported)")
     );
     assert_eq!(field(&nodes[4], FIELD), Some("999"));
@@ -200,7 +198,7 @@ async fn history_usage_is_bound_to_exact_adopted_attempt_and_keeps_saved_json_un
     }
     let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 35)).unwrap();
     terminal
-        .draw(|frame| crate::ui::draw(frame, &mut ui))
+        .draw(|frame| shellboy_tui::ui::draw(frame, &mut ui))
         .unwrap();
     let screen = (0..35)
         .map(|y| {
@@ -240,7 +238,9 @@ fn render_details(ui: &mut UiState<crate::tui_terminal::Native>, nodes: Vec<UiNo
         ui.event(Event::Key(KeyEvent::new(key, KeyModifiers::NONE)));
     }
     let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(160, 35)).unwrap();
-    terminal.draw(|frame| crate::ui::draw(frame, ui)).unwrap();
+    terminal
+        .draw(|frame| shellboy_tui::ui::draw(frame, ui))
+        .unwrap();
     (0..35)
         .map(|y| {
             (0..160)

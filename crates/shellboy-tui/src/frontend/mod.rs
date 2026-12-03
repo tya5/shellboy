@@ -62,8 +62,6 @@ use crate::update_delivery::BufferedUpdates;
 use history_reader::{HistoryReader, Reply, WindowReply, WindowRequest};
 mod management;
 use crate::management_state;
-#[cfg(test)]
-mod recovery;
 mod refresh;
 mod selection;
 mod streaming;
@@ -71,14 +69,11 @@ mod streams;
 #[cfg(test)]
 use streaming::StreamBody;
 mod tools;
-#[cfg(test)]
-mod usage;
 use crate::{
     thread_patch::{limited_thread_titles, thread_display_times},
     watch_page,
 };
 mod watch_read;
-mod window_facts;
 
 use crate::i18n;
 use crate::ui_diagnostics;

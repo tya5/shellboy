@@ -1,21 +1,21 @@
 //! Owner-backed tests for saved recovery observations.
-use crate::history_node::UiNode;
-pub(super) use crate::history_observation::recovery::apply_window;
 use crate::{history::window_facts::recovery::*, protocol::ErrorCode};
+use shellboy_tui::history_node::UiNode;
+use shellboy_tui::history_observation::recovery::apply_window;
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::presentation;
     use crate::{app::DataOwner, control::Control};
     use serde_json::json;
+    use shellboy_tui::presentation;
 
     fn requests(nodes: &[UiNode]) -> Vec<(usize, String)> {
         nodes
             .iter()
             .enumerate()
             .filter(|(_, node)| {
-                node.presentation.kind == crate::presentation::PresentationKind::Event
+                node.presentation.kind == shellboy_tui::presentation::PresentationKind::Event
             })
             .map(|(index, node)| (index, node.node_id.clone()))
             .collect()
@@ -43,7 +43,7 @@ mod tests {
         nodes: &mut [UiNode],
         language: shellboy_protocol::startup::UiLanguage,
     ) -> Result<(), crate::protocol::ApiError> {
-        crate::tui_runner::window_facts::apply_saved(control, nodes, language).await
+        crate::tui_saved_window_fixture::apply_saved(control, nodes, language).await
     }
 
     async fn enrich(
@@ -255,5 +255,4 @@ mod tests {
 }
 
 #[cfg(test)]
-#[path = "recovery/batch_tests.rs"]
 mod batch_tests;
