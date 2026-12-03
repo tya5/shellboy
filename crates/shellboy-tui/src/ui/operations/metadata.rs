@@ -559,7 +559,10 @@ impl Form {
             Confirmation::StorageCollect => local!(language, "指定した保存データの種類について回収を要求します。保護された参照は既存の回収規則に従います。", "Request collection of the specified saved data. Existing rules protect referenced data."),
             Confirmation::ContextEditPreview => local!(language, "編集する保存範囲と保護された作業を確認します。", "Review the saved range to edit and protected work before continuing."),
         }));
-        lines.extend(crate::tui_host::operation_alias_help(id, language));
+        lines.extend(shellboy_tui::command_diagnostics::operation_alias_help(
+            crate::cli_catalogue::alias_paths(id),
+            language,
+        ));
         lines.push(Line::from(""));
         for term in [Term::Run, Term::Turn, Term::Message, Term::Execution] {
             lines.push(Line::from(text_for(term.text(), language)));

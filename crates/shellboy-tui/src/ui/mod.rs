@@ -3597,7 +3597,7 @@ impl UiState {
         self.active_view_mut().operation_notice = None;
         let thread_id = self.view().thread_id.clone();
         match command {
-            "/ask" => match crate::cli::ask_slash(argument) {
+            "/ask" => match crate::tui_host::ask_slash(argument) {
                 Ok(command) => self.execute_operation(command),
                 Err(error) => self.command_error(error.trim()),
             },
@@ -3608,7 +3608,7 @@ impl UiState {
                 ),
                 Err(error) => self.command_error(error.trim()),
             },
-            "/schedule" | "/service" => match crate::cli::scheduled_work_slash(&text[1..]) {
+            "/schedule" | "/service" => match crate::tui_host::scheduled_work_slash(&text[1..]) {
                 Ok(command) => self.execute_operation(command),
                 Err(error) => self.command_error(error.trim()),
             },
