@@ -466,3 +466,222 @@ async fn ordinary_thread_selection_and_explicit_usage_return_their_scoped_result
     send.try_send(UiAction::Quit).unwrap();
     finish_bridge(bridge, &incoming).await;
 }
+
+mod pinned_tool {
+    use crate::tui_attached_fixture::{finish_bridge, fixture, run_attached_fixture};
+    use shellboy_protocol::draft::ViewAnchor;
+    use shellboy_tui::{ui_action::UiAction, ui_update::UiUpdate};
+    async fn seed_pinned_tool_history(control: &std::sync::Arc<crate::control::Control>) {
+        control.store.database.call(|db|{
+        let tx=db.transaction()?;
+        tx.execute_batch("INSERT INTO model_attempt(kind,thread_id,id,turn_id,generation,selection_revision,profile_id,model_id,reasoning_epoch,state,input_manifest_json,started_at)VALUES('conversation',(SELECT thread_id FROM turn WHERE id='target-run'),'a','target-run',0,0,'fixture','fixture-model',0,'completed','{}','2026-11-24T00:00:00Z'); INSERT INTO tool_group(id,attempt_id,turn_id,state,created_at)VALUES('g','a','target-run','completed','2026-11-24T00:00:00Z'); INSERT INTO tool_call(group_id,call_id,ordinal,tool_name,arguments_json,state,operation_id)VALUES('g','call',0,'shell','{\"command\":\"tail -f /dev/null\"}','completed','execution'); INSERT INTO shell_execution(id,owner_run_id,turn_id,operation_id,state,cwd,shell_json,input_encoding,output_encoding,stdin_state,started_at)VALUES('execution','target-run','target-run','shell-operation','running','/','{}','UTF-8','UTF-8','closed','2026-11-24T00:00:00Z');")?;
+        crate::history::append_node(&tx,"thread","call-node",Some("target-run"),"assistant_response",&serde_json::json!({"group_id":"g","output":[{"type":"function_call","name":"shell","call_id":"call","arguments":"{\"command\":\"tail -f /dev/null\"}"}]}),"2026-11-24T00:00:00Z")?;
+        for i in 0..60 {crate::history::append_node(&tx,"thread",&format!("speech-{i}"),Some("target-run"),"assistant_response",&serde_json::json!({"text":format!("saved answer {i}")}),"2026-11-24T00:00:00Z")?;}
+        tx.commit()?;Ok(())
+    }).await.unwrap();
+    }
+
+    fn request_pinned_tool_navigation(
+        ui: &mut shellboy_tui::ui::UiState<crate::tui_terminal::Native>,
+    ) -> Vec<UiAction<crate::client_operation::ClientOperation>> {
+        use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+        let first = ui
+            .view()
+            .nodes()
+            .first()
+            .expect("initial history body completed");
+        let anchor = ViewAnchor {
+            node_id: Some(first.node_id.clone()),
+            char_offset: first.base_char_offset,
+        };
+        assert!(ui.view().first_ordinal > 0);
+        ui.view_mut().navigation.select_reading();
+        ui.view_mut().navigation.anchor = anchor;
+        // Use the actual navigation owner: it registers scroll.request/view_revision
+        // before dispatch. A handcrafted LoadHistoryWindow lacks that read fence.
+        let actions = ui.event(Event::Key(KeyEvent::new(
+            KeyCode::PageUp,
+            KeyModifiers::NONE,
+        )));
+        assert_eq!(
+            actions
+                .iter()
+                .filter(|a| matches!(a, UiAction::LoadHistoryWindow { .. }))
+                .count(),
+            1
+        );
+        actions
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn changed_refreshes_a_pinned_tool_outside_the_latest_fifty_nodes_without_reloading_its_body()
+     {
+        use crate::protocol::Command;
+        use shellboy_tui::ui::UiState;
+        let (root, owner, control, server) = fixture().await;
+        seed_pinned_tool_history(&control).await;
+        let mut ui =
+            UiState::<crate::tui_terminal::Native>::new(&control.store.config, root.path().into());
+        let (sender, receiver) =
+            shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(32);
+        let (updates, incoming) = std::sync::mpsc::sync_channel(128);
+        let bridge = tokio::spawn(run_attached_fixture(
+            control.clone(),
+            receiver,
+            updates,
+            root.path().into(),
+            owner,
+            server,
+        ));
+        for action in ui.select_thread("thread".into()) {
+            sender.try_send(action).unwrap();
+        }
+        let mut initial_history_reads = 0;
+        crate::test_watchdog::watchdog(
+        "changed refreshes a pinned tool outside the latest fifty nodes without reloading its body",
+        async {
+            loop {
+                while let Ok(update) = incoming.try_recv() {
+                    initial_history_reads += usize::from(
+                        matches!(&update,UiUpdate::History{thread_id,..} if thread_id=="thread"),
+                    );
+                    ui.apply(update);
+                    for action in ui.take_deferred_actions() {
+                        sender.try_send(action).unwrap();
+                    }
+                }
+                if initial_history_reads > 0
+                    && ui.view().total_nodes == 61
+                    && !ui.view().navigation.is_loading()
+                {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        },
+    )
+    .await
+    .unwrap();
+        for action in request_pinned_tool_navigation(&mut ui) {
+            sender.try_send(action).unwrap();
+        }
+        let mut required_window_reads = 0;
+        crate::test_watchdog::watchdog("changed refreshes a pinned tool outside the latest fifty nodes without reloading its body", async {
+        loop {
+            while let Ok(update) = incoming.try_recv() {
+                required_window_reads+=usize::from(matches!(&update,UiUpdate::HistoryWindow{nodes,..} if nodes.iter().any(|n|n.node_id=="call-node")));
+                ui.apply(update);
+                for action in ui.take_deferred_actions() {
+                    sender.try_send(action).unwrap();
+                }
+            }
+            if ui
+                .view()
+                .nodes()
+                .iter()
+                .any(|node| node.node_id == "call-node")
+            {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+        assert!(
+            required_window_reads > 0,
+            "the requested source window must complete, not just a metadata notification"
+        );
+        // Pin only after the required history read has actually supplied the node.
+        ui.view_mut().navigation.anchor = ViewAnchor {
+            node_id: Some("call-node".into()),
+            char_offset: 0,
+        };
+        let original = ui
+            .view()
+            .nodes()
+            .iter()
+            .find(|node| node.node_id == "call-node")
+            .unwrap()
+            .clone();
+        assert_eq!(
+            original.presentation.blocks[0]
+                .tool
+                .as_ref()
+                .unwrap()
+                .current_state
+                .as_deref(),
+            Some("running_current")
+        );
+        control
+            .store
+            .database
+            .call(|db| {
+                db.execute(
+                    "UPDATE shell_execution SET state='exited',exit_code=0 WHERE id='execution'",
+                    [],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        // A real RunStop completion emits canonical Changed. No history reload
+        // is requested after it; the already-exited shell remains terminal.
+        let response = control
+            .request(crate::protocol::Request::new(
+                control.store.operation_epoch.mint(),
+                Command::RunStop(shellboy_protocol::execution::RunStopTarget::exact(
+                    "target-run".into(),
+                )),
+            ))
+            .await;
+        assert!(response.ok, "{response:?}");
+        crate::test_watchdog::watchdog(
+        "changed refreshes a pinned tool outside the latest fifty nodes without reloading its body",
+        async {
+            loop {
+                while let Ok(update) = incoming.try_recv() {
+                    ui.apply(update);
+                    for action in ui.take_deferred_actions() {
+                        sender.try_send(action).unwrap();
+                    }
+                }
+                if ui
+                    .view()
+                    .nodes()
+                    .iter()
+                    .find(|node| node.node_id == "call-node")
+                    .unwrap()
+                    .presentation
+                    .blocks[0]
+                    .tool
+                    .as_ref()
+                    .unwrap()
+                    .current_state
+                    .as_deref()
+                    == Some("exited")
+                {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        },
+    )
+    .await
+    .unwrap();
+        let refreshed = ui
+            .view()
+            .nodes()
+            .iter()
+            .find(|node| node.node_id == "call-node")
+            .unwrap();
+        assert_eq!(refreshed.text, original.text);
+        assert_eq!(refreshed.base_char_offset, original.base_char_offset);
+        assert_eq!(
+            ui.view().navigation.anchor.node_id.as_deref(),
+            Some("call-node")
+        );
+        sender.try_send(UiAction::Quit).unwrap();
+        finish_bridge(bridge, &incoming).await;
+    }
+}
