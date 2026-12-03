@@ -1,6 +1,6 @@
 //! Typed selected History replies; construction and admission remain in Core.
 use crate::{
-    command_args::ShellReadOwner,
+    command_args::{HistoryRecallAnchor, ShellReadOwner},
     execution::ExecutionContext,
     history_display::HistoryDisplayPage,
     notification::NotificationDescriptor,
@@ -357,3 +357,21 @@ record!(HistorySnippet {
 });
 
 record!(HistoryBody { #[serde(default, skip_serializing_if = "Option::is_none")] display: Option<HistoryDisplayPage>, context: ExecutionContext, provenance: NodeProvenance, node_id: String, #[serde(default, skip_serializing_if = "Option::is_none")] fingerprint: Option<String>, kind: String, text: String, source_node_ids: Vec<String>, previous_node_ids: Vec<String>, next_node_ids: Vec<String>, #[serde(default, skip_serializing_if = "Option::is_none")] next_cursor: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] tombstone_reason: Option<String> });
+
+record!(HistoryRecalledInput {
+    ordinal: u64,
+    node_id: String,
+    text: String
+});
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum HistoryRecallResult {
+    Found {
+        input: HistoryRecalledInput,
+    },
+    NotInWindow {
+        boundary: HistoryRecallAnchor,
+        revision: u64,
+    },
+    End,
+}
