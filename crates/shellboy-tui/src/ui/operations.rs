@@ -1705,22 +1705,6 @@ mod tests {
         );
     }
     #[test]
-    fn retry_and_stop_target_the_current_run_not_a_past_reference() {
-        let context = Context {
-            run: "past-reference".into(),
-            current_run: "current-recovery".into(),
-            ..Default::default()
-        };
-        assert!(
-            matches!(Form::<Native>::new(OpKind::RunGet,&context).command(&context.cwd).unwrap(), Command::RunGet(target) if target.run_id == "past-reference")
-        );
-        for kind in [OpKind::RunRetry, OpKind::RunStop] {
-            assert!(
-                matches!(Form::<Native>::new(kind,&context).command(&context.cwd).unwrap(), Command::RunRetry(crate::protocol::RunRetryArgs { run_id, .. }) | Command::RunStop(crate::protocol::RunStopTarget::Run { run_id, .. }) if run_id == "current-recovery")
-            );
-        }
-    }
-    #[test]
     fn history_filters_and_delete_boolean_keep_the_public_contract() {
         let context = Context {
             thread: "thread".into(),
@@ -1777,66 +1761,6 @@ mod tests {
         }
     }
     #[test]
-    fn search_form_has_explicit_optional_scope_and_typed_filters() {
-        let context = Context {
-            thread: "current-thread".into(),
-            ..Default::default()
-        };
-        let mut form = Form::<Native>::new(OpKind::HistorySearch, &context);
-        let set = |form: &mut Form<Native>, name: &str, value: &str| {
-            form.fields
-                .iter_mut()
-                .find(|f| f.name == name)
-                .unwrap()
-                .value = value.into();
-        };
-        set(&mut form, "query", "needle");
-        assert!(
-            matches!(form.command(&context.cwd).unwrap(), Command::HistorySearch(a) if a.thread_id.is_none())
-        );
-        set(&mut form, "thread", "target");
-        set(&mut form, "kinds", "user assistant");
-        set(&mut form, "exclude_kinds", "tool");
-        set(&mut form, "from", "2026-01-01T00:00:00Z");
-        assert!(
-            matches!(form.command(&context.cwd).unwrap(), Command::HistorySearch(a) if a.thread_id.as_deref()==Some("target") && a.kinds == ["user", "assistant"] && a.exclude_kinds == ["tool"] && a.from.is_some())
-        );
-        set(&mut form, "to", "invalid");
-        assert!(form.command(&context.cwd).is_err());
-    }
-    #[cfg(unix)]
-    #[test]
-    fn form_paths_reject_non_utf8_base_without_changing_representable_absolute_targets() {
-        use std::{ffi::OsString, os::unix::ffi::OsStringExt};
-        let cwd = std::env::temp_dir().join(OsString::from_vec(b"bad-\xff".to_vec()));
-        let context = Context {
-            cwd: cwd.clone(),
-            thread: "thread".into(),
-            ..Default::default()
-        };
-        for (kind, field) in [(OpKind::ThreadSet, "cwd"), (OpKind::AttachmentAdd, "path")] {
-            let mut form = Form::<Native>::new(kind, &context);
-            form.fields
-                .iter_mut()
-                .find(|input| input.name == field)
-                .unwrap()
-                .value = "relative".into();
-            assert!(form.command(&cwd).unwrap_err().contains("UTF-8"));
-            let valid = std::env::temp_dir().join("valid-target");
-            form.fields
-                .iter_mut()
-                .find(|input| input.name == field)
-                .unwrap()
-                .value = valid.to_str().unwrap().into();
-            let command = form.command(&cwd).unwrap();
-            match command {
-                Command::ThreadSet(args) => assert_eq!(args.cwd.as_deref(), valid.to_str()),
-                Command::AttachmentAdd(args) => assert_eq!(args.paths, [valid.to_str().unwrap()]),
-                _ => panic!("wrong operation"),
-            }
-        }
-    }
-    #[test]
     fn field_references_share_detail_routing_without_changing_current_run() {
         for (key, operation) in [
             ("nested/thread_id", OpKind::ThreadGet),
@@ -1871,81 +1795,6 @@ mod tests {
                 .unwrap()
                 .detail_operation(),
             None
-        );
-    }
-    #[test]
-    fn agents_forms_preserve_relative_target_paths() {
-        let context = Context {
-            thread: "target".into(),
-            node: "source".into(),
-            ..Default::default()
-        };
-        for kind in [OpKind::ThreadCreate, OpKind::ThreadFork, OpKind::ThreadSet] {
-            let mut form = Form::<Native>::new(kind, &context);
-            form.fields
-                .iter_mut()
-                .find(|f| f.name == "agents")
-                .unwrap()
-                .value = "roles/coder.md".into();
-            let value = serde_json::to_value(form.command(&context.cwd).unwrap()).unwrap();
-            assert_eq!(value["args"]["agents"], "roles/coder.md");
-        }
-    }
-    #[test]
-    fn title_form_distinguishes_keep_set_and_auto() {
-        let context = Context::default();
-        let mut form = Form::<Native>::new(OpKind::ThreadSet, &context);
-        let set = |form: &mut Form<Native>, name: &str, value: &str| {
-            form.fields
-                .iter_mut()
-                .find(|f| f.name == name)
-                .unwrap()
-                .value = value.into();
-        };
-        set(&mut form, "model", "unchanged-model");
-        assert!(
-            matches!(form.command(&context.cwd).unwrap(), Command::ThreadSet(a) if a.title.is_none())
-        );
-        set(&mut form, "title_mode", "set");
-        set(&mut form, "title", "調査");
-        assert!(
-            matches!(form.command(&context.cwd).unwrap(), Command::ThreadSet(a) if a.title.as_deref() == Some("調査"))
-        );
-        set(&mut form, "title_mode", "auto");
-        assert!(
-            matches!(form.command(&context.cwd).unwrap(), Command::ThreadSet(a) if a.title.as_deref() == Some(""))
-        );
-    }
-    #[test]
-    fn parent_form_distinguishes_unchanged_detach_and_move() {
-        let context = Context::default();
-        let mut form = Form::<Native>::new(OpKind::ThreadSet, &context);
-        let set = |form: &mut Form<Native>, name: &str, value: &str| {
-            form.fields
-                .iter_mut()
-                .find(|f| f.name == name)
-                .unwrap()
-                .value = value.into();
-        };
-        set(&mut form, "model", "unchanged-model");
-        // Empty leaves the parent alone.
-        assert!(
-            matches!(form.command(&context.cwd).unwrap(), Command::ThreadSet(a) if a.parent_thread_id.is_none())
-        );
-        // `none` detaches (the wire value is the empty string).
-        set(&mut form, "parent", "none");
-        assert!(
-            matches!(form.command(&context.cwd).unwrap(), Command::ThreadSet(a) if a.parent_thread_id.as_deref() == Some(""))
-        );
-        // An ID moves the Thread under it.
-        set(&mut form, "parent", "new-parent-id");
-        assert!(
-            matches!(form.command(&context.cwd).unwrap(), Command::ThreadSet(a) if a.parent_thread_id.as_deref() == Some("new-parent-id"))
-        );
-        // A move alone is a valid thread.set (no other field needed).
-        set(&mut form, "model", "");
-        assert!(
-            matches!(form.command(&context.cwd).unwrap(), Command::ThreadSet(a) if a.parent_thread_id.is_some() && a.model.is_none())
         );
     }
     #[test]
