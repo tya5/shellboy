@@ -109,13 +109,14 @@ impl<H: Host> UiState<H> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::test_host::{Facts, TestHost};
     use crossterm::event::{MouseEvent, MouseEventKind};
     use ratatui::{Terminal, backend::TestBackend};
-    fn paint(ui: &mut UiState, width: u16, height: u16) {
+    fn paint(ui: &mut UiState<TestHost>, width: u16, height: u16) {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         terminal.draw(|frame| draw(frame, ui)).unwrap();
     }
-    fn wheel(ui: &mut UiState, kind: MouseEventKind, x: u16, y: u16) {
+    fn wheel(ui: &mut UiState<TestHost>, kind: MouseEventKind, x: u16, y: u16) {
         assert!(
             ui.event(Event::Mouse(MouseEvent {
                 kind,
@@ -127,14 +128,14 @@ mod tests {
             "wheel must not submit domain actions"
         );
     }
-    fn inside(ui: &UiState) -> (u16, u16) {
+    fn inside(ui: &UiState<TestHost>) -> (u16, u16) {
         let bounds = ui.popup_paint.unwrap().2;
         (bounds.body.x, bounds.body.y)
     }
     #[test]
     fn help_wheel_uses_painted_outer_only_edges_resize_and_f2_are_clean() {
         for (width, height) in [(80, 24), (140, 40), (24, 10)] {
-            let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+            let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
             ui.insert("unsent draft", false);
             ui.show_help(crate::help_page::Page::info(
                 "Fixture",
@@ -179,7 +180,7 @@ mod tests {
     }
     #[test]
     fn replacement_reader_empty_list_confirmation_and_shutdown_keep_owner_and_no_action_rules() {
-        let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         ui.management.open_text(ManagementView {
             title: "old".into(),
             text: "old\n".repeat(100),
@@ -231,7 +232,7 @@ mod tests {
     }
     #[test]
     fn queue_and_structured_management_wheel_move_selection_without_execution() {
-        let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         ui.queue_popup.visible = true;
         ui.queue_popup.archives = Some(
             (0..30)
@@ -268,7 +269,7 @@ mod tests {
     }
     #[test]
     fn help_and_confirmation_remain_scrollable_across_repaints_and_resize() {
-        let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         ui.show_help(crate::help_page::Page::info(
             "Fixture",
             "source",
@@ -307,7 +308,7 @@ mod tests {
     }
     #[test]
     fn confirmation_replacement_retires_the_prior_paint_and_prior_source_cache() {
-        let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         ui.set_confirmation(Confirmation::Index {
             command: Command::IndexStatus(Default::default()),
             attempt: 1,

@@ -1,7 +1,5 @@
 //! Pending replies for the active Thread, separated by the existing person/model marks.
 use super::*;
-#[cfg(test)]
-use crate::client_operation::ClientOperation;
 use crate::queue_model::ReplyTarget;
 use crate::region::{RegionHit, RegionLayout, RegionRow};
 use crate::ui::text_width::glyphs;
@@ -209,13 +207,16 @@ impl<H: Host> UiState<H> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::test_host::{Facts, TestHost};
 
     #[test]
     fn empty_and_mixed_reply_region_uses_existing_marks() {
         assert_eq!(height(20, false, 1, 0), 0);
         assert_eq!(height(20, false, 1, 1), 3);
-        let mut view =
-            crate::ui::new_thread_view(&Config::default(), std::path::PathBuf::from("/tmp"));
+        let mut view = crate::ui::new_thread_view::<TestHost>(
+            &Facts::default(),
+            std::path::PathBuf::from("/tmp"),
+        );
         view.pending_messages.awaiting_replies = vec![
             ReplyTarget {
                 message_id: "h".into(),

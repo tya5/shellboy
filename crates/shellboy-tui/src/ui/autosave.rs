@@ -1,12 +1,6 @@
 //! UI-owned save responsibility: lightweight signatures, bounded work per turn.
 use super::*;
-#[cfg(test)]
-use crate::client_operation::ClientOperation;
 use crate::draft_autosave::Signature;
-#[cfg(test)]
-use crate::protocol::ApiError;
-#[cfg(test)]
-use crate::shared::content_filter::ContentFilterFacts;
 use crate::ui_action::UiAction;
 use crate::ui_update::UiUpdate;
 #[cfg(test)]
@@ -138,7 +132,8 @@ impl<H: Host> UiState<H> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn text(action: &UiAction<ClientOperation>) -> (&str, &str) {
+    use crate::ui::test_host::{Facts, TestHost};
+    fn text(action: &UiAction<std::convert::Infallible>) -> (&str, &str) {
         let UiAction::SaveDraft {
             thread_id, draft, ..
         } = action
@@ -149,7 +144,7 @@ mod tests {
     }
     #[test]
     fn inactive_rejection_and_late_failure_retry_current_snapshot_without_editing_active_input() {
-        let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         ui.select_thread("first".into());
         ui.insert("older", false);
         let first_key = ui.active.clone();
@@ -182,7 +177,7 @@ mod tests {
     }
     #[test]
     fn dirty_ids_are_finite_fair_and_unchanged_signatures_do_not_copy_again() {
-        let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         for i in 0..25 {
             ui.select_thread(format!("thread-{i}"));
             ui.insert("本文", false);
@@ -217,7 +212,7 @@ mod tests {
     }
     #[test]
     fn unresolved_empty_placeholder_is_not_a_new_draft_but_edits_remain_saveable() {
-        let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         ui.select_thread("not-read-yet".into());
         assert!(ui.save_requests().is_empty());
         assert!(ui.persist_all().is_empty());
@@ -228,13 +223,12 @@ mod tests {
     }
     #[tokio::test]
     async fn full_admission_keeps_inactive_save_responsibility_until_next_opportunity() {
-        let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         ui.select_thread("first".into());
         ui.insert("first", false);
         ui.select_thread("second".into());
         ui.insert("second", false);
-        let (sender, mut receiver) =
-            crate::action_channel::channel::<crate::client_operation::ClientOperation>(1);
+        let (sender, mut receiver) = crate::action_channel::channel::<std::convert::Infallible>(1);
         sender
             .try_send(UiAction::RenderWidth { width: 80 })
             .unwrap();

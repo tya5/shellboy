@@ -1,9 +1,5 @@
 //! Synchronous UI notification admission; no I/O or waiting for a producer.
 use super::*;
-#[cfg(test)]
-use crate::protocol::ApiError;
-#[cfg(test)]
-use crate::shared::content_filter::ContentFilterFacts;
 use crate::ui_update::UiUpdate;
 const MAX_UPDATES: usize = 32;
 const UPDATE_BUDGET: Duration = Duration::from_millis(4);
@@ -54,7 +50,8 @@ impl<H: Host> UiState<H> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn history(ui: &UiState, sequence: usize) -> UiUpdate<ApiError, ContentFilterFacts> {
+    use crate::ui::test_host::{Facts, TestHost};
+    fn history(ui: &UiState<TestHost>, sequence: usize) -> UiUpdate<std::convert::Infallible, ()> {
         UiUpdate::History {
             pending: Default::default(),
             read_revision: 0,
@@ -76,7 +73,7 @@ mod tests {
     }
     #[test]
     fn status_flood_keeps_input_opportunities_without_any_history_retention_scan() {
-        let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         ui.select_thread("thread".into());
         let before = ui.retention_passes;
         let (send, recv) = std::sync::mpsc::sync_channel(128);
@@ -98,7 +95,7 @@ mod tests {
     }
     #[test]
     fn body_batch_trims_once_and_single_apply_keeps_the_immediate_budget_contract() {
-        let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         ui.select_thread("thread".into());
         let (send, recv) = std::sync::mpsc::sync_channel(128);
         for i in 0..64 {
@@ -114,7 +111,7 @@ mod tests {
     }
     #[test]
     fn inactive_payloads_are_trimmed_before_the_batch_returns_an_input_opportunity() {
-        let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         ui.select_thread("thread".into());
         let mut notifications = Vec::new();
         for i in 0..32 {
@@ -126,7 +123,7 @@ mod tests {
                 .values()
                 .any(|view| view.thread_id.as_deref() == Some("thread"))
         );
-        ui.config.cache.body_bytes = 0;
+        ui.config.body_cache_bytes = 0;
         let (send, recv) = std::sync::mpsc::sync_channel(32);
         for update in notifications {
             send.send(update).unwrap();
@@ -144,7 +141,7 @@ mod tests {
     }
     #[test]
     fn elapsed_budget_yields_after_one_update_and_closed_input_still_stops() {
-        let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         let (send, recv) = std::sync::mpsc::sync_channel(2);
         send.send(UiUpdate::Status {
             thread_id: None,
@@ -168,9 +165,10 @@ mod tests {
 #[cfg(test)]
 mod committed_delivery_tests {
     use super::*;
+    use crate::ui::test_host::{Facts, TestHost};
     #[test]
     fn commit_at_the_update_boundary_keeps_paid_text_until_canonical_delivery() {
-        let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         ui.select_thread("thread".into());
         let generation = ui.view().generation;
         ui.apply(UiUpdate::Stream {
@@ -235,9 +233,10 @@ mod committed_delivery_tests {
 #[cfg(test)]
 mod committed_source_tests {
     use super::*;
+    use crate::ui::test_host::{Facts, TestHost};
     #[test]
     fn metadata_only_history_and_late_settled_keep_paid_source_until_body_arrives() {
-        let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         ui.select_thread("thread".into());
         let generation = ui.view().generation;
         ui.apply(UiUpdate::Stream {

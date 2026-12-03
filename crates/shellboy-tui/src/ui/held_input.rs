@@ -1,7 +1,5 @@
 //! Saved input presentation. Receipt admission, source loading and I/O stay outside.
 use super::*;
-#[cfg(test)]
-use crate::client_operation::ClientOperation;
 use crate::presentation::rows::RowKind;
 use crate::queue_model::PendingMessage;
 use crate::region::{RegionHit, RegionLayout};
@@ -424,6 +422,7 @@ impl<H: Host> UiState<H> {
 mod tests {
     use super::*;
     use crate::queue_model::PendingMessages;
+    use crate::ui::test_host::{Facts, TestHost};
     use ratatui::{Terminal, backend::TestBackend};
 
     fn item(id: &str) -> PendingMessage {
@@ -443,8 +442,8 @@ mod tests {
             expect_reply: false,
         }
     }
-    fn ui() -> UiState {
-        let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+    fn ui() -> UiState<TestHost> {
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         ui.select_thread("thread".into());
         ui.active_view_mut().pending_messages = PendingMessages {
             items: vec![item("a"), item("b"), item("c"), item("d")],
@@ -457,7 +456,11 @@ mod tests {
     fn key(code: KeyCode) -> KeyEvent {
         KeyEvent::new(code, KeyModifiers::NONE)
     }
-    fn screen(view: &ThreadView, width: u16, language: UiLanguage) -> ratatui::buffer::Buffer {
+    fn screen(
+        view: &ThreadView<TestHost>,
+        width: u16,
+        language: UiLanguage,
+    ) -> ratatui::buffer::Buffer {
         let mut terminal = Terminal::new(TestBackend::new(width, 5)).unwrap();
         terminal
             .draw(|frame| draw(frame, frame.area(), view, language))
@@ -472,7 +475,7 @@ mod tests {
         ui.key(key(KeyCode::BackTab));
         assert!(!ui.view().held_input.active);
         assert_eq!(ui.region_owner, RegionOwner::Live);
-        ui.config.ui.newline_keys.push("BackTab".into());
+        ui.config.newline_keys.push("BackTab".into());
         ui.key(key(KeyCode::BackTab));
         assert_eq!(ui.view().draft.text, "\n");
         assert!(!ui.view().held_input.active);
