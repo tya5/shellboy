@@ -390,7 +390,7 @@ mod language_tests {
                 let mut config = Facts::default();
                 config.language = language;
                 let mut ui = UiState::<TestHost>::new(&config, std::env::temp_dir());
-                assert!(crate::ui::valid_draft(&draft));
+                assert!(crate::ui::valid_draft::<TestHost>(&draft));
                 draft.cursor = draft.text.len();
                 ui.view_mut().draft = draft.clone();
                 let actions = ui.event(Event::Key(KeyEvent::new(

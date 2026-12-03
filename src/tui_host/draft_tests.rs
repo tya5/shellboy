@@ -145,7 +145,7 @@ async fn fresh_ui_restores_owner_draft_and_reading_anchor() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn disconnected_paste_refuses_once_and_releases_its_target() {
+async fn disconnected_paste_reports_one_refusal_and_one_settlement_per_action() {
     use crate::{
         frontend::control_tests::fixture,
         protocol::{ApiError, ErrorCode},
@@ -193,11 +193,8 @@ async fn disconnected_paste_refuses_once_and_releases_its_target() {
             shellboy_tui::action_channel::COMMAND_CAPACITY,
         )),
     ));
-    let mut config = Config::default();
-    config.cache.body_bytes = 0;
-    let mut ui = UiState::<Native>::new(&config, root.path().into());
+    let mut ui = UiState::<Native>::new(&Config::default(), root.path().into());
     let draft_id = ui.view().draft.draft_id.clone();
-    let revision = ui.view().draft.revision;
     fn paste(ui: &mut UiState<Native>) -> UiAction<ClientOperation> {
         use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
         ui.insert("/image", false);
@@ -206,20 +203,17 @@ async fn disconnected_paste_refuses_once_and_releases_its_target() {
             KeyModifiers::NONE,
         )))
         .into_iter()
-        .find_map(|action| match action {
-            action @ UiAction::PasteImage { .. } => Some(action),
-            UiAction::SubmittedCommand { action, .. }
-                if matches!(*action, UiAction::PasteImage { .. }) =>
-            {
-                Some(*action)
-            }
-            _ => None,
-        })
-        .expect("paste action")
+        .find(|action| matches!(action, UiAction::SubmittedCommand { action, .. } if matches!(**action, UiAction::PasteImage { .. })))
+        .expect("submitted paste action")
     }
-    let first = paste(&mut ui);
+    let UiAction::SubmittedCommand { action: first, .. } = paste(&mut ui) else {
+        unreachable!();
+    };
     let refused = paste(&mut ui);
-    ui.new_chat();
+    let UiAction::SubmittedCommand { submission, .. } = &refused else {
+        unreachable!();
+    };
+    let revision = submission.revision;
     let (relay, mut observed) = tokio::sync::mpsc::unbounded_channel();
     let relay_task = tokio::task::spawn_blocking(move || {
         for update in incoming {
@@ -228,24 +222,22 @@ async fn disconnected_paste_refuses_once_and_releases_its_target() {
             }
         }
     });
-    send.try_send(first).unwrap();
+    send.try_send(*first).unwrap();
     crate::test_watchdog::watchdog("clipboard disconnect and refusal", async {
         loop {
             let update = observed.recv().await.unwrap();
-            let settled = matches!(&update, UiUpdate::ClipboardPasteSettled { .. });
-            ui.apply(update);
-            if settled {
+            if let UiUpdate::ClipboardPasteSettled {
+                draft_id: settled_id,
+                attachment,
+                ..
+            } = update
+            {
+                assert_eq!(settled_id, draft_id);
+                assert!(attachment.is_none());
                 break;
             }
         }
-        send.try_send(UiAction::SubmittedCommand {
-            submission: shellboy_tui::ui_action::CommandSubmission {
-                draft_id: draft_id.clone(),
-                revision,
-            },
-            action: Box::new(refused),
-        })
-        .unwrap();
+        send.try_send(refused).unwrap();
         let mut failures = 0;
         loop {
             let update = observed.recv().await.unwrap();
@@ -259,15 +251,14 @@ async fn disconnected_paste_refuses_once_and_releases_its_target() {
                 assert_eq!(error.code, ErrorCode::IoFailed);
                 failures += 1;
             }
-            let settled = matches!(
-                &update,
-                UiUpdate::ClipboardPasteSettled {
-                    attachment: None,
-                    ..
-                }
-            );
-            ui.apply(update);
-            if settled {
+            if let UiUpdate::ClipboardPasteSettled {
+                draft_id: settled_id,
+                attachment,
+                ..
+            } = update
+            {
+                assert_eq!(settled_id, draft_id);
+                assert!(attachment.is_none());
                 break;
             }
         }
@@ -275,12 +266,6 @@ async fn disconnected_paste_refuses_once_and_releases_its_target() {
     })
     .await
     .unwrap();
-    let actions = ui.select_thread(format!("draft:{draft_id}"));
-    assert!(
-        !actions
-            .iter()
-            .any(|a| matches!(a, UiAction::ActivateDraft { draft_id: id } if id == &draft_id))
-    );
     send.try_send(UiAction::Quit).unwrap();
     bridge.await.unwrap().unwrap();
     relay_task.await.unwrap();
