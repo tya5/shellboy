@@ -2,7 +2,7 @@
 //! observation with its display extents and queue, and the bounded pinned
 //! tool nodes' facts from the same observation.
 use super::*;
-use crate::protocol::ApiError;
+#[cfg(test)]
 use crate::tui_host::SelectedOwner;
 #[cfg(test)]
 use crate::{frontend::activity, shared::content_filter::ContentFilterFacts};
@@ -29,12 +29,12 @@ pub(super) struct Query {
 /// Pinned tool nodes outside the window share its observation, at most 128.
 const TOOL_SCOPE_NODES: usize = 128;
 
-struct Current {
+struct Current<F> {
     details: ThreadDetails,
     page: Page,
     before_cursor: Option<String>,
     received: Option<received::Prepared>,
-    activity: ActivityProjection,
+    activity: ActivityProjection<F>,
     context_usage: ContextUsage,
     tool_scope: Option<ToolObservation>,
 }
@@ -52,21 +52,21 @@ fn reported_context_usage(usage: Option<&Value>) -> ContextUsage {
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn read_current(
-    config: &crate::config::Config,
-    owner: &SelectedOwner<'_>,
+async fn read_current<H: Host>(
+    config: &H::Config,
+    owner: &shellboy_tui::selected_history::Owner<'_, H>,
     thread: &str,
     render_width: u16,
     known: &[KnownSubmission],
     mut tool_scope: Option<ToolObservation>,
     stop: CancellationToken,
-) -> Result<Current, ApiError> {
-    let language = Native::language(config);
+) -> Result<Current<H::ContentFilterFacts>, H::Error> {
+    let language = H::language(config);
     if tool_scope
         .as_ref()
         .is_some_and(|scope| scope.nodes.len() > TOOL_SCOPE_NODES)
     {
-        return Err(ApiError::new(
+        return Err(H::error(
             ErrorCode::InputLimit,
             "Visible tool source scope exceeds its node bound",
         ));
@@ -94,14 +94,14 @@ async fn read_current(
     )
     .await?;
     let before_cursor =
-        history_reader::before_cursor::<Native>(thread, page.info.first, page.info.revision)?;
+        history_reader::before_cursor::<H>(thread, page.info.first, page.info.revision)?;
     let read_revision = page.info.read_revision;
     let context_usage = reported_context_usage(details.context_usage.as_ref());
     if let Some(scope) = &mut tool_scope {
         let tools = page.observation.tools.clone();
         let sources = page.observation.pinned_sources.clone();
         let mut nodes = std::mem::take(&mut scope.nodes);
-        nodes = presentation_work(move || {
+        nodes = H::projection_work(move || {
             message_metadata::apply_pinned(&mut nodes, &sources);
             tools::reset_observations(&mut nodes);
             tools::apply_window(&mut nodes, &tools);
@@ -115,7 +115,7 @@ async fn read_current(
     }
     let received = Some(received::read_native(owner, &page, render_width, language).await?);
     let activity =
-        Native::project_activity(*owner, config, thread, details.activity.clone(), stop).await?;
+        H::project_activity(*owner, config, thread, details.activity.clone(), stop).await?;
     Ok(Current {
         details: shellboy_tui::display_header::project(details, language),
         page,
@@ -127,11 +127,11 @@ async fn read_current(
     })
 }
 
-pub(super) async fn run(
+pub(super) async fn run<H: Host<Error: Clone>>(
     query: Query,
-    config: Arc<crate::config::Config>,
-    updates: impl UpdateTarget<ApiError, ContentFilterFacts> + Send + 'static,
-    sender: mpsc::Sender<BackgroundResult>,
+    config: Arc<H::Config>,
+    updates: impl UpdateTarget<H::Error, H::ContentFilterFacts> + Send + 'static,
+    sender: mpsc::Sender<BackgroundResult<H::Error, H::ContentFilterFacts>>,
     stop: CancellationToken,
     progress_slots: Arc<Semaphore>,
     permit: tokio::sync::OwnedSemaphorePermit,
@@ -149,9 +149,9 @@ pub(super) async fn run(
         known,
     } = query;
     let _permit = permit;
-    let owner = SelectedOwner::new(&data_dir, &instance_id);
+    let owner = shellboy_tui::selected_history::Owner::<H>::new(&data_dir, &instance_id);
     tokio::select! {biased;_=stop.cancelled()=>{},_=async {
-        let receipts = Native::read_receipt_states(owner, &ids).await;
+        let receipts = H::read_receipt_states(owner, &ids).await;
         if !visible || generation.is_none() {
             let _=sender.send(BackgroundResult::Refreshed {thread_id:thread,settled_submissions:Vec::new(),receipts,progress:None,epoch,generation}).await;
             return;
@@ -159,23 +159,23 @@ pub(super) async fn run(
         let generation=generation.expect("visible generation checked above");
         let tool_revision=tool_scope.as_ref().map(|scope|scope.revision);
         let Ok(_progress_permit)=progress_slots.acquire_owned().await else {
-            let error=ApiError::new(ErrorCode::InvalidState,"Current-view progress admission is closed");
+            let error=H::error(ErrorCode::InvalidState,"Current-view progress admission is closed");
             if let Some(revision)=tool_revision {
                 update(&updates,UiUpdate::ToolFacts {thread_id:thread.clone(),generation,revision,result:Err(error.to_string())}).await;
             }
             let _=sender.send(BackgroundResult::Refreshed {thread_id:thread,settled_submissions:Vec::new(),receipts,progress:Some(Err(error)),epoch,generation:Some(generation)}).await;
             return;
         };
-        let current = read_current(&config, &owner, &thread, render_width, &known, tool_scope, stop.clone()).await;
+        let current = read_current::<H>(&config, &owner, &thread, render_width, &known, tool_scope, stop.clone()).await;
         drop(_progress_permit);
         let mut settled_submissions = Vec::new();
-        let result: Result<ActivityProjection, ApiError>=async {
+        let result: Result<ActivityProjection<H::ContentFilterFacts>, H::Error>=async {
             let Current {details, page, before_cursor, received, activity, context_usage, mut tool_scope} = current?;
             let Page {mut nodes, info, ..} = page;
             let page_len=nodes.len();
             if let Some(scope)=&mut tool_scope {nodes.append(&mut scope.nodes);}
             // Raw previews are owned by visible UI items, not every Changed snapshot.
-            streams::seal_nodes::<Native>(&mut nodes).await?;
+            streams::seal_nodes::<H>(&mut nodes).await?;
             if let Some(scope)=&mut tool_scope {scope.nodes=nodes.split_off(page_len);}
             let received=received.map(|received|Box::new(UiUpdate::IncompleteResponses {
                 thread_id:thread.clone(),generation,selection_revision:received.selection_revision,
@@ -197,7 +197,7 @@ pub(super) async fn run(
             if let Some(revision)=tool_revision {
                 update(&updates,UiUpdate::ToolFacts {thread_id:thread.clone(),generation,revision,result:Err(error.to_string())}).await;
             }
-            load_failed::<Native>(&updates,thread.clone(),generation,error.clone()).await;
+            load_failed::<H>(&updates,thread.clone(),generation,error.clone()).await;
         }
         let _=sender.send(BackgroundResult::Refreshed {thread_id:thread,settled_submissions,receipts,progress:Some(result),epoch,generation:Some(generation)}).await;
     }=>{}}
@@ -255,7 +255,7 @@ mod tests {
         let permit = Arc::new(Semaphore::new(1)).acquire_owned().await.unwrap();
         crate::test_watchdog::watchdog(
             "native current view",
-            run(
+            run::<Native>(
                 Query {
                     data_dir: data_dir.to_path_buf(),
                     instance_id: control.store.instance_id.clone(),
@@ -704,7 +704,7 @@ mod tests {
             let permit = Arc::new(Semaphore::new(1)).acquire_owned().await.unwrap();
             crate::test_watchdog::watchdog(
                 "selected index pause snapshot",
-                run(
+                run::<Native>(
                     Query {
                         data_dir: owner.loaded.data_dir.clone(),
                         instance_id: control.store.instance_id.clone(),
@@ -795,7 +795,7 @@ mod tests {
         let permit = Arc::new(Semaphore::new(1)).acquire_owned().await.unwrap();
         let observed = crate::test_watchdog::watchdog(
             "E readonly observation",
-            run(
+            run::<Native>(
                 Query {
                     data_dir: owner.loaded.data_dir.clone(),
                     instance_id: control.store.instance_id.clone(),
