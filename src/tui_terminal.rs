@@ -16,7 +16,7 @@ pub(crate) fn poll_session_input(
 ) -> std::io::Result<Option<Event>> {
     capabilities.poll(wait, guard, |width| {
         if let Some(diagnostics) = diagnostics {
-            record_terminal_width(diagnostics, Some(width));
+            diagnostics.record_terminal_width(Some(width));
         }
     })
 }
@@ -32,7 +32,7 @@ impl TerminalSession {
     }
 
     pub fn set_diagnostics(&mut self, diagnostics: crate::diagnostics::Diagnostics) {
-        record_terminal_width(&diagnostics, self.width_observation());
+        diagnostics.record_terminal_width(self.width_observation());
         self.diagnostics = Some(diagnostics);
     }
 
@@ -65,21 +65,5 @@ impl TerminalSession {
             inner: shellboy_tui::terminal_session::Session::enter(support_override, width)?,
             diagnostics: None,
         })
-    }
-}
-
-fn record_terminal_width(diagnostics: &crate::diagnostics::Diagnostics, width: Option<u8>) {
-    use crate::diagnostics::{DiagnosticEvent, DiagnosticIds};
-    let event = match width {
-        Some(1) => DiagnosticEvent::UiTerminalWidthOne,
-        Some(2) => DiagnosticEvent::UiTerminalWidthTwo,
-        _ => DiagnosticEvent::UiTerminalWidthUnknown,
-    };
-    diagnostics.record(event, DiagnosticIds::default());
-    if width == Some(2) {
-        diagnostics.record(
-            DiagnosticEvent::UiTerminalWidthMismatch,
-            DiagnosticIds::default(),
-        );
     }
 }
