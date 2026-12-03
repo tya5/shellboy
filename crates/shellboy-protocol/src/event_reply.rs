@@ -1,0 +1,70 @@
+//! Selected event reply declarations. Cursor validation and saved event production stay in Core.
+use crate::{history_reply::AttemptOutputLimit, record, states};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+states!(EventsWaitStatus {
+    Baseline => "baseline", Changed => "changed", Text => "text", Timeout => "timeout", ResyncRequired => "resync_required"
+});
+
+record!(EventChange {
+    thread_id: String,
+    seq: u64
+});
+// Committed shell output after the cursor: the execution's latest output position only.
+// `output_at` is that batch's saved receipt time (`shell.get` `last_output_at`, RFC 3339).
+// Read the output itself with `shell.read` or `wait`.
+record!(EventOutput {
+    thread_id: String,
+    execution_id: String,
+    output_at: String,
+    seq: u64
+});
+record!(EventShellPlacementChange {
+    thread_id: String,
+    execution_id: String,
+    seq: u64
+});
+record!(EventRecoveryTransition {
+    thread_id: String,
+    seq: u64
+});
+// Unsaved answer text (#243 E3). `offset` counts Unicode scalar values in the attempt's
+// full model stream, including omitted reasoning deltas; it restarts with each attempt.
+record!(EventTextDelta {
+    offset: u64,
+    reasoning: bool,
+    text: String
+});
+record!(EventLiveText {
+    thread_id: String,
+    attempt_id: String,
+    input_through_node_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    input_operation_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    receive_age_ms: Option<u64>,
+    gap: bool,
+    deltas: Vec<EventTextDelta>
+});
+record!(EventReasoningActivity {
+    thread_id: String,
+    attempt_id: String,
+    elapsed_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    received_bytes: Option<u64>
+});
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum EventAttemptOutcome {
+    Adopted,
+    NotAdopted,
+}
+record!(EventAttemptEnd {
+    thread_id: String,
+    attempt_id: String,
+    outcome: EventAttemptOutcome,
+    #[serde(default, skip_serializing_if = "Option::is_none")] output_limit: Option<AttemptOutputLimit>,
+    seq: u64
+});
+record!(EventsWaitResult { status: EventsWaitStatus, change_cursor: String, changes: Vec<EventChange>, more: bool, config_changed: bool, index_changed: bool, retention_changed: bool, #[serde(default, skip_serializing_if="Vec::is_empty")] recovery_transitions: Vec<EventRecoveryTransition>, #[serde(default, skip_serializing_if="Vec::is_empty")] shell_placement_changes: Vec<EventShellPlacementChange>, #[serde(default, skip_serializing_if="Option::is_none")] live_text: Option<Vec<EventLiveText>>, #[serde(default, skip_serializing_if="Option::is_none")] attempt_ends: Option<Vec<EventAttemptEnd>>, #[serde(default, skip_serializing_if="Option::is_none")] output: Option<Vec<EventOutput>>, #[serde(default)] reasoning_activity: Vec<EventReasoningActivity> });
