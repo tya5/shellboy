@@ -1,4 +1,5 @@
 //! Complete UI messages, separate from CLI JSON and model/provider payloads.
+use serde::Serialize;
 use shellboy_protocol::startup::UiLanguage;
 
 /// Copy extent is UI metadata; original text and core receipts are unchanged.
@@ -385,4 +386,28 @@ mod review_tests {
         let raw = "RAW 原文 provider text";
         assert!(preview_notice(UiLanguage::En, at, &[raw]).ends_with(raw));
     }
+}
+
+/// Fixed frontend observations; never accepts history or shell content.
+#[derive(Debug, Default, Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UiHistoryReason {
+    #[default]
+    WindowApplied,
+    StaleWindow,
+    UserFollow,
+    BodyEviction,
+}
+/// Ephemeral presentation identities and counts on the existing bounded queue.
+#[derive(Debug, Default, Clone, Copy, Serialize)]
+pub struct UiHistoryTrace {
+    pub reason: UiHistoryReason,
+    pub generation: u64,
+    pub view_revision: u64,
+    pub read_revision: u64,
+    pub before_nodes: u64,
+    pub after_nodes: u64,
+    pub evicted_bodies: u64,
+    pub follow_before: bool,
+    pub follow_after: bool,
 }
