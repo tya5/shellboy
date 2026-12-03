@@ -72,10 +72,14 @@ The same `.github/core-release-targets.json` supplies targets to both the
 license scan and the release build matrix.
 `about.toml` accepts only the reviewed permissive terms; it does not accept
 MPL or LGPL on their own. The report checks package-level coverage before
-rendering. Canonical SPDX fallback text is not attribution: each fallback
-requires a reviewed source for that crate version, either from the locked
-crate or a checked-in copy from a pinned upstream revision. The combined
-AWS-LC notice is always included for the locked AWS-LC package.
+rendering. Canonical SPDX fallback text is not attribution. For a crate that
+declares MIT but supplies no license text in the locked crate or its matching
+upstream revision, `scripts/notice-sources/sources.json` must explicitly approve
+the package and exact version to use the reviewed template. It supplies standard
+MIT terms and discloses the missing copyright notice without naming a holder.
+All other fallbacks require a reviewed source for that crate version, either
+from the locked crate or a checked-in copy from a pinned upstream revision.
+The combined AWS-LC notice is always included for the locked AWS-LC package.
 
 ## Historical v0.3.0 preparation (#62, superseded)
 
