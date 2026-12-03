@@ -90,3 +90,6 @@ pub mod received_projection;
 pub mod history_observation;
 
 pub mod terminal_session;
+
+#[path = "ui/program_status.rs"]
+pub mod program_status;
