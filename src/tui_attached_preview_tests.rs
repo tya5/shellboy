@@ -1406,3 +1406,219 @@ async fn attention_follows_the_source_turn_and_survives_reopen_without_rewriting
     send.try_send(UiAction::Quit).unwrap();
     finish_bridge(bridge, &rx).await;
 }
+
+#[tokio::test]
+async fn saved_previews_survive_reopen_and_all_old_sources_are_paged_without_replay() {
+    use crate::{control::Control, protocol::ErrorCode};
+    use serde_json::json;
+    let root = tempfile::tempdir().unwrap();
+    let config = root.path().join("config.toml");
+    std::fs::write(&config, "").unwrap();
+    let owner = crate::app::DataOwner::start(
+        Some(config.clone()),
+        Some(root.path().join("data")),
+        root.path().into(),
+    )
+    .await
+    .unwrap();
+    owner.db.call(|db|{
+        db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)VALUES('t','fixture','fixture','fixture','fixture','2026-01-01T00:00:00Z'); INSERT INTO run(id,thread_id,state,created_at)VALUES('r','t','completed','2026-01-01T00:00:00Z');INSERT INTO turn(id,thread_id,run_id,state,created_at)VALUES('u','t','r','failed','2026-01-01T00:00:00Z');")?;
+        db.execute_batch("INSERT INTO node(id,turn_id,kind,payload_json,payload_bytes,created_at)VALUES('anchor','u','user_message','{}',2,'2026-01-01T00:00:00Z'); INSERT INTO thread_path(thread_id,node_id,ordinal)VALUES('t','anchor',0);")?;
+        for i in 0..35 {
+            let kind=if i==34{"model_stream_observation"}else{"incomplete_response"};
+            let body=json!({"partial_text":format!("有料本文{i}"),"partial_reasoning":"理由","attempt_id":format!("a{i}"),"raw_response":{"output":[]}}).to_string();
+            db.execute("INSERT INTO node(id,turn_id,kind,payload_json,payload_bytes,created_at)VALUES(?1,'u',?2,?3,length(?3),'2026-01-01T00:00:00Z')",rusqlite::params![format!("n{i}"),kind,body])?;
+        }
+        Ok(())
+    }).await.unwrap();
+    owner.shutdown().await.unwrap();
+    let owner = crate::app::DataOwner::start(
+        Some(config),
+        Some(root.path().join("data")),
+        root.path().into(),
+    )
+    .await
+    .unwrap();
+    let control = Control::new(&owner, root.path().into());
+    let (rpc, receive) = tokio::sync::mpsc::channel(16);
+    let server = crate::ipc::LocalServer::bind(&owner, rpc).await.unwrap();
+    tokio::spawn(control.clone().serve(receive));
+    control.start().await.unwrap();
+    let database = owner.db.clone();
+    let history = crate::history::History::new(database.clone());
+    let (send, actions) = action_channel::channel(8);
+    let (tx, rx) = std::sync::mpsc::sync_channel(64);
+    let bridge = tokio::spawn(run_attached_fixture(
+        control,
+        actions,
+        tx,
+        root.path().into(),
+        owner,
+        server,
+    ));
+    let list_page = |cursor| {
+        send.try_send(UiAction::LoadReceived {
+            thread_id: "t".into(),
+            cursor,
+        })
+        .unwrap();
+        let rx = &rx;
+        async move {
+            received_reply(rx, |update| match update {
+                UiUpdate::ReceivedList { title, fields } => Ok(Some(Ok((title, fields)))),
+                UiUpdate::Status { text, .. } => Ok(Some(Err(text))),
+                _ => Ok(None),
+            })
+            .await
+        }
+    };
+    let nodes = received_notice(&send, &rx, 1).await;
+    assert_eq!(
+        nodes
+            .iter()
+            .map(|(_, n)| n.node_id.as_str())
+            .collect::<Vec<_>>(),
+        ["n33", "n34"]
+    );
+    assert_eq!(nodes[0].1.text, "理由\n有料本文33");
+    assert_eq!(nodes[0].1.reasoning_ranges, [(0, 2)]);
+    assert!(
+        nodes[0]
+            .1
+            .presentation
+            .title
+            .contains("Interrupted response")
+    );
+    assert!(
+        nodes[1]
+            .1
+            .presentation
+            .title
+            .contains("final response confirmed")
+    );
+    let (title, first) = list_page(None).await.unwrap();
+    assert!(title.contains("32+ records"));
+    assert_eq!(
+        first
+            .iter()
+            .filter(|f| f.key.starts_with("/received/source/"))
+            .count(),
+        32
+    );
+    let cursor = first
+        .iter()
+        .find_map(|field| field.key.strip_prefix("/received/cursor/"))
+        .unwrap();
+    let (_, second) = list_page(Some(cursor.to_owned())).await.unwrap();
+    let sources = first
+        .iter()
+        .chain(&second)
+        .filter(|field| field.key.starts_with("/received/source/"))
+        .map(|field| field.value.as_str())
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(sources.len(), 35);
+    assert!(sources.contains("n0"));
+    assert!(list_page(Some("invalid".into())).await.is_err());
+    let raw = history
+        .read(crate::protocol::HistoryReadArgs {
+            excerpt_chars: None,
+            node_ids: None,
+            display: None,
+            end_message_only: false,
+            parts: false,
+            node_id: "n0".into(),
+            limit_bytes: 65536,
+            cursor: None,
+            encoding: "UTF-8".into(),
+        })
+        .await
+        .unwrap();
+    assert!(raw.text.contains("有料本文0"));
+    assert!(raw.text.contains("attempt_id"));
+    let count = database
+        .call(|db| {
+            Ok(db.query_row("SELECT count(*) FROM thread_path", [], |r| {
+                r.get::<_, i64>(0)
+            })?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(count, 1);
+    // A later successful Turn must not move an older paid preview behind
+    // the new answer, and an HTTP failure with no body adds no preview.
+    database.call(|db| {
+        db.execute_batch(r#"INSERT INTO turn(id,thread_id,run_id,state,created_at)VALUES('later','t','r','completed','2026-01-01T00:01:00Z');
+            INSERT INTO node(id,turn_id,kind,payload_json,payload_bytes,created_at)VALUES('answer','later','assistant_response','{}',2,'2026-01-01T00:01:00Z');
+            INSERT INTO thread_path(thread_id,node_id,ordinal)VALUES('t','answer',1);
+            INSERT INTO node(id,turn_id,kind,payload_json,payload_bytes,created_at)VALUES('empty','u','incomplete_response','{"partial_text":"","partial_reasoning":"","completed_items":{}}',62,'2026-01-01T00:01:01Z');"#)?;
+        Ok(())
+    }).await.unwrap();
+    let nodes = received_notice(&send, &rx, 2).await;
+    assert_eq!(nodes.len(), 1);
+    assert_eq!(nodes[0].0, "anchor");
+    assert_eq!(nodes[0].1.node_id, "n34");
+    let (title, latest) = list_page(None).await.unwrap();
+    assert!(title.contains("32+ records"));
+    let empty = latest.iter().find(|field| field.value == "empty").unwrap();
+    assert_eq!(empty.displayed(), "No request text");
+    send.try_send(UiAction::LoadHistoryWindow {
+        thread_id: "t".into(),
+        generation: 3,
+        view_revision: 1,
+        ordinal: 0,
+        char_offset: 0,
+        from_end: false,
+        selection_revision: 99,
+    })
+    .unwrap();
+    received_reply(&rx, |update| match update {
+        UiUpdate::HistoryInvalidated {
+            generation: 3,
+            view_revision: Some(1),
+            ..
+        } => Ok(Some(())),
+        UiUpdate::IncompleteResponses { generation: 3, .. } => {
+            Err("stale Received projection".into())
+        }
+        UiUpdate::LoadFailed {
+            generation: 3,
+            message,
+            ..
+        } => Err(message),
+        _ => Ok(None),
+    })
+    .await;
+    database
+        .call(|db| {
+            db.execute(
+                "UPDATE app_meta SET value='-1' WHERE key='root_revision'",
+                [],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    send.try_send(UiAction::LoadHistory {
+        thread_id: "t".into(),
+        generation: 4,
+        before_cursor: None,
+    })
+    .unwrap();
+    received_reply(&rx, |update| match update {
+        UiUpdate::LoadFailed { generation: 4, .. } => Ok(Some(())),
+        UiUpdate::IncompleteResponses { generation: 4, .. } => {
+            Err("corrupt Received projection".into())
+        }
+        _ => Ok(None),
+    })
+    .await;
+    send.try_send(UiAction::Quit).unwrap();
+    let result = crate::test_watchdog::watchdog(
+        "Received storage failure reaches attached shutdown",
+        bridge,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(result.unwrap_err().code, ErrorCode::SaveFailed);
+}
