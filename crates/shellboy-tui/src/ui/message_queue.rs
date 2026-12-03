@@ -342,7 +342,7 @@ impl UiState {
             return vec![];
         }
 
-        let key = key_hints::readonly_key(key);
+        let key = shellboy_tui::key_vocabulary::readonly_key(key);
         let count = self
             .queue_popup
             .archives

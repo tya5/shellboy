@@ -109,7 +109,7 @@ impl Choices {
         !self.cancel.is_cancelled() && self.owner == Owner::of(view)
     }
     pub fn key(&mut self, key: KeyEvent) -> details::Outcome {
-        let key = key_hints::readonly_key(key);
+        let key = shellboy_tui::key_vocabulary::readonly_key(key);
         if key.code == KeyCode::Esc {
             return details::Outcome::Close;
         }
@@ -126,7 +126,7 @@ impl Choices {
             }
             KeyCode::Home => self.selected = 0,
             KeyCode::End => self.selected = blocks.len().saturating_sub(1),
-            code if key_hints::Action::CopyBody.matches(code) => {
+            code if shellboy_tui::key_vocabulary::Action::CopyBody.matches(code) => {
                 return details::Outcome::Action(Box::new(UiAction::CopySelected {
                     node_id: self.node_id.clone(),
                     code_block: None,

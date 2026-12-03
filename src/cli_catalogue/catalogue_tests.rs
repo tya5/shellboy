@@ -330,12 +330,20 @@ fn read_only_run_meaning_send_verb_and_mode_effects_are_factual() {
     assert_eq!(run.effect, Effect::Inspect);
     assert_eq!(
         OperationId::RunGet.enter_verb(run.effect),
-        EnterVerb::Display
+        shellboy_tui::key_hints::EnterVerb::Display
     );
     for id in OperationId::ALL {
         let verb = id.enter_verb(id.spec().effect);
-        assert_eq!(verb == EnterVerb::Send, *id == OperationId::MessageSend);
-        assert!(!verb.text().fallback.is_empty() && !id.spec().effect.text().fallback.is_empty());
+        assert_eq!(
+            verb == shellboy_tui::key_hints::EnterVerb::Send,
+            *id == OperationId::MessageSend
+        );
+        assert!(
+            !crate::shared::operations::enter_text(verb)
+                .fallback
+                .is_empty()
+                && !id.spec().effect.text().fallback.is_empty()
+        );
     }
     for mode in [CompactMode::Deferred, CompactMode::Summary] {
         assert_eq!(compact_effect(mode), Effect::RuntimeControl);

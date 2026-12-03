@@ -768,7 +768,9 @@ impl Operations {
                 (_, false, _) => format!("{effect}{sep}{field_context}"),
             };
             let verb = metadata::text_for(
-                form.operation.catalogue().enter_verb(form.effect()).text(),
+                crate::shared::operations::enter_text(
+                    form.operation.catalogue().enter_verb(form.effect()),
+                ),
                 form.language,
             );
             let footer = match (form.language, form.operation == OpKind::Wait) {
