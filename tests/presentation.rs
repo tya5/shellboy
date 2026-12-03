@@ -1064,7 +1064,7 @@ fn code_tabs_have_visible_indentation_without_changing_the_source_or_copy() {
     assert!(lines.iter().all(|line| !line.contains('\t')));
     assert_eq!(text_of_payload(&payload), text);
     assert_eq!(
-        shellboy::frontend::fenced_code_block(source, 0).as_deref(),
+        shellboy_tui::markdown::fenced_code_block(source, 0).as_deref(),
         Some("\tfirst\n日\tsecond\n")
     );
 }

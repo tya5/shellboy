@@ -5,6 +5,7 @@ use crate::client_operation::ClientOperation;
 use crate::shared::startup::UiLanguage;
 use serde_json::Value;
 use shellboy_tui::ui_action::UiAction;
+use shellboy_tui::ui_update::ThreadDeletionReply;
 fn failure_text(error: &crate::protocol::ApiError, language: UiLanguage) -> String {
     let uncertain = error
         .details

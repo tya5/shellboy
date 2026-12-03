@@ -231,15 +231,15 @@ async fn frontend_first_send_is_saved_and_later_draft_survives_shutdown() {
 fn copy_code_blocks_follow_markdown_order_indentation_and_eof() {
     let original = "prose\n```rust\n日本語\n\tcode\n```\n~~~text\nsecond\n~~~~\n```\nunclosed";
     assert_eq!(
-        frontend::fenced_code_block(original, 0).as_deref(),
+        shellboy_tui::markdown::fenced_code_block(original, 0).as_deref(),
         Some("日本語\n\tcode\n")
     );
     assert_eq!(
-        frontend::fenced_code_block(original, 1).as_deref(),
+        shellboy_tui::markdown::fenced_code_block(original, 1).as_deref(),
         Some("second\n")
     );
     assert_eq!(
-        frontend::fenced_code_block(original, 2).as_deref(),
+        shellboy_tui::markdown::fenced_code_block(original, 2).as_deref(),
         Some("unclosed")
     );
     let nested = "- item\n\n    ```rust\n    nested\n    ```\n\n> ~~~\n> quoted\n> ~~~\n\n    indented\n\n  ```\n  trimmed\n  ```\n";
@@ -248,14 +248,14 @@ fn copy_code_blocks_follow_markdown_order_indentation_and_eof() {
         .enumerate()
     {
         assert_eq!(
-            frontend::fenced_code_block(nested, index).as_deref(),
+            shellboy_tui::markdown::fenced_code_block(nested, index).as_deref(),
             Some(expected),
             "block {index}"
         );
     }
-    assert!(frontend::fenced_code_block(nested, 4).is_none());
+    assert!(shellboy_tui::markdown::fenced_code_block(nested, 4).is_none());
     assert_eq!(
-        frontend::fenced_code_block("```\r\na\r\n```", 0).as_deref(),
+        shellboy_tui::markdown::fenced_code_block("```\r\na\r\n```", 0).as_deref(),
         Some("a\n")
     );
 }

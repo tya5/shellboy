@@ -154,10 +154,9 @@ use std::{
 pub use shellboy_tui::history_node::{StreamRebase, UiNode};
 pub use shellboy_tui::ui_update::ReceiptStatus;
 
-pub use shellboy_tui::context_bar::ContextUsage;
-pub use shellboy_tui::input_recall::RecalledPrompt;
+use shellboy_tui::context_bar::ContextUsage;
 pub use shellboy_tui::management_state::ManagementContext;
-pub use shellboy_tui::selection::ToolObservation;
+use shellboy_tui::selection::ToolObservation;
 pub use shellboy_tui::ui_action::{
     ClipboardPastePin, CommandSubmission, DraftRecoveryTarget, ManagementFollow,
 };
@@ -185,7 +184,8 @@ pub struct ManagementView {
     pub text: String,
     pub scroll: u16,
 }
-pub use shellboy_tui::ui_update::ThreadDeletionReply;
+#[cfg(test)]
+use shellboy_tui::ui_update::ThreadDeletionReply;
 
 #[derive(Clone, Debug)]
 enum Confirmation {

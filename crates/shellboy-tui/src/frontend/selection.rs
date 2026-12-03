@@ -1,6 +1,6 @@
 use super::{ApiError, UpdateTarget, activity, status, update};
-use crate::ui::ToolObservation;
 pub(super) use shellboy_tui::selection::Selection;
+use shellboy_tui::selection::ToolObservation;
 use shellboy_tui::ui_update::UiUpdate;
 
 pub(super) fn observe_tools(

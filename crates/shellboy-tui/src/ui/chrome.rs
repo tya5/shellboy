@@ -731,7 +731,7 @@ mod tests {
                         language,
                     );
                     let context = Some(ContextBar {
-                        usage: crate::ui::ContextUsage {
+                        usage: shellboy_tui::context_bar::ContextUsage {
                             input_tokens: Some(190_000),
                             output_tokens: Some(100),
                             ..Default::default()
@@ -927,7 +927,7 @@ mod tests {
                     assert!(shown.contains("作業場所: "));
                 }
                 let bar = ContextBar {
-                    usage: crate::ui::ContextUsage {
+                    usage: shellboy_tui::context_bar::ContextUsage {
                         input_tokens: Some(140_000),
                         output_tokens: Some(20_000),
                         cached_tokens: Some(120_400),
@@ -1506,8 +1506,8 @@ mod tests {
 #[cfg(test)]
 mod context_bar_tests {
     use super::*;
-    use crate::ui::ContextUsage;
     use shellboy_protocol::startup::UiLanguage;
+    use shellboy_tui::context_bar::ContextUsage;
     fn bar(input: Option<u64>, out: Option<u64>, cached: Option<u64>, auto_at: u64) -> ContextBar {
         ContextBar {
             usage: ContextUsage {

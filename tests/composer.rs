@@ -3,6 +3,7 @@ use ratatui::{Terminal, backend::TestBackend};
 use shellboy::client_operation::ClientOperation;
 use shellboy::shared::draft::{PasteFold, UiAttachment};
 use shellboy::{config::Config, ui::*};
+use shellboy_tui::input_recall::RecalledPrompt;
 use shellboy_tui::ui_action::UiAction;
 use shellboy_tui::ui_update::UiUpdate;
 use unicode_width::UnicodeWidthStr;
