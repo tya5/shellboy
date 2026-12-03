@@ -96,3 +96,6 @@ pub mod program_status;
 
 #[path = "ui/live_work_model.rs"]
 pub mod live_work_model;
+
+#[path = "ui/watch.rs"]
+pub mod watch;

@@ -1,5 +1,5 @@
 //! Canonical Markdown code boundaries shared by rendering and copy.
-use pulldown_cmark::{Event, Options, Parser, Tag};
+use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 
 pub fn markdown_options() -> Options {
     // Keep in lockstep with tui-markdown 0.3.12 renderer/mod.rs.
@@ -129,4 +129,53 @@ mod code_copy_tests {
             );
         }
     }
+}
+
+/// One line of visible Markdown text, bounded by graphemes and terminal cells.
+/// The ellipsis is included in both limits. Never split a combining sequence.
+pub fn plain_preview(text: &str, width: usize) -> String {
+    use crate::text_width::UnicodeWidthStr;
+    use unicode_segmentation::UnicodeSegmentation;
+
+    if width == 0 {
+        return String::new();
+    }
+    // Preserve standalone CR as a word boundary before removing terminal escapes.
+    let safe = shellboy_protocol::plain_text::sanitize_plain(&text.replace('\r', "\n"), 0).0;
+    let options =
+        Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
+    let mut plain = String::new();
+    for event in Parser::new_ext(&safe, options) {
+        match event {
+            Event::Text(text) | Event::Code(text) => plain.push_str(&text),
+            Event::SoftBreak | Event::HardBreak | Event::Rule => plain.push(' '),
+            Event::End(
+                TagEnd::Paragraph
+                | TagEnd::Heading(_)
+                | TagEnd::CodeBlock
+                | TagEnd::Item
+                | TagEnd::BlockQuote(_)
+                | TagEnd::TableCell
+                | TagEnd::TableRow,
+            ) => plain.push(' '),
+            _ => {}
+        }
+    }
+    let plain = plain.split_whitespace().collect::<Vec<_>>().join(" ");
+    let graphemes: Vec<_> = plain.graphemes(true).collect();
+    if graphemes.len() <= 80 && plain.width() <= width {
+        return plain;
+    }
+    let mut preview = String::new();
+    let mut cells = 0;
+    for grapheme in graphemes.into_iter().take(79) {
+        let next = grapheme.width();
+        if cells + next + 1 > width {
+            break;
+        }
+        preview.push_str(grapheme);
+        cells += next;
+    }
+    preview.push_str(crate::text_width::glyphs::ellipsis());
+    preview
 }
