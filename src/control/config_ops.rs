@@ -20,6 +20,22 @@ impl Control {
         Instant::now() + Duration::from_millis(millis)
     }
 
+    pub(super) async fn docs_move_notice(
+        &self,
+        disconnected: CancellationToken,
+    ) -> Option<crate::docs::registry::MoveNotice> {
+        let config = self.store.config.clone();
+        config.docs_move.as_ref()?;
+        self.attachments
+            .control_files()
+            .execute(self.config_deadline(), disconnected, move || {
+                Ok(crate::config_edit::docs_move_notice(&config))
+            })
+            .await
+            .ok()
+            .flatten()
+    }
+
     pub(super) async fn config_get(
         &self,
         disconnected: CancellationToken,
@@ -172,20 +188,10 @@ impl Control {
             }
             command => command,
         };
-        let result = self
-            .store
+        self.store
             .database
             .call(move |db| registry::command(db, command))
             .await
-            .map_err(crate::app::storage_error)?;
-        if serde_json::to_vec(&result).map_or(usize::MAX, |bytes| bytes.len())
-            > MAX_READ_RESULT_BYTES
-        {
-            return Err(ApiError::new(
-                ErrorCode::InputLimit,
-                "The Docs source registry is too large for one response",
-            ));
-        }
-        Ok(result)
+            .map_err(crate::app::storage_error)
     }
 }

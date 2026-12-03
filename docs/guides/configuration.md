@@ -1059,3 +1059,5 @@ failures are not inferred to be output-limit errors.
 Manage folders with [the running owner's `docs source` commands](docs.md#register-a-folder), not `config set`. On first startup after upgrading, the owner copies legacy `[[docs.sources]]` from its selected file into its database without editing the file. If two owners share a file, each copies independently.
 
 In `status` and `config get`, `docs_source_move.state: moved_remove_from_config` means the entries were moved and you can remove the old key by hand. `changed_after_move` means the current entries were not applied; use `docs source` commands instead. Removing an owner registration or selecting another configuration does not trigger a new import.
+
+If the Docs entries do not fit the owner registry, `not_applied_over_budget` reports the limit in `limit_bytes`. The owner starts without importing any entries or recording a move. Reduce `docs.sources` in the selected file and restart to retry the import.

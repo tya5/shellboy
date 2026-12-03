@@ -9159,6 +9159,14 @@
         "key": {
           "type": "string"
         },
+        "limit_bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "state": {
           "$ref": "#/definitions/MoveState"
         }
@@ -9173,7 +9181,8 @@
     "MoveState": {
       "enum": [
         "moved_remove_from_config",
-        "changed_after_move"
+        "changed_after_move",
+        "not_applied_over_budget"
       ],
       "type": "string"
     },

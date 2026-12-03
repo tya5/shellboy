@@ -1858,11 +1858,17 @@ async fn docs_registry_imports_once_and_cli_uses_owner_not_toml() {
             config().await.result.unwrap()["docs_source_move"]["state"],
             "moved_remove_from_config"
         );
-        std::fs::write(&selected, legacy.replace("'legacy'", "'changed'")).unwrap();
-        assert_eq!(
-            config().await.result.unwrap()["docs_source_move"]["state"],
-            "changed_after_move"
-        );
+        std::fs::write(
+            &selected,
+            format!(
+                "unknown_top_level = true\n{}",
+                legacy.replace("'legacy'", "'changed'")
+            ),
+        )
+        .unwrap();
+        let invalid = config().await.result.unwrap();
+        assert!(invalid["file"]["error"].is_string());
+        assert_eq!(invalid["docs_source_move"]["state"], "changed_after_move");
         assert_eq!(
             call(Command::Status(Default::default()), None)
                 .await
@@ -1870,6 +1876,31 @@ async fn docs_registry_imports_once_and_cli_uses_owner_not_toml() {
                 .unwrap()["docs_source_move"]["state"],
             "changed_after_move"
         );
+        let created = call(
+            Command::ThreadCreate(ThreadCreateArgs {
+                agents: None,
+                connection: None,
+                cwd: None,
+                model: None,
+                effort: None,
+                parent_thread_id: None,
+            }),
+            None,
+        )
+        .await
+        .result
+        .unwrap();
+        let scoped = call(
+            Command::Status(shellboy::protocol::StatusArgs {
+                thread_id: Some(created["thread_id"].as_str().unwrap().into()),
+                ..Default::default()
+            }),
+            None,
+        )
+        .await
+        .result
+        .unwrap();
+        assert!(scoped.get("docs_source_move").is_none());
         assert_eq!(
             list().await.result.unwrap()["items"],
             json!([{"name":"extra","path":moved}])
