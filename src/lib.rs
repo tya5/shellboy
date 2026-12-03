@@ -87,7 +87,7 @@ pub mod thread_export;
 pub mod thread_import;
 mod tui_client_operations;
 mod tui_host;
-mod tui_termination;
+pub mod tui_termination;
 
 pub(crate) mod tool_description;
 #[doc(hidden)]
