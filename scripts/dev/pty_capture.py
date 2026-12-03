@@ -140,7 +140,7 @@ class Terminal:
         stdout = self.owner.stdout
         deadline = time.monotonic() + WATCHDOG_SECONDS
         line = bytearray()
-        while b'\n' not in line:
+        while True:
             remaining = deadline - time.monotonic()
             if remaining <= 0 or not select.select([stdout], [], [], remaining)[0]:
                 raise TimeoutError('PTY fixture owner readiness watchdog')
@@ -148,8 +148,13 @@ class Terminal:
             if not chunk or len(line) + len(chunk) > OUTPUT_LIMIT:
                 raise RuntimeError('PTY fixture owner did not publish readiness')
             line.extend(chunk)
-        if json.loads(line.partition(b'\n')[0]).get('event') != 'ready':
-            raise RuntimeError('PTY fixture owner did not publish readiness')
+            while b'\n' in line:
+                row, _, line = line.partition(b'\n')
+                event = json.loads(row).get('event')
+                if event == 'ready':
+                    return
+                if event != 'starting':
+                    raise RuntimeError('PTY fixture owner did not publish readiness')
 
     def _stop_owner(self):
         if self.owner is None:

@@ -56,7 +56,16 @@ pub async fn run(config: Option<PathBuf>, data: PathBuf) -> Result<bool, ApiErro
     #[cfg(not(any(unix, windows)))]
     let mut signals = ();
     let cancel = CancellationToken::new();
-    let startup = owner_session::initialize_reporting(config, Some(data), cancel.clone(), |_| {});
+    let startup =
+        owner_session::initialize_headless(config, data, cancel.clone(), |data, instance| {
+            if let Some(data) = data.to_str() {
+                // Keep startup and shutdown behavior unchanged if stdout is closed.
+                emit(
+                    &json!({"protocol_version":PROTOCOL_VERSION,"event":"starting",
+                "instance_id":instance,"data_dir":data}),
+                );
+            }
+        });
     tokio::pin!(startup);
     let prepared = tokio::select! { biased;
         _ = signal(&mut signals) => { cancel.cancel(); startup.await },

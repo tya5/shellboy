@@ -52,7 +52,14 @@ impl ServeFixture {
         let mut lines = BufReader::new(owner.0.stdout.take().unwrap()).lines();
         let ready = crate::test_watchdog::watchdog(
             "disposable PTY owner readiness",
-            tokio::task::spawn_blocking(move || lines.next()),
+            tokio::task::spawn_blocking(move || {
+                let starting = lines.next().expect("owner exited before starting").unwrap();
+                assert_eq!(
+                    serde_json::from_str::<serde_json::Value>(&starting).unwrap()["event"],
+                    "starting"
+                );
+                lines.next()
+            }),
         )
         .await
         .unwrap()

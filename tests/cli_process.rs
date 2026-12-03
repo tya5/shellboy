@@ -682,6 +682,9 @@ async fn headless_ready_accepts_cli_after_stdin_eof_and_rejects_duplicate_owner(
             .unwrap();
         let mut stdout = BufReader::new(child.stdout.take().unwrap());
         let mut stderr = child.stderr.take().unwrap();
+        let mut starting_line = String::new();
+        assert!(stdout.read_line(&mut starting_line).await.unwrap() > 0);
+        let starting: Value = serde_json::from_str(&starting_line).unwrap();
         let mut ready_line = String::new();
         assert!(stdout.read_line(&mut ready_line).await.unwrap() > 0);
         let ready: Value = serde_json::from_str(&ready_line).unwrap();
@@ -698,6 +701,17 @@ async fn headless_ready_accepts_cli_after_stdin_eof_and_rejects_duplicate_owner(
             "readiness must identify the actual child directory, not its parent"
         );
         assert_ne!(ready["instance_id"], "parent-instance");
+        assert_eq!(
+            starting,
+            serde_json::json!({
+                "protocol_version": ready["protocol_version"], "event": "starting",
+                "instance_id": ready["instance_id"], "data_dir": ready["data_dir"],
+            })
+        );
+        let record = shellboy::app::startup_stage::read_progress(&data)
+            .await
+            .unwrap();
+        assert_eq!(starting["instance_id"], record.instance_id.to_string());
         assert_eq!(
             ready["protocol_version"],
             shellboy::protocol::PROTOCOL_VERSION
@@ -966,6 +980,9 @@ async fn headless_console_break_closes_owner_cleanly() {
             .spawn()
             .unwrap();
         let mut lines = BufReader::new(owner.stdout.take().unwrap()).lines();
+        let starting: Value =
+            serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+        assert_eq!(starting["event"], "starting");
         let ready: Value =
             serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
         assert_eq!(ready["event"], "ready");
@@ -2287,9 +2304,12 @@ async fn schedule_add_command_round_trips_and_runs_nested_shellboy_send() {
             .current_dir(root.path()).stdin(Stdio::null()).stdout(Stdio::piped())
             .kill_on_drop(true).spawn().unwrap();
         let mut stdout = BufReader::new(owner.stdout.take().unwrap());
-        let mut ready = String::new();
-        stdout.read_line(&mut ready).await.unwrap();
-        let ready: Value = serde_json::from_str(&ready).unwrap();
+        let mut line = String::new();
+        stdout.read_line(&mut line).await.unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&line).unwrap()["event"], "starting");
+        line.clear();
+        stdout.read_line(&mut line).await.unwrap();
+        let ready: Value = serde_json::from_str(&line).unwrap();
         assert_eq!(ready["event"], "ready");
         let thread = cli(&data, &["thread", "create"]).await;
         let thread = thread["thread_id"].as_str().unwrap();

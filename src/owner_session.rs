@@ -7,7 +7,7 @@ use crate::{
     shared::startup::StartupStage,
 };
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, mpsc},
 };
 use tokio::sync::{mpsc as async_mpsc, watch};
@@ -72,6 +72,7 @@ pub async fn initialize_localized(
         data,
         cancel,
         migration_progress,
+        |_, _| {},
         move |stage, language, motion| {
             progress.send_replace(crate::shared::startup::StartupProgress {
                 stage,
@@ -92,13 +93,31 @@ pub async fn initialize_reporting(
     cancel: CancellationToken,
     progress: impl Fn(StartupStage) + Send + Sync,
 ) -> Result<Option<Prepared>, ApiError> {
-    initialize_localized_reporting(config, data, cancel, None, |stage, _, _| progress(stage)).await
+    initialize_localized_reporting(
+        config,
+        data,
+        cancel,
+        None,
+        |_, _| {},
+        |stage, _, _| progress(stage),
+    )
+    .await
+}
+
+pub(crate) async fn initialize_headless(
+    config: Option<PathBuf>,
+    data: PathBuf,
+    cancel: CancellationToken,
+    starting: impl FnOnce(&Path, uuid::Uuid) + Send + 'static,
+) -> Result<Option<Prepared>, ApiError> {
+    initialize_localized_reporting(config, Some(data), cancel, None, starting, |_, _, _| {}).await
 }
 async fn initialize_localized_reporting(
     config: Option<PathBuf>,
     data: Option<PathBuf>,
     cancel: CancellationToken,
     migration_progress: Option<watch::Sender<crate::shared::startup::StartupProgress>>,
+    starting: impl FnOnce(&Path, uuid::Uuid) + Send + 'static,
     progress: impl Fn(
         StartupStage,
         crate::shared::startup::UiLanguage,
@@ -118,6 +137,7 @@ async fn initialize_localized_reporting(
         data,
         cwd.clone(),
         migration_progress,
+        starting,
         &progress,
     )
     .await?;
@@ -203,6 +223,48 @@ pub async fn deliver(
 mod tests {
     use super::*;
     use crate::{app::OwnerLock, storage::DbWorker};
+    #[tokio::test]
+    async fn starting_identity_precedes_and_matches_first_progress_record() {
+        use crate::app::startup_stage::Record;
+        let root = tempfile::tempdir().unwrap();
+        let config = root.path().join("config.toml");
+        std::fs::write(&config, "").unwrap();
+        let data = root.path().join("data");
+        let first_path = data.join("startup-progress.json");
+        let before_write = first_path.clone();
+        let (starting, instance) = tokio::sync::oneshot::channel();
+        let first_id = std::sync::OnceLock::new();
+        let prepared = initialize_localized_reporting(
+            Some(config),
+            Some(data),
+            CancellationToken::new(),
+            None,
+            move |_, id| {
+                assert_eq!(
+                    std::fs::metadata(before_write).unwrap_err().kind(),
+                    std::io::ErrorKind::NotFound
+                );
+                starting.send(id).unwrap();
+            },
+            |stage, _, _| {
+                if stage == StartupStage::Database {
+                    // The first record is published; the DB worker has not yet started.
+                    let record: Record =
+                        serde_json::from_slice(&std::fs::read(&first_path).unwrap()).unwrap();
+                    assert_eq!(record.stage, StartupStage::Database);
+                    first_id.set(record.instance_id).unwrap();
+                }
+            },
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let instance = instance.await.unwrap();
+        assert_eq!(first_id.get(), Some(&instance));
+        assert_eq!(prepared.owner.instance_id, instance.to_string());
+        prepared.shutdown().await.unwrap();
+    }
+
     async fn fixture() -> (tempfile::TempDir, PathBuf, PathBuf) {
         let root = tempfile::tempdir().unwrap();
         let config = root.path().join("config.toml");
@@ -283,6 +345,7 @@ mod tests {
                 Some(data.clone()),
                 token,
                 None,
+                |_, _| {},
                 |stage, observed, motion| {
                     events.lock().unwrap().push((stage, observed));
                     send.send_replace(StartupProgress {
