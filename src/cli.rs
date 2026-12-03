@@ -1199,6 +1199,11 @@ pub enum StorageCommand {
         after_help = "Run with the owner stopped; refused while an owner holds the data directory.\n  shellboy storage vacuum --dry-run\n  shellboy storage vacuum\n\nReports reclaimable bytes (freelist pages x page size), file/WAL sizes and the free space VACUUM needs, and refuses if the filesystem lacks it. Never runs automatically. Run after `thread prune` and `storage collect --category history`."
     )]
     Vacuum(VacuumOptions),
+    /// Remove rotated diagnostic logs with the owner stopped; keep the current log.
+    Clear {
+        #[arg(long, required = true)]
+        logs: bool,
+    },
     Status(StorageOptions),
     Collect(StorageOptions),
 }
@@ -2961,6 +2966,9 @@ impl Cli {
                 }
                 StorageCommand::Vacuum(_) => {
                     return Err(invalid("storage vacuum is a standalone command"));
+                }
+                StorageCommand::Clear { .. } => {
+                    return Err(invalid("storage clear is a standalone command"));
                 }
                 StorageCommand::Status(a) => C::StorageStatus(a.into()),
                 StorageCommand::Collect(a) => C::StorageCollect(a.into()),

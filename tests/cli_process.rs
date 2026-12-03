@@ -1161,6 +1161,69 @@ async fn storage_vacuum_cli_previews_runs_and_refuses_live_owner() {
 }
 
 #[test]
+fn storage_clear_logs_refuses_lock_and_reports_each_failed_path() {
+    use std::path::Path;
+    let root = tempfile::tempdir().unwrap();
+    let config = root.path().join("config.toml");
+    let data_dir = root.path().join("data");
+    std::fs::write(&config, "").unwrap();
+    let lock = shellboy::app::OwnerLock::acquire(&data_dir).unwrap();
+    let logs = data_dir.join("logs");
+    let current = logs.join("shellboy.log");
+    let rotated = logs.join("shellboy.log.1");
+    let invalid = logs.join("shellboy.log.2");
+    let unrelated = logs.join("shellboy.log.01");
+    std::fs::write(&current, "live").unwrap();
+    std::fs::write(&rotated, "old").unwrap();
+    std::fs::create_dir(&invalid).unwrap();
+    std::fs::write(&unrelated, "unrelated").unwrap();
+    let run = |flags: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_shellboy"))
+            .arg("--config")
+            .arg(&config)
+            .arg("--data-dir")
+            .arg(&data_dir)
+            .args(["storage", "clear"])
+            .args(flags)
+            .output()
+            .unwrap();
+        (
+            output.status.success(),
+            serde_json::from_slice::<Value>(&output.stdout).unwrap(),
+        )
+    };
+    let (success, refused) = run(&["--logs"]);
+    assert!(!success);
+    assert_eq!(refused["error"]["details"]["reason"], "owner_lock_held");
+    assert!(rotated.is_file());
+    drop(lock);
+    assert!(!run(&[]).0, "removal requires an explicit --logs selection");
+    assert!(rotated.is_file());
+    let (success, partial) = run(&["--logs"]);
+    assert!(!success);
+    assert_eq!(partial["error"]["code"], "io_failed");
+    let details = &partial["error"]["details"];
+    assert!(Path::new(details["removed"][0].as_str().unwrap()).ends_with("logs/shellboy.log.1"));
+    assert!(
+        Path::new(details["failures"][0]["path"].as_str().unwrap())
+            .ends_with("logs/shellboy.log.2")
+    );
+    assert!(
+        !details["failures"][0]["reason"]
+            .as_str()
+            .unwrap()
+            .is_empty()
+    );
+    assert!(!rotated.exists());
+    assert!(invalid.is_dir());
+    assert_eq!(std::fs::read_to_string(current).unwrap(), "live");
+    assert!(unrelated.is_file());
+    std::fs::remove_dir(invalid).unwrap();
+    let (success, done) = run(&["--logs"]);
+    assert!(success, "{done}");
+}
+
+#[test]
 fn protocol_schema_is_standalone_and_matches_the_generated_contract() {
     let output = Command::new(env!("CARGO_BIN_EXE_shellboy"))
         .args(["--operation-id", "not-applicable", "protocol", "schema"])

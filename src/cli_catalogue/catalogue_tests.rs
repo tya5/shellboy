@@ -175,6 +175,19 @@ fn explicit_cli_only_paths_do_not_require_generated_form_bindings() {
             .iter()
             .any(|binding| binding.path.join(" ") == "storage vacuum")
     );
+    let clear = leaves
+        .remove("storage clear")
+        .expect("tracked standalone clear path");
+    assert!(
+        clear
+            .get_arguments()
+            .any(|arg| arg.get_long() == Some("logs"))
+    );
+    assert!(
+        !CLI_BINDINGS
+            .iter()
+            .any(|binding| binding.path.join(" ") == "storage clear")
+    );
     // A standalone read-only debug client (#137), deliberately not a TUI form:
     // it reads the database directly and never routes through an owner.
     let request = leaves

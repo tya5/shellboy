@@ -78,7 +78,16 @@ pub(super) fn raw_total(db: &Connection) -> Result<u64> {
     .map_err(sql_error)
 }
 
-pub(super) fn physical_usage(directory: &Path) -> Result<(u64, u64, u64, u64, Option<u64>)> {
+pub(super) struct Physical {
+    pub db: u64,
+    pub wal: u64,
+    pub managed: u64,
+    pub logs: u64,
+    pub rotated_logs: u64,
+    pub free: Option<u64>,
+}
+
+pub(super) fn physical_usage(directory: &Path) -> Result<Physical> {
     fn size(path: &Path) -> Result<u64> {
         match std::fs::symlink_metadata(path) {
             Ok(meta) => Ok(meta.len()),
@@ -104,13 +113,16 @@ pub(super) fn physical_usage(directory: &Path) -> Result<(u64, u64, u64, u64, Op
         }
         Ok(total)
     }
-    Ok((
-        size(&directory.join("shellboy.db"))?,
-        size(&directory.join("shellboy.db-wal"))?,
-        files(&directory.join("managed/clipboard"))?.saturating_add(files(&directory.join("tmp"))?),
-        files(&directory.join("logs"))?,
-        super::disk::volume_free(directory),
-    ))
+    let (logs, rotated_logs) = crate::storage::logs::usage(&directory.join("logs"))?;
+    Ok(Physical {
+        db: size(&directory.join("shellboy.db"))?,
+        wal: size(&directory.join("shellboy.db-wal"))?,
+        managed: files(&directory.join("managed/clipboard"))?
+            .saturating_add(files(&directory.join("tmp"))?),
+        logs,
+        rotated_logs,
+        free: super::disk::volume_free(directory),
+    })
 }
 
 #[cfg(test)]

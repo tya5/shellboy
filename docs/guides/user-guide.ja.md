@@ -671,6 +671,12 @@ ownerの動作中にGCが自動で動き、処理後およそ1分で次の回収
 `shellboy thread delete --thread THREAD_ID` で消します。回収は保護・共有を尊重し、
 previewは読取りだけで回収容量を見積もりません。詳しくは[復旧・保存](recovery-and-storage.md)を参照してください。
 
+古い診断ログを削除するには、`shellboy storage status` の `rotated_log_bytes` を確認します。
+次に owner を停止し、同じデータディレクトリに対して `shellboy storage clear --logs` を明示的に実行します。
+owner のロックが保持されている間は実行を拒否し、現在の `shellboy.log` は残します。
+削除できなかったファイルは個別に報告します。このコマンドで設定・認証情報の書き込み途中のファイル、
+VACUUM の一時ファイル、インストーラーの一時ファイルやロールバック用のコピーは削除できません。
+
 RAMの `[cache]` の上限は既定で `body_bytes` 32MiB、`layout_bytes` 16MiB、
 `history_bytes` 32MiB、`attachment_base64_bytes` 64MiBです。
 設定を小さくしてownerを再起動できます。`0` は保持cacheを無効にしますが、

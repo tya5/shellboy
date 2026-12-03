@@ -761,6 +761,13 @@ then preview unwanted conversations with `shellboy thread delete-preview --threa
 before `shellboy thread delete --thread THREAD_ID`. Collection respects protection and sharing;
 preview is read-only and does not estimate reclaimable bytes. See [Recovery and storage](recovery-and-storage.md).
 
+To clear old diagnostic logs, check `rotated_log_bytes` in `shellboy storage status`.
+Then stop the owner and explicitly run `shellboy storage clear --logs` for the
+same data directory. It refuses while the owner lock is held, keeps the
+current `shellboy.log`, and reports any file it could not remove. This command
+does not remove config or credential staging files, VACUUM temp files, installer
+scratch, or installer rollback copies.
+
 For RAM, `[cache]` budgets are `body_bytes` (32MiB), `layout_bytes` (16MiB),
 `history_bytes` (32MiB), and `attachment_base64_bytes` (64MiB) by default.
 Lower them in the configuration file and restart the owner; `0` disables retained caching,

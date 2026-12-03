@@ -77,14 +77,14 @@ impl OwnerLock {
         Ok(lock)
     }
 
-    fn resolved_directory<'a>(&'a self, _requested: &'a Path) -> &'a Path {
+    pub(crate) fn resolved_directory<'a>(&'a self, _requested: &'a Path) -> &'a Path {
         #[cfg(windows)]
         return &self.directory;
         #[cfg(not(windows))]
         _requested
     }
 
-    fn acquire_file(data_dir: &Path) -> Result<Arc<Self>, ApiError> {
+    pub(crate) fn acquire_file(data_dir: &Path) -> Result<Arc<Self>, ApiError> {
         #[cfg(unix)]
         {
             use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
@@ -562,9 +562,10 @@ impl DataOwner {
         {
             loaded.data_dir = lock.directory.clone();
         }
-        let diagnostics = crate::diagnostics::Diagnostics::start(
+        let diagnostics = crate::diagnostics::Diagnostics::start_owned(
             loaded.data_dir.join("logs"),
             loaded.config.logging.clone(),
+            lock.clone(),
         )
         .with_startup_instance(instance_id);
         diagnostics.record_startup_stage(StartupStage::Configuration, configuration_elapsed, None);

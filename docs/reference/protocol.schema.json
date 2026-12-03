@@ -16319,6 +16319,11 @@
           "minimum": 0,
           "type": "integer"
         },
+        "rotated_log_bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
         "wal_bytes": {
           "format": "uint64",
           "minimum": 0,
@@ -16337,6 +16342,7 @@
         "wal_bytes",
         "managed_bytes",
         "log_bytes",
+        "rotated_log_bytes",
         "warning_bytes",
         "limit_bytes"
       ],
@@ -22116,6 +22122,11 @@
           "minimum": 0,
           "type": "integer"
         },
+        "rotated_log_bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
         "wal_bytes": {
           "format": "uint64",
           "minimum": 0,
@@ -22134,6 +22145,7 @@
         "wal_bytes",
         "managed_bytes",
         "log_bytes",
+        "rotated_log_bytes",
         "warning_bytes",
         "limit_bytes"
       ],

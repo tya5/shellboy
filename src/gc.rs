@@ -439,17 +439,18 @@ impl GcService {
         let total = logical.total();
         let warning = total >= self.config.limits.data_warning_bytes;
         let limit_reached = total >= self.config.limits.data_max_bytes;
-        let disk_free_state = disk_state(physical.4, self.config.limits.disk_free_min_bytes);
+        let disk_free_state = disk_state(physical.free, self.config.limits.disk_free_min_bytes);
         Ok(StorageDetails {
             status: StorageStatus {
                 advisories: storage_advisories(warning, limit_reached, disk_free_state),
                 logical_live_bytes: total,
                 reclaimable_bytes: reclaimable,
-                db_bytes: physical.0,
-                wal_bytes: physical.1,
-                managed_bytes: physical.2,
-                log_bytes: physical.3,
-                filesystem_free_bytes: physical.4,
+                db_bytes: physical.db,
+                wal_bytes: physical.wal,
+                managed_bytes: physical.managed,
+                log_bytes: physical.logs,
+                rotated_log_bytes: physical.rotated_logs,
+                filesystem_free_bytes: physical.free,
                 warning_bytes: self.config.limits.data_warning_bytes,
                 limit_bytes: self.config.limits.data_max_bytes,
             },
