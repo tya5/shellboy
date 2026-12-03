@@ -45,6 +45,8 @@ mod history_items;
 pub(crate) use history_items::ItemState as PreviewItemState;
 pub use history_items::{ItemKey, Preview as ToolPreview};
 pub(crate) mod i18n {
+    #[cfg(test)]
+    pub(super) use shellboy_tui::i18n::assert_invariant_ui_symbols;
     pub(crate) use shellboy_tui::i18n::{Message, local};
     #[cfg(test)]
     include!("i18n_mount.rs");
