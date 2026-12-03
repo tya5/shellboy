@@ -81,7 +81,7 @@ pub(super) fn prepare(activity: Option<ThreadActivity>) -> Projection {
 
 pub(super) fn prepare_in(
     activity: Option<ThreadActivity>,
-    live_work: Option<super::live_work::RawLiveWork>,
+    live_work: Option<shellboy_tui::live_work_model::RawLiveWork>,
     language: crate::shared::startup::UiLanguage,
 ) -> Projection {
     let Some(ThreadActivity {
@@ -125,7 +125,7 @@ pub(super) fn prepare_in(
             local_offset_seconds: chrono::Local::now().offset().local_minus_utc(),
             ..Default::default()
         },
-        live_work: live_work.map(|raw| super::live_work::prepare_in(raw, language)),
+        live_work: live_work.map(|raw| shellboy_tui::live_work_model::prepare_in(raw, language)),
         waiting_reason: run.waiting_reason,
         automatic_compaction: automatic_compaction.map(|witness| {
             crate::ui::activity::AutomaticCompactionSnapshot {
