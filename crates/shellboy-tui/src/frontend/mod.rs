@@ -40,8 +40,6 @@ use crate::host::{ComposeReceipt, DrainStage, Host, SendMilestone};
 use crate::inspection_external;
 use crate::live_output;
 mod message_queue;
-#[cfg(test)]
-mod native_history;
 mod preview_reads;
 pub(crate) mod receipt_delivery;
 #[cfg(test)]
