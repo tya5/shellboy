@@ -71,7 +71,7 @@ pub(super) fn prepare(snapshot: RawSnapshot, width: u16, language: UiLanguage) -
         reasoning.retain(|range|range.1>base && range.0<base+text.chars().count());
         let mut node=project(&row.kind,UiNode{node_id:row.id,text,base_char_offset:base,total_chars:total,reasoning_ranges:reasoning,..Default::default()},width,!full_saved,row.recovery_wait,language);
         if omitted{node.presentation.body_omitted_chars=(row.total as usize).saturating_sub(known);}
-        streams::seal_node(&mut node);
+        crate::received_projection::seal_node(&mut node);
         Some((after,node))
     }).collect();
     Prepared {
