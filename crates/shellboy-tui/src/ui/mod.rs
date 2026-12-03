@@ -3601,9 +3601,9 @@ impl UiState {
                 Ok(command) => self.execute_operation(command),
                 Err(error) => self.command_error(error.trim()),
             },
-            "/config" => match crate::cli::config_slash(argument) {
-                Ok(crate::cli::ConfigSlashAction::Owner(command)) => self.execute_operation(*command),
-                Ok(crate::cli::ConfigSlashAction::Check) => self.execute_client_operation(
+            "/config" => match crate::tui_host::config_slash(argument) {
+                Ok(shellboy_tui::host::ConfigSlashAction::Owner(command)) => self.execute_operation(*command),
+                Ok(shellboy_tui::host::ConfigSlashAction::Check) => self.execute_client_operation(
                     crate::client_operation::ClientOperation::Config(crate::config_setup::ConfigCommand::Check),
                 ),
                 Err(error) => self.command_error(error.trim()),
