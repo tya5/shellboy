@@ -5,6 +5,7 @@ pub mod history_extent;
 pub mod host;
 mod input_decoder;
 pub mod selected_browser;
+pub mod selected_events;
 pub mod selected_history;
 #[path = "ui/terminal_guard.rs"]
 pub mod terminal_guard;

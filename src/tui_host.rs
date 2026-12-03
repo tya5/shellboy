@@ -16,6 +16,26 @@ pub(crate) fn browser_observation_closed() -> ApiError {
     shellboy_tui::selected_browser::observation_closed::<Native>()
 }
 
+pub(crate) async fn wait_events(
+    data_dir: &Path,
+    instance: &str,
+    after: Option<String>,
+    more: bool,
+) -> Result<crate::protocol::EventsWaitResult, ApiError> {
+    shellboy_tui::selected_events::wait::<Native>(data_dir, instance, after, more).await
+}
+
+pub(crate) async fn wait_scoped_events(
+    data_dir: &Path,
+    instance: &str,
+    after: Option<String>,
+    more: bool,
+    thread: Option<String>,
+) -> Result<crate::protocol::EventsWaitResult, ApiError> {
+    shellboy_tui::selected_events::wait_scoped::<Native>(data_dir, instance, after, more, thread)
+        .await
+}
+
 impl Host for Native {
     type Error = ApiError;
     type OperationId = crate::shared::operations::OperationId;
@@ -33,13 +53,20 @@ impl Host for Native {
         instance: &str,
         command: Command,
     ) -> Result<T, ApiError> {
+        let events = matches!(&command, Command::EventsWait(_));
+        let malformed = || {
+            if events {
+                ApiError::new(ErrorCode::ProtocolMismatch, "Invalid events response")
+            } else {
+                invalid_response()
+            }
+        };
         let response =
             crate::ipc::call_selected_operation(data_dir, instance, command, None).await?;
         if !response.ok {
-            return Err(response.error.unwrap_or_else(invalid_response));
+            return Err(response.error.unwrap_or_else(malformed));
         }
-        serde_json::from_value(response.result.ok_or_else(invalid_response)?)
-            .map_err(|_| invalid_response())
+        serde_json::from_value(response.result.ok_or_else(malformed)?).map_err(|_| malformed())
     }
 
     async fn projection_work<T: Send + 'static>(
