@@ -1186,3 +1186,223 @@ async fn detail_current_execution_and_availability_follow_saved_source_identity(
     send.try_send(UiAction::Quit).unwrap();
     finish_bridge(bridge, &incoming).await;
 }
+
+async fn received_reply<T>(
+    rx: &std::sync::mpsc::Receiver<
+        UiUpdate<crate::protocol::ApiError, crate::shared::content_filter::ContentFilterFacts>,
+    >,
+    mut select: impl FnMut(
+        UiUpdate<crate::protocol::ApiError, crate::shared::content_filter::ContentFilterFacts>,
+    ) -> Result<Option<T>, String>,
+) -> T {
+    crate::test_watchdog::watchdog("attached Received update", async {
+        loop {
+            while let Ok(update) = rx.try_recv() {
+                if let Some(value) = select(update).unwrap() {
+                    return value;
+                }
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap()
+}
+
+async fn received_notice(
+    send: &shellboy_tui::action_channel::ActionSender<crate::client_operation::ClientOperation>,
+    rx: &std::sync::mpsc::Receiver<
+        UiUpdate<crate::protocol::ApiError, crate::shared::content_filter::ContentFilterFacts>,
+    >,
+    generation: u64,
+) -> Vec<(String, shellboy_tui::history_node::UiNode)> {
+    send.try_send(UiAction::LoadHistory {
+        thread_id: "t".into(),
+        generation,
+        before_cursor: None,
+    })
+    .unwrap();
+    received_reply(rx, |update| match update {
+        UiUpdate::IncompleteResponses {
+            thread_id,
+            generation: actual,
+            nodes,
+            ..
+        } if thread_id == "t" && actual == generation => Ok(Some(nodes)),
+        UiUpdate::LoadFailed {
+            generation: actual,
+            message,
+            ..
+        } if actual == generation => Err(message),
+        _ => Ok(None),
+    })
+    .await
+}
+
+#[tokio::test]
+async fn attention_follows_the_source_turn_and_survives_reopen_without_rewriting_audit() {
+    use crate::control::Control;
+
+    use serde_json::json;
+    use shellboy_tui::presentation::PresentationKind;
+    let root = tempfile::tempdir().unwrap();
+    let config = root.path().join("config.toml");
+    std::fs::write(&config, "").unwrap();
+    let data = root.path().join("data");
+    let owner =
+        crate::app::DataOwner::start(Some(config.clone()), Some(data.clone()), root.path().into())
+            .await
+            .unwrap();
+    let payload = json!({"attempt_id":"a","partial_text":"paid answer","partial_reasoning":"paid reasoning","error":{"kind":"transport","message":"fixture"}}).to_string();
+    let saved = payload.clone();
+    owner.db.call(move |db| {
+        db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)VALUES('t','fixture','fixture','fixture','fixture','2026-11-24T00:00:00Z'); INSERT INTO run(id,thread_id,state,created_at)VALUES('r','t','live','2026-11-24T00:00:00Z'); INSERT INTO turn(id,thread_id,run_id,state,created_at)VALUES('u','t','r','recovery_wait','2026-11-24T00:00:00Z'); INSERT INTO node(id,turn_id,kind,created_at,payload_json,payload_bytes)VALUES('anchor','u','user_message','2026-11-24T00:00:00Z','{}',2); INSERT INTO thread_path(thread_id,node_id,ordinal)VALUES('t','anchor',0); UPDATE thread SET cursor_node_id='anchor' WHERE id='t';")?;
+        db.execute("INSERT INTO node(id,turn_id,kind,created_at,payload_json,payload_bytes)VALUES('audit','u','incomplete_response','2026-11-24T00:00:00Z',?1,length(?1))", [&saved])?;
+        db.execute("INSERT INTO model_attempt(kind,thread_id,id,turn_id,generation,selection_revision,profile_id,model_id,reasoning_epoch,state,input_manifest_json,error_json,started_at)VALUES('conversation',(SELECT thread_id FROM turn WHERE id='u'),'a','u',0,0,'fixture','fixture',0,'incomplete','{}',?1,'2026-11-24T00:00:00Z')", [&saved])?;
+        Ok(())
+    }).await.unwrap();
+    let control = Control::new(&owner, root.path().into());
+    let (rpc, receive) = tokio::sync::mpsc::channel(16);
+    let server = crate::ipc::LocalServer::bind(&owner, rpc).await.unwrap();
+    tokio::spawn(control.clone().serve(receive));
+    control.start().await.unwrap();
+    let (send, actions) = action_channel::channel(8);
+    let (tx, rx) = std::sync::mpsc::sync_channel(64);
+    let bridge = tokio::spawn(run_attached_fixture(
+        control.clone(),
+        actions,
+        tx,
+        root.path().into(),
+        owner,
+        server,
+    ));
+    for (step, (state, attention)) in [
+        ("recovery_wait", true),
+        ("running", false),
+        ("recovery_wait", true),
+        ("stopped", false),
+        ("completed", false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let generation = step as u64 + 1;
+        let state = state.to_owned();
+        control
+            .store
+            .database
+            .call(move |db| {
+                db.execute("UPDATE turn SET state=?1 WHERE id='u'", [state])?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let nodes = received_notice(&send, &rx, generation).await;
+        assert_eq!(nodes.len(), 1);
+        let preview = &nodes[0].1;
+        assert_eq!(preview.text, "paid reasoning\npaid answer");
+        assert_eq!(preview.node_id, "audit");
+        assert_eq!(preview.presentation.requires_attention(), attention);
+        assert_eq!(
+            preview.presentation.kind,
+            if attention {
+                PresentationKind::Interrupted
+            } else {
+                PresentationKind::Event
+            }
+        );
+        assert!(
+            preview
+                .presentation
+                .fields
+                .iter()
+                .any(|field| field.key == "/source_node_id" && field.value == "audit")
+        );
+        send.try_send(UiAction::LoadNodeWindow {
+            thread_id: "t".into(),
+            generation,
+            node_id: "audit".into(),
+            char_offset: 0,
+            view_revision: 0,
+        })
+        .unwrap();
+        let window = received_reply(&rx, |update| match update {
+            UiUpdate::NodeWindow {
+                generation: actual,
+                node,
+                ..
+            } if actual == generation => Ok(Some(node)),
+            UiUpdate::LoadFailed {
+                generation: actual,
+                message,
+                ..
+            } if actual == generation => Err(message),
+            _ => Ok(None),
+        })
+        .await;
+        assert_eq!(
+            window.presentation.requires_attention(),
+            attention,
+            "F6/body window must use source Turn state too"
+        );
+    }
+    // The observed response is complete; leave no unrelated live Run for
+    // shutdown interruption capture to append to this synthetic path.
+    control
+        .store
+        .database
+        .call(|db| {
+            db.execute("UPDATE run SET state='completed' WHERE id='r'", [])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    send.try_send(UiAction::Quit).unwrap();
+    finish_bridge(bridge, &rx).await;
+    let owner = crate::app::DataOwner::start(Some(config), Some(data), root.path().into())
+        .await
+        .unwrap();
+    let control = Control::new(&owner, root.path().into());
+    let (rpc, receive) = tokio::sync::mpsc::channel(16);
+    let server = crate::ipc::LocalServer::bind(&owner, rpc).await.unwrap();
+    tokio::spawn(control.clone().serve(receive));
+    let (send, actions) = action_channel::channel(8);
+    let (tx, rx) = std::sync::mpsc::sync_channel(64);
+    let database = owner.db.clone();
+    let bridge = tokio::spawn(run_attached_fixture(
+        control,
+        actions,
+        tx,
+        root.path().into(),
+        owner,
+        server,
+    ));
+    let nodes = received_notice(&send, &rx, 6).await;
+    assert_eq!(nodes.len(), 1);
+    assert!(!nodes[0].1.presentation.requires_attention());
+    let original = database
+        .call(|db| {
+            Ok((
+                db.query_row(
+                    "SELECT payload_json FROM node WHERE id='audit'",
+                    [],
+                    |row| row.get::<_, String>(0),
+                )?,
+                db.query_row(
+                    "SELECT error_json FROM model_attempt WHERE id='a'",
+                    [],
+                    |row| row.get::<_, String>(0),
+                )?,
+                db.query_row(
+                    "SELECT count(*) FROM thread_path WHERE thread_id='t'",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )?,
+            ))
+        })
+        .await
+        .unwrap();
+    assert_eq!(original, (payload.clone(), payload, 1));
+    send.try_send(UiAction::Quit).unwrap();
+    finish_bridge(bridge, &rx).await;
+}
