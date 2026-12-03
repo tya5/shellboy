@@ -1745,7 +1745,7 @@ pub(crate) async fn run_client(
                                     Ok(cwd) => cwd,
                                     Err(_) => {
                                         // Preserve edited-input error precedence without revalidating successful sends.
-                                        crate::draft::submission_input(&snapshot)?;
+                                        Native::validate_draft(&snapshot, shellboy_tui::host::DraftValidation::EditedInputs)?;
                                         return Err(ApiError::new(ErrorCode::InvalidArgument, "Thread cwd must be valid Unicode"));
                                     }
                                 };

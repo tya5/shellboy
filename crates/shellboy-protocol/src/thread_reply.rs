@@ -220,3 +220,10 @@ record!(ThreadDetails { #[serde(default, skip_serializing_if = "Option::is_none"
 
 // Present only in the result of a `thread set --parent-thread` that moved the Thread: where it was and which live Run still answers to its previous owner (#222).
 record!(ParentChange { #[serde(default)] previous_parent_id: Option<String>, #[serde(default)] live_run_id: Option<String> });
+
+record!(MessageCancelItem { message_id: String, outcome: crate::states::MessageCancelOutcome,
+    #[serde(default, skip_serializing_if = "Option::is_none")] thread_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] archive_draft_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] archive_order: Option<u32>
+});
+record!(MessageCancelResult { items: Vec<MessageCancelItem> });
