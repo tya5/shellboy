@@ -1492,10 +1492,18 @@ record!(DocsSourceAddResult {
     source: crate::docs::Registration,
     written: bool,
 });
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DocsSourceRemoveState {
+    Changed,
+}
+
 record!(DocsSourceRemoveResult {
     source: crate::docs::Registration,
     removed: bool,
     written: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    state: Option<DocsSourceRemoveState>,
 });
 
 record!(ConfigSetResult {
