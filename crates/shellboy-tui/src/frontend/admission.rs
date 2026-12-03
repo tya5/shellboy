@@ -34,6 +34,31 @@ where
         future.await;
     });
 }
+pub enum ReadClosed {
+    Cancelled,
+    Admission,
+}
+
+/// Cancellation takes priority both before admission and while the read owns its slot.
+pub async fn run_read<T>(
+    slots: Arc<Semaphore>,
+    stop: &CancellationToken,
+    closed: impl Future<Output = ()>,
+    read: impl Future<Output = T>,
+) -> Result<T, ReadClosed> {
+    tokio::pin!(closed);
+    let _permit = tokio::select! { biased;
+        _ = stop.cancelled() => return Err(ReadClosed::Cancelled),
+        _ = &mut closed => return Err(ReadClosed::Cancelled),
+        permit = slots.acquire_owned() => permit.map_err(|_| ReadClosed::Admission)?,
+    };
+    tokio::select! { biased;
+        _ = stop.cancelled() => Err(ReadClosed::Cancelled),
+        _ = &mut closed => Err(ReadClosed::Cancelled),
+        result = read => Ok(result),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
