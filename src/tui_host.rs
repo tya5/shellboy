@@ -31,38 +31,11 @@ pub(crate) async fn wait_scoped_events(
         .await
 }
 
-pub(crate) fn form_definition(
-    operation: OpKind,
-    context: &Context,
-) -> (Vec<FieldSeed>, <Native as Host>::FormBuilder, bool) {
-    Native::form_definition(operation, context)
-}
-
-pub(crate) fn build_form(
-    builder: <Native as Host>::FormBuilder,
-    input: shellboy_tui::operation_kind::FormInput<'_>,
-) -> Result<shellboy_tui::operation_kind::FormSubmission<<Native as Host>::ClientOperation>, String>
-{
-    Native::build_form(builder, input)
-}
 pub(crate) fn client_confirmation(
     operation: &crate::client_operation::ClientOperation,
     language: shellboy_protocol::startup::UiLanguage,
 ) -> shellboy_tui::command_diagnostics::ClientConfirmation<'_> {
     Native::client_confirmation(operation, language)
-}
-
-pub(crate) fn form_metadata(
-    input: shellboy_tui::operation_kind::FormInput<'_>,
-    selected: Option<&str>,
-    help: bool,
-) -> shellboy_tui::operation_kind::FormMetadata {
-    Native::form_metadata(input, selected, help)
-}
-pub(crate) fn form_condition(
-    input: shellboy_tui::operation_kind::FormInput<'_>,
-) -> Result<shellboy_protocol::command_args::WaitCondition, String> {
-    Native::form_condition(input)
 }
 
 impl Host for Native {
@@ -76,11 +49,15 @@ impl Host for Native {
     fn form_definition(
         operation: OpKind,
         context: &Context,
-    ) -> (Vec<FieldSeed>, Self::FormBuilder, bool) {
+    ) -> (Vec<FieldSeed>, Self::FormBuilder, bool, bool) {
         let (fields, builder) = crate::tui_form_commands::definition(operation, context);
-        let follows_current = matches!(builder, crate::tui_form_commands::FormBuilder::Owner(_))
-            && context.follows_current;
-        (fields, builder, follows_current)
+        let standalone = matches!(builder, crate::tui_form_commands::FormBuilder::Client(_));
+        (
+            fields,
+            builder,
+            !standalone && context.follows_current,
+            standalone,
+        )
     }
 
     fn build_form(

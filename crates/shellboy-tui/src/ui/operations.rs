@@ -17,9 +17,12 @@ use shellboy_tui::operation_kind::{
 };
 #[cfg(test)]
 mod client_forms;
-use crate::tui_form_commands::{self, FormBuilder};
+#[cfg(test)]
+use crate::tui_form_commands;
 mod metadata;
-use crate::client_operation::ClientOperation;
+#[cfg(test)]
+use crate::{client_operation::ClientOperation, tui_host::Native};
+use shellboy_tui::host::Host;
 #[cfg(test)]
 mod owner_tests;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -88,8 +91,11 @@ fn wire_name(kind: OpKind) -> String {
         .join(".")
         .replace('-', "_")
 }
-fn list_metadata(kind: OpKind, language: UiLanguage) -> shellboy_tui::operation_kind::FormMetadata {
-    crate::tui_host::form_metadata(
+fn list_metadata<H: Host>(
+    kind: OpKind,
+    language: UiLanguage,
+) -> shellboy_tui::operation_kind::FormMetadata {
+    H::form_metadata(
         FormInput {
             operation: kind,
             language,
@@ -101,11 +107,14 @@ fn list_metadata(kind: OpKind, language: UiLanguage) -> shellboy_tui::operation_
         false,
     )
 }
-fn label_for(kind: OpKind, language: UiLanguage) -> String {
-    shellboy_tui::command_diagnostics::catalogue_label(list_metadata(kind, language).label)
+fn label_for<H: Host>(kind: OpKind, language: UiLanguage) -> String {
+    shellboy_tui::command_diagnostics::catalogue_label(list_metadata::<H>(kind, language).label)
 }
-fn cli(kind: OpKind, language: UiLanguage) -> String {
-    format!("shellboy {}", list_metadata(kind, language).path.join(" "))
+fn cli<H: Host>(kind: OpKind, language: UiLanguage) -> String {
+    format!(
+        "shellboy {}",
+        list_metadata::<H>(kind, language).path.join(" ")
+    )
 }
 
 struct Field {
@@ -177,10 +186,10 @@ impl Field {
     }
 }
 
-pub(super) struct Operations {
+pub(super) struct Operations<H: Host> {
     language: UiLanguage,
     selected: usize,
-    form: Option<Form>,
+    form: Option<Form<H>>,
     context: Context,
     page: std::cell::Cell<usize>,
     filter: String,
@@ -189,11 +198,12 @@ pub(super) struct Operations {
     #[cfg(test)]
     row_builds: std::cell::Cell<usize>,
 }
-struct Form {
+struct Form<H: Host> {
     language: UiLanguage,
     operation: OpKind,
     fields: Vec<Field>,
-    build: FormBuilder,
+    build: H::FormBuilder,
+    standalone: bool,
     selected: usize,
     conditions: Vec<WaitCondition>,
     error: Option<String>,
@@ -201,16 +211,16 @@ struct Form {
     help: bool,
     help_scroll: std::cell::Cell<u16>,
     help_page: std::cell::Cell<u16>,
-    client_confirmation: Option<ClientOperation>,
+    client_confirmation: Option<H::ClientOperation>,
     reader: std::cell::RefCell<popup::Reader>,
 }
-pub(super) enum Outcome {
+pub(super) enum Outcome<C> {
     None,
     Close,
     Execute(Command),
-    Client(ClientOperation),
+    Client(C),
 }
-impl Operations {
+impl<H: Host> Operations<H> {
     pub fn new(context: Context) -> Self {
         let mut result = Self {
             language: UiLanguage::Ja,
@@ -311,7 +321,7 @@ impl Operations {
         {
             if !rows.contains(&kind)
                 && (query.is_empty() || {
-                    let metadata = list_metadata(kind, self.language);
+                    let metadata = list_metadata::<H>(kind, self.language);
                     format!(
                         "{} shellboy {} {} {}",
                         shellboy_tui::command_diagnostics::catalogue_label(metadata.label),
@@ -367,7 +377,7 @@ impl Operations {
             .iter()
             .position(|kind| *kind == operation)
             .expect("every operation is listed");
-        let mut form = Form::new(operation, &self.context);
+        let mut form = Form::<H>::new(operation, &self.context);
         form.language = self.language;
         self.form = Some(form);
     }
@@ -398,7 +408,7 @@ impl Operations {
             .as_ref()
             .is_some_and(|form| form.client_confirmation.is_none())
     }
-    pub fn key(&mut self, key: KeyEvent) -> Outcome {
+    pub fn key(&mut self, key: KeyEvent) -> Outcome<H::ClientOperation> {
         if let Some(form) = &mut self.form {
             if form.client_confirmation.is_some() {
                 return form.key(key, &self.context.cwd);
@@ -471,7 +481,7 @@ impl Operations {
             KeyCode::End => Some(count.saturating_sub(1)),
             KeyCode::Enter => {
                 if let Some(kind) = self.rows().get(selected).copied() {
-                    let mut form = Form::new(kind, &self.context);
+                    let mut form = Form::<H>::new(kind, &self.context);
                     form.language = self.language;
                     self.form = Some(form);
                 }
@@ -549,7 +559,7 @@ impl Operations {
         let sep = crate::ui::text_width::glyphs::separator();
         if let Some(form) = &self.form {
             if let Some(confirmation) = &form.client_confirmation {
-                let label = label_for(form.operation, form.language);
+                let label = label_for::<H>(form.operation, form.language);
                 let title = match form.language {
                     UiLanguage::En => format!("{label}{sep}Confirm"),
                     UiLanguage::Ja => format!("{label}{sep}確認"),
@@ -563,7 +573,7 @@ impl Operations {
                     frame,
                     area,
                     &title,
-                    &cli(form.operation, form.language),
+                    &cli::<H>(form.operation, form.language),
                     &footer,
                     &self.paint,
                 );
@@ -575,7 +585,7 @@ impl Operations {
                     form.help_scroll.get(),
                     || {
                         shellboy_tui::command_diagnostics::client_confirmation(
-                            crate::tui_host::client_confirmation(confirmation, form.language),
+                            H::client_confirmation(confirmation, form.language),
                             form.language,
                         )
                     },
@@ -583,7 +593,7 @@ impl Operations {
                 return;
             }
             if form.help {
-                let label = label_for(form.operation, form.language);
+                let label = label_for::<H>(form.operation, form.language);
                 let title = match form.language {
                     UiLanguage::En => format!("{label}{sep}Guide"),
                     UiLanguage::Ja => format!("{label}{sep}使い方"),
@@ -597,7 +607,7 @@ impl Operations {
                     frame,
                     area,
                     &title,
-                    &cli(form.operation, form.language),
+                    &cli::<H>(form.operation, form.language),
                     &footer,
                     &self.paint,
                 );
@@ -664,7 +674,7 @@ impl Operations {
             let mut body = popup::compact_recorded(
                 frame,
                 area,
-                &label_for(form.operation, form.language),
+                &label_for::<H>(form.operation, form.language),
                 &context,
                 &footer,
                 height,
@@ -672,7 +682,10 @@ impl Operations {
             );
             if body.height >= 4 {
                 let info_height = body.height.saturating_sub(2).min(3);
-                let info = vec![Line::from(metadata.meaning), Line::from(form.field_hint())];
+                let info = vec![
+                    Line::from(metadata.meaning),
+                    Line::from(form.field_hint_with(metadata.field.as_ref())),
+                ];
                 frame.render_widget(
                     Paragraph::new(info).wrap(ratatui::widgets::Wrap { trim: false }),
                     Rect {
@@ -740,7 +753,7 @@ impl Operations {
             };
             let cli = rows
                 .get(selected)
-                .map(|kind| cli(*kind, self.language))
+                .map(|kind| cli::<H>(*kind, self.language))
                 .unwrap_or_default();
             let position = if rows.is_empty() { 0 } else { selected + 1 };
             let count = rows.len();
@@ -800,7 +813,7 @@ impl Operations {
                     if action == selected {
                         selected_row = items.len();
                     }
-                    let metadata = list_metadata(*kind, self.language);
+                    let metadata = list_metadata::<H>(*kind, self.language);
                     let label = format!(
                         "{}{}{}",
                         metadata.list_marker,
@@ -918,10 +931,10 @@ fn english_field_label(label: &str) -> &str {
     }
 }
 
-impl Form {
+impl<H: Host> Form<H> {
     fn render_metadata(&self, help: bool) -> shellboy_tui::operation_kind::FormMetadata {
         self.with_build_input(Path::new(""), |input| {
-            crate::tui_host::form_metadata(
+            H::form_metadata(
                 input,
                 self.fields.get(self.selected).map(|field| field.name),
                 help,
@@ -937,20 +950,14 @@ impl Form {
         tui_form_commands::metadata_id(self.operation, name)
     }
     fn condition(&self) -> Result<WaitCondition, String> {
-        self.with_build_input(Path::new(""), crate::tui_host::form_condition)
+        self.with_build_input(Path::new(""), H::form_condition)
     }
-    fn invocation(&self, cwd: &Path) -> Result<Outcome, String> {
-        self.with_build_input(cwd, |input| crate::tui_host::build_form(self.build, input))
+    fn invocation(&self, cwd: &Path) -> Result<Outcome<H::ClientOperation>, String> {
+        self.with_build_input(cwd, |input| H::build_form(self.build, input))
             .map(|submit| match submit {
                 FormSubmission::Owner(command) => Outcome::Execute(command),
                 FormSubmission::Client(operation) => Outcome::Client(operation),
             })
-    }
-    #[cfg(test)]
-    fn command(&self, cwd: &Path) -> Result<Command, String> {
-        self.with_build_input(cwd, |input| {
-            tui_form_commands::build_owner(self.build, input)
-        })
     }
     #[cfg(test)]
     pub(super) fn selected_metadata(&self) -> Option<crate::shared::operations::OperationField> {
@@ -989,12 +996,13 @@ impl Form {
         })
     }
     fn new(operation: OpKind, context: &Context) -> Self {
-        let (fields, build, follows_current) = crate::tui_host::form_definition(operation, context);
+        let (fields, build, follows_current, standalone) = H::form_definition(operation, context);
         Self {
             language: UiLanguage::Ja,
             operation,
             fields: fields.into_iter().map(Field::from_seed).collect(),
             build,
+            standalone,
             selected: 0,
             conditions: Vec::new(),
             error: None,
@@ -1018,7 +1026,7 @@ impl Form {
             return "Text input source";
         }
         self.with_build_input(Path::new(""), |input| {
-            crate::tui_host::form_metadata(input, Some(field.name), false).field
+            H::form_metadata(input, Some(field.name), false).field
         })
         .map_or_else(
             || english_field_label(field.label),
@@ -1056,7 +1064,7 @@ impl Form {
     fn open_help(&mut self) {
         self.help = true;
     }
-    fn key(&mut self, key: KeyEvent, cwd: &Path) -> Outcome {
+    fn key(&mut self, key: KeyEvent, cwd: &Path) -> Outcome<H::ClientOperation> {
         if self.client_confirmation.is_some() {
             match key.code {
                 KeyCode::Char('y' | 'Y') => {
@@ -1150,8 +1158,7 @@ impl Form {
             }
             KeyCode::Enter => match self.invocation(cwd) {
                 Ok(Outcome::Client(operation))
-                    if crate::tui_host::client_confirmation(&operation, self.language)
-                        .requires_confirmation =>
+                    if H::client_confirmation(&operation, self.language).requires_confirmation =>
                 {
                     self.client_confirmation = Some(operation);
                     self.help_scroll.set(0);
@@ -1170,6 +1177,16 @@ impl Form {
             _ => {}
         }
         Outcome::None
+    }
+}
+
+#[cfg(test)]
+impl Form<Native> {
+    #[cfg(test)]
+    fn command(&self, cwd: &Path) -> Result<Command, String> {
+        self.with_build_input(cwd, |input| {
+            tui_form_commands::build_owner(self.build, input)
+        })
     }
 }
 
@@ -1501,7 +1518,7 @@ mod tests {
         for (operation, name, args) in expected {
             assert!(names.insert(name), "duplicate wire contract {name}");
             assert_eq!(wire_name(operation), name);
-            let mut form = Form::new(operation, &context);
+            let mut form = Form::<Native>::new(operation, &context);
             let mut fields = std::collections::HashSet::new();
             for field in &mut form.fields {
                 assert!(
@@ -1656,7 +1673,7 @@ mod tests {
     }
     #[test]
     fn unknown_or_missing_field_is_an_error_while_an_existing_blank_remains_optional() {
-        let mut form = Form::new(OpKind::ThreadCreate, &Context::default());
+        let mut form = Form::<Native>::new(OpKind::ThreadCreate, &Context::default());
         assert_eq!(form.optional("connection").unwrap(), None);
         assert!(form.value("conection").unwrap_err().contains("conection"));
         form.fields.retain(|field| field.name != "connection");
@@ -1680,7 +1697,7 @@ mod tests {
                 .map(|field| field.value.clone())
                 .collect::<Vec<_>>()
         );
-        let mut required = Form::new(OpKind::ThreadGet, &Context::default());
+        let mut required = Form::<Native>::new(OpKind::ThreadGet, &Context::default());
         required.fields.clear();
         assert!(
             required
@@ -1697,11 +1714,11 @@ mod tests {
             ..Default::default()
         };
         assert!(
-            matches!(Form::new(OpKind::RunGet,&context).command(&context.cwd).unwrap(), Command::RunGet(target) if target.run_id == "past-reference")
+            matches!(Form::<Native>::new(OpKind::RunGet,&context).command(&context.cwd).unwrap(), Command::RunGet(target) if target.run_id == "past-reference")
         );
         for kind in [OpKind::RunRetry, OpKind::RunStop] {
             assert!(
-                matches!(Form::new(kind,&context).command(&context.cwd).unwrap(), Command::RunRetry(crate::protocol::RunRetryArgs { run_id, .. }) | Command::RunStop(crate::protocol::RunStopTarget::Run { run_id, .. }) if run_id == "current-recovery")
+                matches!(Form::<Native>::new(kind,&context).command(&context.cwd).unwrap(), Command::RunRetry(crate::protocol::RunRetryArgs { run_id, .. }) | Command::RunStop(crate::protocol::RunStopTarget::Run { run_id, .. }) if run_id == "current-recovery")
             );
         }
     }
@@ -1711,7 +1728,7 @@ mod tests {
             thread: "thread".into(),
             ..Default::default()
         };
-        let mut history = Form::new(OpKind::HistoryList, &context);
+        let mut history = Form::<Native>::new(OpKind::HistoryList, &context);
         for (name, value) in [
             ("run", "run"),
             ("since", "2026-10-25T00:00:00Z"),
@@ -1741,7 +1758,7 @@ mod tests {
                 .contains("saved shell execution state")
         );
         for operation in [OpKind::ThreadDelete, OpKind::ThreadDeletePreview] {
-            let mut form = Form::new(operation, &context);
+            let mut form = Form::<Native>::new(operation, &context);
             for value in ["true", "false", ""] {
                 form.fields
                     .iter_mut()
@@ -1767,8 +1784,8 @@ mod tests {
             thread: "current-thread".into(),
             ..Default::default()
         };
-        let mut form = Form::new(OpKind::HistorySearch, &context);
-        let set = |form: &mut Form, name: &str, value: &str| {
+        let mut form = Form::<Native>::new(OpKind::HistorySearch, &context);
+        let set = |form: &mut Form<Native>, name: &str, value: &str| {
             form.fields
                 .iter_mut()
                 .find(|f| f.name == name)
@@ -1800,7 +1817,7 @@ mod tests {
             ..Default::default()
         };
         for (kind, field) in [(OpKind::ThreadSet, "cwd"), (OpKind::AttachmentAdd, "path")] {
-            let mut form = Form::new(kind, &context);
+            let mut form = Form::<Native>::new(kind, &context);
             form.fields
                 .iter_mut()
                 .find(|input| input.name == field)
@@ -1838,7 +1855,7 @@ mod tests {
                 ..Default::default()
             };
             set_reference(&mut context, target, "selected".into());
-            let form = Form::new(operation, &context);
+            let form = Form::<Native>::new(operation, &context);
             let command = serde_json::to_value(form.command(&context.cwd).unwrap()).unwrap();
             assert!(
                 command["args"]
@@ -1866,7 +1883,7 @@ mod tests {
             ..Default::default()
         };
         for kind in [OpKind::ThreadCreate, OpKind::ThreadFork, OpKind::ThreadSet] {
-            let mut form = Form::new(kind, &context);
+            let mut form = Form::<Native>::new(kind, &context);
             form.fields
                 .iter_mut()
                 .find(|f| f.name == "agents")
@@ -1879,8 +1896,8 @@ mod tests {
     #[test]
     fn title_form_distinguishes_keep_set_and_auto() {
         let context = Context::default();
-        let mut form = Form::new(OpKind::ThreadSet, &context);
-        let set = |form: &mut Form, name: &str, value: &str| {
+        let mut form = Form::<Native>::new(OpKind::ThreadSet, &context);
+        let set = |form: &mut Form<Native>, name: &str, value: &str| {
             form.fields
                 .iter_mut()
                 .find(|f| f.name == name)
@@ -1904,8 +1921,8 @@ mod tests {
     #[test]
     fn parent_form_distinguishes_unchanged_detach_and_move() {
         let context = Context::default();
-        let mut form = Form::new(OpKind::ThreadSet, &context);
-        let set = |form: &mut Form, name: &str, value: &str| {
+        let mut form = Form::<Native>::new(OpKind::ThreadSet, &context);
+        let set = |form: &mut Form<Native>, name: &str, value: &str| {
             form.fields
                 .iter_mut()
                 .find(|f| f.name == name)
@@ -1949,7 +1966,7 @@ mod tests {
             ),
         ] {
             for value in ["", "unknown"] {
-                let mut form = Form::new(kind, &context);
+                let mut form = Form::<Native>::new(kind, &context);
                 let selected = form
                     .fields
                     .iter()
@@ -1991,7 +2008,7 @@ mod tests {
     }
     #[test]
     fn wait_accumulation_is_bounded_and_forms_scroll_to_selected_field() {
-        let mut form = Form::new(
+        let mut form = Form::<Native>::new(
             OpKind::Wait,
             &Context {
                 turn: "turn".into(),
@@ -2011,7 +2028,7 @@ mod tests {
         }
         assert_eq!(form.conditions.len(), 64);
         assert!(form.error.is_some());
-        let mut operations = Operations::new(Context::default());
+        let mut operations = Operations::<Native>::new(Context::default());
         operations.select(OpKind::ThreadCreate);
         operations.form.as_mut().unwrap().selected = operations
             .form
@@ -2037,7 +2054,7 @@ mod tests {
     }
     #[test]
     fn shared_form_layout_keeps_validation_and_wait_actions_visible() {
-        let mut operations = Operations::new(Context::default());
+        let mut operations = Operations::<Native>::new(Context::default());
         operations.select(OpKind::Wait);
         operations.form.as_mut().unwrap().error = Some("待機対象IDが必要です".into());
         for (width, height) in [(80, 24), (32, 12), (8, 5)] {
@@ -2064,7 +2081,7 @@ mod tests {
     }
     #[test]
     fn multiline_field_value_survives_list_paging_and_typed_execution() {
-        let mut operations = Operations::new(Context::default());
+        let mut operations = Operations::<Native>::new(Context::default());
         operations.select(OpKind::MessageSend);
         let form = operations.form.as_mut().unwrap();
         form.fields
@@ -2114,7 +2131,7 @@ mod entry_tests {
             ..Default::default()
         }
     }
-    fn screen(operations: &Operations, width: u16, height: u16) -> String {
+    fn screen(operations: &Operations<Native>, width: u16, height: u16) -> String {
         let mut terminal =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
         terminal
@@ -2210,7 +2227,7 @@ mod entry_tests {
     }
     #[test]
     fn recovery_candidates_alias_filter_and_empty_results_keep_all_owner_typed_operations() {
-        let mut operations = Operations::new(recovery());
+        let mut operations = Operations::<Native>::new(recovery());
         let rows = operations.rows();
         assert_eq!(rows[0], OpKind::RunRetry);
         assert_eq!(rows.len(), OpKind::ALL.len());
@@ -2242,7 +2259,7 @@ mod entry_tests {
     }
     #[test]
     fn activity_changes_refresh_future_defaults_without_overwriting_a_form_being_edited() {
-        let mut operations = Operations::new(recovery());
+        let mut operations = Operations::<Native>::new(recovery());
         operations.key(key(KeyCode::Enter));
         operations.form.as_mut().unwrap().fields[0].value = "chosen-by-user".into();
         operations.refresh_activity(
@@ -2262,7 +2279,7 @@ mod entry_tests {
             operations.form.as_ref().unwrap().value("run").unwrap(),
             "new-run"
         );
-        let mut reference = Operations::new(Context {
+        let mut reference = Operations::<Native>::new(Context {
             run: "past-reference".into(),
             current_run: "old-current".into(),
             follows_current: false,
@@ -2288,7 +2305,7 @@ mod entry_tests {
     fn grouped_action_list_keeps_selection_and_scrollbar_at_both_ends() {
         crate::ui::text_width::set_terminal_width(None);
         for (width, height) in [(60, 18), (120, 45)] {
-            let mut operations = Operations::new(recovery());
+            let mut operations = Operations::<Native>::new(recovery());
             operations.set_language(UiLanguage::En);
             let actions = operations.rows().to_vec();
             let mut terminal =
@@ -2330,7 +2347,7 @@ mod entry_tests {
                     let selected_row = (body.x..body.right() - 1)
                         .map(|x| buffer[(x, selected_y)].symbol())
                         .collect::<String>();
-                    let prefix = label_for(*expected, UiLanguage::En)
+                    let prefix = label_for::<Native>(*expected, UiLanguage::En)
                         .chars()
                         .take(6)
                         .collect::<String>();
@@ -2364,11 +2381,11 @@ mod entry_tests {
             let last_row = (body.x..body.right() - 1)
                 .map(|x| buffer[(x, last_y)].symbol())
                 .collect::<String>();
-            let label = label_for(*actions.last().unwrap(), UiLanguage::En);
+            let label = label_for::<Native>(*actions.last().unwrap(), UiLanguage::En);
             let prefix = label.chars().take(6).collect::<String>();
             assert!(last_row.contains(&prefix), "{width}x{height}: {last_row:?}");
 
-            operations.paste(&cli(*actions.last().unwrap(), UiLanguage::En));
+            operations.paste(&cli::<Native>(*actions.last().unwrap(), UiLanguage::En));
             assert!(!operations.rows().is_empty());
             assert!(operations.rows().len() <= usize::from(body.height));
             terminal
@@ -2382,7 +2399,7 @@ mod entry_tests {
     #[test]
     fn shared_compact_forms_and_grouped_lists_keep_controls_visible_at_small_and_large_sizes() {
         for (width, height) in [(120, 45), (60, 18)] {
-            let mut operations = Operations::new(recovery());
+            let mut operations = Operations::<Native>::new(recovery());
             let text = screen(&operations, width, height);
             assert!(text.contains("/retry"));
             assert!(text.contains("絞込み"));
@@ -2407,7 +2424,7 @@ mod entry_tests {
     }
     #[test]
     fn human_choice_values_do_not_change_the_typed_boolean_argument() {
-        let mut form = Form::new(
+        let mut form = Form::<Native>::new(
             OpKind::ThreadDelete,
             &Context {
                 thread: "thread".into(),
@@ -2430,14 +2447,14 @@ mod entry_tests {
 
 #[cfg(test)]
 mod language_rendering_tests {
-    use super::{Command, Context, FieldId, Form, OpKind, OperationId};
+    use super::{Command, Context, FieldId, Form, Native, OpKind, OperationId};
     use crate::{shared::startup::UiLanguage, ui::UiState};
     use std::path::Path;
 
     #[test]
     fn field_localization_does_not_change_values_or_japanese_labels() {
         for &operation in OpKind::ALL {
-            let mut form = Form::new(operation, &Context::default());
+            let mut form = Form::<Native>::new(operation, &Context::default());
             let original: Vec<_> = form
                 .fields
                 .iter()
@@ -2488,7 +2505,7 @@ mod language_rendering_tests {
     #[test]
     fn thread_list_form_wires_named_filter_and_rejects_oversized_values() {
         for language in [UiLanguage::En, UiLanguage::Ja] {
-            let mut form = Form::new(OpKind::ThreadList, &Context::default());
+            let mut form = Form::<Native>::new(OpKind::ThreadList, &Context::default());
             form.language = language;
             form.selected = form
                 .fields
@@ -2530,7 +2547,7 @@ mod language_rendering_tests {
     #[test]
     fn every_english_form_field_has_an_english_label() {
         for &operation in OpKind::ALL {
-            let mut form = Form::new(operation, &Context::default());
+            let mut form = Form::<Native>::new(operation, &Context::default());
             form.language = UiLanguage::En;
             for field in &form.fields {
                 let label = form.field_label_for(field);
@@ -2541,7 +2558,7 @@ mod language_rendering_tests {
 
     #[test]
     fn localized_validation_and_choices_preserve_command_values() {
-        let mut form = Form::new(OpKind::DocsGet, &Context::default());
+        let mut form = Form::<Native>::new(OpKind::DocsGet, &Context::default());
         form.language = UiLanguage::En;
         let error = match form.invocation(Path::new("/")) {
             Err(error) => error,
@@ -2558,7 +2575,7 @@ mod language_rendering_tests {
         };
         assert!(error.contains("入力が必要"), "{error}");
 
-        let mut form = Form::new(
+        let mut form = Form::<Native>::new(
             OpKind::ThreadDelete,
             &Context {
                 thread: "thread-fixture".into(),
@@ -2616,7 +2633,7 @@ mod language_rendering_tests {
             }
         }
         super::super::i18n::verify_screen(configure, expected);
-        let mut form = Form::new(OpKind::ThreadDelete, &Context::default());
+        let mut form = Form::<Native>::new(OpKind::ThreadDelete, &Context::default());
         for (language, warning) in [
             (
                 UiLanguage::En,

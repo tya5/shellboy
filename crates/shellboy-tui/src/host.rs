@@ -26,7 +26,7 @@ pub trait Host {
     fn form_definition(
         operation: OpKind,
         context: &Context,
-    ) -> (Vec<FieldSeed>, Self::FormBuilder, bool);
+    ) -> (Vec<FieldSeed>, Self::FormBuilder, bool, bool);
     fn build_form(
         builder: Self::FormBuilder,
         input: FormInput<'_>,

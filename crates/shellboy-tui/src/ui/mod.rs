@@ -492,7 +492,7 @@ pub struct UiState {
     render_pending: BTreeSet<(String, u64, u64, String, u16, usize)>,
     omitted_render_retries: BTreeSet<OmittedRenderAttempt>,
     details: Option<details::Details>,
-    operations: Option<operations::Operations>,
+    operations: Option<operations::Operations<crate::tui_host::Native>>,
     models: Option<models::ModelPicker>,
     branches: Option<branches::BranchPanel>,
     next_branches_request: u64,

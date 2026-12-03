@@ -16,15 +16,15 @@ mod tests {
             ..Default::default()
         }
     }
-    fn set(form: &mut Form, name: &str, value: &str) {
+    fn set(form: &mut Form<Native>, name: &str, value: &str) {
         form.fields
             .iter_mut()
             .find(|field| field.name == name)
             .unwrap()
             .value = value.into();
     }
-    fn fixture(kind: OpKind) -> Form {
-        let mut form = Form::new(kind, &context());
+    fn fixture(kind: OpKind) -> Form<Native> {
+        let mut form = Form::<Native>::new(kind, &context());
         for (name, value) in [
             ("schema", "schema.json"),
             ("text", "hello"),
@@ -45,7 +45,7 @@ mod tests {
         }
         form
     }
-    fn client(form: &Form) -> ClientOperation {
+    fn client(form: &Form<Native>) -> ClientOperation {
         match form.invocation(Path::new("/thread-cwd")).unwrap() {
             Outcome::Client(operation) => operation,
             _ => panic!("expected actual typed client operation"),
@@ -54,7 +54,7 @@ mod tests {
     fn key(code: KeyCode) -> KeyEvent {
         KeyEvent::new(code, KeyModifiers::NONE)
     }
-    fn draw(operations: &Operations, width: u16, height: u16) {
+    fn draw(operations: &Operations<Native>, width: u16, height: u16) {
         let mut terminal =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
         terminal
@@ -256,7 +256,7 @@ mod tests {
     }
     #[test]
     fn mutations_require_explicit_confirmation_read_only_and_zero_field_forms_do_not_fake_inputs() {
-        let mut operations = Operations::new(context());
+        let mut operations = Operations::<Native>::new(context());
         operations.select(OpKind::ConfigInit);
         assert!(operations.form.as_ref().unwrap().fields.is_empty());
         operations.key(key(KeyCode::Up));
@@ -311,7 +311,7 @@ mod tests {
         set(&mut ingest, "text_file", "");
         set(&mut ingest, "text", &"x".repeat(1024 * 1024));
         assert!(ingest.invocation(Path::new("/")).is_err());
-        let mut operations = Operations::new(context());
+        let mut operations = Operations::<Native>::new(context());
         draw(&operations, 80, 24);
         assert!(operations.paint_bounds().is_some());
         let initial = operations.selected;

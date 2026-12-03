@@ -10,7 +10,7 @@ pub(super) fn text(value: Text) -> &'static str {
     text_for(value, shellboy_protocol::startup::UiLanguage::Ja)
 }
 
-impl Form {
+impl<H: Host> Form<H> {
     #[cfg(test)]
     pub(super) fn verb(&self) -> &'static str {
         text(crate::shared::operations::enter_text(
@@ -27,10 +27,6 @@ impl Form {
         } else {
             field.origin
         }
-    }
-    #[cfg(test)]
-    pub(super) fn field_hint(&self) -> String {
-        self.field_hint_with(self.render_metadata(false).field.as_ref())
     }
     pub(super) fn field_hint_with(
         &self,
@@ -177,7 +173,7 @@ impl Form {
             lines.push(Line::from(field.discovery));
         }
         lines.push(Line::from(""));
-        if matches!(self.build, FormBuilder::Client(_)) {
+        if self.standalone {
             lines.extend([
                 Line::from(local!(language, "このフォームの入力合計は1MiBまでです。ファイル入力の上限は各操作の既存規則に従います。", "Total form input is limited to 1 MiB. Each operation's existing file-input limit also applies.")),
                 Line::from(local!(language, "相対パスはTUI起動場所が基準です。現在のThread cwdで暗黙に解決しません。", "Relative paths use the TUI launch directory, not the current Thread cwd.")),
