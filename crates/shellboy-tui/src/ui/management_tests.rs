@@ -278,7 +278,7 @@ fn operation_defaults_follow_fresh_activity_without_retargeting_an_open_form() {
     ui.event(key(KeyCode::Enter));
     let actions = ui.event(key(KeyCode::Enter));
     assert!(
-        matches!(command(&actions[0]), Command::RunStop(shellboy_protocol::command_args::RunStopTarget::Run { run_id, .. }) if run_id == new)
+        matches!(command(&actions[0]), Command::RunStop(shellboy_protocol::execution::RunStopTarget::Run { run_id, .. }) if run_id == new)
     );
     ui.event(key(KeyCode::F(8)));
     ui.select_thread("b".into());

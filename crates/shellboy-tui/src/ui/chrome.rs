@@ -1037,11 +1037,11 @@ mod tests {
     }
     #[test]
     fn first_run_welcome_shows_source_missing_facts_template_and_next_steps() {
-        let root = tempfile::tempdir().unwrap();
-        let path = root.path().join("chosen.toml");
+        let root = std::env::temp_dir();
+        let path = root.join("chosen.toml");
         let mut config = Facts::default();
         config.language = shellboy_protocol::startup::UiLanguage::En;
-        let mut english_ui = UiState::<TestHost>::new(&config, root.path().into());
+        let mut english_ui = UiState::<TestHost>::new(&config, root.clone());
         let english = frame_text(&mut english_ui, 150, 32);
         assert!(english.contains("Configuration required:"));
         assert!(!english.contains("設定が必要です:"));
@@ -1049,7 +1049,7 @@ mod tests {
         config.language = shellboy_protocol::startup::UiLanguage::Ja;
         config.config_path = Some(path.clone());
         config.config_present = false;
-        let mut ui = UiState::<TestHost>::new(&config, root.path().into());
+        let mut ui = UiState::<TestHost>::new(&config, root.clone());
         let shown = frame_text(&mut ui, 150, 32);
         for expected in [
             "接続が未設定",
@@ -1088,7 +1088,7 @@ mod tests {
             configured: true,
             ..Facts::default()
         };
-        let mut ui = UiState::<TestHost>::new(&configured, root.path().into());
+        let mut ui = UiState::<TestHost>::new(&configured, root.clone());
         assert!(!frame_text(&mut ui, 150, 32).contains("設定が必要"));
     }
     #[test]
@@ -1308,7 +1308,7 @@ mod tests {
         });
         let Some(UiAction::ObserveDescendants { generation, .. }) =
             ui.descendants
-                .observe::<crate::client_operation::ClientOperation>(vec!["t".into()])
+                .observe::<std::convert::Infallible>(vec!["t".into()])
         else {
             panic!("count scope")
         };

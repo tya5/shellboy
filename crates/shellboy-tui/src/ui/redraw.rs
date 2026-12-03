@@ -123,6 +123,7 @@ pub(super) fn draw_terminal<B: Backend, H: Host>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::test_host::{Facts, TestHost};
     use ratatui::{backend::TestBackend, buffer::Cell};
     use std::{cell::RefCell, rc::Rc};
 
@@ -131,7 +132,7 @@ mod tests {
     }
     #[test]
     fn completed_idle_has_no_animation_and_no_unsolicited_frame() {
-        let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         ui.dirty = false;
         assert!(!shellboy_protocol::activity::ActivityPhase::is_active(
             shellboy_protocol::activity::ActivityPhase::Completed
@@ -155,16 +156,11 @@ mod tests {
             "selection",
             "shutdown",
         ] {
-            let mut config = Config::default();
-            config.connections.insert(
-                "fixture".into(),
-                crate::config::Connection {
-                    base_url: "http://127.0.0.1:1/v1".into(),
-                    ..Default::default()
-                },
-            );
-            config.default_connection = Some("fixture".into());
-            let mut ui = UiState::new(&config, std::env::temp_dir());
+            let config = Facts {
+                configured: true,
+                ..Facts::default()
+            };
+            let mut ui = UiState::<TestHost>::new(&config, std::env::temp_dir());
             ui.insert("keep this draft\n日本語", false);
             ui.view_mut().navigation.anchor = ViewAnchor {
                 node_id: Some("retained".into()),
@@ -240,7 +236,7 @@ mod tests {
     }
     #[test]
     fn selection_redraw_displays_updates_received_while_frozen_then_freezes_again() {
-        let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         ui.select_thread("fixture-thread".into());
         ui.insert("retained draft", false);
         let generation = ui.view().generation;
@@ -301,21 +297,21 @@ mod tests {
     #[test]
     fn configured_send_and_newline_win_and_help_explains_the_conflict() {
         for send in [true, false] {
-            let mut config = Config::default();
-            config.ui.language = shellboy_protocol::startup::UiLanguage::Ja;
+            let mut config = Facts::default();
+            config.language = shellboy_protocol::startup::UiLanguage::Ja;
             if send {
-                config.ui.send_key = "cTrL+l".into();
+                config.send_key = "cTrL+l".into();
             } else {
-                config.ui.newline_keys = vec!["Ctrl+L".into()];
+                config.newline_keys = vec!["Ctrl+L".into()];
             }
-            let help = help::guide::<crate::tui_terminal::Native>(&config, &config.ui.newline_keys)
+            let help = help::guide::<TestHost>(&config, &config.newline_keys)
                 .lines(160)
                 .iter()
                 .map(ToString::to_string)
                 .collect::<Vec<_>>()
                 .join("\n");
             assert!(help.contains("画面再描画は無効") && help.contains("設定と重複"));
-            let mut ui = UiState::new(&config, std::env::temp_dir());
+            let mut ui = UiState::<TestHost>::new(&config, std::env::temp_dir());
             ui.insert("preserved", false);
             let actions = ui.event(repaint());
             assert!(!ui.full_redraw_requested);
@@ -333,7 +329,7 @@ mod tests {
     }
     #[test]
     fn repeated_redraw_is_coalesced_under_the_frame_budget_even_while_selection_is_fixed() {
-        let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         ui.selection_mode = true;
         let frame = Duration::from_millis(100);
         assert!(!ui.draw_due(false, frame, frame));

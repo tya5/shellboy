@@ -7,11 +7,7 @@ use crate::ui::{
 use crate::ui_update::UiUpdate;
 use serde_json::json;
 
-fn payload_text(payload: &serde_json::Value) -> String {
-    let mut leaves = Vec::new();
-    shellboy_protocol::payload::visit(payload, |leaf| leaves.push(leaf.text.to_owned()));
-    leaves.join("\n")
-}
+use crate::ui::test_host::payload_text;
 
 fn node(kind: &str, id: &str, payload: serde_json::Value) -> UiNode {
     let text = payload_text(&payload);

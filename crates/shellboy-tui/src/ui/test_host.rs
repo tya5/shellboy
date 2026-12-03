@@ -574,3 +574,9 @@ impl<C: FixtureClient> Host for TestHost<C> {
         async move { Ok(work()) }
     }
 }
+
+pub(super) fn payload_text(payload: &serde_json::Value) -> String {
+    let mut leaves = Vec::new();
+    shellboy_protocol::payload::visit(payload, |leaf| leaves.push(leaf.text.to_owned()));
+    leaves.join("\n")
+}

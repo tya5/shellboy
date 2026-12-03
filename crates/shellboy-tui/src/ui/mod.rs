@@ -7792,11 +7792,12 @@ mod recovery_context_tests {
 mod tool_refresh_tests {
     use super::test_host::{Facts, TestHost, TraceLog};
     use super::*;
+    use crate::pending_updates::UpdateTarget;
     type TestUpdate = UiUpdate<super::test_host::TestError, crate::ui::test_host::FilterFacts>;
 
     fn test_outbox() -> (impl Fn(TestUpdate), impl Fn() -> TestUpdate) {
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
-        let outbox = crate::pending_updates::BufferedUpdates::new(tx);
+        let outbox = crate::update_delivery::BufferedUpdates::new(tx);
         let worker = outbox.worker();
         (
             move |update| worker.try_send(update).unwrap(),
