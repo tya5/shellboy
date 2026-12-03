@@ -3253,7 +3253,7 @@ async fn recovery_enter_with_new_instructions_resumes_the_same_turn() {
         server,
         std::sync::Arc::new(UnusedClipboard),
         std::sync::Arc::new(tokio::sync::Semaphore::new(
-            crate::frontend::COMMAND_CAPACITY,
+            shellboy_tui::action_channel::COMMAND_CAPACITY,
         )),
     ));
     let actions = ui.event(Event::Key(KeyEvent::new(

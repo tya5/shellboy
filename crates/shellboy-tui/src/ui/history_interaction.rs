@@ -595,8 +595,10 @@ impl<H: Host> UiState<H> {
                     })
                     .find_map(|(node, index, tool)| {
                         (ItemKey::tool(tool, &node.node_id, index) == item.key
-                            && crate::tool_description::label(tool.description.as_deref())
-                                .is_some())
+                            && shellboy_protocol::tool_description::label(
+                                tool.description.as_deref(),
+                            )
+                            .is_some())
                         .then(|| tool.call_node_id.clone())
                         .flatten()
                     })

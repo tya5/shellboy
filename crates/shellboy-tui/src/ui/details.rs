@@ -1037,7 +1037,8 @@ impl Details {
                     && view
                         .items
                         .is_open(&tool_key, tool.requires_attention(), &outcome)
-                    && crate::tool_description::label(tool.description.as_deref()).is_some()
+                    && shellboy_protocol::tool_description::label(tool.description.as_deref())
+                        .is_some()
             })
             .max_by_key(|(_, _, block, _)| super::presentation::tool_observation_rank(block))
             .map(|(_, _, _, tool)| {

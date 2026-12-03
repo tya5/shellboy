@@ -269,7 +269,8 @@ impl LiveWorkView {
             snapshot.rows.truncate(10);
             for row in &mut snapshot.rows {
                 row.label = bounded(&row.label, 512);
-                row.description = crate::tool_description::label(row.description.as_deref());
+                row.description =
+                    shellboy_protocol::tool_description::label(row.description.as_deref());
                 row.state = bounded(&row.state, 64);
             }
         }

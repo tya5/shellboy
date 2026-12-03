@@ -4831,7 +4831,7 @@ cursor: None,
         working: &[String],
         mut candidate: impl FnMut(Option<Instant>, &str, usize),
     ) -> (usize, usize) {
-        let (browser_bytes, browser_pinned) = self.thread_browser.cached_scope_bytes();
+        let (browser_bytes, browser_pinned) = self.thread_browser.cached_scope_bytes::<H>();
         let active_retained = retained_body_bytes(self.view(), working);
         let mut retained =
             active_retained.saturating_add(browser_bytes.saturating_sub(browser_pinned));

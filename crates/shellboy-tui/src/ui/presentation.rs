@@ -1985,7 +1985,7 @@ fn compact_tool_line(
             .fg(kind.spec().2)
             .underline_color(INPUT_DECORATION_MARKER),
     );
-    let description = crate::tool_description::label(tool.description.as_deref());
+    let description = shellboy_protocol::tool_description::label(tool.description.as_deref());
     let raw_command = description.as_deref().unwrap_or(&tool.command);
     let localized_command = display_tool_command(raw_command, language);
     let command = shellboy_tui::presentation::sanitize_plain(&localized_command, 0)
