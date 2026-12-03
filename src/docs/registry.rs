@@ -12,6 +12,12 @@ use std::path::PathBuf;
 // most 24 structural bytes per row, so this also caps the list wire payload.
 const REGISTRY_BUDGET: u64 = crate::config_edit::MAX_FILE_BYTES;
 const ROW_OVERHEAD: u64 = 4;
+const JSON_EXPANSION: u64 = 6;
+// Keep launch declarations within a 1 MiB addition to owner-wide status.
+// List leaves 2 MiB for the envelope even with worst-case persisted escaping.
+const LIST_ENVELOPE_BYTES: u64 = 2 * 1024 * 1024;
+const LIST_ROWS_BYTES: u64 = crate::protocol::MAX_FRAME_BYTES as u64 - LIST_ENVELOPE_BYTES;
+const STATUS_LAUNCH_DOCS_BYTES: u64 = REGISTRY_BUDGET - 2; // array brackets
 
 fn charge(name: &str, path: &str) -> u64 {
     (name.len() + path.len()) as u64 + ROW_OVERHEAD
@@ -25,11 +31,15 @@ fn used(db: &Connection) -> Result<u64, StorageError> {
 }
 
 fn limit_error(actual: u64) -> crate::protocol::ApiError {
+    byte_limit(actual, REGISTRY_BUDGET)
+}
+
+fn byte_limit(actual: u64, limit: u64) -> crate::protocol::ApiError {
     crate::protocol::ApiError::new(
         crate::protocol::ErrorCode::InputLimit,
         "Docs source registry exceeds its byte budget",
     )
-    .details(serde_json::json!({"actual_bytes": actual, "limit_bytes": REGISTRY_BUDGET}))
+    .details(serde_json::json!({"actual_bytes": actual, "limit_bytes": limit}))
 }
 
 pub(crate) fn list(db: &Connection) -> Result<Vec<Registration>, StorageError> {
@@ -197,23 +207,37 @@ pub(crate) fn prepare_launch(
             return Err(launch_collision(name, "duplicate_launch_docs_source"));
         }
         let path = prepare_path(cwd.join(path))?;
-        total += charge(name, path.to_str().expect("validated path"));
-        if total > REGISTRY_BUDGET {
-            return Err(limit_error(total));
-        }
-        rows.push(Registration {
+        let row = Registration {
             name: name.into(),
             path,
-        });
+        };
+        total += launch_wire_charge(&row);
+        if total > STATUS_LAUNCH_DOCS_BYTES {
+            return Err(byte_limit(total + 2, STATUS_LAUNCH_DOCS_BYTES + 2));
+        }
+        rows.push(row);
     }
     Ok(rows)
 }
 
-fn launch_charge(launch: &[Registration]) -> u64 {
-    launch
-        .iter()
-        .map(|row| charge(&row.name, row.path.to_str().expect("validated path")))
-        .sum()
+fn launch_wire_charge(row: &Registration) -> u64 {
+    // Count the same entry consumed by both wire projections, plus a delimiter.
+    serde_json::to_vec(&entry(row.clone(), true))
+        .expect("validated Docs entry")
+        .len() as u64
+        + 1
+}
+
+fn admit_effective(persisted: u64, launch: &[Registration]) -> Result<(), StorageError> {
+    if persisted > REGISTRY_BUDGET {
+        return Err(limit_error(persisted).into());
+    }
+    let launch_bytes: u64 = launch.iter().map(launch_wire_charge).sum();
+    let actual = JSON_EXPANSION * persisted + launch_bytes;
+    if actual > LIST_ROWS_BYTES {
+        return Err(byte_limit(actual, LIST_ROWS_BYTES).into());
+    }
+    Ok(())
 }
 
 pub(crate) fn reserve_launch(db: &Connection, launch: &[Registration]) -> Result<(), StorageError> {
@@ -226,11 +250,7 @@ pub(crate) fn reserve_launch(db: &Connection, launch: &[Registration]) -> Result
             return Err(launch_collision(&row.name, "persisted_docs_source").into());
         }
     }
-    let actual = used(db)? + launch_charge(launch);
-    if actual > REGISTRY_BUDGET {
-        return Err(limit_error(actual).into());
-    }
-    Ok(())
+    admit_effective(used(db)?, launch)
 }
 
 pub(crate) fn launch_override(
@@ -345,17 +365,65 @@ fn admit(
     previous: Option<&str>,
     launch: &[Registration],
 ) -> Result<(), StorageError> {
-    let actual = used(db)? + launch_charge(launch) - previous.map_or(0, |path| charge(name, path))
-        + charge(name, path);
-    if actual > REGISTRY_BUDGET {
-        return Err(limit_error(actual).into());
-    }
-    Ok(())
+    let persisted = used(db)? - previous.map_or(0, |path| charge(name, path)) + charge(name, path);
+    admit_effective(persisted, launch)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn encoded_launch_rows_share_startup_and_mutation_budget() {
+        use super::super::SourceCommand::{Add, Update};
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("../storage/current.sql"))
+            .unwrap();
+        let launch = [Registration {
+            name: "x".into(),
+            path: "/a".into(),
+        }];
+        let wire = launch_wire_charge(&launch[0]);
+        let room = wire.div_ceil(JSON_EXPANSION);
+        let name = "a".repeat((REGISTRY_BUDGET - room - charge("", "p")) as usize);
+        command(
+            &db,
+            Add {
+                name: name.clone(),
+                path: "p".into(),
+            },
+            &[],
+        )
+        .unwrap();
+        reserve_launch(&db, &launch).unwrap();
+        for op in [
+            Add {
+                name: "extra".into(),
+                path: "p".into(),
+            },
+            Update {
+                name: name.clone(),
+                path: "path-longer".into(),
+            },
+        ] {
+            let Err(StorageError::Operation(error)) = command(&db, op, &launch) else {
+                panic!("expected launch wire budget refusal")
+            };
+            assert_eq!(error.code, crate::protocol::ErrorCode::InputLimit);
+        }
+        command(
+            &db,
+            Update {
+                name,
+                path: "path-longer".into(),
+            },
+            &[],
+        )
+        .unwrap();
+        assert!(
+            matches!(reserve_launch(&db, &launch), Err(StorageError::Operation(error)) if error.code == crate::protocol::ErrorCode::InputLimit)
+        );
+    }
 
     #[test]
     fn registry_budget_refuses_add_and_update_without_hiding_exact_reads() {

@@ -1,7 +1,7 @@
 //! SQLite declarations for global and exact-Thread instruction layers.
 use super::*;
 use crate::{
-    instructions::{Layer, ProjectLayer},
+    instructions::{CaptureLayer, Layer, ProjectLayer},
     protocol::{LayerArgs, LayerListArgs, LayerResult, Page, PageCursor},
 };
 use rusqlite::{Connection, OptionalExtension, params};
@@ -36,6 +36,28 @@ const STORED_LAYER_ORDER: &str = "moved_prefix DESC,layer_order,id,owner";
 pub(crate) fn scoped_layers(db: &Connection, thread: Option<&str>) -> rusqlite::Result<Vec<Layer>> {
     let mut stmt = db.prepare(&format!("SELECT id,owner,layer_order,source_json,registration_id FROM instruction_layer WHERE thread_id IS ?1 ORDER BY {STORED_LAYER_ORDER}"))?;
     stmt.query_map([thread], read_layer)?.collect()
+}
+
+pub(super) fn capture_globals(
+    db: &Connection,
+    launch: &[Layer],
+) -> rusqlite::Result<Vec<CaptureLayer>> {
+    let mut rows = Vec::new();
+    for stage in Stage::stages(None) {
+        match stage {
+            Stage::Launch => rows.extend(launch.iter().cloned().map(|layer| CaptureLayer {
+                layer,
+                launch_provided: true,
+            })),
+            Stage::Moved | Stage::Global => rows.extend(
+                stored_segment(db, None, stage, None, -1)?
+                    .into_iter()
+                    .map(CaptureLayer::from),
+            ),
+            Stage::Project | Stage::Thread => unreachable!("global segments only"),
+        }
+    }
+    Ok(rows)
 }
 
 fn read_layer(row: &rusqlite::Row<'_>) -> rusqlite::Result<Layer> {
@@ -110,8 +132,8 @@ enum Stage {
 impl Stage {
     const ORDER: [Self; 5] = [
         Self::Moved,
-        Self::Global,
         Self::Launch,
+        Self::Global,
         Self::Project,
         Self::Thread,
     ];
@@ -416,24 +438,41 @@ fn layer_page(
                 }
             }
             Stage::Moved | Stage::Global | Stage::Thread => {
-                let thread = stage.scope(exact);
-                let (order, id, owner) = after.map_or((i64::MIN, "", ""), |key| {
-                    (key.1, key.2.as_str(), key.3.as_str())
-                });
-                let mut stmt = db.prepare_cached(&format!("SELECT id,owner,layer_order,source_json,registration_id FROM instruction_layer WHERE thread_id IS ?1 AND moved_prefix=?2 AND (layer_order,id,owner)>(?3,?4,?5) ORDER BY {STORED_LAYER_ORDER} LIMIT ?6")).map_err(storage_failure)?;
-                for row in stmt
-                    .query_map(
-                        params![thread, stage == Stage::Moved, order, id, owner, left as i64],
-                        read_layer,
-                    )
-                    .map_err(storage_failure)?
-                {
-                    page.push((stage, row.map_err(storage_failure)?));
-                }
+                page.extend(
+                    stored_segment(db, exact, stage, after, left as i64)
+                        .map_err(storage_failure)?
+                        .into_iter()
+                        .map(|layer| (stage, layer)),
+                );
             }
         }
     }
     Ok(page)
+}
+
+fn stored_segment(
+    db: &Connection,
+    exact: Option<&str>,
+    stage: Stage,
+    after: Option<&Anchor>,
+    limit: i64,
+) -> rusqlite::Result<Vec<Layer>> {
+    let (order, id, owner) = after.map_or((i64::MIN, "", ""), |key| {
+        (key.1, key.2.as_str(), key.3.as_str())
+    });
+    let mut stmt = db.prepare_cached(&format!("SELECT id,owner,layer_order,source_json,registration_id FROM instruction_layer WHERE thread_id IS ?1 AND moved_prefix=?2 AND (layer_order,id,owner)>(?3,?4,?5) ORDER BY {STORED_LAYER_ORDER} LIMIT ?6"))?;
+    stmt.query_map(
+        params![
+            stage.scope(exact),
+            stage == Stage::Moved,
+            order,
+            id,
+            owner,
+            limit
+        ],
+        read_layer,
+    )?
+    .collect()
 }
 
 fn encode(value: impl serde::Serialize) -> Result<Value, ApiError> {

@@ -992,8 +992,8 @@ use `layer` instead. `not_applied_invalid_legacy` means no entries were copied;
 correct the old key and restart to retry. `config set` refuses the old key,
 and `config adopt` never applies it.
 
-After the Core preamble, a fresh Turn captures moved global layers, other
-global layers, launch instruction files in flag order, project AGENTS.md, and
+After the Core preamble, a fresh Turn captures moved global layers, launch
+instruction files in flag order, other global layers, project AGENTS.md, and
 then exact-Thread layers. Prepared Turns
 keep their captured instructions across retries and continuations.
 

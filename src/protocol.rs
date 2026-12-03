@@ -1264,6 +1264,7 @@ pub enum InstructionWarningReason {
 record!(InstructionWarning {
     path: std::path::PathBuf,
     reason: InstructionWarningReason,
+    #[serde(default, skip_serializing_if = "Option::is_none")] launch_provided: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")] hint: Option<String>
 });
 // The selected Thread's latest Run, its latest Turn and that Turn's latest
