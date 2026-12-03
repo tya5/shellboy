@@ -151,7 +151,10 @@ impl<C: FixtureClient> Host for TestHost<C> {
                 context.thread.clone(),
                 Text,
             )],
-            ThreadDelete => vec![seed("thread", "対象例", context.thread.clone(), Text)],
+            ThreadDelete => vec![FieldSeed {
+                english_label: "Fixture target",
+                ..seed("thread", "対象例", context.thread.clone(), Text)
+            }],
             RunGet => vec![seed("run", "Run fixture", context.run.clone(), Text)],
             RunRetry | RunStop => vec![seed(
                 "run",

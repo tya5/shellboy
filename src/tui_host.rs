@@ -43,7 +43,14 @@ impl Host for Native {
         operation: OpKind,
         context: &Context,
     ) -> (Vec<FieldSeed>, Self::FormBuilder, bool, bool) {
-        let (fields, builder) = crate::tui_form_commands::definition(operation, context);
+        let (mut fields, builder) = crate::tui_form_commands::definition(operation, context);
+        for field in &mut fields {
+            field.english_label = crate::tui_catalogue_text::english_form_field_label(
+                operation,
+                field.name,
+                field.label,
+            );
+        }
         let standalone = builder.is_standalone();
         (
             fields,

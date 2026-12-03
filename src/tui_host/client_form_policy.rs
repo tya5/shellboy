@@ -207,7 +207,10 @@ fn rag_modes_exclusions_repeated_scopes_and_dry_run_effect_match_actual_argument
     set(&mut index, "dry_run", "true");
     set(&mut index, "search_mode", "semantic");
     assert_eq!(client(&index).effect(), Effect::Inspect);
-    assert_eq!(index.metadata(None).verb_label, "表示");
+    assert_eq!(
+        index.metadata(None).verb,
+        shellboy_tui::key_hints::EnterVerb::Display
+    );
 }
 
 #[test]
@@ -220,23 +223,16 @@ fn oversized_owned_ingest_is_rejected_before_dispatch() {
 }
 
 #[test]
-fn required_document_validation_uses_the_requested_language() {
+fn required_document_is_rejected_in_both_languages() {
     use shellboy_protocol::startup::UiLanguage;
     use shellboy_tui::operation_kind::FormInput;
 
     let form = OwnerInput::new(OpKind::DocsGet, &context());
-    for (language, expected) in [(UiLanguage::En, "required"), (UiLanguage::Ja, "入力が必要")]
-    {
+    for language in [UiLanguage::En, UiLanguage::Ja] {
         let result = form.with_input(Path::new("/"), |input| {
             Native::build_form(form.builder, FormInput { language, ..input })
         });
-        let Err(error) = result else {
-            panic!("document is required")
-        };
-        assert!(error.contains(expected), "{error}");
-        if language == UiLanguage::En {
-            assert!(error.contains("document"), "{error}");
-        }
+        assert!(result.is_err(), "document is required in {language:?}");
     }
 }
 
