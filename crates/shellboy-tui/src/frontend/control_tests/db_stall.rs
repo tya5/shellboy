@@ -1,11 +1,9 @@
 //! A test-only foreground gate, released explicitly (or on panic), not by time.
 use super::*;
-use crate::{
-    storage::DbWorker,
-    ui::{ReceiptStatus, UiState},
-};
+use crate::{storage::DbWorker, ui::UiState};
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use shellboy_tui::ui_action::UiAction;
+use shellboy_tui::ui_update::ReceiptStatus;
 use shellboy_tui::ui_update::UiUpdate;
 use std::{
     sync::mpsc,

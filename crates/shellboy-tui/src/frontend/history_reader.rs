@@ -6,7 +6,9 @@ use crate::protocol::{HistoryDisplayPosition, HistoryWindowArgs};
 use crate::shared::content_filter::ContentFilterFacts;
 use crate::tui_host::SelectedOwner;
 use shellboy_tui::queue_model::KnownSubmission;
+use shellboy_tui::queue_model::PendingMessages;
 use shellboy_tui::selected_history::SelectedWindow;
+use shellboy_tui::ui_update::ReceiptStatus;
 use shellboy_tui::ui_update::UiUpdate;
 
 pub(super) struct HistoryReader<'a> {

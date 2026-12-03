@@ -2,6 +2,7 @@
 use super::*;
 #[cfg(test)]
 use shellboy_tui::ui_action::UiAction;
+use shellboy_tui::ui_update::ReceiptStatus;
 use shellboy_tui::ui_update::UiUpdate;
 
 use shellboy_tui::queue_model::{BATCH_LIMIT, PendingReceipt};

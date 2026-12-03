@@ -388,6 +388,7 @@ fn cancelled_summary(outcome: MessageCancelOutcome, count: usize) -> String {
 mod tests {
     use super::*;
     use rusqlite::params;
+    use shellboy_tui::ui_update::ReceiptStatus;
 
     #[test]
     fn cancellation_summary_uses_english_for_all_outcomes_and_counts() {

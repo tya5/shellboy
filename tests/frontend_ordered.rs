@@ -5,7 +5,7 @@ use shellboy::shared::content_filter::ContentFilterFacts;
 use shellboy::shared::draft::{DraftSnapshot, UiAttachment, ViewAnchor};
 use shellboy::{app::DataOwner, control::Control, ipc::LocalServer, protocol::*, ui::*};
 use shellboy_tui::ui_action::UiAction;
-use shellboy_tui::ui_update::UiUpdate;
+use shellboy_tui::ui_update::{ReceiptStatus, UiUpdate};
 use std::{sync::Arc, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},

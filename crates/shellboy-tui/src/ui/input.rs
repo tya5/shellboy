@@ -63,11 +63,12 @@ mod tests {
     use crate::{
         config::Config,
         shared::draft::{EditRequestTarget, UiAttachment},
-        ui::{ReceiptStatus, UiState},
+        ui::UiState,
     };
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
     use ratatui::{Terminal, backend::TestBackend, style::Color};
     use shellboy_protocol::activity::ActivityPhase;
+    use shellboy_tui::ui_update::ReceiptStatus;
     fn key(code: KeyCode, modifiers: KeyModifiers) -> Event {
         Event::Key(KeyEvent::new(code, modifiers))
     }

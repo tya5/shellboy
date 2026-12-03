@@ -5,6 +5,7 @@ use super::*;
 use crate::client_operation::ClientOperation;
 use shellboy_tui::input_recall::RecalledPrompt;
 use shellboy_tui::ui_action::UiAction;
+use shellboy_tui::ui_update::ReceiptStatus;
 #[cfg(test)]
 use shellboy_tui::ui_update::UiUpdate;
 use std::collections::VecDeque;
@@ -322,7 +323,7 @@ const COMMANDS: &[CommandHint] = &[
 
 #[derive(Debug, Default)]
 pub(super) struct Composer {
-    pub(super) reply: Option<message_queue::ReplyTarget>,
+    pub(super) reply: Option<shellboy_tui::queue_model::ReplyTarget>,
     pub(super) reply_submission: Option<(u64, String)>,
     selection: Option<(String, usize)>,
     dismissed: Option<String>,
@@ -346,7 +347,7 @@ impl Composer {
     pub(super) fn retained_bytes(&self) -> usize {
         self.reply
             .as_ref()
-            .map_or(0, message_queue::ReplyTarget::retained_bytes)
+            .map_or(0, shellboy_tui::queue_model::ReplyTarget::retained_bytes)
             + self
                 .reply_submission
                 .as_ref()

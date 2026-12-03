@@ -8,6 +8,8 @@ use crate::shared::content_filter::ContentFilterFacts;
 use crate::tui_host::SelectedOwner;
 use history_reader::{Anchor, Page};
 use shellboy_tui::queue_model::KnownSubmission;
+#[cfg(test)]
+use shellboy_tui::ui_update::ReceiptStatus;
 use shellboy_tui::ui_update::UiUpdate;
 use shellboy_tui::{context_bar::ContextUsage, selection::ToolObservation};
 
