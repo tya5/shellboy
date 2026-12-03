@@ -93,7 +93,6 @@ mod tests {
             crate::docs::SourceCommand::Remove {
                 name: "guide".into(),
             },
-            &[],
         )
         .unwrap();
         db.execute(
@@ -149,7 +148,6 @@ mod tests {
                 name: "guide".into(),
                 path: current.clone(),
             },
-            &[],
         )
         .unwrap();
         let (receipt, _) = start(&mut db);
@@ -179,7 +177,6 @@ mod tests {
                 name: "guide".into(),
                 path: path.clone(),
             },
-            &[],
         )
         .unwrap();
         let (receipt, _) = start(&mut db);

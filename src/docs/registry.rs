@@ -12,12 +12,9 @@ use std::path::PathBuf;
 // most 24 structural bytes per row, so this also caps the list wire payload.
 const REGISTRY_BUDGET: u64 = crate::config_edit::MAX_FILE_BYTES;
 const ROW_OVERHEAD: u64 = 4;
-const JSON_EXPANSION: u64 = 6;
-// Keep launch declarations within a 1 MiB addition to owner-wide status.
-// List leaves 2 MiB for the envelope even with worst-case persisted escaping.
-const LIST_ENVELOPE_BYTES: u64 = 2 * 1024 * 1024;
-const LIST_ROWS_BYTES: u64 = crate::protocol::MAX_FRAME_BYTES as u64 - LIST_ENVELOPE_BYTES;
-const STATUS_LAUNCH_DOCS_BYTES: u64 = REGISTRY_BUDGET - 2; // array brackets
+// Persisted List rows are bounded by 6 MiB above. Independently cap the
+// encoded launch array at 1 MiB, including brackets, for owner-wide status.
+const STATUS_LAUNCH_DOCS_BYTES: u64 = REGISTRY_BUDGET;
 
 fn charge(name: &str, path: &str) -> u64 {
     (name.len() + path.len()) as u64 + ROW_OVERHEAD
@@ -212,8 +209,9 @@ pub(crate) fn prepare_launch(
             path,
         };
         total += launch_wire_charge(&row);
-        if total > STATUS_LAUNCH_DOCS_BYTES {
-            return Err(byte_limit(total + 2, STATUS_LAUNCH_DOCS_BYTES + 2));
+        // One byte per row accounts for commas plus the opening bracket.
+        if total + 1 > STATUS_LAUNCH_DOCS_BYTES {
+            return Err(byte_limit(total + 1, STATUS_LAUNCH_DOCS_BYTES));
         }
         rows.push(row);
     }
@@ -228,18 +226,6 @@ fn launch_wire_charge(row: &Registration) -> u64 {
         + 1
 }
 
-fn admit_effective(persisted: u64, launch: &[Registration]) -> Result<(), StorageError> {
-    if persisted > REGISTRY_BUDGET {
-        return Err(limit_error(persisted).into());
-    }
-    let launch_bytes: u64 = launch.iter().map(launch_wire_charge).sum();
-    let actual = JSON_EXPANSION * persisted + launch_bytes;
-    if actual > LIST_ROWS_BYTES {
-        return Err(byte_limit(actual, LIST_ROWS_BYTES).into());
-    }
-    Ok(())
-}
-
 pub(crate) fn reserve_launch(db: &Connection, launch: &[Registration]) -> Result<(), StorageError> {
     if launch.is_empty() {
         return Ok(());
@@ -250,7 +236,7 @@ pub(crate) fn reserve_launch(db: &Connection, launch: &[Registration]) -> Result
             return Err(launch_collision(&row.name, "persisted_docs_source").into());
         }
     }
-    admit_effective(used(db)?, launch)
+    Ok(())
 }
 
 pub(crate) fn launch_override(
@@ -274,22 +260,35 @@ pub(crate) fn launch_override(
     }
 }
 
+pub(crate) fn list_response(
+    db: &Connection,
+    launch: &[Registration],
+    operation_id: &str,
+) -> Result<serde_json::Value, StorageError> {
+    use crate::protocol::{DocsSourceListResult, MAX_FRAME_BYTES, Response};
+    let items = list(db)?
+        .into_iter()
+        .map(|row| entry(row, false))
+        .chain(launch.iter().cloned().map(|row| entry(row, true)))
+        .collect();
+    let body = serde_json::json!(DocsSourceListResult { items });
+    // The row bounds do not constrain the caller's echoed operation ID.
+    let actual = serde_json::to_vec(&Response::success(operation_id, &body))
+        .expect("validated Docs List response")
+        .len();
+    if actual > MAX_FRAME_BYTES {
+        return Err(byte_limit(actual as u64, MAX_FRAME_BYTES as u64).into());
+    }
+    Ok(body)
+}
+
 pub(crate) fn command(
     db: &Connection,
     command: super::SourceCommand,
-    launch: &[Registration],
 ) -> Result<serde_json::Value, StorageError> {
     use super::SourceCommand::*;
     use crate::protocol::{ApiError, ErrorCode};
     use serde_json::json;
-    if matches!(command, List) {
-        let items: Vec<_> = list(db)?
-            .into_iter()
-            .map(|row| entry(row, false))
-            .chain(launch.iter().cloned().map(|row| entry(row, true)))
-            .collect();
-        return Ok(json!({"items":items}));
-    }
     let name = match &command {
         Add { name, .. } | Update { name, .. } | Remove { name } | Get { name } => name,
         List => unreachable!(),
@@ -335,14 +334,14 @@ pub(crate) fn command(
                     }
                     (false, None) => return Err(missing().into()),
                     (true, None) => {
-                        admit(db, name, saved, None, launch)?;
+                        admit(db, name, saved, None)?;
                         db.execute(
                             "INSERT INTO docs_source(name,path) VALUES(?1,?2)",
                             params![name, saved],
                         )?;
                     }
                     (false, Some(previous)) => {
-                        admit(db, name, saved, Some(&previous), launch)?;
+                        admit(db, name, saved, Some(&previous))?;
                         db.execute(
                             "UPDATE docs_source SET path=?2 WHERE name=?1",
                             params![name, saved],
@@ -363,10 +362,12 @@ fn admit(
     name: &str,
     path: &str,
     previous: Option<&str>,
-    launch: &[Registration],
 ) -> Result<(), StorageError> {
     let persisted = used(db)? - previous.map_or(0, |path| charge(name, path)) + charge(name, path);
-    admit_effective(persisted, launch)
+    if persisted > REGISTRY_BUDGET {
+        return Err(limit_error(persisted).into());
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -374,55 +375,46 @@ mod tests {
     use super::*;
 
     #[test]
-    fn encoded_launch_rows_share_startup_and_mutation_budget() {
+    fn full_persisted_registry_accepts_launch_and_list_accounts_for_its_envelope() {
         use super::super::SourceCommand::{Add, Update};
+        use crate::protocol::{ErrorCode, MAX_FRAME_BYTES};
         let db = Connection::open_in_memory().unwrap();
         db.execute_batch(include_str!("../storage/current.sql"))
             .unwrap();
-        let launch = [Registration {
-            name: "x".into(),
-            path: "/a".into(),
-        }];
-        let wire = launch_wire_charge(&launch[0]);
-        let room = wire.div_ceil(JSON_EXPANSION);
-        let name = "a".repeat((REGISTRY_BUDGET - room - charge("", "p")) as usize);
+        let root = tempfile::tempdir().unwrap();
+        let launch = prepare_launch(vec!["launch=.".into()], root.path()).unwrap();
+        let name = "a".repeat(REGISTRY_BUDGET as usize - 6);
         command(
             &db,
             Add {
                 name: name.clone(),
-                path: "p".into(),
+                path: "a".into(),
             },
-            &[],
         )
         .unwrap();
         reserve_launch(&db, &launch).unwrap();
-        for op in [
-            Add {
-                name: "extra".into(),
-                path: "p".into(),
-            },
-            Update {
-                name: name.clone(),
-                path: "path-longer".into(),
-            },
-        ] {
-            let Err(StorageError::Operation(error)) = command(&db, op, &launch) else {
-                panic!("expected launch wire budget refusal")
-            };
-            assert_eq!(error.code, crate::protocol::ErrorCode::InputLimit);
-        }
         command(
             &db,
             Update {
-                name,
-                path: "path-longer".into(),
+                name: name.clone(),
+                path: "ab".into(),
             },
-            &[],
         )
         .unwrap();
-        assert!(
-            matches!(reserve_launch(&db, &launch), Err(StorageError::Operation(error)) if error.code == crate::protocol::ErrorCode::InputLimit)
-        );
+        reserve_launch(&db, &launch).unwrap();
+        let reply = list_response(&db, &launch, "list").unwrap();
+        assert_eq!(reply["items"][0]["name"], name);
+        assert_eq!(reply["items"][0]["path"], "ab");
+        assert_eq!(reply["items"][1]["name"], "launch");
+        assert_eq!(reply["items"][1]["read_only"], true);
+        let long_id = "x".repeat(MAX_FRAME_BYTES - REGISTRY_BUDGET as usize / 2);
+        let Err(StorageError::Operation(error)) = list_response(&db, &launch, &long_id) else {
+            panic!("List response beyond the frame must be refused by the registry");
+        };
+        assert_eq!(error.code, ErrorCode::InputLimit);
+        let details = error.details.unwrap();
+        assert_eq!(details["limit_bytes"], MAX_FRAME_BYTES);
+        assert!(details["actual_bytes"].as_u64().unwrap() > MAX_FRAME_BYTES as u64);
     }
 
     #[test]
@@ -438,11 +430,10 @@ mod tests {
                 name: "guide".into(),
                 path: path.clone(),
             },
-            &[],
         )
         .unwrap();
         let name = "x".repeat((REGISTRY_BUDGET - charge("guide", "a") - charge("", "a")) as usize);
-        command(&db, Add { name, path }, &[]).unwrap();
+        command(&db, Add { name, path }).unwrap();
         for operation in [
             Add {
                 name: "another".into(),
@@ -453,7 +444,7 @@ mod tests {
                 path: "ab".into(),
             },
         ] {
-            let Err(StorageError::Operation(error)) = command(&db, operation, &[]) else {
+            let Err(StorageError::Operation(error)) = command(&db, operation) else {
                 panic!("oversized write was not refused")
             };
             assert_eq!(error.code, crate::protocol::ErrorCode::InputLimit);
@@ -464,7 +455,6 @@ mod tests {
                 Get {
                     name: "guide".into()
                 },
-                &[],
             )
             .unwrap()["source"]["path"],
             "a"
