@@ -2332,9 +2332,13 @@ impl Cli {
                             path: path_arg(path)?,
                         })
                     }
-                    SourceCommand::Remove { name } => {
-                        C::DocsSourceRemove(wire::DocsSourceRemoveArgs { name })
-                    }
+                    SourceCommand::Remove {
+                        name,
+                        expected_path,
+                    } => C::DocsSourceRemove(wire::DocsSourceRemoveArgs {
+                        name,
+                        expected_path,
+                    }),
                 }
             }
             CliCommand::Serve(_)

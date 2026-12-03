@@ -242,7 +242,7 @@ pub(crate) fn reserve_launch(db: &Connection, launch: &[Registration]) -> Result
 
 pub(crate) enum SavedAction {
     Get,
-    Remove,
+    Remove { expected_path: Option<String> },
     Write { path: PathBuf, add: bool },
 }
 
@@ -262,7 +262,7 @@ pub(crate) fn resolve(launch: &[Registration], command: super::SourceCommand) ->
     let (name, action) = match command {
         List => return Resolution::Database(DatabaseRequest::List),
         Get { name } => (name, SavedAction::Get),
-        Remove { name } => (name, SavedAction::Remove),
+        Remove { name, expected_path } => (name, SavedAction::Remove { expected_path }),
         Add { name, path } => (name, SavedAction::Write { path, add: true }),
         Update { name, path } => (name, SavedAction::Write { path, add: false }),
     };
@@ -301,25 +301,15 @@ pub(crate) fn execute(
         DatabaseRequest::Saved { name, action } => (name, action),
     };
     let name = &name;
-    let existing: Option<String> = db
-        .query_row(
-            "SELECT path FROM docs_source WHERE name=?1",
-            [name],
-            |row| row.get(0),
-        )
-        .optional()?;
-    let missing = || ApiError::new(ErrorCode::TargetUnavailable, "Unknown docs source");
+    if let SavedAction::Remove { expected_path } = &action {
+        return remove(db, name, expected_path.as_deref());
+    }
+    let existing = saved_path(db, name)?;
     match action {
         SavedAction::Get => Ok(
             json!({"source": Registration { name:name.clone(),path: existing.ok_or_else(missing)?.into() }}),
         ),
-        SavedAction::Remove => {
-            let path = existing.ok_or_else(missing)?;
-            db.execute("DELETE FROM docs_source WHERE name=?1", [name])?;
-            Ok(
-                json!({"source":Registration{name:name.clone(),path:path.into()},"removed":true,"written":true}),
-            )
-        }
+        SavedAction::Remove { .. } => unreachable!(),
         SavedAction::Write { path, add } => {
             let saved = path.to_str().expect("validated path");
             let written = existing.as_deref() != Some(saved);
@@ -365,6 +355,46 @@ pub(crate) fn command(
         Resolution::Immediate(reply) => reply.map_err(Into::into),
         Resolution::Database(request) => execute(db, &[], request),
     }
+}
+
+fn saved_path(db: &Connection, name: &str) -> rusqlite::Result<Option<String>> {
+    db.query_row(
+        "SELECT path FROM docs_source WHERE name=?1",
+        [name],
+        |row| row.get(0),
+    )
+    .optional()
+}
+
+fn missing() -> crate::protocol::ApiError {
+    crate::protocol::ApiError::new(
+        crate::protocol::ErrorCode::TargetUnavailable,
+        "Unknown docs source",
+    )
+}
+
+fn remove(
+    db: &Connection,
+    name: &str,
+    expected: Option<&str>,
+) -> Result<serde_json::Value, StorageError> {
+    use crate::protocol::{DocsSourceRemoveResult, DocsSourceRemoveState};
+    let tx = db.unchecked_transaction()?;
+    let path = saved_path(&tx, name)?.ok_or_else(missing)?;
+    let removed = expected.is_none_or(|expected| expected == path);
+    if removed {
+        tx.execute("DELETE FROM docs_source WHERE name=?1", [name])?;
+    }
+    tx.commit()?;
+    Ok(serde_json::json!(DocsSourceRemoveResult {
+        source: Registration {
+            name: name.into(),
+            path: path.into()
+        },
+        removed,
+        written: removed,
+        state: (!removed).then_some(DocsSourceRemoveState::Changed),
+    }))
 }
 
 fn admit(

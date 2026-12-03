@@ -1843,16 +1843,46 @@ async fn docs_registry_imports_once_and_cli_uses_owner_not_toml() {
             .map(|item| item["id"].as_str().unwrap())
             .collect();
         assert_eq!(ids, ["legacy", "extra"]);
-        let removed = call(
-            Command::DocsSourceRemove(DocsSourceRemoveArgs {
-                name: "legacy".into(),
+        let (ok, changed) = crate::docs_cli::docs(
+            root.path(),
+            &data,
+            &[
+                "source",
+                "remove",
+                "--name",
+                "extra",
+                "--expected-path",
+                guide.to_str().unwrap(),
+            ],
+        )
+        .await;
+        assert!(ok, "{changed}");
+        let changed = &changed["result"];
+        crate::operation_result_schema::assert_result("docs.source.remove", changed);
+        assert_eq!(changed["state"], "changed");
+        assert_eq!(changed["removed"], false);
+        assert_eq!(changed["written"], false);
+        let current = call(
+            Command::DocsSourceGet(DocsSourceGetArgs {
+                name: "extra".into(),
             }),
             None,
         )
         .await
         .result
         .unwrap();
-        crate::operation_result_schema::assert_result("docs.source.remove", &removed);
+        assert_eq!(current["source"]["path"], json!(moved));
+        let unconditional = call(
+            Command::DocsSourceRemove(DocsSourceRemoveArgs {
+                name: "legacy".into(),
+                expected_path: None,
+            }),
+            None,
+        )
+        .await
+        .result
+        .unwrap();
+        assert_eq!(unconditional["removed"], true);
         assert_eq!(read().await["error"]["code"], "target_unavailable");
         assert!(guide.join("guide.md").is_file());
         assert_eq!(std::fs::read_to_string(&selected).unwrap(), legacy);
@@ -1913,6 +1943,30 @@ async fn docs_registry_imports_once_and_cli_uses_owner_not_toml() {
         assert_eq!(
             list().await.result.unwrap()["items"],
             json!([{"name":"extra","path":moved}])
+        );
+        let removed = call(
+            Command::DocsSourceRemove(DocsSourceRemoveArgs {
+                name: "extra".into(),
+                expected_path: Some(moved.to_str().unwrap().into()),
+            }),
+            None,
+        )
+        .await
+        .result
+        .unwrap();
+        crate::operation_result_schema::assert_result("docs.source.remove", &removed);
+        assert_eq!(removed["removed"], true);
+        assert_eq!(removed["written"], true);
+        let missing = call(
+            Command::DocsSourceGet(DocsSourceGetArgs {
+                name: "extra".into(),
+            }),
+            None,
+        )
+        .await;
+        assert_eq!(
+            missing.error.unwrap().code,
+            shellboy::protocol::ErrorCode::TargetUnavailable
         );
         server.shutdown().await.unwrap();
         serving.await.unwrap();
