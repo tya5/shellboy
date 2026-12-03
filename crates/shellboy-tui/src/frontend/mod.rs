@@ -1387,8 +1387,6 @@ pub(crate) async fn run_client(
                         }
                     }
                     UiAction::ClientOperation(operation) => {
-                        let title = crate::tui_catalogue_text::catalogue_label(operation.catalogue(), language);
-                        let mutation = operation.effect() != crate::shared::operations::Effect::Inspect;
                         let notice_owner = management::NoticeOwner::capture(
                             context.as_ref(), submission.as_ref(),
                             selection.active_thread.as_deref(), selection.active_draft.as_deref(),
@@ -1398,9 +1396,10 @@ pub(crate) async fn run_client(
                             continue;
                         };
                         let generation = management.next_generation();
-                        let external = (!mutation).then(|| external_owner(context.as_ref()))
-                            .flatten()
-                            .and_then(|owner| inspection_external::request_identity(&owner, &*operation, generation))
+                        let scope = external_owner(context.as_ref());
+                        let shellboy_tui::host::ClientOperationFacts { title, mutation, observation } =
+                            Native::client_operation_facts(&operation, language, scope.as_deref().map(|owner| (owner, generation)));
+                        let external = observation
                             .map(|identity| {
                                 let kind = shellboy_tui::observation_notice::ObservationKind::StandaloneClient;
                                 let previous = inspection_external::retained_result(&external_observation, &identity, kind);

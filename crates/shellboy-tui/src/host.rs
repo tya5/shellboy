@@ -40,6 +40,12 @@ pub enum ComposeReceipt<E> {
     Failed(E),
 }
 
+pub struct ClientOperationFacts {
+    pub title: String,
+    pub mutation: bool,
+    pub observation: Option<crate::observation_notice::RequestWitness>,
+}
+
 pub trait Host: Sized {
     type ClientOperation;
     type Clipboard: Send + Sync + ?Sized;
@@ -58,6 +64,12 @@ pub trait Host: Sized {
         builder: Self::FormBuilder,
         input: FormInput<'_>,
     ) -> Result<FormSubmission<Self::ClientOperation>, String>;
+    fn client_operation_facts(
+        operation: &Self::ClientOperation,
+        language: shellboy_protocol::startup::UiLanguage,
+        observation: Option<(&str, u64)>,
+    ) -> ClientOperationFacts;
+
     fn client_confirmation(
         operation: &Self::ClientOperation,
         language: shellboy_protocol::startup::UiLanguage,

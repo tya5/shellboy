@@ -50,6 +50,23 @@ impl Host for Native {
         crate::tui_form_commands::build(builder, input)
     }
 
+    fn client_operation_facts(
+        operation: &Self::ClientOperation,
+        language: shellboy_protocol::startup::UiLanguage,
+        observation: Option<(&str, u64)>,
+    ) -> shellboy_tui::host::ClientOperationFacts {
+        let mutation = operation.effect() != crate::shared::operations::Effect::Inspect;
+        shellboy_tui::host::ClientOperationFacts {
+            title: crate::tui_catalogue_text::catalogue_label(operation.catalogue(), language),
+            mutation,
+            observation: observation
+                .filter(|_| !mutation)
+                .and_then(|(owner, sequence)| {
+                    shellboy_tui::inspection_external::request_identity(owner, operation, sequence)
+                }),
+        }
+    }
+
     fn client_confirmation(
         operation: &Self::ClientOperation,
         language: shellboy_protocol::startup::UiLanguage,
