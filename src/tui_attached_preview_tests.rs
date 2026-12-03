@@ -842,3 +842,240 @@ async fn native_browser_separates_list_preview_from_scoped_watch_details() {
     relay.await.unwrap();
     dispatcher.await.unwrap();
 }
+
+#[tokio::test]
+async fn native_page_pairs_pending_with_one_observation_and_continues_before_it() {
+    let (root, owner, control, server) = fixture().await;
+    use serde_json::json;
+    owner.db.call(|db| {
+        let tx = db.transaction()?;
+        for ordinal in 0..51 {
+            crate::history::append_node(
+                &tx, "thread", &format!("source-{ordinal}"), None, "user",
+                &json!({"role":"user","content":[{"type":"input_text","text":format!("body-{ordinal}")}]}), "now",
+            )?;
+        }
+        tx.execute("INSERT INTO node(id,kind,created_at,payload_json)VALUES('pending','user','2026-11-24T00:00:01Z',?1)", [json!({"role":"user","content":[{"type":"input_text","text":"waiting"}]}).to_string()])?;
+        tx.execute("INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,run_id,turn_id,state,created_at,updated_at,path_admission)VALUES('receipt','operation','{\"kind\":\"external_cli\",\"label\":\"human\"}','thread','pending','target-run','target-run','held','2026-11-24T00:00:01Z','2026-11-24T00:00:01Z','unadmitted')", [])?;
+        tx.commit()?;
+        Ok(())
+    }).await.unwrap();
+    let (send, receive) = action_channel::channel(8);
+    let (updates, incoming) = std::sync::mpsc::sync_channel(32);
+    let bridge = tokio::spawn(run_attached_fixture(
+        control,
+        receive,
+        updates,
+        root.path().into(),
+        owner,
+        server,
+    ));
+    let history = |before_cursor, generation| {
+        send.try_send(UiAction::LoadHistory {
+            thread_id: "thread".into(),
+            generation,
+            before_cursor,
+        })
+        .unwrap();
+        let incoming = &incoming;
+        async move {
+            crate::test_watchdog::watchdog("paired History and pending facts", async {
+                loop {
+                    while let Ok(update) = incoming.try_recv() {
+                        if let UiUpdate::LoadFailed {
+                            thread_id,
+                            generation: g,
+                            message,
+                            ..
+                        } = &update
+                            && thread_id == "thread"
+                            && *g == generation
+                        {
+                            panic!("History read failed: {message}");
+                        }
+                        if let UiUpdate::History {
+                            thread_id,
+                            generation: g,
+                            nodes,
+                            pending,
+                            read_revision,
+                            before_cursor,
+                            first_ordinal,
+                            total_nodes,
+                            append,
+                            ..
+                        } = update
+                            && thread_id == "thread"
+                            && g == generation
+                        {
+                            return (
+                                nodes,
+                                pending,
+                                read_revision,
+                                before_cursor,
+                                first_ordinal,
+                                total_nodes,
+                                append,
+                            );
+                        }
+                    }
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap()
+        }
+    };
+    let (nodes, pending, revision, cursor, first, total, append) = history(None, 1).await;
+    assert_eq!((first, total, append), (1, 51, false));
+    assert_eq!(nodes.len(), 50);
+    assert_eq!(nodes.first().unwrap().node_id, "source-1");
+    assert_eq!(nodes.last().unwrap().node_id, "source-50");
+    assert_eq!(pending.total, 1);
+    assert_eq!(pending.items[0].message_id, "pending");
+    assert!(revision > 0);
+    assert!(
+        nodes
+            .iter()
+            .all(|node| node.presentation.read_revision == revision)
+    );
+    let (older, _, later, cursor, first, _, append) = history(cursor, 1).await;
+    assert_eq!((first, append, cursor), (0, true, None));
+    assert_eq!(
+        older
+            .iter()
+            .map(|node| node.node_id.as_str())
+            .collect::<Vec<_>>(),
+        ["source-0"]
+    );
+    assert!(later > revision, "the owner orders each observation");
+    send.try_send(UiAction::Quit).unwrap();
+    finish_bridge(bridge, &incoming).await;
+}
+
+fn hydration_rows() -> Vec<(&'static str, &'static str, serde_json::Value)> {
+    vec![
+        (
+            "text",
+            "user",
+            serde_json::json!({"role":"user","content":[{"type":"input_text","text":"synthetic source"}]}),
+        ),
+        (
+            "tool",
+            "tool_result",
+            serde_json::json!({"item":{"type":"function_call_output","call_id":"synthetic-call","output":serde_json::json!({"status":"cancelled","executed":false,"reason":"human_turn_interrupted","message":"Not executed"}).to_string()}}),
+        ),
+        (
+            "tool_finished",
+            "tool_result",
+            serde_json::json!({"item":{"type":"function_call_output","call_id":"finished-call","output":serde_json::json!({"status":"exited","exit_code":0,"output":"synthetic tool output"}).to_string()}}),
+        ),
+        ("empty", "event", serde_json::json!({"text":""})),
+    ]
+}
+
+#[tokio::test]
+async fn node_hydration_and_enriched_pages_share_the_existing_serialized_read_sequence() {
+    let (root, owner, control, server) = fixture().await;
+    owner
+        .db
+        .call(|db| {
+            let tx = db.transaction()?;
+            for (id, kind, payload) in hydration_rows() {
+                crate::history::append_node(
+                    &tx,
+                    "thread",
+                    id,
+                    None,
+                    kind,
+                    &payload,
+                    "2026-11-24T00:00:00Z",
+                )?;
+            }
+            tx.commit()?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let (send, receive) = action_channel::channel(8);
+    let (updates, incoming) = std::sync::mpsc::sync_channel(32);
+    let bridge = tokio::spawn(run_attached_fixture(
+        control,
+        receive,
+        updates,
+        root.path().into(),
+        owner,
+        server,
+    ));
+    crate::test_watchdog::watchdog("attached History and hydration sequence", async {
+        let mut sequence = 0;
+        for (generation, node_id) in [
+            (1, None),
+            (2, Some("tool_finished")),
+            (3, Some("empty")),
+            (4, None),
+        ] {
+            let thread_id = "thread".into();
+            send.try_send(match node_id {
+                Some(node_id) => UiAction::LoadNodeWindow {
+                    thread_id,
+                    generation,
+                    node_id: node_id.into(),
+                    char_offset: 0,
+                    view_revision: 0,
+                },
+                None => UiAction::LoadHistory {
+                    thread_id,
+                    generation,
+                    before_cursor: None,
+                },
+            })
+            .unwrap();
+            let next = 'observation: loop {
+                for update in incoming.try_iter() {
+                    match update {
+                        UiUpdate::History {
+                            generation: actual,
+                            nodes,
+                            read_revision,
+                            ..
+                        } if actual == generation => {
+                            assert!(node_id.is_none());
+                            assert_eq!(nodes.len(), 4);
+                            for node in nodes {
+                                assert_eq!(node.presentation.read_revision, read_revision);
+                                assert!(!node.presentation.body_evicted);
+                            }
+                            break 'observation read_revision;
+                        }
+                        UiUpdate::NodeWindow {
+                            generation: actual,
+                            node,
+                            ..
+                        } if actual == generation => {
+                            assert_eq!(Some(node.node_id.as_str()), node_id);
+                            assert!(!node.presentation.body_evicted);
+                            if node_id == Some("empty") {
+                                assert_eq!(node.total_chars, 0);
+                            }
+                            break 'observation node.presentation.read_revision;
+                        }
+                        UiUpdate::LoadFailed {
+                            generation: actual,
+                            message,
+                            ..
+                        } if actual == generation => panic!("{message}"),
+                        _ => {}
+                    }
+                }
+                tokio::task::yield_now().await;
+            };
+            assert!(next > sequence);
+            sequence = next;
+        }
+    })
+    .await
+    .unwrap();
+    send.try_send(UiAction::Quit).unwrap();
+    finish_bridge(bridge, &incoming).await;
+}
