@@ -60,6 +60,7 @@ pub mod bell;
 pub mod command_diagnostics;
 #[path = "ui/history_items.rs"]
 pub mod history_items;
+pub mod history_layout;
 pub mod line_layout;
 #[path = "ui/observation_notice.rs"]
 pub mod observation_notice;

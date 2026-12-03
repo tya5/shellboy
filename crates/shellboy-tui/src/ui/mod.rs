@@ -3,6 +3,9 @@
 use self::{composer::TypedCommandDraft, draft::DraftEditing};
 use crate::client_operation::ClientOperation;
 use crate::shared::content_filter::ContentFilterFacts;
+use shellboy_tui::history_layout::{
+    HistoryLayout, HistoryLayoutKey, LayoutEntry, LayoutKey, RenderUnitKey,
+};
 use shellboy_tui::ui_action::UiAction;
 use shellboy_tui::ui_update::UiUpdate;
 pub mod actions;
@@ -205,151 +208,105 @@ enum Confirmation {
     },
     ForceQuit,
 }
-// Cache keys contain revisions rather than copies or hashes of retained source
-// bodies. Normal input/status drawing therefore does no history-body scan.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-struct HistoryLayoutKey {
-    language: crate::shared::startup::UiLanguage,
-    terminal_width: Option<u8>,
-    view: String,
-    thread: Option<String>,
-    history_revision: u64,
-    selection_revision: u64,
-    anchor: Option<String>,
-    expanded: Vec<String>,
-    items_revision: u64,
-    focused_item: Option<ItemKey>,
-    describe_calls: bool,
-    palette: theme::Palette,
+fn history_layout_key(
+    view_key: &str,
+    view: &ThreadView,
     width: u16,
+    _height: u16,
+) -> HistoryLayoutKey {
+    HistoryLayoutKey {
+        language: view.language,
+        terminal_width: text_width::terminal_width_observation(),
+        view: view_key.into(),
+        thread: view.thread_id.clone(),
+        history_revision: view.history_revision(),
+        selection_revision: view.selection_revision,
+        anchor: view
+            .nodes()
+            .get(projection_node_index(view))
+            .map(|n| n.node_id.clone()),
+        expanded: view.reasoning_expanded.iter().cloned().collect(),
+        items_revision: view.items.revision(),
+        focused_item: view
+            .items
+            .active
+            .then(|| view.items.focus.clone())
+            .flatten(),
+        describe_calls: view.describe_calls,
+        palette: view.palette,
+        width,
+    }
 }
-struct HistoryLayout {
-    text: String,
-    styled: Vec<Line<'static>>,
-    lines: usize,
-    targets: Vec<Arc<str>>,
-    sources: Vec<shellboy_tui::history_items::RowSource>,
-}
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-struct RenderUnitKey {
-    thread: Option<String>,
-    language: crate::shared::startup::UiLanguage,
-    terminal_width: Option<u8>,
+
+fn render_unit_key(
+    view: &ThreadView,
     start: usize,
     end: usize,
     width: u16,
-    stamps: Vec<([u8; 32], usize, usize)>,
-    expanded: Vec<bool>,
-    preceding_links: Vec<Arc<str>>,
-    item: Option<ItemKey>,
+    links: &[Arc<str>],
+) -> Option<RenderUnitKey> {
+    Some(RenderUnitKey {
+        language: view.language,
+        terminal_width: text_width::terminal_width_observation(),
+        thread: view.thread_id.clone(),
+        start,
+        end,
+        width,
+        stamps: view.nodes()[start..end]
+            .iter()
+            .map(|node| {
+                node.presentation
+                    .projection_stamp
+                    .map(|stamp| (stamp, node.base_char_offset, node.total_chars))
+            })
+            .collect::<Option<Vec<_>>>()?,
+        expanded: view.nodes()[start..end]
+            .iter()
+            .map(|node| view.reasoning_expanded.contains(&node.node_id))
+            .collect(),
+        preceding_links: links.to_vec(),
+        item: None,
+        block_index: usize::MAX,
+        item_revision: view.nodes()[start..end]
+            .iter()
+            .map(|node| {
+                view.items
+                    .cache_revision(&ItemKey::Node(node.node_id.clone()))
+            })
+            .max()
+            .unwrap_or(0),
+        dependency: None,
+        focused: false,
+        describe_calls: view.describe_calls,
+        palette: view.palette,
+    })
+}
+fn render_item_key(
+    view: &ThreadView,
+    primary: usize,
     block_index: usize,
-    item_revision: u64,
-    focused: bool,
-    describe_calls: bool,
     dependency: Option<usize>,
-    palette: theme::Palette,
-}
-impl RenderUnitKey {
-    fn new(
-        view: &ThreadView,
-        start: usize,
-        end: usize,
-        width: u16,
-        links: &[Arc<str>],
-    ) -> Option<Self> {
-        Some(Self {
-            language: view.language,
-            terminal_width: text_width::terminal_width_observation(),
-            thread: view.thread_id.clone(),
-            start,
-            end,
-            width,
-            stamps: view.nodes()[start..end]
-                .iter()
-                .map(|node| {
-                    node.presentation
-                        .projection_stamp
-                        .map(|stamp| (stamp, node.base_char_offset, node.total_chars))
-                })
-                .collect::<Option<Vec<_>>>()?,
-            expanded: view.nodes()[start..end]
-                .iter()
-                .map(|node| view.reasoning_expanded.contains(&node.node_id))
-                .collect(),
-            preceding_links: links.to_vec(),
-            item: None,
-            block_index: usize::MAX,
-            item_revision: view.nodes()[start..end]
-                .iter()
-                .map(|node| {
-                    view.items
-                        .cache_revision(&ItemKey::Node(node.node_id.clone()))
-                })
-                .max()
-                .unwrap_or(0),
-            dependency: None,
-            focused: false,
-            describe_calls: view.describe_calls,
-            palette: view.palette,
-        })
+    key: &ItemKey,
+    width: u16,
+    links: &[Arc<str>],
+) -> Option<RenderUnitKey> {
+    let mut result = render_unit_key(view, primary, primary + 1, width, links)?;
+    result.item = Some(key.clone());
+    result.focused = view.items.active && view.items.focus.as_ref() == Some(key);
+    result.block_index = block_index;
+    result.item_revision = view.items.cache_revision(key);
+    result.dependency = dependency;
+    if let Some(index) = dependency.filter(|index| *index != primary) {
+        let node = view.nodes().get(index)?;
+        result.stamps.push((
+            node.presentation.projection_stamp?,
+            node.base_char_offset,
+            node.total_chars,
+        ));
     }
-    fn item(
-        view: &ThreadView,
-        primary: usize,
-        block_index: usize,
-        dependency: Option<usize>,
-        key: &ItemKey,
-        width: u16,
-        links: &[Arc<str>],
-    ) -> Option<Self> {
-        let mut result = Self::new(view, primary, primary + 1, width, links)?;
-        result.item = Some(key.clone());
-        result.focused = view.items.active && view.items.focus.as_ref() == Some(key);
-        result.block_index = block_index;
-        result.item_revision = view.items.cache_revision(key);
-        result.dependency = dependency;
-        if let Some(index) = dependency.filter(|index| *index != primary) {
-            let node = view.nodes().get(index)?;
-            result.stamps.push((
-                node.presentation.projection_stamp?,
-                node.base_char_offset,
-                node.total_chars,
-            ));
-        }
-        Some(result)
-    }
-    fn bytes(&self) -> usize {
-        std::mem::size_of::<Self>()
-            + self.thread.as_ref().map_or(0, String::capacity)
-            + self.stamps.capacity() * std::mem::size_of::<([u8; 32], usize, usize)>()
-            + self
-                .item
-                .as_ref()
-                .map_or(0, shellboy_tui::history_items::key_bytes)
-            + self.expanded.capacity()
-            + self.preceding_links.capacity() * std::mem::size_of::<Arc<str>>()
-            + self
-                .preceding_links
-                .iter()
-                .map(|link| link.len())
-                .sum::<usize>()
-    }
+    Some(result)
 }
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
-enum LayoutKey {
-    History(HistoryLayoutKey),
-    Unit(RenderUnitKey),
-}
-struct LayoutEntry {
-    value: Arc<HistoryLayout>,
-    bytes: usize,
-    touched: Instant,
-}
-impl LayoutEntry {
-    fn pinned(&self, frame: Option<Instant>) -> bool {
-        frame.is_some_and(|frame| self.touched >= frame)
-    }
-}
+
 #[derive(Default)]
 struct HistoryLayoutCache {
     entries: BTreeMap<LayoutKey, LayoutEntry>,
@@ -360,43 +317,6 @@ struct HistoryLayoutCache {
     unit_hits: usize,
     #[cfg(test)]
     unit_builds: usize,
-}
-impl HistoryLayoutKey {
-    fn new(view_key: &str, view: &ThreadView, width: u16, _height: u16) -> Self {
-        Self {
-            language: view.language,
-            terminal_width: text_width::terminal_width_observation(),
-            view: view_key.into(),
-            thread: view.thread_id.clone(),
-            history_revision: view.history_revision(),
-            selection_revision: view.selection_revision,
-            anchor: view
-                .nodes()
-                .get(projection_node_index(view))
-                .map(|n| n.node_id.clone()),
-            expanded: view.reasoning_expanded.iter().cloned().collect(),
-            items_revision: view.items.revision(),
-            focused_item: view
-                .items
-                .active
-                .then(|| view.items.focus.clone())
-                .flatten(),
-            describe_calls: view.describe_calls,
-            palette: view.palette,
-            width,
-        }
-    }
-    fn bytes(&self) -> usize {
-        self.view.capacity()
-            + self.thread.as_ref().map_or(0, String::capacity)
-            + self
-                .focused_item
-                .as_ref()
-                .map_or(0, shellboy_tui::history_items::key_bytes)
-            + self.anchor.as_ref().map_or(0, String::capacity)
-            + self.expanded.capacity() * std::mem::size_of::<String>()
-            + self.expanded.iter().map(String::capacity).sum::<usize>()
-    }
 }
 impl HistoryLayoutCache {
     fn evict_oldest(&mut self, frame: Instant) -> bool {
@@ -7648,7 +7568,7 @@ mod layout_cache_tests {
     #[test]
     fn layout_global_lru_zero_oversize_and_eviction_release_owned_buffers() {
         let ui = UiState::new(&Config::default(), std::env::temp_dir());
-        let key = |name: &str| HistoryLayoutKey::new(name, ui.view(), 20, 8);
+        let key = |name: &str| history_layout_key(name, ui.view(), 20, 8);
         let value = || {
             Arc::new(HistoryLayout {
                 text: "small".into(),

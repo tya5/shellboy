@@ -440,7 +440,7 @@ impl ThreadView {
                 .map(|node| node.node_id.clone());
             self.navigation.scroll.focus = focus;
         }
-        let key = HistoryLayoutKey::new(view_key, self, width, height);
+        let key = history_layout_key(view_key, self, width, height);
         cache.discard_old_revision(&key);
         if budget != 0
             && let Some(value) = cache.get(&key)
@@ -2140,8 +2140,8 @@ mod owner_tests {
             state.view().language,
             crate::shared::startup::UiLanguage::Ja
         );
-        let whole_ja = HistoryLayoutKey::new("owner", state.view(), 80, 20);
-        let unit_ja = RenderUnitKey::new(state.view(), 0, 0, 80, &[]).unwrap();
+        let whole_ja = history_layout_key("owner", state.view(), 80, 20);
+        let unit_ja = render_unit_key(state.view(), 0, 0, 80, &[]).unwrap();
         state.new_chat();
         assert_eq!(
             state.view().language,
@@ -2155,14 +2155,11 @@ mod owner_tests {
 
         let mut english = ThreadView::new(&Config::default(), std::env::temp_dir());
         english.language = crate::shared::startup::UiLanguage::Ja;
-        let whole_same = HistoryLayoutKey::new("owner", &english, 80, 20);
-        let unit_same = RenderUnitKey::new(&english, 0, 0, 80, &[]).unwrap();
+        let whole_same = history_layout_key("owner", &english, 80, 20);
+        let unit_same = render_unit_key(&english, 0, 0, 80, &[]).unwrap();
         english.language = crate::shared::startup::UiLanguage::En;
-        assert_ne!(whole_same, HistoryLayoutKey::new("owner", &english, 80, 20));
-        assert_ne!(
-            unit_same,
-            RenderUnitKey::new(&english, 0, 0, 80, &[]).unwrap()
-        );
+        assert_ne!(whole_same, history_layout_key("owner", &english, 80, 20));
+        assert_ne!(unit_same, render_unit_key(&english, 0, 0, 80, &[]).unwrap());
         assert_eq!(whole_ja.language, crate::shared::startup::UiLanguage::Ja);
         assert_eq!(unit_ja.language, crate::shared::startup::UiLanguage::Ja);
     }
@@ -3811,7 +3808,7 @@ mod body_accounting_tests {
         };
         original.presentation.projection_stamp = Some([7; 32]);
         view.nodes.push(original);
-        let old = RenderUnitKey::new(&view, 0, 1, 80, &[]).unwrap();
+        let old = render_unit_key(&view, 0, 1, 80, &[]).unwrap();
         let mut incoming = UiNode {
             node_id: "live".into(),
             role: "assistant".into(),
@@ -3824,7 +3821,7 @@ mod body_accounting_tests {
         view.on_stream(incoming);
         assert_eq!(view.nodes[0].text, "old text");
         assert_eq!(view.nodes[0].presentation.projection_stamp, Some([7; 32]));
-        assert_ne!(old, RenderUnitKey::new(&view, 0, 1, 80, &[]).unwrap());
+        assert_ne!(old, render_unit_key(&view, 0, 1, 80, &[]).unwrap());
     }
 }
 
