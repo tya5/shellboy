@@ -29,6 +29,10 @@ pub const SPINNER_CANDIDATES: [&[&str]; 3] = [
 ];
 pub const SPINNER_FRAMES: &[&str] = SPINNER_CANDIDATES[0];
 
+pub fn spinner_frame(index: usize) -> &'static str {
+    SPINNER_FRAMES[index % SPINNER_FRAMES.len()]
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RowKind {
     Human,

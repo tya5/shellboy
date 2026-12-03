@@ -108,3 +108,6 @@ pub mod draft_editor;
 
 #[path = "ui/context_bar.rs"]
 pub mod context_bar;
+
+#[path = "ui/startup_paint.rs"]
+pub mod startup_paint;
