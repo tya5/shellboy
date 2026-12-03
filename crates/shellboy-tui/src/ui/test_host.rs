@@ -226,6 +226,17 @@ impl<C: FixtureClient> Host for TestHost<C> {
         }
     }
 
+    async fn request_management(
+        _: crate::selected_history::Owner<'_, Self>,
+        _: Command,
+        _: tokio_util::sync::CancellationToken,
+    ) -> Result<crate::host::ManagementAdmission<Self::Error>, Self::Error> {
+        Err(TestError::new(
+            ErrorCode::AppNotRunning,
+            "No owner in UI fixture",
+        ))
+    }
+
     fn client_operation_facts(
         _: &Self::ClientOperation,
         _: UiLanguage,
