@@ -176,7 +176,7 @@ impl Form {
         let mut lines = vec![
             Line::from(text_for(id.meaning_text(), language)),
             Line::from(text_for(self.effect().text(), language)),
-            Line::from(self.operation.cli()),
+            Line::from(cli(self.operation)),
             Line::from(""),
         ];
         if self

@@ -84,70 +84,28 @@ impl Context {
         }
     }
 }
-impl OpKind {
-    #[cfg(test)]
-    pub fn label(self) -> String {
-        crate::tui_catalogue_text::catalogue_label(operation_for(self), UiLanguage::Ja)
-    }
-    #[cfg(test)]
-    fn wire_name(self) -> String {
-        operation_for(self)
-            .primary_cli()
-            .path
-            .join(".")
-            .replace('-', "_")
-    }
-    fn label_for(self, language: UiLanguage) -> String {
-        crate::tui_catalogue_text::catalogue_label(operation_for(self), language)
-    }
-    fn shortcut_for(self, language: UiLanguage) -> Option<&'static str> {
-        if self == Self::AttachmentAdd {
-            Some(local!(language, "下書きへ: /attach", "To draft: /attach"))
-        } else {
-            self.shortcut()
-        }
-    }
-    fn display_shortcut_for(self, language: UiLanguage) -> Option<String> {
-        self.shortcut_for(language).map(|shortcut| {
-            let shortcut = match shortcut {
-                "/index > B" => crate::ui::text_width::glyphs::select("/index → B", shortcut),
-                "/index > T" => crate::ui::text_width::glyphs::select("/index → T", shortcut),
-                "/index > R" => crate::ui::text_width::glyphs::select("/index → R", shortcut),
-                _ => shortcut,
-            };
-            crate::ui::text_width::glyphs::decorate(shortcut)
-        })
-    }
-    fn cli(self) -> String {
-        format!(
-            "shellboy {}",
-            operation_for(self).primary_cli().path.join(" ")
-        )
-    }
-    fn shortcut(self) -> Option<&'static str> {
-        match self {
-            Self::ThreadList => Some("/threads"),
-            Self::ThreadBranches => Some("/branches"),
-            Self::ThreadFork => Some("/fork"),
-            Self::ThreadRewind => Some("/rewind"),
-            Self::ThreadSet => Some("/model | /effort"),
-            Self::MessageSend => Some("Enter"),
-            Self::RunRetry => Some("/retry"),
-            Self::RunStop => Some("/stop | Ctrl+C"),
-            Self::HistorySearch => Some("/search"),
-            Self::Compact => Some("/compact"),
-            Self::AttachmentList => Some("/attachments"),
-            Self::AttachmentRemove => Some("/detach"),
-            Self::IndexStatus => Some("/index"),
-            Self::IndexBackfill => Some("/index > B"),
-            Self::IndexRetry => Some("/index > T"),
-            Self::IndexRebuild => Some("/index > R"),
-            Self::ModelList => Some("/models"),
-            Self::Status => Some("/status"),
-            _ => None,
-        }
-    }
+#[cfg(test)]
+fn label(kind: OpKind) -> String {
+    crate::tui_catalogue_text::catalogue_label(operation_for(kind), UiLanguage::Ja)
 }
+#[cfg(test)]
+fn wire_name(kind: OpKind) -> String {
+    operation_for(kind)
+        .primary_cli()
+        .path
+        .join(".")
+        .replace('-', "_")
+}
+fn label_for(kind: OpKind, language: UiLanguage) -> String {
+    crate::tui_catalogue_text::catalogue_label(operation_for(kind), language)
+}
+fn cli(kind: OpKind) -> String {
+    format!(
+        "shellboy {}",
+        operation_for(kind).primary_cli().path.join(" ")
+    )
+}
+
 #[derive(Default)]
 pub(super) struct Context {
     pub phase: ActivityPhase,
@@ -390,8 +348,8 @@ impl Operations {
                 && (query.is_empty()
                     || format!(
                         "{} {} {} {}",
-                        kind.label_for(self.language),
-                        kind.cli(),
+                        label_for(kind, self.language),
+                        cli(kind),
                         kind.shortcut_for(self.language).unwrap_or(""),
                         crate::tui_catalogue_text::text_for(
                             operation_for(kind).meaning_text(),
@@ -627,7 +585,7 @@ impl Operations {
         let sep = crate::ui::text_width::glyphs::separator();
         if let Some(form) = &self.form {
             if let Some(confirmation) = &form.client_confirmation {
-                let label = form.operation.label_for(form.language);
+                let label = label_for(form.operation, form.language);
                 let title = match form.language {
                     UiLanguage::En => format!("{label}{sep}Confirm"),
                     UiLanguage::Ja => format!("{label}{sep}確認"),
@@ -641,7 +599,7 @@ impl Operations {
                     frame,
                     area,
                     &title,
-                    &form.operation.cli(),
+                    &cli(form.operation),
                     &footer,
                     &self.paint,
                 );
@@ -656,7 +614,7 @@ impl Operations {
                 return;
             }
             if form.help {
-                let label = form.operation.label_for(form.language);
+                let label = label_for(form.operation, form.language);
                 let title = match form.language {
                     UiLanguage::En => format!("{label}{sep}Guide"),
                     UiLanguage::Ja => format!("{label}{sep}使い方"),
@@ -670,7 +628,7 @@ impl Operations {
                     frame,
                     area,
                     &title,
-                    &form.operation.cli(),
+                    &cli(form.operation),
                     &footer,
                     &self.paint,
                 );
@@ -741,7 +699,7 @@ impl Operations {
             let mut body = popup::compact_recorded(
                 frame,
                 area,
-                &form.operation.label_for(form.language),
+                &label_for(form.operation, form.language),
                 &context,
                 &footer,
                 height,
@@ -823,7 +781,7 @@ impl Operations {
             };
             let cli = rows
                 .get(selected)
-                .map(|kind| kind.cli())
+                .map(|kind| cli(*kind))
                 .unwrap_or_default();
             let position = if rows.is_empty() { 0 } else { selected + 1 };
             let count = rows.len();
@@ -886,10 +844,10 @@ impl Operations {
                     let label = format!(
                         "{}{}{}",
                         crate::tui_catalogue_text::text_for(
-                            operation_for(kind).spec().effect.list_marker(),
+                            operation_for(*kind).spec().effect.list_marker(),
                             self.language
                         ),
-                        kind.label_for(self.language),
+                        label_for(*kind, self.language),
                         kind.display_shortcut_for(self.language)
                             .map(|shortcut| format!("  {shortcut}"))
                             .unwrap_or_default()
@@ -1209,16 +1167,16 @@ mod tests {
         use crate::ui::text_width::UnicodeWidthStr;
         for &kind in OpKind::ALL {
             crate::ui::text_width::set_terminal_width(Some(1));
-            let narrow_label = kind.label();
+            let narrow_label = label(kind);
             let narrow = narrow_label.as_str().width();
             crate::ui::text_width::set_terminal_width(Some(2));
-            let wide_label = kind.label();
+            let wide_label = label(kind);
             let wide = wide_label.as_str().width_cjk();
             assert_eq!(narrow, wide, "{}", narrow_label);
             assert_eq!(narrow_label.replace(" · ", " | "), wide_label);
         }
         crate::ui::text_width::clear_terminal_width();
-        assert_eq!(OpKind::ThreadGet.label(), "会話 | 詳細");
+        assert_eq!(label(OpKind::ThreadGet), "会話 | 詳細");
         assert_eq!(operation_for(OpKind::ThreadGet).label(), "会話 · 詳細");
     }
 
@@ -1230,8 +1188,8 @@ mod tests {
             (OpKind::RunGet, "作業 | 詳細", "run.get"),
             (OpKind::TurnGet, "応答処理 | 詳細", "turn.get"),
         ] {
-            assert_eq!(kind.label(), label);
-            assert_eq!(kind.wire_name(), wire);
+            assert_eq!(label(kind), label);
+            assert_eq!(wire_name(kind), wire);
         }
     }
     #[test]
@@ -1503,7 +1461,7 @@ mod tests {
         let mut names = std::collections::HashSet::new();
         for (operation, name, args) in expected {
             assert!(names.insert(name), "duplicate wire contract {name}");
-            assert_eq!(operation.wire_name(), name);
+            assert_eq!(wire_name(operation), name);
             let mut form = Form::new(operation, &context);
             let mut fields = std::collections::HashSet::new();
             for field in &mut form.fields {
@@ -2171,7 +2129,7 @@ mod entry_tests {
         let received_source = include_str!("../frontend/received.rs");
         let management_source = include_str!("management.rs");
         let actual = |caption: &str| {
-            OpKind::ALL.iter().any(|kind| kind.label() == caption)
+            OpKind::ALL.iter().any(|kind| label(*kind) == caption)
                 || saved.title == caption
                 || received_source.contains(&format!("\"{caption}\""))
                 || management_source.contains(&format!("\"{caption}\""))
@@ -2333,8 +2291,7 @@ mod entry_tests {
                     let selected_row = (body.x..body.right() - 1)
                         .map(|x| buffer[(x, selected_y)].symbol())
                         .collect::<String>();
-                    let prefix = expected
-                        .label_for(UiLanguage::En)
+                    let prefix = label_for(*expected, UiLanguage::En)
                         .chars()
                         .take(6)
                         .collect::<String>();
@@ -2368,11 +2325,11 @@ mod entry_tests {
             let last_row = (body.x..body.right() - 1)
                 .map(|x| buffer[(x, last_y)].symbol())
                 .collect::<String>();
-            let label = actions.last().unwrap().label_for(UiLanguage::En);
+            let label = label_for(*actions.last().unwrap(), UiLanguage::En);
             let prefix = label.chars().take(6).collect::<String>();
             assert!(last_row.contains(&prefix), "{width}x{height}: {last_row:?}");
 
-            operations.paste(&actions.last().unwrap().cli());
+            operations.paste(&cli(*actions.last().unwrap()));
             assert!(!operations.rows().is_empty());
             assert!(operations.rows().len() <= usize::from(body.height));
             terminal
