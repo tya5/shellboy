@@ -1,5 +1,6 @@
 //! Synthetic cell/sequence evidence, not a Windows pixel or font test.
 use super::*;
+use crate::ui::test_host::{Facts, TestHost};
 use crate::ui_update::UiUpdate;
 use ratatui::{
     backend::{ClearType, WindowSize},
@@ -80,13 +81,13 @@ fn terminal(width: u16) -> Terminal<Output> {
 fn links() -> SharedLinkSnapshot {
     Rc::new(RefCell::new(LinkSnapshot::default()))
 }
-fn frame(terminal: &mut Terminal<Output>, ui: &mut UiState) -> Vec<u8> {
+fn frame(terminal: &mut Terminal<Output>, ui: &mut UiState<TestHost>) -> Vec<u8> {
     let snapshot = terminal.backend().inner.snapshot();
     draw_terminal(terminal, ui, &snapshot).unwrap();
     terminal.backend_mut().take()
 }
-fn fixture() -> UiState {
-    let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+fn fixture() -> UiState<TestHost> {
+    let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
     ui.select_thread("synthetic-history".into());
     let nodes = (0..40)
         .map(|i| UiNode {
@@ -151,7 +152,7 @@ fn synthetic_help_width_mismatch_leaves_residue_in_diff() {
     text_width::set_terminal_width(Some(1));
     for enabled in [false, true] {
         let mut ui = fixture();
-        ui.config.ui.clean_redraw = enabled;
+        ui.config.clean_redraw = enabled;
         let mut terminal = terminal(80);
         let mut screen = vt100::Parser::new(30, 80, 0);
         screen.process(&frame(&mut terminal, &mut ui));
@@ -190,7 +191,7 @@ fn synthetic_help_width_mismatch_leaves_residue_in_diff() {
 fn overlay_close_clears_once_including_help_above_a_retained_popup() {
     for enabled in [false, true] {
         let mut ui = fixture();
-        ui.config.ui.clean_redraw = enabled;
+        ui.config.clean_redraw = enabled;
         let mut terminal = terminal(100);
         frame(&mut terminal, &mut ui);
         ui.event(Event::Key(KeyEvent::new(KeyCode::F(8), KeyModifiers::NONE)));
@@ -229,7 +230,7 @@ fn moved_history_rows_erase_and_rewrite_both_edges_with_both_settings() {
         for page in [false, true] {
             for enabled in [false, true] {
                 let mut ui = fixture();
-                ui.config.ui.clean_redraw = enabled;
+                ui.config.clean_redraw = enabled;
                 let mut terminal = terminal(width);
                 let mut screen = vt100::Parser::new(30, width, 0);
                 screen.process(&frame(&mut terminal, &mut ui));
@@ -300,7 +301,7 @@ fn synthetic_scroll_width_mismatch_reports_every_differing_cell() {
     text_width::set_terminal_width(Some(1));
     for page in [false, true] {
         let mut ui = fixture();
-        ui.config.ui.clean_redraw = false;
+        ui.config.clean_redraw = false;
         let mut terminal = terminal(80);
         let mut screen = vt100::Parser::new(30, 80, 0);
         let widen = |bytes: Vec<u8>| {
@@ -342,7 +343,7 @@ fn measure_clean_redraw_bytes_on_realistic_history() {
                 let mut counts = Vec::new();
                 for enabled in [false, true] {
                     let mut ui = fixture();
-                    ui.config.ui.clean_redraw = enabled;
+                    ui.config.clean_redraw = enabled;
                     let mut terminal = terminal(width);
                     frame(&mut terminal, &mut ui);
                     match event {
@@ -384,7 +385,7 @@ fn measure_clean_redraw_on_sparse_log_history() {
             let mut counts = Vec::new();
             for enabled in [false, true] {
                 let mut ui = fixture();
-                ui.config.ui.clean_redraw = enabled;
+                ui.config.clean_redraw = enabled;
                 let text = format!(
                     "```text\n{}```",
                     (0..200)
