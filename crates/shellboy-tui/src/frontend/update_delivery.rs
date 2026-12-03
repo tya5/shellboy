@@ -30,6 +30,8 @@ pub(super) async fn finish(
 mod tests {
     use super::*;
     use shellboy_tui::ui_update::ThreadDeletionReply;
+
+    type TestUpdate = UiUpdate<ApiError, ContentFilterFacts>;
     fn critical(request_id: u64) -> UiUpdate<ApiError, ContentFilterFacts> {
         UiUpdate::ThreadDeletion {
             request_id,

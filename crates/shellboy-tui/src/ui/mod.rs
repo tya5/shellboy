@@ -6051,6 +6051,7 @@ mod layout_cache_tests {
         );
     }
 
+    use super::test_host::{Facts, TestHost};
     use super::*;
 
     #[test]
@@ -6063,7 +6064,7 @@ mod layout_cache_tests {
                 shellboy_protocol::startup::UiLanguage::Ja,
             ] {
                 let confirmation = Confirmation::Operation {
-                    command: Command::ThreadGet(crate::protocol::ThreadGetArgs {
+                    command: Command::ThreadGet(shellboy_protocol::command_args::ThreadGetArgs {
                         thread_id: Some("fixture".into()),
                         display: false,
                     }),
@@ -6160,7 +6161,7 @@ mod layout_cache_tests {
             reasoning_ranges: vec![],
         }
     }
-    fn history(ui: &mut UiState, thread: &str, text: &str) {
+    fn history(ui: &mut UiState<TestHost>, thread: &str, text: &str) {
         let generation = ui.view().generation;
         ui.apply(UiUpdate::History {
             pending: Default::default(),
@@ -6179,7 +6180,7 @@ mod layout_cache_tests {
     #[test]
     fn management_selection_is_typed_and_controls_stay_fixed() {
         use ratatui::{Terminal, backend::TestBackend};
-        let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         let copied = "full value\n› this is data, not a selection marker";
         ui.apply(UiUpdate::StructuredManagement {
             work_status: false,
@@ -6232,9 +6233,9 @@ mod layout_cache_tests {
     }
     #[test]
     fn confirmation_helpers_are_used_by_the_real_bilingual_screen() {
-        fn configure(ui: &mut UiState) {
+        fn configure(ui: &mut UiState<TestHost>) {
             ui.set_confirmation(Confirmation::Operation {
-                command: Command::ThreadGet(crate::protocol::ThreadGetArgs {
+                command: Command::ThreadGet(shellboy_protocol::command_args::ThreadGetArgs {
                     thread_id: Some("fixture".into()),
                     display: false,
                 }),
@@ -6255,11 +6256,11 @@ mod layout_cache_tests {
     #[test]
     fn long_confirmation_can_be_read_without_accepting_it() {
         use ratatui::{Terminal, backend::TestBackend};
-        let mut config = Config::default();
-        config.ui.language = shellboy_protocol::startup::UiLanguage::Ja;
-        let mut ui = UiState::new(&config, std::env::temp_dir());
+        let mut config = Facts::default();
+        config.language = shellboy_protocol::startup::UiLanguage::Ja;
+        let mut ui = UiState::<TestHost>::new(&config, std::env::temp_dir());
         ui.set_confirmation(Confirmation::Operation {
-            command: Command::ThreadGet(crate::protocol::ThreadGetArgs {
+            command: Command::ThreadGet(shellboy_protocol::command_args::ThreadGetArgs {
                 thread_id: Some("fixture".into()),
                 display: false,
             }),
@@ -6317,7 +6318,7 @@ mod layout_cache_tests {
             0,
         );
         crate::presentation::render_markdown(&mut value.presentation, 74);
-        let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         ui.select_thread("t".into());
         *ui.view_mut().nodes_mut_for_test() = vec![value];
         ui.view_mut().total_nodes = 1;
@@ -6348,7 +6349,7 @@ mod layout_cache_tests {
                 .is_some_and(|rendered| rendered.omitted)
         }));
 
-        let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         ui.select_thread("t".into());
         *ui.view_mut().nodes_mut_for_test() = vec![value.clone()];
         ui.view_mut().total_nodes = 1;
@@ -6404,7 +6405,7 @@ mod layout_cache_tests {
             0,
         );
         crate::presentation::render_markdown(&mut value.presentation, 76);
-        let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         ui.select_thread("t".into());
         *ui.view_mut().nodes_mut_for_test() = vec![value.clone()];
         ui.view_mut().total_nodes = 1;
@@ -6474,7 +6475,7 @@ mod layout_cache_tests {
             crate::presentation::render_markdown(&mut value.presentation, 76);
             value
         };
-        let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         ui.select_thread("t".into());
         let initial = window(64_000);
         if compact {
@@ -6578,9 +6579,9 @@ mod layout_cache_tests {
     #[test]
     fn downward_single_rows_never_return_to_an_older_projection() {
         for height in [8, 32, 80, 160] {
-            let mut config = Config::default();
-            config.cache.body_bytes = u64::MAX;
-            let mut ui = UiState::new(&config, std::env::temp_dir());
+            let mut config = Facts::default();
+            config.body_cache_bytes = u64::MAX;
+            let mut ui = UiState::<TestHost>::new(&config, std::env::temp_dir());
             ui.select_thread("t".into());
             *ui.view_mut().nodes_mut_for_test() = (0..400)
                 .map(|i| {
@@ -6644,9 +6645,9 @@ mod layout_cache_tests {
                 "format is unsupported",
             ),
         ] {
-            let mut config = Config::default();
-            config.ui.language = language;
-            let mut ui = UiState::new(&config, std::env::temp_dir());
+            let mut config = Facts::default();
+            config.language = language;
+            let mut ui = UiState::<TestHost>::new(&config, std::env::temp_dir());
             ui.select_thread("t".into());
             let generation = ui.view().generation;
             let update = |epoch| UiUpdate::Activity {
@@ -6654,9 +6655,7 @@ mod layout_cache_tests {
                 generation,
                 epoch,
                 observed_at: Instant::now(),
-                snapshot: crate::activity_model::ActivitySnapshot::<
-                    crate::shared::content_filter::ContentFilterFacts,
-                > {
+                snapshot: crate::activity_model::ActivitySnapshot::<()> {
                     attempt_id: Some("a".into()),
                     attachment_unavailable: true,
                     attachment_unsupported: true,
@@ -6713,9 +6712,7 @@ mod layout_cache_tests {
                 ui.view().operation_notice.is_none(),
                 "same attempt must not repeatedly replace another notice"
             );
-            let mut next = crate::activity_model::ActivitySnapshot::<
-                crate::shared::content_filter::ContentFilterFacts,
-            > {
+            let mut next = crate::activity_model::ActivitySnapshot::<()> {
                 attempt_id: Some("b".into()),
                 attachment_unavailable: true,
                 attachment_unsupported: true,
@@ -6749,7 +6746,7 @@ mod layout_cache_tests {
     #[test]
     fn revisit_footer_shows_saved_continuation_and_clears_with_new_snapshot() {
         use ratatui::{Terminal, backend::TestBackend};
-        let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         ui.select_thread("t".into());
         let generation = ui.view().generation;
         for (epoch, label) in [(1, Some("↻5+".to_owned())), (2, None)] {
@@ -6758,9 +6755,7 @@ mod layout_cache_tests {
                 generation,
                 epoch,
                 observed_at: Instant::now(),
-                snapshot: crate::activity_model::ActivitySnapshot::<
-                    crate::shared::content_filter::ContentFilterFacts,
-                > {
+                snapshot: crate::activity_model::ActivitySnapshot::<()> {
                     phase: shellboy_protocol::activity::ActivityPhase::Running,
                     revisit: label,
                     ..Default::default()
@@ -6785,9 +6780,9 @@ mod layout_cache_tests {
     fn retry_footer_renders_saved_counts_and_clears_them_after_success() {
         use crate::ui::text_width::UnicodeWidthStr;
         use ratatui::{Terminal, backend::TestBackend};
-        let mut config = Config::default();
-        config.ui.language = shellboy_protocol::startup::UiLanguage::Ja;
-        let mut ui = UiState::new(&config, std::env::temp_dir());
+        let mut config = Facts::default();
+        config.language = shellboy_protocol::startup::UiLanguage::Ja;
+        let mut ui = UiState::<TestHost>::new(&config, std::env::temp_dir());
         ui.select_thread("t".into());
         let generation = ui.view().generation;
         let update = |phase, automatic_retry, epoch| UiUpdate::Activity {
@@ -6795,9 +6790,7 @@ mod layout_cache_tests {
             generation,
             epoch,
             observed_at: Instant::now(),
-            snapshot: crate::activity_model::ActivitySnapshot::<
-                crate::shared::content_filter::ContentFilterFacts,
-            > {
+            snapshot: crate::activity_model::ActivitySnapshot::<()> {
                 phase,
                 automatic_retry,
                 ..Default::default()
@@ -6853,7 +6846,7 @@ mod layout_cache_tests {
     #[test]
     fn receive_gap_updates_are_scoped_and_preserve_history_layout() {
         let at = Instant::now();
-        let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         ui.select_thread("t".into());
         history(&mut ui, "t", "unchanged conversation");
         let layout = ui.history_layout(80, 20);
@@ -6864,9 +6857,7 @@ mod layout_cache_tests {
             generation,
             epoch: 1,
             observed_at: at,
-            snapshot: crate::activity_model::ActivitySnapshot::<
-                crate::shared::content_filter::ContentFilterFacts,
-            > {
+            snapshot: crate::activity_model::ActivitySnapshot::<()> {
                 attempt_id: Some("attempt".into()),
                 phase: shellboy_protocol::activity::ActivityPhase::AwaitingModel,
                 ..Default::default()
@@ -6917,15 +6908,13 @@ mod layout_cache_tests {
     #[test]
     fn activity_clock_preserves_history_and_rejects_stale_updates() {
         use shellboy_protocol::activity::ActivityPhase as Phase;
-        let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         ui.select_thread("t".into());
         history(&mut ui, "t", "unchanged history");
         let layout = ui.history_layout(80, 20);
         let revision = ui.view().history_revision();
         let generation = ui.view().generation;
-        let snapshot = crate::activity_model::ActivitySnapshot::<
-            crate::shared::content_filter::ContentFilterFacts,
-        > {
+        let snapshot = crate::activity_model::ActivitySnapshot::<()> {
             timing: Default::default(),
             tool_running: false,
             waiting_reason: None,
@@ -6976,9 +6965,7 @@ mod layout_cache_tests {
         ui.animation_tick(now + Duration::from_secs(2));
         assert!(!ui.dirty, "selection pauses animation invalidation");
         ui.selection_mode = false;
-        let completed = crate::activity_model::ActivitySnapshot::<
-            crate::shared::content_filter::ContentFilterFacts,
-        > {
+        let completed = crate::activity_model::ActivitySnapshot::<()> {
             phase: Phase::Completed,
             turn_in_progress: false,
             ..snapshot.clone()
@@ -7001,7 +6988,7 @@ mod layout_cache_tests {
 
     #[test]
     fn observation_loss_freezes_only_the_matching_view_without_reversing_a_displayed_second() {
-        let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         ui.select_thread("t".into());
         let generation = ui.view().generation;
         let at = Instant::now();
@@ -7010,9 +6997,7 @@ mod layout_cache_tests {
             generation,
             epoch: 2,
             observed_at: at,
-            snapshot: crate::activity_model::ActivitySnapshot::<
-                crate::shared::content_filter::ContentFilterFacts,
-            > {
+            snapshot: crate::activity_model::ActivitySnapshot::<()> {
                 run_id: Some("r".into()),
                 turn_id: Some("u".into()),
                 phase: shellboy_protocol::activity::ActivityPhase::Running,
@@ -7049,7 +7034,7 @@ mod layout_cache_tests {
 
     #[test]
     fn unchanged_visible_progress_does_not_invalidate_the_screen() {
-        let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         ui.select_thread("t".into());
         let update = |tool_calls| UiUpdate::Progress {
             thread_id: "t".into(),
@@ -7080,9 +7065,9 @@ mod layout_cache_tests {
 
     #[test]
     fn draft_and_status_reuse_layout_but_same_length_source_and_reload_invalidate() {
-        let mut config = Config::default();
-        config.ui.language = shellboy_protocol::startup::UiLanguage::Ja;
-        let mut ui = UiState::new(&config, std::env::temp_dir());
+        let mut config = Facts::default();
+        config.language = shellboy_protocol::startup::UiLanguage::Ja;
+        let mut ui = UiState::<TestHost>::new(&config, std::env::temp_dir());
         ui.select_thread("t".into());
         history(&mut ui, "t", "aaaa 日本語");
         let first = ui.history_layout(24, 8);
@@ -7129,7 +7114,7 @@ mod layout_cache_tests {
     }
     #[test]
     fn anchor_fold_dimensions_and_cross_thread_switch_have_distinct_layouts() {
-        let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         ui.select_thread("a".into());
         history(&mut ui, "a", "hidden 日本語 visible tail words words words");
         ui.view_mut().nodes_mut_for_test()[0].reasoning_ranges = vec![(0, 10)];
@@ -7168,12 +7153,12 @@ mod layout_cache_tests {
 
     #[test]
     fn deleting_thread_releases_its_layouts_and_open_reader() {
-        let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         ui.select_thread("deleted".into());
         history(&mut ui, "deleted", "unique deleted history");
         let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(80, 26)).unwrap();
         terminal.draw(|frame| draw(frame, &mut ui)).unwrap();
-        let open = |ui: &mut UiState| {
+        let open = |ui: &mut UiState<TestHost>| {
             ui.management.open_text(ManagementView {
                 title: "unrelated".into(),
                 text: "unrelated popup contents".into(),
@@ -7218,7 +7203,7 @@ mod layout_cache_tests {
         assert!(!rendered.contains("unique deleted history"));
     }
 
-    fn assert_uncached_equivalent(ui: &mut UiState, width: u16, height: u16) {
+    fn assert_uncached_equivalent(ui: &mut UiState<TestHost>, width: u16, height: u16) {
         let frame = Instant::now();
         let layout = ui.history_layout(width, height);
         ui.trim_layouts(frame);
@@ -7243,10 +7228,10 @@ mod layout_cache_tests {
                 .collect::<Vec<_>>()
         );
         assert!(
-            ui.layout_cache.storage.bytes() <= ui.config.cache.layout_bytes as usize,
+            ui.layout_cache.storage.bytes() <= ui.config.layout_cache_bytes as usize,
             "layout bytes {}, limit {}",
             ui.layout_cache.storage.bytes(),
-            ui.config.cache.layout_bytes
+            ui.config.layout_cache_bytes
         );
     }
     #[test]
@@ -7264,10 +7249,10 @@ mod layout_cache_tests {
                 ..Default::default()
             };
             node.presentation.provisional_stream = false;
-            crate::frontend::stream_metrics::seal(&mut node);
+            crate::received_projection::seal_node(&mut node);
             node
         }
-        let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         ui.select_thread("layout-fixture".into());
         let generation = ui.view().generation;
         let mut nodes = vec![source(
@@ -7280,7 +7265,7 @@ mod layout_cache_tests {
             event.presentation.kind = PresentationKind::Event;
             event.presentation.event_class = EventClass::Change;
             event.presentation.title = format!("changed {n}");
-            crate::frontend::stream_metrics::seal(&mut event);
+            crate::received_projection::seal_node(&mut event);
             nodes.push(event);
         }
         for (kind, id) in [
@@ -7298,7 +7283,7 @@ mod layout_cache_tests {
                 }),
                 ..Default::default()
             }];
-            crate::frontend::stream_metrics::seal(&mut node);
+            crate::received_projection::seal_node(&mut node);
             nodes.push(node);
         }
         ui.apply(UiUpdate::History {
@@ -7341,13 +7326,13 @@ mod layout_cache_tests {
         );
         assert_uncached_equivalent(&mut ui, 30, 10);
         // Zero budget retains no unit cache and produces the same renderer output.
-        ui.config.cache.layout_bytes = 0;
+        ui.config.layout_cache_bytes = 0;
         assert_uncached_equivalent(&mut ui, 60, 10);
     }
 
     #[test]
     fn layout_global_lru_zero_oversize_and_eviction_release_owned_buffers() {
-        let ui = UiState::new(&Config::default(), std::env::temp_dir());
+        let ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         let key = |name: &str| history_layout_key(name, ui.view(), 20, 8);
         let value = || {
             Arc::new(HistoryLayout {
@@ -7387,7 +7372,7 @@ mod layout_cache_tests {
     fn painted_viewport_protects_all_visible_kinds_beyond_three_nodes() {
         use crate::presentation::{BlockKind, PresentationBlock, PresentationKind};
         use ratatui::{Terminal, backend::TestBackend};
-        let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         ui.select_thread("inactive".into());
         history(&mut ui, "inactive", &"old ".repeat(4096));
         let inactive = ui.active.clone();
@@ -7432,7 +7417,7 @@ mod layout_cache_tests {
             "fixture must paint beyond the old working set"
         );
         assert!(painted.len() <= 128);
-        ui.config.cache.body_bytes = 0;
+        ui.config.body_cache_bytes = 0;
         ui.trim_bodies();
         for id in &painted {
             let value = ui
@@ -7455,9 +7440,9 @@ mod layout_cache_tests {
     #[test]
     fn evicted_empty_tool_and_event_windows_reload_without_prose_blocks() {
         use crate::presentation::{BlockKind, PresentationBlock, PresentationKind};
-        let mut config = Config::default();
-        config.ui.language = shellboy_protocol::startup::UiLanguage::Ja;
-        let mut ui = UiState::new(&config, std::env::temp_dir());
+        let mut config = Facts::default();
+        config.language = shellboy_protocol::startup::UiLanguage::Ja;
+        let mut ui = UiState::<TestHost>::new(&config, std::env::temp_dir());
         ui.select_thread("t".into());
         let generation = ui.view().generation;
         let mut original = vec![];
@@ -7530,178 +7515,22 @@ mod layout_cache_tests {
         );
         assert!(!ui.history_layout(80, 20).text.contains("本文未キャッシュ"));
     }
-    #[tokio::test]
-    async fn inactive_view_lru_retains_scroll_until_evicted_then_restores_owner_state() {
-        use crate::protocol::{DraftGetArgs, DraftSaveArgs, DraftState, ThreadGetArgs};
-        let (root, owner, control, server) = crate::frontend::control_tests::fixture().await;
-        owner
-            .db
-            .call(|db| {
-                let tx = db.transaction()?;
-                for (thread, node) in [("thread", "older-node"), ("independent", "recent-node")] {
-                    crate::history::append_node(
-                        &tx,
-                        thread,
-                        node,
-                        None,
-                        "user",
-                        &serde_json::json!({"role":"user","content":"saved reading node"}),
-                        "2026-01-01T00:00:00Z",
-                    )?;
-                }
-                tx.commit()?;
-                Ok(())
-            })
-            .await
-            .unwrap();
-
-        async fn load(
-            ui: &mut UiState,
-            data_dir: &std::path::Path,
-            thread: &str,
-            actions: &[UiAction<ClientOperation>],
-        ) {
-            let Some(UiAction::SelectThread {
-                generation,
-                view_revision,
-                known_view: None,
-                ..
-            }) = actions.last()
-            else {
-                panic!("{thread}: expected owner restore");
-            };
-            let read = |command| crate::ipc::call(data_dir, command, None, None);
-            let state: DraftState = serde_json::from_value(
-                read(Command::DraftGet(DraftGetArgs {
-                    thread_id: Some(thread.into()),
-                    operation_id: None,
-                }))
-                .await
-                .unwrap()
-                .result
-                .unwrap(),
-            )
-            .unwrap();
-            let details = serde_json::from_value(
-                read(Command::ThreadGet(ThreadGetArgs {
-                    thread_id: Some(thread.into()),
-                    display: false,
-                }))
-                .await
-                .unwrap()
-                .result
-                .unwrap(),
-            )
-            .unwrap();
-            ui.apply(UiUpdate::Thread {
-                generation: *generation,
-                details,
-                draft: state.draft,
-            });
-            if let Some(view) = state.view {
-                ui.apply(UiUpdate::ViewState {
-                    thread_id: thread.into(),
-                    generation: *generation,
-                    view_revision: *view_revision,
-                    anchor: view.anchor,
-                    follow: view.follow_tail,
-                });
-            }
-        }
-
-        let data_dir = &owner.loaded.data_dir;
-        let mut ui = UiState::new(&Config::default(), root.path().into());
-        let older_text = "older ".repeat(29 * 1024);
-        let recent_text = "newer ".repeat(29 * 1024);
-        let older = ViewAnchor {
-            node_id: Some("older-node".into()),
-            char_offset: 4,
-        };
-        let recent = ViewAnchor {
-            node_id: Some("recent-node".into()),
-            char_offset: 5,
-        };
-        for (thread, text, anchor) in [
-            ("thread", &older_text, &older),
-            ("independent", &recent_text, &recent),
-        ] {
-            let actions = ui.select_thread(thread.into());
-            load(&mut ui, data_dir, thread, &actions).await;
-            ui.insert(text, false);
-            ui.view_mut().navigation.select_reading();
-            ui.view_mut().navigation.anchor = anchor.clone();
-            let draft = ui.view().draft.clone();
-            let saved = crate::ipc::call(
-                data_dir,
-                Command::DraftSave(DraftSaveArgs {
-                    thread_id: thread.into(),
-                    draft: Box::new(draft.clone()),
-                    expected_source_message: None,
-                    expected_thread_revision: None,
-                    anchor: anchor.clone(),
-                    follow_tail: false,
-                }),
-                None,
-                None,
-            )
-            .await
-            .unwrap();
-            assert!(saved.ok, "{:?}", saved.error);
-            let saved: crate::protocol::DraftSaveResult =
-                serde_json::from_value(saved.result.unwrap()).unwrap();
-            assert!(saved.accepted);
-            assert_eq!(saved.anchor_refusal, None);
-            ui.apply(UiUpdate::DraftViewSaved {
-                thread_id: thread.into(),
-                draft_id: draft.draft_id,
-                revision: draft.revision,
-                cursor: draft.cursor,
-                anchor: anchor.clone(),
-                follow: false,
-                anchor_refusal: None,
-            });
-        }
-        ui.select_thread("thread".into());
-        assert_eq!(ui.view().draft.text, older_text);
-        assert_eq!(ui.view().navigation.anchor, older);
-        assert!(!ui.view().navigation.follow());
-        ui.select_thread("independent".into());
-        assert_eq!(ui.view().draft.text, recent_text);
-        assert_eq!(ui.view().navigation.anchor, recent);
-        ui.new_chat();
-        ui.config.cache.body_bytes = 256 * 1024;
-        ui.trim_bodies();
-
-        ui.select_thread("independent".into());
-        assert_eq!(ui.view().draft.text, recent_text);
-        assert_eq!(ui.view().navigation.anchor, recent);
-        assert!(!ui.view().navigation.follow());
-        let actions = ui.select_thread("thread".into());
-        assert!(ui.view().draft.text.is_empty());
-        load(&mut ui, data_dir, "thread", &actions).await;
-        assert_eq!(ui.view().draft.text, older_text);
-        assert_eq!(ui.view().navigation.anchor, older);
-        assert!(!ui.view().navigation.follow());
-        server.shutdown().await.unwrap();
-        control.shutdown().await.unwrap();
-        owner.shutdown().await.unwrap();
-    }
 
     #[test]
     fn empty_new_chats_age_out_without_losing_a_threadless_draft() {
-        let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         ui.insert("unsaved local input", false);
         let pending = ui.active.clone();
         ui.new_chat();
         let empty = ui.active.clone();
-        ui.config.cache.body_bytes = 0;
+        ui.config.body_cache_bytes = 0;
         ui.new_chat();
         assert!(!ui.views.contains_key(&empty));
         assert_eq!(ui.views[&pending].draft.text, "unsaved local input");
     }
     #[test]
     fn pinned_input_consumes_body_budget_without_becoming_an_eviction_candidate() {
-        let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         ui.select_thread("cached".into());
         let cached = ui.active.clone();
         ui.select_thread("pinned".into());
@@ -7710,14 +7539,14 @@ mod layout_cache_tests {
         ui.insert(&text, false);
         ui.select_thread("current".into());
         assert!(ui.views.contains_key(&cached));
-        ui.config.cache.body_bytes = 256 * 1024;
+        ui.config.body_cache_bytes = 256 * 1024;
         ui.trim_bodies();
         assert!(!ui.views.contains_key(&cached));
         assert_eq!(ui.views[&pinned].draft.text, text);
     }
     #[test]
     fn refused_anchor_does_not_settle_a_later_navigation_snapshot() {
-        let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         ui.select_thread("old".into());
         ui.insert("durable input", false);
         let key = ui.active.clone();
@@ -7744,7 +7573,7 @@ mod layout_cache_tests {
         let attempted = ui.save_requests().pop().expect("snapshot A");
         assert!(matches!(attempted.action, UiAction::SaveDraft { anchor, .. } if anchor == a));
         ui.view_mut().navigation.anchor = b.clone();
-        ui.config.cache.body_bytes = 0;
+        ui.config.body_cache_bytes = 0;
         ui.select_thread("other".into());
         ui.apply(saved(
             a,
@@ -7757,7 +7586,7 @@ mod layout_cache_tests {
 
     #[test]
     fn inactive_unknown_send_and_unconfirmed_save_pin_the_view() {
-        let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         ui.select_thread("old".into());
         ui.insert("exact unsent text", false);
         let old = ui.active.clone();
@@ -7777,7 +7606,7 @@ mod layout_cache_tests {
                 send: None,
             },
         );
-        ui.config.cache.body_bytes = 0;
+        ui.config.body_cache_bytes = 0;
         ui.select_thread("other".into());
         assert_eq!(ui.views[&old].draft.text, "exact unsent text");
         ui.apply(UiUpdate::DraftViewSaved {
@@ -7807,7 +7636,7 @@ mod layout_cache_tests {
     }
     #[test]
     fn projection_work_and_row_metadata_are_bounded_independently_of_retained_history() {
-        let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         *ui.view_mut().nodes_mut_for_test() = (0..32)
             .map(|i| node(&format!("n{i}"), &"word ".repeat(12_800)))
             .collect();
@@ -7841,7 +7670,7 @@ mod layout_cache_tests {
 
     #[test]
     fn row_scrolling_across_short_nodes_reuses_a_stable_projection_focus() {
-        let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         *ui.view_mut().nodes_mut_for_test() = (0..20)
             .map(|i| node(&format!("n{i}"), &format!("row {i}")))
             .collect();
@@ -7856,7 +7685,7 @@ mod layout_cache_tests {
     }
     #[test]
     fn pending_wheel_reply_at_coalesced_event_tail_finishes_without_nested_scroll() {
-        let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         ui.select_thread("t".into());
         let mut first = node("event-0", "context changed");
         first.presentation.kind = crate::presentation::PresentationKind::Event;

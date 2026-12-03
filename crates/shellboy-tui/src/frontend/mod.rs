@@ -65,8 +65,6 @@ use shellboy_tui::management_state;
 mod recovery;
 mod refresh;
 mod selection;
-#[cfg(test)]
-pub(crate) mod stream_metrics;
 mod streaming;
 mod streams;
 #[cfg(test)]

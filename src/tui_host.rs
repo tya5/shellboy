@@ -490,3 +490,6 @@ fn motion_configuration_accepts_only_supported_modes_and_defaults_to_on() {
         shellboy_protocol::startup::MotionMode::On
     );
 }
+
+#[cfg(test)]
+mod draft_tests;
