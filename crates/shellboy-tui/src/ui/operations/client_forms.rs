@@ -8,8 +8,11 @@ pub(super) fn confirmation_lines_for(
     let id = operation.catalogue();
     let mut lines = vec![
         Line::from(super::metadata::display_label(id, language)),
-        Line::from(super::metadata::text_for(id.meaning_text(), language)),
-        Line::from(super::metadata::text_for(
+        Line::from(crate::tui_catalogue_text::text_for(
+            id.meaning_text(),
+            language,
+        )),
+        Line::from(crate::tui_catalogue_text::text_for(
             operation.effect().text(),
             language,
         )),
