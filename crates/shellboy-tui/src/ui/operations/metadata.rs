@@ -483,41 +483,15 @@ impl Form {
             "CLIの入力項目",
             "CLI arguments"
         )));
-        for argument in &id.primary_cli().arguments {
-            let spelling = &argument.spelling;
-            let line = match (
+        lines.extend(id.primary_cli().arguments.iter().map(|argument| {
+            Line::from(shellboy_tui::command_diagnostics::argument_help(
                 language,
+                &argument.spelling,
                 argument.repeat,
                 argument.takes_value,
                 argument.default.as_deref(),
-            ) {
-                (UiLanguage::Ja, true, _, Some(default)) => {
-                    format!("{spelling}（繰り返し指定）{sep}既定 {default}")
-                }
-                (UiLanguage::Ja, true, _, None) => format!("{spelling}（繰り返し指定）"),
-                (UiLanguage::Ja, false, true, Some(default)) => {
-                    format!("{spelling} 値{sep}既定 {default}")
-                }
-                (UiLanguage::Ja, false, true, None) => format!("{spelling} 値"),
-                (UiLanguage::Ja, false, false, Some(default)) => {
-                    format!("{spelling}（フラグ）{sep}既定 {default}")
-                }
-                (UiLanguage::Ja, false, false, None) => format!("{spelling}（フラグ）"),
-                (UiLanguage::En, true, _, Some(default)) => {
-                    format!("{spelling} (repeatable; default {default})")
-                }
-                (UiLanguage::En, true, _, None) => format!("{spelling} (repeatable)"),
-                (UiLanguage::En, false, true, Some(default)) => {
-                    format!("{spelling} VALUE (default {default})")
-                }
-                (UiLanguage::En, false, true, None) => format!("{spelling} VALUE"),
-                (UiLanguage::En, false, false, Some(default)) => {
-                    format!("{spelling} (flag; default {default})")
-                }
-                (UiLanguage::En, false, false, None) => format!("{spelling} (flag)"),
-            };
-            lines.push(Line::from(line));
-        }
+            ))
+        }));
         lines.push(Line::from(""));
         lines.push(Line::from(local!(
             language,

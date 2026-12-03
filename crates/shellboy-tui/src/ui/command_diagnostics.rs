@@ -76,6 +76,43 @@ pub fn failed_operation(
         ),
     }
 }
+/// Format a CLI argument from Core's existing help facts.
+pub fn argument_help(
+    language: UiLanguage,
+    spelling: &str,
+    repeat: bool,
+    takes_value: bool,
+    default: Option<&str>,
+) -> String {
+    let sep = crate::text_width::glyphs::separator();
+    match (language, repeat, takes_value, default) {
+        (UiLanguage::Ja, true, _, Some(default)) => {
+            format!("{spelling}（繰り返し指定）{sep}既定 {default}")
+        }
+        (UiLanguage::Ja, true, _, None) => format!("{spelling}（繰り返し指定）"),
+        (UiLanguage::Ja, false, true, Some(default)) => {
+            format!("{spelling} 値{sep}既定 {default}")
+        }
+        (UiLanguage::Ja, false, true, None) => format!("{spelling} 値"),
+        (UiLanguage::Ja, false, false, Some(default)) => {
+            format!("{spelling}（フラグ）{sep}既定 {default}")
+        }
+        (UiLanguage::Ja, false, false, None) => format!("{spelling}（フラグ）"),
+        (UiLanguage::En, true, _, Some(default)) => {
+            format!("{spelling} (repeatable; default {default})")
+        }
+        (UiLanguage::En, true, _, None) => format!("{spelling} (repeatable)"),
+        (UiLanguage::En, false, true, Some(default)) => {
+            format!("{spelling} VALUE (default {default})")
+        }
+        (UiLanguage::En, false, true, None) => format!("{spelling} VALUE"),
+        (UiLanguage::En, false, false, Some(default)) => {
+            format!("{spelling} (flag; default {default})")
+        }
+        (UiLanguage::En, false, false, None) => format!("{spelling} (flag)"),
+    }
+}
+
 /// Render paths selected by the Core CLI catalogue, without importing it.
 pub fn operation_alias_help(
     paths: impl Iterator<Item = String>,
@@ -92,6 +129,35 @@ pub fn operation_alias_help(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn argument_help_preserves_spelling_and_default_bytes() {
+        for (repeat, takes_value, default, en, ja) in [
+            (
+                true,
+                true,
+                Some("A/B"),
+                "--field (repeatable; default A/B)",
+                "--field（繰り返し指定）{sep}既定 A/B",
+            ),
+            (false, true, None, "--field VALUE", "--field 値"),
+            (
+                false,
+                false,
+                Some("false"),
+                "--field (flag; default false)",
+                "--field（フラグ）{sep}既定 false",
+            ),
+        ] {
+            assert_eq!(
+                argument_help(UiLanguage::En, "--field", repeat, takes_value, default),
+                en
+            );
+            assert_eq!(
+                argument_help(UiLanguage::Ja, "--field", repeat, takes_value, default),
+                ja.replace("{sep}", crate::text_width::glyphs::separator())
+            );
+        }
+    }
     #[test]
     fn diagnostic_arguments_are_not_translated_or_rewritten() {
         for language in [UiLanguage::En, UiLanguage::Ja] {
