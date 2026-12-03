@@ -272,91 +272,113 @@ mod tests {
         .unwrap_err();
         assert_eq!(error.details.unwrap()["forced_shutdown"], true);
     }
+}
+
+#[cfg(test)]
+mod shutdown_delivery_tests {
+    use super::*;
+    use crate::test_deadline::Deadline;
+    use crate::ui_update::ThreadDeletionReply;
+
+    fn shutdown_critical(request_id: u64) -> UiUpdate<std::io::Error, ()> {
+        UiUpdate::ThreadDeletion {
+            request_id,
+            args: ThreadDeleteArgs {
+                preview_marker: None,
+                thread_id: "t".into(),
+                descendants: false,
+            },
+            execute: true,
+            result: Ok(ThreadDeletionReply::Deleted(vec!["t".into()])),
+        }
+    }
+
     #[tokio::test]
     async fn completed_owned_shutdown_honors_one_force_while_terminal_marker_is_retained() {
         for failed in [false, true] {
-            let (tx, _rx) = std::sync::mpsc::sync_channel::<TestUpdate>(1);
+            let (tx, _rx) = std::sync::mpsc::sync_channel::<UiUpdate<std::io::Error, ()>>(1);
             tx.send(UiUpdate::RecoveryBell).unwrap();
             let out = BufferedUpdates::new(tx);
             for n in 0..CRITICAL_LIMIT {
-                assert!(out.defer(critical(n as u64)).is_none());
+                assert!(out.defer(shutdown_critical(n as u64)).is_none());
             }
-            let (sender, mut actions) =
-                crate::action_channel::channel::<crate::client_operation::ClientOperation>(1);
+            let (sender, mut actions) = crate::action_channel::channel::<()>(1);
             sender.try_send(UiAction::ForceQuit).unwrap();
             let result = if failed {
-                Err(ApiError::new(
-                    ErrorCode::IoFailed,
-                    "synthetic shutdown error",
-                ))
+                Err(std::io::Error::other("synthetic shutdown error"))
             } else {
                 Ok(())
             };
             // Owned work is already done; final presentation cannot restart its
             // grace or consume this explicit force without acting on it.
-            let error = crate::test_watchdog::watchdog(
-                "completed owned shutdown honors one force while terminal marker is retained",
-                wait_for_shutdown_delivery(&mut actions, &out, Duration::from_secs(60), async {
-                    result
-                }),
+            let deadline = Deadline::new("force while terminal marker is retained");
+            let exit = tokio::time::timeout_at(
+                deadline.at().into(),
+                wait_for_shutdown_delivery_localized(
+                    &mut actions,
+                    &out,
+                    Duration::from_secs(60),
+                    async { result },
+                    UiLanguage::En,
+                ),
             )
             .await
-            .unwrap()
-            .unwrap_err();
-            assert_eq!(error.details.unwrap()["forced_shutdown"], true);
+            .expect("force must finish before grace");
+            assert!(matches!(exit, Err(ClientExit::Forced(_))));
         }
     }
     #[tokio::test]
     async fn completed_shutdown_terminal_marker_remains_after_all_older_results() {
-        let (tx, rx) = std::sync::mpsc::sync_channel::<TestUpdate>(1);
+        let (tx, rx) = std::sync::mpsc::sync_channel::<UiUpdate<std::io::Error, ()>>(1);
         tx.send(UiUpdate::RecoveryBell).unwrap();
         let out = BufferedUpdates::new(tx);
         for n in 0..CRITICAL_LIMIT {
-            assert!(out.defer(critical(n as u64)).is_none());
+            assert!(out.defer(shutdown_critical(n as u64)).is_none());
         }
-        let (_sender, mut actions) =
-            crate::action_channel::channel::<crate::client_operation::ClientOperation>(1);
+        let (_sender, mut actions) = crate::action_channel::channel::<()>(1);
         let producer = out.clone();
         let task = tokio::spawn(async move {
-            wait_for_shutdown_delivery(&mut actions, &producer, Duration::from_secs(60), async {
-                Ok(())
-            })
+            wait_for_shutdown_delivery_localized(
+                &mut actions,
+                &producer,
+                Duration::from_secs(60),
+                async { Ok(()) },
+                UiLanguage::En,
+            )
             .await
         });
         tokio::task::yield_now().await;
         assert!(!task.is_finished());
         assert!(matches!(rx.try_recv().unwrap(), UiUpdate::RecoveryBell));
         let mut count = 0;
-        crate::test_watchdog::watchdog(
-            "completed shutdown terminal marker remains after all older results",
-            async {
-                loop {
-                    // The first resumed transfer must be made by shutdown itself.
-                    // Thereafter release the synthetic one-slot channel explicitly;
-                    // FIFO assertions must not require 512 OS timer wakeups in 5s.
-                    if count > 0 {
-                        out.flush();
-                    }
-                    while let Ok(value) = rx.try_recv() {
-                        match value {
-                            UiUpdate::ThreadDeletion { request_id, .. } => {
-                                assert_eq!(request_id, count);
-                                count += 1;
-                            }
-                            UiUpdate::Shutdown => {
-                                assert_eq!(count, CRITICAL_LIMIT as u64);
-                                return;
-                            }
-                            _ => panic!("unexpected terminal update"),
-                        }
-                    }
-                    tokio::task::yield_now().await;
+        let deadline = Deadline::new("terminal marker follows all older results");
+        tokio::time::timeout_at(deadline.at().into(), async {
+            loop {
+                // The first resumed transfer must be made by shutdown itself.
+                // Thereafter release the synthetic one-slot channel explicitly;
+                // FIFO assertions must not require 512 OS timer wakeups in 5s.
+                if count > 0 {
+                    out.flush();
                 }
-            },
-        )
+                while let Ok(value) = rx.try_recv() {
+                    match value {
+                        UiUpdate::ThreadDeletion { request_id, .. } => {
+                            assert_eq!(request_id, count);
+                            count += 1;
+                        }
+                        UiUpdate::Shutdown => {
+                            assert_eq!(count, CRITICAL_LIMIT as u64);
+                            return;
+                        }
+                        _ => panic!("unexpected terminal update"),
+                    }
+                }
+                tokio::task::yield_now().await;
+            }
+        })
         .await
         .unwrap();
-        task.await.unwrap().unwrap();
+        assert!(task.await.unwrap().is_ok());
         assert!(!out.pending());
     }
 }
