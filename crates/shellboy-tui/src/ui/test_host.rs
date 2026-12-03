@@ -226,6 +226,18 @@ impl<C: FixtureClient> Host for TestHost<C> {
         }
     }
 
+    fn client_operation_facts(
+        _: &Self::ClientOperation,
+        _: UiLanguage,
+        _: Option<(&str, u64)>,
+    ) -> crate::host::ClientOperationFacts {
+        crate::host::ClientOperationFacts {
+            title: String::new(),
+            mutation: false,
+            observation: None,
+        }
+    }
+
     fn client_confirmation(
         operation: &Self::ClientOperation,
         _: UiLanguage,
