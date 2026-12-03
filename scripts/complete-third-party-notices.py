@@ -1,24 +1,21 @@
 """Validate cargo-about package coverage before rendering the notice document."""
 
 from collections import defaultdict
+from hashlib import sha256
 from html import escape
 import json
 from pathlib import Path
-import re
 import sys
 
 
 SOURCES = Path(__file__).with_name('notice-sources')
 
 
-GRANTS = {
-    'MIT': 'permission is hereby granted, free of charge',
-    'ISC': 'permission to use, copy, modify',
-    'Apache-2.0': 'hereby grants to you a perpetual',
-    'BSD-3-Clause': 'redistribution and use in source and binary forms',
-    'BSL-1.0': 'permission is hereby granted, free of charge, to any person or organization',
-}
-COPYRIGHT = re.compile(r'^\s*Copyright\s+(?:\(c\)\s*)?(?!notices?\b|and\b)[A-Z0-9][^\n]+', re.M)
+def reviewed_text(path, digest):
+    data = path.read_bytes()
+    if sha256(data).hexdigest() != digest:
+        raise ValueError(f'Notice source differs from reviewed bytes: {path}')
+    return data.decode('utf-8')
 
 
 def supplement(pkg, identity, source):
@@ -30,27 +27,16 @@ def supplement(pkg, identity, source):
         holder = ', '.join(filter(None, authors)) or source.get('repository_owner')
         if not holder:
             raise ValueError(f'Missing MIT attribution for {identity}')
-        text = (SOURCES / 'standard-MIT.txt').read_text(encoding='utf-8').format(holder=holder)
+        text = reviewed_text(SOURCES / 'standard-MIT.txt', source['sha256']).format(holder=holder)
         text = 'standard MIT text; the crate ships no license text\n\n' + text
     elif 'package_file' in source:
-        text = (root / source['package_file']).read_text(encoding='utf-8')
+        text = reviewed_text(root / source['package_file'], source['sha256'])
     else:
-        text = (SOURCES / source['upstream_file']).read_text(encoding='utf-8')
+        text = reviewed_text(SOURCES / source['upstream_file'], source['sha256'])
     if 'copyright_file' in source:
         line = source['copyright_line']
-        headers = (root / source['copyright_file']).read_text(encoding='utf-8')
-        if not any(header.strip(' /*\t') == line for header in headers.splitlines()):
-            raise ValueError(f'Missing copyright notice for {identity}')
+        reviewed_text(root / source['copyright_file'], source['copyright_sha256'])
         text = f"{line} (source: {source['copyright_file']})\n\n{text}"
-    normalized = ' '.join(text.lower().split())
-    for requirement in source['licenses']:
-        base, _, exception = requirement.partition(' WITH ')
-        if GRANTS.get(base, '\0') not in normalized or (exception and 'llvm exceptions to the apache 2.0 license' not in normalized):
-            raise ValueError(f'Missing license grant for {identity}: {requirement}')
-    # The exact Boost grant for clipboard-win has no named notice and expressly
-    # excludes notice retention for distributions consisting of machine code.
-    if not COPYRIGHT.search(text) and identity != 'clipboard-win 5.4.3':
-        raise ValueError(f'Missing copyright notice for {identity}')
     if 'upstream_url' in source:
         text = f"Source: {source['upstream_url']}\n\n{text}"
     return text

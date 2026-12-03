@@ -3,7 +3,8 @@
     "licenses": [
       "ISC"
     ],
-    "package_file": "LICENSE"
+    "package_file": "LICENSE",
+    "sha256": "b50b376e7d24a0598488b730c3034ffcd0b58dd36c0913a24b9903a3cfd04bf7"
   },
   "aws-lc-sys 0.46.0": {
     "licenses": [
@@ -11,18 +12,21 @@
       "BSD-3-Clause",
       "ISC"
     ],
-    "package_file": "LICENSE"
+    "package_file": "LICENSE",
+    "sha256": "728536b4160e051f86d7c9c388f704866b3d512cd7df97ac3516c65279523c4e"
   },
   "chrono 0.4.45": {
     "licenses": [
       "MIT"
     ],
-    "package_file": "LICENSE.txt"
+    "package_file": "LICENSE.txt",
+    "sha256": "946c9835d8034d24404f8cfec5f4654cee5dad17e944afc3d06d742cf2882831"
   },
   "clipboard-win 5.4.3": {
     "licenses": [
       "BSL-1.0"
     ],
+    "sha256": "c9bff75738922193e67fa726fa225535870d2aa1059f91452c411736284ad566",
     "upstream_file": "clipboard-LICENSE",
     "upstream_url": "https://github.com/DoumanAsh/clipboard-win/blob/ed27008ae5d1f10cfbb266de039f0fb35fd05a56/LICENSE"
   },
@@ -30,6 +34,7 @@
     "licenses": [
       "MIT"
     ],
+    "sha256": "f5bcef7c5f3fa3e66ef4c61fd729f9da18af21a377de8e7a2142dde9d4c3e708",
     "standard_mit": true,
     "upstream_url": "https://github.com/madsmtm/objc2/blob/d7d2fa23ceaa5e6096c923b081040e5d81b3b9df/LICENSE.md"
   },
@@ -38,6 +43,7 @@
       "MIT"
     ],
     "repository_owner": "Mads Marquart",
+    "sha256": "f5bcef7c5f3fa3e66ef4c61fd729f9da18af21a377de8e7a2142dde9d4c3e708",
     "standard_mit": true,
     "upstream_url": "https://github.com/madsmtm/objc2/blob/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md"
   },
@@ -46,6 +52,7 @@
       "MIT"
     ],
     "repository_owner": "Mads Marquart",
+    "sha256": "f5bcef7c5f3fa3e66ef4c61fd729f9da18af21a377de8e7a2142dde9d4c3e708",
     "standard_mit": true,
     "upstream_url": "https://github.com/madsmtm/objc2/blob/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md"
   },
@@ -54,6 +61,7 @@
       "MIT"
     ],
     "repository_owner": "Mads Marquart",
+    "sha256": "f5bcef7c5f3fa3e66ef4c61fd729f9da18af21a377de8e7a2142dde9d4c3e708",
     "standard_mit": true,
     "upstream_url": "https://github.com/madsmtm/objc2/blob/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md"
   },
@@ -61,6 +69,7 @@
     "licenses": [
       "MIT"
     ],
+    "sha256": "f5bcef7c5f3fa3e66ef4c61fd729f9da18af21a377de8e7a2142dde9d4c3e708",
     "standard_mit": true,
     "upstream_url": "https://github.com/madsmtm/objc2/blob/8d214f5477365ffcbcbb7de058c86ed9a518efb7/LICENSE.md"
   },
@@ -69,36 +78,43 @@
       "MIT"
     ],
     "repository_owner": "Mads Marquart",
+    "sha256": "f5bcef7c5f3fa3e66ef4c61fd729f9da18af21a377de8e7a2142dde9d4c3e708",
     "standard_mit": true,
     "upstream_url": "https://github.com/madsmtm/objc2/blob/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md"
   },
   "ryu 1.0.23": {
     "copyright_file": "src/f2s.rs",
     "copyright_line": "Copyright 2018 Ulf Adams",
+    "copyright_sha256": "ace23f2d4459055bbb8544c2efc09753fec27ff3ce44648e8015e8aff5696b0c",
     "licenses": [
       "Apache-2.0"
     ],
-    "package_file": "LICENSE-APACHE"
+    "package_file": "LICENSE-APACHE",
+    "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
   },
   "sqlite-vec 0.1.9": {
     "licenses": [
       "MIT"
     ],
+    "sha256": "6ce72bbe12d975bd5286e5ab0a064c069693300c47bccbc57bec18485f1621ea",
     "upstream_file": "sqlite-vec-LICENSE-MIT",
     "upstream_url": "https://github.com/asg017/sqlite-vec/blob/e9f598abfa0c06b328d8fe5da9c3760cce74be10/LICENSE-MIT"
   },
   "sync_wrapper 1.0.2": {
     "copyright_file": "src/lib.rs",
     "copyright_line": "Copyright 2020 Actyx AG",
+    "copyright_sha256": "81898bdb0429273524efb125b8b5d3b0fc0fea0e134946b366f043708dc07b83",
     "licenses": [
       "Apache-2.0"
     ],
-    "package_file": "LICENSE"
+    "package_file": "LICENSE",
+    "sha256": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594"
   },
   "tui-markdown 0.3.12": {
     "licenses": [
       "MIT"
     ],
+    "sha256": "520a93f9b172b4c8d2a7ab6f0da1f5f987eba7270ab64a02972095cd87df7fc4",
     "upstream_file": "tui-markdown-LICENSE-MIT",
     "upstream_url": "https://github.com/joshka/tui-markdown/blob/60ca93207130d20b8c9ab8bb88b0ec0aec8e0f0f/LICENSE-MIT"
   },
@@ -106,42 +122,49 @@
     "licenses": [
       "MIT"
     ],
-    "package_file": "license-mit"
+    "package_file": "license-mit",
+    "sha256": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383"
   },
   "windows-implement 0.60.2": {
     "licenses": [
       "MIT"
     ],
-    "package_file": "license-mit"
+    "package_file": "license-mit",
+    "sha256": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383"
   },
   "windows-interface 0.59.3": {
     "licenses": [
       "MIT"
     ],
-    "package_file": "license-mit"
+    "package_file": "license-mit",
+    "sha256": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383"
   },
   "windows-link 0.2.1": {
     "licenses": [
       "MIT"
     ],
-    "package_file": "license-mit"
+    "package_file": "license-mit",
+    "sha256": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383"
   },
   "windows-result 0.4.1": {
     "licenses": [
       "MIT"
     ],
-    "package_file": "license-mit"
+    "package_file": "license-mit",
+    "sha256": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383"
   },
   "windows-strings 0.5.1": {
     "licenses": [
       "MIT"
     ],
-    "package_file": "license-mit"
+    "package_file": "license-mit",
+    "sha256": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383"
   },
   "windows-sys 0.61.2": {
     "licenses": [
       "MIT"
     ],
-    "package_file": "license-mit"
+    "package_file": "license-mit",
+    "sha256": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383"
   }
 }
