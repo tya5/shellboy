@@ -946,3 +946,137 @@ async fn shown_config_result_is_read_again_when_a_saved_credential_change_wakes_
     relay.await.unwrap();
     dispatcher.await.unwrap();
 }
+
+mod deletion_policy_tests {
+    use super::fixture;
+    use crate::protocol::{Command, ErrorCode, ThreadCreateArgs, ThreadDeleteArgs};
+    use crate::tui_host::selected_owner;
+    use crate::tui_terminal::Native;
+    use shellboy_protocol::draft::{DraftSnapshot, ViewAnchor};
+    use shellboy_tui::host::Host;
+    #[tokio::test]
+    async fn failed_saved_view_cleanup_rolls_back_thread_deletion_and_draft_cleanup() {
+        let (root, owner, control, server) = fixture().await;
+        let client = selected_owner(&control);
+        Native::save_draft(
+            client,
+            "thread".into(),
+            DraftSnapshot {
+                draft_id: "preserved-draft".into(),
+                text: "saved input".into(),
+                ..Default::default()
+            },
+            ViewAnchor::default(),
+            true,
+        )
+        .await
+        .unwrap();
+        let draft_get = || {
+            Command::DraftGet(crate::protocol::DraftGetArgs {
+                thread_id: Some("thread".into()),
+                operation_id: None,
+            })
+        };
+        let before: crate::protocol::DraftState = client.call(draft_get()).await.unwrap();
+        assert_eq!(before.draft.as_ref().unwrap().text, "saved input");
+        assert!(before.view.as_ref().unwrap().follow_tail);
+        owner.db.call(|db| {
+        db.execute_batch("UPDATE run SET state='completed' WHERE id='target-run';
+            CREATE TRIGGER fail_view_delete BEFORE DELETE ON view_state
+            WHEN OLD.thread_id='thread' BEGIN SELECT RAISE(ABORT,'fixture view cleanup failure'); END;")?;
+        Ok(())
+    }).await.unwrap();
+        let args = ThreadDeleteArgs {
+            preview_marker: None,
+            thread_id: "thread".into(),
+            descendants: false,
+        };
+        let error = client
+            .call::<serde_json::Value>(Command::ThreadDelete(args))
+            .await
+            .err()
+            .expect("delete must fail");
+        assert_eq!(error.code, ErrorCode::SaveFailed);
+        let refused = client
+            .call::<crate::protocol::DraftState>(draft_get())
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code, ErrorCode::InvalidState);
+        server.shutdown().await.unwrap();
+        assert_eq!(
+            control.shutdown().await.unwrap_err().code,
+            ErrorCode::SaveFailed
+        );
+        owner.shutdown().await.unwrap();
+
+        let owner = crate::app::DataOwner::start(
+            Some(root.path().join("config.toml")),
+            Some(root.path().join("data")),
+            root.path().into(),
+        )
+        .await
+        .unwrap();
+        let control = crate::control::Control::new(&owner, root.path().into());
+        let (rpc, receive) = tokio::sync::mpsc::channel(16);
+        let server = crate::ipc::LocalServer::bind(&owner, rpc).await.unwrap();
+        tokio::spawn(control.clone().serve(receive));
+        let after: crate::protocol::DraftState =
+            selected_owner(&control).call(draft_get()).await.unwrap();
+        assert_eq!(after.draft, before.draft);
+        assert_eq!(after.view, before.view);
+        server.shutdown().await.unwrap();
+        control.shutdown().await.unwrap();
+        owner.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn parent_only_delete_preserves_child() {
+        let (_root, owner, control, server) = fixture().await;
+        let client = selected_owner(&control);
+        let child = client
+            .call::<serde_json::Value>(Command::ThreadCreate(ThreadCreateArgs {
+                agents: None,
+                parent_thread_id: Some("thread".into()),
+                cwd: None,
+                connection: None,
+                model: None,
+                effort: None,
+            }))
+            .await
+            .unwrap()["thread_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        control
+            .store
+            .database
+            .call(|db| {
+                db.execute("UPDATE run SET state='completed' WHERE id='target-run'", [])?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let outcome: shellboy_protocol::thread_reply::ThreadDeleteResult = client
+            .call(Command::ThreadDelete(ThreadDeleteArgs {
+                preview_marker: None,
+                thread_id: "thread".into(),
+                descendants: false,
+            }))
+            .await
+            .unwrap();
+        assert!(outcome.accepted);
+        assert_eq!(outcome.deleted_thread_ids, ["thread"]);
+        assert!(
+            client
+                .call::<serde_json::Value>(Command::ThreadGet(crate::protocol::ThreadGetArgs {
+                    thread_id: Some(child),
+                    display: false,
+                }))
+                .await
+                .is_ok()
+        );
+        server.shutdown().await.unwrap();
+        control.shutdown().await.unwrap();
+        owner.shutdown().await.unwrap();
+    }
+}
