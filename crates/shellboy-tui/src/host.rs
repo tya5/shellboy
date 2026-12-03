@@ -9,6 +9,11 @@ pub struct ModelDefaults {
     pub effort: Option<String>,
 }
 
+pub enum ConfigSlashAction {
+    Owner(Box<Command>),
+    Check,
+}
+
 pub trait Host {
     type ClientOperation;
     type Config;
@@ -20,6 +25,8 @@ pub trait Host {
     type OperationId;
 
     fn error(code: ErrorCode, message: &'static str) -> Self::Error;
+
+    fn config_slash(argument: &str) -> Result<ConfigSlashAction, String>;
 
     fn alias_paths(id: Self::OperationId) -> impl Iterator<Item = String>;
 
