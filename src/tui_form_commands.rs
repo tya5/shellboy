@@ -59,7 +59,7 @@ impl Form {
             | OpKind::RagStatus
             | OpKind::RagInspect
             | OpKind::RagSearch
-            | OpKind::RagGet => return client_forms::new(operation, c),
+            | OpKind::RagGet => return standalone_builders::new(operation, c),
             OpKind::ThreadList => (
                 {
                     let mut v = list();
