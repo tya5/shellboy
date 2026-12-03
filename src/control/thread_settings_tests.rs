@@ -3,7 +3,7 @@ use crate::protocol::{Command, Request, ThreadSetArgs};
 
 #[tokio::test]
 async fn settings_effects_follow_commit_and_do_not_resume_recovery() {
-    let (root, owner, control, server) = crate::frontend::control_tests::fixture().await;
+    let (root, owner, control, server) = crate::tui_runner::control_tests::fixture().await;
     let cwd = root.path().join("next");
     std::fs::create_dir(&cwd).unwrap();
     let mut events = control.subscribe();

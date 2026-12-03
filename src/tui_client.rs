@@ -3,10 +3,11 @@ use crate::{
     attachments::clipboard::{ClipboardAdapter, ClipboardPixels, CopyOutcome},
     config::CopyBackend,
     diagnostics::Diagnostics,
-    frontend::{ClipboardBackend, ClipboardFuture, run_client},
+    frontend::{ClipboardBackend, ClipboardFuture},
     protocol::ApiError,
     shared::content_filter::ContentFilterFacts,
     tui_client_operations as client_operations,
+    tui_runner::run_client,
 };
 use shellboy_tui::action_channel::COMMAND_CAPACITY;
 use shellboy_tui::{ui_update::UiUpdate, update_delivery::BufferedUpdates};

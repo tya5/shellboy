@@ -268,7 +268,7 @@ mod tests {
                     tokio::spawn(control.clone().serve(receive));
                     (root, owner, control, server)
                 } else {
-                    crate::frontend::control_tests::fixture_with_language(language).await
+                    crate::tui_runner::control_tests::fixture_with_language(language).await
                 };
                 let (results, _incoming) = mpsc::channel(1);
                 let mut saver = DraftSaver::new(
@@ -412,7 +412,7 @@ mod tests {
     }
     #[tokio::test]
     async fn full_backlog_distinguishes_stopped_worker_before_and_after_pump() {
-        let (_root, owner, control, server) = crate::frontend::control_tests::fixture().await;
+        let (_root, owner, control, server) = crate::tui_runner::control_tests::fixture().await;
         let (results, _incoming) = mpsc::channel(1);
         let mut saver = DraftSaver::new(
             selected_owner(&control),
@@ -494,7 +494,7 @@ mod tests {
     }
     #[tokio::test]
     async fn save_consumed_by_submit_does_not_fail_quit_or_replace_view() {
-        let (_root, owner, control, server) = crate::frontend::control_tests::fixture().await;
+        let (_root, owner, control, server) = crate::tui_runner::control_tests::fixture().await;
         let draft = DraftSnapshot {
             text: "input accepted before autosave".into(),
             revision: 7,
@@ -572,7 +572,7 @@ mod tests {
 
     #[tokio::test]
     async fn successful_same_thread_save_supersedes_refused_anchor_at_quit() {
-        let (_root, owner, control, server) = crate::frontend::control_tests::fixture().await;
+        let (_root, owner, control, server) = crate::tui_runner::control_tests::fixture().await;
         let (results, mut incoming) = mpsc::channel(4);
         let mut saver = DraftSaver::new(
             selected_owner(&control),
@@ -634,7 +634,7 @@ mod tests {
 
     #[tokio::test]
     async fn pumping_persists_backlog_while_ui_outbox_has_no_main_capacity() {
-        let (_root, owner, control, server) = crate::frontend::control_tests::fixture().await;
+        let (_root, owner, control, server) = crate::tui_runner::control_tests::fixture().await;
         let (results, _incoming) = mpsc::channel(1);
         let (tx, _rx) = std::sync::mpsc::sync_channel(1);
         tx.send(UiUpdate::RecoveryBell).unwrap();
@@ -706,7 +706,7 @@ mod tests {
     }
     #[tokio::test]
     async fn closed_worker_projects_one_failure_across_ticks_and_keeps_newest_snapshot() {
-        let (_root, owner, control, server) = crate::frontend::control_tests::fixture().await;
+        let (_root, owner, control, server) = crate::tui_runner::control_tests::fixture().await;
         let (results, _incoming) = mpsc::channel(1);
         let mut saver = DraftSaver::new(
             selected_owner(&control),
@@ -823,7 +823,7 @@ mod tests {
     }
     #[tokio::test]
     async fn closed_worker_reports_its_unsaved_owner_and_cannot_return_success_on_shutdown() {
-        let (_root, owner, control, server) = crate::frontend::control_tests::fixture().await;
+        let (_root, owner, control, server) = crate::tui_runner::control_tests::fixture().await;
         let (results, _incoming) = mpsc::channel(1);
         let mut saver = DraftSaver::new(
             selected_owner(&control),

@@ -24,7 +24,6 @@ mod display_outline;
 pub mod docs;
 pub mod draft;
 pub mod exec_client;
-#[path = "../crates/shellboy-tui/src/frontend/mod.rs"]
 pub mod frontend;
 pub mod gc;
 pub mod history;
@@ -64,7 +63,10 @@ mod tui_copying;
 mod tui_draft_image_transport;
 mod tui_form_commands;
 mod tui_host;
+mod tui_live_work;
 mod tui_program_status;
+#[path = "../crates/shellboy-tui/src/frontend/mod.rs"]
+mod tui_runner;
 mod tui_standalone_forms;
 pub mod tui_terminal;
 pub mod tui_termination;

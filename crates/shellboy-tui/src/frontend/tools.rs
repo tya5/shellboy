@@ -62,7 +62,7 @@ mod identity_tests {
     use shellboy_tui::presentation;
 
     async fn enrich(control: &Control, nodes: &mut [UiNode]) -> Result<(), ApiError> {
-        crate::frontend::window_facts::apply_saved(
+        crate::tui_runner::window_facts::apply_saved(
             control,
             nodes,
             crate::shared::startup::UiLanguage::Ja,

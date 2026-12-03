@@ -17,7 +17,7 @@ async fn external_settings_notify_after_commit_and_refresh_metadata_without_resu
     let (sender, receiver) =
         shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(32);
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
-    use crate::frontend::saved_events::tests::{Observed, observe_run};
+    use crate::tui_runner::saved_events::tests::{Observed, observe_run};
     let (observe, mut observed) = tokio::sync::mpsc::channel(4);
     let bridge = tokio::spawn(observe_run(
         observe,
@@ -139,7 +139,7 @@ async fn unsaved_agents_round_trip_adopts_origin_draft_and_next_send_uses_same_t
         let (sender, receiver) =
             shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(32);
         let (updates, incoming) = std::sync::mpsc::sync_channel(128);
-        let bridge = tokio::spawn(crate::frontend::control_tests::run_attached_fixture(
+        let bridge = tokio::spawn(crate::tui_runner::control_tests::run_attached_fixture(
             control.clone(),
             receiver,
             updates,

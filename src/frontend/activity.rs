@@ -23,7 +23,7 @@ impl Projection {
         self.snapshot.phase.label()
     }
 
-    pub(super) fn into_activity_update(
+    pub(crate) fn into_activity_update(
         self,
         thread: &str,
         generation: u64,
@@ -73,11 +73,11 @@ pub fn from_thread_activity(
 }
 
 #[cfg(test)]
-pub(super) fn prepare(activity: Option<ThreadActivity>) -> Projection {
+pub(crate) fn prepare(activity: Option<ThreadActivity>) -> Projection {
     from_thread_activity(activity, crate::shared::startup::UiLanguage::Ja)
 }
 
-pub(super) fn prepare_in(
+pub(crate) fn prepare_in(
     activity: Option<ThreadActivity>,
     live_work: Option<shellboy_tui::live_work_model::RawLiveWork>,
     language: crate::shared::startup::UiLanguage,
@@ -331,7 +331,7 @@ pub async fn read(
 }
 
 /// Read the selected header's activity, then project it.
-pub(super) async fn read_cancellable(
+pub(crate) async fn read_cancellable(
     ui: &crate::config::Ui,
     owner: &crate::tui_host::SelectedOwner<'_>,
     thread: &str,
@@ -343,7 +343,7 @@ pub(super) async fn read_cancellable(
 
 /// Project an owner activity already read with its header, joining the Run's
 /// running shells (`shell.list`) and the index pause (`index.status`).
-pub(super) async fn project_native(
+pub(crate) async fn project_native(
     ui: &crate::config::Ui,
     owner: &crate::tui_host::SelectedOwner<'_>,
     thread: &str,
@@ -353,7 +353,7 @@ pub(super) async fn project_native(
     use crate::protocol::{Command, IndexStatus};
     let live_work = match &activity {
         Some(activity) if has_live_work(activity) => Some(
-            super::live_work::read(
+            crate::tui_live_work::read(
                 owner,
                 thread,
                 &activity.run.run_id,
@@ -372,7 +372,7 @@ pub(super) async fn project_native(
         ));
     }
     let language = ui.language;
-    super::presentation_work(move || {
+    crate::tui_host::presentation_work(move || {
         let mut projection = prepare_in(activity, live_work, language);
         projection.snapshot.index_pause = index.pause_kind;
         projection

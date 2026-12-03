@@ -216,9 +216,9 @@ async fn frontend_delivers_background_and_child_recovery_without_selecting_them(
     let (sender, receiver) = shellboy_tui::action_channel::channel(16);
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
     let (observation, mut observed) = tokio::sync::mpsc::channel(4);
-    let bridge = tokio::spawn(crate::frontend::observe_saved_event_run(
+    let bridge = tokio::spawn(crate::tui_runner::observe_saved_event_run(
         observation,
-        crate::frontend::control_tests::run_attached_fixture(
+        crate::tui_runner::control_tests::run_attached_fixture(
             control.clone(),
             receiver,
             updates,
@@ -234,7 +234,7 @@ async fn frontend_delivers_background_and_child_recovery_without_selecting_them(
         .unwrap();
     assert!(matches!(
         baseline,
-        Some(crate::frontend::SavedEventObservation::Baseline)
+        Some(crate::tui_runner::SavedEventObservation::Baseline)
     ));
     let error = ApiError::new(ErrorCode::InvalidState, "synthetic background failure");
     recover(&control, &snapshot, error.clone(), None)

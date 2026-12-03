@@ -544,7 +544,7 @@ async fn memory_status_is_served_when_both_plain_status_permits_are_held() {
     use crate::protocol::StatusArgs;
 
     crate::test_watchdog::watchdog("isolated memory status admission", async {
-        let (_root, owner, control, server) = crate::frontend::control_tests::fixture().await;
+        let (_root, owner, control, server) = crate::tui_runner::control_tests::fixture().await;
         let mut fixture = Fixture::for_instance(&owner.instance_id);
         let plain = || Command::Status(StatusArgs::default());
         let memory = || {
