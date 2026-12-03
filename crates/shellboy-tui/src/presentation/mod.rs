@@ -4,6 +4,7 @@ use crate::render_text::{render_outline_text, short};
 pub use crate::time_text::{
     TIME_TEXT, elapsed_text, elapsed_text_localized, ended_text, ended_text_localized,
 };
+pub mod attempt_fields;
 pub mod content_filter;
 pub mod fields;
 use crate::markdown_links;

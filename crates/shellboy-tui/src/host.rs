@@ -95,6 +95,8 @@ pub trait Host {
     ) -> impl Iterator<Item = (&str, Option<&serde_json::Value>)> + Clone;
     fn is_content_filter(facts: &Self::ContentFilterFacts) -> bool;
 
+    /// Total and ordered category byte counts, only for a validated saved measurement.
+    fn attempt_input_bytes(saved: &str) -> Option<(u64, [u64; 13])>;
     fn error_details(error: &Self::Error) -> String;
     fn error_message(error: &Self::Error) -> &str;
     fn error_code(error: &Self::Error) -> ErrorCode;

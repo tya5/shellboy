@@ -349,9 +349,12 @@ fn source_revision<H: shellboy_tui::host::Host>(view: &ThreadView<H>, node_id: &
 // Human field selection is a UI projection; raw/source metadata stays on the node.
 #[cfg(test)]
 fn conversation_fields(node: &UiNode) -> Vec<PresentationField> {
-    conversation_fields_for(node, UiLanguage::Ja)
+    conversation_fields_for::<crate::tui_terminal::Native>(node, UiLanguage::Ja)
 }
-fn conversation_fields_for(node: &UiNode, language: UiLanguage) -> Vec<PresentationField> {
+fn conversation_fields_for<H: shellboy_tui::host::Host>(
+    node: &UiNode,
+    language: UiLanguage,
+) -> Vec<PresentationField> {
     let mut fields = answer_fields_for(node, language);
     // The adopted request's size facts (#186): measured bytes and reported
     // tokens, each localized on its own; never converted into each other.
@@ -366,8 +369,12 @@ fn conversation_fields_for(node: &UiNode, language: UiLanguage) -> Vec<Presentat
         if let Some(label) = shellboy_tui::presentation::fields::attempt_label(&field.key, language)
         {
             field.label = label.into();
-            field.display =
-                crate::tui_attempt_fields::attempt_value(&field.key, &field.value, language);
+            field.display = shellboy_tui::presentation::attempt_fields::attempt_value(
+                &field.key,
+                &field.value,
+                language,
+                H::attempt_input_bytes,
+            );
         }
     }
     fields
@@ -808,7 +815,7 @@ impl Details {
             node_ids: self.source_node_ids.clone(),
         }
     }
-    pub(super) fn accept_links(
+    pub(super) fn accept_links<H: shellboy_tui::host::Host>(
         &mut self,
         request_id: u64,
         result: Result<DetailSourceSnapshot, String>,
@@ -882,7 +889,7 @@ impl Details {
                 }
                 if matches!(self.mode, Mode::Fields)
                     && let Some(key) = &self.selected_field_key
-                    && let Some(fields) = self.snapshot_fields()
+                    && let Some(fields) = self.snapshot_fields::<H>()
                     && let Some(index) = fields.iter().position(|field| &field.key == key)
                 {
                     self.selected = index;
@@ -894,7 +901,7 @@ impl Details {
             }
         }
     }
-    fn snapshot_fields(&self) -> Option<Vec<PresentationField>> {
+    fn snapshot_fields<H: shellboy_tui::host::Host>(&self) -> Option<Vec<PresentationField>> {
         let snapshot = self.source_snapshot.as_ref()?;
         let source = snapshot
             .sources
@@ -938,7 +945,7 @@ impl Details {
             fields.extend(if self.internal_fields {
                 source.fields.clone()
             } else {
-                conversation_fields_for(&node, self.language.get())
+                conversation_fields_for::<H>(&node, self.language.get())
             });
         }
         // Sender provenance is immutable and comes from the explicit original
@@ -973,7 +980,7 @@ impl Details {
         }
     }
     fn fields<H: shellboy_tui::host::Host>(&self, view: &ThreadView<H>) -> Vec<PresentationField> {
-        if let Some(fields) = self.snapshot_fields() {
+        if let Some(fields) = self.snapshot_fields::<H>() {
             return fields;
         }
         let mut fields = vec![PresentationField {
@@ -988,7 +995,7 @@ impl Details {
             fields.extend(if self.internal_fields {
                 node.presentation.fields.clone()
             } else {
-                conversation_fields_for(node, self.language.get())
+                conversation_fields_for::<H>(node, self.language.get())
             });
         }
         if let Some(sender) = self
@@ -1722,7 +1729,7 @@ mod tests {
             (UiLanguage::En, "manual rebuild required"),
             (UiLanguage::Ja, "手動再構築が必要"),
         ] {
-            let fields = conversation_fields_for(&node, language);
+            let fields = conversation_fields_for::<crate::tui_terminal::Native>(&node, language);
             assert_eq!(fields[0].value, "index_manual_rebuild_required");
             assert!(fields[0].displayed().contains(expected));
         }

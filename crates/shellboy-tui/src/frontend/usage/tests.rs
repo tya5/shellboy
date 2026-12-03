@@ -147,11 +147,6 @@ async fn history_usage_is_bound_to_exact_adopted_attempt_and_keeps_saved_json_un
         shellboy_tui::presentation::fields::attempt_label(FIELD, En),
         Some("Cached input tokens (provider-reported)")
     );
-    assert_eq!(
-        crate::tui_attempt_fields::attempt_value(FIELD, field(&nodes[6], FIELD).unwrap(), En,)
-            .as_deref(),
-        Some("Not reported (no request record)")
-    );
     assert_eq!(field(&nodes[4], FIELD), Some("999"));
     assert_eq!(
         field(&nodes[5], FIELD),

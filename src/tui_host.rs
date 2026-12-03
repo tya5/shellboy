@@ -317,6 +317,12 @@ impl Host for Native {
         facts.is_content_filter()
     }
 
+    fn attempt_input_bytes(saved: &str) -> Option<(u64, [u64; 13])> {
+        let value = serde_json::from_str(saved).ok()?;
+        let bytes = crate::shared::wire_bytes::InputBytes::from_value(&value)?;
+        Some((bytes.total, bytes.counts))
+    }
+
     fn error_details(error: &Self::Error) -> String {
         crate::config_setup::tui_error_details(error)
     }
