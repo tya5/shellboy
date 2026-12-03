@@ -1,7 +1,8 @@
 //! Metadata for the pinned OSS renderer's link style callbacks, never Markdown layout.
-use super::{PresentationLink, markdown_options};
+use crate::markdown::markdown_options;
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 use ratatui::style::Color;
+use shellboy_protocol::plain_text::{MAX_LINKS, PresentationLink};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 enum CodeMarker {
@@ -10,7 +11,7 @@ enum CodeMarker {
     Link(usize),
 }
 
-pub(super) struct LinkMarkers {
+pub struct LinkMarkers {
     calls: AtomicUsize,
     expected: usize,
     code_calls: AtomicUsize,
@@ -19,7 +20,7 @@ pub(super) struct LinkMarkers {
     markers: Vec<(usize, usize)>,
 }
 impl LinkMarkers {
-    pub(super) fn new(text: &str, links: &[PresentationLink]) -> Self {
+    pub fn new(text: &str, links: &[PresentationLink]) -> Self {
         let mut expected = 0;
         let mut markers = Vec::new();
         let mut active = None;
@@ -34,10 +35,10 @@ impl LinkMarkers {
                 Event::Start(Tag::Link { dest_url, .. }) => {
                     let index = links.iter().position(|link| link.url == dest_url.as_ref());
                     depth += 1;
-                    if depth <= super::MAX_LINKS {
+                    if depth <= MAX_LINKS {
                         stack.push(index);
                     }
-                    let index = index.filter(|_| markers.len() + 2 <= 2 * super::MAX_LINKS);
+                    let index = index.filter(|_| markers.len() + 2 <= 2 * MAX_LINKS);
                     if let Some(index) = index {
                         markers.push((expected, index));
                     }
@@ -45,7 +46,7 @@ impl LinkMarkers {
                     expected += 1;
                 }
                 Event::End(TagEnd::Link) => {
-                    if depth <= super::MAX_LINKS {
+                    if depth <= MAX_LINKS {
                         stack.pop();
                     }
                     depth = depth.saturating_sub(1);
@@ -57,10 +58,10 @@ impl LinkMarkers {
                     }
                 }
                 Event::Code(_) => {
-                    if codes.len() < 2 * super::MAX_LINKS {
+                    if codes.len() < 2 * MAX_LINKS {
                         codes.push(if depth == 0 {
                             CodeMarker::Plain
-                        } else if depth > super::MAX_LINKS {
+                        } else if depth > MAX_LINKS {
                             CodeMarker::Unavailable
                         } else {
                             stack
@@ -84,7 +85,7 @@ impl LinkMarkers {
             codes,
         }
     }
-    pub(super) fn next(&self) -> Color {
+    pub fn next(&self) -> Color {
         let call = self.calls.fetch_add(1, Ordering::Relaxed);
         self.markers
             .binary_search_by_key(&call, |(call, _)| *call)
@@ -93,7 +94,7 @@ impl LinkMarkers {
                 crate::terminal_links::marker_color(self.markers[at].1)
             })
     }
-    pub(super) fn next_code(&self) -> Option<Color> {
+    pub fn next_code(&self) -> Option<Color> {
         let call = self.code_calls.fetch_add(1, Ordering::Relaxed);
         match self.codes.get(call) {
             Some(CodeMarker::Plain) => None,
@@ -101,7 +102,7 @@ impl LinkMarkers {
             Some(CodeMarker::Unavailable) | None => Some(Color::Reset),
         }
     }
-    pub(super) fn complete(&self) -> bool {
+    pub fn complete(&self) -> bool {
         self.calls.load(Ordering::Relaxed) == self.expected
             && self.code_calls.load(Ordering::Relaxed) == self.expected_codes
     }

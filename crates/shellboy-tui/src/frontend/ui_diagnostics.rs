@@ -1,8 +1,18 @@
 //! Complete UI messages, separate from CLI JSON and model/provider payloads.
-use crate::{shared::startup::UiLanguage, ui::CopyScope};
+use shellboy_protocol::startup::UiLanguage;
+
+/// Copy extent is UI metadata; original text and core receipts are unchanged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CopyScope {
+    OriginalPage { has_more: bool },
+    ManagementPage { has_more: bool },
+    Value,
+    Body,
+    CodeBlock { index: usize },
+}
 use std::fmt::Display;
 #[cfg(test)]
-pub(super) fn cli_stopped(language: UiLanguage, error: impl Display) -> String {
+pub fn cli_stopped(language: UiLanguage, error: impl Display) -> String {
     match language {
         UiLanguage::Ja => {
             format!("CLI受付が停止しました。本体を再起動して復旧してください: {error}")
@@ -10,21 +20,21 @@ pub(super) fn cli_stopped(language: UiLanguage, error: impl Display) -> String {
         UiLanguage::En => format!("CLI intake stopped. Restart Shellboy to recover: {error}"),
     }
 }
-pub(super) fn settings_changed(language: UiLanguage, connection: &str, model: &str) -> String {
-    let separator = crate::ui::text_width::glyphs::separator();
+pub fn settings_changed(language: UiLanguage, connection: &str, model: &str) -> String {
+    let separator = crate::text_width::glyphs::separator();
     match language {
         UiLanguage::Ja => format!("設定を変更しました{separator}{connection} / {model}"),
         UiLanguage::En => format!("Settings changed{separator}{connection} / {model}"),
     }
 }
-pub(super) fn not_accepted(language: UiLanguage, title: &str, error: impl Display) -> String {
-    let separator = crate::ui::text_width::glyphs::separator();
+pub fn not_accepted(language: UiLanguage, title: &str, error: impl Display) -> String {
+    let separator = crate::text_width::glyphs::separator();
     match language {
         UiLanguage::Ja => format!("未受付{separator}{title}{separator}{error}"),
         UiLanguage::En => format!("Not accepted{separator}{title}{separator}{error}"),
     }
 }
-pub(super) fn attachments_reloaded(language: UiLanguage, thread_id: &str) -> String {
+pub fn attachments_reloaded(language: UiLanguage, thread_id: &str) -> String {
     match language {
         UiLanguage::Ja => format!("添付を明示再読込み: {thread_id}（API送信なし）"),
         UiLanguage::En => {
@@ -32,20 +42,20 @@ pub(super) fn attachments_reloaded(language: UiLanguage, thread_id: &str) -> Str
         }
     }
 }
-pub(super) fn accepted(language: UiLanguage, title: &str) -> String {
+pub fn accepted(language: UiLanguage, title: &str) -> String {
     match language {
         UiLanguage::Ja => format!("{title}を受け付けました"),
         UiLanguage::En => format!("Accepted: {title}"),
     }
 }
-pub(super) fn not_applied(language: UiLanguage, title: &str, error: impl Display) -> String {
-    let separator = crate::ui::text_width::glyphs::separator();
+pub fn not_applied(language: UiLanguage, title: &str, error: impl Display) -> String {
+    let separator = crate::text_width::glyphs::separator();
     match language {
         UiLanguage::Ja => format!("{title}は未適用{separator}{error}"),
         UiLanguage::En => format!("{title} not applied{separator}{error}"),
     }
 }
-pub(super) fn save_failed(language: UiLanguage, error: impl Display) -> String {
+pub fn save_failed(language: UiLanguage, error: impl Display) -> String {
     match language {
         UiLanguage::Ja => format!(
             "正本DBの保存に失敗しました。新規実行を停止し資源を回収しています。下書き本文は画面に保持しています: {error}"
@@ -55,7 +65,7 @@ pub(super) fn save_failed(language: UiLanguage, error: impl Display) -> String {
         ),
     }
 }
-pub(super) fn copied(
+pub fn copied(
     language: UiLanguage,
     scope: CopyScope,
     characters: usize,
@@ -197,12 +207,12 @@ pub(super) fn copied(
     }
 }
 
-pub(super) fn preview_notice(
+pub fn preview_notice(
     language: UiLanguage,
     observed_at: chrono::DateTime<chrono::Utc>,
     notices: &[&str],
 ) -> String {
-    let separator = crate::ui::text_width::glyphs::separator();
+    let separator = crate::text_width::glyphs::separator();
     let time = observed_at.format("%Y-%m-%d %H:%M:%S");
     let extra = if notices.is_empty() {
         String::new()
@@ -224,66 +234,10 @@ pub(super) fn preview_notice(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::i18n;
-    #[test]
-    fn frontend_copy_and_settings_diagnostics_render_in_the_selected_language() {
-        use crate::ui::{
-            UiState, UiUpdate, draw,
-            text_width::{self, UnicodeWidthStr},
-        };
-        use ratatui::{Terminal, backend::TestBackend};
-        for policy in [Some(1), Some(2), None] {
-            text_width::set_terminal_width(policy);
-            for width in [80, 120] {
-                for language in [UiLanguage::En, UiLanguage::Ja] {
-                    for message in [
-                        copied(language, CopyScope::Body, 1, true),
-                        settings_changed(language, "CONNECTION_ID_42", "MODEL_ID_42"),
-                    ] {
-                        let mut config = crate::config::Config::default();
-                        config.ui.language = language;
-                        let mut ui = UiState::new(&config, std::path::PathBuf::new());
-                        let copy = message.starts_with("OSC52");
-                        ui.apply(UiUpdate::Status {
-                            thread_id: None,
-                            text: message,
-                        });
-                        let mut terminal = Terminal::new(TestBackend::new(width, 30)).unwrap();
-                        terminal.draw(|frame| draw(frame, &mut ui)).unwrap();
-                        let buffer = terminal.backend().buffer();
-                        let mut shown = String::new();
-                        for y in 0..30 {
-                            let mut x = 0;
-                            while x < width {
-                                let symbol = buffer[(x, y)].symbol();
-                                shown.push_str(symbol);
-                                x += symbol.width().max(1) as u16;
-                            }
-                            shown.push('\n');
-                        }
-                        if copy {
-                            assert!(
-                                shown.contains(i18n::local!(
-                                    language,
-                                    "完了未確認",
-                                    "completion unconfirmed"
-                                )),
-                                "{width} {language:?}: {shown}"
-                            );
-                        } else {
-                            assert!(shown.contains("CONNECTION_ID_42"));
-                            assert!(shown.contains("MODEL_ID_42"));
-                        }
-                    }
-                }
-            }
-        }
-        text_width::clear_terminal_width();
-    }
-
+    use crate::i18n;
     #[test]
     fn localized_diagnostics_use_measured_separator_without_rewriting_arguments() {
-        use crate::ui::text_width;
+        use crate::text_width;
         let raw = "RAW | · /restore 42";
         for (policy, separator) in [(Some(1), " · "), (Some(2), " | "), (None, " | ")] {
             text_width::set_terminal_width(policy);

@@ -6,7 +6,7 @@ pub mod content_filter;
 use shellboy_tui::events;
 use shellboy_tui::render_text::{render_outline_text, short};
 pub(crate) mod fields;
-mod markdown_links;
+use shellboy_tui::markdown_links;
 pub mod messages;
 mod projection;
 pub use shellboy_tui::rows;
@@ -83,7 +83,7 @@ pub fn revisit_label(summary: &crate::protocol::RevisitSummary) -> Option<String
     ))
 }
 
-use crate::plain_text::{MAX_LINKS, add_link};
+use crate::plain_text::add_link;
 pub use crate::plain_text::{MAX_METADATA_BYTES, PresentationLink, sanitize_plain};
 pub(crate) use shellboy_protocol::history_display::fields::MAX_FIELDS;
 pub use shellboy_protocol::history_display::fields::PresentationField;
