@@ -955,6 +955,189 @@ mod deletion_policy_tests {
     use shellboy_protocol::draft::{DraftSnapshot, ViewAnchor};
     use shellboy_tui::host::Host;
     #[tokio::test]
+    async fn delete_projects_known_descendants_and_late_autosave_cannot_recreate_deleted_drafts() {
+        use crate::tui_attached_fixture::{finish_bridge, run_attached_fixture};
+        use shellboy_tui::{
+            action_channel,
+            ui_action::UiAction,
+            ui_update::{ThreadDeletionReply, UiUpdate},
+        };
+        let (root, owner, control, server) = fixture().await;
+        let child = selected_owner(&control)
+            .call::<serde_json::Value>(Command::ThreadCreate(ThreadCreateArgs {
+                agents: None,
+                parent_thread_id: Some("thread".into()),
+                cwd: None,
+                connection: None,
+                model: None,
+                effort: None,
+            }))
+            .await
+            .unwrap()["thread_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let draft = DraftSnapshot {
+            draft_id: "deleted-draft".into(),
+            text: "saved before deletion".into(),
+            ..Default::default()
+        };
+        Native::save_draft(
+            selected_owner(&control),
+            "thread".into(),
+            draft.clone(),
+            ViewAnchor::default(),
+            true,
+        )
+        .await
+        .unwrap();
+        let mut args = ThreadDeleteArgs {
+            preview_marker: None,
+            thread_id: "thread".into(),
+            descendants: true,
+        };
+        control
+            .store
+            .database
+            .call(|db| {
+                db.execute("UPDATE run SET state='completed' WHERE id='target-run'", [])?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let (send, receive) = action_channel::channel(8);
+        let (updates, incoming) = std::sync::mpsc::sync_channel(64);
+        let bridge = tokio::spawn(run_attached_fixture(
+            control.clone(),
+            receive,
+            updates,
+            root.path().into(),
+            owner,
+            server,
+        ));
+        let deletion = |request_id, args, execute| {
+            send.try_send(UiAction::ThreadDeletion {
+                request_id,
+                args,
+                execute,
+            })
+            .unwrap();
+            let incoming = &incoming;
+            async move {
+                crate::test_watchdog::watchdog("attached deletion reply", async {
+                    loop {
+                        while let Ok(update) = incoming.try_recv() {
+                            if let UiUpdate::ThreadDeletion {
+                                request_id: actual,
+                                result,
+                                ..
+                            } = update
+                                && actual == request_id
+                            {
+                                return result;
+                            }
+                        }
+                        tokio::task::yield_now().await;
+                    }
+                })
+                .await
+                .unwrap()
+            }
+        };
+        let preview_marker = |reply| {
+            let ThreadDeletionReply::Preview(value, _) = reply else {
+                panic!("expected preview")
+            };
+            assert_eq!(value["deletable_now"], true);
+            serde_json::from_value(value["preview_marker"].clone()).unwrap()
+        };
+        args.preview_marker = Some(preview_marker(
+            deletion(1, args.clone(), false).await.unwrap(),
+        ));
+        // The preview is only a snapshot: a Run starting afterwards must
+        // still prevent the actual mutation.
+        control
+            .store
+            .database
+            .call(|db| {
+                db.execute("UPDATE run SET state='live' WHERE id='target-run'", [])?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        assert!(
+            deletion(2, args.clone(), true).await.is_err(),
+            "live Run must remain the Core rejection boundary"
+        );
+        control
+            .store
+            .database
+            .call(|db| {
+                db.execute(
+                    "UPDATE turn SET state='completed' WHERE id='target-run'",
+                    [],
+                )?;
+                db.execute("UPDATE run SET state='completed' WHERE id='target-run'", [])?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        args.preview_marker = None;
+        args.preview_marker = Some(preview_marker(
+            deletion(3, args.clone(), false).await.unwrap(),
+        ));
+        let ThreadDeletionReply::Deleted(deleted) = deletion(4, args, true).await.unwrap() else {
+            panic!("expected commit");
+        };
+        assert!(deleted.contains(&"thread".to_owned()));
+        assert!(deleted.contains(&child));
+        assert_eq!(deleted.len(), 2);
+        // A newer autosave queued before deletion cannot resurrect the draft.
+        let mut late = draft;
+        late.revision += 1;
+        late.text = "must never return".into();
+        assert_eq!(
+            Native::save_draft(
+                selected_owner(&control),
+                "thread".into(),
+                late,
+                ViewAnchor::default(),
+                true
+            )
+            .await
+            .unwrap_err()
+            .code,
+            ErrorCode::TargetUnavailable
+        );
+        control
+            .store
+            .database
+            .call(|db| {
+                assert_eq!(
+                    db.query_row(
+                        "SELECT count(*) FROM draft WHERE thread_id='thread'",
+                        [],
+                        |row| row.get::<_, i64>(0)
+                    )?,
+                    0
+                );
+                assert_eq!(
+                    db.query_row(
+                        "SELECT count(*) FROM view_state WHERE thread_id='thread'",
+                        [],
+                        |row| row.get::<_, i64>(0)
+                    )?,
+                    0
+                );
+                Ok(())
+            })
+            .await
+            .unwrap();
+        send.try_send(UiAction::Quit).unwrap();
+        finish_bridge(bridge, &incoming).await;
+    }
+
+    #[tokio::test]
     async fn failed_saved_view_cleanup_rolls_back_thread_deletion_and_draft_cleanup() {
         let (root, owner, control, server) = fixture().await;
         let client = selected_owner(&control);
