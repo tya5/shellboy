@@ -323,7 +323,7 @@ enum BackgroundResult {
         result: Result<shellboy_tui::program_status::Snapshot, ApiError>,
     },
     ViewFacts {
-        tickets: view_read::Tickets,
+        tickets: shellboy_tui::browser_schedule::Tickets,
         result: Result<Box<(view_read::Prepared, u64)>, ApiError>,
     },
     ThreadPage {
@@ -787,7 +787,7 @@ pub(crate) async fn run_client(
         HashMap::new();
     let mut browser = shellboy_tui::browser_schedule::Browser::default();
     let mut descendants = shellboy_tui::lineage_observer::Observer::default();
-    let mut view_read_next: Option<tokio::time::Instant> = None;
+    let mut view_reads = shellboy_tui::browser_schedule::Cadence::default();
     let mut refreshing: HashSet<String> = HashSet::new();
     let compose_disconnected = Arc::new(AtomicBool::new(false));
     let mut draft_saver = draft_saver::DraftSaver::new(
@@ -993,28 +993,19 @@ pub(crate) async fn run_client(
         actions.enable_cancel(control_tasks.is_empty());
         let refresh_deadline = selection.refresh_deadline(&dirty_threads, &refreshing);
         let live_deadline = live_output.deadline();
-        let browser_deadline = browser
-            .deadline()
-            .into_iter()
-            .chain(descendants.deadline())
-            .min()
-            .map(|due| view_read_next.map_or(due, |global| due.max(global)));
+        let browser_deadline = view_reads.deadline(&browser, &descendants);
         tokio::select! {
             _=tokio::time::sleep_until(browser_deadline.unwrap_or_else(||tokio::time::Instant::now()+Duration::from_secs(86400))),
                 if browser_deadline.is_some() && !updates.backpressured() && read_slots.available_permits()>0=>{
-                if let Ok(permit)=read_slots.clone().try_acquire_owned() {
-                    let at=tokio::time::Instant::now();
-                    let tickets=view_read::Tickets {browser:browser.take(at),descendants:descendants.take(at)};
-                    if !tickets.is_empty() {
-                        view_read_next=Some(at+Duration::from_millis(500));
-                        let directory=event_directory.clone();let instance=event_instance.clone();let results=background_tx.clone();
-                        let progress_slots=progress_slots.clone();let stop=read_cancel.clone();
-                        read_workers.spawn(async move {
-                            let _permit=permit;
-                            let result=view_read::read(&crate::tui_host::SelectedOwner::new(&directory, &instance),&tickets,language,progress_slots,stop).await;
-                            let _=results.send(BackgroundResult::ViewFacts {tickets,result:result.map(Box::new)}).await;
-                        });
-                    }
+                if let Ok(permit)=read_slots.clone().try_acquire_owned()
+                    && let Some(tickets)=view_reads.take(&mut browser,&mut descendants,tokio::time::Instant::now()) {
+                    let directory=event_directory.clone();let instance=event_instance.clone();let results=background_tx.clone();
+                    let progress_slots=progress_slots.clone();let stop=read_cancel.clone();
+                    read_workers.spawn(async move {
+                        let _permit=permit;
+                        let result=view_read::read(&crate::tui_host::SelectedOwner::new(&directory, &instance),&tickets,language,progress_slots,stop).await;
+                        let _=results.send(BackgroundResult::ViewFacts {tickets,result:result.map(Box::new)}).await;
+                    });
                 }
             },
             _=tokio::time::sleep_until(live_deadline.unwrap_or_else(||tokio::time::Instant::now()+Duration::from_secs(86400))),
