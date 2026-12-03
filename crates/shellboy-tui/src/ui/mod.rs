@@ -3578,17 +3578,13 @@ impl UiState {
     }
     fn slash_path(&self, argument: &str) -> Result<(PathBuf, String), &'static str> {
         let language = self.config.ui.language;
-        let path = crate::input_path::relative_to(Path::new(unquote(argument)), &self.view().cwd);
-        let wire = crate::input_path::utf8(&path)
-            .map_err(|_| {
-                i18n::local!(
-                    language,
-                    "パスはUTF-8で表現できる必要があります。操作は送信していません",
-                    "The path must be representable in UTF-8. Operation not sent"
-                )
-            })?
-            .to_owned();
-        Ok((path, wire))
+        crate::tui_host::slash_path(argument, &self.view().cwd).map_err(|_| {
+            i18n::local!(
+                language,
+                "パスはUTF-8で表現できる必要があります。操作は送信していません",
+                "The path must be representable in UTF-8. Operation not sent"
+            )
+        })
     }
     fn slash(&mut self, text: &str) -> Vec<UiAction<ClientOperation>> {
         let mut words = text.splitn(2, char::is_whitespace);
@@ -5189,13 +5185,6 @@ fn receipt_label(status: &ReceiptStatus) -> &'static str {
         ReceiptStatus::Applied => "会話へ反映済み",
         ReceiptStatus::Completed => "完了",
     }
-}
-fn unquote(value: &str) -> &str {
-    value
-        .strip_prefix('"')
-        .and_then(|v| v.strip_suffix('"'))
-        .or_else(|| value.strip_prefix('\'').and_then(|v| v.strip_suffix('\'')))
-        .unwrap_or(value)
 }
 use shellboy_tui::key_matches::key_matches;
 

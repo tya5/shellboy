@@ -82,6 +82,13 @@ impl Host for Native {
         crate::cli::config_slash(argument)
     }
 
+    fn slash_path(
+        argument: &str,
+        cwd: &Path,
+    ) -> Result<(std::path::PathBuf, String), &'static str> {
+        crate::input_path::slash_path(argument, cwd)
+    }
+
     fn ask_slash(argument: &str) -> Result<Command, String> {
         crate::cli::ask_slash(argument)
     }
@@ -126,6 +133,13 @@ pub(crate) async fn presentation_work<T: Send + 'static>(
 
 pub(crate) fn config_slash(argument: &str) -> Result<ConfigSlashAction, String> {
     Native::config_slash(argument)
+}
+
+pub(crate) fn slash_path(
+    argument: &str,
+    cwd: &Path,
+) -> Result<(std::path::PathBuf, String), &'static str> {
+    Native::slash_path(argument, cwd)
 }
 
 pub(crate) fn ask_slash(argument: &str) -> Result<Command, String> {
