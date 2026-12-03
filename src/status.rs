@@ -62,6 +62,8 @@ pub struct WorkItem {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub instruction_warnings: Vec<InstructionWarning>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub launch_instruction_warnings: Option<LaunchInstructionWarningSummary>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compaction_outcome: Option<crate::compaction::discard::CompactionOutcomeFact>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revisit: Option<RevisitSummary>,
@@ -148,8 +150,14 @@ impl ActivityCounts {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct LaunchInputStatus {
-    pub instructions: Vec<Value>,
+    pub instruction_count: usize,
     pub docs_sources: Vec<crate::protocol::DocsSourceEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct LaunchInstructionWarningSummary {
+    pub count: u64,
+    pub layer_list: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -542,6 +550,7 @@ fn work_item(row: &rusqlite::Row<'_>, kind: WorkKind, state: String) -> Result<W
             .map_err(sql)?
             .map(|s| short(s, 256)),
         instruction_warnings: Vec::new(),
+        launch_instruction_warnings: None,
         compaction_outcome: None,
         reason: row
             .get::<_, Option<String>>(15)
@@ -794,22 +803,44 @@ pub fn snapshot(
         watermark = row.get(23).map_err(sql)?;
         selected.push(item);
     }
-    // A page can hold many Runs; bound the added warning bytes without hiding
-    // any Run's warnings. The ordinary cursor resumes at the first deferred row.
+    // Keep launch warnings out of the owner-wide detail budget; a single Run
+    // can have one warning per launch file, regardless of the Status page size.
+    let warning_query = if args.thread_id.is_none() && args.run_id.is_none() {
+        "WITH warnings AS (
+             SELECT j.value, j.type, CASE WHEN j.type = 'object'
+                 THEN j.value ->> 'launch_provided' END AS launched
+             FROM run, json_each(CASE WHEN json_valid(instruction_warnings_json)
+                 THEN instruction_warnings_json END) AS j
+             WHERE run.id=?1
+         )
+         SELECT (SELECT json_group_array(json(value)) FILTER (WHERE type = 'object' AND launched IS NOT 1) FROM warnings),
+                stop_settlement_failure, (SELECT count(*) FROM warnings WHERE launched = 1)
+         FROM run WHERE run.id=?1"
+    } else {
+        "SELECT instruction_warnings_json,stop_settlement_failure,0 FROM run WHERE id=?1"
+    };
+    let mut warning_query = db.prepare_cached(warning_query).map_err(sql)?;
+    // Full warning details still use the existing page budget and cursor.
     let mut remaining_warning_bytes = 256_usize * 1024;
     let mut page_len = 0;
     for projected in selected.iter_mut().take(args.limit as usize) {
         if projected.kind == "run" {
-            let (warnings, stop_settlement_failure): (Option<String>, Option<String>) = db
-                .query_row(
-                    "SELECT instruction_warnings_json,stop_settlement_failure FROM run WHERE id=?1",
-                    [&projected.id],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
-                )
+            let (warnings, stop_settlement_failure, launch_count): (
+                Option<String>,
+                Option<String>,
+                i64,
+            ) = warning_query
+                .query_row([&projected.id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
                 .map_err(sql)?;
             projected.stop_settlement_failure = crate::readback::decode_stop_settlement_failure(
                 stop_settlement_failure.as_deref(),
             )?;
+            if launch_count != 0 {
+                projected.launch_instruction_warnings = Some(LaunchInstructionWarningSummary {
+                    count: launch_count as u64,
+                    layer_list: "shellboy layer list --global".into(),
+                });
+            }
             if let Some(warnings) = warnings {
                 let Some(remaining) = remaining_warning_bytes.checked_sub(warnings.len()) else {
                     break;
