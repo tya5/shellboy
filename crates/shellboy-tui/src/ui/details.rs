@@ -1893,7 +1893,7 @@ mod tests {
                 {"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"RAW-ANSWER-ONE"}]},
                 {"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"RAW-ANSWER-TWO"}]}
             ]});
-            let raw = crate::history::text_of_payload(&payload);
+            let raw = crate::ui::test_host::payload_text(&payload);
             let presentation =
                 crate::presentation::project("assistant_response", &payload, &raw, 0);
             *ui.view_mut().nodes_mut_for_test() = vec![UiNode {
@@ -2771,7 +2771,7 @@ mod tests {
             ("owned_children", "子の作業"),
         ] {
             let payload = serde_json::json!({"text":serde_json::json!({"section":section,"items":[{"execution_id":"complete-saved-id","previous_state":"running","planned_state":"stopped","result_uncertain":true}]}).to_string()});
-            let text = crate::history::text_of_payload(&payload);
+            let text = crate::ui::test_host::payload_text(&payload);
             let mut node = template.clone();
             node.node_id = section.into();
             node.text = text.clone();
@@ -3380,7 +3380,7 @@ mod tests {
         let payload = serde_json::json!({"group_id":null,"reasoning_epoch":0,"future":null,"output":[{
             "type":"message","role":"assistant","status":"completed",
             "content":[{"type":"output_text","text":"完全な本文 e\u{301} 🦀"}]}]});
-        let raw = crate::history::text_of_payload(&payload);
+        let raw = crate::ui::test_host::payload_text(&payload);
         let mut ui = state();
         let node = &mut ui.view_mut().nodes_mut_for_test()[0];
         node.text = raw.clone();
@@ -3486,7 +3486,7 @@ mod tests {
         ui.view_mut().nodes_mut_for_test()[0].presentation = crate::presentation::project(
             "assistant_response",
             &payload,
-            &crate::history::text_of_payload(&payload),
+            &crate::ui::test_host::payload_text(&payload),
             0,
         );
         let fields = conversation_fields(&ui.view().nodes()[0]);

@@ -2973,9 +2973,9 @@ pub(super) fn link_regions(
 }
 
 #[cfg(test)]
-fn japanese_config() -> crate::config::Config {
-    let mut config = crate::config::Config::default();
-    config.ui.language = UiLanguage::Ja;
+fn japanese_config() -> crate::ui::test_host::Facts {
+    let mut config = crate::ui::test_host::Facts::default();
+    config.language = UiLanguage::Ja;
     config
 }
 
@@ -2994,7 +2994,7 @@ fn marker_event(kind: &str, state: &str, summary: bool) -> serde_json::Value {
 #[cfg(test)]
 fn marker_summary_node(event: &serde_json::Value) -> UiNode {
     let payload = serde_json::json!({"text":"要約の本文","source_node_ids":["one","two"]});
-    let text = crate::history::text_of_payload(&payload);
+    let text = crate::ui::test_host::payload_text(&payload);
     let facts = shellboy_protocol::compaction_marker::MarkerFacts::from_event(event).unwrap();
     let mut presentation = crate::presentation::project("summary", &payload, &text, 0);
     presentation.title = crate::presentation::compaction_marker::render(&facts, UiLanguage::Ja);
@@ -3107,8 +3107,10 @@ mod tests {
         assert_eq!(notice_symbol(Some("future_notice")), "◌");
         assert_eq!(notice_symbol(Some("shell_ended")), "$");
         for language in [UiLanguage::Ja, UiLanguage::En] {
-            let mut view =
-                crate::ui::new_thread_view(&crate::config::Config::default(), std::env::temp_dir());
+            let mut view = crate::ui::new_thread_view::<crate::ui::test_host::TestHost>(
+                &crate::ui::test_host::Facts::default(),
+                std::env::temp_dir(),
+            );
             view.language = language;
             let event = |id: &str, kind: Option<&str>| UiNode {
                 node_id: id.into(),
@@ -3196,8 +3198,8 @@ mod tests {
         };
         for language in [UiLanguage::Ja, UiLanguage::En] {
             for width in [80, 120] {
-                let mut view = crate::ui::new_thread_view(
-                    &crate::config::Config::default(),
+                let mut view = crate::ui::new_thread_view::<crate::ui::test_host::TestHost>(
+                    &crate::ui::test_host::Facts::default(),
                     std::env::temp_dir(),
                 );
                 view.language = language;
@@ -3234,8 +3236,10 @@ mod tests {
     #[test]
     fn shell_exit_and_unknown_signal_are_localized() {
         for language in [UiLanguage::Ja, UiLanguage::En] {
-            let mut view =
-                crate::ui::new_thread_view(&crate::config::Config::default(), std::env::temp_dir());
+            let mut view = crate::ui::new_thread_view::<crate::ui::test_host::TestHost>(
+                &crate::ui::test_host::Facts::default(),
+                std::env::temp_dir(),
+            );
             view.language = language;
             let mut node = UiNode {
                 presentation: crate::presentation::NodePresentation {
@@ -3301,8 +3305,8 @@ mod tests {
         for width in [80, 120] {
             for language in [UiLanguage::Ja, UiLanguage::En] {
                 crate::ui::text_width::set_terminal_width(Some(1));
-                let mut view = crate::ui::new_thread_view(
-                    &crate::config::Config::default(),
+                let mut view = crate::ui::new_thread_view::<crate::ui::test_host::TestHost>(
+                    &crate::ui::test_host::Facts::default(),
                     std::env::temp_dir(),
                 );
                 view.language = language;
@@ -3362,7 +3366,7 @@ mod tests {
             ] {
                 let saved = &value["change"][section];
                 let payload = serde_json::json!({"text":serde_json::json!({"section":section,"items":saved["items"]}).to_string()});
-                let text = crate::history::text_of_payload(&payload);
+                let text = crate::ui::test_host::payload_text(&payload);
                 nodes.push(UiNode {
                     node_id: saved["detail_node_ids"][0].as_str().unwrap().into(),
                     text: text.clone(),
@@ -3377,7 +3381,7 @@ mod tests {
                 });
             }
             let payload = serde_json::json!({"text":value.to_string()});
-            let text = crate::history::text_of_payload(&payload);
+            let text = crate::ui::test_host::payload_text(&payload);
             let summary = crate::presentation::project(summary_kind, &payload, &text, 0);
             assert!(summary.fields.len() <= 128);
             assert!(summary.metadata_bytes() <= crate::presentation::MAX_METADATA_BYTES);
@@ -3447,7 +3451,7 @@ mod tests {
         // canonical identity from the projected summary alone.
         let mut invalid = scene(&small, "interruption_context");
         let payload = serde_json::json!({"text":unknown_path.to_string()});
-        let text = crate::history::text_of_payload(&payload);
+        let text = crate::ui::test_host::payload_text(&payload);
         invalid.last_mut().unwrap().presentation =
             crate::presentation::project("interruption_context", &payload, &text, 0);
         assert_eq!(interruption_group(&invalid), None);
@@ -3497,7 +3501,10 @@ mod tests {
             },
             ..Default::default()
         };
-        let mut view = crate::ui::new_thread_view(&japanese_config(), std::env::temp_dir());
+        let mut view = crate::ui::new_thread_view::<crate::ui::test_host::TestHost>(
+            &japanese_config(),
+            std::env::temp_dir(),
+        );
         *view.nodes_mut_for_test() = vec![node];
         let (lines, _, sources) = history(&view, 100);
         let head_row = lines
@@ -3663,7 +3670,10 @@ mod tests {
             },
             ..Default::default()
         };
-        let mut view = crate::ui::new_thread_view(&japanese_config(), std::env::temp_dir());
+        let mut view = crate::ui::new_thread_view::<crate::ui::test_host::TestHost>(
+            &japanese_config(),
+            std::env::temp_dir(),
+        );
         *view.nodes_mut_for_test() = vec![call, result];
         let tool = view.nodes()[1].presentation.blocks[0]
             .tool
@@ -3829,7 +3839,10 @@ mod tests {
                 },
                 ..Default::default()
             };
-            let mut view = crate::ui::new_thread_view(&japanese_config(), std::env::temp_dir());
+            let mut view = crate::ui::new_thread_view::<crate::ui::test_host::TestHost>(
+                &japanese_config(),
+                std::env::temp_dir(),
+            );
             view.thread_id = Some("thread".into());
             *view.nodes_mut_for_test() = vec![leading, rendered];
             view.total_nodes = 2;
@@ -3960,7 +3973,10 @@ mod tests {
                 ..Default::default()
             });
         }
-        let mut view = crate::ui::new_thread_view(&japanese_config(), std::env::temp_dir());
+        let mut view = crate::ui::new_thread_view::<crate::ui::test_host::TestHost>(
+            &japanese_config(),
+            std::env::temp_dir(),
+        );
         *view.nodes_mut_for_test() = vec![call];
         view.nodes_mut_for_test().extend(results);
         let shown = plain(&history(&view, 120).0);
@@ -3996,7 +4012,7 @@ mod tests {
                 {"type":"function_call","name":"shell","call_id":"c","arguments":args.to_string()},
                 {"type":"function_call_output","call_id":"c","output":serde_json::json!({"omitted":true,"call_id":"c","status":"exited","exit_code":code,"execution_id":"e","original_node_id":"r"}).to_string()}
             ],"spill_version":1,"source_node_ids":["a","r"]});
-            let text = crate::history::text_of_payload(&spill);
+            let text = crate::ui::test_host::payload_text(&spill);
             let mut node = UiNode {
                 node_id: "spill".into(),
                 role: "spill".into(),
@@ -4022,7 +4038,10 @@ mod tests {
                     }
                 }
             }
-            let mut view = crate::ui::new_thread_view(&japanese_config(), std::env::temp_dir());
+            let mut view = crate::ui::new_thread_view::<crate::ui::test_host::TestHost>(
+                &japanese_config(),
+                std::env::temp_dir(),
+            );
             view.describe_calls = true;
             *view.nodes_mut_for_test() = vec![node];
             let shown = plain(&history(&view, 120).0);
@@ -4050,7 +4069,7 @@ mod tests {
     fn interruption_details_group_only_with_their_explicit_saved_summary() {
         fn node(id: &str, kind: &str, value: serde_json::Value) -> UiNode {
             let payload = serde_json::json!({"text":value.to_string()});
-            let text = crate::history::text_of_payload(&payload);
+            let text = crate::ui::test_host::payload_text(&payload);
             UiNode {
                 node_id: id.into(),
                 text: text.clone(),
@@ -4094,7 +4113,10 @@ mod tests {
             }
         }
         assert_eq!(interruption_group(&[detail.clone(), wrong_section]), None);
-        let mut view = crate::ui::new_thread_view(&japanese_config(), std::env::temp_dir());
+        let mut view = crate::ui::new_thread_view::<crate::ui::test_host::TestHost>(
+            &japanese_config(),
+            std::env::temp_dir(),
+        );
         *view.nodes_mut_for_test() = vec![detail, summary];
         let (lines, _, sources) = history(&view, 100);
         let shown = plain(&lines);
@@ -4166,7 +4188,10 @@ mod tests {
             },
             ..Default::default()
         };
-        let mut view = crate::ui::new_thread_view(&japanese_config(), std::env::temp_dir());
+        let mut view = crate::ui::new_thread_view::<crate::ui::test_host::TestHost>(
+            &japanese_config(),
+            std::env::temp_dir(),
+        );
         *view.nodes_mut_for_test() = vec![call.clone(), result.clone()];
         let (lines, targets, sources) = history(&view, 100);
         assert_eq!(plain(&lines).matches(url).count(), 1);
@@ -4867,7 +4892,7 @@ mod tests {
     #[test]
     fn semantic_markers_belong_to_answer_reasoning_events_and_summary_without_text_detection() {
         let payload = serde_json::json!({"output":[{"type":"reasoning","summary":[{"type":"summary_text","text":"検討の本文"}]},{"type":"message","role":"assistant","content":[{"type":"output_text","text":"回答の本文"}]}]});
-        let text = crate::history::text_of_payload(&payload);
+        let text = crate::ui::test_host::payload_text(&payload);
         let node = UiNode {
             node_id: "mixed".into(),
             role: "assistant".into(),
@@ -4889,7 +4914,7 @@ mod tests {
             assert!(!shown.lines().any(|line| line.starts_with("▸ 推論")));
         }
         let payload = serde_json::json!({"text":"要約の本文","source_node_ids":["one","two"]});
-        let text = crate::history::text_of_payload(&payload);
+        let text = crate::ui::test_host::payload_text(&payload);
         let node = UiNode {
             presentation: crate::presentation::project("summary", &payload, &text, 0),
             text,
@@ -4923,9 +4948,12 @@ mod tests {
             );
             for language in [UiLanguage::Ja, UiLanguage::En] {
                 for width in [100u16, 40, 20] {
-                    let mut config = crate::config::Config::default();
-                    config.ui.language = language;
-                    let mut view = crate::ui::new_thread_view(&config, std::env::temp_dir());
+                    let mut config = crate::ui::test_host::Facts::default();
+                    config.language = language;
+                    let mut view = crate::ui::new_thread_view::<crate::ui::test_host::TestHost>(
+                        &config,
+                        std::env::temp_dir(),
+                    );
                     *view.nodes_mut_for_test() = vec![marker_summary_node(&event)];
                     let closed = plain(&history(&view, width).0);
                     let word = if manual {
@@ -5152,7 +5180,7 @@ mod tests {
                 } else {
                     serde_json::json!({"item":{"type":"function_call_output","call_id":"c","output":serde_json::json!({"status":"exited","exit_code":code,"command":"printf fixture","output":"fixture"}).to_string()}})
                 };
-                let text = crate::history::text_of_payload(&payload);
+                let text = crate::ui::test_host::payload_text(&payload);
                 let mut node = UiNode {
                     node_id: kind.into(),
                     role: kind.into(),
@@ -5227,7 +5255,10 @@ mod tests {
 mod conversation_item_tests {
     #[test]
     fn compaction_marker_stays_one_row_in_the_typed_history_path() {
-        let mut view = crate::ui::new_thread_view(&japanese_config(), std::env::temp_dir());
+        let mut view = crate::ui::new_thread_view::<crate::ui::test_host::TestHost>(
+            &japanese_config(),
+            std::env::temp_dir(),
+        );
         let mut summary = marker_summary_node(&marker_event("compact", "adopted", true));
         // Several body blocks must still yield a single marker row.
         let block = summary
@@ -5258,7 +5289,10 @@ mod conversation_item_tests {
 
     #[test]
     fn boundary_rows_are_unselectable_and_tools_stay_dense() {
-        let mut view = crate::ui::new_thread_view(&japanese_config(), std::env::temp_dir());
+        let mut view = crate::ui::new_thread_view::<crate::ui::test_host::TestHost>(
+            &japanese_config(),
+            std::env::temp_dir(),
+        );
         let call = |group: &str| PresentationBlock {
             kind: BlockKind::ToolCall,
             tool: Some(tool(group, "completed")),
@@ -5317,7 +5351,10 @@ mod conversation_item_tests {
     }
     #[test]
     fn duplicate_result_outcomes_cannot_reopen_a_closed_canonical_header() {
-        let mut view = crate::ui::new_thread_view(&japanese_config(), std::env::temp_dir());
+        let mut view = crate::ui::new_thread_view::<crate::ui::test_host::TestHost>(
+            &japanese_config(),
+            std::env::temp_dir(),
+        );
         let call = tool("shared", "running");
         let mut old = tool("shared", "failed");
         old.exit_code = Some(7);
@@ -5375,7 +5412,10 @@ mod conversation_item_tests {
     }
     #[test]
     fn missing_group_result_uses_its_exact_owner_and_keeps_richer_observed_header() {
-        let mut view = crate::ui::new_thread_view(&japanese_config(), std::env::temp_dir());
+        let mut view = crate::ui::new_thread_view::<crate::ui::test_host::TestHost>(
+            &japanese_config(),
+            std::env::temp_dir(),
+        );
         let mut call = tool("owner", "completed");
         call.result_node_id = Some("legacy".into());
         let key = ItemKey::tool(&call, "call", 0);
@@ -5414,7 +5454,10 @@ mod conversation_item_tests {
     }
     #[test]
     fn empty_exact_result_members_do_not_leave_separate_detail_placeholders() {
-        let mut view = crate::ui::new_thread_view(&japanese_config(), std::env::temp_dir());
+        let mut view = crate::ui::new_thread_view::<crate::ui::test_host::TestHost>(
+            &japanese_config(),
+            std::env::temp_dir(),
+        );
         let mut call = tool("shared", "completed");
         call.result_node_id = Some("empty-result".into());
         let mut result = node("empty-result", "", vec![]);
@@ -5445,7 +5488,10 @@ mod conversation_item_tests {
     #[test]
     fn description_replaces_command_until_existing_focus_or_disclosure_reveals_it() {
         let config = japanese_config();
-        let mut view = crate::ui::new_thread_view(&config, std::env::temp_dir());
+        let mut view = crate::ui::new_thread_view::<crate::ui::test_host::TestHost>(
+            &config,
+            std::env::temp_dir(),
+        );
         let mut value = tool("described", "completed");
         value.description = Some("Inspect repository".into());
         let key = ItemKey::tool(&value, "call", 0);
@@ -5495,7 +5541,11 @@ mod conversation_item_tests {
                 UiLanguage::Ja,
                 &value,
                 120,
-                crate::tui_host::detect_palette(shellboy_protocol::startup::PaletteMode::Dark),
+                crate::theme::Palette::from_capabilities(
+                    shellboy_protocol::startup::PaletteMode::Dark,
+                    false,
+                    true,
+                ),
             )
             .to_string();
             assert!(text.contains(&value.command), "{text}");
@@ -5504,8 +5554,11 @@ mod conversation_item_tests {
     #[test]
     fn compact_tool_rows_hide_ids_and_only_label_factual_background_work() {
         use crate::presentation::ToolReasonKind;
-        let palette =
-            crate::tui_host::detect_palette(shellboy_protocol::startup::PaletteMode::Dark);
+        let palette = crate::theme::Palette::from_capabilities(
+            shellboy_protocol::startup::PaletteMode::Dark,
+            false,
+            true,
+        );
         for status in [
             "running",
             "running_current",
@@ -5595,8 +5648,11 @@ mod conversation_item_tests {
 
     #[test]
     fn compact_tool_metadata_never_enters_body_and_yields_to_body_before_attention() {
-        let palette =
-            crate::tui_host::detect_palette(shellboy_protocol::startup::PaletteMode::Dark);
+        let palette = crate::theme::Palette::from_capabilities(
+            shellboy_protocol::startup::PaletteMode::Dark,
+            false,
+            true,
+        );
         let mut value = tool("parts", "completed");
         value.background = true;
         value.elapsed_ms = Some(12_400);
@@ -5681,7 +5737,7 @@ mod conversation_item_tests {
             width: u16,
         ) -> Vec<String> {
             let payload = serde_json::json!({"text":value.to_string()});
-            let text = crate::history::text_of_payload(&payload);
+            let text = crate::ui::test_host::payload_text(&payload);
             let presentation = crate::presentation::project(kind, &payload, &text, 0);
             let node = UiNode {
                 node_id: format!("{kind}-{language:?}"),
@@ -5943,7 +5999,10 @@ mod conversation_item_tests {
         live.started_at = Some("2026-10-31T00:00:00Z".into());
         live.elapsed_observation = Some((std::time::Duration::from_secs(316), now));
         live.reason_kind = crate::presentation::ToolReasonKind::HumanBackgrounded;
-        let mut view = crate::ui::new_thread_view(&japanese_config(), std::env::temp_dir());
+        let mut view = crate::ui::new_thread_view::<crate::ui::test_host::TestHost>(
+            &japanese_config(),
+            std::env::temp_dir(),
+        );
         *view.nodes_mut_for_test() = vec![node(
             "live",
             "",
@@ -6004,7 +6063,10 @@ mod conversation_item_tests {
     }
     #[test]
     fn notification_region_keeps_sources_without_triggering_output_hydration() {
-        let mut view = crate::ui::new_thread_view(&japanese_config(), std::env::temp_dir());
+        let mut view = crate::ui::new_thread_view::<crate::ui::test_host::TestHost>(
+            &japanese_config(),
+            std::env::temp_dir(),
+        );
         let live = tool("live", "completed");
         let execution = live.execution_id.clone().unwrap();
         let call_id = live.call_node_id.clone().unwrap();
@@ -6091,7 +6153,10 @@ mod conversation_item_tests {
             text: "SECRET_OUTPUT_CLOSED".into(),
             ..Default::default()
         };
-        let mut view = crate::ui::new_thread_view(&japanese_config(), std::env::temp_dir());
+        let mut view = crate::ui::new_thread_view::<crate::ui::test_host::TestHost>(
+            &japanese_config(),
+            std::env::temp_dir(),
+        );
         *view.nodes_mut_for_test() = vec![
             node(
                 "call",
@@ -6145,7 +6210,10 @@ mod conversation_item_tests {
             tool_outcome(&result),
             "metadata hydration cannot change the observed terminal outcome"
         );
-        let mut view = crate::ui::new_thread_view(&japanese_config(), std::env::temp_dir());
+        let mut view = crate::ui::new_thread_view::<crate::ui::test_host::TestHost>(
+            &japanese_config(),
+            std::env::temp_dir(),
+        );
         *view.nodes_mut_for_test() = vec![
             node(
                 "call",
@@ -6203,7 +6271,10 @@ mod conversation_item_tests {
     #[test]
     fn saved_context_lines_render_no_rows_in_plain_or_typed_history() {
         for typed in [false, true] {
-            let mut view = crate::ui::new_thread_view(&japanese_config(), std::env::temp_dir());
+            let mut view = crate::ui::new_thread_view::<crate::ui::test_host::TestHost>(
+                &japanese_config(),
+                std::env::temp_dir(),
+            );
             let mut first = node("first", "FIRST USER", vec![]);
             first.role = "user".into();
             first.presentation.kind = PresentationKind::User;
@@ -6226,7 +6297,10 @@ mod conversation_item_tests {
     }
     #[test]
     fn repeated_quiet_facts_coalesce_with_counts_and_latest_references_without_losing_answers() {
-        let mut view = crate::ui::new_thread_view(&japanese_config(), std::env::temp_dir());
+        let mut view = crate::ui::new_thread_view::<crate::ui::test_host::TestHost>(
+            &japanese_config(),
+            std::env::temp_dir(),
+        );
         let mut first = node("first", "FIRST USER", vec![]);
         first.role = "user".into();
         first.presentation.kind = PresentationKind::User;
@@ -6297,7 +6371,10 @@ mod conversation_item_tests {
     }
     #[test]
     fn canonical_projection_bounds_include_a_quiet_prefix_hidden_by_tail_grouping() {
-        let mut view = crate::ui::new_thread_view(&japanese_config(), std::env::temp_dir());
+        let mut view = crate::ui::new_thread_view::<crate::ui::test_host::TestHost>(
+            &japanese_config(),
+            std::env::temp_dir(),
+        );
         let nodes = (0..270)
             .map(|index| {
                 let mut value = node(
@@ -6337,7 +6414,10 @@ mod conversation_item_tests {
     }
     #[test]
     fn repeated_call_ids_in_other_groups_are_not_collapsed_together() {
-        let mut view = crate::ui::new_thread_view(&japanese_config(), std::env::temp_dir());
+        let mut view = crate::ui::new_thread_view::<crate::ui::test_host::TestHost>(
+            &japanese_config(),
+            std::env::temp_dir(),
+        );
         *view.nodes_mut_for_test() = ["a", "b"]
             .iter()
             .map(|group| {
@@ -6446,7 +6526,10 @@ mod conversation_item_tests {
             user.presentation.input_sender_label = Some("Claude".into());
             user.presentation.created_at = Some("2026-10-31T12:34:00Z".into());
             let original = user.text.clone();
-            let mut view = crate::ui::new_thread_view(&japanese_config(), std::env::temp_dir());
+            let mut view = crate::ui::new_thread_view::<crate::ui::test_host::TestHost>(
+                &japanese_config(),
+                std::env::temp_dir(),
+            );
             *view.nodes_mut_for_test() = vec![user];
             let (lines, _, sources) = history(&view, 80);
             let rows = lines
@@ -6506,7 +6589,10 @@ mod conversation_item_tests {
         user.presentation.kind = PresentationKind::User;
         user.presentation.input_source = InputSource::Human;
         user.presentation.created_at = Some("2026-10-30T12:34:56+09:00".into());
-        let mut view = crate::ui::new_thread_view(&japanese_config(), std::env::temp_dir());
+        let mut view = crate::ui::new_thread_view::<crate::ui::test_host::TestHost>(
+            &japanese_config(),
+            std::env::temp_dir(),
+        );
         *view.nodes_mut_for_test() = vec![
             user,
             node(
@@ -6570,7 +6656,7 @@ mod code_caption_anchor_tests {
                 .iter()
                 .all(|s| s.style.underline_color.is_none())
         );
-        assert_eq!(crate::history::text_of_payload(&payload), source);
+        assert_eq!(crate::ui::test_host::payload_text(&payload), source);
     }
 }
 

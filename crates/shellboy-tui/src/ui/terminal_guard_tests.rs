@@ -1,3 +1,6 @@
+#[path = "../../../../tests/support/deadline.rs"]
+mod deadline;
+
 use crossterm::event::{
     KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
 };
@@ -113,7 +116,7 @@ fn run_fixture(mode: &str, keyboard_support: bool) -> (std::process::ExitStatus,
         .spawn()
         .unwrap();
     drop(slave);
-    let deadline = crate::test_watchdog::Deadline::new("PTY subprocess exit");
+    let deadline = deadline::Deadline::new("PTY subprocess exit");
     let mut output = Vec::new();
     loop {
         let mut bytes = [0; 8192];

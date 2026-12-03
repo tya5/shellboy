@@ -494,9 +494,8 @@ mod tests {
     }
     fn awaiting(
         attempt: &str,
-    ) -> crate::activity_model::ActivitySnapshot<crate::shared::content_filter::ContentFilterFacts>
-    {
-        crate::activity_model::ActivitySnapshot::<crate::shared::content_filter::ContentFilterFacts> {
+    ) -> crate::activity_model::ActivitySnapshot<crate::ui::test_host::FilterFacts> {
+        crate::activity_model::ActivitySnapshot::<crate::ui::test_host::FilterFacts> {
             run_id: Some("run".into()),
             turn_id: Some("turn".into()),
             attempt_id: Some(attempt.into()),
@@ -572,9 +571,7 @@ mod tests {
         assert_eq!(view.receive_gap_note(at + Duration::from_secs(1029)), None);
         view.accept_at(
             4,
-            crate::activity_model::ActivitySnapshot::<
-                crate::shared::content_filter::ContentFilterFacts,
-            > {
+            crate::activity_model::ActivitySnapshot::<crate::ui::test_host::FilterFacts> {
                 phase: ActivityPhase::Completed,
                 ..awaiting("b")
             },
@@ -594,9 +591,7 @@ mod tests {
             view.receive_gap_note(at + Duration::from_secs(40))
                 .is_some()
         );
-        let retry = crate::activity_model::ActivitySnapshot::<
-            crate::shared::content_filter::ContentFilterFacts,
-        > {
+        let retry = crate::activity_model::ActivitySnapshot::<crate::ui::test_host::FilterFacts> {
             phase: ActivityPhase::Retrying,
             automatic_retry: Some(AutomaticRetrySnapshot {
                 number: 1,
@@ -628,9 +623,7 @@ mod tests {
         );
         view.accept_at(
             4,
-            crate::activity_model::ActivitySnapshot::<
-                crate::shared::content_filter::ContentFilterFacts,
-            > {
+            crate::activity_model::ActivitySnapshot::<crate::ui::test_host::FilterFacts> {
                 phase: ActivityPhase::Completed,
                 turn_in_progress: false,
                 ..awaiting("next")
@@ -652,9 +645,7 @@ mod tests {
         let mut view = ActivityView::default();
         view.accept(
             1,
-            crate::activity_model::ActivitySnapshot::<
-                crate::shared::content_filter::ContentFilterFacts,
-            > {
+            crate::activity_model::ActivitySnapshot::<crate::ui::test_host::FilterFacts> {
                 phase: ActivityPhase::Completed,
                 ..Default::default()
             },
@@ -663,9 +654,7 @@ mod tests {
         assert_eq!(view.phase(), ActivityPhase::Completed);
         view.accept(
             2,
-            crate::activity_model::ActivitySnapshot::<
-                crate::shared::content_filter::ContentFilterFacts,
-            > {
+            crate::activity_model::ActivitySnapshot::<crate::ui::test_host::FilterFacts> {
                 phase: ActivityPhase::AwaitingModel,
                 attempt_id: Some("new-attempt".into()),
                 ..Default::default()
@@ -676,9 +665,7 @@ mod tests {
     #[test]
     fn only_the_current_inflight_attempt_can_be_receiving() {
         let mut view = ActivityView::default();
-        let snapshot = crate::activity_model::ActivitySnapshot::<
-            crate::shared::content_filter::ContentFilterFacts,
-        > {
+        let snapshot = crate::activity_model::ActivitySnapshot::<crate::ui::test_host::FilterFacts> {
             attempt_id: Some("attempt".into()),
             phase: ActivityPhase::AwaitingModel,
             ..Default::default()
@@ -694,9 +681,7 @@ mod tests {
         assert_eq!(view.phase(), ActivityPhase::Receiving);
         view.accept(
             5,
-            crate::activity_model::ActivitySnapshot::<
-                crate::shared::content_filter::ContentFilterFacts,
-            > {
+            crate::activity_model::ActivitySnapshot::<crate::ui::test_host::FilterFacts> {
                 phase: ActivityPhase::Completed,
                 ..Default::default()
             },
@@ -705,9 +690,7 @@ mod tests {
         assert_eq!(view.phase(), ActivityPhase::Completed);
         assert!(!view.accept(
             3,
-            crate::activity_model::ActivitySnapshot::<
-                crate::shared::content_filter::ContentFilterFacts,
-            > {
+            crate::activity_model::ActivitySnapshot::<crate::ui::test_host::FilterFacts> {
                 phase: ActivityPhase::Running,
                 ..Default::default()
             }
@@ -718,9 +701,7 @@ mod tests {
     #[test]
     fn turn_observation_clock_pauses_without_inventing_unobserved_or_restart_time() {
         let at = Instant::now();
-        let active = crate::activity_model::ActivitySnapshot::<
-            crate::shared::content_filter::ContentFilterFacts,
-        > {
+        let active = crate::activity_model::ActivitySnapshot::<crate::ui::test_host::FilterFacts> {
             run_id: Some("r".into()),
             turn_id: Some("u".into()),
             phase: ActivityPhase::Running,
@@ -733,9 +714,7 @@ mod tests {
             view.elapsed_ms(at + Duration::from_secs(133)),
             Some(133_000)
         );
-        let recovery = crate::activity_model::ActivitySnapshot::<
-            crate::shared::content_filter::ContentFilterFacts,
-        > {
+        let recovery = crate::activity_model::ActivitySnapshot::<crate::ui::test_host::FilterFacts> {
             phase: ActivityPhase::Recovery,
             turn_in_progress: false,
             ..active.clone()
@@ -756,13 +735,12 @@ mod tests {
             view.elapsed_ms(at + Duration::from_secs(9000)),
             Some(140_000)
         );
-        let background = crate::activity_model::ActivitySnapshot::<
-            crate::shared::content_filter::ContentFilterFacts,
-        > {
-            phase: ActivityPhase::Background,
-            turn_in_progress: false,
-            ..active.clone()
-        };
+        let background =
+            crate::activity_model::ActivitySnapshot::<crate::ui::test_host::FilterFacts> {
+                phase: ActivityPhase::Background,
+                turn_in_progress: false,
+                ..active.clone()
+            };
         view.accept_at(2, background.clone(), at + Duration::from_secs(9000));
         assert_eq!(
             view.elapsed_ms(at + Duration::from_secs(10_000)),
@@ -773,9 +751,7 @@ mod tests {
         assert_eq!(restarted.elapsed_ms(at + Duration::from_secs(100)), None);
         view.accept_at(
             3,
-            crate::activity_model::ActivitySnapshot::<
-                crate::shared::content_filter::ContentFilterFacts,
-            > {
+            crate::activity_model::ActivitySnapshot::<crate::ui::test_host::FilterFacts> {
                 turn_id: Some("new".into()),
                 ..active
             },
@@ -789,9 +765,7 @@ mod tests {
     #[test]
     fn delayed_observation_timestamps_never_double_count_or_reverse_time() {
         let at = Instant::now();
-        let active = crate::activity_model::ActivitySnapshot::<
-            crate::shared::content_filter::ContentFilterFacts,
-        > {
+        let active = crate::activity_model::ActivitySnapshot::<crate::ui::test_host::FilterFacts> {
             run_id: Some("r".into()),
             turn_id: Some("u".into()),
             phase: ActivityPhase::Running,
@@ -809,9 +783,7 @@ mod tests {
     #[test]
     fn late_resume_after_observation_loss_cannot_count_the_same_interval_twice() {
         let at = Instant::now();
-        let active = crate::activity_model::ActivitySnapshot::<
-            crate::shared::content_filter::ContentFilterFacts,
-        > {
+        let active = crate::activity_model::ActivitySnapshot::<crate::ui::test_host::FilterFacts> {
             run_id: Some("r".into()),
             turn_id: Some("u".into()),
             phase: ActivityPhase::Running,
