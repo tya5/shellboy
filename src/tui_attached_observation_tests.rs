@@ -821,3 +821,227 @@ mod pinned_tool {
         finish_bridge(bridge, &incoming).await;
     }
 }
+
+#[tokio::test]
+async fn watch_detail_composes_saved_owner_facts_over_ipc() {
+    use crate::tui_attached_fixture::unbound_fixture;
+    use crate::{
+        ipc::{Invocation, LocalServer},
+        protocol::{ApiError, Command, ErrorCode, Response},
+    };
+    use shellboy_tui::watch::{BrowserMode, WatchReader, WatchState};
+    let (root, owner, control) = unbound_fixture("en").await;
+    control.start().await.unwrap();
+    control.store.database.call(|db| {
+        db.execute_batch(r#"
+            UPDATE thread SET parent_thread_id='independent' WHERE id='thread';
+            UPDATE thread SET deleted_at='2026-11-24T00:00:03Z' WHERE id='independent';
+            INSERT INTO node(id,kind,created_at,payload_json) VALUES
+                ('watch-answer','message','2026-11-24T00:00:01Z','{"content":[{"type":"output_text","text":"visible saved answer"}]}'),
+                ('watch-pending','user','2026-11-24T00:00:02Z','{}');
+            UPDATE node SET turn_id='target-run', payload_bytes=octet_length(payload_json) WHERE id='watch-answer';
+            UPDATE turn SET answer_node_id='watch-answer' WHERE id='target-run';
+            INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,state,created_at)
+                VALUES('watch-receipt','watch-op','{"kind":"external_cli","label":"human"}','thread','watch-pending','accepted','2026-11-24T00:00:02Z');
+            INSERT INTO shell_execution(id,owner_run_id,turn_id,operation_id,state,cwd,shell_json,input_encoding,output_encoding,stdin_state,started_at)
+                VALUES('watch-shell','target-run','target-run','watch-shell-op','stopping','/','{"command":"echo watch"}','UTF-8','UTF-8','closed','2026-11-24T00:00:01Z');
+            WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<127)
+            INSERT INTO shell_execution(id,owner_run_id,turn_id,operation_id,state,cwd,shell_json,input_encoding,output_encoding,stdin_state,started_at)
+            SELECT 'watch-extra-'||i,'target-run','target-run','watch-extra-op-'||i,'stopping','/','{}','UTF-8','UTF-8','closed','2026-11-24T00:00:02Z' FROM n;
+        "#)?;
+        Ok(())
+    }).await.unwrap();
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    #[derive(Copy, Clone)]
+    enum Refusal {
+        None,
+        Pending,
+        Turn,
+        Detail,
+    }
+    let refusal = std::sync::Arc::new(AtomicUsize::new(Refusal::None as usize));
+    let mode = refusal.clone();
+    let (send, mut incoming) = tokio::sync::mpsc::channel::<Invocation>(8);
+    let (dispatch, receive) = tokio::sync::mpsc::channel(8);
+    let server = LocalServer::bind(&owner, send).await.unwrap();
+    let serving = tokio::spawn(control.clone().serve(receive));
+    let (ready, baseline) = tokio::sync::oneshot::channel();
+    let relay = tokio::spawn(async move {
+        let mut ready = Some(ready);
+        while let Some(invocation) = incoming.recv().await {
+            if matches!(&invocation.request.command, Command::EventsWait(args)
+                if args.change_cursor.is_some() && args.thread_ids.is_empty())
+                && let Some(ready) = ready.take()
+            {
+                let _ = ready.send(());
+            }
+            let mode = mode.load(Ordering::Relaxed);
+            let refuse = match &invocation.request.command {
+                Command::MessagePending(_) => mode == Refusal::Pending as usize,
+                Command::TurnList(_) => mode == Refusal::Turn as usize,
+                Command::ThreadList(args) if mode == Refusal::Detail as usize => {
+                    args.include_activity
+                        && args
+                            .thread_ids
+                            .as_ref()
+                            .is_some_and(|ids| ids == &["missing-detail", "thread"])
+                }
+                _ => false,
+            };
+            if refuse {
+                let _ = invocation.reply.send(Response::failure(
+                    invocation.request.operation_id,
+                    ApiError::new(ErrorCode::InvalidState, "fixture refusal"),
+                ));
+            } else if dispatch.send(invocation).await.is_err() {
+                break;
+            }
+        }
+    });
+    let (send, actions) = shellboy_tui::action_channel::channel(8);
+    let (updates, incoming) = std::sync::mpsc::sync_channel(64);
+    let bridge = tokio::spawn(run_attached_fixture(
+        control.clone(),
+        actions,
+        updates,
+        root.path().into(),
+        owner,
+        server,
+    ));
+    crate::test_watchdog::watchdog("Watch saved-feed baseline", baseline)
+        .await
+        .unwrap()
+        .unwrap();
+    let observe = |generation, need_details: bool| {
+        send.try_send(UiAction::ObserveBrowser {
+            generation,
+            filter: String::new(),
+            selected: Some("thread".into()),
+            visible: true,
+            mode: BrowserMode::Watch,
+            descendant_root: None,
+            detail_ids: if need_details {
+                vec!["thread".into()]
+            } else {
+                vec!["missing-detail".into(), "thread".into()]
+            },
+            detail_parent_ids: vec!["independent".into()],
+        })
+        .unwrap();
+        let incoming = &incoming;
+        async move {
+            crate::test_watchdog::watchdog("attached Watch observation", async {
+                let mut patch = None;
+                let mut detail = None;
+                loop {
+                    while let Ok(update) = incoming.try_recv() {
+                        match update {
+                            UiUpdate::BrowserPatch { patch: value }
+                                if value.generation == generation =>
+                            {
+                                patch = Some(value)
+                            }
+                            UiUpdate::WatchDetails {
+                                generation: actual,
+                                details,
+                                missing_ids,
+                                ..
+                            } if actual == generation => {
+                                assert!(need_details, "refused read fabricated Watch details");
+                                detail = Some((details, missing_ids));
+                            }
+                            UiUpdate::BrowserPatchFailed {
+                                generation: actual,
+                                error,
+                            } if actual == generation => panic!("{error}"),
+                            _ => {}
+                        }
+                    }
+                    if patch.is_some() && (!need_details || detail.is_some()) {
+                        return (patch.unwrap(), detail);
+                    }
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap()
+        }
+    };
+    let (_, details) = observe(1, true).await;
+    let (details, _) = details.unwrap();
+    assert_eq!(details.len(), 1);
+    let facts = details[0].facts();
+    assert_eq!(facts.parent_title.as_deref(), Some("Deleted parent"));
+    assert_eq!(facts.answer_id.as_deref(), Some("watch-answer"));
+    assert_eq!(
+        facts.answer_preview.as_deref(),
+        Some("visible saved answer")
+    );
+    assert_eq!(facts.pending_messages, Some((1, true)));
+    let work = facts.work.as_ref().unwrap();
+    assert_eq!(work.shells, 128);
+    assert_eq!(work.rows.len(), 1);
+    assert_eq!(work.rows[0].state, "stopping");
+    assert!(work.rows[0].label.contains("echo watch"));
+    assert!(facts.refused_readers.is_empty());
+    assert!(!facts.shell_selection_limited);
+
+    refusal.store(Refusal::Pending as usize, Ordering::Relaxed);
+    control.store.database.call(|db| {
+        db.execute_batch(r#"
+            INSERT INTO shell_execution(id,owner_run_id,turn_id,operation_id,state,cwd,shell_json,input_encoding,output_encoding,stdin_state,started_at)
+            VALUES ('watch-extra-128','target-run','target-run','watch-extra-op-128','stopping','/','{}','UTF-8','UTF-8','closed','2026-11-24T00:00:02Z');
+        "#)?;
+        Ok(())
+    }).await.unwrap();
+    let (patch, details) = observe(2, true).await;
+    assert_eq!(
+        patch
+            .rows
+            .iter()
+            .map(|row| row.thread_id.as_str())
+            .collect::<Vec<_>>(),
+        ["thread"]
+    );
+    let (details, missing_ids) = details.unwrap();
+    let facts = details[0].facts();
+    assert!(missing_ids.is_empty());
+    assert_eq!(facts.pending_messages, None);
+    assert_eq!(facts.refused_readers, [WatchReader::Pending]);
+    assert_eq!(facts.parent_title.as_deref(), Some("Deleted parent"));
+    assert_eq!(
+        facts.answer_preview.as_deref(),
+        Some("visible saved answer")
+    );
+    assert!(facts.shell_selection_limited);
+    let work = facts.work.as_ref().unwrap();
+    assert_eq!(work.shells, 128);
+    assert!(work.rows.is_empty());
+    refusal.store(Refusal::Turn as usize, Ordering::Relaxed);
+    let (patch, details) = observe(3, true).await;
+    assert_eq!(patch.rows[0].thread_id, "thread");
+    let (details, _) = details.unwrap();
+    let facts = details[0].facts();
+    assert_eq!(facts.refused_readers, [WatchReader::Turn]);
+    assert_eq!(facts.pending_messages, Some((1, true)));
+    assert!(facts.answer_id.is_none() && facts.answer_preview.is_none());
+
+    control.store.database.call(|db| {
+        db.execute_batch("UPDATE run SET state='completed' WHERE id='target-run'; UPDATE turn SET state='completed' WHERE id='target-run';")?;
+        Ok(())
+    }).await.unwrap();
+    refusal.store(Refusal::Detail as usize, Ordering::Relaxed);
+    let (patch, details) = observe(4, false).await;
+    assert!(details.is_none());
+    assert!(patch.rows.iter().any(|row| row.thread_id == "thread"
+        && row.activity == shellboy_protocol::activity::ActivityPhase::Completed));
+    let mut watch = WatchState::default();
+    watch.open(patch.generation, patch.watch_summaries);
+    assert!(watch.row("thread").is_some());
+    assert!(watch.mark_opened("thread").is_none());
+    assert!(watch.seen_completions().is_empty());
+    send.try_send(UiAction::Quit).unwrap();
+    finish_bridge(bridge, &incoming).await;
+    relay.await.unwrap();
+    serving.await.unwrap();
+}

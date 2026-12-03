@@ -9,8 +9,6 @@ use crate::ui_action::{CommandSubmission, DraftRecoveryTarget};
 use crate::ui_diagnostics::CopyScope;
 use crate::ui_update::ReceiptStatus;
 use crate::watch::{self, BrowserMode, WatchPageInfo};
-#[cfg(test)]
-use crate::{control::Control, tui_host::selected_owner};
 use crate::{
     selection::ToolObservation,
     ui_update::{ThreadDeletionReply, UiUpdate},
@@ -3703,9 +3701,6 @@ mod stream_tests {
         assert_eq!(body.reasoning_ranges, vec![(0, MAX_BODY_BYTES as usize)]);
     }
 }
-
-#[cfg(test)]
-pub(crate) mod control_tests;
 
 #[cfg(test)]
 mod image_guidance_tests {
