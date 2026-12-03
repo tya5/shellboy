@@ -150,7 +150,7 @@ pub(super) async fn run(
     let _permit = permit;
     let owner = SelectedOwner::new(&data_dir, &instance_id);
     tokio::select! {biased;_=stop.cancelled()=>{},_=async {
-        let receipts = native_page::receipts(&owner, &ids).await;
+        let receipts = Native::read_receipt_states(owner, &ids).await;
         if !visible || generation.is_none() {
             let _=sender.send(BackgroundResult::Refreshed {thread_id:thread,settled_submissions:Vec::new(),receipts,progress:None,epoch,generation}).await;
             return;

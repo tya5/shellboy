@@ -239,6 +239,18 @@ pub trait Host: Sized {
     fn unknown_compose_operation(error: &Self::Error) -> Option<&str>;
     fn compose_transport_error(error: &Self::Error) -> bool;
 
+    fn read_pending_queue(
+        owner: crate::selected_history::Owner<'_, Self>,
+        thread: &str,
+        pending: &shellboy_protocol::history_reply::HistoryWindowPending,
+        known: &[crate::queue_model::KnownSubmission],
+    ) -> impl Future<Output = Result<crate::queue_model::PendingMessages, Self::Error>> + Send;
+
+    fn read_receipt_states(
+        owner: crate::selected_history::Owner<'_, Self>,
+        ids: &[String],
+    ) -> impl Future<Output = Result<Vec<(String, crate::ui_update::ReceiptStatus)>, Self::Error>> + Send;
+
     fn read_program_status(
         data_dir: &Path,
         instance: &str,

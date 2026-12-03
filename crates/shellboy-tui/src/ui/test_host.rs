@@ -777,6 +777,28 @@ impl<C: FixtureClient> Host for TestHost<C> {
             )
     }
 
+    async fn read_pending_queue(
+        _: crate::selected_history::Owner<'_, Self>,
+        _: &str,
+        _: &shellboy_protocol::history_reply::HistoryWindowPending,
+        _: &[crate::queue_model::KnownSubmission],
+    ) -> Result<crate::queue_model::PendingMessages, Self::Error> {
+        Err(TestError::new(
+            ErrorCode::AppNotRunning,
+            "No owner in UI fixture",
+        ))
+    }
+
+    async fn read_receipt_states(
+        _: crate::selected_history::Owner<'_, Self>,
+        _: &[String],
+    ) -> Result<Vec<(String, crate::ui_update::ReceiptStatus)>, Self::Error> {
+        Err(TestError::new(
+            ErrorCode::AppNotRunning,
+            "No owner in UI fixture",
+        ))
+    }
+
     async fn read_program_status(
         _: &Path,
         _: &str,

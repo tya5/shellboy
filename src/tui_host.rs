@@ -663,6 +663,22 @@ impl Host for Native {
         reply.result.ok_or_else(invalid_response)
     }
 
+    async fn read_pending_queue(
+        owner: SelectedOwner<'_>,
+        thread: &str,
+        pending: &shellboy_protocol::history_reply::HistoryWindowPending,
+        known: &[shellboy_tui::queue_model::KnownSubmission],
+    ) -> Result<shellboy_tui::queue_model::PendingMessages, Self::Error> {
+        crate::tui_native_page::queue(&owner, thread, pending, known).await
+    }
+
+    async fn read_receipt_states(
+        owner: SelectedOwner<'_>,
+        ids: &[String],
+    ) -> Result<Vec<(String, shellboy_tui::ui_update::ReceiptStatus)>, Self::Error> {
+        crate::tui_native_page::receipts(&owner, ids).await
+    }
+
     async fn read_program_status(
         data_dir: &Path,
         instance: &str,

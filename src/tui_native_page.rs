@@ -16,7 +16,7 @@ use shellboy_tui::ui_update::ReceiptStatus;
 
 /// The queue the selected page installs: pending membership and holds come
 /// from the window observation; duties and submissions are separate reads.
-pub(super) async fn queue(
+pub(crate) async fn queue(
     owner: &SelectedOwner<'_>,
     thread: &str,
     pending: &HistoryWindowPending,
@@ -112,7 +112,7 @@ async fn submitted(
 
 /// Saved delivery state of locally tracked messages. A missing message has no
 /// state to deliver; an applied one is completed only when its Turn is.
-pub(super) async fn receipts(
+pub(crate) async fn receipts(
     owner: &SelectedOwner<'_>,
     ids: &[String],
 ) -> Result<Vec<(String, ReceiptStatus)>, ApiError> {
@@ -169,15 +169,15 @@ fn invalid() -> ApiError {
 
 /// The selected Thread's installed queue, read as one tail install would.
 #[cfg(test)]
-pub(super) async fn read_queue(
+pub(crate) async fn read_queue(
     control: &crate::control::Control,
     thread: &str,
 ) -> Result<PendingMessages, ApiError> {
     let owner = crate::tui_host::selected_owner(control);
     let window = owner
-        .window(super::history_reader::window_args(
+        .window(crate::tui_runner::history_reader::window_args(
             thread,
-            super::history_reader::Anchor::Tail,
+            crate::tui_runner::history_reader::Anchor::Tail,
             0,
             0,
             Vec::new(),
@@ -219,9 +219,9 @@ mod tests {
         }).await.unwrap();
         let owner_read = crate::tui_host::selected_owner(&control);
         let window = owner_read
-            .window(super::super::history_reader::window_args(
+            .window(crate::tui_runner::history_reader::window_args(
                 "thread",
-                super::super::history_reader::Anchor::Tail,
+                crate::tui_runner::history_reader::Anchor::Tail,
                 0,
                 0,
                 Vec::new(),
