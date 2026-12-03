@@ -3,9 +3,9 @@
 //! tool nodes' facts from the same observation.
 use super::*;
 use crate::protocol::ApiError;
-#[cfg(test)]
-use crate::shared::content_filter::ContentFilterFacts;
 use crate::tui_host::SelectedOwner;
+#[cfg(test)]
+use crate::{frontend::activity, shared::content_filter::ContentFilterFacts};
 use history_reader::{Anchor, Page};
 use shellboy_tui::queue_model::KnownSubmission;
 #[cfg(test)]
@@ -34,7 +34,7 @@ struct Current {
     page: Page,
     before_cursor: Option<String>,
     received: Option<received::Prepared>,
-    activity: activity::Projection,
+    activity: ActivityProjection,
     context_usage: ContextUsage,
     tool_scope: Option<ToolObservation>,
 }
@@ -53,7 +53,7 @@ fn reported_context_usage(usage: Option<&Value>) -> ContextUsage {
 
 #[allow(clippy::too_many_arguments)]
 async fn read_current(
-    ui: &crate::config::Ui,
+    config: &crate::config::Config,
     owner: &SelectedOwner<'_>,
     thread: &str,
     render_width: u16,
@@ -61,7 +61,7 @@ async fn read_current(
     mut tool_scope: Option<ToolObservation>,
     stop: CancellationToken,
 ) -> Result<Current, ApiError> {
-    let language = ui.language;
+    let language = Native::language(config);
     if tool_scope
         .as_ref()
         .is_some_and(|scope| scope.nodes.len() > TOOL_SCOPE_NODES)
@@ -114,7 +114,7 @@ async fn read_current(
     }
     let received = Some(received::read_native(owner, &page, render_width, language).await?);
     let activity =
-        activity::project_native(ui, owner, thread, details.activity.clone(), stop).await?;
+        Native::project_activity(*owner, config, thread, details.activity.clone(), stop).await?;
     Ok(Current {
         details: shellboy_tui::display_header::project(details, language),
         page,
@@ -128,7 +128,7 @@ async fn read_current(
 
 pub(super) async fn run(
     query: Query,
-    ui: crate::config::Ui,
+    config: Arc<crate::config::Config>,
     updates: impl UpdateTarget<ApiError, ContentFilterFacts> + Send + 'static,
     sender: mpsc::Sender<BackgroundResult>,
     stop: CancellationToken,
@@ -165,10 +165,10 @@ pub(super) async fn run(
             let _=sender.send(BackgroundResult::Refreshed {thread_id:thread,settled_submissions:Vec::new(),receipts,progress:Some(Err(error)),epoch,generation:Some(generation)}).await;
             return;
         };
-        let current = read_current(&ui, &owner, &thread, render_width, &known, tool_scope, stop.clone()).await;
+        let current = read_current(&config, &owner, &thread, render_width, &known, tool_scope, stop.clone()).await;
         drop(_progress_permit);
         let mut settled_submissions = Vec::new();
-        let result: Result<activity::Projection, ApiError>=async {
+        let result: Result<ActivityProjection, ApiError>=async {
             let Current {details, page, before_cursor, received, activity, context_usage, mut tool_scope} = current?;
             let Page {mut nodes, info, ..} = page;
             let page_len=nodes.len();
@@ -228,7 +228,7 @@ mod tests {
 
     struct Observed {
         receipts: Result<Vec<(String, ReceiptStatus)>, ApiError>,
-        progress: Option<Result<activity::Projection, ApiError>>,
+        progress: Option<Result<ActivityProjection, ApiError>>,
         view: Option<ObservedView>,
     }
 
@@ -267,7 +267,7 @@ mod tests {
                     tool_scope,
                     known,
                 },
-                control.store.config.ui.clone(),
+                control.store.config.clone(),
                 updates,
                 sender,
                 CancellationToken::new(),
@@ -716,7 +716,7 @@ mod tests {
                         tool_scope: None,
                         known: Vec::new(),
                     },
-                    control.store.config.ui.clone(),
+                    control.store.config.clone(),
                     updates,
                     sender,
                     CancellationToken::new(),
@@ -807,7 +807,7 @@ mod tests {
                     tool_scope: None,
                     known: Vec::new(),
                 },
-                control.store.config.ui.clone(),
+                control.store.config.clone(),
                 updates,
                 sender,
                 CancellationToken::new(),

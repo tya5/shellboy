@@ -777,6 +777,31 @@ impl<C: FixtureClient> Host for TestHost<C> {
             )
     }
 
+    async fn read_activity(
+        _: crate::selected_history::Owner<'_, Self>,
+        _: &Self::Config,
+        _: &str,
+        _: tokio_util::sync::CancellationToken,
+    ) -> Result<crate::activity_model::Projection<Self::ContentFilterFacts>, Self::Error> {
+        Err(TestError::new(
+            ErrorCode::AppNotRunning,
+            "No owner in UI fixture",
+        ))
+    }
+
+    async fn project_activity(
+        _: crate::selected_history::Owner<'_, Self>,
+        _: &Self::Config,
+        _: &str,
+        _: Option<shellboy_protocol::thread_reply::ThreadActivity>,
+        _: tokio_util::sync::CancellationToken,
+    ) -> Result<crate::activity_model::Projection<Self::ContentFilterFacts>, Self::Error> {
+        Err(TestError::new(
+            ErrorCode::AppNotRunning,
+            "No owner in UI fixture",
+        ))
+    }
+
     async fn read_pending_queue(
         _: crate::selected_history::Owner<'_, Self>,
         _: &str,

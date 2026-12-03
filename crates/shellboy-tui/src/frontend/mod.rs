@@ -1,7 +1,7 @@
 //! Async TUI adapter. Files, clipboard, DB, and preparation never run on the UI.
 #[cfg(test)]
 use crate::frontend::ClipboardFuture;
-use crate::frontend::{ClipboardBackend, activity, wait_for_shutdown_updates_localized};
+use crate::frontend::{ClipboardBackend, wait_for_shutdown_updates_localized};
 use crate::protocol::ApiError;
 use crate::shared::content_filter::ContentFilterFacts;
 #[cfg(test)]
@@ -257,6 +257,8 @@ enum UnknownCompose {
     },
 }
 
+type ActivityProjection = shellboy_tui::activity_model::Projection<ContentFilterFacts>;
+
 enum BackgroundResult<E = ApiError> {
     DraftIndexPause(Result<Option<shellboy_protocol::states::PauseReason>, ApiError>),
     ProgramStatus {
@@ -299,7 +301,7 @@ enum BackgroundResult<E = ApiError> {
         thread_id: String,
         settled_submissions: Vec<String>,
         receipts: Result<Vec<(String, ReceiptStatus)>, ApiError>,
-        progress: Option<Result<activity::Projection, ApiError>>,
+        progress: Option<Result<ActivityProjection, ApiError>>,
         epoch: u64,
         generation: Option<u64>,
     },
@@ -308,7 +310,7 @@ enum BackgroundResult<E = ApiError> {
         epoch: u64,
         generation: u64,
         pause_notification_epoch: u64,
-        result: Result<activity::Projection, ApiError>,
+        result: Result<ActivityProjection, ApiError>,
     },
     SendStarted {
         thread: Option<String>,
@@ -843,7 +845,7 @@ pub(crate) async fn run_client(
                     known,
                     tool_scope,
                 },
-                config.ui.clone(),
+                config.clone(),
                 updates.worker(),
                 background_tx.clone(),
                 read_cancel.clone(),
@@ -1897,7 +1899,7 @@ pub(crate) async fn run_client(
                         stream_retry = None;
                         let data_dir = event_directory.clone();
                         let instance = event_instance.clone();
-                        let ui = config.ui.clone();
+                        let activity_config = config.clone();
                         let sender = updates.worker();
                         let target = thread_id.clone();
                         let known = known_submissions.get(&thread_id).cloned().unwrap_or_default();
@@ -1928,7 +1930,7 @@ pub(crate) async fn run_client(
                                     Ok(()) => {
                                         if let Ok(_permit) = progress_slots.acquire_owned().await {
                                             let owner = crate::tui_host::SelectedOwner::new(&data_dir, &instance);
-                                            let result = activity::read_cancellable(&ui, &owner, &target, stop).await;
+                                            let result = Native::read_activity(owner, &activity_config, &target, stop).await;
                                             let _ = results
                                                 .send(BackgroundResult::Progress {
                                                     thread_id: target,

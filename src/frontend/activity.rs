@@ -23,20 +23,6 @@ impl Projection {
         self.snapshot.phase.label()
     }
 
-    pub(crate) fn into_activity_update(
-        self,
-        thread: &str,
-        generation: u64,
-        epoch: u64,
-    ) -> UiUpdate<ApiError, ContentFilterFacts> {
-        UiUpdate::Activity {
-            thread_id: thread.into(),
-            generation,
-            epoch,
-            snapshot: self.snapshot,
-            observed_at: self.observed_at,
-        }
-    }
     pub fn progress_update(&self, thread: &str) -> UiUpdate<ApiError, ContentFilterFacts> {
         UiUpdate::Progress {
             thread_id: thread.into(),

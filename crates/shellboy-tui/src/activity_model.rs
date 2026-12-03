@@ -327,3 +327,13 @@ pub struct ActivitySnapshot<F> {
     pub live_work: Option<crate::live_work_model::LiveWorkSnapshot>,
     pub waiting_reason: Option<shellboy_protocol::history_reply::RunWaitReason>,
 }
+
+/// Selected activity and the counters observed alongside it.
+pub struct Projection<F> {
+    pub snapshot: ActivitySnapshot<F>,
+    pub observed_at: std::time::Instant,
+    pub tool_calls: u64,
+    pub cancelled_calls: u64,
+    pub counts_capped: bool,
+    pub poll_running: bool,
+}

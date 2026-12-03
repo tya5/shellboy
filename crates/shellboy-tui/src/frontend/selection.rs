@@ -1,4 +1,4 @@
-use super::{ApiError, UpdateTarget, activity, status, update};
+use super::{ActivityProjection, ApiError, UpdateTarget, status, update};
 use crate::shared::content_filter::ContentFilterFacts;
 use shellboy_tui::selection::Selection;
 #[cfg(test)]
@@ -10,7 +10,7 @@ pub(super) async fn handle_initial_activity(
     updates: &impl UpdateTarget<ApiError, ContentFilterFacts>,
     dirty_threads: &mut std::collections::HashSet<String>,
     (thread, generation, epoch, pause_epoch): (String, u64, u64, u64),
-    result: Result<activity::Projection, ApiError>,
+    result: Result<ActivityProjection, ApiError>,
 ) {
     if selection.pause_notification_epoch == pause_epoch {
         publish_activity(selection, updates, thread, generation, epoch, result).await;
@@ -24,7 +24,7 @@ pub(super) async fn publish_activity(
     thread: String,
     generation: u64,
     epoch: u64,
-    result: Result<activity::Projection, ApiError>,
+    result: Result<ActivityProjection, ApiError>,
 ) {
     if !selection.accepts(&thread, generation, epoch) {
         return;
@@ -32,10 +32,26 @@ pub(super) async fn publish_activity(
     match result {
         Ok(projection) => {
             selection.progress_running = projection.poll_running;
-            update(updates, projection.progress_update(&thread)).await;
             update(
                 updates,
-                projection.into_activity_update(&thread, generation, epoch),
+                UiUpdate::Progress {
+                    thread_id: thread.clone(),
+                    tool_calls: projection.tool_calls,
+                    cancelled_calls: projection.cancelled_calls,
+                    counts_capped: projection.counts_capped,
+                    state: projection.snapshot.phase.label().into(),
+                },
+            )
+            .await;
+            update(
+                updates,
+                UiUpdate::Activity {
+                    thread_id: thread,
+                    generation,
+                    epoch,
+                    snapshot: projection.snapshot,
+                    observed_at: projection.observed_at,
+                },
             )
             .await;
         }

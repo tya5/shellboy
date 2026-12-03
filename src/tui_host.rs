@@ -663,6 +663,31 @@ impl Host for Native {
         reply.result.ok_or_else(invalid_response)
     }
 
+    async fn read_activity(
+        owner: SelectedOwner<'_>,
+        config: &Self::Config,
+        thread: &str,
+        stop: tokio_util::sync::CancellationToken,
+    ) -> Result<shellboy_tui::activity_model::Projection<Self::ContentFilterFacts>, Self::Error>
+    {
+        crate::frontend::activity::read_cancellable(&config.ui, &owner, thread, stop)
+            .await
+            .map(activity_projection)
+    }
+
+    async fn project_activity(
+        owner: SelectedOwner<'_>,
+        config: &Self::Config,
+        thread: &str,
+        activity: Option<shellboy_protocol::thread_reply::ThreadActivity>,
+        stop: tokio_util::sync::CancellationToken,
+    ) -> Result<shellboy_tui::activity_model::Projection<Self::ContentFilterFacts>, Self::Error>
+    {
+        crate::frontend::activity::project_native(&config.ui, &owner, thread, activity, stop)
+            .await
+            .map(activity_projection)
+    }
+
     async fn read_pending_queue(
         owner: SelectedOwner<'_>,
         thread: &str,
@@ -853,3 +878,16 @@ mod locale_tests;
 
 #[cfg(test)]
 mod connection_tests;
+
+fn activity_projection(
+    projection: crate::frontend::activity::Projection,
+) -> shellboy_tui::activity_model::Projection<crate::shared::content_filter::ContentFilterFacts> {
+    shellboy_tui::activity_model::Projection {
+        snapshot: projection.snapshot,
+        observed_at: projection.observed_at,
+        tool_calls: projection.tool_calls,
+        cancelled_calls: projection.cancelled_calls,
+        counts_capped: projection.counts_capped,
+        poll_running: projection.poll_running,
+    }
+}
