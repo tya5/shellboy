@@ -897,8 +897,23 @@ impl Diagnostics {
             None,
         );
     }
+    pub(crate) fn record_terminal_width(&self, width: Option<u8>) {
+        let event = match width {
+            Some(1) => DiagnosticEvent::UiTerminalWidthOne,
+            Some(2) => DiagnosticEvent::UiTerminalWidthTwo,
+            _ => DiagnosticEvent::UiTerminalWidthUnknown,
+        };
+        self.record(event, DiagnosticIds::default());
+        if width == Some(2) {
+            self.record(
+                DiagnosticEvent::UiTerminalWidthMismatch,
+                DiagnosticIds::default(),
+            );
+        }
+    }
+
     /// Nonblocking observation only: no I/O, DB access or content formatting.
-    pub fn record_ui_history(&self, trace: UiHistoryTrace, ids: DiagnosticIds) {
+    pub fn record_ui_history(&self, trace: UiHistoryTrace, thread_id: Option<String>) {
         if trace.after_nodes >= trace.before_nodes
             && trace.follow_before == trace.follow_after
             && !matches!(trace.reason, UiHistoryReason::StaleWindow)
@@ -908,7 +923,10 @@ impl Diagnostics {
         }
         self.enqueue_record(Record {
             event: DiagnosticEvent::UiHistory,
-            ids,
+            ids: DiagnosticIds {
+                thread_id,
+                ..Default::default()
+            },
             failure: None,
             stream_difference: None,
             send: None,
@@ -1472,14 +1490,14 @@ mod ui_history_tests {
         {
             let _busy = diagnostics.shared.sender.lock().unwrap();
             // Silent refreshes do not even contend for diagnostic admission.
-            diagnostics.record_ui_history(UiHistoryTrace::default(), DiagnosticIds::default());
+            diagnostics.record_ui_history(UiHistoryTrace::default(), None);
             assert_eq!(diagnostics.pending_dropped(), 0);
             diagnostics.record_ui_history(
                 UiHistoryTrace {
                     reason: UiHistoryReason::StaleWindow,
                     ..Default::default()
                 },
-                DiagnosticIds::default(),
+                None,
             );
             assert_eq!(diagnostics.pending_dropped(), 1);
         }
@@ -1501,10 +1519,7 @@ mod ui_history_tests {
                     follow_before: true,
                     follow_after: false,
                 },
-                DiagnosticIds {
-                    thread_id: Some(format!("thread-{}\n\u{1b}", "x".repeat(1000))),
-                    ..Default::default()
-                },
+                Some(format!("thread-{}\n\u{1b}", "x".repeat(1000))),
             );
         }
         diagnostics.record(DiagnosticEvent::Startup, DiagnosticIds::default());
@@ -1608,7 +1623,7 @@ mod ui_history_tests {
                 evicted_bodies: 1,
                 ..Default::default()
             },
-            DiagnosticIds::default(),
+            None,
         );
         diagnostics.shutdown().await;
         let log = std::fs::read_to_string(root.path().join("logs/shellboy.log")).unwrap();
