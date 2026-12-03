@@ -64,7 +64,7 @@ not change explicit selection, missing/empty-file behavior or instruction roles.
 
 Register owner-wide guidance with `shellboy layer add --global`. The owner
 copies eligible legacy `extra_instructions` paths at startup; existing
-user-owned global file registrations keep their identity and order. The old
+user-owned global file registrations keep their identity and move into legacy order. The old
 key is diagnostic-only after the move. No directory is searched and no
 conventional global filename is loaded implicitly.
 

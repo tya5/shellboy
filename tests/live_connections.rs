@@ -511,7 +511,7 @@ async fn moved_and_dynamic_global_layers_apply_in_order() {
         })).await;
         control.shutdown().await.unwrap();
         owner.shutdown().await.unwrap();
-        let legacy = legacy(&toml::Value::try_from([&existing_file, &common, &second_file]).unwrap());
+        let legacy = legacy(&toml::Value::try_from([&common, &existing_file, &second_file, &existing_file]).unwrap());
         std::fs::write(&config, &legacy).unwrap();
         let reopened = shellboy::app::DataOwner::start(
             Some(root.path().join("config.toml")),
@@ -526,6 +526,19 @@ async fn moved_and_dynamic_global_layers_apply_in_order() {
         assert_eq!(std::fs::read_to_string(&config).unwrap(), legacy);
         let existing = request(&control, Command::LayerGet(args)).await;
         assert_eq!(existing["layer"]["registration_id"], original["layer"]["registration_id"]);
+        let mut cursor = None;
+        let mut labels = Vec::new();
+        loop {
+            let page = request(&control, Command::LayerList(shellboy::protocol::LayerListArgs {
+                thread_id: None, limit: 2, cursor,
+            })).await;
+            labels.extend(page["items"].as_array().unwrap().iter().map(|layer| {
+                layer["source"]["path"].as_str().unwrap_or_else(|| layer["id"].as_str().unwrap()).to_owned()
+            }));
+            cursor = page["next_cursor"].as_str().map(str::to_owned);
+            if cursor.is_none() { break; }
+        }
+        assert_eq!(labels, [common.to_str().unwrap(), existing_file.to_str().unwrap(), second_file.to_str().unwrap(), "global-note"]);
         let target = thread(&control).await;
         send(&control, &target, "after restart").await;
         let second = incoming(&control, &mut receive).await;
@@ -541,10 +554,10 @@ async fn moved_and_dynamic_global_layers_apply_in_order() {
                 })
                 .unwrap()
         };
-        assert!(position(static_text) < position("second moved marker"));
+        assert!(position(static_text) < position(existing_marker));
+        assert!(position(existing_marker) < position("second moved marker"));
         assert!(position("second moved marker") < position(global_text));
-        assert!(position(global_text) < position(existing_marker));
-        assert!(position(existing_marker) < position("project marker"));
+        assert!(position(global_text) < position("project marker"));
         assert_eq!(input.iter().filter(|item| item["role"] == "developer" && item["content"][0]["text"].as_str().is_some_and(|text| text.contains(existing_marker))).count(), 1);
         second.reply.send((200, answer("done again"))).unwrap();
         completed_run(&control, &target).await;

@@ -8,6 +8,7 @@ pub struct MoveReceipt(MoveOutcome);
 enum MoveOutcome {
     Committed { path: String, hash: String },
     InvalidLegacy,
+    Conflict,
     OverBudget(u64),
 }
 
@@ -27,6 +28,7 @@ enum MoveState {
     ChangedAfterMove,
     NotAppliedOverBudget,
     NotAppliedInvalidLegacy,
+    NotAppliedConflict,
 }
 
 pub(crate) fn digest(value: &toml::Value) -> String {
@@ -40,6 +42,10 @@ impl MoveReceipt {
 
     pub(crate) fn invalid_legacy() -> Self {
         Self(MoveOutcome::InvalidLegacy)
+    }
+
+    pub(crate) fn conflict() -> Self {
+        Self(MoveOutcome::Conflict)
     }
 
     pub(crate) fn over_budget(limit: u64) -> Self {
@@ -76,6 +82,7 @@ impl MoveReceipt {
         path: &std::path::Path,
     ) -> Option<MoveNotice> {
         let (state, limit_bytes) = match self.0 {
+            MoveOutcome::Conflict => (MoveState::NotAppliedConflict, None),
             MoveOutcome::InvalidLegacy => (MoveState::NotAppliedInvalidLegacy, None),
             MoveOutcome::OverBudget(limit) => (MoveState::NotAppliedOverBudget, Some(limit)),
             MoveOutcome::Committed { .. } => return None,
