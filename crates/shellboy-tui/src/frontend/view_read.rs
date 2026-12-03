@@ -41,13 +41,7 @@ pub(super) async fn complete(
             ))
         });
         if let Ok(prepared) = &result {
-            diagnostics.record_lineage_query(
-                crate::diagnostics::DiagnosticIds::default(),
-                prepared.elapsed,
-                prepared.queried_roots,
-                prepared.discovered,
-                prepared.truncated,
-            );
+            <super::Native as super::Host>::record_client_lineage(diagnostics, prepared);
         }
         if let Some(completion) =
             descendants.complete(&ticket, prepared.descendant_sequence, result)

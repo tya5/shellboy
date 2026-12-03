@@ -13,6 +13,9 @@ The client scheduler owns timing, worker admission, cancellation, and update del
 
 | Method | Owner | Inputs | Outputs |
 | --- | --- | --- | --- |
+| `record_client_send` | Core diagnostics | Existing diagnostic resource, submission identity, milestone, optional Thread and result payload | Best-effort structural send event; does not imply durability. |
+| `record_client_drain` | Core diagnostics | Existing diagnostic resource, stage, end flag and elapsed milliseconds | Best-effort frontend shutdown observation. |
+| `record_client_lineage` | Core diagnostics | Existing diagnostic resource and typed lineage observation | Existing thresholded slow-query diagnostic; no lineage text. |
 | `file_prepare_timeout_ms` | Core configuration | Borrowed configuration at the existing worker admission site | Existing timeout in milliseconds. |
 | `copy_backend` | Core configuration | Borrowed configuration at the existing copy admission site | Existing backend choice, carried opaquely to the worker. |
 | `capture_clipboard_png` | Core clipboard and bounded presentation work | Borrowed composition-owned clipboard, timeout and cancellation token | Encoded PNG or native error; the scheduler retains its clipboard worker permit. |

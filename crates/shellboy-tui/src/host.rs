@@ -15,6 +15,24 @@ pub enum ConfigSlashAction {
     Check,
 }
 
+/// Client milestones, not durable message or Run states.
+pub enum SendMilestone {
+    Queued,
+    Processing,
+    Saved,
+    Failed,
+}
+
+pub enum DrainStage {
+    DraftEnqueue,
+    AcceptedSends,
+    DraftSave,
+    ControlTasks,
+    ReadWorkers,
+    Images,
+    Workers,
+}
+
 pub trait Host: Sized {
     type ClientOperation;
     type Clipboard: Send + Sync + ?Sized;
@@ -45,6 +63,24 @@ pub trait Host: Sized {
     fn form_condition(
         input: FormInput<'_>,
     ) -> Result<shellboy_protocol::command_args::WaitCondition, String>;
+
+    fn record_client_send(
+        diagnostics: &Self::Diagnostics,
+        submission: &crate::queue_model::KnownSubmission,
+        milestone: SendMilestone,
+        thread: Option<&str>,
+        result: Option<&serde_json::Value>,
+    );
+    fn record_client_drain(
+        diagnostics: &Self::Diagnostics,
+        stage: DrainStage,
+        end: bool,
+        elapsed_ms: u64,
+    );
+    fn record_client_lineage(
+        diagnostics: &Self::Diagnostics,
+        prepared: &crate::selected_lineage::Prepared,
+    );
 
     fn record_ui_history(
         diagnostics: &Self::Diagnostics,
