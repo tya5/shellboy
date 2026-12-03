@@ -1,31 +1,9 @@
 //! Layout and observation application for selected History.
-use crate::protocol::HistoryWindowObservation;
 pub(crate) use crate::tui_host::SelectedOwner as Owner;
 pub(super) use crate::tui_host::invalid_response;
 pub(super) use shellboy_tui::selected_history::SelectedWindow;
 
-/// Mutable selected-window facts from the same owner transaction as the window.
-pub(super) fn apply_observation(
-    nodes: &mut [crate::ui::UiNode],
-    observation: &HistoryWindowObservation,
-    language: crate::shared::startup::UiLanguage,
-) {
-    super::tools::apply_window(nodes, &observation.tools);
-    super::recovery::apply_window(nodes, &observation.recovery, language);
-    super::usage::apply_window(nodes, &observation.usage);
-    super::message_metadata::apply_pinned(nodes, &observation.pinned_sources);
-    super::compaction_markers::apply(nodes, &observation.compactions);
-    for marker in &observation.branches {
-        if marker.current < marker.alternatives.len()
-            && let Some(node) = nodes
-                .iter_mut()
-                .find(|node| node.node_id == marker.anchor_node_id)
-        {
-            node.presentation.branch_marker =
-                Some(crate::presentation::branch_marker::BranchMarker::from_facts(marker));
-        }
-    }
-}
+pub(super) use shellboy_tui::history_observation::apply_observation;
 
 #[cfg(test)]
 mod tests {

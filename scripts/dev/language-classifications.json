@@ -6094,12 +6094,12 @@
     "reason": "Reviewed cancellation outcome labels: values are internal grouping keys; Japanese presentation renders them only for UiLanguage::Ja, while English uses cancelled_summary. The labels map one-to-one to cancellation outcomes.",
     "source_tokens_sha256": "4cc2c1ecc53b131551ab226a83dad594a780451c5de67e7bbdfbbf5637e2400a"
   },
-  "crates/shellboy-tui/src/frontend/tools.rs:cdf1b7d7bdf25eba:1": {
+  "crates/shellboy-tui/src/frontend/history_observation/tools.rs:cdf1b7d7bdf25eba:1": {
     "category": "a",
     "reason": "Japanese helper text retained in ToolPresentation for Japanese details; ui::presentation::tool_reason maps PriorWaitHumanBackground to a complete English message.",
     "source_tokens_sha256": "2dd1b9b31e5a8ea3f53028fe4a15054e556f988e02a019298a9234d50490ac58"
   },
-  "crates/shellboy-tui/src/frontend/tools.rs:4121bc6ea5c1289c:1": {
+  "crates/shellboy-tui/src/frontend/history_observation/tools.rs:4121bc6ea5c1289c:1": {
     "category": "a",
     "reason": "Japanese helper text retained in ToolPresentation for Japanese details; ui::presentation::tool_reason maps PriorWaitNewInput to a complete English message.",
     "source_tokens_sha256": "5b575fd0e8fc385f0e41d04636f569fd37d4d3f67f77156ba297a6557e4a1121"

@@ -85,3 +85,6 @@ pub mod queue_model;
 
 #[path = "frontend/received_projection.rs"]
 pub mod received_projection;
+
+#[path = "frontend/history_observation/mod.rs"]
+pub mod history_observation;
