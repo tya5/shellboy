@@ -1,3 +1,7 @@
+//! Existing localized text keyed by the Core operation catalogue.
+use crate::shared::operations::{Discovery, Effect, FieldId, OperationId, Term, Text};
+use shellboy_tui::i18n::local;
+
 fn operation_label_for(
     id: OperationId,
     language: crate::shared::startup::UiLanguage,
@@ -1828,7 +1832,7 @@ fn term_for(id: Term, language: crate::shared::startup::UiLanguage) -> &'static 
     }
 }
 
-pub(super) fn text_for(value: Text, language: crate::shared::startup::UiLanguage) -> &'static str {
+pub(crate) fn text_for(value: Text, language: crate::shared::startup::UiLanguage) -> &'static str {
     use crate::shared::operations::TextKey;
     use shellboy_tui::key_hints::EnterVerb;
     let rendered = match value.key {

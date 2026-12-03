@@ -1,6 +1,9 @@
 //! Operation-specific help; typed builders and actual field values stay local.
 use super::*;
-use crate::shared::operations::{Discovery, FieldType, Term, Text};
+#[cfg(test)]
+use crate::shared::operations::Text;
+use crate::shared::operations::{Discovery, FieldType, Term};
+use crate::tui_catalogue_text::text_for;
 
 #[cfg(test)]
 pub(super) fn text(value: Text) -> &'static str {

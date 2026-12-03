@@ -22,7 +22,7 @@ pub(super) fn catalogue_label(id: OperationId, language: UiLanguage) -> String {
     metadata::display_label(id, language)
 }
 pub(super) fn catalogue_meaning(id: OperationId, language: UiLanguage) -> &'static str {
-    metadata::text_for(id.meaning_text(), language)
+    crate::tui_catalogue_text::text_for(id.meaning_text(), language)
 }
 
 // A smaller initial management page leaves room to inspect each row in the TUI.
@@ -459,7 +459,10 @@ impl Operations {
                         kind.label_for(self.language),
                         kind.cli(),
                         kind.shortcut_for(self.language).unwrap_or(""),
-                        metadata::text_for(kind.catalogue().meaning_text(), self.language)
+                        crate::tui_catalogue_text::text_for(
+                            kind.catalogue().meaning_text(),
+                            self.language
+                        )
                     )
                     .to_lowercase()
                     .contains(&query))
@@ -757,7 +760,7 @@ impl Operations {
                     UiLanguage::Ja => format!("{selected}/{count}項目"),
                 }
             };
-            let effect = metadata::text_for(form.effect().text(), form.language);
+            let effect = crate::tui_catalogue_text::text_for(form.effect().text(), form.language);
             let conditions = form.conditions.len();
             let context = match (form.language, form.operation == OpKind::Wait, conditions) {
                 (UiLanguage::En, true, 1) => {
@@ -771,7 +774,7 @@ impl Operations {
                 }
                 (_, false, _) => format!("{effect}{sep}{field_context}"),
             };
-            let verb = metadata::text_for(
+            let verb = crate::tui_catalogue_text::text_for(
                 crate::shared::operations::enter_text(
                     form.operation.catalogue().enter_verb(form.effect()),
                 ),
@@ -813,7 +816,7 @@ impl Operations {
             if body.height >= 4 {
                 let info_height = body.height.saturating_sub(2).min(3);
                 let info = vec![
-                    Line::from(metadata::text_for(
+                    Line::from(crate::tui_catalogue_text::text_for(
                         form.operation.catalogue().meaning_text(),
                         form.language,
                     )),
@@ -948,7 +951,7 @@ impl Operations {
                     }
                     let label = format!(
                         "{}{}{}",
-                        metadata::text_for(
+                        crate::tui_catalogue_text::text_for(
                             kind.catalogue().spec().effect.list_marker(),
                             self.language
                         ),
@@ -1091,7 +1094,7 @@ impl Form {
         self.metadata_id(field.name)
             .and_then(|id| self.operation.catalogue().spec().field(id))
             .map(|field| {
-                metadata::text_for(
+                crate::tui_catalogue_text::text_for(
                     field.field.label_text(self.operation.catalogue()),
                     self.language,
                 )
@@ -2566,11 +2569,17 @@ mod language_rendering_tests {
             assert_eq!(metadata.field.id, FieldId::Awaiting);
             assert_eq!(
                 form.field_label_for(&form.fields[form.selected]),
-                metadata::text_for(metadata.field.label_text(OperationId::ThreadList), language)
+                crate::tui_catalogue_text::text_for(
+                    metadata.field.label_text(OperationId::ThreadList),
+                    language
+                )
             );
             assert!(
-                !metadata::text_for(metadata.field.help_text(OperationId::ThreadList), language)
-                    .is_empty()
+                !crate::tui_catalogue_text::text_for(
+                    metadata.field.help_text(OperationId::ThreadList),
+                    language
+                )
+                .is_empty()
             );
             let Command::ThreadList(args) = form.command(Path::new("/")).unwrap() else {
                 panic!("thread list command");
