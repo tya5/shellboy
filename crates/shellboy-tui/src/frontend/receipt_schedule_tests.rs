@@ -151,7 +151,7 @@ async fn shutdown_finishes_a_seeded_receipt_batch_with_capacity() {
     assert_eq!(rx.try_iter().count(), BATCH_LIMIT);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn priority_quit_and_one_force_do_not_require_a_seeded_receipt_batch_to_finish() {
     use crate::ui_action::UiAction;
     use shellboy_protocol::startup::UiLanguage;
@@ -185,22 +185,30 @@ async fn priority_quit_and_one_force_do_not_require_a_seeded_receipt_batch_to_fi
             UiLanguage::En,
         );
         let choose_force = async {
-            loop {
-                while let Ok(update) = rx.try_recv() {
-                    if matches!(
-                        update,
-                        UiUpdate::ShutdownProgress {
-                            force_available: true,
-                            ..
-                        }
-                    ) {
-                        send.try_send(UiAction::ForceQuit).unwrap();
-                        return;
+            // Let the initial grace tick enqueue progress while the reserve is
+            // full. Drain its predecessors without advancing the batch timer.
+            tokio::time::sleep(Duration::from_millis(2)).await;
+            for _ in 0..=CRITICAL_LIMIT + 1 {
+                out.flush();
+                let update = rx
+                    .try_recv()
+                    .expect("queued shutdown progress or predecessor");
+                if matches!(
+                    update,
+                    UiUpdate::ShutdownProgress {
+                        force_available: true,
+                        ..
                     }
-                    assert!(!matches!(update, UiUpdate::Shutdown));
+                ) {
+                    send.try_send(UiAction::ForceQuit).unwrap();
+                    return;
                 }
-                tokio::task::yield_now().await;
+                assert!(!matches!(
+                    update,
+                    UiUpdate::Shutdown | UiUpdate::Receipt { .. }
+                ));
             }
+            panic!("initial force choice was not delivered");
         };
         let deadline = Deadline::new("one explicit force with a full reserve");
         tokio::select! {
