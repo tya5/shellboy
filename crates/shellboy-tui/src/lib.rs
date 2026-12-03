@@ -7,6 +7,7 @@ pub mod admission;
 pub mod branch_marker;
 #[path = "presentation/compaction_marker.rs"]
 pub mod compaction_marker;
+pub mod composer;
 #[path = "frontend/display_header.rs"]
 pub mod display_header;
 #[path = "presentation/events.rs"]
