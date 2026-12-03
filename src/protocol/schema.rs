@@ -142,7 +142,9 @@ fn operation_result_schemas(
     opaque!("storage.collect");
     result!("config.get", ConfigGetResult);
     result!("docs.source.list", DocsSourceListResult);
+    result!("docs.source.get", DocsSourceGetResult);
     result!("docs.source.add", DocsSourceAddResult);
+    result!("docs.source.update", DocsSourceAddResult);
     result!("docs.source.remove", DocsSourceRemoveResult);
     result!("config.set", ConfigSetResult);
     result!("config.adopt", ConfigSetResult);

@@ -66,7 +66,11 @@ pub struct Config {
     pub ui: Ui,
     pub logging: Logging,
     pub recovery: Recovery,
-    pub docs: crate::docs::DocsConfig,
+    #[doc(hidden)]
+    pub docs: crate::docs::registry::RetiredDocs,
+    #[serde(skip)]
+    #[doc(hidden)]
+    pub docs_move: Option<crate::docs::registry::MoveReceipt>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

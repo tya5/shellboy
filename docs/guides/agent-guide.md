@@ -24,13 +24,11 @@ See the [User Guide](user-guide.md#bring-your-skills-mcp-servers-and-team-knowle
 Find registered skills with `docs search` and read only the one you need.
 Docs search finds sections containing all query words in any order; double quotes keep a phrase together.
 Call the configured MCP bridge through the shell without exposing its credentials,
-and select the team knowledge store with `rag --db`. `docs source` CLI commands
-work offline; IPC clients editing a running owner's selected config must use
-its [hash-checked Docs registry](docs.md#edit-the-running-owners-registry-over-ipc).
+and select the team knowledge store with `rag --db`. Use [the running owner's Docs registry](docs.md#register-a-folder) to manage custom folders with `docs source`. Without an owner, only bundled guides are available.
 
 ## Read this guide in the running environment
 
-Guides are bundled into the executable. System instructions point to `shellboy docs list` and search, so you can read only the documents you need. They work outside a repository cwd and require no owner, API, or configuration. The bundled catalogue is English. Queries are literal matches and are not translated automatically.
+Guides are bundled into the executable. System instructions point to `shellboy docs list` and search, so you can read only the documents you need. The bundled guides work outside a repository cwd and require no owner, API, or configuration. The bundled catalogue is English. Queries are literal matches and are not translated automatically.
 
 ```bash
 shellboy docs list

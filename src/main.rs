@@ -374,18 +374,15 @@ fn main() -> ExitCode {
         ))),
         Some(CliCommand::Docs {
             command: shellboy::docs::DocsCommand::Read(command),
-        }) => standalone_response(shellboy::docs::configured_response(
-            command,
-            cli.config.as_deref(),
-            &cwd,
-        )),
-        Some(CliCommand::Docs {
-            command: shellboy::docs::DocsCommand::Source { command },
-        }) => standalone_response(shellboy::docs::source_response(
-            command,
-            cli.config.as_deref(),
-            &cwd,
-        )),
+        }) => {
+            let data =
+                resolve_cli_data_dir(cli.data_dir.as_deref(), &PathEnvironment::current(), &cwd)
+                    .map_err(|error| ApiError::new(ErrorCode::ConfigInvalid, error.to_string()));
+            let caller = data.as_ref().ok().and_then(|data| origin(data));
+            standalone_response(
+                runtime.block_on(shellboy::docs::read_from_owner(command, data, caller)),
+            )
+        }
         Some(CliCommand::Startup(options)) => standalone_response(runtime.block_on(
             shellboy::startup::execute(options, cli.config, cli.data_dir, &cwd),
         )),

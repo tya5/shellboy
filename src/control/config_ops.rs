@@ -143,18 +143,41 @@ impl Control {
             })
     }
 
-    pub(super) async fn docs_source_list(
+    pub(super) async fn docs_source(
         &self,
+        command: crate::docs::SourceCommand,
         disconnected: CancellationToken,
     ) -> Result<Value, ApiError> {
-        let path = self.selected_config_path()?;
+        use crate::docs::{SourceCommand, registry};
+        let command = match command {
+            SourceCommand::Add { name, path } => {
+                let path = self
+                    .attachments
+                    .control_files()
+                    .execute(self.config_deadline(), disconnected, move || {
+                        registry::prepare_path(path)
+                    })
+                    .await?;
+                SourceCommand::Add { name, path }
+            }
+            SourceCommand::Update { name, path } => {
+                let path = self
+                    .attachments
+                    .control_files()
+                    .execute(self.config_deadline(), disconnected, move || {
+                        registry::prepare_path(path)
+                    })
+                    .await?;
+                SourceCommand::Update { name, path }
+            }
+            command => command,
+        };
         let result = self
-            .attachments
-            .control_files()
-            .execute(self.config_deadline(), disconnected, move || {
-                crate::docs::owner_source(crate::docs::SourceCommand::List, &path, None)
-            })
-            .await?;
+            .store
+            .database
+            .call(move |db| registry::command(db, command))
+            .await
+            .map_err(crate::app::storage_error)?;
         if serde_json::to_vec(&result).map_or(usize::MAX, |bytes| bytes.len())
             > MAX_READ_RESULT_BYTES
         {
@@ -164,22 +187,5 @@ impl Control {
             ));
         }
         Ok(result)
-    }
-
-    pub(super) async fn docs_source_write(
-        &self,
-        command: crate::docs::SourceCommand,
-        expected_hash: String,
-    ) -> Result<Value, ApiError> {
-        let path = self.selected_config_path()?;
-        let change_clock = self.change_clock.clone();
-        self.config_write_job(move || {
-            let result = crate::docs::owner_source(command, &path, Some(&expected_hash))?;
-            if result["written"] == true {
-                change_clock.record_config_changed();
-            }
-            Ok(result)
-        })
-        .await
     }
 }

@@ -1735,11 +1735,14 @@ fn busy_settings_file_keeps_old_contents_and_reports_sharing_conflict() {
 }
 
 #[tokio::test]
-async fn docs_registry_ipc_uses_selected_config_and_fences_stale_edits() {
+async fn docs_registry_imports_once_and_cli_uses_owner_not_toml() {
     use shellboy::{
         app::DataOwner,
         ipc,
-        protocol::{DocsSourceAddArgs, DocsSourceListArgs, DocsSourceRemoveArgs},
+        protocol::{
+            DocsSourceAddArgs, DocsSourceGetArgs, DocsSourceListArgs, DocsSourceRemoveArgs,
+            DocsSourceUpdateArgs,
+        },
     };
     crate::test_watchdog::watchdog("Docs registry over IPC", async {
         let root = tempfile::tempdir().unwrap();
@@ -1748,7 +1751,12 @@ async fn docs_registry_ipc_uses_selected_config_and_fences_stale_edits() {
         let guide = root.path().join("guide");
         std::fs::create_dir(&guide).unwrap();
         let guide = guide.canonicalize().unwrap();
-        std::fs::write(&selected, FULL).unwrap();
+        let legacy = format!(
+            "{FULL}\n[[docs.sources]]\nname = 'legacy'\npath = {}\n",
+            toml::Value::String(guide.to_str().unwrap().into())
+        );
+        std::fs::write(guide.join("guide.md"), "# Copied guide\n").unwrap();
+        std::fs::write(&selected, &legacy).unwrap();
         std::fs::write(&decoy, FULL).unwrap();
         let data = root.path().join("data");
         let owner = DataOwner::start(
@@ -1783,45 +1791,91 @@ async fn docs_registry_ipc_uses_selected_config_and_fences_stale_edits() {
         );
         let initial = initial.result.unwrap();
         crate::operation_result_schema::assert_result("docs.source.list", &initial);
-        assert_eq!(initial["items"], json!([]));
-        let hash = |value: &Value| value["content_hash"].as_str().unwrap().to_owned();
-        let name = "guide".repeat(900);
+        assert_eq!(initial["items"], json!([{"name":"legacy","path":guide}]));
+        let read = || async {
+            let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_shellboy"))
+                .kill_on_drop(true)
+                .arg("--data-dir")
+                .arg(&data)
+                .arg("--config")
+                .arg(&decoy)
+                .args(["docs", "get", "--id", "legacy/guide.md"])
+                .output()
+                .await
+                .unwrap();
+            serde_json::from_slice::<Value>(&output.stdout).unwrap()
+        };
+        assert_eq!(read().await["result"]["text"], "# Copied guide\n");
+        let name = "extra".to_owned();
         let add = Command::DocsSourceAdd(DocsSourceAddArgs {
             name: name.clone(),
             path: guide.to_str().unwrap().into(),
-            expected_hash: hash(&initial),
         });
         let added = call(add.clone(), None).await;
-        crate::operation_result_schema::assert_result(
-            "docs.source.add",
-            added.result.as_ref().unwrap(),
-        );
         assert_eq!(added.result.as_ref().unwrap()["written"], true);
         let replay = call(add, Some(added.operation_id.clone())).await;
         assert_eq!(replay.result, added.result);
-        let listed = list().await.result.unwrap();
-        assert_eq!(listed["items"], json!([{"name":name,"path":guide}]));
-        let remove = |expected_hash| {
-            Command::DocsSourceRemove(DocsSourceRemoveArgs {
+        let moved = root.path().join("new-root");
+        std::fs::create_dir(&moved).unwrap();
+        let moved = moved.canonicalize().unwrap();
+        let updated = call(
+            Command::DocsSourceUpdate(DocsSourceUpdateArgs {
                 name: name.clone(),
-                expected_hash,
-            })
-        };
-        let stale = call(remove(hash(&initial)), None).await.error.unwrap();
-        assert_eq!(stale.code, ErrorCode::OperationConflict);
-        let details = stale.details.unwrap();
-        assert_eq!(details["reason"], "expected_hash_changed");
-        assert_eq!(details["request_may_have_been_applied"], false);
-        assert_eq!(details["current"], hash(&listed));
-        assert_eq!(list().await.result.unwrap(), listed);
-        let removed = call(remove(hash(&listed)), None).await.result.unwrap();
+                path: moved.to_str().unwrap().into(),
+            }),
+            None,
+        )
+        .await
+        .result
+        .unwrap();
+        crate::operation_result_schema::assert_result("docs.source.update", &updated);
+        let got = call(Command::DocsSourceGet(DocsSourceGetArgs { name }), None)
+            .await
+            .result
+            .unwrap();
+        assert_eq!(got["source"]["path"], json!(moved));
+        let removed = call(
+            Command::DocsSourceRemove(DocsSourceRemoveArgs {
+                name: "legacy".into(),
+            }),
+            None,
+        )
+        .await
+        .result
+        .unwrap();
         crate::operation_result_schema::assert_result("docs.source.remove", &removed);
-        assert_eq!(removed["removed"], true);
-        assert_eq!(list().await.result.unwrap()["items"], json!([]));
+        assert_eq!(read().await["error"]["code"], "target_unavailable");
+        assert!(guide.join("guide.md").is_file());
+        assert_eq!(std::fs::read_to_string(&selected).unwrap(), legacy);
         assert_eq!(std::fs::read_to_string(&decoy).unwrap(), FULL);
+        let config = || call(Command::ConfigGet(shellboy::protocol::ConfigGetArgs {}), None);
+        assert_eq!(
+            config().await.result.unwrap()["docs_source_move"]["state"],
+            "moved_remove_from_config"
+        );
+        std::fs::write(&selected, legacy.replace("'legacy'", "'changed'")).unwrap();
+        assert_eq!(
+            config().await.result.unwrap()["docs_source_move"]["state"],
+            "changed_after_move"
+        );
+        assert_eq!(
+            call(Command::Status(Default::default()), None)
+                .await
+                .result
+                .unwrap()["docs_source_move"]["state"],
+            "changed_after_move"
+        );
+        assert_eq!(
+            list().await.result.unwrap()["items"],
+            json!([{"name":"extra","path":moved}])
+        );
         server.shutdown().await.unwrap();
         serving.await.unwrap();
         owner.shutdown().await.unwrap();
+        assert_eq!(
+            read().await["error"]["details"]["requested_sources"],
+            json!(["legacy"])
+        );
     })
     .await
     .unwrap();

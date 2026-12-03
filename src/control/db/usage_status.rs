@@ -26,11 +26,14 @@ impl Store {
         } else {
             "external"
         });
+        let config = self.config.clone();
         inspection_work(move || {
+            let docs_source_move = crate::config_edit::docs_move_notice(&config);
             let mut db = open_inspection(&path)?;
             observer.observe_inspection(&mut db, &kind, queued_at, requester, |db| {
                 let tx = db.transaction().map_err(sql_error)?;
-                let result = crate::status::snapshot(&tx, &args, &instance, &epoch)?;
+                let mut result = crate::status::snapshot(&tx, &args, &instance, &epoch)?;
+                result.docs_source_move = docs_source_move;
                 tx.commit().map_err(sql_error)?;
                 MutationResult::value(result)
             })

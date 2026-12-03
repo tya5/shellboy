@@ -25,7 +25,7 @@ cursor は版・条件・offset に束縛し、別条件や更新後の再利用
 ### Registry and browsing tree
 
 Docs has two inputs: the bundled English guides and named folder registrations
-in `config.toml`. Each `[[docs.sources]]` entry has a `name` and an absolute
+in the owner database. Each registration has a `name` and an absolute
 `path`; `shellboy` is reserved for the bundled guides. The registry records roots,
 not copies of documents. Removing a registration neither deletes the files nor
 changes a RAG index. An unavailable root is reported as an unavailable branch,
@@ -46,27 +46,23 @@ canonical target remains inside the registered artifact root.
 
 ### Registration through the owner
 
-The adopted owner protocol (#479) advertises `docs.source.registry` and exposes
-`docs.source.list`, `docs.source.add`, and `docs.source.remove`. These operations
-use only the running owner's selected configuration, including an explicit
-startup `--config`. No request can override that path, and an owner with no
-selected file refuses rather than falling back. The standalone Docs CLI remains
-available for ownerless use.
+The owner advertises `docs.source.registry` and exposes `docs.source.list`,
+`docs.source.get`, `docs.source.add`, `docs.source.update`, and `docs.source.remove`.
+The database writer alone mutates the global registry. Mutations use owner
+receipts and existing name and path validation. A read holds no registry lock
+while browsing source files. Offline browsing uses only the bundled catalogue.
 
-List returns `items` and the selected file's `content_hash` without a mutation
-receipt. Add requires a `name`, absolute `path`, and `expected_hash`; remove
-requires a `name` and `expected_hash`. Clients read the hash from the same owner
-before editing. Mutations use ordinary owner receipts, the existing Docs
-registry validation, and the same serialized config writer as `config.set`.
-The writer fences replacement against the expected hash. A stale hash returns
-`operation_conflict` with `reason: expected_hash_changed`, the current hash, and
-`request_may_have_been_applied: false`; read again and review before submitting
-with a new operation ID.
+Migration `next_docs_registry` adds the registration table (one row per name,
+in registration order) and a singleton move receipt. After opening and validating
+the database, under the owner lock and before Ready, startup writes registrations
+and the receipt in one transaction from the already selected TOML snapshot.
+Startup never rewrites that file. Later keys are diagnostic only; user removal
+from the registry survives restart. No workers, events, or dependencies are added.
 
 ### Search continuation and resource limits
 
 Offline Docs search matches all query terms within a single top-level ATX section. It scans bundled guides
-first, then registered roots in configuration order and entries in path order.
+first, then registered roots in registration order and entries in path order.
 Results are not globally ranked across pages. Continue using `next_cursor` with
 the same query, parent, and selected sources; page size may change. A page may be
 empty and still have a continuation, and the cursor is omitted at the end.

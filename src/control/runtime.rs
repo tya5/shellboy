@@ -575,21 +575,41 @@ impl Control {
                 self.config_write(Some(args.expected_hash), None, caller.as_ref())
                     .await
             }
-            Command::DocsSourceList(_) => self.docs_source_list(disconnected).await,
+            Command::DocsSourceList(_) => {
+                self.docs_source(crate::docs::SourceCommand::List, disconnected)
+                    .await
+            }
+            Command::DocsSourceGet(args) => {
+                self.docs_source(
+                    crate::docs::SourceCommand::Get { name: args.name },
+                    disconnected,
+                )
+                .await
+            }
             Command::DocsSourceAdd(args) => {
-                self.docs_source_write(
+                self.docs_source(
                     crate::docs::SourceCommand::Add {
                         name: args.name,
                         path: args.path.into(),
                     },
-                    args.expected_hash,
+                    CancellationToken::new(),
+                )
+                .await
+            }
+            Command::DocsSourceUpdate(args) => {
+                self.docs_source(
+                    crate::docs::SourceCommand::Update {
+                        name: args.name,
+                        path: args.path.into(),
+                    },
+                    CancellationToken::new(),
                 )
                 .await
             }
             Command::DocsSourceRemove(args) => {
-                self.docs_source_write(
+                self.docs_source(
                     crate::docs::SourceCommand::Remove { name: args.name },
-                    args.expected_hash,
+                    CancellationToken::new(),
                 )
                 .await
             }

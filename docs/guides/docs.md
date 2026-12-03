@@ -28,24 +28,15 @@ shellboy docs source remove --name team
 
 If configuration is broken, `docs list --source shellboy` and bundled guide IDs still work.
 
-Registrations are `[[docs.sources]]` entries with a name and an absolute path. A folder is a menu category, and every `.md` file is a guide. The first heading supplies the title (the filename is the fallback); the first paragraph supplies the summary. There is no frontmatter or special filename. `shellboy` is reserved for the bundled guides. Adding the same name and path is a no-op; use `update` to move it. An unavailable folder remains visible as an unavailable branch. Remove only unregisters the folder; it does not delete files or change a RAG index.
+Registrations are global to one owner and store a name and an absolute path. A folder is a menu category, and every `.md` file is a guide. The first heading supplies the title (the filename is the fallback); the first paragraph supplies the summary. There is no frontmatter or special filename. `shellboy` is reserved for the bundled guides. Adding the same name and path is a no-op; use `update` to move it. An unavailable folder remains visible as an unavailable branch. Remove only unregisters the folder; it does not delete files or change a RAG index.
 
 ### Edit the running owner's registry over IPC
 
-The `docs source` CLI above works without an owner and edits the local config it
-selects. An IPC client can instead use a running owner advertising
-`docs.source.registry`. These calls use the config the owner selected at startup,
-including `--config FILE`; they accept no config-path override and refuse if
-there is no selected config file.
+The CLI and IPC both use the running owner's registry for the selected `--data-dir`. `docs.source.list` returns `items`; `docs.source.get` takes a `name`. Add and update take a name and absolute path over IPC; remove takes a name. Mutations have operation receipts. If the write reply is lost, look up its receipt on the same owner before issuing another edit.
 
-1. Call `docs.source.list` on that owner; keep its `items` and `content_hash`.
-2. Call `docs.source.add` with `name`, an absolute `path`, and `expected_hash`
-   from list, or `docs.source.remove` with `name` and `expected_hash`. These
-   are receipt-backed owner writes. There is no IPC `update` operation.
-3. On `operation_conflict` with `reason: expected_hash_changed` and
-   `request_may_have_been_applied: false`, list again and review the change before
-   submitting a new edit. If the write reply is lost, look up its receipt on the
-   same owner instead of issuing a second edit under a fresh ID.
+With no owner running, browse and search show bundled guides only and flag custom sources as unavailable. An explicit custom source request names the unavailable source; there is no fallback to the configuration file.
+
+On first startup after upgrading, each owner copies its selected file's old `[[docs.sources]]` into its database. It never edits the file. `status` and `config get` identify the old key while it is present. Remove it by hand after the move. Later changes to the key, or a legacy key in a different selected file, are not applied. Use `docs source` to make changes instead.
 
 ## Search by keyword
 

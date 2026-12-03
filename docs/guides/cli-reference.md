@@ -27,7 +27,7 @@ shellboy docs index --source shellboy --dry-run
 shellboy rag search --scope history --query 'recovery' --mode keyword
 ```
 
-`startup` reads only allowlisted stage fields from the owner log, bounded to 16 MiB across at most 64 current/rotated files; its `records_may_be_missing` warning means absent records are not zero. `docs` reads same-version English guides embedded in the executable without an API; configured folders add their own Markdown without translation. `rag` searches registered documents, guides, and explicitly selected history scopes without starting a generative model. The standalone `docs source` commands are distinct from the [owner Docs registry over IPC](docs.md#edit-the-running-owners-registry-over-ipc). Standalone JSON has no owner operation_id; `--operation-id` is ignored. RAG partial failures return `ok:false` alongside partial results; inspect per-scope errors.
+`startup` reads only allowlisted stage fields from the owner log, bounded to 16 MiB across at most 64 current/rotated files; its `records_may_be_missing` warning means absent records are not zero. `docs` reads same-version English guides embedded in the executable without an API; configured folders add their own Markdown without translation. `rag` searches registered documents, guides, and explicitly selected history scopes without starting a generative model. The `docs source` commands use the [running owner's registry over IPC](docs.md#edit-the-running-owners-registry-over-ipc). Standalone JSON has no owner operation_id; `--operation-id` is ignored. RAG partial failures return `ok:false` alongside partial results; inspect per-scope errors.
 
 ## Common syntax and connection
 
@@ -79,7 +79,7 @@ it is absent or null. Do not mistake a bounded observation for a complete list.
 | Owner RPCs such as `status`, `thread list`, `thread export`, `message send`, `wait`, and `shutdown`; also `exec` and `chat` | An owner must already be running. These commands do not start one. |
 | `config get/set`, `credentials set/clear`, `connection test` | A running owner must be present. These operate through that owner and reject `--config` rather than selecting another file. |
 | `docs list/get/search`, `docs index`, `startup`, `rag`, `protocol schema`, `config init/check`, `thread request` | Standalone; no running owner needed. `thread request` inspects the saved database directly. |
-| `docs source list/get/add/update/remove` | Standalone CLI; reads or edits the selected configuration file. The separate `docs.source.*` protocol operations require an owner and use its configuration file. |
+| `docs source list/get/add/update/remove` | Reads or edits the running owner's global Docs registry; never edits the configuration file. |
 | `storage check`, `storage vacuum` | Standalone maintenance; the owner must be stopped so the command can acquire the data-directory lock. Vacuum also refuses invocation from inside Shellboy. |
 | `serve`, `shellboy` with no subcommand | `serve` starts an owner and requires an explicit `--data-dir`; it cannot claim one already locked. The native TUI attaches to an existing owner or starts detached `serve` only on confirmed absence. |
 

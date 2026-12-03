@@ -149,7 +149,7 @@ shellboy config set --expected-hash HASH --set default_model=my-model
 - **At creation:** `default_connection` and `default_model` supply defaults for new root Threads; existing Threads keep their selections.
 - **Next Run:** conversation connection definitions apply to the next Run, even when embedding uses the same name. Already-started Runs keep their connection generation.
 - **Next Turn:** `extra_instructions` applies to the next fresh Turn, not a continuation or retry.
-- **At start:** startup settings and the embedding consumer's own copy of its connection definition still require [reopening the relevant process](#decide-whether-to-reopen-the-tui-or-restart-the-owner). `config get` reports that copy separately in `embedding_connection`, with redacted values and its own `field_state`. **At save:** Docs sources keep their separate registry behavior.
+- **At start:** startup settings and the embedding consumer's own copy of its connection definition still require [reopening the relevant process](#decide-whether-to-reopen-the-tui-or-restart-the-owner). `config get` reports that copy separately in `embedding_connection`, with redacted values and its own `field_state`.
 - **Credentials stay out of `config.toml`.** Use the environment, or the stored key above. `config get` never returns the value of `headers`, `extra_headers`,
   `extra_body` or `shell.env`, only names, and hides any credential-looking `base_url` path part or name. Each
   hidden field is listed in `redacted_fields`. `api_key_env` takes a variable name; a value that looks like a
@@ -1053,3 +1053,9 @@ Chat Completions `finish_reason = length`, and Anthropic Messages
 `stop_reason = max_tokens` on an incomplete response. Other incomplete reasons,
 context-window limits, refusals/filters, missing reasons and transport/EOF
 failures are not inferred to be output-limit errors.
+
+## Docs source registrations
+
+Manage folders with [the running owner's `docs source` commands](docs.md#register-a-folder), not `config set`. On first startup after upgrading, the owner copies legacy `[[docs.sources]]` from its selected file into its database without editing the file. If two owners share a file, each copies independently.
+
+In `status` and `config get`, `docs_source_move.state: moved_remove_from_config` means the entries were moved and you can remove the old key by hand. `changed_after_move` means the current entries were not applied; use `docs source` commands instead. Removing an owner registration or selecting another configuration does not trigger a new import.

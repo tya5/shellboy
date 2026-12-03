@@ -562,14 +562,6 @@ fn is_config_content_hash(hash: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
-fn validate_docs_config_hash(hash: &str) -> Result<(), ApiError> {
-    if !is_config_content_hash(hash) {
-        return Err(invalid(
-            "expected_hash must be a configuration content_hash",
-        ));
-    }
-    Ok(())
-}
 impl ValidateArgument for ConfigSetArgs {
     fn validate(&self) -> Result<(), ApiError> {
         if self
@@ -1470,15 +1462,14 @@ impl Validate for Command {
                 Ok(())
             }
             Self::StorageStatus(_) | Self::StorageCollect(_) | Self::ConfigGet(_) => Ok(()),
-            Self::DocsSourceList(_) => Ok(()),
-            Self::DocsSourceAdd(a) => {
-                validate_docs_config_hash(&a.expected_hash)?;
-                if !std::path::Path::new(&a.path).is_absolute() {
+            Self::DocsSourceList(_) | Self::DocsSourceGet(_) | Self::DocsSourceRemove(_) => Ok(()),
+            Self::DocsSourceAdd(DocsSourceAddArgs { path, .. })
+            | Self::DocsSourceUpdate(DocsSourceUpdateArgs { path, .. }) => {
+                if !std::path::Path::new(path).is_absolute() {
                     return Err(invalid("Docs source path must be absolute"));
                 }
                 Ok(())
             }
-            Self::DocsSourceRemove(a) => validate_docs_config_hash(&a.expected_hash),
             Self::ConfigSet(a) => a.validate(),
             Self::ConfigAdopt(a) => {
                 if !is_config_content_hash(&a.expected_hash) {

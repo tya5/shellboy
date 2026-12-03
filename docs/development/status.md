@@ -51,3 +51,7 @@ Earlier checkpoints and branches are in the [development history](status-history
 `message list` can select open duties or terminal asks in a received inbox.
 Rows use the saved reply facts returned by `message get`. The wire change is
 numbered at landing. See the [validation record](../validation/acceptance.md#received-asks-by-reply-state-520).
+
+## Owner Docs registry (#553 step 1)
+
+The running owner stores global Docs registrations. Startup copies legacy TOML entries and the receipt together without changing the file. See [acceptance](../validation/acceptance.md#owner-docs-registry-553-step-1). Instruction migration and launch-scoped registrations are separate steps.

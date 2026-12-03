@@ -242,8 +242,12 @@ pub enum Command {
     ConfigAdopt(ConfigAdoptArgs),
     #[serde(rename = "docs.source.list")]
     DocsSourceList(DocsSourceListArgs),
+    #[serde(rename = "docs.source.get")]
+    DocsSourceGet(DocsSourceGetArgs),
     #[serde(rename = "docs.source.add")]
     DocsSourceAdd(DocsSourceAddArgs),
+    #[serde(rename = "docs.source.update")]
+    DocsSourceUpdate(DocsSourceUpdateArgs),
     #[serde(rename = "docs.source.remove")]
     DocsSourceRemove(DocsSourceRemoveArgs),
     #[serde(rename = "credentials.set")]
@@ -372,7 +376,9 @@ impl Command {
             Self::ConfigGet(_) => "config.get",
             Self::ConfigSet(_) => "config.set",
             Self::ConfigAdopt(_) => "config.adopt",
+            Self::DocsSourceGet(_) => "docs.source.get",
             Self::DocsSourceList(_) => "docs.source.list",
+            Self::DocsSourceUpdate(_) => "docs.source.update",
             Self::DocsSourceAdd(_) => "docs.source.add",
             Self::DocsSourceRemove(_) => "docs.source.remove",
             Self::CredentialsSet(_) => "credentials.set",
@@ -454,6 +460,7 @@ impl Command {
             | Self::IndexPreview(_)
             | Self::StorageStatus(_)
             | Self::ConnectionTest(_)
+            | Self::DocsSourceGet(_)
             | Self::DocsSourceList(_)
             | Self::ConfigGet(_) => true,
             Self::DraftImage(_) => false,
@@ -490,6 +497,7 @@ impl Command {
             | Self::IndexShrink(_)
             | Self::IndexRemove(_)
             | Self::StorageCollect(_)
+            | Self::DocsSourceUpdate(_)
             | Self::DocsSourceAdd(_)
             | Self::DocsSourceRemove(_)
             | Self::ConfigSet(_)

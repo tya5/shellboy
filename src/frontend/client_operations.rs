@@ -58,12 +58,6 @@ pub(super) async fn execute(
     operation: ClientOperation,
     context: ClientContext,
 ) -> Result<Value, ApiError> {
-    if let ClientOperation::Docs(command) = operation {
-        return super::presentation_work(move || {
-            crate::docs::configured_response(command, context.config_path.as_deref(), &context.cwd)
-        })
-        .await;
-    }
     if !context.cwd.is_absolute() {
         return Err(ApiError::new(
             ErrorCode::InvalidArgument,
@@ -72,7 +66,9 @@ pub(super) async fn execute(
     }
     let data = absolute(&context.data_dir, &context.cwd);
     match operation {
-        ClientOperation::Docs(_) => unreachable!("documentation handled without path I/O"),
+        ClientOperation::Docs(command) => {
+            Ok(crate::docs::read_from_owner(command, Ok(data), None).await)
+        }
         ClientOperation::Config(command) => Ok(envelope(
             crate::config_setup::execute(command, context.config_path, Some(data), &context.cwd)
                 .await,

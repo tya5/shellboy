@@ -111,7 +111,8 @@ fn fields(config: &Config) -> BTreeMap<String, Leaf> {
         ui,
         logging,
         recovery,
-        docs,
+        docs: _,
+        docs_move: _,
     } = config;
     let mut out = Fields::default();
     out.plain(&["data_dir"], data_dir);
@@ -135,7 +136,6 @@ fn fields(config: &Config) -> BTreeMap<String, Leaf> {
     out.section("ui", ui);
     out.section("logging", logging);
     out.section("recovery", recovery);
-    out.plain(&["docs", "sources"], &docs.sources);
     out.0
 }
 fn connection_fields(out: &mut Fields, name: &str, connection: &Connection) {
@@ -440,6 +440,14 @@ pub(crate) fn parse_file(bytes: &[u8], path: &Path) -> Result<Config, String> {
     Ok(config)
 }
 
+pub(crate) fn docs_move_notice(startup: &Config) -> Option<crate::docs::registry::MoveNotice> {
+    let receipt = startup.docs_move.as_ref()?;
+    let path = &startup.source.as_ref()?.path;
+    let state = read_state(path).ok()?;
+    let saved = parse_file(&state.bytes, path).ok()?;
+    receipt.notice(path, &saved.docs)
+}
+
 /// The `config.get` result. Blocking; `loaded` is what the owner parsed at startup.
 pub fn read(startup: &Config) -> Result<Value, ApiError> {
     let loaded = &startup.current();
@@ -522,6 +530,7 @@ pub fn read(startup: &Config) -> Result<Value, ApiError> {
     let file_sources = parsed.as_ref().map_or(Value::Null, key_sources);
     Ok(json!({
         "config_path": source.path,
+        "docs_source_move": parsed.as_ref().ok().and_then(|saved| startup.docs_move.as_ref()?.notice(&source.path, &saved.docs)),
         "loaded": {
             "present": source.present,
             "content_hash": loaded_hash,
@@ -775,7 +784,7 @@ fn apply_runtime(
         effective_fields = fields(&effective);
         effective_names = changed_names(&owner_fields, &effective_fields);
         if plan.is_none() {
-            effective_names.retain(|name| name != "data_dir" && name != "docs.sources");
+            effective_names.retain(|name| name != "data_dir");
         }
         candidate = Some(effective);
     }
@@ -942,7 +951,6 @@ fn applies_at(name: &str) -> ConfigAppliesAt {
     match name {
         "default_connection" | "default_model" => Creation,
         "extra_instructions" => NextTurn,
-        "docs.sources" => Save,
         "connections" => NextRun,
         _ if name.starts_with("connections.") => NextRun,
         _ => Start,
@@ -1460,6 +1468,12 @@ fn parse_edits(changes: &[ConfigChange]) -> Result<Vec<ParsedEdit<'_>>, ApiError
                 .iter()
                 .map(|key| key.get().to_owned())
                 .collect();
+            if path.first().is_some_and(|part| part == "docs") {
+                return Err(change_error(
+                    index,
+                    "Use shellboy docs source commands to change Docs registrations",
+                ));
+            }
             Ok(ParsedEdit {
                 index,
                 name: field_name(&path),

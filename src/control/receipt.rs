@@ -513,6 +513,7 @@ pub(super) fn runtime_preflight(request: &Request) -> Result<()> {
             | Command::IndexShrink(_)
             | Command::IndexRemove(_)
             | Command::StorageCollect(_)
+            | Command::DocsSourceUpdate(_)
             | Command::DocsSourceAdd(_)
             | Command::DocsSourceRemove(_)
             | Command::ConfigSet(_)

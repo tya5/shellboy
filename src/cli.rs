@@ -2289,6 +2289,44 @@ impl Cli {
                 turn_id: a.turn_id,
                 include_children: a.include_children,
             }),
+            CliCommand::Docs {
+                command: crate::docs::DocsCommand::Source { command },
+            } => {
+                use crate::docs::SourceCommand;
+                let path_arg = |path: PathBuf| {
+                    startup_cwd
+                        .join(path)
+                        .into_os_string()
+                        .into_string()
+                        .map_err(|_| {
+                            ApiError::new(
+                                ErrorCode::InvalidArgument,
+                                "Docs source path must be UTF-8",
+                            )
+                        })
+                };
+                match command {
+                    SourceCommand::List => C::DocsSourceList(wire::DocsSourceListArgs {}),
+                    SourceCommand::Get { name } => {
+                        C::DocsSourceGet(wire::DocsSourceGetArgs { name })
+                    }
+                    SourceCommand::Add { name, path } => {
+                        C::DocsSourceAdd(wire::DocsSourceAddArgs {
+                            name,
+                            path: path_arg(path)?,
+                        })
+                    }
+                    SourceCommand::Update { name, path } => {
+                        C::DocsSourceUpdate(wire::DocsSourceUpdateArgs {
+                            name,
+                            path: path_arg(path)?,
+                        })
+                    }
+                    SourceCommand::Remove { name } => {
+                        C::DocsSourceRemove(wire::DocsSourceRemoveArgs { name })
+                    }
+                }
+            }
             CliCommand::Serve
             | CliCommand::Shutdown
             | CliCommand::Chat(_)

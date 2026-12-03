@@ -12,9 +12,9 @@ The [adopted Docs sources design](docs-and-rag-spec.md#adopted-docs-sources)
 owns the current registry, browse tree, pagination, and owner protocol contracts.
 `src/docs.rs` owns the bundled catalogue, `src/docs/sources.rs` the registered
 folder view, and `src/docs/index.rs` the explicit handoff to generic RAG.
-Standalone Docs browse and search do not run through owner IPC. Standalone
-commands ignore `--operation-id`; the adopted typed Docs owner operations are
-for registry access only.
+Docs browse and search read the custom registry over owner IPC and read the
+folders locally. Browsing bundled guides requires no owner. The typed Docs
+owner operations are for registry access only.
 
 `src/rag/mod.rs` は standalone `RagOptions` (clap Args、内部subcommand)、
 `pub async fn execute(options: RagOptions, config: Option<PathBuf>,

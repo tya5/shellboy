@@ -1,5 +1,8 @@
 //! Owner-independent product documentation.
 mod index;
+#[doc(hidden)]
+pub mod registry;
+
 mod sources;
 use crate::{
     digest::sha256_hex as hash,
@@ -11,8 +14,100 @@ pub use index::execute as index;
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-pub(crate) use sources::owner_source;
-pub use sources::{DocsConfig, Registration, SourceCommand, configured_response, source_response};
+pub use sources::{Registration, SourceCommand};
+
+async fn owner_rows(
+    data: &std::path::Path,
+    origin: Option<crate::protocol::Origin>,
+) -> Result<Option<Vec<Registration>>, ApiError> {
+    use crate::protocol::{Command, DocsSourceListArgs, DocsSourceListResult};
+    match crate::ipc::call(
+        data,
+        Command::DocsSourceList(DocsSourceListArgs {}),
+        None,
+        origin,
+    )
+    .await
+    {
+        Err(error) if error.code == ErrorCode::AppNotRunning => Ok(None),
+        Err(error) => Err(error),
+        Ok(response) => {
+            if let Some(error) = response.error {
+                return Err(error);
+            }
+            response
+                .result
+                .and_then(|result| serde_json::from_value::<DocsSourceListResult>(result).ok())
+                .map(|result| Some(result.items))
+                .ok_or_else(|| {
+                    ApiError::new(
+                        ErrorCode::InvalidState,
+                        "Invalid owner Docs registry response",
+                    )
+                })
+        }
+    }
+}
+
+fn unavailable(names: Vec<String>) -> ApiError {
+    ApiError::new(
+        ErrorCode::AppNotRunning,
+        "Custom Docs sources need a running owner",
+    )
+    .details(json!({"custom_sources":"owner_unavailable", "requested_sources": names}))
+}
+
+pub async fn read_from_owner(
+    command: DocsRead,
+    data: Result<std::path::PathBuf, ApiError>,
+    origin: Option<crate::protocol::Origin>,
+) -> Value {
+    let result = async {
+        if sources::bundled_only(&command) {
+            return sources::browse(command, &[], None);
+        }
+        let data = data?;
+        let rows = owner_rows(&data, origin).await?;
+        if rows.is_none() {
+            let (id, filters) = match &command {
+                DocsRead::Get { id, sources, .. } => (Some(id.as_str()), sources),
+                DocsRead::List {
+                    parent, sources, ..
+                }
+                | DocsRead::Search {
+                    parent, sources, ..
+                } => (parent.as_deref(), sources),
+            };
+            let mut names = filters
+                .iter()
+                .filter(|name| name.as_str() != "shellboy")
+                .cloned()
+                .collect::<Vec<_>>();
+            if let Some(name) = id
+                .filter(|id| !sources::is_bundled(id))
+                .and_then(|id| id.split('/').next())
+            {
+                if !names.iter().any(|existing| existing == name) {
+                    names.push(name.into());
+                }
+            }
+            if !names.is_empty() {
+                return Err(unavailable(names));
+            }
+        }
+        let offline = rows.is_none();
+        let mut result = crate::presentation::work(move || {
+            sources::browse(command, &rows.unwrap_or_default(), Some(&data))
+        })
+        .await??;
+        if offline {
+            result["custom_sources"] = json!("owner_unavailable");
+        }
+        Ok(result)
+    }
+    .await;
+    sources::envelope(result)
+}
 
 #[derive(Debug, Clone, Subcommand)]
 pub enum DocsCommand {
@@ -29,7 +124,7 @@ pub enum DocsCommand {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Manage registered guide folders in config.toml.
+    /// Manage guide folders registered with the running owner.
     Source {
         #[command(subcommand)]
         command: SourceCommand,
@@ -546,7 +641,7 @@ mod tests {
             | DocsRead::Get { sources, .. }
             | DocsRead::Search { sources, .. } => sources.push("shellboy".into()),
         }
-        let response = configured_response(command, None, std::path::Path::new("."));
+        let response = sources::envelope(sources::browse(command, &[], None));
         if response["ok"] == true {
             Ok(response["result"].clone())
         } else {
