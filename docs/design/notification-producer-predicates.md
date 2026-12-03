@@ -98,8 +98,12 @@ GC source may add only indexed marked-node event protection alongside existing
 root protection; no broader deletion, CASCADE, SET NULL or actual cleanup authority.
 
 Adopted public scope: five closed facts, optional existing-history descriptor,
-2048-byte pre-materialization bound, ID256, whole descriptor accounting before
-receipt encoding and final8MiB response; typed body4MiB remains separate. No raw
+2048-byte pre-materialization bound (except `turn_started` below), ID256,
+whole descriptor accounting before receipt encoding and final8MiB response;
+typed body4MiB remains separate. The `turn_started` snapshot owns its optional
+client `input_operation_id` (1024 UTF-8 bytes). Only that fact has an encoded
+bound sized for six-byte JSON escapes; the event change and live facts project
+the same ID. History reads the snapshot through the canonical node link. No raw
 body, arguments or changed setting values published. Required finite controls:
 old NULL/unknown, delivery deletion, fork/retry marker immutability, GC protection,
 fresh/upgrade SQL convergence, secret sentinels and encoded boundary +/-1.

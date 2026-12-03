@@ -833,6 +833,11 @@ pub struct EventCursor {
 }
 pub(crate) const MAX_OPAQUE_TOKEN_BYTES: usize = 1024;
 
+pub(crate) const MAX_NOTIFICATION_SNAPSHOT_BYTES: usize = 2048;
+// A Turn-start ID can need six bytes of JSON escape per input byte.
+pub(crate) const MAX_TURN_STARTED_SNAPSHOT_BYTES: usize =
+    6 * MAX_OPAQUE_TOKEN_BYTES + r#"{"kind":"turn_started","input_operation_id":""}"#.len();
+
 impl EventCursor {
     pub fn encode(&self) -> String {
         URL_SAFE_NO_PAD.encode(serde_json::to_vec(self).expect("event cursor serializes"))

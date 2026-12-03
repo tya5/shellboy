@@ -1,7 +1,7 @@
 //! Durable admission and terminal observation serialize on the existing DB worker.
 use super::*;
 use rusqlite::OptionalExtension;
-const NONTERMINAL: &str = "SELECT json_extract(e.payload_ref_json,'$.change.input_operation_id') FROM model_attempt a JOIN turn u ON u.id=a.turn_id JOIN thread t ON t.id=u.thread_id LEFT JOIN event e ON e.id=u.id WHERE a.id=?1 AND t.id=?2 AND a.state IN ('preparing','inflight') AND t.deleted_at IS NULL";
+const NONTERMINAL: &str = "SELECT CASE WHEN e.kind='context_changed' AND octet_length(e.semantic_json)<=?3 THEN e.semantic_json END FROM model_attempt a JOIN turn u ON u.id=a.turn_id JOIN thread t ON t.id=u.thread_id LEFT JOIN event e ON e.id=u.id WHERE a.id=?1 AND t.id=?2 AND a.state IN ('preparing','inflight') AND t.deleted_at IS NULL";
 const TERMINAL: &str = "SELECT EXISTS(SELECT 1 FROM model_attempt a JOIN turn u ON u.id=a.turn_id WHERE a.id=?1 AND u.thread_id=?2 AND a.state IN ('completed','failed','incomplete','cancelled'))";
 impl Control {
     pub(super) async fn admit_live_stream<'a>(
@@ -20,12 +20,22 @@ impl Control {
             .store
             .database
             .call(move |db| {
-                let input_operation_id = db
-                    .query_row(NONTERMINAL, rusqlite::params![a, t], |r| {
-                        r.get::<_, Option<String>>(0)
-                    })
+                let semantic = db
+                    .query_row(
+                        NONTERMINAL,
+                        rusqlite::params![
+                            a,
+                            t,
+                            crate::protocol::MAX_TURN_STARTED_SNAPSHOT_BYTES as i64
+                        ],
+                        |r| r.get::<_, Option<String>>(0),
+                    )
                     .optional()?;
-                if let Some(input_operation_id) = input_operation_id {
+                if let Some(semantic) = semantic {
+                    let input_operation_id = semantic
+                        .as_deref()
+                        .and_then(crate::history::notification::decode)
+                        .and_then(|fact| fact["input_operation_id"].as_str().map(str::to_owned));
                     clock.admit_live(&t, &a, &token, &alive, boundary, input_operation_id);
                 }
                 Ok(())
