@@ -2143,7 +2143,7 @@ fn open_at_startup(
     trace: &std::cell::RefCell<StartupDbTrace<'_>>,
     clean_shutdown: bool,
 ) -> Result<Connection, StorageError> {
-    use crate::app::startup_stage::Unit;
+    use crate::app::startup_stage::{ForeignKeys, Unit};
     use crate::shared::startup::StartupStage;
     let publisher = trace.borrow().progress.and_then(|p| p.publisher.clone());
     register_vec()?;
@@ -2170,6 +2170,14 @@ fn open_at_startup(
         .next(StartupStage::DatabaseValidate, None);
     let version = schema_version(&connection)?;
     validate_ledger(&connection, version)?;
+    if let Some(publisher) = &publisher {
+        let count = if version == 0 {
+            0
+        } else {
+            migrate::pending(version).count()
+        };
+        publisher.pending_migrations(u32::try_from(count).expect("migration registry fits u32"));
+    }
     if !clean_shutdown && version > 0 {
         // Check the inherited schema before journal-mode changes or migration
         // writes can obscure damage. The pending FK check still follows upgrades.
@@ -2266,6 +2274,13 @@ fn open_at_startup(
     )?;
     validate_schema(&connection)?;
     let migration_pending = migration_integrity::pending(&connection)?;
+    if let Some(publisher) = &publisher {
+        publisher.foreign_keys(match migration_pending.as_ref() {
+            None | Some(migration_integrity::Check::Skip) => ForeignKeys::None,
+            Some(migration_integrity::Check::Tables(_)) => ForeignKeys::Scoped,
+            Some(migration_integrity::Check::Full) => ForeignKeys::Full,
+        });
+    }
     if let Some(scope) = &migration_pending
         && !matches!(scope, migration_integrity::Check::Skip)
     {

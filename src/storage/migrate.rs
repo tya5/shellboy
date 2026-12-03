@@ -455,16 +455,19 @@ pub(super) const MIGRATIONS: &[Migration] = &[
     },
 ];
 
+pub(super) fn pending(version: i64) -> impl Iterator<Item = &'static Migration> {
+    MIGRATIONS
+        .iter()
+        .filter(move |migration| migration.version > version)
+}
+
 pub(super) fn run(
     connection: &mut Connection,
     version: i64,
     report: &dyn Fn(i64, i64),
     validation: &dyn Fn(),
 ) -> Result<(), StorageError> {
-    for migration in MIGRATIONS
-        .iter()
-        .filter(|migration| migration.version > version)
-    {
+    for migration in pending(version) {
         report(migration.version - version, super::SCHEMA_VERSION - version);
         let apply = |connection: &mut Connection| -> Result<(), StorageError> {
             let transaction =

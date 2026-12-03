@@ -824,6 +824,17 @@ Status timing does not affect activity_at, sorting, cursor or fingerprint.
 
 When the owner is not reachable, `shellboy status` still exits unsuccessfully. If startup recorded a stage, the JSON error includes `error.details.last_startup_stage` (for example, `database_migration`). This is the last observed stage, not a liveness check or a time estimate. An owner that exits without a clean close can leave the stage behind even if it had reached readiness. A successful owner response takes precedence.
 
+#### Startup progress record
+
+Before readiness, local observers can read the bounded `startup-progress.json`
+record without connecting or opening SQLite. Its optional `plan` describes
+scheduled work if startup reaches it: whether a quick check is required, the
+validated count of pending numbered migrations, the decided FK check scope, and
+the scheduled recovery phase. Missing facts are unknown. Zero numbered
+migrations can still mean a fresh schema will be initialized; the recovery
+phase does not imply there is anything to settle. See the [runtime design](../design/runtime.md)
+for the record fields. The plan is not a liveness check or a time estimate.
+
 ### Instruction reference selection
 
 `thread create`, `thread set` and `thread fork` accept `--agents PATH`. The

@@ -24,8 +24,21 @@ For #548, the same lock holder also publishes `startup-progress.json` (version 1
 maximum 1024 bytes) through the existing private atomic-file writer. The legacy
 stage string and its 64-byte read bound are unchanged. The rich record includes
 the startup instance ID, stage, stage-start and last-progress Unix millisecond
-observations, and a fixed interruption class. Only stage changes and measured
-work may publish; in-stage writes are throttled to at most one per second.
+observations, and a fixed interruption class. In-stage activity writes are
+throttled to at most one per second.
+
+Core #550 adds an optional `plan` to the same version-1 record. Older readers
+can ignore it and missing facts mean unknown. The initial record includes
+`quick_check_required` from the clean-marker decision (no clean marker does not
+prove a crash) and `interrupted_work: true`, which means the recovery phase is
+scheduled, not that there is work to settle. After schema and ledger validation,
+`pending_migrations` counts the runner's pending numbered entries; a fresh DB
+reports zero but still initializes the current schema. After migration and final
+schema validation, the existing persisted FK intent determines `foreign_keys`:
+`none`, `scoped`, or `full`. These facts are published as they become known,
+without moving the last-progress timestamp. They describe the path if startup
+reaches it, not durations, completion, or a no-estimate reason. No other file,
+writer, or predictive database read is used.
 Missing, invalid and old records are unknown or historical observations, never
 proof of liveness or a stall. There is no pre-ready IPC and no extra timer.
 
