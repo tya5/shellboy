@@ -17,9 +17,9 @@ use shellboy_protocol::history_reply::HistoryBody;
 use shellboy_tui::history_node::UiNode;
 use shellboy_tui::presentation::{PresentationField, PresentationKind};
 use shellboy_tui::ui_action::UiAction;
+use shellboy_tui::ui_update::DetailSourceSnapshot;
 #[cfg(test)]
 use shellboy_tui::ui_update::UiUpdate;
-pub use shellboy_tui::ui_update::{DetailSourceFacts, DetailSourceSnapshot};
 use std::{
     cell::Cell,
     time::{Duration, Instant},
@@ -1680,6 +1680,7 @@ impl Details {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use shellboy_tui::ui_update::DetailSourceFacts;
 
     #[test]
     fn manual_rebuild_details_localize_at_render_time_without_changing_copy_value() {

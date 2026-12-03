@@ -33,7 +33,7 @@ struct Fixture {
     bridge: tokio::task::JoinHandle<Result<(), ApiError>>,
     ui: UiState,
     terminal: Terminal<TestBackend>,
-    source_snapshots: Vec<shellboy::ui::DetailSourceSnapshot>,
+    source_snapshots: Vec<shellboy_tui::ui_update::DetailSourceSnapshot>,
     view_sequences: Vec<u64>,
     current_view_trace: std::collections::VecDeque<Value>,
     last_screen: String,

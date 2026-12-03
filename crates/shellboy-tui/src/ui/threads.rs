@@ -30,7 +30,7 @@ use std::{
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::shared::startup::UiLanguage;
-pub use shellboy_tui::thread_patch::ThreadDisplayTime;
+use shellboy_tui::thread_patch::ThreadDisplayTime;
 #[derive(Clone, Copy)]
 enum BrowserText {
     ResyncHistory,

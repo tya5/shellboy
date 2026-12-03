@@ -5,6 +5,7 @@ use crate::shared::content_filter::ContentFilterFacts;
 use shellboy_tui::admission;
 use shellboy_tui::history_node::UiNode;
 use shellboy_tui::management_state::ManagementContext;
+use shellboy_tui::thread_patch::ThreadDisplayTime;
 use shellboy_tui::ui_action::UiAction;
 use shellboy_tui::ui_action::{CommandSubmission, DraftRecoveryTarget};
 use shellboy_tui::ui_diagnostics::CopyScope;
