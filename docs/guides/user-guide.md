@@ -235,7 +235,7 @@ paths to instruction files, and repeat `--docs-source NAME=PATH` for named Docs
 folders. Both declarations are read-only and in memory for that owner process;
 restart with different flags to change them. Fresh Turns read launch instructions
 in flag order after moved legacy files and before other global layers.
-[Launch declarations](https://github.com/tya5/shellboy/blob/c0b388251a2c58095d9312ee1925d99566c65fc6/src/app/launch.rs#L10-L36) · [Instruction order](https://github.com/tya5/shellboy/blob/c0b388251a2c58095d9312ee1925d99566c65fc6/src/control/layers.rs#L121-L144)
+[Launch declarations](https://github.com/tya5/shellboy/blob/c0b388251a2c58095d9312ee1925d99566c65fc6/src/app/launch.rs#L10-L36) · [Instruction order](https://github.com/tya5/shellboy/blob/c0b388251a2c58095d9312ee1925d99566c65fc6/src/control/layers.rs#L101-L132)
 
 ### Choosing a conversation format
 
