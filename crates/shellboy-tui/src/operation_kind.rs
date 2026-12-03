@@ -205,6 +205,9 @@ pub enum FormSubmission<C> {
 }
 
 pub struct FormMetadata {
+    pub label: &'static str,
+    pub path: &'static [&'static str],
+    pub list_marker: &'static str,
     pub meaning: &'static str,
     pub effect: &'static str,
     pub verb: crate::key_hints::EnterVerb,
@@ -230,7 +233,6 @@ type ArgumentFacts = (&'static str, bool, bool, Option<&'static str>);
 type GlobalArgumentFacts = (&'static str, &'static str, &'static str);
 
 pub struct FormHelpMetadata {
-    pub path: &'static [&'static str],
     pub arguments: Vec<ArgumentFacts>,
     pub globals: Vec<GlobalArgumentFacts>,
     pub aliases: Vec<&'static [&'static str]>,

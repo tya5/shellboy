@@ -1986,16 +1986,18 @@ pub(crate) fn form_metadata(
             tui_default: field.tui_default,
             choices: field.choices,
         });
+    let cli = id.primary_cli();
     FormMetadata {
+        label: text_for(id.label_text(), language),
+        path: cli.path,
+        list_marker: text_for(spec.effect.list_marker(), language),
         meaning: text_for(id.meaning_text(), language),
         effect: text_for(effect.text(), language),
         verb,
         verb_label: text_for(enter_text(verb), language),
         field,
         help: help.then(|| {
-            let cli = id.primary_cli();
             FormHelpMetadata {
-                path: cli.path,
                 arguments: cli.arguments.iter().map(|arg| (arg.spelling.as_str(), arg.repeat, arg.takes_value, arg.default.as_deref())).collect(),
                 globals: GLOBAL_ARGUMENTS.iter().chain((spec.route == Route::Rag).then_some(&RAG_DB_ARGUMENT)).map(|arg| {
                     let (label, meaning) = arg.localized(language);

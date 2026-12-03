@@ -104,7 +104,7 @@ impl Form {
         let mut lines = vec![
             Line::from(metadata.meaning),
             Line::from(metadata.effect),
-            Line::from(format!("shellboy {}", help.path.join(" "))),
+            Line::from(format!("shellboy {}", metadata.path.join(" "))),
             Line::from(""),
         ];
         if self

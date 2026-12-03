@@ -2,9 +2,12 @@
 use super::i18n::local;
 use super::{popup, prev_grapheme, theme};
 use crate::protocol::*;
+use crate::shared::operations::Effect;
+#[cfg(test)]
+use crate::shared::operations::FieldId;
 #[cfg(test)]
 use crate::shared::operations::OperationId;
-use crate::shared::operations::{Effect, FieldId};
+#[cfg(test)]
 use crate::tui_catalogue_text::operation_for;
 use shellboy_protocol::activity::ActivityPhase;
 use shellboy_protocol::startup::UiLanguage;
@@ -84,14 +87,24 @@ fn wire_name(kind: OpKind) -> String {
         .join(".")
         .replace('-', "_")
 }
-fn label_for(kind: OpKind, language: UiLanguage) -> String {
-    crate::tui_catalogue_text::catalogue_label(operation_for(kind), language)
-}
-fn cli(kind: OpKind) -> String {
-    format!(
-        "shellboy {}",
-        operation_for(kind).primary_cli().path.join(" ")
+fn list_metadata(kind: OpKind, language: UiLanguage) -> shellboy_tui::operation_kind::FormMetadata {
+    crate::tui_host::form_metadata(
+        FormInput {
+            operation: kind,
+            language,
+            fields: &[],
+            conditions: &[],
+            cwd: Path::new(""),
+        },
+        None,
+        false,
     )
+}
+fn label_for(kind: OpKind, language: UiLanguage) -> String {
+    shellboy_tui::command_diagnostics::catalogue_label(list_metadata(kind, language).label)
+}
+fn cli(kind: OpKind, language: UiLanguage) -> String {
+    format!("shellboy {}", list_metadata(kind, language).path.join(" "))
 }
 
 struct Field {
@@ -296,19 +309,18 @@ impl Operations {
             .chain(OpKind::ALL)
         {
             if !rows.contains(&kind)
-                && (query.is_empty()
-                    || format!(
-                        "{} {} {} {}",
-                        label_for(kind, self.language),
-                        cli(kind),
+                && (query.is_empty() || {
+                    let metadata = list_metadata(kind, self.language);
+                    format!(
+                        "{} shellboy {} {} {}",
+                        shellboy_tui::command_diagnostics::catalogue_label(metadata.label),
+                        metadata.path.join(" "),
                         kind.shortcut_for(self.language).unwrap_or(""),
-                        crate::tui_catalogue_text::text_for(
-                            operation_for(kind).meaning_text(),
-                            self.language
-                        )
+                        metadata.meaning,
                     )
                     .to_lowercase()
-                    .contains(&query))
+                    .contains(&query)
+                })
             {
                 rows.push(kind);
             }
@@ -550,7 +562,7 @@ impl Operations {
                     frame,
                     area,
                     &title,
-                    &cli(form.operation),
+                    &cli(form.operation, form.language),
                     &footer,
                     &self.paint,
                 );
@@ -584,7 +596,7 @@ impl Operations {
                     frame,
                     area,
                     &title,
-                    &cli(form.operation),
+                    &cli(form.operation, form.language),
                     &footer,
                     &self.paint,
                 );
@@ -727,7 +739,7 @@ impl Operations {
             };
             let cli = rows
                 .get(selected)
-                .map(|kind| cli(*kind))
+                .map(|kind| cli(*kind, self.language))
                 .unwrap_or_default();
             let position = if rows.is_empty() { 0 } else { selected + 1 };
             let count = rows.len();
@@ -787,13 +799,11 @@ impl Operations {
                     if action == selected {
                         selected_row = items.len();
                     }
+                    let metadata = list_metadata(*kind, self.language);
                     let label = format!(
                         "{}{}{}",
-                        crate::tui_catalogue_text::text_for(
-                            operation_for(*kind).spec().effect.list_marker(),
-                            self.language
-                        ),
-                        label_for(*kind, self.language),
+                        metadata.list_marker,
+                        shellboy_tui::command_diagnostics::catalogue_label(metadata.label),
                         kind.display_shortcut_for(self.language)
                             .map(|shortcut| format!("  {shortcut}"))
                             .unwrap_or_default()
@@ -921,6 +931,7 @@ impl Form {
     fn effect(&self) -> Effect {
         tui_form_commands::effect(self.operation, self.language, |name| self.value(name))
     }
+    #[cfg(test)]
     fn metadata_id(&self, name: &str) -> Option<FieldId> {
         tui_form_commands::metadata_id(self.operation, name)
     }
@@ -1005,16 +1016,15 @@ impl Form {
         if field.name == "input_mode" {
             return "Text input source";
         }
-        self.metadata_id(field.name)
-            .and_then(|id| operation_for(self.operation).spec().field(id))
-            .map(|field| {
-                crate::tui_catalogue_text::text_for(
-                    field.field.label_text(operation_for(self.operation)),
-                    self.language,
-                )
-            })
-            .unwrap_or_else(|| english_field_label(field.label))
+        self.with_build_input(Path::new(""), |input| {
+            crate::tui_host::form_metadata(input, Some(field.name), false).field
+        })
+        .map_or_else(
+            || english_field_label(field.label),
+            |metadata| metadata.label,
+        )
     }
+
     fn insert(&mut self, text: &str) {
         if self.client_confirmation.is_some() {
             return;
@@ -2354,7 +2364,7 @@ mod entry_tests {
             let prefix = label.chars().take(6).collect::<String>();
             assert!(last_row.contains(&prefix), "{width}x{height}: {last_row:?}");
 
-            operations.paste(&cli(*actions.last().unwrap()));
+            operations.paste(&cli(*actions.last().unwrap(), UiLanguage::En));
             assert!(!operations.rows().is_empty());
             assert!(operations.rows().len() <= usize::from(body.height));
             terminal
