@@ -1,16 +1,18 @@
 use crate::client_operation::ClientOperation;
+#[cfg(test)]
 use crate::config::Config;
 use shellboy_tui::help_page::Page;
+use shellboy_tui::host::Host;
 use shellboy_tui::ui_action::UiAction;
 
-pub(super) fn guide(config: &Config, newline_keys: &[String]) -> Page {
-    let language = crate::tui_host::language(config);
+pub(super) fn guide<H: Host>(config: &H::Config, newline_keys: &[String]) -> Page {
+    let language = H::language(config);
     Page::guide(
         language,
-        crate::tui_host::keyboard(config).0,
+        H::keyboard(config).0,
         newline_keys,
-        &crate::tui_host::thread_details_label(language),
-        crate::tui_host::help_cache_limits(config),
+        &H::thread_details_label(language),
+        H::help_cache_limits(config),
     )
 }
 

@@ -84,7 +84,7 @@ mod rendering_tests {
     fn representative_help_and_operations_screens_share_the_width_checks() {
         fn show_help(ui: &mut UiState) {
             let config = ui.config.clone();
-            ui.show_help(super::super::help::guide(&config, &config.ui.newline_keys));
+            ui.show_help(super::super::help::guide::<crate::tui_host::Native>(&config, &config.ui.newline_keys));
         }
         fn show_operations(ui: &mut UiState) {
             ui.open_operations(None);

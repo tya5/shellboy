@@ -308,7 +308,7 @@ mod tests {
             } else {
                 config.ui.newline_keys = vec!["Ctrl+L".into()];
             }
-            let help = help::guide(&config, &config.ui.newline_keys)
+            let help = help::guide::<crate::tui_host::Native>(&config, &config.ui.newline_keys)
                 .lines(160)
                 .iter()
                 .map(ToString::to_string)
