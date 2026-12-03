@@ -4,6 +4,7 @@ use shellboy_protocol::{
     Command,
     command_args::{HistoryWindowArgs, ShellReadArgs},
     shell_reply::{OutputStream, ShellOutput},
+    startup::UiLanguage,
     states::ErrorCode,
 };
 
@@ -249,5 +250,146 @@ mod tests {
             "20%"
         );
         assert_eq!(normalize("long\nsecond", 0), "");
+    }
+}
+
+// Called only inside the existing bounded presentation worker. Chrono Local
+// may consult OS timezone files, including on a cache refresh.
+
+pub fn tool_preview(page: PreviewPage, language: UiLanguage) -> crate::history_items::Preview {
+    tool_preview_at(page, chrono::Utc::now(), language)
+}
+
+fn tool_preview_at(
+    page: PreviewPage,
+    observed_at: chrono::DateTime<chrono::Utc>,
+    language: UiLanguage,
+) -> crate::history_items::Preview {
+    use crate::presentation::{BlockKind, OutputStream, PresentationBlock};
+    let mut notices = Vec::new();
+    if page.skipped {
+        notices.push(crate::i18n::local!(
+            language,
+            "前方を省略した末尾抜粋です。全文は原文から取得できます",
+            "Tail excerpt; earlier output is omitted. Read the original for full text."
+        ));
+    }
+    if page.decode_uncertain {
+        notices.push(crate::i18n::local!(
+            language,
+            "末尾からの文字変換は不確実です。原文を参照してください",
+            "Tail decoding is uncertain. Consult the original."
+        ));
+    }
+    if page.decode_errors {
+        notices.push(crate::i18n::local!(
+            language,
+            "文字変換エラーがあります",
+            "Decoding errors are present."
+        ));
+    }
+    if !page.output_complete {
+        notices.push(if page.terminal {
+            crate::i18n::local!(
+                language,
+                "未回収の出力があります",
+                "Some output is uncollected."
+            )
+        } else {
+            crate::i18n::local!(
+                language,
+                "実行中の出力スナップショットです",
+                "Output snapshot of a running process."
+            )
+        });
+    }
+    let blocks = [
+        (page.stdout, OutputStream::Stdout),
+        (page.stderr, OutputStream::Stderr),
+    ]
+    .into_iter()
+    .filter(|(text, _)| !text.is_empty())
+    .map(|(text, stream)| PresentationBlock {
+        kind: BlockKind::ToolResult,
+        stream: Some(stream),
+        text,
+        // Display tails cannot claim canonical node character offsets.
+        source_exact: false,
+        ..Default::default()
+    })
+    .collect();
+    crate::history_items::Preview {
+        blocks,
+        refresh_error: None,
+        // Store the observation label once in the existing budgeted payload.
+        // Paint/cache hits must not advance a snapshot's apparent read time.
+        notice: Some(crate::ui_diagnostics::preview_notice(
+            language,
+            observed_at,
+            &notices,
+        )),
+    }
+}
+
+#[cfg(test)]
+mod tool_preview_tests {
+    use super::*;
+    use crate::presentation::OutputStream;
+
+    #[test]
+    fn complete_preview_still_identifies_observation_time_and_refresh() {
+        let preview = tool_preview_at(
+            PreviewPage {
+                stdout: "complete".into(),
+                stderr: String::new(),
+                skipped: false,
+                decode_uncertain: false,
+                decode_errors: false,
+                terminal: true,
+                output_complete: true,
+            },
+            chrono::DateTime::parse_from_rfc3339("2026-10-30T04:05:06Z")
+                .unwrap()
+                .with_timezone(&chrono::Utc),
+            UiLanguage::Ja,
+        );
+        assert_eq!(
+            preview.notice.as_deref(),
+            Some("取得 2026-10-30 04:05:06 UTC | 閉じて開くと再取得")
+        );
+    }
+
+    #[test]
+    fn inline_tail_keeps_streams_distinct_and_discloses_only_known_limits() {
+        let page = PreviewPage {
+            stdout: "last stdout".into(),
+            stderr: "last stderr".into(),
+            skipped: true,
+            decode_uncertain: true,
+            decode_errors: false,
+            terminal: true,
+            output_complete: false,
+        };
+        let observed_at = chrono::DateTime::parse_from_rfc3339("2026-10-30T04:05:06Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+        let preview = tool_preview_at(page, observed_at, UiLanguage::Ja);
+        assert_eq!(preview.blocks.len(), 2);
+        assert_eq!(preview.blocks[0].stream, Some(OutputStream::Stdout));
+        assert_eq!(preview.blocks[1].stream, Some(OutputStream::Stderr));
+        assert_eq!(preview.blocks[0].text, "last stdout");
+        assert!(
+            preview
+                .blocks
+                .iter()
+                .all(|block| !block.source_exact && block.markdown.is_empty())
+        );
+        let notice = preview.notice.unwrap();
+        assert!(notice.contains("取得 2026-10-30 04:05:06 UTC"));
+        assert!(notice.contains("閉じて開くと再取得"));
+        assert!(
+            notice.contains("末尾抜粋") && notice.contains("不確実") && notice.contains("未回収")
+        );
+        assert!(!notice.contains("行") && !notice.contains("文字変換エラー"));
     }
 }

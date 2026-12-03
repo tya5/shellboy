@@ -2256,7 +2256,7 @@ pub(crate) async fn run_client(
                                 } else {
                                     let limit = limit_bytes.min(tool_excerpt_bytes.min(16 * 1024) as usize).max(1);
                                     preview_reads::load(crate::tui_host::SelectedOwner::new(&data_dir, &instance),
-                                        preview_reads::Source { thread: &target, node: &source_node_id, group: group_id.as_deref(), call: &call_id },
+                                        shellboy_tui::selected_preview::Source { thread: &target, node: &source_node_id, group: group_id.as_deref(), call: &call_id },
                                         limit, language).await
                                 };
                                 update(&sender, UiUpdate::ToolPreview {
@@ -3838,84 +3838,6 @@ fn expired_history_cursor() -> ApiError {
     )
 }
 
-// Called only inside the existing bounded presentation worker. Chrono Local
-// may consult OS timezone files, including on a cache refresh.
-
-fn tool_preview(page: streams::PreviewPage, language: UiLanguage) -> ToolPreview {
-    tool_preview_at(page, chrono::Utc::now(), language)
-}
-
-fn tool_preview_at(
-    page: streams::PreviewPage,
-    observed_at: chrono::DateTime<chrono::Utc>,
-    language: UiLanguage,
-) -> ToolPreview {
-    use shellboy_tui::presentation::{BlockKind, OutputStream, PresentationBlock};
-    let mut notices = Vec::new();
-    if page.skipped {
-        notices.push(i18n::local!(
-            language,
-            "前方を省略した末尾抜粋です。全文は原文から取得できます",
-            "Tail excerpt; earlier output is omitted. Read the original for full text."
-        ));
-    }
-    if page.decode_uncertain {
-        notices.push(i18n::local!(
-            language,
-            "末尾からの文字変換は不確実です。原文を参照してください",
-            "Tail decoding is uncertain. Consult the original."
-        ));
-    }
-    if page.decode_errors {
-        notices.push(i18n::local!(
-            language,
-            "文字変換エラーがあります",
-            "Decoding errors are present."
-        ));
-    }
-    if !page.output_complete {
-        notices.push(if page.terminal {
-            i18n::local!(
-                language,
-                "未回収の出力があります",
-                "Some output is uncollected."
-            )
-        } else {
-            i18n::local!(
-                language,
-                "実行中の出力スナップショットです",
-                "Output snapshot of a running process."
-            )
-        });
-    }
-    let blocks = [
-        (page.stdout, OutputStream::Stdout),
-        (page.stderr, OutputStream::Stderr),
-    ]
-    .into_iter()
-    .filter(|(text, _)| !text.is_empty())
-    .map(|(text, stream)| PresentationBlock {
-        kind: BlockKind::ToolResult,
-        stream: Some(stream),
-        text,
-        // Display tails cannot claim canonical node character offsets.
-        source_exact: false,
-        ..Default::default()
-    })
-    .collect();
-    ToolPreview {
-        blocks,
-        refresh_error: None,
-        // Store the observation label once in the existing budgeted payload.
-        // Paint/cache hits must not advance a snapshot's apparent read time.
-        notice: Some(ui_diagnostics::preview_notice(
-            language,
-            observed_at,
-            &notices,
-        )),
-    }
-}
-
 #[derive(Clone, Copy)]
 enum NodePosition {
     At(usize),
@@ -4120,69 +4042,5 @@ mod catalogue_glyph_tests {
             assert_eq!(catalogue_title("Owner shutdown"), "Owner shutdown");
         }
         text_width::clear_terminal_width();
-    }
-}
-
-#[cfg(test)]
-mod tool_preview_tests {
-    use super::*;
-    use shellboy_tui::presentation::OutputStream;
-    use streams::PreviewPage;
-
-    #[test]
-    fn complete_preview_still_identifies_observation_time_and_refresh() {
-        let preview = tool_preview_at(
-            PreviewPage {
-                stdout: "complete".into(),
-                stderr: String::new(),
-                skipped: false,
-                decode_uncertain: false,
-                decode_errors: false,
-                terminal: true,
-                output_complete: true,
-            },
-            chrono::DateTime::parse_from_rfc3339("2026-10-30T04:05:06Z")
-                .unwrap()
-                .with_timezone(&chrono::Utc),
-            UiLanguage::Ja,
-        );
-        assert_eq!(
-            preview.notice.as_deref(),
-            Some("取得 2026-10-30 04:05:06 UTC | 閉じて開くと再取得")
-        );
-    }
-
-    #[test]
-    fn inline_tail_keeps_streams_distinct_and_discloses_only_known_limits() {
-        let page = PreviewPage {
-            stdout: "last stdout".into(),
-            stderr: "last stderr".into(),
-            skipped: true,
-            decode_uncertain: true,
-            decode_errors: false,
-            terminal: true,
-            output_complete: false,
-        };
-        let observed_at = chrono::DateTime::parse_from_rfc3339("2026-10-30T04:05:06Z")
-            .unwrap()
-            .with_timezone(&chrono::Utc);
-        let preview = tool_preview_at(page, observed_at, UiLanguage::Ja);
-        assert_eq!(preview.blocks.len(), 2);
-        assert_eq!(preview.blocks[0].stream, Some(OutputStream::Stdout));
-        assert_eq!(preview.blocks[1].stream, Some(OutputStream::Stderr));
-        assert_eq!(preview.blocks[0].text, "last stdout");
-        assert!(
-            preview
-                .blocks
-                .iter()
-                .all(|block| !block.source_exact && block.markdown.is_empty())
-        );
-        let notice = preview.notice.unwrap();
-        assert!(notice.contains("取得 2026-10-30 04:05:06 UTC"));
-        assert!(notice.contains("閉じて開くと再取得"));
-        assert!(
-            notice.contains("末尾抜粋") && notice.contains("不確実") && notice.contains("未回収")
-        );
-        assert!(!notice.contains("行") && !notice.contains("文字変換エラー"));
     }
 }
