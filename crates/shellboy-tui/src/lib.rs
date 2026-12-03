@@ -29,6 +29,7 @@ pub mod live_output;
 pub mod markdown;
 #[path = "presentation/markdown_links.rs"]
 pub mod markdown_links;
+pub mod operation_kind;
 pub mod original_page;
 pub mod pending_updates;
 pub mod render_text;

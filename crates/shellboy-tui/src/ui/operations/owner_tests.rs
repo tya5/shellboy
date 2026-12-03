@@ -47,7 +47,9 @@ fn screen_at(operations: &Operations, width: u16, height: u16) -> String {
 }
 #[test]
 fn registered_owner_forms_have_fields_and_metadata() {
-    for kind in OpKind::OWNER {
+    for kind in OpKind::ALL.iter().filter(|kind| {
+        operation_for(**kind).spec().route == crate::shared::operations::Route::Owner
+    }) {
         let form = Form::new(*kind, &context());
         assert!(!form.fields.is_empty());
         for index in 0..form.fields.len() {
