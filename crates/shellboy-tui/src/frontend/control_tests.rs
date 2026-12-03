@@ -1199,54 +1199,6 @@ async fn copy_worker_preserves_raw_scope_budget_and_distinguishes_os_completion_
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn ordinary_thread_selection_and_explicit_usage_return_their_scoped_results() {
-    use crate::protocol::{Command, UsageGetArgs};
-    let (root, owner, control, server) = fixture().await;
-    let (updates, incoming) = std::sync::mpsc::sync_channel(64);
-    for target in ["thread", "independent"] {
-        crate::usage_totals::with_test_elapsed(
-            std::time::Duration::from_millis(100),
-            super::select_thread(
-                super::selected_owner(&control),
-                control.store.config.ui.language,
-                &updates,
-                target,
-                1,
-                0,
-                None,
-                80,
-                Vec::new(),
-            ),
-        )
-        .await
-        .unwrap();
-        let mut found = false;
-        while let Ok(update) = incoming.try_recv() {
-            if let UiUpdate::Thread { details, .. } = update {
-                assert!(!details.agents_path.is_empty());
-                found = true;
-            }
-        }
-        assert!(found);
-    }
-    let usage = super::management_request(
-        super::selected_owner(&control),
-        Command::UsageGet(UsageGetArgs {
-            thread_id: Some("thread".into()),
-            ..Default::default()
-        }),
-        tokio_util::sync::CancellationToken::new(),
-    )
-    .await
-    .unwrap();
-    assert!(usage.get("error").is_none(), "{usage}");
-    server.shutdown().await.unwrap();
-    control.shutdown().await.unwrap();
-    owner.shutdown().await.unwrap();
-    drop(root);
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn pinned_history_navigation_keeps_a_required_window_after_a_newer_read() {
     use crate::ui::UiState;
     let (root, owner, control, server) = fixture().await;

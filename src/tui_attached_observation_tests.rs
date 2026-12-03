@@ -385,3 +385,84 @@ async fn slow_usage_trigger_and_scope_follow_existing_owner_request_workers_with
                 && row["usage_slow"]["elapsed_ms"] == 100)
     );
 }
+
+#[tokio::test]
+async fn ordinary_thread_selection_and_explicit_usage_return_their_scoped_results() {
+    use crate::protocol::{Command, UsageGetArgs};
+    let (root, owner, control, server) = fixture().await;
+    let (send, receive) = shellboy_tui::action_channel::channel(8);
+    let (updates, incoming) = std::sync::mpsc::sync_channel(64);
+    let bridge = tokio::spawn(run_attached_fixture(
+        control,
+        receive,
+        updates,
+        root.path().into(),
+        owner,
+        server,
+    ));
+    for (generation, target) in [(1, "thread"), (2, "independent")] {
+        send.try_send(UiAction::SelectThread {
+            thread_id: target.into(),
+            generation,
+            view_revision: 0,
+            known_view: None,
+        })
+        .unwrap();
+        crate::test_watchdog::watchdog("selected Thread details", async {
+            loop {
+                while let Ok(update) = incoming.try_recv() {
+                    if let UiUpdate::Thread {
+                        details,
+                        generation: reply,
+                        ..
+                    } = update
+                        && reply == generation
+                    {
+                        assert_eq!(details.thread_id, target);
+                        assert!(!details.agents_path.is_empty());
+                        return;
+                    }
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+    }
+    let context = ManagementContext {
+        epoch: 7,
+        owner_draft: "selected-usage".into(),
+        owner_thread: Some("thread".into()),
+    };
+    send.try_send(UiAction::ManagementIntent {
+        context: context.clone(),
+        action: Box::new(UiAction::Command(Command::UsageGet(UsageGetArgs {
+            thread_id: Some("thread".into()),
+            ..Default::default()
+        }))),
+    })
+    .unwrap();
+    crate::test_watchdog::watchdog("explicit scoped usage", async {
+        loop {
+            while let Ok(update) = incoming.try_recv() {
+                if let UiUpdate::ScopedManagement {
+                    context: scope,
+                    update,
+                } = update
+                    && scope == context
+                {
+                    assert!(
+                        matches!(*update, UiUpdate::StructuredManagement { .. }),
+                        "expected structured usage result"
+                    );
+                    return;
+                }
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    send.try_send(UiAction::Quit).unwrap();
+    finish_bridge(bridge, &incoming).await;
+}
