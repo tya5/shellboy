@@ -153,7 +153,7 @@ async fn shown_config_result_is_read_again_when_a_saved_credential_change_wakes_
             root.path().into(),
             owner,
             server,
-            std::sync::Arc::new(crate::frontend::ClipboardAdapter::new().unwrap()),
+            std::sync::Arc::new(crate::attachments::clipboard::ClipboardAdapter::new().unwrap()),
             slots.clone(),
         ),
     ));
