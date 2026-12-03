@@ -679,7 +679,10 @@ fn run_tui(cli: Cli, runtime: tokio::runtime::Runtime) -> ExitCode {
         &termination,
     );
     drop(session);
-    if matches!(&terminal_result, Ok(shellboy::ui::UiExitReason::Forced)) {
+    if matches!(
+        &terminal_result,
+        Ok(shellboy_tui::terminal_session::UiExitReason::Forced)
+    ) {
         eprintln!("{}", shellboy::ui::startup::forced_exit_notice());
         std::process::exit(1);
     }
