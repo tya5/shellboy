@@ -777,7 +777,7 @@ fn termination_budget_child() {
         .enable_all()
         .build()
         .unwrap();
-    let termination = shellboy::ui::termination::Termination::install(runtime.handle()).unwrap();
+    let termination = shellboy::tui_termination::Termination::install(runtime.handle()).unwrap();
     termination.bind_diagnostics(shellboy::diagnostics::Diagnostics::start(
         root.join("logs"),
         shellboy::config::Config::default().logging,

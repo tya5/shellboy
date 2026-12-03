@@ -61,6 +61,7 @@ pub(crate) mod i18n {
 mod awaiting_human;
 mod branches;
 mod held_input;
+#[cfg(test)]
 mod input;
 mod key_hints;
 mod lifecycle;
@@ -96,9 +97,7 @@ pub mod startup;
 #[cfg(all(test, unix))]
 #[path = "terminal_guard_tests.rs"]
 mod terminal_guard_tests;
-pub mod termination {
-    pub use crate::tui_termination::Termination;
-}
+use crate::tui_termination::Termination;
 pub(crate) use shellboy_tui::text_width;
 #[cfg(all(test, unix))]
 mod text_width_pty_tests;
@@ -5219,10 +5218,10 @@ pub use shellboy_tui::key_matches::key_matches;
 
 /// Display representation and byte cursor; folded text remains intact in DraftSnapshot.
 pub fn draft_display(draft: &DraftSnapshot) -> (String, usize) {
-    input::draft_display(draft)
+    shellboy_tui::composer::draft_display(draft)
 }
 pub fn cursor_position(text: &str, byte_cursor: usize, width: u16) -> (u16, u16) {
-    input::cursor_position(text, byte_cursor, width)
+    shellboy_tui::composer::cursor_position(text, byte_cursor, width)
 }
 /// Render a cached source window without changing canonical text or offsets.
 fn rendered_node_text(
@@ -5453,15 +5452,15 @@ fn draw_input(
     frame: &mut Frame<'_>,
     input_area: Rect,
     state: &UiState,
-    input: &input::Display,
-    metrics: &input::Metrics,
+    input: &shellboy_tui::composer::Display,
+    metrics: &shellboy_tui::composer::Metrics,
 ) -> (u16, u16) {
     let input_width = input_area.width.saturating_sub(2).max(1);
     let input_body_height = input_area.height.saturating_sub(2);
     let (x, y) = metrics.cursor;
     let input_scroll = y.saturating_sub(usize::from(input_body_height.saturating_sub(1)));
     frame.render_widget(
-        Paragraph::new(input::visible(
+        Paragraph::new(shellboy_tui::composer::visible(
             input,
             input_width,
             input_scroll,
@@ -5592,9 +5591,9 @@ pub fn draw(frame: &mut Frame<'_>, state: &mut UiState) {
         state.dirty = false;
         return;
     }
-    let input = input::display(&state.view().draft, state.config.ui.language);
+    let input = shellboy_tui::composer::display(&state.view().draft, state.config.ui.language);
     let input_width = area.width.saturating_sub(2).max(1);
-    let input_metrics = input::measure(&input.text, input.cursor, input_width);
+    let input_metrics = shellboy_tui::composer::measure(&input.text, input.cursor, input_width);
     let mut input_height = input_metrics
         .rows
         .saturating_add(2)
@@ -6005,7 +6004,7 @@ pub fn run_in_session_with_termination(
         shellboy_tui::action_channel::ActionSender<crate::client_operation::ClientOperation>,
     >,
     updates: Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
-    termination: &termination::Termination,
+    termination: &Termination,
 ) -> io::Result<UiExitReason> {
     run_session(session, config, actions.into(), updates, Some(termination))
 }
@@ -6014,11 +6013,11 @@ fn run_session(
     config: &Config,
     actions: shellboy_tui::action_channel::ActionSender<crate::client_operation::ClientOperation>,
     updates: Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
-    termination: Option<&termination::Termination>,
+    termination: Option<&Termination>,
 ) -> io::Result<UiExitReason> {
     let requested_newline_keys = config.ui.newline_keys.clone();
     let mut runtime_config = config.clone();
-    runtime_config.ui.newline_keys = input::available_newline_keys(
+    runtime_config.ui.newline_keys = shellboy_tui::composer::available_newline_keys(
         &requested_newline_keys,
         session.inner.capabilities.keyboard_enabled,
     );
@@ -6039,10 +6038,10 @@ fn run_session(
         config.ui.program_status == crate::config::ProgramStatus::On,
     );
     loop {
-        if termination.is_some_and(termination::Termination::forced) {
+        if termination.is_some_and(Termination::forced) {
             return Ok(UiExitReason::Forced);
         }
-        if termination.is_some_and(termination::Termination::requested)
+        if termination.is_some_and(Termination::requested)
             && !state.is_quitting()
             && !state.is_stopped()
         {
@@ -6107,7 +6106,7 @@ fn run_session(
                 wait,
             )?;
             if session.inner.capabilities.take_changed() {
-                state.config.ui.newline_keys = input::available_newline_keys(
+                state.config.ui.newline_keys = shellboy_tui::composer::available_newline_keys(
                     &requested_newline_keys,
                     session.inner.capabilities.keyboard_enabled,
                 );
