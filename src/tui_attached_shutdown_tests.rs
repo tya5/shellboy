@@ -844,3 +844,191 @@ async fn thread_stop_remains_available_at_full_receipt_budget_and_saves_outcomes
     sender.try_send(UiAction::Quit).unwrap();
     finish_bridge(bridge, &incoming).await;
 }
+
+#[tokio::test]
+async fn save_consumed_by_submit_does_not_fail_quit_or_replace_view() {
+    use crate::protocol::{Command, Deliver, DraftSubmitArgs, ThreadCreateArgs};
+    use crate::tui_host::selected_owner;
+    use crate::tui_terminal::Native;
+    use shellboy_tui::host::Host;
+    let (root, owner, control, server) = fixture().await;
+    let draft = DraftSnapshot {
+        text: "input accepted before autosave".into(),
+        revision: 7,
+        ..Default::default()
+    };
+    let thread = "thread".to_owned();
+    Native::save_draft(
+        selected_owner(&control),
+        thread.clone(),
+        draft.clone(),
+        ViewAnchor::default(),
+        false,
+    )
+    .await
+    .unwrap();
+    let operation = format!(
+        "{}:accepted-before-save",
+        control.store.operation_epoch.current()
+    );
+    crate::tui_host::compose_call::<serde_json::Value>(
+        &selected_owner(&control),
+        Command::DraftSubmit(Box::new(DraftSubmitArgs {
+            thread_id: Some(thread.clone()),
+            expected_thread_revision: Some(0),
+            expected_source_message: None,
+            create: ThreadCreateArgs {
+                agents: None,
+                connection: None,
+                cwd: None,
+                model: None,
+                effort: None,
+                parent_thread_id: None,
+            },
+            draft: Box::new(draft.clone()),
+            deliver: Deliver::Next,
+        })),
+        Some(operation),
+    )
+    .await
+    .unwrap();
+    let state: crate::protocol::DraftState = crate::tui_host::compose_call(
+        &selected_owner(&control),
+        Command::DraftGet(crate::protocol::DraftGetArgs {
+            thread_id: Some(thread.clone()),
+            operation_id: None,
+        }),
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(
+        state.draft.is_none(),
+        "fixture must already have consumed the draft"
+    );
+    // A consumed editing row may remain physically present behind the receipt fence.
+    let retained: Option<String> = owner
+        .db
+        .call(|db| {
+            use rusqlite::OptionalExtension;
+            Ok(db
+                .query_row(
+                    "SELECT body_json FROM draft WHERE thread_id='thread' AND state='editing'",
+                    [],
+                    |row| row.get(0),
+                )
+                .optional()?)
+        })
+        .await
+        .unwrap();
+    let (send, actions) = shellboy_tui::action_channel::channel(8);
+    assert!(
+        send.try_send_batch(vec![
+            UiAction::SaveDraft {
+                thread_id: thread,
+                draft,
+                anchor: ViewAnchor::default(),
+                follow: true,
+            },
+            UiAction::Quit
+        ])
+        .is_empty()
+    );
+    let (updates, incoming) = std::sync::mpsc::sync_channel(64);
+    let bridge = tokio::spawn(run_attached_fixture(
+        control,
+        actions,
+        updates,
+        root.path().into(),
+        owner,
+        server,
+    ));
+    finish_bridge(bridge, &incoming).await;
+    let db = rusqlite::Connection::open(root.path().join("data/shellboy.db")).unwrap();
+    use rusqlite::OptionalExtension;
+    let after: Option<String> = db
+        .query_row(
+            "SELECT body_json FROM draft WHERE thread_id='thread' AND state='editing'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()
+        .unwrap();
+    assert_eq!(after, retained, "must not rewrite consumed input");
+    assert!(
+        !db.query_row(
+            "SELECT follow_tail FROM view_state WHERE thread_id='thread'",
+            [],
+            |row| row.get::<_, bool>(0)
+        )
+        .unwrap(),
+        "must not commit view alone"
+    );
+}
+
+#[tokio::test]
+async fn successful_same_thread_save_supersedes_refused_anchor_at_quit() {
+    let (root, owner, control, server) = fixture().await;
+    use shellboy_protocol::draft::DraftAnchorRefusal;
+    let (send, actions) = shellboy_tui::action_channel::channel(8);
+    let (updates, incoming) = std::sync::mpsc::sync_channel(64);
+    let bridge = tokio::spawn(run_attached_fixture(
+        control,
+        actions,
+        updates,
+        root.path().into(),
+        owner,
+        server,
+    ));
+    let mut draft = DraftSnapshot {
+        text: "retained input".into(),
+        ..Default::default()
+    };
+    send.try_send(UiAction::SaveDraft {
+        thread_id: "thread".into(),
+        draft: draft.clone(),
+        anchor: ViewAnchor {
+            node_id: Some("displaced".into()),
+            char_offset: 0,
+        },
+        follow: false,
+    })
+    .unwrap();
+    crate::test_watchdog::watchdog("attached draft refuses displaced anchor", async {
+        loop {
+            while let Ok(update) = incoming.try_recv() {
+                if let UiUpdate::DraftViewSaved {
+                    thread_id,
+                    revision: 0,
+                    anchor_refusal,
+                    ..
+                } = update
+                    && thread_id == "thread"
+                {
+                    assert_eq!(anchor_refusal, Some(DraftAnchorRefusal::CursorExpired));
+                    return;
+                }
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    draft.revision += 1;
+    assert!(
+        send.try_send_batch(vec![
+            UiAction::SaveDraft {
+                thread_id: "thread".into(),
+                draft,
+                anchor: ViewAnchor::default(),
+                follow: true,
+            },
+            UiAction::Quit
+        ])
+        .is_empty()
+    );
+    finish_bridge(bridge, &incoming).await;
+    let db = rusqlite::Connection::open(root.path().join("data/shellboy.db")).unwrap();
+    let (revision, follow) = db.query_row("SELECT draft.revision, view_state.follow_tail FROM draft JOIN view_state USING(thread_id) WHERE thread_id='thread' AND draft.state='editing'", [], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, bool>(1)?))).unwrap();
+    assert_eq!((revision, follow), (1, true));
+}
