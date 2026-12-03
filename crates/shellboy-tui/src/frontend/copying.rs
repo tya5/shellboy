@@ -2,9 +2,9 @@
 use super::*;
 use crate::shared::startup::UiLanguage;
 use crate::ui::{CopyBlock, CopyOffer, i18n::local};
+use shellboy_tui::copy_presentation::BLOCKS;
 const SOURCE_BYTES: usize = 1024 * 1024;
 const SOURCE_PAGES: usize = 64;
-const BLOCKS: usize = 128;
 
 #[derive(Debug)]
 enum CopyError {
@@ -92,29 +92,7 @@ async fn source(
     Err(limit(language))
 }
 fn summaries(text: &str, language: UiLanguage) -> Result<Vec<CopyBlock>, ApiError> {
-    let mut blocks = Vec::new();
-    for block in crate::presentation::markdown_code_blocks(text) {
-        if blocks.len() == BLOCKS {
-            return Err(limit(language));
-        }
-        blocks.push(CopyBlock {
-            index: blocks.len(),
-            chars: block.text.chars().count(),
-            preview: crate::presentation::sanitize_plain(
-                &block
-                    .text
-                    .lines()
-                    .next()
-                    .unwrap_or("")
-                    .chars()
-                    .take(80)
-                    .collect::<String>(),
-                0,
-            )
-            .0,
-        });
-    }
-    Ok(blocks)
+    shellboy_tui::copy_presentation::summaries(text).ok_or_else(|| limit(language))
 }
 pub(super) fn source_hash(text: &str) -> String {
     crate::digest::sha256_hex(text.as_bytes())

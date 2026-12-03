@@ -13,17 +13,7 @@ fn block_label(language: UiLanguage, block: &CopyBlock) -> String {
         UiLanguage::En => format!("[{number}] Copy{sep}{chars} characters{sep}{preview}"),
     }
 }
-#[derive(Clone, Debug)]
-pub struct CopyBlock {
-    pub index: usize,
-    pub chars: usize,
-    pub preview: String,
-}
-#[derive(Clone, Debug)]
-pub struct CopyOffer {
-    pub source_hash: String,
-    pub blocks: Vec<CopyBlock>,
-}
+pub use shellboy_tui::copy_presentation::{CopyBlock, CopyOffer};
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Owner {
     draft: String,
