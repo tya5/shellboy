@@ -81,13 +81,14 @@ async fn foreground_db_stall_keeps_submission_and_input_responsive() {
         // Acknowledgement bypasses the occupied DB.
         crate::test_watchdog::watchdog("foreground DB stall updates", async {
             let mut operation = false;
+            let deadline = crate::test_watchdog::deadline::Deadline::new("attached UI update");
             while !operation {
-                while let Ok(update) = incoming.try_recv() {
+                let first = tokio::task::block_in_place(|| deadline.receive(&incoming)).unwrap();
+                for update in std::iter::once(first).chain(incoming.try_iter()) {
                     operation |= matches!(&update, UiUpdate::SendOperation { .. });
                     assert!(!matches!(&update, UiUpdate::SavedMessage { .. }));
                     ui.apply(update);
                 }
-                tokio::task::yield_now().await;
             }
         })
         .await
@@ -121,15 +122,16 @@ async fn foreground_db_stall_keeps_submission_and_input_responsive() {
         assert!(!gate.job.as_ref().unwrap().is_finished());
         gate.finish().await;
         crate::test_watchdog::watchdog("foreground DB stall updates", async {
+            let deadline = crate::test_watchdog::deadline::Deadline::new("attached UI update");
             loop {
-                while let Ok(update) = incoming.try_recv() {
+                let first = tokio::task::block_in_place(|| deadline.receive(&incoming)).unwrap();
+                for update in std::iter::once(first).chain(incoming.try_iter()) {
                     let saved = matches!(&update, UiUpdate::SavedMessage { .. });
                     ui.apply(update);
                     if saved {
                         return;
                     }
                 }
-                tokio::task::yield_now().await;
             }
         })
         .await

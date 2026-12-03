@@ -66,8 +66,10 @@ async fn persisted_canonical_output_flows_through_frontend_into_human_and_intern
         send.try_send(action).unwrap();
     }
     crate::test_watchdog::watchdog("attached canonical answer", async {
+        let deadline = crate::test_watchdog::deadline::Deadline::new("attached UI update");
         loop {
-            while let Ok(update) = incoming.try_recv() {
+            let first = tokio::task::block_in_place(|| deadline.receive(&incoming)).unwrap();
+            for update in std::iter::once(first).chain(incoming.try_iter()) {
                 let selected = matches!(&update, UiUpdate::CurrentView { details, .. } if details.thread_id == "thread");
                 ui.apply(update);
                 if selected && ui.view().nodes().iter().any(|node| node.node_id == "persisted-answer") {
@@ -77,7 +79,6 @@ async fn persisted_canonical_output_flows_through_frontend_into_human_and_intern
                     send.try_send(action).unwrap();
                 }
             }
-            tokio::task::yield_now().await;
         }
     }).await.unwrap();
     assert!(
