@@ -95,7 +95,7 @@ class NoticeTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assert_attributed('aws-lc-sys 1.0.0', notice)
 
-    def test_standard_mit_is_labelled_and_attributed(self):
+    def test_standard_mit_discloses_the_missing_copyright_notice(self):
         pkg = package('unpackaged-mit', self.root)
         pkg['authors'] = ['Fixture Author <fixture@example.invalid>']
         data = report(pkg)
@@ -106,5 +106,8 @@ class NoticeTests(unittest.TestCase):
         result = self.render(data, sources)
         self.assertEqual(result.returncode, 0, result.stderr)
         notice = ('standard MIT text; the crate ships no license text\n\n'
-                  + template.decode().format(holder='Fixture Author'))
+                  + template.decode())
         self.assert_attributed('unpackaged-mit 1.0.0', notice)
+        output = self.output.read_text(encoding='utf-8')
+        self.assertIn('Copyright notice: not provided by the crate (declared license: MIT)', output)
+        self.assertNotIn('Fixture Author', output)

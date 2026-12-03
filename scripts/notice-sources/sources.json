@@ -34,7 +34,7 @@
     "licenses": [
       "MIT"
     ],
-    "sha256": "f5bcef7c5f3fa3e66ef4c61fd729f9da18af21a377de8e7a2142dde9d4c3e708",
+    "sha256": "2e5597b51a89feb5f0f4d6b9ce3fd5210e1df49f17276e1a240c8c14d30e1413",
     "standard_mit": true,
     "upstream_url": "https://github.com/madsmtm/objc2/blob/d7d2fa23ceaa5e6096c923b081040e5d81b3b9df/LICENSE.md"
   },
@@ -42,8 +42,7 @@
     "licenses": [
       "MIT"
     ],
-    "repository_owner": "Mads Marquart",
-    "sha256": "f5bcef7c5f3fa3e66ef4c61fd729f9da18af21a377de8e7a2142dde9d4c3e708",
+    "sha256": "2e5597b51a89feb5f0f4d6b9ce3fd5210e1df49f17276e1a240c8c14d30e1413",
     "standard_mit": true,
     "upstream_url": "https://github.com/madsmtm/objc2/blob/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md"
   },
@@ -51,8 +50,7 @@
     "licenses": [
       "MIT"
     ],
-    "repository_owner": "Mads Marquart",
-    "sha256": "f5bcef7c5f3fa3e66ef4c61fd729f9da18af21a377de8e7a2142dde9d4c3e708",
+    "sha256": "2e5597b51a89feb5f0f4d6b9ce3fd5210e1df49f17276e1a240c8c14d30e1413",
     "standard_mit": true,
     "upstream_url": "https://github.com/madsmtm/objc2/blob/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md"
   },
@@ -60,8 +58,7 @@
     "licenses": [
       "MIT"
     ],
-    "repository_owner": "Mads Marquart",
-    "sha256": "f5bcef7c5f3fa3e66ef4c61fd729f9da18af21a377de8e7a2142dde9d4c3e708",
+    "sha256": "2e5597b51a89feb5f0f4d6b9ce3fd5210e1df49f17276e1a240c8c14d30e1413",
     "standard_mit": true,
     "upstream_url": "https://github.com/madsmtm/objc2/blob/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md"
   },
@@ -69,7 +66,7 @@
     "licenses": [
       "MIT"
     ],
-    "sha256": "f5bcef7c5f3fa3e66ef4c61fd729f9da18af21a377de8e7a2142dde9d4c3e708",
+    "sha256": "2e5597b51a89feb5f0f4d6b9ce3fd5210e1df49f17276e1a240c8c14d30e1413",
     "standard_mit": true,
     "upstream_url": "https://github.com/madsmtm/objc2/blob/8d214f5477365ffcbcbb7de058c86ed9a518efb7/LICENSE.md"
   },
@@ -77,8 +74,7 @@
     "licenses": [
       "MIT"
     ],
-    "repository_owner": "Mads Marquart",
-    "sha256": "f5bcef7c5f3fa3e66ef4c61fd729f9da18af21a377de8e7a2142dde9d4c3e708",
+    "sha256": "2e5597b51a89feb5f0f4d6b9ce3fd5210e1df49f17276e1a240c8c14d30e1413",
     "standard_mit": true,
     "upstream_url": "https://github.com/madsmtm/objc2/blob/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md"
   },

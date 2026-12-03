@@ -23,11 +23,7 @@ def supplement(pkg, identity, source):
     if source.get('standard_mit'):
         if source['licenses'] != ['MIT']:
             raise ValueError(f'Standard MIT source is only valid for MIT: {identity}')
-        authors = [author.split('<', 1)[0].strip() for author in pkg['authors']]
-        holder = ', '.join(filter(None, authors)) or source.get('repository_owner')
-        if not holder:
-            raise ValueError(f'Missing MIT attribution for {identity}')
-        text = reviewed_text(SOURCES / 'standard-MIT.txt', source['sha256']).format(holder=holder)
+        text = reviewed_text(SOURCES / 'standard-MIT.txt', source['sha256'])
         text = 'standard MIT text; the crate ships no license text\n\n' + text
     elif 'package_file' in source:
         text = reviewed_text(root / source['package_file'], source['sha256'])
