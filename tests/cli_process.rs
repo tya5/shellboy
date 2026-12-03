@@ -2953,9 +2953,10 @@ mod launch_inputs {
             ok(root, &data, &["message", "send", "--thread", thread, "--text", "launch order witness"]).await;
             eprintln!("launch witness: waiting for the provider request");
             let conditions = json!([{"type":"thread_settled","thread_ids":[thread],"states":["recovery_wait","failed","stopped"]}]).to_string();
+            let wait_args = ["wait", "--conditions-json", &conditions, "--timeout-ms", "600000"];
             let call = tokio::select! {
                 call = provider.recv() => call.expect("loopback provider closed without a request"),
-                result = ok(root, &data, &["wait", "--conditions-json", &conditions, "--timeout-ms", "600000"]) => {
+                result = ok(root, &data, &wait_args) => {
                     let status = ok(root, &data, &["status", "--thread", thread, "--all"]).await;
                     panic!("Turn did not reach the loopback provider: {result}; scoped status: {status}");
                 }
