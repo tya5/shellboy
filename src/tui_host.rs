@@ -66,6 +66,38 @@ impl Host for Native {
         (&config.ui.send_key, &config.ui.newline_keys)
     }
 
+    fn language(config: &Self::Config) -> shellboy_protocol::startup::UiLanguage {
+        config.ui.language
+    }
+
+    fn palette_mode(config: &Self::Config) -> shellboy_protocol::startup::PaletteMode {
+        config.ui.palette
+    }
+
+    fn describe_calls(config: &Self::Config) -> bool {
+        config.shell.describe_calls
+    }
+
+    fn live_work_rows(config: &Self::Config) -> usize {
+        config.ui.live_work_rows
+    }
+
+    fn held_input_rows(config: &Self::Config) -> usize {
+        config.ui.held_input_rows
+    }
+
+    fn awaiting_human_rows(config: &Self::Config) -> usize {
+        config.ui.awaiting_human_rows
+    }
+
+    fn paste_fold_chars(config: &Self::Config) -> usize {
+        config.ui.paste_fold_chars
+    }
+
+    fn paste_fold_lines(config: &Self::Config) -> usize {
+        config.ui.paste_fold_lines
+    }
+
     fn draft_bytes(config: &Self::Config) -> u64 {
         config.limits.draft_bytes
     }
@@ -228,6 +260,40 @@ pub(crate) fn scheduled_work_slash(text: &str) -> Result<Command, String> {
 
 pub(crate) fn keyboard(config: &crate::config::Config) -> (&str, &[String]) {
     Native::keyboard(config)
+}
+
+pub(crate) fn language(config: &crate::config::Config) -> shellboy_protocol::startup::UiLanguage {
+    Native::language(config)
+}
+
+pub(crate) fn palette_mode(
+    config: &crate::config::Config,
+) -> shellboy_protocol::startup::PaletteMode {
+    Native::palette_mode(config)
+}
+
+pub(crate) fn describe_calls(config: &crate::config::Config) -> bool {
+    Native::describe_calls(config)
+}
+
+pub(crate) fn live_work_rows(config: &crate::config::Config) -> usize {
+    Native::live_work_rows(config)
+}
+
+pub(crate) fn held_input_rows(config: &crate::config::Config) -> usize {
+    Native::held_input_rows(config)
+}
+
+pub(crate) fn awaiting_human_rows(config: &crate::config::Config) -> usize {
+    Native::awaiting_human_rows(config)
+}
+
+pub(crate) fn paste_fold_chars(config: &crate::config::Config) -> usize {
+    Native::paste_fold_chars(config)
+}
+
+pub(crate) fn paste_fold_lines(config: &crate::config::Config) -> usize {
+    Native::paste_fold_lines(config)
 }
 
 pub(crate) fn draft_bytes(config: &crate::config::Config) -> u64 {

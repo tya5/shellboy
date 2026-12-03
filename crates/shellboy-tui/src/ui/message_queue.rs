@@ -270,8 +270,13 @@ impl UiState {
     pub(super) fn open_pending_status(&mut self, id: String) -> Vec<UiAction<ClientOperation>> {
         self.management.mode = management::ManagementMode::General;
         self.management.open_text(ManagementView {
-            title: i18n::local!(self.config.ui.language, "依頼の状態", "Request status").into(),
-            text: i18n::local!(self.config.ui.language, "取得中", "Loading").into(),
+            title: i18n::local!(
+                crate::tui_host::language(&self.config),
+                "依頼の状態",
+                "Request status"
+            )
+            .into(),
+            text: i18n::local!(crate::tui_host::language(&self.config), "取得中", "Loading").into(),
             scroll: 0,
         });
         vec![UiAction::Manage(Command::MessageGet(
@@ -329,7 +334,7 @@ impl UiState {
                             self.queue_popup.visible = false;
                         } else {
                             self.active_view_mut().status = i18n::local!(
-                                self.config.ui.language,
+                                crate::tui_host::language(&self.config),
                                 "反映後に返信できます",
                                 "Reply after the message is applied"
                             )

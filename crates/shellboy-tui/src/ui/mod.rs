@@ -135,9 +135,9 @@ use shellboy_tui::ui_action::{
 fn new_thread_view(config: &Config, cwd: PathBuf) -> ThreadView {
     ThreadView::new(
         cwd,
-        config.ui.language,
-        theme::Palette::from_capabilities(config.ui.palette, false, true),
-        config.shell.describe_calls,
+        crate::tui_host::language(config),
+        theme::Palette::from_capabilities(crate::tui_host::palette_mode(config), false, true),
+        crate::tui_host::describe_calls(config),
         crate::tui_host::model_defaults(config),
     )
 }
@@ -564,7 +564,7 @@ impl UiState {
 
     fn no_foreground_shell(&self) -> &'static str {
         i18n::local!(
-            self.config.ui.language,
+            crate::tui_host::language(&self.config),
             "前景で実行中のシェルが確認できません",
             "No foreground shell is visible"
         )
@@ -596,15 +596,15 @@ impl UiState {
         cwd: PathBuf,
         terminal_newline_keys: Option<Vec<String>>,
     ) -> Self {
-        let palette = crate::tui_host::detect_palette(config.ui.palette);
+        let palette = crate::tui_host::detect_palette(crate::tui_host::palette_mode(config));
         let mut view = new_thread_view(config, cwd.clone());
         view.palette = palette;
         let active = view.draft.draft_id.clone();
         let initialized = cwd.is_absolute();
         let mut thread_browser = threads::ThreadBrowser::default();
-        thread_browser.set_language(config.ui.language);
+        thread_browser.set_language(crate::tui_host::language(config));
         let mut management = management::ManagementPopup::default();
-        management.set_language(config.ui.language);
+        management.set_language(crate::tui_host::language(config));
         Self {
             popup_epoch: 0,
             popup_paint: None,
@@ -954,10 +954,10 @@ impl UiState {
                 .descendant_root()
                 .and_then(|root| self.descendants.get(root))
                 .cloned();
-            let status = self
-                .thread_browser
-                .descendant_root()
-                .and_then(|root| self.descendants.label_in(root, self.config.ui.language));
+            let status = self.thread_browser.descendant_root().and_then(|root| {
+                self.descendants
+                    .label_in(root, crate::tui_host::language(&self.config))
+            });
             self.thread_browser.set_descendant_count(count);
             self.thread_browser.set_descendant_status(status);
         }
@@ -1219,7 +1219,7 @@ impl UiState {
         update: UiUpdate<ApiError, ContentFilterFacts>,
         settled: bool,
     ) {
-        let language = self.config.ui.language;
+        let language = crate::tui_host::language(&self.config);
         if let UiUpdate::ProgramStatus(snapshot) = update {
             if !crate::tui_host::program_status_enabled(&self.config) {
                 return;
@@ -1316,8 +1316,8 @@ impl UiState {
             observed_at,
         } = update
         {
-            let live_limit = self.config.ui.live_work_rows;
-            let language = self.config.ui.language;
+            let live_limit = crate::tui_host::live_work_rows(&self.config);
+            let language = crate::tui_host::language(&self.config);
             let view = self.active_view_mut();
             if view.thread_id.as_deref() != Some(&thread_id) || view.generation != generation {
                 return;
@@ -2262,7 +2262,7 @@ impl UiState {
                 view_revision,
                 message,
             } => {
-                let language = self.config.ui.language;
+                let language = crate::tui_host::language(&self.config);
                 let selected = self.view().matches(&thread_id, generation);
                 if let Some(view) = self.view_for(&thread_id, generation).filter(|v| {
                     view_revision.is_none_or(|revision| revision == v.navigation.view_revision)
@@ -2511,7 +2511,7 @@ impl UiState {
                     let label = if matches!(&command, Command::IndexRetry(args) if !management::explicit_index_targets(args))
                     {
                         i18n::local!(
-                            self.config.ui.language,
+                            crate::tui_host::language(&self.config),
                             "失敗した許可済み索引作業（全体）",
                             "Failed authorized index jobs (all)"
                         )
@@ -2522,7 +2522,7 @@ impl UiState {
                     self.set_confirmation(Confirmation::Index {
                         command,
                         attempt,
-                        detail: match self.config.ui.language {
+                        detail: match crate::tui_host::language(&self.config) {
                             shellboy_protocol::startup::UiLanguage::En => format!("{label}\n{text}\nExternal embedding API charges apply. Y to execute / N to cancel"),
                             shellboy_protocol::startup::UiLanguage::Ja => format!("{label}\n{text}\n外部embedding APIの費用が発生します。Yで実行 / Nで取消"),
                         },
@@ -2579,7 +2579,7 @@ impl UiState {
         self.dirty = true;
     }
     fn command_outcome(&mut self, submission: CommandSubmission, result: Result<(), ApiError>) {
-        let language = self.config.ui.language;
+        let language = crate::tui_host::language(&self.config);
         let Some((key, view)) = self
             .views
             .iter_mut()
@@ -2672,7 +2672,7 @@ impl UiState {
                 }) {
                     view.selecting_agents = None;
                     view.status = i18n::local!(
-                        self.config.ui.language,
+                        crate::tui_host::language(&self.config),
                         "AGENTS参照の選択は未受付です。本文を保持しています。再操作してください",
                         "AGENTS selection was not accepted. Text kept; try again"
                     )
@@ -2719,7 +2719,7 @@ impl UiState {
                 view.navigation
                     .on_event(NavEvent::Read(ReadEvent::OwnerRejected));
                 view.status = i18n::local!(
-                    self.config.ui.language,
+                    crate::tui_host::language(&self.config),
                     "履歴の取得は未受付です。スクロールで再試行できます",
                     "History read was not accepted. Scroll to retry"
                 )
@@ -2753,7 +2753,7 @@ impl UiState {
                     *attempt,
                     args.clone(),
                     i18n::local!(
-                        self.config.ui.language,
+                        crate::tui_host::language(&self.config),
                         "索引previewは未受付です。P/Tで再操作してください",
                         "Index preview was not accepted. Retry with P/T"
                     )
@@ -2768,7 +2768,7 @@ impl UiState {
                 *attempt,
                 args.clone(),
                 i18n::local!(
-                    self.config.ui.language,
+                    crate::tui_host::language(&self.config),
                     "索引previewは未受付です。P/Tで再操作してください",
                     "Index preview was not accepted. Retry with P/T"
                 )
@@ -2788,7 +2788,7 @@ impl UiState {
                 Err(ApiError::new(
                     crate::protocol::ErrorCode::IoFailed,
                     i18n::local!(
-                        self.config.ui.language,
+                        crate::tui_host::language(&self.config),
                         "受付キューが満杯または終了済みです。再操作してください",
                         "The request queue is full or closed. Try again"
                     ),
@@ -2809,7 +2809,7 @@ impl UiState {
             self.retry_save(
                 thread_id,
                 i18n::local!(
-                    self.config.ui.language,
+                    crate::tui_host::language(&self.config),
                     "下書き保存キューが満杯または終了済みです。本文を保持し再試行します",
                     "The draft-save queue is full or closed. Text kept; saving will retry"
                 ),
@@ -2835,7 +2835,7 @@ impl UiState {
                 key: key.clone(),
                 request_revision: *request_revision,
                 result: Err(i18n::local!(
-                    self.config.ui.language,
+                    crate::tui_host::language(&self.config),
                     "出力の取得キューが満杯です。閉じて開くと再試行できます",
                     "The output-read queue is full. Close and reopen to retry"
                 )
@@ -2855,7 +2855,7 @@ impl UiState {
                 generation: *generation,
                 request_id: *request_id,
                 result: Err(i18n::local!(
-                    self.config.ui.language,
+                    crate::tui_host::language(&self.config),
                     "リンクの取得キューが満杯です。閉じて開くと再試行できます",
                     "The link-read queue is full. Close and reopen to retry"
                 )
@@ -2898,7 +2898,7 @@ impl UiState {
                 generation: *generation,
                 view_revision: Some(*view_revision),
                 message: i18n::local!(
-                    self.config.ui.language,
+                    crate::tui_host::language(&self.config),
                     "履歴の再取得キューが満杯です。スクロールで再試行できます",
                     "The history-refresh queue is full. Scroll to retry"
                 )
@@ -2920,7 +2920,7 @@ impl UiState {
                 Err(crate::protocol::ApiError::new(
                     crate::protocol::ErrorCode::InvalidState,
                     i18n::local!(
-                        self.config.ui.language,
+                        crate::tui_host::language(&self.config),
                         "処理キューが満杯です。削除は未受付です。もう一度開いてください",
                         "The work queue is full. Delete not accepted; reopen to retry"
                     ),
@@ -2933,7 +2933,7 @@ impl UiState {
                 request_id: *request_id,
                 completed_at: chrono::Utc::now(),
                 result: Err(i18n::local!(
-                    self.config.ui.language,
+                    crate::tui_host::language(&self.config),
                     "取得キューが満杯です。Ctrl+Rで再取得してください",
                     "The read queue is full. Ctrl+R retries"
                 )
@@ -2953,7 +2953,7 @@ impl UiState {
                 generation: *generation,
                 request_id: *request_id,
                 result: Err(i18n::local!(
-                    self.config.ui.language,
+                    crate::tui_host::language(&self.config),
                     "処理キューが満杯です。もう一度上下キーで操作してください",
                     "The work queue is full. Use Up/Down again to retry"
                 )
@@ -2975,7 +2975,7 @@ impl UiState {
                 status: ReceiptStatus::Failed,
                 message: Some(
                     i18n::local!(
-                        self.config.ui.language,
+                        crate::tui_host::language(&self.config),
                         "受付キューが満杯です。本文を保持しました。再送してください",
                         "The request queue is full. Text kept; send again"
                     )
@@ -2984,7 +2984,7 @@ impl UiState {
             });
         } else {
             self.active_view_mut().status = i18n::local!(
-                self.config.ui.language,
+                crate::tui_host::language(&self.config),
                 "操作は未受付です。処理キューが空いてから再操作してください",
                 "Operation not accepted. Try again when the work queue has room"
             )
@@ -2993,7 +2993,7 @@ impl UiState {
         }
     }
     fn begin_edit(&mut self) {
-        let language = self.config.ui.language;
+        let language = crate::tui_host::language(&self.config);
         let view = self.active_view_mut();
         if view.composer.edited() {
             view.status = i18n::local!(language, "入力できます", "Ready for input").into();
@@ -3024,7 +3024,7 @@ impl UiState {
         if existing.saturating_add(text.len()) > crate::tui_host::draft_bytes(&self.config) as usize
         {
             self.active_view_mut().status = i18n::local!(
-                self.config.ui.language,
+                crate::tui_host::language(&self.config),
                 "下書きのbyte上限を超えます。貼付けを追加していません",
                 "The paste would exceed the draft byte limit. Nothing added"
             )
@@ -3034,8 +3034,8 @@ impl UiState {
         }
         self.begin_edit();
         let fold = pasted
-            && (text.chars().count() > self.config.ui.paste_fold_chars
-                || text.lines().count() > self.config.ui.paste_fold_lines);
+            && (text.chars().count() > crate::tui_host::paste_fold_chars(&self.config)
+                || text.lines().count() > crate::tui_host::paste_fold_lines(&self.config));
         let fold_id = self.next_fold;
         if fold {
             self.next_fold += 1;
@@ -3118,11 +3118,20 @@ impl UiState {
                 latest_run_stop_reason: None,
                 revisit: None,
                 thread_id: format!("draft:{key}"),
-                title: i18n::local!(self.config.ui.language, "未送信の下書き", "Unsent draft")
-                    .into(),
+                title: i18n::local!(
+                    crate::tui_host::language(&self.config),
+                    "未送信の下書き",
+                    "Unsent draft"
+                )
+                .into(),
                 cwd: view.cwd.to_string_lossy().into(),
                 parent_thread_id: None,
-                state: i18n::local!(self.config.ui.language, "未保存", "Not saved").into(),
+                state: i18n::local!(
+                    crate::tui_host::language(&self.config),
+                    "未保存",
+                    "Not saved"
+                )
+                .into(),
                 updated_at: String::new(),
                 created_at: None,
                 archived_at: None,
@@ -3304,7 +3313,7 @@ impl UiState {
     fn submit(&mut self) -> Vec<UiAction<ClientOperation>> {
         if !self.initialized {
             self.active_view_mut().status = i18n::local!(
-                self.config.ui.language,
+                crate::tui_host::language(&self.config),
                 "起動情報の読込み中です",
                 "Loading startup information"
             )
@@ -3395,7 +3404,7 @@ impl UiState {
         self.send_current()
     }
     fn submit_reply(&mut self) -> Vec<UiAction<ClientOperation>> {
-        let language = self.config.ui.language;
+        let language = crate::tui_host::language(&self.config);
         let view = self.active_view_mut();
         if view.composer.reply_submission.is_some() {
             return vec![];
@@ -3479,7 +3488,7 @@ impl UiState {
         if self.view().composer.reply.is_some() {
             return self.submit_reply();
         }
-        let language = self.config.ui.language;
+        let language = crate::tui_host::language(&self.config);
         if self.view().selecting_agents.is_some() {
             self.active_view_mut().status = i18n::local!(
                 language,
@@ -3600,7 +3609,7 @@ impl UiState {
         }]
     }
     fn slash_path(&self, argument: &str) -> Result<(PathBuf, String), &'static str> {
-        let language = self.config.ui.language;
+        let language = crate::tui_host::language(&self.config);
         crate::tui_host::slash_path(argument, &self.view().cwd).map_err(|_| {
             i18n::local!(
                 language,
@@ -3645,16 +3654,16 @@ impl UiState {
             }
             "/received" => {
                 let Some(thread_id) = thread_id else {
-                    return self.command_error(i18n::local!(self.config.ui.language, "保存済みの会話を選択してください", "Select a saved conversation"));
+                    return self.command_error(i18n::local!(crate::tui_host::language(&self.config), "保存済みの会話を選択してください", "Select a saved conversation"));
                 };
                 if !argument.is_empty() {
-                    return self.command_error(i18n::local!(self.config.ui.language,
+                    return self.command_error(i18n::local!(crate::tui_host::language(&self.config),
                         "/received を実行し、一覧の「続き」を選んでください", "Use /received, then select More in the list"));
                 }
                 self.invalidate_management();
                 self.management.open_text(ManagementView {
                     title: text_width::glyphs::localized!(
-                        self.config.ui.language,
+                        crate::tui_host::language(&self.config),
                         "受信記録 · 読込み中",
                         "受信記録 | 読込み中",
                         "Received records · Loading",
@@ -3669,15 +3678,15 @@ impl UiState {
             "/retry" => {
                 let Some(snapshot) = &self.view().activity.snapshot else {
                     return self
-                        .command_error(i18n::local!(self.config.ui.language, "現在の復旧対象を読込み中です。F8で状態を確認してください", "Loading the recovery target. F8 shows its state"));
+                        .command_error(i18n::local!(crate::tui_host::language(&self.config), "現在の復旧対象を読込み中です。F8で状態を確認してください", "Loading the recovery target. F8 shows its state"));
                 };
                 if snapshot.phase != shellboy_protocol::activity::ActivityPhase::Recovery {
                     return self.command_error(
-                        i18n::local!(self.config.ui.language, "現在の会話は復旧待ちではありません。F8で状態を確認してください", "This conversation is not awaiting recovery. F8 shows its state"),
+                        i18n::local!(crate::tui_host::language(&self.config), "現在の会話は復旧待ちではありません。F8で状態を確認してください", "This conversation is not awaiting recovery. F8 shows its state"),
                     );
                 }
                 let Some(run_id) = snapshot.run_id.clone() else {
-                    return self.command_error(i18n::local!(self.config.ui.language, "復旧対象が未取得です。F8で状態を確認してください", "The recovery target is not loaded. F8 shows its state"));
+                    return self.command_error(i18n::local!(crate::tui_host::language(&self.config), "復旧対象が未取得です。F8で状態を確認してください", "The recovery target is not loaded. F8 shows its state"));
                 };
                 vec![UiAction::Command(Command::RunRetry(
                     crate::protocol::RunRetryArgs::exact(run_id),
@@ -3695,14 +3704,14 @@ impl UiState {
                         Some(thread_id) => (Some(thread_id), false),
                         None => {
                             return self.command_error(
-                                i18n::local!(self.config.ui.language, "現在の会話は未保存です。全体は /status で確認できます", "This conversation is not saved. Use /status for global status"),
+                                i18n::local!(crate::tui_host::language(&self.config), "現在の会話は未保存です。全体は /status で確認できます", "This conversation is not saved. Use /status for global status"),
                             );
                         }
                     },
                     "global" => (None, false),
                     _ => {
                         return self
-                            .command_error(i18n::local!(self.config.ui.language, "/status [all|thread]。条件の指定はF8の作業状態から", "/status [all|thread]. Use F8 Work status to set filters"));
+                            .command_error(i18n::local!(crate::tui_host::language(&self.config), "/status [all|thread]。条件の指定はF8の作業状態から", "/status [all|thread]. Use F8 Work status to set filters"));
                     }
                 };
                 self.execute_operation(Command::Status(StatusArgs {
@@ -3759,7 +3768,7 @@ impl UiState {
                         draft_revision: self.view().draft.revision,
                     }]
                 } else {
-                    self.command_error(i18n::local!(self.config.ui.language, "/edit [user-node-id] は保存済み依頼で使えます", "/edit [user-node-id] requires a saved request"))
+                    self.command_error(i18n::local!(crate::tui_host::language(&self.config), "/edit [user-node-id] は保存済み依頼で使えます", "/edit [user-node-id] requires a saved request"))
                 }
             }
             "/rewind" => {
@@ -3789,7 +3798,7 @@ impl UiState {
                     // Same confirmation as the history key (#246).
                     self.begin_rewind(thread_id, node_id)
                 } else {
-                    self.command_error(i18n::local!(self.config.ui.language, "/rewind [user-node-id] は保存済みの過去の依頼で使えます", "/rewind [user-node-id] requires an earlier saved request"))
+                    self.command_error(i18n::local!(crate::tui_host::language(&self.config), "/rewind [user-node-id] は保存済みの過去の依頼で使えます", "/rewind [user-node-id] requires an earlier saved request"))
                 }
             }
             "/branches" => self.open_branches((!argument.is_empty()).then(|| argument.to_owned())),
@@ -3823,22 +3832,22 @@ impl UiState {
                         cwd: None,
                     }))]
                 } else {
-                    self.command_error(i18n::local!(self.config.ui.language, "/fork [node-id] は保存済み履歴で使えます", "/fork [node-id] requires saved history"))
+                    self.command_error(i18n::local!(crate::tui_host::language(&self.config), "/fork [node-id] は保存済み履歴で使えます", "/fork [node-id] requires saved history"))
                 }
             }
             "/models" => self.open_models(argument),
             "/model" if argument.is_empty() => {
                 let view = self.view();
                 self.show_help(shellboy_tui::help_page::Page::info(
-                    i18n::local!(self.config.ui.language, "モデル設定", "Model settings"),
-                    i18n::local!(self.config.ui.language, "現在の会話の設定", "Settings for the current conversation"),
-                    command_diagnostics::model_settings(self.config.ui.language, view.connection.as_deref(), view.model.as_deref(), view.effort.as_deref()),
+                    i18n::local!(crate::tui_host::language(&self.config), "モデル設定", "Model settings"),
+                    i18n::local!(crate::tui_host::language(&self.config), "現在の会話の設定", "Settings for the current conversation"),
+                    command_diagnostics::model_settings(crate::tui_host::language(&self.config), view.connection.as_deref(), view.model.as_deref(), view.effort.as_deref()),
                 ))
             }
             "/model" => {
                 let parts: Vec<_> = argument.split_whitespace().collect();
                 if parts.len() != 2 || crate::tui_host::configured_connection(&self.config, Some(parts[0])).is_none() {
-                    return self.command_error(i18n::local!(self.config.ui.language, "/model <connection> <model> を指定してください", "Specify /model <connection> <model>"));
+                    return self.command_error(i18n::local!(crate::tui_host::language(&self.config), "/model <connection> <model> を指定してください", "Specify /model <connection> <model>"));
                 }
                 self.change_model(parts[0].into(), parts[1].into())
             }
@@ -3861,9 +3870,9 @@ impl UiState {
                 }
             }
             "/agents" if argument.is_empty() => self.show_help(shellboy_tui::help_page::Page::info(
-                i18n::local!(self.config.ui.language, "AGENTS参照", "AGENTS reference"),
-                i18n::local!(self.config.ui.language, "次の新しいTurnで読む指示ファイル（現在Turnのsnapshotは不変）", "Instruction file for the next new Turn (the current Turn snapshot stays unchanged)"),
-                command_diagnostics::agents_path(self.config.ui.language, &self.view().agents_path),
+                i18n::local!(crate::tui_host::language(&self.config), "AGENTS参照", "AGENTS reference"),
+                i18n::local!(crate::tui_host::language(&self.config), "次の新しいTurnで読む指示ファイル（現在Turnのsnapshotは不変）", "Instruction file for the next new Turn (the current Turn snapshot stays unchanged)"),
+                command_diagnostics::agents_path(crate::tui_host::language(&self.config), &self.view().agents_path),
             )),
             "/agents" => {
                 if let Some(thread_id) = thread_id {
@@ -3877,7 +3886,7 @@ impl UiState {
                     let cwd = match crate::input_path::utf8(&view.cwd) {
                         Ok(cwd) => cwd.to_owned(),
                         Err(_) => {
-                            return self.command_error(i18n::local!(self.config.ui.language, "作業場所はUTF-8で表現できる必要があります", "The working directory must be representable in UTF-8"));
+                            return self.command_error(i18n::local!(crate::tui_host::language(&self.config), "作業場所はUTF-8で表現できる必要があります", "The working directory must be representable in UTF-8"));
                         }
                     };
                     let defaults = crate::tui_host::model_defaults(&self.config);
@@ -3896,9 +3905,9 @@ impl UiState {
                 }
             }
             "/cwd" if argument.is_empty() => self.show_help(shellboy_tui::help_page::Page::info(
-                i18n::local!(self.config.ui.language, "作業フォルダー", "Working directory"),
-                i18n::local!(self.config.ui.language, "現在の会話でコマンドを実行する場所", "Where commands run in the current conversation"),
-                command_diagnostics::cwd_path(self.config.ui.language, self.view().cwd.display()),
+                i18n::local!(crate::tui_host::language(&self.config), "作業フォルダー", "Working directory"),
+                i18n::local!(crate::tui_host::language(&self.config), "現在の会話でコマンドを実行する場所", "Where commands run in the current conversation"),
+                command_diagnostics::cwd_path(crate::tui_host::language(&self.config), self.view().cwd.display()),
             )),
             "/cwd" if !argument.is_empty() => {
                 let (path, wire_path) = match self.slash_path(argument) {
@@ -3938,7 +3947,7 @@ impl UiState {
                 vec![]
             }
             "/attachments" => {
-                let language = self.config.ui.language;
+                let language = crate::tui_host::language(&self.config);
                 let mut text = self
                     .view()
                     .draft
@@ -3991,7 +4000,7 @@ cursor: None,
             "/reload-attachments" => thread_id
                 .map(|thread_id| vec![UiAction::ReloadAttachments { thread_id }])
                 .unwrap_or_else(|| {
-                    self.command_error(i18n::local!(self.config.ui.language, "保存済み会話で /reload-attachments を実行してください", "Run /reload-attachments in a saved conversation"))
+                    self.command_error(i18n::local!(crate::tui_host::language(&self.config), "保存済み会話で /reload-attachments を実行してください", "Run /reload-attachments in a saved conversation"))
                 }),
             "/detach" if !argument.is_empty() => {
                 if self
@@ -4012,7 +4021,7 @@ cursor: None,
                         },
                     ))]
                 } else {
-                    self.command_error(i18n::local!(self.config.ui.language, "指定IDは下書きに存在しません", "The specified ID is not in the draft"))
+                    self.command_error(i18n::local!(crate::tui_host::language(&self.config), "指定IDは下書きに存在しません", "The specified ID is not in the draft"))
                 }
             }
             "/reasoning" => self.toggle_reasoning(argument),
@@ -4042,7 +4051,7 @@ cursor: None,
                                 code_block: None,
                             }]
                         })
-                        .unwrap_or_else(|| self.command_error(i18n::local!(self.config.ui.language, "コピー対象の回答がありません", "There is no response to copy"))),
+                        .unwrap_or_else(|| self.command_error(i18n::local!(crate::tui_host::language(&self.config), "コピー対象の回答がありません", "There is no response to copy"))),
                     [node] => vec![UiAction::Copy {
                         node_id: (*node).into(),
                         code_block: None,
@@ -4053,10 +4062,10 @@ cursor: None,
                             code_block: Some(index),
                         }],
                         Err(_) => self.command_error(
-                            i18n::local!(self.config.ui.language, "コード番号は0以上の整数です。/copy [all | node-id [番号]]", "Code index must be a non-negative integer. /copy [all | node-id [index]]"),
+                            i18n::local!(crate::tui_host::language(&self.config), "コード番号は0以上の整数です。/copy [all | node-id [番号]]", "Code index must be a non-negative integer. /copy [all | node-id [index]]"),
                         ),
                     },
-                    _ => self.command_error(i18n::local!(self.config.ui.language, "/copy [all | node-id [番号]]", "/copy [all | node-id [index]]")),
+                    _ => self.command_error(i18n::local!(crate::tui_host::language(&self.config), "/copy [all | node-id [番号]]", "/copy [all | node-id [index]]")),
                 }
             }
             "/select" => {
@@ -4094,7 +4103,7 @@ cursor: None,
             }],
             "/restore" if argument.is_empty() => {
                 let Some(thread_id) = thread_id else {
-                    return self.command_error(i18n::local!(self.config.ui.language, "入力範囲の復元は保存済み会話で /restore を実行してください。下書きの復元は /restore 番号です", "Use /restore in a saved conversation to restore the input range. Use /restore <number> for a draft"));
+                    return self.command_error(i18n::local!(crate::tui_host::language(&self.config), "入力範囲の復元は保存済み会話で /restore を実行してください。下書きの復元は /restore 番号です", "Use /restore in a saved conversation to restore the input range. Use /restore <number> for a draft"));
                 };
                 vec![UiAction::Command(Command::ContextEdit(ContextEditArgs {
                     max_chars: None,
@@ -4106,7 +4115,7 @@ cursor: None,
             }
             "/restore" => {
                 let Some(revision) = argument.parse::<u64>().ok() else {
-                    return self.command_error(i18n::local!(self.config.ui.language, "引数なしの /restore は入力範囲の復元、/restore 番号は失敗した下書きの復元です", "/restore restores the input range; /restore <number> restores a failed draft"));
+                    return self.command_error(i18n::local!(crate::tui_host::language(&self.config), "引数なしの /restore は入力範囲の復元、/restore 番号は失敗した下書きの復元です", "/restore restores the input range; /restore <number> restores a failed draft"));
                 };
                 if let Some(pending) = self.view().pending.get(&revision)
                     && let Some(node_id) = &pending.source_node_id
@@ -4131,7 +4140,7 @@ cursor: None,
                     self.active_view_mut().draft.revision = next;
                     vec![]
                 } else {
-                    self.command_error(i18n::local!(self.config.ui.language, "保存された失敗snapshotがありません", "No saved failure snapshot"))
+                    self.command_error(i18n::local!(crate::tui_host::language(&self.config), "保存された失敗snapshotがありません", "No saved failure snapshot"))
                 }
             }
             "/cancel" => thread_id
@@ -4150,14 +4159,14 @@ cursor: None,
                 actions.push(UiAction::Quit);
                 actions
             }
-            _ => self.command_error(i18n::local!(self.config.ui.language, "未知のコマンドです。/help を参照してください", "Unknown command. See /help")),
+            _ => self.command_error(i18n::local!(crate::tui_host::language(&self.config), "未知のコマンドです。/help を参照してください", "Unknown command. See /help")),
         }
     }
     fn paste_command(&mut self, argument: &str) -> Vec<UiAction<ClientOperation>> {
         let mut parts = argument.split_whitespace();
         let Some(id) = parts.next().and_then(|s| s.parse::<u64>().ok()) else {
             return self.command_error(i18n::local!(
-                self.config.ui.language,
+                crate::tui_host::language(&self.config),
                 "/paste <id> show|edit|remove を指定してください",
                 "Specify /paste <id> show|edit|remove"
             ));
@@ -4165,7 +4174,7 @@ cursor: None,
         let mode = parts.next().unwrap_or("show");
         let Some(fold) = self.view().draft.folds.iter().find(|f| f.id == id).cloned() else {
             return self.command_error(i18n::local!(
-                self.config.ui.language,
+                crate::tui_host::language(&self.config),
                 "貼付けブロックがありません",
                 "No paste block found"
             ));
@@ -4194,7 +4203,7 @@ cursor: None,
             draft.cursor = fold.start;
         } else {
             return self.command_error(i18n::local!(
-                self.config.ui.language,
+                crate::tui_host::language(&self.config),
                 "show|edit|remove を指定してください",
                 "Specify show|edit|remove"
             ));
@@ -4216,7 +4225,7 @@ cursor: None,
         };
         let Some(node_id) = node_id else {
             return self.command_error(i18n::local!(
-                self.config.ui.language,
+                crate::tui_host::language(&self.config),
                 "推論テキストを含むnodeがありません",
                 "No node contains reasoning text"
             ));
@@ -4228,7 +4237,7 @@ cursor: None,
             .find(|node| node.node_id == node_id && !node.reasoning_ranges.is_empty())
         else {
             return self.command_error(i18n::local!(
-                self.config.ui.language,
+                crate::tui_host::language(&self.config),
                 "指定nodeに表示可能な推論テキストがありません",
                 "The selected node has no displayable reasoning text"
             ));
@@ -4264,7 +4273,7 @@ cursor: None,
         let (space, parts) = if words.first() == Some(&"space") {
             let Some(id) = words.get(1) else {
                 return self.command_error(i18n::local!(
-                    self.config.ui.language,
+                    crate::tui_host::language(&self.config),
                     "/index space SPACE-ID [all|thread|threads ID...] を指定してください",
                     "Specify /index space SPACE-ID [all|thread|threads ID...]."
                 ));
@@ -4299,7 +4308,7 @@ cursor: None,
             }),
             _ => {
                 return self.command_error(i18n::local!(
-                    self.config.ui.language,
+                    crate::tui_host::language(&self.config),
                     "/index [status|all|thread|threads THREAD-ID ...] [kinds KIND ...] を指定してください",
                     "Specify /index [status|all|thread|threads THREAD-ID ...] [kinds KIND ...]."
                 ));
@@ -4310,7 +4319,7 @@ cursor: None,
         }
         if parts == ["thread"] && selection.is_none() {
             return self.command_error(i18n::local!(
-                self.config.ui.language,
+                crate::tui_host::language(&self.config),
                 "未保存の下書きには索引対象会話がありません",
                 "An unsaved draft has no conversation to index"
             ));
@@ -4323,8 +4332,8 @@ cursor: None,
         self.management.scope = selection.clone();
         self.management.reset_preview();
         self.management.open_text(ManagementView {
-            title: i18n::local!(self.config.ui.language, "Index管理", "Index management").into(),
-            text: i18n::local!(self.config.ui.language,
+            title: i18n::local!(crate::tui_host::language(&self.config), "Index管理", "Index management").into(),
+            text: i18n::local!(crate::tui_host::language(&self.config),
                 "現在の索引状態を取得中。停止理由は過去の記録で、待機中の要求を示しません。\nTで失敗分を再試行（previewと確認）。B/Rは明示対象が必要です。\n/search QUERYで検索。会話は続けられます。外部APIの利用で費用が発生する場合があります。",
                 "Loading the current index status. A stop reason is a past record, not a waiting request.\nT retries failures after preview and confirmation. B/R require explicit targets.\nUse /search QUERY to search. You can continue the conversation. External API use may incur charges."
             ).into(),
@@ -4419,7 +4428,7 @@ cursor: None,
         let context = self.operation_context(selected.is_some());
         self.invalidate_management();
         let mut operations = operations::Operations::new(context);
-        operations.set_language(self.config.ui.language);
+        operations.set_language(crate::tui_host::language(&self.config));
         if let Some(selected) = selected {
             operations.select(selected);
         }
@@ -4465,7 +4474,7 @@ cursor: None,
         operation: crate::client_operation::ClientOperation,
     ) -> Vec<UiAction<ClientOperation>> {
         let id = operation.catalogue();
-        let language = self.config.ui.language;
+        let language = crate::tui_host::language(&self.config);
         let meaning = crate::tui_catalogue_text::text_for(id.meaning_text(), language);
         self.details = None;
         self.management.mode = management::ManagementMode::General;
@@ -4504,7 +4513,7 @@ cursor: None,
                     && !management::explicit_index_targets(args)
                 {
                     return self.command_error(i18n::local!(
-                        self.config.ui.language,
+                        crate::tui_host::language(&self.config),
                         "索引の実行対象を明示してください",
                         "Specify an indexing target"
                     ));
@@ -4516,7 +4525,7 @@ cursor: None,
                 let attempt = self.management.begin_preview(args.clone());
                 self.management.open_text(ManagementView {
                     title: text_width::glyphs::localized!(
-                        self.config.ui.language,
+                        crate::tui_host::language(&self.config),
                         "索引 · 費用preview",
                         "索引 | 費用preview",
                         "Index · Cost preview",
@@ -4524,7 +4533,7 @@ cursor: None,
                     )
                     .into(),
                     text: i18n::local!(
-                        self.config.ui.language,
+                        crate::tui_host::language(&self.config),
                         "対象件数を確認しています。まだ実行していません",
                         "Checking the number of targets. Nothing has been executed yet."
                     )
@@ -4545,7 +4554,7 @@ cursor: None,
             Command::IndexRemove(args) if !args.dry_run => {
                 self.set_confirmation(Confirmation::Operation {
                     command: command.clone(),
-                    detail: match self.config.ui.language {
+                    detail: match crate::tui_host::language(&self.config) {
                         shellboy_protocol::startup::UiLanguage::En => format!(
                             "Deleting index {} for good. Recreating it means paid embedding.",
                             args.space_id
@@ -4561,7 +4570,7 @@ cursor: None,
             Command::StorageCollect(args) => {
                 self.set_confirmation(Confirmation::Operation {
                     command: command.clone(),
-                    detail: match self.config.ui.language {
+                    detail: match crate::tui_host::language(&self.config) {
                         shellboy_protocol::startup::UiLanguage::En => format!("Requesting collection of stored data. category={:?}. Review the collection results, including protected data.", args.category),
                         shellboy_protocol::startup::UiLanguage::Ja => format!("保存データの回収を要求します。category={:?}。保護されたデータを含む回収結果を確認してください", args.category),
                     },
@@ -4577,7 +4586,7 @@ cursor: None,
         };
         self.management.open_text(ManagementView {
             title: text_width::glyphs::localized!(
-                self.config.ui.language,
+                crate::tui_host::language(&self.config),
                 "操作 · 受付待ち",
                 "操作 | 受付待ち",
                 "Operation · Awaiting acceptance",
@@ -4585,7 +4594,7 @@ cursor: None,
             )
             .into(),
             text: i18n::local!(
-                self.config.ui.language,
+                crate::tui_host::language(&self.config),
                 "処理しています。Wは明示waitの観測だけを取消します",
                 "Processing. W cancels only observation of an explicit wait."
             )
@@ -4649,7 +4658,10 @@ cursor: None,
             if visible > 0 {
                 visible.saturating_sub(1).max(1)
             } else {
-                confirmation.page(popup::viewport(self.viewport), self.config.ui.language)
+                confirmation.page(
+                    popup::viewport(self.viewport),
+                    crate::tui_host::language(&self.config),
+                )
             }
         });
         if let Some(scroll) = popup::reader_key(key.code, self.confirmation_scroll, page) {
@@ -4680,7 +4692,7 @@ cursor: None,
                 } else {
                     self.thread_browser.notice(
                         i18n::local!(
-                            self.config.ui.language,
+                            crate::tui_host::language(&self.config),
                             "対象が変わったため確認を取り消しました。選び直してください",
                             "The target changed, so confirmation was cancelled. Select it again"
                         )
@@ -4730,7 +4742,7 @@ cursor: None,
             area,
             self.help_page.title,
             self.help_page.context,
-            shellboy_tui::help_page::footer(self.config.ui.language),
+            shellboy_tui::help_page::footer(crate::tui_host::language(&self.config)),
             &self.aux_popup_paint,
         );
 
@@ -4869,14 +4881,19 @@ cursor: None,
             .views
             .get(&self.active)
             .map_or("", |view| view.status.as_str());
-        self.management
-            .draw(frame, area, status, self.config.ui.language, budget);
+        self.management.draw(
+            frame,
+            area,
+            status,
+            crate::tui_host::language(&self.config),
+            budget,
+        );
         if let Some(details) = &self.details {
             link_regions = details.draw(
                 frame,
                 area,
                 &self.views[&self.active],
-                self.config.ui.language,
+                crate::tui_host::language(&self.config),
                 budget,
             );
         }
@@ -4897,7 +4914,7 @@ cursor: None,
             link_regions.clear();
         }
         if self.is_quitting() {
-            let language = self.config.ui.language;
+            let language = crate::tui_host::language(&self.config);
             let text = if let Some((elapsed, detail, force)) = self.lifecycle.progress() {
                 overlay::shutdown_progress(language, *elapsed, detail, *force)
             } else {
@@ -4920,7 +4937,7 @@ cursor: None,
             popup::reader(frame, body, &lines, 0);
         }
         if let Some(confirmation) = &self.confirmation {
-            let language = self.config.ui.language;
+            let language = crate::tui_host::language(&self.config);
             let area = confirmation.sized_area(area, language);
             let context = confirmation.context(language);
             let footer = confirmation.footer(language);
@@ -4968,7 +4985,11 @@ cursor: None,
     fn show_command_error(&mut self, message: &str) {
         self.active_view_mut().status = format!(
             "{}: {message}",
-            i18n::local!(self.config.ui.language, "コマンドエラー", "Command error")
+            i18n::local!(
+                crate::tui_host::language(&self.config),
+                "コマンドエラー",
+                "Command error"
+            )
         );
         self.active_view_mut()
             .promote_status_notice(history_interaction::NoticeKind::Failure);
@@ -4976,7 +4997,7 @@ cursor: None,
     fn open_descendant_watch(&mut self) -> Vec<UiAction<ClientOperation>> {
         let Some(root) = self.view().thread_id.clone() else {
             return self.command_error(i18n::local!(
-                self.config.ui.language,
+                crate::tui_host::language(&self.config),
                 "子孫の監視には保存済みの会話を選んでください",
                 "Select a saved conversation to watch descendants"
             ));
@@ -5007,9 +5028,13 @@ cursor: None,
             threads::ThreadOutcome::Open(thread) => self.select_thread(thread),
             threads::ThreadOutcome::Info(body) => {
                 self.show_help(shellboy_tui::help_page::Page::info(
-                    i18n::local!(self.config.ui.language, "会話の情報", "Conversation info"),
                     i18n::local!(
-                        self.config.ui.language,
+                        crate::tui_host::language(&self.config),
+                        "会話の情報",
+                        "Conversation info"
+                    ),
+                    i18n::local!(
+                        crate::tui_host::language(&self.config),
                         "会話一覧で選んだ対象",
                         "Selected from the conversation list"
                     ),
@@ -5486,7 +5511,7 @@ fn draw_status(frame: &mut Frame<'_>, area: Rect, state: &UiState) {
         if view.thread_id.is_some() && view.activity.snapshot.is_none() && view.sending().is_none()
         {
             vec![Span::styled(
-                match state.config.ui.language {
+                match crate::tui_host::language(&state.config) {
                     shellboy_protocol::startup::UiLanguage::Ja => "状態を確認中",
                     shellboy_protocol::startup::UiLanguage::En => "Observing state",
                 },
@@ -5497,7 +5522,7 @@ fn draw_status(frame: &mut Frame<'_>, area: Rect, state: &UiState) {
                 phase,
                 Style::default().fg(state.palette.muted()),
                 Instant::now(),
-                state.config.ui.language,
+                crate::tui_host::language(&state.config),
             )
         };
     let recovery = view
@@ -5510,7 +5535,7 @@ fn draw_status(frame: &mut Frame<'_>, area: Rect, state: &UiState) {
             (
                 if r.usage_limit.is_some() {
                     shellboy_tui::activity_model::FooterText::RecoveryActions
-                        .localized(state.config.ui.language)
+                        .localized(crate::tui_host::language(&state.config))
                 } else {
                     r.message.as_str()
                 },
@@ -5529,11 +5554,11 @@ fn draw_status(frame: &mut Frame<'_>, area: Rect, state: &UiState) {
             })
         })
         .or(recovery);
-    if let Some(label) = view
-        .thread_id
-        .as_deref()
-        .and_then(|root| state.descendants.label_in(root, state.config.ui.language))
-    {
+    if let Some(label) = view.thread_id.as_deref().and_then(|root| {
+        state
+            .descendants
+            .label_in(root, crate::tui_host::language(&state.config))
+    }) {
         spans.push(Span::raw(format!(
             "{}{label}",
             text_width::glyphs::separator()
@@ -5542,7 +5567,7 @@ fn draw_status(frame: &mut Frame<'_>, area: Rect, state: &UiState) {
     let hints = state.key_hints.text(
         state.hint_context(),
         area.width,
-        state.config.ui.language,
+        crate::tui_host::language(&state.config),
         state.send_key(),
         state.newline_keys(),
     );
@@ -5593,7 +5618,10 @@ pub fn draw(frame: &mut Frame<'_>, state: &mut UiState) {
         state.dirty = false;
         return;
     }
-    let input = shellboy_tui::composer::display(&state.view().draft, state.config.ui.language);
+    let input = shellboy_tui::composer::display(
+        &state.view().draft,
+        crate::tui_host::language(&state.config),
+    );
     let input_width = area.width.saturating_sub(2).max(1);
     let input_metrics = shellboy_tui::composer::measure(&input.text, input.cursor, input_width);
     let mut input_height = input_metrics
@@ -5625,7 +5653,7 @@ pub fn draw(frame: &mut Frame<'_>, state: &mut UiState) {
         presentation::RecoveryActions::new(
             snapshot.phase == shellboy_protocol::activity::ActivityPhase::Recovery,
             state.operation_context(false).has_recovery_target(),
-            state.config.ui.language,
+            crate::tui_host::language(&state.config),
         )
     });
     let recovery_height = recovery
@@ -5637,17 +5665,20 @@ pub fn draw(frame: &mut Frame<'_>, state: &mut UiState) {
     let human_height = awaiting_human::height(
         remaining,
         state.awaiting_human_collapsed,
-        state.config.ui.awaiting_human_rows,
+        crate::tui_host::awaiting_human_rows(&state.config),
         state.view().pending_messages.awaiting_replies.len(),
     );
     let held_height = held_input::height(
         state.view(),
         remaining.saturating_sub(human_height),
         state.held_input_collapsed,
-        state.config.ui.held_input_rows,
+        crate::tui_host::held_input_rows(&state.config),
     );
     {
-        let (collapsed, rows) = (state.live_work_collapsed, state.config.ui.live_work_rows);
+        let (collapsed, rows) = (
+            state.live_work_collapsed,
+            crate::tui_host::live_work_rows(&state.config),
+        );
         state.live_work_mut().configure(collapsed, rows);
     }
     let live_height = state.view().live_work.height(
@@ -5687,10 +5718,13 @@ pub fn draw(frame: &mut Frame<'_>, state: &mut UiState) {
     state.live_work_mut().set_area(live_area);
     let (human_fold, human_cap) = (
         state.awaiting_human_collapsed,
-        state.config.ui.awaiting_human_rows,
+        crate::tui_host::awaiting_human_rows(&state.config),
     );
     awaiting_human::configure(state.active_view_mut(), human_fold, human_cap, human_area);
-    let (fold, cap) = (state.held_input_collapsed, state.config.ui.held_input_rows);
+    let (fold, cap) = (
+        state.held_input_collapsed,
+        crate::tui_host::held_input_rows(&state.config),
+    );
     held_input::configure(state.active_view_mut(), fold, cap, held_area);
     let recovery_area = Rect {
         y: body_area.bottom(),
@@ -5786,11 +5820,21 @@ pub fn draw(frame: &mut Frame<'_>, state: &mut UiState) {
             recovery_area,
             snapshot,
             actions,
-            state.config.ui.language,
+            crate::tui_host::language(&state.config),
         );
     }
-    held_input::draw(frame, held_area, view, state.config.ui.language);
-    awaiting_human::draw(frame, human_area, view, state.config.ui.language);
+    held_input::draw(
+        frame,
+        held_area,
+        view,
+        crate::tui_host::language(&state.config),
+    );
+    awaiting_human::draw(
+        frame,
+        human_area,
+        view,
+        crate::tui_host::language(&state.config),
+    );
     live_work::draw(
         frame,
         live_area,
@@ -5802,7 +5846,7 @@ pub fn draw(frame: &mut Frame<'_>, state: &mut UiState) {
     let mut input_area = layout[2];
     if let Some(target) = &state.view().composer.reply {
         frame.render_widget(
-            Paragraph::new(target.caption(state.config.ui.language)),
+            Paragraph::new(target.caption(crate::tui_host::language(&state.config))),
             Rect {
                 height: 1,
                 ..input_area
@@ -5829,7 +5873,7 @@ pub fn draw(frame: &mut Frame<'_>, state: &mut UiState) {
         frame,
         popup_area,
         &state.view().pending_messages,
-        state.config.ui.language,
+        crate::tui_host::language(&state.config),
     );
     if state.thread_browser.visible() {
         let active = state.view().thread_id.as_deref();

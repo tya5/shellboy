@@ -31,6 +31,14 @@ pub trait Host {
 
     fn keyboard(config: &Self::Config) -> (&str, &[String]);
 
+    fn language(config: &Self::Config) -> shellboy_protocol::startup::UiLanguage;
+    fn palette_mode(config: &Self::Config) -> shellboy_protocol::startup::PaletteMode;
+    fn describe_calls(config: &Self::Config) -> bool;
+    fn live_work_rows(config: &Self::Config) -> usize;
+    fn held_input_rows(config: &Self::Config) -> usize;
+    fn awaiting_human_rows(config: &Self::Config) -> usize;
+    fn paste_fold_chars(config: &Self::Config) -> usize;
+    fn paste_fold_lines(config: &Self::Config) -> usize;
     fn draft_bytes(config: &Self::Config) -> u64;
     fn body_cache_bytes(config: &Self::Config) -> u64;
     fn layout_cache_bytes(config: &Self::Config) -> u64;

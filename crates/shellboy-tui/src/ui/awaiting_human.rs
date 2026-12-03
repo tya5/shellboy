@@ -161,7 +161,7 @@ impl UiState {
                     self.active_view_mut().composer.reply = Some(target);
                     self.active_view_mut().awaiting_human.active = false;
                     self.active_view_mut().status = i18n::local!(
-                        self.config.ui.language,
+                        crate::tui_host::language(&self.config),
                         "判断への返信を入力してください",
                         "Enter your decision"
                     )

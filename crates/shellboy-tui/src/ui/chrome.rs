@@ -462,7 +462,7 @@ pub(super) fn welcome(
         setup,
         setup_language: view.language,
         example,
-        language: config.ui.language,
+        language: crate::tui_host::language(config),
         send_key: crate::tui_host::keyboard(config).0,
         newline_keys,
         model: view.model.as_deref(),

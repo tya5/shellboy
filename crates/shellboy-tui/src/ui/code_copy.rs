@@ -259,7 +259,7 @@ impl UiState {
     pub(super) fn choose_code(&mut self, prefer: bool) -> Vec<UiAction<ClientOperation>> {
         let Some(node_id) = self.copy_target() else {
             return self.command_error(i18n::local!(
-                self.config.ui.language,
+                crate::tui_host::language(&self.config),
                 "コピー対象の回答がありません",
                 "No answer available to copy"
             ));

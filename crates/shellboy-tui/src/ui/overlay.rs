@@ -202,28 +202,28 @@ impl UiState {
                     Some(Overlay::Selection) => {
                         self.selection_mode = false;
                         self.input_notice = Some(local!(
-                            self.config.ui.language,
+                            crate::tui_host::language(&self.config),
                             "未反映: 選択モードを解除したので再貼付してください",
                             "Denied: Selection mode ended; paste again"
                         ));
                     }
                     Some(Overlay::Shutdown) => {
                         self.input_notice = Some(local!(
-                            self.config.ui.language,
+                            crate::tui_host::language(&self.config),
                             "未反映: 終了処理中は貼付けできません",
                             "Denied: Cannot paste during shutdown"
                         ))
                     }
                     Some(Overlay::Confirmation) => {
                         self.input_notice = Some(local!(
-                            self.config.ui.language,
+                            crate::tui_host::language(&self.config),
                             "未反映: 確認を閉じてから再貼付してください",
                             "Denied: Close the confirmation and paste again"
                         ))
                     }
                     _ => {
                         self.input_notice = Some(local!(
-                            self.config.ui.language,
+                            crate::tui_host::language(&self.config),
                             "未反映: Escで戻って再貼付してください",
                             "Denied: Press Esc, then paste again"
                         ))
@@ -593,7 +593,7 @@ impl UiState {
                 let page = popup::body_area(
                     popup::viewport(self.viewport),
                     self.help_page.context,
-                    shellboy_tui::help_page::footer(self.config.ui.language),
+                    shellboy_tui::help_page::footer(crate::tui_host::language(&self.config)),
                     None,
                 )
                 .height

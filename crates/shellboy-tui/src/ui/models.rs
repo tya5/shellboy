@@ -411,7 +411,7 @@ impl UiState {
         };
         let Some(connection) = crate::tui_host::configured_connection(&self.config, name) else {
             let message = local!(
-                self.config.ui.language,
+                crate::tui_host::language(&self.config),
                 "/models [connection] に設定済みの接続名を指定してください",
                 "Specify a configured connection name with /models [connection]"
             );
@@ -419,7 +419,7 @@ impl UiState {
         };
         self.next_model_request = self.next_model_request.wrapping_add(1);
         self.models = Some(ModelPicker {
-            language: self.config.ui.language,
+            language: crate::tui_host::language(&self.config),
             paint: Default::default(),
             filtered_indices: Vec::new(),
             request: self.next_model_request,
