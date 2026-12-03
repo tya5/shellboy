@@ -268,7 +268,7 @@ async fn attempts(control: &Control, thread: &str) -> Vec<String> {
         .await
         .unwrap()
 }
-async fn saved(control: &Arc<Control>, thread: &str) -> String {
+async fn history(control: &Arc<Control>, thread: &str) -> Value {
     let request = wait_request(
         control,
         Command::HistoryList(HistoryListArgs {
@@ -285,7 +285,11 @@ async fn saved(control: &Arc<Control>, thread: &str) -> String {
         .await
         .unwrap();
     assert!(response.ok, "{:?}", response.error);
-    response.result.unwrap().to_string()
+    response.result.unwrap()
+}
+
+async fn saved(control: &Arc<Control>, thread: &str) -> String {
+    history(control, thread).await.to_string()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -320,7 +324,7 @@ async fn witness_held_send_identity(legacy: bool) {
                     }),
                 )
             };
-            let first_id = format!("{epoch}:{}", "a".repeat(1024 - epoch.len() - 1));
+            let first_id = format!("{epoch}:{}", "\u{1}".repeat(1024 - epoch.len() - 1));
             let too_long = format!("{first_id}a");
             let refused = control.request(build_send(&too_long, Deliver::Next, "refused send")).await;
             let error = refused
@@ -374,6 +378,14 @@ async fn witness_held_send_identity(legacy: bool) {
             assert_eq!(entry(&live, &t).unwrap().get("input_operation_id"), expected.map(Value::from).as_ref());
             second_provider.complete("second");
             settled(&control, &t).await;
+            let page = history(&control, &t).await;
+            for (turn, operation) in [(&first_start, Some(first_id.as_str())), (&second_start, expected)] {
+                let row = page["items"].as_array().unwrap().iter().find(|row| {
+                    row["provenance"]["turn_id"] == turn["turn_id"]
+                        && row["provenance"]["notification"]["kind"] == "turn_started"
+                }).expect("saved Turn-start notification has typed History provenance");
+                assert_eq!(row["provenance"]["notification"].get("input_operation_id"), operation.map(Value::from).as_ref());
+            }
             fixture.close().await;
         },
     )

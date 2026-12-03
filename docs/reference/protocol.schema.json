@@ -9325,6 +9325,12 @@
         {
           "additionalProperties": false,
           "properties": {
+            "input_operation_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "kind": {
               "const": "turn_started",
               "type": "string"
