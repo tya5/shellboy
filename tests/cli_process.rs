@@ -2780,6 +2780,15 @@ mod launch_inputs {
         serde_json::from_slice::<Value>(&out.stdout).unwrap()["result"].clone()
     }
 
+    fn write_migrated_docs_fixture(root: &Path, config: &Path) -> String {
+        let saved = format!(
+            "# preserved\n[[docs.sources]]\nname='saved'\npath={}\n",
+            toml::Value::String(root.to_str().unwrap().into())
+        );
+        std::fs::write(config, &saved).unwrap();
+        saved
+    }
+
     #[tokio::test]
     async fn launch_docs_source_collisions_refuse_startup() {
         crate::test_watchdog::watchdog("launch Docs collision refusals", async {
@@ -2787,11 +2796,7 @@ mod launch_inputs {
             let root = root.path();
             let data = root.join("data");
             let config = root.join("config.toml");
-            let saved = format!(
-                "# preserved\n[[docs.sources]]\nname='saved'\npath={}\n",
-                toml::Value::String(root.to_str().unwrap().into())
-            );
-            std::fs::write(&config, &saved).unwrap();
+            write_migrated_docs_fixture(root, &config);
             for (flags, reason) in [
                 (vec!["--docs-source", "shellboy=."], "bundled_docs_source"),
                 (
@@ -2825,11 +2830,7 @@ mod launch_inputs {
             let config = root.join("config.toml");
             let file = root.join("instruction.md");
             std::fs::write(&file, "launch instruction\n").unwrap();
-            let saved = format!(
-                "# preserved\n[[docs.sources]]\nname='saved'\npath={}\n",
-                toml::Value::String(root.to_str().unwrap().into())
-            );
-            std::fs::write(&config, &saved).unwrap();
+            let saved = write_migrated_docs_fixture(root, &config);
             let (mut child, (ready, _stdout)) = start(command(
                 root,
                 &data,
