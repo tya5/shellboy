@@ -90,9 +90,9 @@ mod terminal_guard_tests;
 pub(crate) use shellboy_tui::text_width;
 #[cfg(all(test, unix))]
 mod text_width_pty_tests;
-use crate::tui_terminal::{TerminalSession, poll_session_input};
+use crate::tui_terminal::TerminalSession;
 use shellboy_tui::terminal_session::{
-    TerminationPort, UiExitReason, output_closed, set_mouse_capture, write_requests,
+    Session, TerminationPort, UiExitReason, output_closed, set_mouse_capture, write_requests,
 };
 pub(crate) use shellboy_tui::theme;
 
@@ -687,13 +687,7 @@ impl UiState {
     }
     fn trace_history(&self, trace: shellboy_tui::ui_diagnostics::UiHistoryTrace) {
         if let Some(diagnostics) = &self.diagnostics {
-            diagnostics.record_ui_history(
-                trace,
-                crate::diagnostics::DiagnosticIds {
-                    thread_id: self.view().thread_id.clone(),
-                    ..Default::default()
-                },
-            );
+            diagnostics.record_ui_history(trace, self.view().thread_id.clone());
         }
     }
     pub fn view(&self) -> &ThreadView {
@@ -1102,13 +1096,7 @@ impl UiState {
         {
             trace.after_nodes = view.nodes().len() as u64;
             trace.follow_after = view.navigation.follow();
-            diagnostics.record_ui_history(
-                trace,
-                crate::diagnostics::DiagnosticIds {
-                    thread_id: Some(thread),
-                    ..Default::default()
-                },
-            );
+            diagnostics.record_ui_history(trace, Some(thread));
         }
     }
     fn apply_current_view(
@@ -5895,7 +5883,14 @@ pub fn run_in_session(
     >,
     updates: Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
 ) -> io::Result<UiExitReason> {
-    run_session(session, config, actions.into(), updates, None)
+    run_session(
+        &mut session.inner,
+        session.diagnostics.as_ref(),
+        config,
+        actions.into(),
+        updates,
+        None,
+    )
 }
 pub fn run_in_session_with_termination(
     session: &mut TerminalSession,
@@ -5906,27 +5901,35 @@ pub fn run_in_session_with_termination(
     updates: Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
     termination: &impl TerminationPort,
 ) -> io::Result<UiExitReason> {
-    run_session(session, config, actions.into(), updates, Some(termination))
+    run_session(
+        &mut session.inner,
+        session.diagnostics.as_ref(),
+        config,
+        actions.into(),
+        updates,
+        Some(termination),
+    )
 }
 fn run_session(
-    session: &mut TerminalSession,
+    session: &mut Session,
+    diagnostics: Option<&crate::diagnostics::Diagnostics>,
     config: &Config,
     actions: shellboy_tui::action_channel::ActionSender<crate::client_operation::ClientOperation>,
     updates: Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
     termination: Option<&dyn TerminationPort>,
 ) -> io::Result<UiExitReason> {
     let requested_newline_keys = &config.ui.newline_keys;
-    let terminal = &mut session.inner.terminal;
-    let link_snapshot = &session.inner.link_snapshot;
+    let terminal = &mut session.terminal;
+    let link_snapshot = &session.link_snapshot;
     let mut state = UiState::with_terminal_keys(
         config,
         PathBuf::new(),
         Some(shellboy_tui::composer::available_newline_keys(
             requested_newline_keys,
-            session.inner.capabilities.keyboard_enabled,
+            session.capabilities.keyboard_enabled,
         )),
     );
-    if let Some(diagnostics) = &session.diagnostics {
+    if let Some(diagnostics) = diagnostics {
         state.set_diagnostics(diagnostics.clone());
     }
     state.viewport = terminal.get_frame().area();
@@ -6000,16 +6003,15 @@ fn run_session(
             let wait = state
                 .deferred_action_wait(Instant::now())
                 .map_or(wait, |remaining| wait.min(remaining));
-            let event = poll_session_input(
-                &mut session.inner.capabilities,
-                &session.inner._guard,
-                session.diagnostics.as_ref(),
-                wait,
-            )?;
-            if session.inner.capabilities.take_changed() {
+            let event = session.capabilities.poll(wait, &session._guard, |width| {
+                if let Some(diagnostics) = diagnostics {
+                    diagnostics.record_terminal_width(Some(width));
+                }
+            })?;
+            if session.capabilities.take_changed() {
                 state.terminal_newline_keys = Some(shellboy_tui::composer::available_newline_keys(
                     requested_newline_keys,
-                    session.inner.capabilities.keyboard_enabled,
+                    session.capabilities.keyboard_enabled,
                 ));
                 state.full_redraw_requested = true;
                 state.dirty = true;
