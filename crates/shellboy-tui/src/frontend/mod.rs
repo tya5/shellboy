@@ -1,7 +1,5 @@
 //! Async TUI adapter. Files, clipboard, DB, and preparation never run on the UI.
 use crate::admission;
-#[cfg(test)]
-use crate::frontend::ClipboardFuture;
 use crate::history_items::ItemKey;
 use crate::history_node::UiNode;
 use crate::management_state::ManagementContext;
@@ -20,10 +18,6 @@ use crate::{
 use admission::{spawn_read, spawn_work};
 use shellboy_protocol::draft::{DraftSnapshot, UiAttachment, ViewAnchor};
 pub(crate) mod browser;
-#[cfg(test)]
-mod browser_read;
-#[cfg(test)]
-use crate::thread_header as header;
 mod draft_saver;
 pub(crate) mod history_reader;
 use crate::host::{ComposeReceipt, DrainStage, Host, SendMilestone};
@@ -61,11 +55,6 @@ use crate::ui_diagnostics;
 use shellboy_protocol::startup::UiLanguage;
 #[cfg(test)]
 mod ui_diagnostics_mount;
-#[cfg(test)]
-use crate::{
-    attachments::clipboard::{ClipboardPixels, CopyOutcome},
-    config::CopyBackend,
-};
 use serde_json::Value;
 use shellboy_protocol::history_reply::HistoryBody;
 use shellboy_protocol::thread_reply::ThreadDetails;
