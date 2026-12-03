@@ -4,7 +4,7 @@ use ratatui::{
     layout::Rect,
     style::{Color, Style},
 };
-use shellboy::terminal_links::*;
+use shellboy_tui::terminal_links::*;
 use std::{
     cell::RefCell,
     io::{self, Write},

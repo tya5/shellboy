@@ -465,8 +465,8 @@ mod tests {
     #[test]
     fn startup_frames_publish_current_wide_cells_and_clear_previous_links() {
         let snapshot = std::rc::Rc::new(std::cell::RefCell::new(
-            crate::terminal_links::LinkSnapshot {
-                regions: vec![crate::terminal_links::LinkRegion {
+            shellboy_tui::terminal_links::LinkSnapshot {
+                regions: vec![shellboy_tui::terminal_links::LinkRegion {
                     x: 2,
                     y: 2,
                     width: 4,

@@ -1,7 +1,7 @@
 //! Explicit repaint requests share the ordinary UI frame budget.
 use super::*;
-use crate::terminal_links::{LinkSnapshot, SharedLinkSnapshot};
 use ratatui::backend::Backend;
+use shellboy_tui::terminal_links::{LinkSnapshot, SharedLinkSnapshot};
 #[cfg(test)]
 use shellboy_tui::ui_action::UiAction;
 #[cfg(test)]

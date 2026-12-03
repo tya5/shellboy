@@ -398,11 +398,11 @@ fn node_lines_inner(
                             .iter()
                             .enumerate()
                             .find_map(|(index, link)| {
-                                (marker == crate::terminal_links::marker_color(index))
+                                (marker == shellboy_tui::terminal_links::marker_color(index))
                                     .then_some(link)
                             });
                     span.style.underline_color = Some(index.map_or(Color::Reset, |link| {
-                        crate::terminal_links::marker_color(link_target(targets, &link.url))
+                        shellboy_tui::terminal_links::marker_color(link_target(targets, &link.url))
                     }));
                 }
             }
@@ -729,7 +729,7 @@ fn annotate_links(
                     span.style
                         .fg(theme::LINK)
                         .add_modifier(Modifier::UNDERLINED)
-                        .underline_color(crate::terminal_links::marker_color(index)),
+                        .underline_color(shellboy_tui::terminal_links::marker_color(index)),
                 ));
                 end = until;
             }
@@ -2933,7 +2933,7 @@ pub(super) fn link_regions(
     width: u16,
     height: u16,
     scroll: u16,
-) -> Vec<crate::terminal_links::LinkRegion> {
+) -> Vec<shellboy_tui::terminal_links::LinkRegion> {
     use ratatui::{
         buffer::Buffer,
         layout::Rect,
@@ -2962,7 +2962,7 @@ pub(super) fn link_regions(
         .wrap(Wrap { trim: false })
         .scroll((scroll, 0))
         .render(area, &mut buffer);
-    crate::terminal_links::collect_regions(&buffer, area, targets, |cell| cell.fg)
+    shellboy_tui::terminal_links::collect_regions(&buffer, area, targets, |cell| cell.fg)
 }
 
 #[cfg(test)]
@@ -3574,7 +3574,7 @@ mod tests {
                 url,
                 Style::default()
                     .fg(theme::TEXT)
-                    .underline_color(crate::terminal_links::marker_color(0)),
+                    .underline_color(shellboy_tui::terminal_links::marker_color(0)),
             ),
             Span::styled(
                 " unavailable",
@@ -4619,7 +4619,8 @@ mod tests {
             .iter()
             .flat_map(|line| &line.spans)
             .filter(|span| {
-                span.style.underline_color == Some(crate::terminal_links::marker_color(index))
+                span.style.underline_color
+                    == Some(shellboy_tui::terminal_links::marker_color(index))
             })
             .map(|span| span.content.as_ref())
             .collect()
@@ -6371,7 +6372,7 @@ mod conversation_item_tests {
         value.presentation.input_source = InputSource::Unknown;
         value.presentation.input_sender_label = Some("Claude（レビュア）".into());
         value.presentation.created_at = Some("2026-10-31T12:34:00Z".into());
-        let link = crate::terminal_links::marker_color(0);
+        let link = shellboy_tui::terminal_links::marker_color(0);
         let code_style = Style::default()
             .fg(Color::Yellow)
             .bg(Color::Black)

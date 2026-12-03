@@ -89,8 +89,10 @@ fn program_reports_surround_cell_frames_and_shell_osc_never_becomes_a_record() {
             bytes: bytes.clone(),
             drawing: drawing.clone(),
         };
-        let links = Rc::new(RefCell::new(crate::terminal_links::LinkSnapshot::default()));
-        let mut transport = crate::terminal_links::HyperlinkBackend::new(writer, links);
+        let links = Rc::new(RefCell::new(
+            shellboy_tui::terminal_links::LinkSnapshot::default(),
+        ));
+        let mut transport = shellboy_tui::terminal_links::HyperlinkBackend::new(writer, links);
         let mut publisher = Publisher::new(mode == crate::config::ProgramStatus::On);
         publisher.sync(&snapshot(None), &mut transport).unwrap();
         let before = bytes.borrow().len();
