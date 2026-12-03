@@ -34,7 +34,7 @@ Registrations are global to one owner and store a name and an absolute path. A f
 
 The CLI and IPC both use the running owner's registry for the selected `--data-dir`. `docs.source.list` returns `items`; `docs.source.get` takes a `name`. Add and update take a name and absolute path over IPC; remove takes a name. Mutations have operation receipts. If the write reply is lost, look up its receipt on the same owner before issuing another edit.
 
-The registry limit is 1 MiB in total, measured as UTF-8 name and path bytes plus four bytes per registration. An over-budget add or update is refused without changing the registry. Unfiltered lookups use registry order; explicitly named sources are read individually.
+The registry limit is 1 MiB in total, measured as UTF-8 name and path bytes plus four bytes per registration. An over-budget add or update is refused without changing the registry. Unfiltered and multi-source lookups use one snapshot in registry order. A single custom source is read by name.
 
 With no owner running, browse and search show bundled guides only and flag custom sources as unavailable. An explicit custom source request names the unavailable source; there is no fallback to the configuration file.
 

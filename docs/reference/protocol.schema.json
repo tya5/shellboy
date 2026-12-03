@@ -9182,7 +9182,8 @@
       "enum": [
         "moved_remove_from_config",
         "changed_after_move",
-        "not_applied_over_budget"
+        "not_applied_over_budget",
+        "not_applied_invalid_legacy"
       ],
       "type": "string"
     },

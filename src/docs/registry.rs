@@ -7,10 +7,10 @@ use std::path::PathBuf;
 // Every legacy TOML row spends at least four syntax bytes in addition to its
 // decoded name and path. JSON needs at most six bytes per input byte and at
 // most 24 structural bytes per row, so this also caps the list wire payload.
-pub(super) const REGISTRY_BUDGET: u64 = crate::config_edit::MAX_FILE_BYTES;
+const REGISTRY_BUDGET: u64 = crate::config_edit::MAX_FILE_BYTES;
 const ROW_OVERHEAD: u64 = 4;
 
-pub(super) fn charge(name: &str, path: &str) -> u64 {
+fn charge(name: &str, path: &str) -> u64 {
     (name.len() + path.len()) as u64 + ROW_OVERHEAD
 }
 
@@ -21,7 +21,7 @@ fn used(db: &Connection) -> Result<u64, StorageError> {
     )? as u64)
 }
 
-pub(super) fn limit_error(actual: u64) -> crate::protocol::ApiError {
+fn limit_error(actual: u64) -> crate::protocol::ApiError {
     crate::protocol::ApiError::new(
         crate::protocol::ErrorCode::InputLimit,
         "Docs source registry exceeds its byte budget",
@@ -63,6 +63,7 @@ pub struct MoveReceipt(MoveOutcome);
 #[derive(Clone, Debug)]
 enum MoveOutcome {
     Committed { path: String, hash: String },
+    InvalidLegacy,
     OverBudget,
 }
 
@@ -81,6 +82,7 @@ enum MoveState {
     MovedRemoveFromConfig,
     ChangedAfterMove,
     NotAppliedOverBudget,
+    NotAppliedInvalidLegacy,
 }
 
 fn digest(value: &toml::Value) -> String {
@@ -89,31 +91,35 @@ fn digest(value: &toml::Value) -> String {
 
 impl MoveReceipt {
     pub(crate) fn notice(&self, path: &std::path::Path, value: &toml::Value) -> Option<MoveNotice> {
-        let MoveOutcome::Committed {
-            path: original,
-            hash,
-        } = &self.0
-        else {
-            return self.over_budget_notice(path);
+        match &self.0 {
+            MoveOutcome::Committed {
+                path: original,
+                hash,
+            } => Some(MoveNotice {
+                key: "docs.sources".into(),
+                config_path: path.into(),
+                state: if path.to_string_lossy() == original.as_str() && digest(value) == *hash {
+                    MoveState::MovedRemoveFromConfig
+                } else {
+                    MoveState::ChangedAfterMove
+                },
+                limit_bytes: None,
+            }),
+            _ => self.not_applied_notice(path),
+        }
+    }
+
+    pub(crate) fn not_applied_notice(&self, path: &std::path::Path) -> Option<MoveNotice> {
+        let (state, limit_bytes) = match self.0 {
+            MoveOutcome::InvalidLegacy => (MoveState::NotAppliedInvalidLegacy, None),
+            MoveOutcome::OverBudget => (MoveState::NotAppliedOverBudget, Some(REGISTRY_BUDGET)),
+            MoveOutcome::Committed { .. } => return None,
         };
         Some(MoveNotice {
             key: "docs.sources".into(),
             config_path: path.into(),
-            state: if path.to_string_lossy() == original.as_str() && digest(value) == *hash {
-                MoveState::MovedRemoveFromConfig
-            } else {
-                MoveState::ChangedAfterMove
-            },
-            limit_bytes: None,
-        })
-    }
-
-    pub(crate) fn over_budget_notice(&self, path: &std::path::Path) -> Option<MoveNotice> {
-        matches!(self.0, MoveOutcome::OverBudget).then(|| MoveNotice {
-            key: "docs.sources".into(),
-            config_path: path.into(),
-            state: MoveState::NotAppliedOverBudget,
-            limit_bytes: Some(REGISTRY_BUDGET),
+            state,
+            limit_bytes,
         })
     }
 }
@@ -140,16 +146,13 @@ fn startup_transaction(
         .sources
         .as_ref()
         .map_or_else(|| crate::digest::sha256_hex(b""), digest);
-    let config_error = |message: &str| {
-        crate::protocol::ApiError::new(crate::protocol::ErrorCode::ConfigInvalid, message)
+    let entries: Vec<Registration> = match retired.sources.map(toml::Value::try_into).transpose() {
+        Ok(entries) => entries.unwrap_or_default(),
+        Err(_) => return Ok(MoveReceipt(MoveOutcome::InvalidLegacy)),
     };
-    let entries: Vec<Registration> = retired
-        .sources
-        .map(toml::Value::try_into)
-        .transpose()
-        .map_err(|_| config_error("Invalid legacy docs.sources registrations"))?
-        .unwrap_or_default();
-    super::sources::validate_registrations(&entries).map_err(config_error)?;
+    if super::sources::validate_registrations(&entries).is_err() {
+        return Ok(MoveReceipt(MoveOutcome::InvalidLegacy));
+    }
     let path = path.to_string_lossy().into_owned();
     let mut total = used(&transaction)?;
     for entry in entries {
@@ -404,7 +407,7 @@ mod tests {
         };
         let result = startup(&mut db, &config, legacy(&[small.clone(), large])).unwrap();
         assert_eq!(
-            result.over_budget_notice(&config).unwrap().state,
+            result.not_applied_notice(&config).unwrap().state,
             MoveState::NotAppliedOverBudget
         );
         assert!(list(&db).unwrap().is_empty());
