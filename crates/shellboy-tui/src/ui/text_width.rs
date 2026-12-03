@@ -1,24 +1,26 @@
 //! Shellboy layout policy, independent of Ratatui's upstream width tables.
+#[doc(hidden)]
+pub use shellboy_protocol::startup::UiLanguage;
 use std::sync::atomic::{AtomicU8, Ordering};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr as UpstreamWidth};
 
 static OBSERVED: AtomicU8 = AtomicU8::new(0);
-#[cfg(test)]
+#[cfg(any(test, feature = "width-test-support"))]
 thread_local! { static OVERRIDE: std::cell::Cell<u8> = const { std::cell::Cell::new(0) }; }
 
-pub(crate) fn set_process_terminal_width(value: Option<u8>) {
+pub fn set_process_terminal_width(value: Option<u8>) {
     OBSERVED.store(
         value.filter(|v| *v == 1 || *v == 2).unwrap_or(3),
         Ordering::Release,
     );
 }
-pub(crate) fn clear_process_terminal_width() {
+pub fn clear_process_terminal_width() {
     OBSERVED.store(0, Ordering::Release);
 }
 fn policy() -> u8 {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "width-test-support"))]
     let value = OVERRIDE.with(|v| v.get());
-    #[cfg(not(test))]
+    #[cfg(not(any(test, feature = "width-test-support")))]
     let value = 0;
     if value == 0 {
         OBSERVED.load(Ordering::Acquire)
@@ -26,25 +28,25 @@ fn policy() -> u8 {
         value
     }
 }
-pub(crate) fn terminal_width_observation() -> Option<u8> {
+pub fn terminal_width_observation() -> Option<u8> {
     match policy() {
         1 => Some(1),
         2 => Some(2),
         _ => None,
     }
 }
-#[cfg(test)]
-pub(crate) fn set_terminal_width(value: Option<u8>) {
+#[cfg(any(test, feature = "width-test-support"))]
+pub fn set_terminal_width(value: Option<u8>) {
     OVERRIDE.with(|v| v.set(value.filter(|v| *v == 1 || *v == 2).unwrap_or(3)));
 }
-#[cfg(test)]
-pub(crate) fn clear_terminal_width() {
+#[cfg(any(test, feature = "width-test-support"))]
+pub fn clear_terminal_width() {
     OVERRIDE.with(|v| v.set(0));
 }
 
-pub(crate) trait UnicodeWidthStr {
+pub trait UnicodeWidthStr {
     fn width(&self) -> usize;
-    #[cfg(test)]
+    #[cfg(any(test, feature = "width-test-support"))]
     fn width_cjk(&self) -> usize;
 }
 impl UnicodeWidthStr for str {
@@ -81,62 +83,66 @@ impl UnicodeWidthStr for str {
             ordinary
         }
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "width-test-support"))]
     fn width_cjk(&self) -> usize {
         UpstreamWidth::width_cjk(self)
     }
 }
 
-#[cfg(test)]
-pub(crate) fn is_emoji_variation_base(c: char) -> bool {
+#[cfg(any(test, feature = "width-test-support"))]
+pub fn is_emoji_variation_base(c: char) -> bool {
     use unicode_properties::UnicodeEmoji;
     !c.is_ascii() && c.is_emoji_char()
 }
 
 /// App-owned decoration selected only from the measured terminal policy.
-pub(crate) mod glyphs {
+pub mod glyphs {
     use super::terminal_width_observation;
 
-    macro_rules! formatted {
+    #[doc(hidden)]
+    #[macro_export]
+    macro_rules! __width_formatted {
         ($narrow:literal, $fallback:literal $(, $($args:tt)*)?) => {{
-            if $crate::ui::text_width::glyphs::narrow() {
+            if $crate::text_width::glyphs::narrow() {
                 format!($narrow $(, $($args)*)?)
             } else {
                 format!($fallback $(, $($args)*)?)
             }
         }};
     }
-    pub(crate) use formatted;
+    pub use crate::__width_formatted as formatted;
 
-    macro_rules! localized {
+    #[doc(hidden)]
+    #[macro_export]
+    macro_rules! __width_localized {
         ($language:expr, $ja_narrow:literal, $ja_fallback:literal, $en_narrow:literal, $en_fallback:literal) => {{
             match $language {
-                $crate::shared::startup::UiLanguage::Ja => {
-                    $crate::ui::text_width::glyphs::select($ja_narrow, $ja_fallback)
+                $crate::text_width::UiLanguage::Ja => {
+                    $crate::text_width::glyphs::select($ja_narrow, $ja_fallback)
                 }
-                $crate::shared::startup::UiLanguage::En => {
-                    $crate::ui::text_width::glyphs::select($en_narrow, $en_fallback)
+                $crate::text_width::UiLanguage::En => {
+                    $crate::text_width::glyphs::select($en_narrow, $en_fallback)
                 }
             }
         }};
     }
-    pub(crate) use localized;
+    pub use crate::__width_localized as localized;
 
-    pub(crate) fn narrow() -> bool {
+    pub fn narrow() -> bool {
         terminal_width_observation() == Some(1)
     }
 
-    pub(crate) const HEADING: &str = "◉";
-    pub(crate) const SELECTED: &str = "›";
-    pub(crate) const SHELL: &str = "$";
-    pub(crate) const CHILD: &str = "↳";
-    pub(crate) const WAIT: &str = "⋯";
-    pub(crate) const SETTINGS: &str = "⌘";
-    pub(crate) const LIFECYCLE: &str = "⏻";
-    pub(crate) const INDEX: &str = "⌕";
-    pub(crate) const START: &str = "⟡";
+    pub const HEADING: &str = "◉";
+    pub const SELECTED: &str = "›";
+    pub const SHELL: &str = "$";
+    pub const CHILD: &str = "↳";
+    pub const WAIT: &str = "⋯";
+    pub const SETTINGS: &str = "⌘";
+    pub const LIFECYCLE: &str = "⏻";
+    pub const INDEX: &str = "⌕";
+    pub const START: &str = "⟡";
 
-    pub(crate) fn select(narrow: &'static str, fallback: &'static str) -> &'static str {
+    pub fn select(narrow: &'static str, fallback: &'static str) -> &'static str {
         if terminal_width_observation() == Some(1) {
             narrow
         } else {
@@ -144,7 +150,7 @@ pub(crate) mod glyphs {
         }
     }
     /// Decorate only fixed, app-owned keyboard help, never interpolated values.
-    pub(crate) fn controls(text: &'static str) -> String {
+    pub fn controls(text: &'static str) -> String {
         if narrow() {
             text.replace(" | ", " · ")
                 .replace("^v", "↑↓")
@@ -153,14 +159,14 @@ pub(crate) mod glyphs {
             text.to_owned()
         }
     }
-    pub(crate) fn separator() -> &'static str {
+    pub fn separator() -> &'static str {
         if terminal_width_observation() == Some(1) {
             " · "
         } else {
             " | "
         }
     }
-    pub(crate) fn branch(last: bool) -> &'static str {
+    pub fn branch(last: bool) -> &'static str {
         match (terminal_width_observation() == Some(1), last) {
             (true, true) => "└─",
             (true, false) => "├─",
@@ -168,18 +174,18 @@ pub(crate) mod glyphs {
             (false, false) => "+-",
         }
     }
-    pub(crate) fn numbered_branch(last: bool, number: usize, selected: bool, kind: &str) -> String {
+    pub fn numbered_branch(last: bool, number: usize, selected: bool, kind: &str) -> String {
         let marker = if selected { select(SELECTED, ">") } else { " " };
         format!("{}[{number}]{marker}{kind} ", branch(last))
     }
-    pub(crate) fn ellipsis() -> &'static str {
+    pub fn ellipsis() -> &'static str {
         if terminal_width_observation() == Some(1) {
             "…"
         } else {
             "."
         }
     }
-    pub(crate) fn alert_icon(kind: tui_markdown::AlertKind) -> &'static str {
+    pub fn alert_icon(kind: tui_markdown::AlertKind) -> &'static str {
         use tui_markdown::AlertKind;
         let original = match kind {
             AlertKind::Note => "\u{2139}\u{fe0f}",
@@ -190,7 +196,7 @@ pub(crate) mod glyphs {
         };
         select(original, "!")
     }
-    pub(crate) fn border(
+    pub fn border(
         fallback: ratatui::symbols::border::Set<'static>,
     ) -> ratatui::symbols::border::Set<'static> {
         if narrow() {
@@ -199,7 +205,7 @@ pub(crate) mod glyphs {
             fallback
         }
     }
-    pub(crate) fn table_border(c: char) -> char {
+    pub fn table_border(c: char) -> char {
         if terminal_width_observation() == Some(1) {
             return c;
         }
@@ -210,14 +216,14 @@ pub(crate) mod glyphs {
             other => other,
         }
     }
-    pub(crate) fn vertical() -> &'static str {
+    pub fn vertical() -> &'static str {
         if terminal_width_observation() == Some(1) {
             "│"
         } else {
             "|"
         }
     }
-    pub(crate) fn arrow() -> &'static str {
+    pub fn arrow() -> &'static str {
         if terminal_width_observation() == Some(1) {
             "→"
         } else {
@@ -225,7 +231,7 @@ pub(crate) mod glyphs {
         }
     }
     // Only app-generated labels may be passed here, never user or model text.
-    pub(crate) fn decorate(text: &str) -> String {
+    pub fn decorate(text: &str) -> String {
         text.replace(" | ", separator())
     }
 }
