@@ -117,7 +117,11 @@ A `Shellboy context v1:` line gives your Thread, cwd, connection, model,
 effort and AGENTS reference, plus the Run and Turn when it was recorded.
 Shellboy appends it when settings are first observed, when they change, or
 when the line is no longer on the selected path. Read the latest
-`turn_started` event for current Run and Turn IDs. Its optional
+`turn_started` event for current Run and Turn IDs.
+
+#### Correlate a Turn start with a send
+
+The event's optional
 `change.input_operation_id` is opaque correlation metadata for the client send
 that started the Turn, not a Run, Turn, or History node ID. If you submitted a
 send, match this value to its operation ID to recognize that Turn before the
@@ -125,7 +129,10 @@ send appears in History. The same optional value is available in `events.wait`
 live-text entries and in `provenance.notification` on the saved Turn-start
 notification. A send that joins a running Turn does not become its trigger;
 a batch held until completion uses its first receipt in delivery order. If the
-ID is absent, do not infer one from a node ID or from a later held send.
+ID is absent, do not infer one from a node ID or from a later held send. A legacy
+held send with an oversized ID can still be applied without this field; absence
+is not failed delivery. See [send operation IDs](cli-reference.md#send-operation-ids)
+for the new-send byte limit and saved-receipt behavior.
 [Turn-start producer](https://github.com/tya5/shellboy/blob/3d4c7f984b6773016b716d2b495d5cf1bd0047e6/src/control/context.rs#L39-L81) ·
 [Live admission](https://github.com/tya5/shellboy/blob/3d4c7f984b6773016b716d2b495d5cf1bd0047e6/src/control/live_admission.rs#L24-L45) ·
 [Saved notification](https://github.com/tya5/shellboy/blob/3d4c7f984b6773016b716d2b495d5cf1bd0047e6/src/history/notification.rs#L74-L91) ·
