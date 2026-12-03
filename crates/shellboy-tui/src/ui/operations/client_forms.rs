@@ -1,49 +1,5 @@
 //! Typed standalone forms. No terminal stdin, subprocess, file or DB access.
 use super::*;
-use shellboy_tui::command_diagnostics as diagnostics;
-pub(super) fn confirmation_lines_for(
-    operation: &ClientOperation,
-    language: UiLanguage,
-) -> Vec<Line<'static>> {
-    let id = operation.catalogue();
-    let mut lines = vec![
-        Line::from(crate::tui_catalogue_text::catalogue_label(id, language)),
-        Line::from(crate::tui_catalogue_text::text_for(
-            id.meaning_text(),
-            language,
-        )),
-        Line::from(crate::tui_catalogue_text::text_for(
-            operation.effect().text(),
-            language,
-        )),
-        Line::from(""),
-    ];
-    match operation {
-        ClientOperation::Config(_) => lines.extend(diagnostics::config_confirmation(language)),
-        ClientOperation::Exec(options) => lines.extend(diagnostics::exec_confirmation(
-            language,
-            options.thread_id.as_deref(),
-            options.max_repairs,
-            options.timeout_ms,
-        )),
-        ClientOperation::Rag { options, .. } => diagnostics::rag_confirmation(
-            &mut lines,
-            language,
-            options.db.as_deref(),
-            matches!(
-                options.command,
-                crate::rag::RagCommand::Index {
-                    mode: crate::rag::IndexMode::Semantic,
-                    ..
-                }
-            ),
-        ),
-        ClientOperation::Docs(_) => {}
-    }
-    lines.extend(diagnostics::confirmation_footer(language));
-    lines
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
