@@ -44,4 +44,10 @@ pub mod rows;
 #[path = "ui/theme.rs"]
 pub mod theme;
 
+#[path = "ui/command_diagnostics.rs"]
+pub mod command_diagnostics;
+#[path = "ui/observation_notice.rs"]
+pub mod observation_notice;
 pub mod presentation;
+#[path = "ui/region.rs"]
+pub mod region;

@@ -23,13 +23,13 @@ mod bell;
 pub(crate) mod chrome;
 mod code_copy;
 pub use code_copy::{CopyBlock, CopyOffer};
+pub(crate) use shellboy_tui::command_diagnostics;
 #[cfg_attr(windows, allow(dead_code))]
 use shellboy_tui::terminal_input;
-mod command_diagnostics;
 mod composer;
 mod details;
 pub mod live_work;
-mod region;
+pub(crate) use shellboy_tui::region;
 pub mod thread_patch {
     pub use shellboy_tui::thread_patch::BrowserPatch;
 }
@@ -60,7 +60,7 @@ mod management;
 mod message_queue;
 mod models;
 #[allow(dead_code)]
-pub(crate) mod observation_notice;
+pub(crate) use shellboy_tui::observation_notice;
 mod rewind;
 pub use message_queue::{PendingMessage, PendingMessages, ReplyTarget, SubmittedMessage};
 #[cfg(test)]
@@ -1316,21 +1316,6 @@ enum Confirmation {
 pub enum UiExitReason {
     Normal,
     Forced,
-}
-
-fn details_refresh_failure(language: crate::shared::startup::UiLanguage, message: &str) -> String {
-    match language {
-        crate::shared::startup::UiLanguage::En => {
-            text_width::glyphs::formatted!(
-                "Refresh failed · Previous observation: {message}",
-                "Refresh failed | Previous observation: {message}"
-            )
-        }
-        crate::shared::startup::UiLanguage::Ja => text_width::glyphs::formatted!(
-            "更新失敗 · 前回の観測値: {message}",
-            "更新失敗 | 前回の観測値: {message}"
-        ),
-    }
 }
 
 impl UiUpdate {
@@ -7569,11 +7554,17 @@ mod layout_cache_tests {
     fn details_refresh_failure_preserves_raw_reason_in_both_languages() {
         let reason = "provider: 更新失敗 | opaque error";
         assert_eq!(
-            super::details_refresh_failure(crate::shared::startup::UiLanguage::En, reason),
+            super::command_diagnostics::refresh_failure(
+                crate::shared::startup::UiLanguage::En,
+                reason
+            ),
             format!("Refresh failed | Previous observation: {reason}")
         );
         assert_eq!(
-            super::details_refresh_failure(crate::shared::startup::UiLanguage::Ja, reason),
+            super::command_diagnostics::refresh_failure(
+                crate::shared::startup::UiLanguage::Ja,
+                reason
+            ),
             format!("更新失敗 | 前回の観測値: {reason}")
         );
     }

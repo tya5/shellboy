@@ -1,13 +1,16 @@
 //! Fixed-region geometry and row presentation, without domain state or I/O.
-use super::*;
-use crate::ui::text_width::glyphs;
-pub(super) use glyphs::numbered_branch;
-use ratatui::style::Modifier;
+use crate::{text_width::glyphs, theme};
+pub use glyphs::numbered_branch;
+use ratatui::{
+    layout::Rect,
+    style::{Modifier, Style},
+    text::{Line, Span},
+};
 
 /// Immutable configuration shared by independently focused UI regions.
 /// Domain owners retain payloads, snapshots, clocks and actions.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct RegionLayout {
+pub struct RegionLayout {
     capacity: usize,
     collapsed: bool,
 }
@@ -58,7 +61,7 @@ impl RegionLayout {
 }
 
 /// Common marker and clipping; the domain supplies localized heading facts.
-pub(super) fn heading(width: u16, text: &str, palette: theme::Palette, dim: bool) -> Line<'static> {
+pub fn heading(width: u16, text: &str, palette: theme::Palette, dim: bool) -> Line<'static> {
     let mark = glyphs::HEADING;
     let heading = fit(&format!("{mark} {text}"), usize::from(width));
     let dim = dim
@@ -74,7 +77,7 @@ pub(super) fn heading(width: u16, text: &str, palette: theme::Palette, dim: bool
     }
 }
 
-pub(super) fn heading_lines(area: Rect, heading: Line<'_>) -> Vec<Line<'_>> {
+pub fn heading_lines(area: Rect, heading: Line<'_>) -> Vec<Line<'_>> {
     if area.height > 1 {
         vec![Line::from(""), heading]
     } else {
@@ -82,8 +85,8 @@ pub(super) fn heading_lines(area: Rect, heading: Line<'_>) -> Vec<Line<'_>> {
     }
 }
 
-pub(super) fn fit(text: &str, width: usize) -> String {
-    use crate::ui::text_width::UnicodeWidthStr;
+pub fn fit(text: &str, width: usize) -> String {
+    use crate::text_width::UnicodeWidthStr;
     use unicode_segmentation::UnicodeSegmentation;
     if text.width() <= width {
         return text.into();
@@ -105,14 +108,14 @@ pub(super) fn fit(text: &str, width: usize) -> String {
 }
 
 /// Allocate the existing right-side budget for region and notice rows.
-pub(super) fn row_columns(
+pub fn row_columns(
     width: usize,
     prefix: &str,
     label: &str,
     metadata: &str,
     overflow: &str,
 ) -> (String, usize, String) {
-    use crate::ui::text_width::UnicodeWidthStr;
+    use crate::text_width::UnicodeWidthStr;
     let right_budget = width / 2;
     let overflow = fit(overflow, right_budget);
     let right = format!(
@@ -200,7 +203,7 @@ mod tests {
 /// UI-local region focus and geometry, parameterized only by stable row identity.
 /// Domain payloads, clocks, requests and preview/source bodies stay with owners.
 #[derive(Debug)]
-pub(super) struct RegionState<K> {
+pub struct RegionState<K> {
     pub active: bool,
     pub selected: Option<K>,
     pub area: Option<Rect>,
@@ -225,7 +228,7 @@ impl<K> Default for RegionState<K> {
 }
 
 impl<K> RegionState<K> {
-    pub(super) fn retained_bytes(&self, bytes: impl Fn(&K) -> usize) -> usize {
+    pub fn retained_bytes(&self, bytes: impl Fn(&K) -> usize) -> usize {
         self.displayed_keys.capacity() * std::mem::size_of::<K>()
             + self.displayed_keys.iter().map(&bytes).sum::<usize>()
             + self.selected.as_ref().map_or(0, bytes)
@@ -303,7 +306,7 @@ impl<K: PartialEq> RegionState<K> {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(super) enum RegionHit {
+pub enum RegionHit {
     Outside,
     Heading,
     Row(usize),
@@ -352,7 +355,7 @@ mod state_tests {
 }
 
 /// Focus is visible even in a no-color terminal, without adding a caret glyph.
-pub(super) fn selection_style(selected: bool) -> Style {
+pub fn selection_style(selected: bool) -> Style {
     if selected {
         Style::default().add_modifier(Modifier::REVERSED | Modifier::BOLD)
     } else {
@@ -361,7 +364,7 @@ pub(super) fn selection_style(selected: bool) -> Style {
 }
 
 /// Domain-provided facts; clipping, alignment, palette and focus are shared.
-pub(super) struct RegionRow<'a> {
+pub struct RegionRow<'a> {
     pub prefix: String,
     pub label: &'a str,
     pub metadata: &'a str,

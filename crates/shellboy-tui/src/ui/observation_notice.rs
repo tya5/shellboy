@@ -1,17 +1,17 @@
 //! Passive bounded labels and request witnesses. No reads, dispatch or clocks.
 //! Existing UI owners retain the result and supply captured times and identities.
 use super::i18n;
-use crate::shared::startup::UiLanguage;
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde_json::Value;
+use shellboy_protocol::startup::UiLanguage;
 use std::mem::size_of;
 
-pub(crate) const MAX_TARGETS: usize = 200;
-pub(crate) const MAX_IDENTITY_BYTES: usize = 512;
-pub(crate) const MAX_METADATA_BYTES: usize = 256 * 1024;
+pub const MAX_TARGETS: usize = 200;
+pub const MAX_IDENTITY_BYTES: usize = 512;
+pub const MAX_METADATA_BYTES: usize = 256 * 1024;
 
 /// Parse the existing G observed_at once; never substitute a draw-time clock.
-pub(crate) fn captured_utc(observed_at: &str) -> Option<DateTime<Utc>> {
+pub fn captured_utc(observed_at: &str) -> Option<DateTime<Utc>> {
     if observed_at.len() > 64 {
         return None;
     }
@@ -21,7 +21,7 @@ pub(crate) fn captured_utc(observed_at: &str) -> Option<DateTime<Utc>> {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct RequestWitness {
+pub struct RequestWitness {
     pub owner: String,
     pub target: String,
     pub request: u64,
@@ -48,7 +48,7 @@ fn valid_identity(id: &str) -> bool {
 
 /// Caller supplies exact, namespaced saved identities, never rendered names.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum TargetWitnesses {
+pub enum TargetWitnesses {
     Known(Vec<String>),
     Unavailable,
 }
@@ -89,7 +89,7 @@ impl TargetWitnesses {
 
 /// Conservative retained heap charge; reject large/deep JSON before copying it.
 /// The caller keeps the existing result Arc; these helpers never serialize bodies.
-pub(crate) fn result_metadata_bytes(value: &Value, allowance: usize) -> Option<usize> {
+pub fn result_metadata_bytes(value: &Value, allowance: usize) -> Option<usize> {
     let mut bytes = 0usize;
     let mut pending = vec![value];
     while let Some(value) = pending.pop() {
@@ -127,7 +127,7 @@ pub(crate) fn result_metadata_bytes(value: &Value, allowance: usize) -> Option<u
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ObservationKind {
+pub enum ObservationKind {
     Deletion,
     Cost,
     Index,
@@ -160,14 +160,14 @@ impl ObservationKind {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Freshness {
+pub enum Freshness {
     Captured,
     Stale,
     FailedRefresh,
     Unavailable,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum NextAction {
+pub enum NextAction {
     RenewPreview,
     RefreshModels,
     RepeatInspection,
@@ -191,7 +191,7 @@ impl NextAction {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct ObservationNotice {
+pub struct ObservationNotice {
     pub kind: ObservationKind,
     pub captured_at: Option<DateTime<Utc>>,
     pub last_attempt_at: Option<DateTime<Utc>>,
@@ -238,7 +238,7 @@ impl ObservationNotice {
                 "Confirmation scope is unavailable"
             ),
         };
-        let separator = crate::ui::text_width::glyphs::separator();
+        let separator = crate::text_width::glyphs::separator();
         let attempt = self
             .last_attempt_at
             .map_or_else(String::new, |time| match language {

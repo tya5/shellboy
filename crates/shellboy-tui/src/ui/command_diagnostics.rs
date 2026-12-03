@@ -1,9 +1,9 @@
 //! Completed UI diagnostics; never rewrite command payloads or raw errors.
 use super::i18n;
-use crate::shared::startup::UiLanguage;
+use shellboy_protocol::startup::UiLanguage;
 use std::fmt::Display;
 
-pub(super) fn model_settings(
+pub fn model_settings(
     language: UiLanguage,
     connection: Option<&str>,
     model: Option<&str>,
@@ -24,34 +24,45 @@ pub(super) fn model_settings(
         ),
     }
 }
-pub(super) fn agents_path(language: UiLanguage, path: impl Display) -> String {
+pub fn agents_path(language: UiLanguage, path: impl Display) -> String {
     match language {
         UiLanguage::Ja => format!("{path}\n\n変更するには /agents パス"),
         UiLanguage::En => format!("{path}\n\nTo change, use /agents <path>"),
     }
 }
-pub(super) fn cwd_path(language: UiLanguage, path: impl Display) -> String {
+pub fn cwd_path(language: UiLanguage, path: impl Display) -> String {
     match language {
         UiLanguage::Ja => format!("{path}\n\n変更するには /cwd パス"),
         UiLanguage::En => format!("{path}\n\nTo change, use /cwd <path>"),
     }
 }
-pub(super) fn agents_failure(language: UiLanguage, error: impl Display) -> String {
+pub fn agents_failure(language: UiLanguage, error: impl Display) -> String {
     match language {
         UiLanguage::Ja => format!("AGENTS参照を選択できません: {error}"),
         UiLanguage::En => format!("Cannot select AGENTS reference: {error}"),
     }
 }
-pub(super) fn refresh_failure(language: UiLanguage, message: &str) -> String {
-    super::details_refresh_failure(language, message)
+pub fn refresh_failure(language: UiLanguage, message: &str) -> String {
+    match language {
+        UiLanguage::En => {
+            crate::text_width::glyphs::formatted!(
+                "Refresh failed · Previous observation: {message}",
+                "Refresh failed | Previous observation: {message}"
+            )
+        }
+        UiLanguage::Ja => crate::text_width::glyphs::formatted!(
+            "更新失敗 · 前回の観測値: {message}",
+            "更新失敗 | 前回の観測値: {message}"
+        ),
+    }
 }
 
-pub(super) fn failed_operation(
+pub fn failed_operation(
     language: UiLanguage,
     restore_revision: Option<u64>,
     error: &str,
 ) -> String {
-    let separator = crate::ui::text_width::glyphs::separator();
+    let separator = crate::text_width::glyphs::separator();
     match (language, restore_revision) {
         (UiLanguage::Ja, None) => {
             format!("操作は失敗しました{separator}入力を復元しました: {error}")
