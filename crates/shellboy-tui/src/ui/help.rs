@@ -1,5 +1,6 @@
 use crate::client_operation::ClientOperation;
 use crate::config::Config;
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 pub(super) use shellboy_tui::help_page::{Page, footer};
 use shellboy_tui::ui_action::UiAction;
 
@@ -10,7 +11,11 @@ pub(super) fn guide(config: &Config) -> Page {
         ui.language,
         &ui.send_key,
         &ui.newline_keys,
-        super::redraw::binding_available(config),
+        shellboy_tui::key_matches::unbound(
+            KeyEvent::new(KeyCode::Char('l'), KeyModifiers::CONTROL),
+            &ui.send_key,
+            &ui.newline_keys,
+        ),
         &super::operations::catalogue_label(
             crate::shared::operations::OperationId::ThreadGet,
             ui.language,
