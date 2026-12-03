@@ -1,44 +1,9 @@
 use super::{ApiError, UpdateTarget, activity, status, update};
-pub(super) use shellboy_tui::selection::Selection;
+use shellboy_tui::selection::Selection;
+#[cfg(test)]
 use shellboy_tui::selection::ToolObservation;
 use shellboy_tui::ui_update::UiUpdate;
 
-pub(super) fn observe_tools(
-    selection: &mut Selection,
-    thread: &str,
-    generation: u64,
-    mut scope: ToolObservation,
-) -> Result<bool, ApiError> {
-    if selection.active_thread.as_deref() != Some(thread)
-        || selection.generations.get(thread) != Some(&generation)
-    {
-        return Ok(false);
-    }
-    if scope.nodes.len() > 128
-        || scope
-            .nodes
-            .iter()
-            .any(|node| node.node_id.is_empty() || node.node_id.len() > 256)
-    {
-        return Err(ApiError::new(
-            crate::protocol::ErrorCode::InputLimit,
-            "Paused tool scope exceeds its bounded source allowance",
-        ));
-    }
-    if selection.tool_scope.as_ref().is_some_and(|old| {
-        old.revision > scope.revision
-            || (old.revision == scope.revision && old.view_revision == scope.view_revision)
-    }) {
-        return Ok(false);
-    }
-    scope.nodes = scope
-        .nodes
-        .iter()
-        .filter_map(shellboy_tui::history_node::UiNode::tool_stub)
-        .collect();
-    selection.tool_scope = Some(scope);
-    Ok(true)
-}
 pub(super) async fn handle_initial_activity(
     selection: &mut Selection,
     updates: &impl UpdateTarget,
@@ -324,26 +289,26 @@ mod refresh_scope_tests {
     fn tool_scope_is_bounded_metadata_only_and_old_or_foreign_registrations_do_not_replace_it() {
         let mut selected = Selection::default();
         selected.select_thread("t".into(), 1);
-        assert!(observe_tools(&mut selected, "t", 1, scope(5, 3)).unwrap());
+        assert!(selected.observe_tools("t", 1, scope(5, 3)).unwrap());
         let saved = &selected.tool_scope.as_ref().unwrap().nodes[0];
         assert!(saved.text.is_empty() && saved.presentation.blocks[0].text.is_empty());
         assert_eq!(
             saved.presentation.blocks[0].tool.as_ref().unwrap().call_id,
             "saved-call"
         );
-        assert!(!observe_tools(&mut selected, "t", 1, scope(4, 3)).unwrap());
-        assert!(!observe_tools(&mut selected, "t", 1, scope(5, 3)).unwrap());
-        assert!(!observe_tools(&mut selected, "other", 1, scope(6, 4)).unwrap());
-        assert!(!observe_tools(&mut selected, "t", 2, scope(6, 4)).unwrap());
+        assert!(!selected.observe_tools("t", 1, scope(4, 3)).unwrap());
+        assert!(!selected.observe_tools("t", 1, scope(5, 3)).unwrap());
+        assert!(!selected.observe_tools("other", 1, scope(6, 4)).unwrap());
+        assert!(!selected.observe_tools("t", 2, scope(6, 4)).unwrap());
         let mut huge = scope(6, 4);
         huge.nodes = vec![huge.nodes[0].clone(); 129];
-        assert!(observe_tools(&mut selected, "t", 1, huge).is_err());
+        assert!(selected.observe_tools("t", 1, huge).is_err());
         assert_eq!(selected.tool_scope.as_ref().unwrap().revision, 5);
         selected.clear_tools("other", 1);
         assert!(selected.tool_scope.is_some());
         selected.clear_tools("t", 1);
         assert!(selected.tool_scope.is_none());
-        observe_tools(&mut selected, "t", 1, scope(7, 4)).unwrap();
+        selected.observe_tools("t", 1, scope(7, 4)).unwrap();
         selected.activate_draft("draft".into());
         assert!(selected.tool_scope.is_none());
     }

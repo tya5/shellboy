@@ -768,7 +768,7 @@ pub(crate) async fn run_client(
     let event_directory = &client_context.data_dir;
     let selected = crate::tui_host::SelectedOwner::new(event_directory, event_instance);
     let language = config.ui.language;
-    let mut selection = selection::Selection::default();
+    let mut selection = shellboy_tui::selection::Selection::default();
     let mut live_output = live_output::Observation::default();
     let mut control_tasks = JoinSet::new();
     let mut streams = streaming::Display::default();
@@ -2092,10 +2092,10 @@ pub(crate) async fn run_client(
                     UiAction::RefreshTools {
                         thread_id,generation,revision,view_revision,nodes,
                     } => {
-                        match selection::observe_tools(&mut selection, &thread_id,generation,ToolObservation {revision,view_revision,nodes}) {
+                        match selection.observe_tools(&thread_id,generation,ToolObservation {revision,view_revision,nodes}) {
                             Ok(true)=>{dirty_threads.insert(thread_id);},
                             Ok(false)=>{},
-                            Err(error)=>update(&updates,UiUpdate::ToolFacts {thread_id,generation,revision,result:Err(error.to_string())}).await,
+                            Err(message)=>update(&updates,UiUpdate::ToolFacts {thread_id,generation,revision,result:Err(ApiError::new(ErrorCode::InputLimit,message).to_string())}).await,
                         }
                     }
                     UiAction::ClearToolObservation {thread_id,generation} => {
@@ -3590,7 +3590,7 @@ fn reconcile_compose<'a>(
     compose_unknown: &'a mut HashMap<String, UnknownCompose>,
     known_submissions: &'a mut HashMap<String, Vec<shellboy_tui::queue_model::KnownSubmission>>,
     images: &'a mut shellboy_tui::draft_images::DraftImages,
-    selection: &'a mut selection::Selection,
+    selection: &'a mut shellboy_tui::selection::Selection,
     dirty_threads: &'a mut HashSet<String>,
 ) -> Pin<Box<impl Future<Output = Result<(), ApiError>> + Send + 'a>> {
     Box::pin(async move {
