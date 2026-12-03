@@ -1,16 +1,22 @@
-import importlib.util
+from hashlib import sha256
+from html.parser import HTMLParser
 import json
 from pathlib import Path
-import re
+import subprocess
+import sys
 import tempfile
 import unittest
 
-spec = importlib.util.spec_from_file_location(
-    'notices', Path(__file__).parents[1] / 'complete-third-party-notices.py'
-)
-notices = importlib.util.module_from_spec(spec)
+SCRIPT = Path(__file__).parents[1] / 'complete-third-party-notices.py'
 
-spec.loader.exec_module(notices)
+
+class VisibleText(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.parts = []
+
+    def handle_data(self, text):
+        self.parts.append(text)
 
 
 def package(name, path):
@@ -36,23 +42,20 @@ class NoticeTests(unittest.TestCase):
         report_file, sources_file = self.root / 'report.json', self.root / 'sources.json'
         report_file.write_text(json.dumps(data), encoding='utf-8')
         sources_file.write_text(json.dumps(sources), encoding='utf-8')
-        notices.main(report_file, self.output, sources_file)
+        return subprocess.run(
+            [sys.executable, str(SCRIPT), str(report_file), str(self.output), str(sources_file)],
+            capture_output=True, text=True,
+        )
 
     def assert_refused(self, data, sources):
-        try:
-            self.render(data, sources)
-        except ValueError:
-            pass
-        else:
-            self.fail('Generator accepted an incomplete notice')
+        self.assertNotEqual(self.render(data, sources).returncode, 0)
         self.assertFalse(self.output.exists())
 
-    def assert_attributed(self, package_label, copyright_line):
-        html = self.output.read_text(encoding='utf-8')
-        sections = re.findall(r'<section>(.*?)</section>', html, re.S)
-        matching = [section for section in sections if copyright_line in section]
-        self.assertEqual(len(matching), 1)
-        self.assertIn(f'<li>{package_label}</li>', matching[0])
+    def assert_attributed(self, package_label, notice):
+        document = VisibleText()
+        document.feed(self.output.read_text(encoding='utf-8'))
+        visible = ' '.join(''.join(document.parts).split())
+        self.assertIn(' '.join(f'{package_label} {notice}'.split()), visible)
 
     def test_coalesced_source_path_does_not_mask_another_crates_fallback(self):
         data = report(package('source-backed', self.root), package('fallback', self.root))
@@ -61,40 +64,47 @@ class NoticeTests(unittest.TestCase):
         row['used_by'][0]['requirement'] = 'Apache-2.0'
         requirement = 'Apache-2.0 WITH LLVM-exception'
         row['used_by'][1].update(requirement=requirement, path=None)
-        line = 'Copyright 2026 Fallback Authors'
-        (self.root / 'LICENSE').write_text(
-            f'{line}\nEach Contributor hereby grants to You a perpetual license.\n'
-            'LLVM Exceptions to the Apache 2.0 License\n', encoding='utf-8')
-        sources = {'fallback 1.0.0': {'licenses': ['Apache-2.0'], 'package_file': 'LICENSE'}}
+        notice = ('Copyright 2026 Fallback Authors\nEach Contributor hereby grants to You a perpetual license.\n'
+                  'LLVM Exceptions to the Apache 2.0 License\n')
+        (self.root / 'LICENSE').write_bytes(notice.encode())
+        sources = {'fallback 1.0.0': {'licenses': ['Apache-2.0'], 'package_file': 'LICENSE',
+                                      'sha256': sha256(notice.encode()).hexdigest()}}
         self.assert_refused(data, sources)
         sources['fallback 1.0.0']['licenses'] = [requirement]
-        self.render(data, sources)
-        self.assert_attributed('fallback 1.0.0', line)
+        result = self.render(data, sources)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_attributed('fallback 1.0.0', notice)
 
     def test_missing_per_package_provenance_fails(self):
         data = report(package('missing', self.root))
         del data['licenses'][0]['used_by'][0]['path']
         self.assert_refused(data, {})
 
-    def test_aws_combined_notice_requires_a_grant_without_fallback(self):
+    def test_aws_combined_notice_requires_reviewed_bytes_without_fallback(self):
         data = report(package('aws-lc-sys', self.root))
         self.assert_refused(data, {})
-        line = 'Copyright 2026 Upstream Authors'
+        notice = 'Copyright 2026 Upstream Authors\nPermission is hereby granted, free of charge.\n'
         license_file = self.root / 'LICENSE'
-        license_file.write_text(line, encoding='utf-8')
-        sources = {'aws-lc-sys 1.0.0': {'licenses': ['MIT'], 'package_file': 'LICENSE'}}
+        sources = {'aws-lc-sys 1.0.0': {'licenses': ['MIT'], 'package_file': 'LICENSE',
+                                       'sha256': sha256(notice.encode()).hexdigest()}}
         self.assert_refused(data, sources)
-        license_file.write_text(f'{line}\nPermission is hereby granted, free of charge.\n', encoding='utf-8')
-        self.render(data, sources)
-        self.assert_attributed('aws-lc-sys 1.0.0', line)
+        license_file.write_bytes(notice.encode() + b'Unexpected change')
+        self.assert_refused(data, sources)
+        license_file.write_bytes(notice.encode())
+        result = self.render(data, sources)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_attributed('aws-lc-sys 1.0.0', notice)
 
     def test_standard_mit_is_labelled_and_attributed(self):
         pkg = package('unpackaged-mit', self.root)
         pkg['authors'] = ['Fixture Author <fixture@example.invalid>']
         data = report(pkg)
         data['licenses'][0]['used_by'][0]['path'] = None
-        sources = {'unpackaged-mit 1.0.0': {'licenses': ['MIT'], 'standard_mit': True}}
-        self.render(data, sources)
-        self.assert_attributed('unpackaged-mit 1.0.0', 'Copyright (c) Fixture Author')
-        self.assertIn('standard MIT text; the crate ships no license text',
-                      self.output.read_text(encoding='utf-8'))
+        template = (SCRIPT.parent / 'notice-sources/standard-MIT.txt').read_bytes()
+        sources = {'unpackaged-mit 1.0.0': {'licenses': ['MIT'], 'standard_mit': True,
+                                           'sha256': sha256(template).hexdigest()}}
+        result = self.render(data, sources)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        notice = ('standard MIT text; the crate ships no license text\n\n'
+                  + template.decode().format(holder='Fixture Author'))
+        self.assert_attributed('unpackaged-mit 1.0.0', notice)
