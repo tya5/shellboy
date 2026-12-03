@@ -65,7 +65,7 @@ pub(super) async fn read_native(
                     .await?;
                 for row in page.items {
                     let title = row.title_fallback.map_or(row.title, |fallback| {
-                        super::display_header::title_fallback(fallback, language)
+                        shellboy_tui::display_header::title_fallback(fallback, language)
                     });
                     facts.insert(row.thread_id, Parent::Available(title));
                 }
