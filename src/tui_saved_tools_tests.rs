@@ -414,7 +414,6 @@ async fn spilled_group_resolves_the_saved_call_through_its_source_results() {
 }
 
 use crate::history::window_facts::tools::SOURCE_SQL;
-use crate::protocol::ErrorCode;
 
 /// Resolve a saved source relation, never an execution borrowed by call ID alone.
 pub(crate) async fn preview_source(
