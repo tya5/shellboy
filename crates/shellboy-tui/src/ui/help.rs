@@ -5,21 +5,12 @@ use shellboy_tui::ui_action::UiAction;
 
 pub(super) fn guide(config: &Config, newline_keys: &[String]) -> Page {
     let language = crate::tui_host::language(config);
-    let cache = &config.cache;
     Page::guide(
         language,
         crate::tui_host::keyboard(config).0,
         newline_keys,
-        &crate::tui_catalogue_text::catalogue_label(
-            crate::shared::operations::OperationId::ThreadGet,
-            language,
-        ),
-        [
-            cache.body_bytes,
-            cache.layout_bytes,
-            cache.history_bytes,
-            cache.attachment_base64_bytes,
-        ],
+        &crate::tui_host::thread_details_label(language),
+        crate::tui_host::help_cache_limits(config),
     )
 }
 
