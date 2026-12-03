@@ -59,7 +59,6 @@ pub(crate) mod update_delivery;
 #[cfg(test)]
 pub(crate) use update_delivery::test_outbox;
 mod view_read;
-mod watch_action;
 use history_reader::{HistoryReader, Reply, WindowReply, WindowRequest};
 use update_delivery::{BufferedUpdates, UpdateTarget};
 mod management;
@@ -1950,7 +1949,7 @@ pub(crate) async fn run_client(
                         let data_dir=client_context.data_dir.clone();let instance=event_instance.clone();
                         let body_bytes=config.cache.body_bytes;
                         spawn_work(&mut workers,permit,async move {
-                            let response=watch_action::execute(&crate::tui_host::SelectedOwner::new(&data_dir, &instance),target).await;
+                            let response=shellboy_tui::watch_action::execute(&crate::tui_host::SelectedOwner::new(&data_dir, &instance),target).await;
                             if output {
                                 let result=prepare_management(language,response,body_bytes).await;
                                 let _=results.send(BackgroundResult::Command { external:None,work_status:false,context:None,generation,title,result}).await;
