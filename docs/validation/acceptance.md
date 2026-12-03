@@ -1,5 +1,19 @@
 # Validation record
 
+## Core v0.23.0 release readiness
+
+The release preparation branch `task/core-release-023` is based on Core `main`
+at `b2faab622ca5154f5e2bc08d1bc023b260a8718f`. Record results against the
+immutable candidate SHA; source-cut evidence does not qualify the candidate.
+
+| Check | Status | Evidence |
+| --- | --- | --- |
+| Source candidate | Untagged | IPC 85, owner DB schema 86. |
+| Hosted CI on the source cut | Passed | [Run 47129742996](https://github.com/tya5/shellboy/actions/runs/47129742996): Ubuntu, Windows and both macOS shards on `b2faab6`. |
+| Hosted CI on the release candidate | Pending | No candidate run recorded. |
+| Published packages, installation, upgrade and rollback | Not run | No package, installed binary or real-data swap verified. |
+| Physical-host checks | Not run | Work-PC startup and real Windows logoff and shutdown were not observed. |
+
 ## Core v0.22.0 release readiness
 
 The release preparation branch `task/core-release-022` is based on Core `main`

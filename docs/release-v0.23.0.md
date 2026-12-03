@@ -1,9 +1,6 @@
 # Shellboy Core v0.23.0
 
-Draft: changes since Core v0.22.0. Landed facts are based on main at `95730e57a8`.
-**Pending landing:** launch inputs (#551), conditional Docs removal (#553 follow-up),
-third-party archive notices (#557), and Turn-start correlation (#559). Their
-sections describe the cited source revisions, not shipped or landed features.
+Changes since Core v0.22.0, through main commit `b2faab6`.
 
 ## Manage Docs sources and global instructions in the owner (#553)
 
@@ -22,13 +19,13 @@ registered folders are unavailable. Edits to retired keys after a successful
 move do not affect the registries, and deleting an imported registration does
 not cause it to reappear on restart. See the [Docs][docs] and [layer][layers] guides.
 
-**Conditional removal (pending).** Pass the exact `source.path` from
+**Conditional removal.** Pass the exact `source.path` from
 `docs source get` to `shellboy docs source remove --name NAME --expected-path PATH`
 (`expected_path` over IPC). The owner compares the stored string without path
 resolution in the same transaction as removal. A mismatch returns `changed`
 and preserves the registration; omitting the guard removes by name. [Docs guide][guard]
 
-## Owner-lifetime launch inputs (#551, pending)
+## Owner-lifetime launch inputs (#551)
 
 Repeat `shellboy serve --instructions FILE` with absolute UTF-8 paths, and
 `--docs-source NAME=PATH` to declare named folders for this owner process.
@@ -62,7 +59,7 @@ List the read-only declarations with `layer list` and `docs source list`.
   existing wait budget after requesting Job termination. Neither an empty Job
   nor drained output establishes an exit code. [Shell diagnostics][shell]
 
-## Correlate Turn starts with a send (#559, pending)
+## Correlate Turn starts with a send (#559)
 
 For a Turn started by a client send, use the same opaque `input_operation_id`
 in the `turn_started` event change, `events.wait` live text, and the saved
@@ -73,11 +70,10 @@ starts omit the field, as does a batch whose first send has an oversized
 pre-upgrade ID. New IDs longer than 1,024 UTF-8 bytes are refused; existing
 receipts remain replayable. [Event contract][event] · [Live projection][live] · [History type][history]
 
-## Third-party notices (#557, pending)
+## Third-party notices (#557)
 
-Look for `THIRD-PARTY-NOTICES.html` alongside the binary in each Core release
-archive. The release workflow verifies the extracted file matches the generated
-notices. [Archive staging][archive] · [Archive check][archive-check]
+The Core release workflow stages `THIRD-PARTY-NOTICES.html` alongside the binary
+in each archive and checks that the extracted file matches the generated notices. [Archive staging][archive] · [Archive check][archive-check]
 
 ## Upgrade
 
@@ -100,7 +96,7 @@ that move. A refusal in one move does not block the other.
 To downgrade, stop the new owner and restore the pre-upgrade data and
 configuration backups. Do not open the upgraded directory with the older Core. [Restore procedure][backup]
 
-At the cited main cut: IPC protocol version **82**, owner database schema **86**.
+At the cited main cut: IPC protocol version **85**, owner database schema **86**.
 [Protocol version][ipc] · [Migration ledger][schema]
 `0085_docs_registry.sql` adds the Docs registry and its move receipt;
 `0086_instructions_move.sql` adds the moved-layer prefix marker and instruction
@@ -108,16 +104,14 @@ move receipt.
 
 ## Verification
 
-[Hosted CI](https://github.com/tya5/shellboy/actions/runs/47073414027) passed at
-`95730e57a8` on Linux, Windows, and both macOS shards. This verifies the source cut,
-not the final source, release archives, installed upgrade or downgrade, or pending items.
+[Hosted CI](https://github.com/tya5/shellboy/actions/runs/47129742996) passed at
+`b2faab6` on Linux, Windows, and both macOS shards. This verifies the source cut
+only. Release candidate CI is pending; release archives, installation, upgrade,
+rollback, and physical-host checks have not been verified.
 
 ## 日本語
 
-ドラフト: Core v0.22.0 以降の変更です。マージ済みの内容は main の `95730e57a8` に基づきます。
-**未マージ:** 起動時入力（#551）、Docs 登録の条件付き削除（#553 の追加対応）、配布アーカイブの
-サードパーティー通知（#557）、Turn 開始と送信の対応付け（#559）。該当する節はリンク先のソースに
-基づくもので、マージや配布の完了を示すものではありません。
+Core v0.22.0 から main のコミット `b2faab6` までの変更です。
 
 ### Docs ソースとグローバル指示を owner で管理する（#553）
 
@@ -133,12 +127,12 @@ Docs が独自の登録を読む先は実行中の owner であり、TOML では
 同梱ガイドは利用できますが、登録フォルダーは利用できません。移行後に旧キーを編集しても登録には
 反映されず、削除した登録が再起動で復活することもありません。[Docs][docs]・[レイヤー][layers]
 
-**条件付き削除（未マージ）。** `docs source get` が返した `source.path` をそのまま
+**条件付き削除。** `docs source get` が返した `source.path` をそのまま
 `shellboy docs source remove --name NAME --expected-path PATH` に渡します（IPC では `expected_path`）。
 owner はパスを解決せず、保存済みの文字列との比較と削除を同じトランザクションで行います。
 不一致時は `changed` を返し、登録を保持します。条件を省略すると名前だけで削除します。[Docs ガイド][guard]
 
-### owner の稼働中だけ有効な起動時入力（#551、未マージ）
+### owner の稼働中だけ有効な起動時入力（#551）
 
 `shellboy serve --instructions FILE` には UTF-8 で表現できる絶対パスを渡します。
 名前付きフォルダーは `--docs-source NAME=PATH` で指定します。どちらのフラグも繰り返し指定でき、宣言はメモリにのみ
@@ -167,7 +161,7 @@ owner はパスを解決せず、保存済みの文字列との比較と削除�
   `exit_unconfirmed_after_cancellation` を返します。Job が空でも、出力を読み切っても、
   終了コードを確認できたことにはなりません。[シェルの診断][shell]
 
-### Turn の開始と送信を対応付ける（#559、未マージ）
+### Turn の開始と送信を対応付ける（#559）
 
 クライアントの送信で始まった Turn は、`turn_started` イベントの `change`、`events.wait` の
 ライブテキスト、保存済み History 通知の型付き `provenance.notification` に同じ不透明な
@@ -177,10 +171,10 @@ owner はパスを解決せず、保存済みの文字列との比較と削除�
 新しい ID は UTF-8 で 1,024 バイトを超えると拒否されますが、既存の受付結果は再取得できます。
 [イベントの仕様][event]・[ライブ情報][live]・[History の型][history]
 
-### サードパーティー通知（#557、未マージ）
+### サードパーティー通知（#557）
 
-各 Core 配布アーカイブでは、実行ファイルと一緒に `THIRD-PARTY-NOTICES.html` を確認できます。
-配布ワークフローは展開したファイルが生成した通知と一致することを検証します。
+Core の配布ワークフローは、各アーカイブに実行ファイルと `THIRD-PARTY-NOTICES.html` を収録し、
+展開した通知が生成したファイルと一致することを確認します。
 [アーカイブの作成][archive]・[アーカイブの検証][archive-check]
 
 ### アップグレード
@@ -201,33 +195,33 @@ owner はパスを解決せず、保存済みの文字列との比較と削除�
 旧版へ戻す場合は、新しい owner を停止して、アップグレード前のデータと設定のバックアップを
 復元してください。アップグレード済みのディレクトリを旧版で開かないでください。[復元手順][backup]
 
-上記の main の基準点では、IPC プロトコルは **82**、owner DB のスキーマは **86** です。
+上記の main の基準点では、IPC プロトコルは **85**、owner DB のスキーマは **86** です。
 [プロトコルバージョン][ipc]・[マイグレーション一覧][schema]
 `0085_docs_registry.sql` は Docs の登録と移行済みの記録を追加し、`0086_instructions_move.sql` は
 移行したレイヤーを先頭に置くための印と指示の移行済み記録を追加します。
 
 ### 検証
 
-`95730e57a8` は [ホスト CI](https://github.com/tya5/shellboy/actions/runs/47073414027)（Linux、Windows、
+`b2faab6` は [ホスト CI](https://github.com/tya5/shellboy/actions/runs/47129742996)（Linux、Windows、
 macOS の両シャード）を通過しました。確認したのはこのソースの基準点です。最終ソース、配布アーカイブ、実機での
-アップグレードや旧版への復元、未マージの項目は検証していません。
+アップグレードや旧版への復元の項目は検証していません。
 
-[docs]: https://github.com/tya5/shellboy/blob/95730e57a8ad8b1cdf5c1e4a1a70f0146b1c3b25/docs/guides/docs.md#L23-L39
-[layers]: https://github.com/tya5/shellboy/blob/95730e57a8ad8b1cdf5c1e4a1a70f0146b1c3b25/docs/guides/configuration.md#L980-L997
-[guard]: https://github.com/tya5/shellboy/blob/65d6489244d0d6fe6733005e94db74dfca98a820/docs/guides/docs.md#L33-L43
-[launch]: https://github.com/tya5/shellboy/blob/c0b388251a2c58095d9312ee1925d99566c65fc6/docs/guides/cli-reference.md#L1333-L1345
-[launch-status]: https://github.com/tya5/shellboy/blob/c0b388251a2c58095d9312ee1925d99566c65fc6/docs/guides/configuration.md#L1059-L1065
-[warnings]: https://github.com/tya5/shellboy/blob/c0b388251a2c58095d9312ee1925d99566c65fc6/docs/guides/cli-reference.md#L193-L195
-[ready]: https://github.com/tya5/shellboy/blob/95730e57a8ad8b1cdf5c1e4a1a70f0146b1c3b25/docs/guides/cli-reference.md#L1336-L1345
-[plan]: https://github.com/tya5/shellboy/blob/95730e57a8ad8b1cdf5c1e4a1a70f0146b1c3b25/docs/design/runtime.md#L30-L41
-[shell]: https://github.com/tya5/shellboy/blob/95730e57a8ad8b1cdf5c1e4a1a70f0146b1c3b25/docs/guides/shell.md#L315-L325
-[event]: https://github.com/tya5/shellboy/blob/3d4c7f984b6773016b716d2b495d5cf1bd0047e6/docs/design/protocol-versions/next-559.md#L5-L18
-[live]: https://github.com/tya5/shellboy/blob/3d4c7f984b6773016b716d2b495d5cf1bd0047e6/src/control/live_admission.rs#L24-L45
-[history]: https://github.com/tya5/shellboy/blob/3d4c7f984b6773016b716d2b495d5cf1bd0047e6/crates/shellboy-protocol/src/notification.rs#L6-L11
-[archive]: https://github.com/tya5/shellboy/blob/165a8643f920ebe69b5603fe063b32be3df1864d/.github/workflows/release.yml#L187-L207
-[archive-check]: https://github.com/tya5/shellboy/blob/165a8643f920ebe69b5603fe063b32be3df1864d/.github/workflows/release.yml#L229-L241
-[backup]: https://github.com/tya5/shellboy/blob/95730e57a8ad8b1cdf5c1e4a1a70f0146b1c3b25/docs/release-v0.22.0.md#L31-L33
-[docs-move]: https://github.com/tya5/shellboy/blob/95730e57a8ad8b1cdf5c1e4a1a70f0146b1c3b25/docs/guides/configuration.md#L1055-L1065
-[ipc]: https://github.com/tya5/shellboy/blob/95730e57a8ad8b1cdf5c1e4a1a70f0146b1c3b25/src/protocol.rs#L66
-[schema]: https://github.com/tya5/shellboy/blob/95730e57a8ad8b1cdf5c1e4a1a70f0146b1c3b25/src/storage.rs#L110-L113
-[config-path]: https://github.com/tya5/shellboy/blob/95730e57a8ad8b1cdf5c1e4a1a70f0146b1c3b25/docs/guides/configuration.md#L270
+[docs]: https://github.com/tya5/shellboy/blob/b2faab622ca5154f5e2bc08d1bc023b260a8718f/docs/guides/docs.md#L23-L47
+[layers]: https://github.com/tya5/shellboy/blob/b2faab622ca5154f5e2bc08d1bc023b260a8718f/docs/guides/configuration.md#L980-L997
+[guard]: https://github.com/tya5/shellboy/blob/b2faab622ca5154f5e2bc08d1bc023b260a8718f/docs/guides/docs.md#L33-L43
+[launch]: https://github.com/tya5/shellboy/blob/b2faab622ca5154f5e2bc08d1bc023b260a8718f/docs/guides/cli-reference.md#L1337-L1346
+[launch-status]: https://github.com/tya5/shellboy/blob/b2faab622ca5154f5e2bc08d1bc023b260a8718f/docs/guides/configuration.md#L1059-L1065
+[warnings]: https://github.com/tya5/shellboy/blob/b2faab622ca5154f5e2bc08d1bc023b260a8718f/docs/guides/cli-reference.md#L193-L195
+[ready]: https://github.com/tya5/shellboy/blob/b2faab622ca5154f5e2bc08d1bc023b260a8718f/docs/guides/cli-reference.md#L1348-L1357
+[plan]: https://github.com/tya5/shellboy/blob/b2faab622ca5154f5e2bc08d1bc023b260a8718f/docs/design/runtime.md#L30-L41
+[shell]: https://github.com/tya5/shellboy/blob/b2faab622ca5154f5e2bc08d1bc023b260a8718f/docs/guides/shell.md#L315-L325
+[event]: https://github.com/tya5/shellboy/blob/b2faab622ca5154f5e2bc08d1bc023b260a8718f/docs/design/protocol-versions/84.md#L5-L18
+[live]: https://github.com/tya5/shellboy/blob/b2faab622ca5154f5e2bc08d1bc023b260a8718f/src/control/live_admission.rs#L24-L45
+[history]: https://github.com/tya5/shellboy/blob/b2faab622ca5154f5e2bc08d1bc023b260a8718f/crates/shellboy-protocol/src/notification.rs#L6-L11
+[archive]: https://github.com/tya5/shellboy/blob/b2faab622ca5154f5e2bc08d1bc023b260a8718f/.github/workflows/release.yml#L187-L218
+[archive-check]: https://github.com/tya5/shellboy/blob/b2faab622ca5154f5e2bc08d1bc023b260a8718f/.github/workflows/release.yml#L221-L241
+[backup]: https://github.com/tya5/shellboy/blob/b2faab622ca5154f5e2bc08d1bc023b260a8718f/docs/release-v0.22.0.md#L31-L33
+[docs-move]: https://github.com/tya5/shellboy/blob/b2faab622ca5154f5e2bc08d1bc023b260a8718f/docs/guides/configuration.md#L1067-L1073
+[ipc]: https://github.com/tya5/shellboy/blob/b2faab622ca5154f5e2bc08d1bc023b260a8718f/src/protocol.rs#L66
+[schema]: https://github.com/tya5/shellboy/blob/b2faab622ca5154f5e2bc08d1bc023b260a8718f/src/storage.rs#L110-L113
+[config-path]: https://github.com/tya5/shellboy/blob/b2faab622ca5154f5e2bc08d1bc023b260a8718f/docs/guides/configuration.md#L270
