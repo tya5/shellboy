@@ -800,7 +800,7 @@ text. `message get` `answer_node_id` stays until step 2.
   `tests/message_recovery.rs`, `tests/ui.rs`, `tests/thread_browser.rs`,
   `tests/docs_proxy.rs`, `tests/docs_cli.rs`, `tests/cache_diagnostics.rs`,
   `src/frontend/inspection_tests.rs`, `src/control/driver/preparation_tests.rs`,
-  `src/control/driver/revisit_tests.rs`, `src/frontend/client_operations.rs`
+  `src/control/driver/revisit_tests.rs`, `src/tui_client_operations.rs`
   tests.
 - Scripts: `scripts/check-observability-cli.py`, `scripts/bench/footprint.py`.
 - Guides: `cli-reference.md`, `delegation.md`, `agent-guide.md`,
@@ -905,7 +905,7 @@ Reply row label and excerpt, state tags on the original row and in `/queue`
 - Code: `src/frontend/message_metadata.rs` (`reply_to`, reply state),
   `src/presentation/messages.rs`, `src/frontend/message_queue.rs`,
   `src/ui/message_queue.rs`, `src/ui/composer.rs`, `src/ui/help.rs`,
-  `src/ui.rs` (slash command and popup), `src/frontend/client_operations.rs`
+  `src/ui.rs` (slash command and popup), `src/tui_client_operations.rs`
   (`message.reply` submit), the typed UI message catalogue for both languages.
 - Scripts/tests: `scripts/check-row-kinds.py` if row kinds are enumerated,
   `tests/ui.rs`, VT-simulator tests for the popup and the mode line.

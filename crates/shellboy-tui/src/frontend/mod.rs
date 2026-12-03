@@ -10,7 +10,6 @@ use admission::{spawn_read, spawn_work};
 pub(crate) mod browser;
 #[cfg(test)]
 mod browser_read;
-mod client_operations;
 mod compaction_markers;
 pub(crate) mod copying;
 #[cfg(test)]
@@ -70,6 +69,7 @@ mod watch_read;
 mod window_facts;
 
 use crate::shared::startup::UiLanguage;
+use crate::tui_client_operations as client_operations;
 use crate::ui::i18n;
 use shellboy_tui::ui_diagnostics;
 #[cfg(test)]
