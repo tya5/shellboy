@@ -8,7 +8,7 @@ use shellboy_tui::host::{Host, ModelDefaults};
 use std::path::Path;
 
 pub(crate) struct Native;
-pub type UiAction = shellboy_tui::ui_action::UiAction<<Native as Host>::ClientOperation>;
+pub type UiAction = shellboy_tui::ui_action::UiAction<crate::client_operation::ClientOperation>;
 pub(crate) type SelectedOwner<'a> = shellboy_tui::selected_history::Owner<'a, Native>;
 
 pub(crate) type SelectedBrowser<'a> = shellboy_tui::selected_browser::Browser<'a, Native>;
