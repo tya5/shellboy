@@ -2,38 +2,26 @@
 use super::i18n::local;
 use super::{popup, prev_grapheme, theme};
 use crate::protocol::*;
-use crate::shared::operations::{DefaultOrigin, Effect, FieldId, OperationId};
+#[cfg(test)]
+use crate::shared::operations::OperationId;
+use crate::shared::operations::{DefaultOrigin, Effect, FieldId};
 use crate::tui_catalogue_text::operation_for;
 use shellboy_protocol::activity::ActivityPhase;
 use shellboy_protocol::startup::UiLanguage;
-use shellboy_tui::operation_kind::{FieldKind, FieldSeed, FormInput, OpKind};
+use shellboy_tui::operation_kind::{
+    Context, FieldKind, FieldSeed, FormInput, FormSubmission, OpKind,
+};
 mod client_forms;
-#[path = "../../../../src/tui_form_commands.rs"]
-mod command_builders;
+use crate::tui_form_commands::{self, FormBuilder};
 mod metadata;
-#[path = "../../../../src/tui_standalone_forms.rs"]
-mod standalone_builders;
 use crate::client_operation::ClientOperation;
 #[cfg(test)]
 mod owner_tests;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{Frame, layout::Rect, style::Style, text::Line, widgets::Paragraph};
-use std::path::{Path, PathBuf};
-
-// A smaller initial management page leaves room to inspect each row in the TUI.
-const MANAGEMENT_LIST_LIMIT: u32 = 20;
-const ATTACHMENT_CHOICES: &[&str] = &[
-    AttachmentKind::File.as_str(),
-    AttachmentKind::Image.as_str(),
-];
-const INDEX_SCOPE_CHOICES: &[&str] = &["", IndexScope::Threads.as_str(), IndexScope::All.as_str()];
-const STORAGE_CHOICES: &[&str] = &[
-    StorageCategory::All.as_str(),
-    StorageCategory::Raw.as_str(),
-    StorageCategory::ManagedImages.as_str(),
-    StorageCategory::History.as_str(),
-    StorageCategory::Index.as_str(),
-];
+use std::path::Path;
+#[cfg(test)]
+use std::path::PathBuf;
 
 /// Display-field references; not command routing or a public protocol target.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,19 +59,18 @@ impl TargetKind {
         }
     }
 }
-impl Context {
-    pub(super) fn set_reference(&mut self, target: TargetKind, value: String) {
-        match target {
-            TargetKind::Thread => self.thread = value,
-            TargetKind::Node => self.node = value,
-            TargetKind::Message => self.message = value,
-            TargetKind::Operation => self.operation = value,
-            TargetKind::Run => self.run = value,
-            TargetKind::Turn => self.turn = value,
-            TargetKind::Execution => self.execution = value,
-        }
+pub(super) fn set_reference(context: &mut Context, target: TargetKind, value: String) {
+    match target {
+        TargetKind::Thread => context.thread = value,
+        TargetKind::Node => context.node = value,
+        TargetKind::Message => context.message = value,
+        TargetKind::Operation => context.operation = value,
+        TargetKind::Run => context.run = value,
+        TargetKind::Turn => context.turn = value,
+        TargetKind::Execution => context.execution = value,
     }
 }
+
 #[cfg(test)]
 fn label(kind: OpKind) -> String {
     crate::tui_catalogue_text::catalogue_label(operation_for(kind), UiLanguage::Ja)
@@ -106,27 +93,6 @@ fn cli(kind: OpKind) -> String {
     )
 }
 
-#[derive(Default)]
-pub(super) struct Context {
-    pub phase: ActivityPhase,
-    pub follows_current: bool,
-    pub thread: String,
-    pub node: String,
-    pub message: String,
-    pub operation: String,
-    pub run: String,
-    pub current_run: String,
-    pub turn: String,
-    pub execution: String,
-    pub cwd: PathBuf,
-}
-impl Context {
-    pub(super) fn has_recovery_target(&self) -> bool {
-        self.phase == ActivityPhase::Recovery
-            && !self.thread.is_empty()
-            && !self.current_run.is_empty()
-    }
-}
 struct Field {
     name: &'static str,
     label: &'static str,
@@ -208,13 +174,6 @@ pub(super) struct Operations {
     #[cfg(test)]
     row_builds: std::cell::Cell<usize>,
 }
-type BuildCommand = fn(&command_builders::Input<'_>, &Path) -> Result<Command, String>;
-#[derive(Clone, Copy)]
-enum FormBuilder {
-    Owner(BuildCommand),
-    Client(fn(&command_builders::Input<'_>, &Path) -> Result<ClientOperation, String>),
-}
-
 struct Form {
     language: UiLanguage,
     operation: OpKind,
@@ -952,20 +911,65 @@ fn english_field_label(label: &str) -> &str {
     }
 }
 
-/// Comma-separated tags typed in one line; CLI and wire accept any tag text.
-fn comma_list(form: &command_builders::Input<'_>, name: &str) -> Result<Vec<String>, String> {
-    Ok(form
-        .value(name)?
-        .split(',')
-        .map(str::trim)
-        .filter(|part| !part.is_empty())
-        .map(str::to_owned)
-        .collect())
-}
-
 impl Form {
+    fn effect(&self) -> Effect {
+        tui_form_commands::effect(self.operation, self.language, |name| self.value(name))
+    }
+    fn metadata_id(&self, name: &str) -> Option<FieldId> {
+        tui_form_commands::metadata_id(self.operation, name)
+    }
+    fn condition(&self) -> Result<WaitCondition, String> {
+        self.with_build_input(Path::new(""), crate::tui_host::form_condition)
+    }
+    fn invocation(&self, cwd: &Path) -> Result<Outcome, String> {
+        self.with_build_input(cwd, |input| crate::tui_host::build_form(self.build, input))
+            .map(|submit| match submit {
+                FormSubmission::Owner(command) => Outcome::Execute(command),
+                FormSubmission::Client(operation) => Outcome::Client(operation),
+            })
+    }
+    #[cfg(test)]
+    fn command(&self, cwd: &Path) -> Result<Command, String> {
+        self.with_build_input(cwd, |input| {
+            tui_form_commands::build_owner(self.build, input)
+        })
+    }
+    pub(super) fn selected_metadata(&self) -> Option<crate::shared::operations::OperationField> {
+        let field = self.fields.get(self.selected)?;
+        operation_for(self.operation)
+            .spec()
+            .field(self.metadata_id(field.name)?)
+    }
+    pub(super) fn value(&self, name: &str) -> Result<&str, String> {
+        tui_form_commands::field_value(
+            self.fields
+                .iter()
+                .map(|field| (field.name, field.value.as_str())),
+            self.language,
+            name,
+        )
+    }
+    #[cfg(test)]
+    pub(super) fn optional(&self, name: &str) -> Result<Option<String>, String> {
+        let value = self.value(name)?;
+        Ok((!value.is_empty()).then(|| value.to_owned()))
+    }
+    fn with_build_input<T>(&self, cwd: &Path, build: impl FnOnce(FormInput<'_>) -> T) -> T {
+        let fields = self
+            .fields
+            .iter()
+            .map(|field| (field.name, field.value.as_str()))
+            .collect::<Vec<_>>();
+        build(FormInput {
+            operation: self.operation,
+            language: self.language,
+            fields: &fields,
+            conditions: &self.conditions,
+            cwd,
+        })
+    }
     fn new(operation: OpKind, context: &Context) -> Self {
-        let (fields, build) = command_builders::definition(operation, context);
+        let (fields, build) = tui_form_commands::definition(operation, context);
         Self {
             language: UiLanguage::Ja,
             operation,
@@ -1811,7 +1815,7 @@ mod tests {
                 current_run: "current".into(),
                 ..Default::default()
             };
-            context.set_reference(target, "selected".into());
+            set_reference(&mut context, target, "selected".into());
             let form = Form::new(operation, &context);
             let command = serde_json::to_value(form.command(&context.cwd).unwrap()).unwrap();
             assert!(

@@ -4334,7 +4334,7 @@ cursor: None,
         }
         actions
     }
-    fn operation_context(&self, references: bool) -> operations::Context {
+    fn operation_context(&self, references: bool) -> shellboy_tui::operation_kind::Context {
         let view = self.view();
         let node_id = self
             .details
@@ -4357,7 +4357,7 @@ cursor: None,
             .as_ref()
             .map_or_else(|| view.turn_id.clone(), |snapshot| snapshot.turn_id.clone())
             .unwrap_or_default();
-        let mut context = operations::Context {
+        let mut context = shellboy_tui::operation_kind::Context {
             phase: view.activity.phase(),
             follows_current: !references,
             thread: view.thread_id.clone().unwrap_or_default(),
@@ -4391,7 +4391,7 @@ cursor: None,
         }
         for field in fields {
             if let Some(target) = operations::TargetKind::from_field_key(&field.key) {
-                context.set_reference(target, field.value);
+                operations::set_reference(&mut context, target, field.value);
             }
         }
         context
