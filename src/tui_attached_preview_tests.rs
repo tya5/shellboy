@@ -446,3 +446,115 @@ async fn preview_gap(still_live: bool) {
     send.try_send(UiAction::Quit).unwrap();
     finish_bridge(bridge, &incoming).await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn offwindow_sources_are_bounded_and_unavailable_is_not_an_empty_link_list() {
+    use crate::{app::DataOwner, control::Control};
+    use serde_json::json;
+    let root = tempfile::tempdir().unwrap();
+    let owner = DataOwner::start(None, Some(root.path().join("data")), root.path().into())
+        .await
+        .unwrap();
+    let control = Control::new(&owner, root.path().into());
+    let (rpc, requests) = tokio::sync::mpsc::channel(16);
+    let server = crate::ipc::LocalServer::bind(&owner, rpc).await.unwrap();
+    tokio::spawn(control.clone().serve(requests));
+    owner.db.call(|db| {
+        db.execute("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('t','/','/a','p','m','now')", [])?;
+        let call=json!({"text":"[call source](https://example.test/call)"}).to_string();
+        let result=json!({"item":{"type":"function_call_output","call_id":"call","output":json!({"status":"exited","exit_code":0,"output":"https://example.test/result"}).to_string()}}).to_string();
+        for (id,kind,payload) in [("call","assistant_response",call),("result","tool_result",result),("large","assistant_response",json!({"text":"x".repeat(100_000)}).to_string())] {
+            db.execute("INSERT INTO node(id,kind,created_at,payload_json,payload_bytes)VALUES(?1,?2,'now',?3,length(CAST(?3 AS BLOB)))",rusqlite::params![id,kind,payload])?;
+        }
+        db.execute("INSERT INTO node(id,kind,created_at,deleted_reason)VALUES('deleted','tool_result','now','gc')",[])?;
+        Ok(())
+    }).await.unwrap();
+    let (send, receive) = action_channel::channel(8);
+    let (updates, incoming) = std::sync::mpsc::sync_channel(32);
+    let bridge = tokio::spawn(run_attached_fixture(
+        control,
+        receive,
+        updates,
+        root.path().into(),
+        owner,
+        server,
+    ));
+    let mut request = 0;
+    let mut links = |node_ids| {
+        request += 1;
+        attached_links(&send, &incoming, request, node_ids)
+    };
+    let snapshot = links(vec!["call".into(), "result".into()]).await.unwrap();
+    assert_eq!(snapshot.sources.len(), 2);
+    let urls = snapshot
+        .sources
+        .iter()
+        .flat_map(|source| &source.links)
+        .collect::<Vec<_>>();
+    assert!(
+        urls.iter()
+            .any(|link| link.url == "https://example.test/call")
+    );
+    assert!(
+        urls.iter()
+            .any(|link| link.url == "https://example.test/result")
+    );
+    for ids in [vec![], vec!["call".into(); 3], vec!["x".repeat(257)]] {
+        assert_eq!(
+            links(ids).await.unwrap_err(),
+            "Detail source requires one or two bounded node IDs"
+        );
+    }
+    // Positioned display pages have no whole-payload limit: a large source
+    // is available; reclaimed and absent sources are not.
+    let large = links(vec!["call".into(), "large".into()]).await.unwrap();
+    assert!(large.sources[1].unavailable_reason.is_none());
+    for id in ["deleted", "absent"] {
+        let snapshot = links(vec!["call".into(), id.into()]).await.unwrap();
+        assert_eq!(snapshot.sources[0].node_id, "call");
+        assert!(snapshot.sources[0].unavailable_reason.is_none());
+        let unavailable = &snapshot.sources[1];
+        assert_eq!(unavailable.node_id, id);
+        assert!(unavailable.unavailable_reason.is_some());
+        assert!(unavailable.fields.is_empty() && unavailable.links.is_empty());
+    }
+    send.try_send(UiAction::Quit).unwrap();
+    finish_bridge(bridge, &incoming).await;
+}
+
+async fn attached_links(
+    send: &action_channel::ActionSender<crate::client_operation::ClientOperation>,
+    incoming: &std::sync::mpsc::Receiver<
+        UiUpdate<crate::protocol::ApiError, crate::shared::content_filter::ContentFilterFacts>,
+    >,
+    request: u64,
+    node_ids: Vec<String>,
+) -> Result<shellboy_tui::ui_update::DetailSourceSnapshot, String> {
+    send.try_send(UiAction::LoadDetailLinks {
+        thread_id: "t".into(),
+        generation: 1,
+        request_id: request,
+        node_ids,
+    })
+    .unwrap();
+    crate::test_watchdog::watchdog("attached detail links", async {
+        loop {
+            while let Ok(update) = incoming.try_recv() {
+                if let UiUpdate::DetailLinks {
+                    thread_id,
+                    generation: 1,
+                    request_id,
+                    result,
+                } = update
+                    && thread_id == "t"
+                    && request_id == request
+                {
+                    return result;
+                }
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap()
+}
