@@ -224,7 +224,7 @@ fn recovery_keeps_unique_saved_guidance_after_typed_facts() {
 
 #[test]
 fn recovery_detail_localizes_only_generated_facts() {
-    use crate::ui::activity::{
+    use shellboy_tui::activity_model::{
         ContextReductionSummary, RecoveryStage, RecoveryStageDetails,
         saved_recovery_reason_unavailable,
     };
@@ -339,7 +339,7 @@ fn recovery_banner(ui: &mut UiState) {
         > {
             phase: shellboy_protocol::activity::ActivityPhase::Recovery,
             run_id: Some("fixture-run".into()),
-            context_reduction: Some(super::super::activity::ContextReductionSummary {
+            context_reduction: Some(shellboy_tui::activity_model::ContextReductionSummary {
                 before_characters: 90_000,
                 after_characters: 40_000,
                 spilled_groups: 3,
@@ -348,8 +348,8 @@ fn recovery_banner(ui: &mut UiState) {
             recovery: Some(shellboy_tui::activity_model::RecoverySnapshot::<
                 crate::shared::content_filter::ContentFilterFacts,
             > {
-                stage_kind: Some(super::super::activity::RecoveryStage::ModelRequest),
-                stage_details: Some(super::super::activity::RecoveryStageDetails {
+                stage_kind: Some(shellboy_tui::activity_model::RecoveryStage::ModelRequest),
+                stage_details: Some(shellboy_tui::activity_model::RecoveryStageDetails {
                     retries: json!(12),
                     retry_limit: json!(24),
                     request_bytes: json!(1_234_567),

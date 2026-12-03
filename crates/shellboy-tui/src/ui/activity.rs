@@ -8,20 +8,14 @@ use shellboy_tui::animation::phase_label;
 use shellboy_tui::presentation::messages::Message;
 use std::time::{Duration, Instant};
 
-mod wait;
 use shellboy_protocol::activity::ActivityPhase;
 #[cfg(test)]
 use shellboy_protocol::activity::AutomaticRetrySnapshot;
 #[cfg(test)]
-use shellboy_tui::activity_model::retry_label;
-pub(crate) use shellboy_tui::activity_model::saved_recovery_reason_unavailable;
-pub use shellboy_tui::activity_model::{
-    AutomaticCompactionSnapshot, ContextReductionSummary, FooterText, RecoveryStage,
-    RecoveryStageDetails,
-};
+use shellboy_tui::activity_model::AutomaticCompactionSnapshot;
+use shellboy_tui::activity_model::FooterText;
 #[cfg(test)]
-pub(super) use wait::label as context_wait_label;
-pub(super) use wait::label_localized as context_wait_label_localized;
+use shellboy_tui::activity_model::retry_label;
 pub(crate) fn count_label(count: u64, capped: bool, language: UiLanguage) -> String {
     match (language, capped) {
         (UiLanguage::En, true) => format!("at least {count}"),
