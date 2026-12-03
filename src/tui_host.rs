@@ -30,10 +30,37 @@ pub(crate) async fn wait_scoped_events(
         .await
 }
 
+pub(crate) fn build_form(
+    builder: <Native as Host>::FormBuilder,
+    input: shellboy_tui::operation_kind::FormInput<'_>,
+) -> Result<shellboy_tui::operation_kind::FormSubmission<<Native as Host>::ClientOperation>, String>
+{
+    Native::build_form(builder, input)
+}
+pub(crate) fn form_condition(
+    input: shellboy_tui::operation_kind::FormInput<'_>,
+) -> Result<shellboy_protocol::command_args::WaitCondition, String> {
+    Native::form_condition(input)
+}
+
 impl Host for Native {
     type ClientOperation = crate::client_operation::ClientOperation;
     type Config = crate::config::Config;
     type Error = ApiError;
+    type FormBuilder = crate::tui_form_commands::FormBuilder;
+
+    fn build_form(
+        builder: Self::FormBuilder,
+        input: shellboy_tui::operation_kind::FormInput<'_>,
+    ) -> Result<shellboy_tui::operation_kind::FormSubmission<Self::ClientOperation>, String> {
+        crate::tui_form_commands::build(builder, input)
+    }
+
+    fn form_condition(
+        input: shellboy_tui::operation_kind::FormInput<'_>,
+    ) -> Result<shellboy_protocol::command_args::WaitCondition, String> {
+        crate::tui_form_commands::condition(input)
+    }
 
     fn program_status_enabled(config: &Self::Config) -> bool {
         config.ui.program_status != crate::config::ProgramStatus::Off

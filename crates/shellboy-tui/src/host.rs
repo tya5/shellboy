@@ -1,4 +1,5 @@
 //! Static capabilities supplied by the binary composition root.
+use crate::operation_kind::{FormInput, FormSubmission};
 use serde::de::DeserializeOwned;
 use shellboy_protocol::{Command, states::ErrorCode};
 use std::{future::Future, path::Path};
@@ -18,6 +19,15 @@ pub trait Host {
     type ClientOperation;
     type Config;
     type Error;
+    type FormBuilder: Copy;
+
+    fn build_form(
+        builder: Self::FormBuilder,
+        input: FormInput<'_>,
+    ) -> Result<FormSubmission<Self::ClientOperation>, String>;
+    fn form_condition(
+        input: FormInput<'_>,
+    ) -> Result<shellboy_protocol::command_args::WaitCondition, String>;
 
     fn program_status_enabled(config: &Self::Config) -> bool;
     fn program_status_forced(config: &Self::Config) -> bool;

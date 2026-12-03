@@ -1,224 +1,240 @@
-use super::*;
-use crate::shared::operations::CompactMode;
+use crate::{
+    client_operation::ClientOperation,
+    protocol::*,
+    shared::operations::{CompactMode, Effect, FieldId, OperationId},
+    tui_catalogue_text::operation_for,
+    tui_standalone_forms,
+};
+use shellboy_protocol::startup::UiLanguage;
+use shellboy_tui::{
+    i18n::local,
+    operation_kind::{Context, FieldKind, FieldSeed, FormInput, FormSubmission, OpKind},
+};
+use std::path::Path;
 
-impl Form {
-    pub(super) fn effect(&self) -> Effect {
-        if self.operation == OpKind::RagIndex {
-            return crate::shared::operations::rag_index_effect(
-                self.boolean("dry_run").unwrap_or(false),
-            );
+// A smaller initial management page leaves room to inspect each row in the TUI.
+const MANAGEMENT_LIST_LIMIT: u32 = 20;
+const ATTACHMENT_CHOICES: &[&str] = &[
+    AttachmentKind::File.as_str(),
+    AttachmentKind::Image.as_str(),
+];
+const INDEX_SCOPE_CHOICES: &[&str] = &["", IndexScope::Threads.as_str(), IndexScope::All.as_str()];
+const STORAGE_CHOICES: &[&str] = &[
+    StorageCategory::All.as_str(),
+    StorageCategory::Raw.as_str(),
+    StorageCategory::ManagedImages.as_str(),
+    StorageCategory::History.as_str(),
+    StorageCategory::Index.as_str(),
+];
+
+type BuildCommand = fn(&Input<'_>, &Path) -> Result<Command, String>;
+#[derive(Clone, Copy)]
+pub(crate) enum FormBuilder {
+    Owner(BuildCommand),
+    Client(fn(&Input<'_>, &Path) -> Result<ClientOperation, String>),
+}
+
+pub(crate) fn effect<'a>(
+    operation: OpKind,
+    language: UiLanguage,
+    value: impl Fn(&str) -> Result<&'a str, String>,
+) -> Effect {
+    if operation == OpKind::RagIndex {
+        return crate::shared::operations::rag_index_effect(
+            value("dry_run")
+                .and_then(|value| boolean(value, language, "dry_run"))
+                .unwrap_or(false),
+        );
+    }
+    if operation != OpKind::Compact {
+        return operation_for(operation).spec().effect;
+    }
+    let mode = match value("action").unwrap_or("deferred") {
+        "maximal" => CompactMode::Maximal,
+        "spill" => CompactMode::Spill,
+        "summary" => CompactMode::Summary,
+        "trim" => CompactMode::Trim,
+        "omit" => CompactMode::Omit,
+        "restore" => CompactMode::Restore,
+        _ => CompactMode::Deferred,
+    };
+    crate::shared::operations::compact_effect(mode)
+}
+pub(crate) fn metadata_id(operation: OpKind, name: &str) -> Option<FieldId> {
+    Some(match name {
+        "thread" => FieldId::Thread,
+        "run" if operation == OpKind::ThreadRewind => FieldId::RecoveryRun,
+        "run" => FieldId::Run,
+        "turn" => FieldId::Turn,
+        "attempt" => FieldId::Attempt,
+        "node" => FieldId::Node,
+        "before" => FieldId::Before,
+        "ordinal" => FieldId::Ordinal,
+        "expect_node" => FieldId::ExpectNode,
+        "items_before" => FieldId::ItemsBefore,
+        "items_after" => FieldId::ItemsAfter,
+        "parent" => FieldId::Parent,
+        "message" => FieldId::Message,
+        "messages" => FieldId::Messages,
+        "operation" => FieldId::Operation,
+        "execution" => FieldId::Execution,
+        "query" => FieldId::Query,
+        "group_by" => FieldId::GroupBy,
+        "timezone" => FieldId::Timezone,
+        "limit" if operation == OpKind::UsageGet => FieldId::GroupLimit,
+        "cursor" => FieldId::Cursor,
+        "limit"
+            if matches!(
+                operation,
+                OpKind::HistoryRead | OpKind::ShellRead | OpKind::DocsGet | OpKind::RagGet
+            ) =>
+        {
+            FieldId::LimitBytes
         }
-        if self.operation != OpKind::Compact {
-            return operation_for(self.operation).spec().effect;
-        }
-        let mode = match self.value("action").unwrap_or("deferred") {
-            "maximal" => CompactMode::Maximal,
-            "spill" => CompactMode::Spill,
-            "summary" => CompactMode::Summary,
-            "trim" => CompactMode::Trim,
-            "omit" => CompactMode::Omit,
-            "restore" => CompactMode::Restore,
-            _ => CompactMode::Deferred,
-        };
-        crate::shared::operations::compact_effect(mode)
-    }
-    pub(super) fn metadata_id(&self, name: &str) -> Option<FieldId> {
-        Some(match name {
-            "thread" => FieldId::Thread,
-            "run" if self.operation == OpKind::ThreadRewind => FieldId::RecoveryRun,
-            "run" => FieldId::Run,
-            "turn" => FieldId::Turn,
-            "attempt" => FieldId::Attempt,
-            "node" => FieldId::Node,
-            "before" => FieldId::Before,
-            "ordinal" => FieldId::Ordinal,
-            "expect_node" => FieldId::ExpectNode,
-            "items_before" => FieldId::ItemsBefore,
-            "items_after" => FieldId::ItemsAfter,
-            "parent" => FieldId::Parent,
-            "message" => FieldId::Message,
-            "messages" => FieldId::Messages,
-            "operation" => FieldId::Operation,
-            "execution" => FieldId::Execution,
-            "query" => FieldId::Query,
-            "group_by" => FieldId::GroupBy,
-            "timezone" => FieldId::Timezone,
-            "limit" if self.operation == OpKind::UsageGet => FieldId::GroupLimit,
-            "cursor" => FieldId::Cursor,
-            "limit"
-                if matches!(
-                    self.operation,
-                    OpKind::HistoryRead | OpKind::ShellRead | OpKind::DocsGet | OpKind::RagGet
-                ) =>
-            {
-                FieldId::LimitBytes
-            }
-            "limit" => FieldId::Limit,
-            "since" => FieldId::Since,
-            "until" => FieldId::Until,
-            "settlement_cursor" => FieldId::SettlementCursor,
-            "memory" => FieldId::Memory,
-            "command_contains" => FieldId::CommandContains,
-            "exit_code" => FieldId::ExitCode,
-            "state" if self.operation == OpKind::Status => FieldId::States,
-            "state" => FieldId::State,
-            "all" => FieldId::All,
-            "children" => FieldId::IncludeChildren,
-            "agents" => FieldId::Agents,
-            "cwd" => FieldId::Cwd,
-            "connection" => FieldId::Connection,
-            "model" => FieldId::Model,
-            "effort" => FieldId::Effort,
-            "auto_compact_at" => FieldId::AutoCompactAt,
-            "auto_compact_target_percent" => FieldId::AutoCompactTargetPercent,
-            "summary_max_chars" => FieldId::SummaryMaxChars,
-            "spill" => FieldId::SpillPolicy,
-            "max_tokens" => FieldId::MaxTokens,
-            "title" | "title_mode" => FieldId::Title,
-            "descendants" => FieldId::Descendants,
-            "archived" => FieldId::Archived,
-            "order" => FieldId::ThreadListOrder,
-            "awaiting" => FieldId::Awaiting,
-            "tags" => FieldId::Tags,
-            "add_tags" => FieldId::AddTags,
-            "remove_tags" => FieldId::RemoveTags,
-            "sender_label" => FieldId::SenderLabel,
-            "deliver" => FieldId::Deliver,
-            "resume_recovery" => FieldId::ResumeRecovery,
-            "max_model_requests" => FieldId::MaxModelRequests,
-            "text" => FieldId::Text,
-            "condition" | "target" => FieldId::Conditions,
-            "settled_states" => FieldId::SettlementStates,
-            "timeout" => FieldId::Timeout,
-            "excerpt_chars" => FieldId::ExcerptChars,
-            "end_message_only" => FieldId::EndMessageOnly,
-            "parts" => FieldId::Parts,
-            "display" => FieldId::Display,
-            "offset" => FieldId::DisplayOffset,
-            "from_end" => FieldId::DisplayFromEnd,
-            "encoding" => FieldId::Encoding,
-            "relation" => FieldId::Relation,
-            "kinds" => FieldId::Kinds,
-            "exclude_kinds" => FieldId::ExcludeKinds,
-            "from" => FieldId::From,
-            "to" => FieldId::To,
-            "path" => FieldId::Path,
-            "kind" => FieldId::AttachmentKind,
-            "attachment" => FieldId::Attachment,
-            "action" => FieldId::CompactAction,
-            "from_node" => FieldId::FromNode,
-            "to_node" => FieldId::ToNode,
-            "max_chars" => FieldId::SummaryMaxChars,
-            "scope" => FieldId::IndexScope,
-            "space" => FieldId::Space,
-            "threads" => FieldId::Threads,
-            "sources" => FieldId::Sources,
-            "index_kinds" => FieldId::IndexKinds,
-            "dimensions" => FieldId::Dimensions,
-            "category" => FieldId::Category,
-            "schema" => FieldId::Schema,
-            "max_repairs" => FieldId::MaxRepairs,
-            "exec_result" => FieldId::ExecResult,
-            "doc_parent" => FieldId::DocParent,
-            "doc_sources" => FieldId::DocSources,
-            "document" => FieldId::Document,
-            "section" => FieldId::Section,
-            "source" => FieldId::Source,
-            "source_name" => FieldId::SourceName,
-            "excludes" => FieldId::Excludes,
-            "clear_excludes" => FieldId::ClearExcludes,
-            "portable" => FieldId::RagPortable,
-            "dry_run" => FieldId::DryRun,
-            "cancel" => FieldId::ShrinkCancel,
-            "revert" => FieldId::ShrinkRevert,
-            "exclude_node" => FieldId::ExcludeNode,
-            "search_mode" => FieldId::SearchMode,
-            "ingest_kind" => FieldId::IngestKind,
-            "source_file" => FieldId::SourceFile,
-            "text_file" | "input_mode" => FieldId::TextFile,
-            "metadata_file" => FieldId::MetadataFile,
-            "rag_scopes" => FieldId::RagScopes,
-            "rag_shared" => FieldId::RagShared,
-            "reference" => FieldId::Reference,
-            _ => return None,
-        })
-    }
-    pub(super) fn selected_metadata(&self) -> Option<crate::shared::operations::OperationField> {
-        let field = self.fields.get(self.selected)?;
-        operation_for(self.operation)
-            .spec()
-            .field(self.metadata_id(field.name)?)
-    }
-    pub(super) fn value(&self, name: &str) -> Result<&str, String> {
-        field_value(
-            self.fields
+        "limit" => FieldId::Limit,
+        "since" => FieldId::Since,
+        "until" => FieldId::Until,
+        "settlement_cursor" => FieldId::SettlementCursor,
+        "memory" => FieldId::Memory,
+        "command_contains" => FieldId::CommandContains,
+        "exit_code" => FieldId::ExitCode,
+        "state" if operation == OpKind::Status => FieldId::States,
+        "state" => FieldId::State,
+        "all" => FieldId::All,
+        "children" => FieldId::IncludeChildren,
+        "agents" => FieldId::Agents,
+        "cwd" => FieldId::Cwd,
+        "connection" => FieldId::Connection,
+        "model" => FieldId::Model,
+        "effort" => FieldId::Effort,
+        "auto_compact_at" => FieldId::AutoCompactAt,
+        "auto_compact_target_percent" => FieldId::AutoCompactTargetPercent,
+        "summary_max_chars" => FieldId::SummaryMaxChars,
+        "spill" => FieldId::SpillPolicy,
+        "max_tokens" => FieldId::MaxTokens,
+        "title" | "title_mode" => FieldId::Title,
+        "descendants" => FieldId::Descendants,
+        "archived" => FieldId::Archived,
+        "order" => FieldId::ThreadListOrder,
+        "awaiting" => FieldId::Awaiting,
+        "tags" => FieldId::Tags,
+        "add_tags" => FieldId::AddTags,
+        "remove_tags" => FieldId::RemoveTags,
+        "sender_label" => FieldId::SenderLabel,
+        "deliver" => FieldId::Deliver,
+        "resume_recovery" => FieldId::ResumeRecovery,
+        "max_model_requests" => FieldId::MaxModelRequests,
+        "text" => FieldId::Text,
+        "condition" | "target" => FieldId::Conditions,
+        "settled_states" => FieldId::SettlementStates,
+        "timeout" => FieldId::Timeout,
+        "excerpt_chars" => FieldId::ExcerptChars,
+        "end_message_only" => FieldId::EndMessageOnly,
+        "parts" => FieldId::Parts,
+        "display" => FieldId::Display,
+        "offset" => FieldId::DisplayOffset,
+        "from_end" => FieldId::DisplayFromEnd,
+        "encoding" => FieldId::Encoding,
+        "relation" => FieldId::Relation,
+        "kinds" => FieldId::Kinds,
+        "exclude_kinds" => FieldId::ExcludeKinds,
+        "from" => FieldId::From,
+        "to" => FieldId::To,
+        "path" => FieldId::Path,
+        "kind" => FieldId::AttachmentKind,
+        "attachment" => FieldId::Attachment,
+        "action" => FieldId::CompactAction,
+        "from_node" => FieldId::FromNode,
+        "to_node" => FieldId::ToNode,
+        "max_chars" => FieldId::SummaryMaxChars,
+        "scope" => FieldId::IndexScope,
+        "space" => FieldId::Space,
+        "threads" => FieldId::Threads,
+        "sources" => FieldId::Sources,
+        "index_kinds" => FieldId::IndexKinds,
+        "dimensions" => FieldId::Dimensions,
+        "category" => FieldId::Category,
+        "schema" => FieldId::Schema,
+        "max_repairs" => FieldId::MaxRepairs,
+        "exec_result" => FieldId::ExecResult,
+        "doc_parent" => FieldId::DocParent,
+        "doc_sources" => FieldId::DocSources,
+        "document" => FieldId::Document,
+        "section" => FieldId::Section,
+        "source" => FieldId::Source,
+        "source_name" => FieldId::SourceName,
+        "excludes" => FieldId::Excludes,
+        "clear_excludes" => FieldId::ClearExcludes,
+        "portable" => FieldId::RagPortable,
+        "dry_run" => FieldId::DryRun,
+        "cancel" => FieldId::ShrinkCancel,
+        "revert" => FieldId::ShrinkRevert,
+        "exclude_node" => FieldId::ExcludeNode,
+        "search_mode" => FieldId::SearchMode,
+        "ingest_kind" => FieldId::IngestKind,
+        "source_file" => FieldId::SourceFile,
+        "text_file" | "input_mode" => FieldId::TextFile,
+        "metadata_file" => FieldId::MetadataFile,
+        "rag_scopes" => FieldId::RagScopes,
+        "rag_shared" => FieldId::RagShared,
+        "reference" => FieldId::Reference,
+        _ => return None,
+    })
+}
+pub(crate) fn build(
+    form: FormBuilder,
+    input: FormInput<'_>,
+) -> Result<FormSubmission<ClientOperation>, String> {
+    match form {
+        FormBuilder::Owner(_) => build_owner(form, input).map(FormSubmission::Owner),
+        FormBuilder::Client(build) => {
+            let cwd = input.cwd;
+            if input
+                .fields
                 .iter()
-                .map(|field| (field.name, field.value.as_str())),
-            self.language,
-            name,
-        )
-    }
-    #[cfg(test)]
-    pub(super) fn optional(&self, name: &str) -> Result<Option<String>, String> {
-        let value = self.value(name)?;
-        Ok((!value.is_empty()).then(|| value.to_owned()))
-    }
-    pub(super) fn boolean(&self, name: &str) -> Result<bool, String> {
-        boolean(self.value(name)?, self.language, name)
-    }
-    pub(super) fn condition(&self) -> Result<WaitCondition, String> {
-        self.with_build_input(Path::new(""), |input| input.condition())
-    }
-    fn with_build_input<T>(&self, cwd: &Path, build: impl FnOnce(&Input<'_>) -> T) -> T {
-        let fields = self
-            .fields
-            .iter()
-            .map(|field| (field.name, field.value.as_str()))
-            .collect::<Vec<_>>();
-        build(&Input(FormInput {
-            operation: self.operation,
-            language: self.language,
-            fields: &fields,
-            conditions: &self.conditions,
-            cwd,
-        }))
-    }
-    pub(super) fn invocation(&self, cwd: &Path) -> Result<Outcome, String> {
-        match self.build {
-            FormBuilder::Owner(_) => self.command(cwd).map(Outcome::Execute),
-            FormBuilder::Client(build) => {
-                if self
-                    .fields
-                    .iter()
-                    .map(|field| field.value.len())
-                    .sum::<usize>()
-                    > 1024 * 1024
-                {
-                    return Err(local!(
-                        self.language,
-                        "フォームの入力合計は1MiBまでです。本文ファイル入力も利用できます",
-                        "Total form input is limited to 1 MiB. A text file can also be used."
-                    )
-                    .into());
-                }
-                self.with_build_input(cwd, |input| build(input, input.cwd))
-                    .map(Outcome::Client)
+                .map(|field| field.1.len())
+                .sum::<usize>()
+                > 1024 * 1024
+            {
+                return Err(local!(
+                    input.language,
+                    "フォームの入力合計は1MiBまでです。本文ファイル入力も利用できます",
+                    "Total form input is limited to 1 MiB. A text file can also be used."
+                )
+                .into());
             }
+            build(&Input(input), cwd).map(FormSubmission::Client)
         }
     }
-    pub(super) fn command(&self, cwd: &Path) -> Result<Command, String> {
-        let FormBuilder::Owner(build) = self.build else {
-            return Err(local!(
-                self.language,
-                "この操作は独立クライアントとして実行します",
-                "This operation runs as a standalone client"
-            )
-            .into());
-        };
-        let command = self.with_build_input(cwd, |input| build(input, input.cwd))?;
-        command.validate().map_err(|e| e.to_string())?;
-        Ok(command)
-    }
+}
+pub(crate) fn build_owner(builder: FormBuilder, input: FormInput<'_>) -> Result<Command, String> {
+    let FormBuilder::Owner(build) = builder else {
+        return Err(local!(
+            input.language,
+            "この操作は独立クライアントとして実行します",
+            "This operation runs as a standalone client"
+        )
+        .into());
+    };
+    let cwd = input.cwd;
+    let command = build(&Input(input), cwd)?;
+    command.validate().map_err(|e| e.to_string())?;
+    Ok(command)
+}
+
+pub(crate) fn condition(input: FormInput<'_>) -> Result<WaitCondition, String> {
+    Input(input).condition()
+}
+
+/// Comma-separated tags typed in one line; CLI and wire accept any tag text.
+fn comma_list(form: &Input<'_>, name: &str) -> Result<Vec<String>, String> {
+    Ok(form
+        .value(name)?
+        .split(',')
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .map(str::to_owned)
+        .collect())
 }
 
 /// Core validation helpers over the borrowed production projection.
@@ -394,7 +410,7 @@ impl Input<'_> {
         })
     }
 }
-fn field_value<'a>(
+pub(crate) fn field_value<'a>(
     mut fields: impl Iterator<Item = (&'static str, &'a str)>,
     language: UiLanguage,
     name: &str,
@@ -476,7 +492,7 @@ pub(super) fn definition(operation: OpKind, c: &Context) -> (Vec<FieldSeed>, For
         | OpKind::RagStatus
         | OpKind::RagInspect
         | OpKind::RagSearch
-        | OpKind::RagGet => return standalone_builders::definition(operation, c),
+        | OpKind::RagGet => return tui_standalone_forms::definition(operation, c),
         OpKind::ThreadList => (
             {
                 let mut v = list();
