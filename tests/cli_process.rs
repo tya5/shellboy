@@ -1223,6 +1223,32 @@ fn storage_clear_logs_refuses_lock_and_reports_each_failed_path() {
     assert!(success, "{done}");
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn storage_clear_logs_refuses_unreportable_path_before_unlink() {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+    let root = tempfile::tempdir().unwrap();
+    let config = root.path().join("config.toml");
+    std::fs::write(&config, "").unwrap();
+    let data_dir = root.path().join(OsStr::from_bytes(b"data-\xff"));
+    let logs = data_dir.join("logs");
+    std::fs::create_dir_all(&logs).unwrap();
+    let rotation = logs.join("shellboy.log.1");
+    std::fs::write(&rotation, "keep").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_shellboy"))
+        .arg("--config")
+        .arg(config)
+        .arg("--data-dir")
+        .arg(data_dir)
+        .args(["storage", "clear", "--logs"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(reply["error"]["code"], "invalid_argument");
+    assert_eq!(std::fs::read_to_string(rotation).unwrap(), "keep");
+}
+
 #[test]
 fn protocol_schema_is_standalone_and_matches_the_generated_contract() {
     let output = Command::new(env!("CARGO_BIN_EXE_shellboy"))

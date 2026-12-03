@@ -21,39 +21,37 @@ fn is_link(metadata: &fs::Metadata) -> bool {
     metadata.file_type().is_symlink()
 }
 
-fn entries(directory: &Path) -> io::Result<Option<fs::ReadDir>> {
+fn real_directory(directory: &Path) -> io::Result<Option<bool>> {
     let metadata = match fs::symlink_metadata(directory) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error),
     };
-    if is_link(&metadata) || !metadata.is_dir() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "diagnostics path is not a real directory",
-        ));
-    }
-    fs::read_dir(directory).map(Some)
+    Ok(Some(metadata.is_dir() && !is_link(&metadata)))
 }
 
 fn candidate(entry: &fs::DirEntry) -> bool {
     entry.file_name().to_str().is_some_and(eligible_name)
 }
 
-pub(crate) fn usage(directory: &Path) -> Result<(u64, u64), ApiError> {
-    let (mut total, mut rotated) = (0_u64, 0_u64);
-    for entry in entries(directory)
-        .map_err(|e| scan_error(directory, e))?
-        .into_iter()
-        .flatten()
-    {
+pub(crate) fn rotated_bytes(directory: &Path) -> Result<u64, ApiError> {
+    if real_directory(directory).map_err(|e| scan_error(directory, e))? != Some(true) {
+        return Ok(0);
+    }
+    let entries = match fs::read_dir(directory) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(0),
+        Err(error) => return Err(scan_error(directory, error)),
+    };
+    let mut bytes = 0_u64;
+    for entry in entries {
         let entry = entry.map_err(|e| scan_error(directory, e))?;
+        if !candidate(&entry) {
+            continue;
+        }
         match fs::symlink_metadata(entry.path()) {
-            Ok(metadata) if !metadata.is_dir() => {
-                total = total.saturating_add(metadata.len());
-                if metadata.is_file() && !is_link(&metadata) && candidate(&entry) {
-                    rotated = rotated.saturating_add(metadata.len());
-                }
+            Ok(metadata) if metadata.is_file() && !is_link(&metadata) => {
+                bytes = bytes.saturating_add(metadata.len());
             }
             Ok(_) => {}
             // The live diagnostic writer can rotate between listing and metadata.
@@ -61,7 +59,7 @@ pub(crate) fn usage(directory: &Path) -> Result<(u64, u64), ApiError> {
             Err(error) => return Err(scan_error(&entry.path(), error)),
         }
     }
-    Ok((total, rotated))
+    Ok(bytes)
 }
 
 pub fn clear_rotated_logs(
@@ -80,27 +78,42 @@ pub fn clear_rotated_logs(
 }
 
 fn clear_directory(data_dir: &Path) -> Result<Value, ApiError> {
+    reportable_path(data_dir)?;
     let lock = crate::app::OwnerLock::acquire_file(data_dir)?;
     let directory = lock.resolved_directory(data_dir).join("logs");
+    reportable_path(&directory)?;
     let mut paths = Vec::new();
-    // Complete enumeration before deleting; a directory read error has no file identity.
-    for entry in entries(&directory)
-        .map_err(|e| scan_error(&directory, e))?
-        .into_iter()
-        .flatten()
-    {
-        let entry = entry.map_err(|e| scan_error(&directory, e))?;
-        if candidate(&entry) {
-            paths.push(entry.path());
+    match real_directory(&directory).map_err(|e| scan_error(&directory, e))? {
+        Some(true) => {
+            // Complete enumeration and validate report paths before any unlink.
+            let entries = fs::read_dir(&directory).map_err(|e| scan_error(&directory, e))?;
+            for entry in entries {
+                let entry = entry.map_err(|e| scan_error(&directory, e))?;
+                if candidate(&entry) {
+                    let path = entry.path();
+                    let report = reportable_path(&path)?.to_owned();
+                    paths.push((path, report));
+                }
+            }
+        }
+        None => {}
+        Some(false) => {
+            return Err(scan_error(
+                &directory,
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "diagnostics path is not a real directory",
+                ),
+            ));
         }
     }
     paths.sort_unstable();
     let mut removed = Vec::new();
     let mut failures = Vec::new();
-    for path in paths {
+    for (path, report) in paths {
         match remove(&path) {
-            Ok(()) => removed.push(path),
-            Err(error) => failures.push(json!({"path": path, "reason": error.to_string(), "os_error": error.raw_os_error()})),
+            Ok(()) => removed.push(report),
+            Err(error) => failures.push(json!({"path": report, "reason": error.to_string(), "os_error": error.raw_os_error()})),
         }
     }
     let result = json!({"removed": removed, "failures": failures});
@@ -126,12 +139,21 @@ fn remove(path: &Path) -> io::Result<()> {
     fs::remove_file(path)
 }
 
+fn reportable_path(path: &Path) -> Result<&str, ApiError> {
+    path.to_str().ok_or_else(|| {
+        ApiError::new(
+            ErrorCode::InvalidArgument,
+            "Log cleanup requires UTF-8 paths; no logs were removed",
+        )
+    })
+}
+
 fn scan_error(path: &Path, error: io::Error) -> ApiError {
     ApiError::new(
         ErrorCode::IoFailed,
         "Could not inspect rotated diagnostic logs",
     )
-    .details(json!({"path": path, "reason": error.to_string(), "os_error": error.raw_os_error()}))
+    .details(json!({"path": path.to_string_lossy(), "reason": error.to_string(), "os_error": error.raw_os_error()}))
 }
 
 #[cfg(test)]
@@ -151,6 +173,6 @@ mod tests {
             fs::write(root.path().join(name), body).unwrap();
         }
         fs::create_dir(root.path().join("shellboy.log.2")).unwrap();
-        assert_eq!(usage(root.path()).unwrap(), (25, 8));
+        assert_eq!(rotated_bytes(root.path()).unwrap(), 8);
     }
 }
