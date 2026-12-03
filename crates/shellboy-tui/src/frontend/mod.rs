@@ -5,7 +5,10 @@ use crate::shared::content_filter::ContentFilterFacts;
 use shellboy_tui::admission;
 use shellboy_tui::ui_action::UiAction;
 use shellboy_tui::ui_diagnostics::CopyScope;
-use shellboy_tui::ui_update::UiUpdate;
+use shellboy_tui::{
+    selection::ToolObservation,
+    ui_update::{ThreadDeletionReply, UiUpdate},
+};
 mod program_status;
 use crate::shared::draft::{DraftSnapshot, UiAttachment, ViewAnchor};
 pub use crate::tui_host::copy_source;
@@ -4070,7 +4073,6 @@ fn image_acquisition_error(
     });
     error
 }
-pub use shellboy_tui::markdown::fenced_code_block;
 
 #[cfg(test)]
 mod stream_tests {

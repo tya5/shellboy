@@ -5,8 +5,8 @@ use shellboy::{
     control::Control,
     ipc::{Invocation, LocalServer},
     protocol::Command,
-    ui::RecalledPrompt,
 };
+use shellboy_tui::input_recall::RecalledPrompt;
 use shellboy_tui::ui_action::UiAction;
 use shellboy_tui::ui_update::UiUpdate;
 use std::sync::{
