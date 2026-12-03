@@ -1,4 +1,6 @@
 //! Terminal client for the Shellboy binary.
+#[path = "frontend/admission.rs"]
+pub mod admission;
 pub mod history_extent;
 pub mod host;
 mod input_decoder;
