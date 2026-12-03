@@ -1958,7 +1958,10 @@ async fn invalid_legacy_docs_do_not_block_startup_and_can_be_corrected() {
                     "not_applied_invalid_legacy"
                 );
                 let status = request(&control, Command::Status(Default::default())).await;
-                assert_eq!(status["docs_source_move"]["state"], "not_applied_invalid_legacy");
+                assert_eq!(
+                    status["docs_source_move"]["state"],
+                    "not_applied_invalid_legacy"
+                );
             } else {
                 let [entry] = listed["items"].as_array().unwrap().as_slice() else {
                     panic!("expected only the migrated registration: {listed}");

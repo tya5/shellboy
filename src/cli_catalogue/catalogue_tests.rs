@@ -75,7 +75,9 @@ fn explicit_cli_only_paths_do_not_require_generated_form_bindings() {
             .expect("tracked headless lifecycle path");
         for flag in ["instructions", "docs-source"] {
             assert_eq!(
-                lifecycle.get_arguments().any(|arg| arg.get_long() == Some(flag)),
+                lifecycle
+                    .get_arguments()
+                    .any(|arg| arg.get_long() == Some(flag)),
                 name == "serve",
                 "{name} --{flag}",
             );
