@@ -108,8 +108,8 @@ move receipt.
 
 ## Verification
 
-[Hosted CI](https://github.com/tya5/shellboy/actions/runs/47055497687) passed at
-`aafee59` on Linux, Windows, and both macOS shards. This verifies the source cut,
+[Hosted CI](https://github.com/tya5/shellboy/actions/runs/47073414027) passed at
+`95730e57a8` on Linux, Windows, and both macOS shards. This verifies the source cut,
 not the final source, release archives, installed upgrade or downgrade, or pending items.
 
 ## 日本語
@@ -140,8 +140,8 @@ owner はパスを解決せず、保存済みの文字列との比較と削除�
 
 ### owner の稼働中だけ有効な起動時入力（#551、未マージ）
 
-絶対パスの UTF-8 ファイルを `shellboy serve --instructions FILE`、名前付きフォルダーを
-`--docs-source NAME=PATH` で指定します。どちらのフラグも繰り返し指定でき、宣言はメモリにのみ
+`shellboy serve --instructions FILE` には UTF-8 で表現できる絶対パスを渡します。
+名前付きフォルダーは `--docs-source NAME=PATH` で指定します。どちらのフラグも繰り返し指定でき、宣言はメモリにのみ
 保持されます。変更するにはフラグを変えて再起動します。指示ファイルは移行済みの旧指示の後、他の
 グローバルレイヤーの前に、フラグの順で取り込まれます。owner 全体の `status` は `launch_inputs` に
 起動時の指示ファイル数と Docs フォルダーの一覧を表示します。Run の行には警告の詳細ではなく、
@@ -208,7 +208,7 @@ owner はパスを解決せず、保存済みの文字列との比較と削除�
 
 ### 検証
 
-`aafee59` は [ホスト CI](https://github.com/tya5/shellboy/actions/runs/47055497687)（Linux、Windows、
+`95730e57a8` は [ホスト CI](https://github.com/tya5/shellboy/actions/runs/47073414027)（Linux、Windows、
 macOS の両シャード）を通過しました。確認したのはこのソースの基準点です。最終ソース、配布アーカイブ、実機での
 アップグレードや旧版への復元、未マージの項目は検証していません。
 
