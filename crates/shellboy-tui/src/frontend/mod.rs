@@ -35,7 +35,6 @@ mod history_reader;
 use crate::tui_host::presentation_work;
 #[cfg(test)]
 mod input_history;
-use crate::control::db::thread_lineage as lineage;
 use shellboy_tui::inspection_external;
 use shellboy_tui::live_output;
 mod live_work;
@@ -1372,7 +1371,7 @@ pub(crate) async fn run_client(
                         let instance = event_instance.clone();
                         let sender = updates.worker();
                         spawn_work(&mut workers, permit, async move {
-                            let result = shellboy_tui::selected_shellboy_tui::browser_schedule::Browser::from_owner(crate::tui_host::SelectedOwner::new(&data_dir, &instance))
+                            let result = shellboy_tui::selected_browser::Browser::from_owner(crate::tui_host::SelectedOwner::new(&data_dir, &instance))
                                 .set_archived(thread_id, archive).await;
                             update(&sender, UiUpdate::ThreadsArchived { archive, result }).await;
                         });
@@ -1921,7 +1920,7 @@ pub(crate) async fn run_client(
                                     if mode==BrowserMode::Watch {
                                         watch_page::read(&crate::tui_host::SelectedOwner::new(&data_dir, &instance),ThreadListArgs {limit:DEFAULT_LIST_LIMIT,cursor,query:(!filter.is_empty()).then_some(filter),archived,root:descendant_root,..Default::default()},page_stop.clone(),progress_slots).await.map(|page|ThreadPageResult::Watch(Box::new(page)))
                                     } else {
-                                        shellboy_tui::selected_shellboy_tui::browser_schedule::Browser::from_owner(crate::tui_host::SelectedOwner::new(&data_dir, &instance)).page(ThreadListArgs {limit:DEFAULT_LIST_LIMIT,cursor,query:(!filter.is_empty()).then_some(filter),archived,..Default::default()},page_stop.clone(),progress_slots).await.map(|(page,times)|ThreadPageResult::List(Page { items: page.items, next_cursor: page.next_cursor },times,page.read_sequence))
+                                        shellboy_tui::selected_browser::Browser::from_owner(crate::tui_host::SelectedOwner::new(&data_dir, &instance)).page(ThreadListArgs {limit:DEFAULT_LIST_LIMIT,cursor,query:(!filter.is_empty()).then_some(filter),archived,..Default::default()},page_stop.clone(),progress_slots).await.map(|(page,times)|ThreadPageResult::List(Page { items: page.items, next_cursor: page.next_cursor },times,page.read_sequence))
                                     }
                                 }=>value,
                             };
