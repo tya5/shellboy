@@ -148,29 +148,10 @@ fn wait_inner<T>(
         let rendered = (|| -> io::Result<bool> {
             super::terminal_input::check_terminal()?;
             let progress = *stages.borrow();
-            screen.language = progress.language;
-            screen.motion = progress.motion;
-            screen.elapsed_seconds = start.elapsed().as_secs();
-            screen.migration = progress.migration;
-            let palette =
-                crate::tui_host::detect_palette(shellboy_protocol::startup::PaletteMode::Dark);
-            let (blink_dim, tick) = frames.advance(progress, palette, screen.error.is_some());
-            screen.blink_dim = blink_dim;
-            frames.draw_if_changed(
-                &mut session.inner,
-                progress.stage,
-                tick,
-                screen.paint(),
-                paint_palette,
-            )?;
+            frames.refresh(&mut session.inner, progress, screen.paint(), paint_palette)?;
             let event = session.poll_input(Duration::from_millis(25))?;
-            if session.inner.capabilities.take_changed() {
-                frames.invalidate();
-            }
+            frames.observe_input(session.inner.capabilities.take_changed(), event.as_ref());
             if let Some(event) = event {
-                if matches!(event, Event::Resize(..)) {
-                    frames.invalidate();
-                }
                 if screen.event(event, cancel) {
                     return Ok(true);
                 }
