@@ -863,7 +863,8 @@ impl UiState {
         }
     }
     fn history_layout(&mut self, width: u16, height: u16) -> Arc<HistoryLayout> {
-        let budget = usize::try_from(self.config.cache.layout_bytes).unwrap_or(usize::MAX);
+        let budget = usize::try_from(crate::tui_host::layout_cache_bytes(&self.config))
+            .unwrap_or(usize::MAX);
         self.views
             .get_mut(&self.active)
             .expect("active view exists")
@@ -1239,7 +1240,8 @@ impl UiState {
             return;
         }
         if matches!(update, UiUpdate::RecoveryBell) {
-            self.bell.request(self.config.ui.bell, Instant::now());
+            self.bell
+                .request(crate::tui_host::bell_enabled(&self.config), Instant::now());
             return;
         }
         self.touch_save_update(&update);
@@ -2396,7 +2398,7 @@ impl UiState {
                     return;
                 };
                 let attachment_id = attachment.id.clone();
-                let limit = self.config.limits.draft_bytes as usize;
+                let limit = crate::tui_host::draft_bytes(&self.config) as usize;
                 let accepted =
                     if let Some(view) = self.views.values_mut().find(|view| {
                         view.draft.draft_id == draft_id && view.draft.revision == revision
@@ -2454,7 +2456,7 @@ impl UiState {
                 {
                     return;
                 }
-                if text.len() > self.config.limits.draft_bytes as usize {
+                if text.len() > crate::tui_host::draft_bytes(&self.config) as usize {
                     self.active_view_mut().status =
                         i18n::local!(language, "原依頼が下書き上限を超えています。取得内容を切り詰めず編集を中止しました", "The original request exceeds the draft limit. Editing stopped without truncating it")
                             .into();
@@ -2546,7 +2548,8 @@ impl UiState {
             UiUpdate::Shutdown => self.lifecycle.stop(false),
         }
         if let Some(key) = window_reply {
-            let budget = usize::try_from(self.config.cache.layout_bytes).unwrap_or(usize::MAX);
+            let budget = usize::try_from(crate::tui_host::layout_cache_bytes(&self.config))
+                .unwrap_or(usize::MAX);
             let view = self.views.get_mut(&key).expect("matched navigation owner");
             view.navigation.set_loading(false);
             let amount = view.finish_navigation_reply();
@@ -3018,7 +3021,8 @@ impl UiState {
             text.to_owned()
         };
         let existing = self.view().draft.text.len();
-        if existing.saturating_add(text.len()) > self.config.limits.draft_bytes as usize {
+        if existing.saturating_add(text.len()) > crate::tui_host::draft_bytes(&self.config) as usize
+        {
             self.active_view_mut().status = i18n::local!(
                 self.config.ui.language,
                 "下書きのbyte上限を超えます。貼付けを追加していません",
@@ -3291,8 +3295,8 @@ impl UiState {
             now,
             demand,
             visible,
-            self.config.ui.max_fps,
-            self.config.ui.motion == shellboy_protocol::startup::MotionMode::On,
+            crate::tui_host::max_fps(&self.config),
+            crate::tui_host::motion_enabled(&self.config),
         ) {
             self.dirty = true;
         }
@@ -4731,7 +4735,7 @@ cursor: None,
         );
 
         self.help_scroll = self.help_cache.render_lines(
-            self.config.cache.layout_bytes as usize,
+            crate::tui_host::layout_cache_bytes(&self.config) as usize,
             frame,
             body,
             self.help_scroll,
@@ -4763,8 +4767,8 @@ cursor: None,
         UiAction::NativeMemoryObservation {
             action: Box::new(action),
             caches: serde_json::json!({
-                "body_bytes": { "retained": retained, "pinned": pinned, "limit": self.config.cache.body_bytes },
-                "layout_bytes": { "retained": layout_retained, "pinned": layout_pinned.saturating_add(self.popup_layout_bytes()), "limit": self.config.cache.layout_bytes },
+                "body_bytes": { "retained": retained, "pinned": pinned, "limit": crate::tui_host::body_cache_bytes(&self.config) },
+                "layout_bytes": { "retained": layout_retained, "pinned": layout_pinned.saturating_add(self.popup_layout_bytes()), "limit": crate::tui_host::layout_cache_bytes(&self.config) },
             }),
         }
     }
@@ -4845,8 +4849,8 @@ cursor: None,
     }
     fn trim_layouts(&mut self, frame_start: Instant) {
         self.layout_frame = Some(frame_start);
-        let budget =
-            (self.config.cache.layout_bytes as usize).saturating_sub(self.popup_layout_bytes());
+        let budget = (crate::tui_host::layout_cache_bytes(&self.config) as usize)
+            .saturating_sub(self.popup_layout_bytes());
         while self.layout_cache.storage.bytes() > budget
             && self.layout_cache.storage.evict_oldest(frame_start)
         {}
@@ -4856,7 +4860,7 @@ cursor: None,
         frame: &mut Frame<'_>,
         area: Rect,
     ) -> Vec<shellboy_tui::terminal_links::LinkRegion> {
-        let budget = self.config.cache.layout_bytes as usize;
+        let budget = crate::tui_host::layout_cache_bytes(&self.config) as usize;
         let mut link_regions = Vec::new();
         if self.help_visible && !self.help_above_popups {
             self.draw_help(frame, area);
@@ -5020,7 +5024,8 @@ cursor: None,
             .project_viewport(layout, width, height)
     }
     fn scroll(&mut self, amount: isize) -> Vec<UiAction<ClientOperation>> {
-        let budget = usize::try_from(self.config.cache.layout_bytes).unwrap_or(usize::MAX);
+        let budget = usize::try_from(crate::tui_host::layout_cache_bytes(&self.config))
+            .unwrap_or(usize::MAX);
         self.views
             .get_mut(&self.active)
             .expect("active view exists")
@@ -5066,7 +5071,8 @@ cursor: None,
         {
             self.retention_passes += 1;
         }
-        let limit = usize::try_from(self.config.cache.body_bytes).unwrap_or(usize::MAX);
+        let limit =
+            usize::try_from(crate::tui_host::body_cache_bytes(&self.config)).unwrap_or(usize::MAX);
         let mut inactive = Vec::new();
         self.views
             .values_mut()
@@ -5942,7 +5948,7 @@ fn run_session(
         state.set_diagnostics(diagnostics.clone());
     }
     state.viewport = terminal.get_frame().area();
-    let frame_time = Duration::from_secs_f64(1.0 / config.ui.max_fps.max(1) as f64);
+    let frame_time = Duration::from_secs_f64(1.0 / crate::tui_host::max_fps(config).max(1) as f64);
     let mut last_draw = Instant::now() - frame_time;
     let mut selecting = false;
     let mut last_save = Instant::now();
