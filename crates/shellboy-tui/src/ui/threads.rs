@@ -1130,16 +1130,10 @@ impl ThreadBrowser {
                 format!("{count}件の会話のアーカイブを解除しました"),
                 format!("Unarchived {count} conversation(s)"),
             ),
-            (_, Err(error))
-                if error.details.as_ref().is_some_and(|details| {
-                    details["request_may_have_been_applied"].as_bool() == Some(true)
-                }) =>
+            (_, Err(ref error))
+                if let Some(operation) = crate::tui_host::unknown_archive(error) =>
             {
-                if let Some(id) = error
-                    .details
-                    .as_ref()
-                    .and_then(|details| details["operation_id"].as_str())
-                {
+                if let Some(id) = operation {
                     self.retain_unknown_archive(id);
                 }
                 (

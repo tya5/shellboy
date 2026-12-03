@@ -83,6 +83,13 @@ pub trait Host {
     ) -> impl Iterator<Item = (&str, Option<&serde_json::Value>)> + Clone;
     fn is_content_filter(facts: &Self::ContentFilterFacts) -> bool;
 
+    fn error_message(error: &Self::Error) -> &str;
+    fn error_code(error: &Self::Error) -> ErrorCode;
+    fn stored_recovery_message(reason: &str) -> Option<String>;
+    fn unknown_archive(error: &Self::Error) -> Option<Option<&str>>;
+    fn deletion_uncertain(error: &Self::Error) -> bool;
+    fn deletion_error_bytes(error: &Self::Error) -> usize;
+
     fn error(code: ErrorCode, message: &'static str) -> Self::Error;
 
     fn config_slash(argument: &str) -> Result<ConfigSlashAction, String>;
