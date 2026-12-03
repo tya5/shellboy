@@ -36,6 +36,31 @@ impl TerminalSession {
         self.diagnostics = Some(diagnostics);
     }
 
+    /// Run the interactive UI on the session entered by composition.
+    pub fn run(
+        &mut self,
+        config: &crate::config::Config,
+        actions: impl Into<
+            shellboy_tui::action_channel::ActionSender<crate::client_operation::ClientOperation>,
+        >,
+        updates: std::sync::mpsc::Receiver<
+            shellboy_tui::ui_update::UiUpdate<
+                crate::protocol::ApiError,
+                crate::shared::content_filter::ContentFilterFacts,
+            >,
+        >,
+        termination: Option<&dyn shellboy_tui::terminal_session::TerminationPort>,
+    ) -> io::Result<shellboy_tui::terminal_session::UiExitReason> {
+        crate::ui::run_in_session(
+            &mut self.inner,
+            self.diagnostics.as_ref(),
+            config,
+            actions.into(),
+            updates,
+            termination,
+        )
+    }
+
     pub fn enter() -> io::Result<Self> {
         Self::enter_with_width(None)
     }

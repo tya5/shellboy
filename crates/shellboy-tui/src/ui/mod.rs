@@ -90,7 +90,6 @@ mod terminal_guard_tests;
 pub(crate) use shellboy_tui::text_width;
 #[cfg(all(test, unix))]
 mod text_width_pty_tests;
-use crate::tui_terminal::TerminalSession;
 use shellboy_tui::terminal_session::{
     Session, TerminationPort, UiExitReason, output_closed, set_mouse_capture, write_requests,
 };
@@ -5923,53 +5922,7 @@ pub fn draw(frame: &mut Frame<'_>, state: &mut UiState) {
 }
 /// Must run on the main OS thread. Updates should be sent through a bounded
 /// std::sync::mpsc::sync_channel; the UI only calls try_recv and try_send.
-pub fn run(
-    config: &Config,
-    actions: impl Into<
-        shellboy_tui::action_channel::ActionSender<crate::client_operation::ClientOperation>,
-    >,
-    updates: Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
-) -> io::Result<UiExitReason> {
-    let mut session = TerminalSession::enter()?;
-    run_in_session(&mut session, config, actions, updates)
-}
-
-pub fn run_in_session(
-    session: &mut TerminalSession,
-    config: &Config,
-    actions: impl Into<
-        shellboy_tui::action_channel::ActionSender<crate::client_operation::ClientOperation>,
-    >,
-    updates: Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
-) -> io::Result<UiExitReason> {
-    run_session(
-        &mut session.inner,
-        session.diagnostics.as_ref(),
-        config,
-        actions.into(),
-        updates,
-        None,
-    )
-}
-pub fn run_in_session_with_termination(
-    session: &mut TerminalSession,
-    config: &Config,
-    actions: impl Into<
-        shellboy_tui::action_channel::ActionSender<crate::client_operation::ClientOperation>,
-    >,
-    updates: Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
-    termination: &impl TerminationPort,
-) -> io::Result<UiExitReason> {
-    run_session(
-        &mut session.inner,
-        session.diagnostics.as_ref(),
-        config,
-        actions.into(),
-        updates,
-        Some(termination),
-    )
-}
-fn run_session(
+pub(crate) fn run_in_session(
     session: &mut Session,
     diagnostics: Option<&crate::diagnostics::Diagnostics>,
     config: &Config,

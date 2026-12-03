@@ -9,7 +9,8 @@ use shellboy::{
     history::append_node,
     ipc::{Invocation, LocalServer},
     protocol::Command,
-    tui_client, ui,
+    tui_client,
+    tui_terminal::TerminalSession,
 };
 use std::net::{TcpListener, TcpStream};
 use tokio::sync::{mpsc, oneshot};
@@ -127,7 +128,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         actions,
         updates,
     ));
-    let result = ui::run(&settings, input, incoming);
+    let result = TerminalSession::enter()
+        .and_then(|mut session| session.run(&settings, input, incoming, None));
     let _ = TcpStream::connect(address);
     gate_server.join().map_err(|_| "gate thread panicked")?;
     let joined = bridge.await;
