@@ -8,30 +8,7 @@ use shellboy_tui::program_status::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(super) struct Session {
-    pub started: chrono::DateTime<chrono::Utc>,
-    pub seen: BTreeSet<(String, String)>,
-}
-impl Session {
-    pub fn new() -> Self {
-        Self {
-            started: chrono::Utc::now(),
-            seen: BTreeSet::new(),
-        }
-    }
-
-    pub fn accept(result: Result<Snapshot, ApiError>, dirty: &mut bool) -> Option<Snapshot> {
-        match result {
-            Ok(snapshot) => Some(snapshot),
-            Err(_) => {
-                *dirty = true;
-                None
-            }
-        }
-    }
-}
-
-pub(super) async fn read(
+pub(crate) async fn read(
     owner: SelectedOwner<'_>,
     selected: Option<String>,
     started: chrono::DateTime<chrono::Utc>,
@@ -221,13 +198,5 @@ mod tests {
         let after = project(counts, Vec::new(), items, false, None, &seen);
         assert_eq!(after.counts.done, 0);
         assert!(!after.counts.done_capped);
-    }
-
-    #[test]
-    fn failed_observation_retries_at_existing_admission() {
-        let mut dirty = false;
-        let result = Err(ApiError::new(ErrorCode::IoFailed, "fixture"));
-        assert!(Session::accept(result, &mut dirty).is_none());
-        assert!(dirty);
     }
 }

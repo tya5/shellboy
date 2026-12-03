@@ -400,6 +400,58 @@ impl Host for Native {
         crate::cli::scheduled_work_slash(text)
     }
 
+    fn unknown_compose_operation(error: &ApiError) -> Option<&str> {
+        let details = error.details.as_ref()?;
+        if details["request_may_have_been_applied"].as_bool() != Some(true)
+            || details["next_operation"]["command"].as_str() != Some("operation.get")
+        {
+            return None;
+        }
+        details["operation_id"].as_str()
+    }
+
+    fn compose_transport_error(error: &ApiError) -> bool {
+        error
+            .details
+            .as_ref()
+            .and_then(|details| details["request_may_have_been_applied"].as_bool())
+            == Some(true)
+            || matches!(
+                error.code,
+                ErrorCode::AppNotRunning | ErrorCode::ProtocolMismatch
+            )
+    }
+
+    async fn submit_announced(
+        data: &Path,
+        instance: &str,
+        command: Command,
+        announce: &mut (dyn FnMut(&str) + Send),
+    ) -> Result<Value, ApiError> {
+        let reply =
+            crate::ipc::call_selected(data, instance, command, None, Some(announce)).await?;
+        if let Some(error) = reply.error {
+            return Err(error);
+        }
+        reply.result.ok_or_else(invalid_response)
+    }
+
+    async fn read_program_status(
+        data_dir: &Path,
+        instance: &str,
+        selected: Option<String>,
+        started: chrono::DateTime<chrono::Utc>,
+        seen: std::collections::BTreeSet<(String, String)>,
+    ) -> Result<shellboy_tui::program_status::Snapshot, ApiError> {
+        crate::tui_program_status::read(
+            SelectedOwner::new(data_dir, instance),
+            selected,
+            started,
+            seen,
+        )
+        .await
+    }
+
     async fn selected_call<T: DeserializeOwned>(
         data_dir: &Path,
         instance: &str,
@@ -495,41 +547,6 @@ pub(crate) fn management_native_failure(error: ApiError) -> Value {
         Some(id) => serde_json::json!({"request_operation_id":id,"error":error}),
         None => serde_json::json!({"error":error}),
     }
-}
-
-pub(crate) fn unknown_compose_operation(error: &ApiError) -> Option<&str> {
-    let details = error.details.as_ref()?;
-    if details["request_may_have_been_applied"].as_bool() != Some(true)
-        || details["next_operation"]["command"].as_str() != Some("operation.get")
-    {
-        return None;
-    }
-    details["operation_id"].as_str()
-}
-
-pub(crate) fn compose_transport_error(error: &ApiError) -> bool {
-    error
-        .details
-        .as_ref()
-        .and_then(|details| details["request_may_have_been_applied"].as_bool())
-        == Some(true)
-        || matches!(
-            error.code,
-            ErrorCode::AppNotRunning | ErrorCode::ProtocolMismatch
-        )
-}
-
-pub(crate) async fn submit_announced(
-    data: &Path,
-    instance: &str,
-    command: Command,
-    announce: &mut (dyn FnMut(&str) + Send),
-) -> Result<Value, ApiError> {
-    let reply = crate::ipc::call_selected(data, instance, command, None, Some(announce)).await?;
-    if let Some(error) = reply.error {
-        return Err(error);
-    }
-    reply.result.ok_or_else(invalid_response)
 }
 
 pub(crate) fn invalid_response() -> ApiError {

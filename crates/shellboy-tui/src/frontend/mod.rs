@@ -2,6 +2,10 @@
 pub mod activity;
 use crate::protocol::ApiError;
 use crate::shared::content_filter::ContentFilterFacts;
+use crate::shared::draft::{DraftSnapshot, UiAttachment, ViewAnchor};
+#[cfg(test)]
+use crate::{control::Control, tui_host::selected_owner};
+use admission::{spawn_read, spawn_work};
 use shellboy_tui::action_channel::ActionStream;
 use shellboy_tui::admission;
 use shellboy_tui::history_items::ItemKey;
@@ -17,11 +21,6 @@ use shellboy_tui::{
     selection::ToolObservation,
     ui_update::{ThreadDeletionReply, UiUpdate},
 };
-mod program_status;
-use crate::shared::draft::{DraftSnapshot, UiAttachment, ViewAnchor};
-#[cfg(test)]
-use crate::{control::Control, tui_host::selected_owner};
-use admission::{spawn_read, spawn_work};
 pub(crate) mod browser;
 #[cfg(test)]
 mod browser_read;
@@ -31,9 +30,9 @@ mod compaction_markers;
 use crate::thread_header as header;
 mod draft_saver;
 mod history_reader;
-use crate::tui_host::{
-    compose_transport_error, management_request, presentation_work, unknown_compose_operation,
-};
+use crate::tui_host::{management_request, presentation_work};
+use crate::tui_terminal::Native;
+use shellboy_tui::host::Host;
 #[cfg(test)]
 mod input_history;
 use shellboy_tui::inspection_external;
@@ -259,6 +258,32 @@ fn trace_send(
             ..trace.clone()
         },
     );
+}
+struct ProgramStatusSession {
+    pub started: chrono::DateTime<chrono::Utc>,
+    pub seen: std::collections::BTreeSet<(String, String)>,
+}
+impl ProgramStatusSession {
+    fn accept<E>(
+        result: Result<shellboy_tui::program_status::Snapshot, E>,
+        dirty: &mut bool,
+    ) -> Option<shellboy_tui::program_status::Snapshot> {
+        match result {
+            Ok(snapshot) => Some(snapshot),
+            Err(_) => {
+                *dirty = true;
+                None
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn failed_program_status_observation_retries_at_existing_admission() {
+    let mut dirty = false;
+    assert!(ProgramStatusSession::accept(Err(()), &mut dirty).is_none());
+    assert!(dirty);
 }
 enum ThreadPageResult {
     List(Page<ThreadSummary>, Vec<ThreadDisplayTime>, u64),
@@ -706,9 +731,6 @@ pub(crate) async fn run_client(
     command_slots: Arc<Semaphore>,
     #[cfg(test)] startup: Option<receipt_delivery::Startup>,
 ) -> Result<(), ApiError> {
-    use crate::tui_terminal::Native;
-    use shellboy_tui::host::Host;
-
     let event_instance = &instance;
     let event_directory = &client_context.data_dir;
     let selected = crate::tui_host::SelectedOwner::new(event_directory, event_instance);
@@ -777,7 +799,10 @@ pub(crate) async fn run_client(
     let mut preview_events = None;
     let mut tick = tokio::time::interval(Duration::from_millis(500));
     tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
-    let mut status_session = program_status::Session::new();
+    let mut status_session = ProgramStatusSession {
+        started: chrono::Utc::now(),
+        seen: std::collections::BTreeSet::new(),
+    };
     let status_enabled = Native::program_status_forced(&config);
     let mut status_dirty = status_enabled;
     let mut status_ready = true;
@@ -912,13 +937,9 @@ pub(crate) async fn run_client(
             let instance = event_instance.clone();
             let sender = background_tx.clone();
             if spawn_read(&mut read_workers, &read_slots, &read_cancel, async move {
-                let result = program_status::read(
-                    crate::tui_host::SelectedOwner::new(&directory, &instance),
-                    selected,
-                    started,
-                    seen,
-                )
-                .await;
+                let result =
+                    Native::read_program_status(&directory, &instance, selected, started, seen)
+                        .await;
                 let _ = sender
                     .send(BackgroundResult::ProgramStatus { epoch, result })
                     .await;
@@ -1892,7 +1913,7 @@ pub(crate) async fn run_client(
                                 let result=prepare_management(language,response,body_bytes).await;
                                 let _=results.send(BackgroundResult::Command { external:None,work_status:false,context:None,generation,title,result}).await;
                             } else {match response {Ok(_)=>status(&outcomes,selected,ui_diagnostics::accepted(language, &title)).await,Err(error) => {
-                                let message = if let Some(operation) = unknown_compose_operation(&error) {
+                                let message = if let Some(operation) = Native::unknown_compose_operation(&error) {
                                     i18n::local!(language,
                                         "操作結果が不明です。再操作する前に operation get で確認してください",
                                         "Operation outcome unknown. Check operation get before trying again")
@@ -2738,7 +2759,7 @@ pub(crate) async fn run_client(
                 Some(BackgroundResult::ProgramStatus { epoch, result }) => {
                     status_inflight = false;
                     if epoch == status_epoch && status_selected == selection.active_thread {
-                        if let Some(snapshot) = program_status::Session::accept(result, &mut status_dirty) {
+                        if let Some(snapshot) = ProgramStatusSession::accept(result, &mut status_dirty) {
                             update(&updates, UiUpdate::ProgramStatus(snapshot)).await;
                         }
                     } else { status_dirty = true; }
@@ -2794,9 +2815,9 @@ pub(crate) async fn run_client(
                     }
                 }
                 Some(BackgroundResult::DraftSaved { thread_id, result: Err(error), .. }) => {
-                    if compose_transport_error(&error) {
+                    if Native::compose_transport_error(&error) {
                         compose_disconnected.store(true, Ordering::Release);
-                        if let Some(operation) = unknown_compose_operation(&error) {
+                        if let Some(operation) = Native::unknown_compose_operation(&error) {
                             compose_unknown.insert(operation.into(), UnknownCompose::Save);
                         }
                         update(&updates, UiUpdate::StorageFailed { thread_id, message: compose_disconnected_message(&error) }).await;
@@ -2883,7 +2904,7 @@ pub(crate) async fn run_client(
                     attachments,
                     result,
                 }) => {
-                    if !result.as_ref().err().is_some_and(|error| unknown_compose_operation(error).is_some()) {
+                    if !result.as_ref().err().is_some_and(|error| Native::unknown_compose_operation(error).is_some()) {
                         images.end_send(&draft_id, &attachments);
                         // A known outcome settles locally; an unknown one stays
                         // for exact receipt settlement on the next installs.
@@ -2920,8 +2941,8 @@ pub(crate) async fn run_client(
                         }
                     }
                     Err(error) => {
-                        if compose_transport_error(&error) { compose_disconnected.store(true, Ordering::Release); }
-                        if let Some(operation) = unknown_compose_operation(&error) {
+                        if Native::compose_transport_error(&error) { compose_disconnected.store(true, Ordering::Release); }
+                        if let Some(operation) = Native::unknown_compose_operation(&error) {
                             compose_unknown.insert(operation.into(), UnknownCompose::Send { draft_id: draft_id.clone(), revision, generation, attachments });
                         }
                         update(
@@ -2930,8 +2951,8 @@ pub(crate) async fn run_client(
                                 draft_id,
                                 revision,
                                 thread_id: None,
-                                status: if unknown_compose_operation(&error).is_some() { ReceiptStatus::Unknown } else { ReceiptStatus::Failed },
-                                message: Some(if compose_transport_error(&error) { compose_disconnected_message(&error) } else { crate::config_setup::tui_error(&error) }),
+                                status: if Native::unknown_compose_operation(&error).is_some() { ReceiptStatus::Unknown } else { ReceiptStatus::Failed },
+                                message: Some(if Native::compose_transport_error(&error) { compose_disconnected_message(&error) } else { crate::config_setup::tui_error(&error) }),
                             },
                         )
                         .await;
@@ -2941,9 +2962,9 @@ pub(crate) async fn run_client(
                 Some(BackgroundResult::Image {
                     ticket, pin, draft_id, revision, position, submission, mut result,
                 }) => {
-                    if let Err(error) = &result && compose_transport_error(error) {
+                    if let Err(error) = &result && Native::compose_transport_error(error) {
                         compose_disconnected.store(true, Ordering::Release);
-                        if let Some(operation) = unknown_compose_operation(error) {
+                        if let Some(operation) = Native::unknown_compose_operation(error) {
                             compose_unknown.insert(operation.into(), UnknownCompose::Image { draft_id: draft_id.clone() });
                         }
                         status(&updates, None, compose_disconnected_message(error)).await;
@@ -3431,7 +3452,7 @@ async fn wait_for_shutdown_updates_localized<F: Future<Output = Result<(), ApiEr
 
 fn compose_disconnected_message(error: &ApiError) -> String {
     let mut message = format!("{:?}: {}. /reconnect | /quit", error.code, error.message);
-    if let Some(operation) = unknown_compose_operation(error) {
+    if let Some(operation) = Native::unknown_compose_operation(error) {
         message.push_str(&format!(" ({operation})"));
     }
     message
@@ -3588,7 +3609,7 @@ async fn submit_announced(
             let _ = announce.send(id.to_owned());
         }
     };
-    let dispatch = crate::tui_host::submit_announced(data, instance, command, &mut report_id);
+    let dispatch = Native::submit_announced(data, instance, command, &mut report_id);
     tokio::pin!(dispatch);
     let mut complete = None;
     let id = tokio::select! { biased;
