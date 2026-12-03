@@ -42,7 +42,8 @@ async fn owner_registry_call<T: serde::de::DeserializeOwned>(
     }
 }
 
-// An empty selection means all sources. Explicit selectors need no enumeration.
+// Use one owner snapshot so multi-source reads preserve registry order and
+// never mix registrations from separate owner requests.
 async fn owner_rows(
     data: &std::path::Path,
     origin: Option<crate::protocol::Origin>,
@@ -51,40 +52,35 @@ async fn owner_rows(
     use crate::protocol::{
         Command, DocsSourceGetArgs, DocsSourceGetResult, DocsSourceListArgs, DocsSourceListResult,
     };
-    if names.is_empty() {
-        return Ok(owner_registry_call::<DocsSourceListResult>(
-            data,
-            Command::DocsSourceList(DocsSourceListArgs {}),
-            origin,
-        )
-        .await?
-        .map(|result| result.items));
+    let mut custom = names.iter().filter(|name| name.as_str() != "shellboy");
+    if let Some(name) = custom.next() {
+        if custom.all(|other| other == name) {
+            return Ok(owner_registry_call::<DocsSourceGetResult>(
+                data,
+                Command::DocsSourceGet(DocsSourceGetArgs { name: name.clone() }),
+                origin,
+            )
+            .await?
+            .map(|result| vec![result.source]));
+        }
+    } else if !names.is_empty() {
+        return Ok(Some(Vec::new()));
     }
-    let mut rows = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    let mut used = 0;
-    for name in names {
-        if name == "shellboy" || !seen.insert(name) {
-            continue;
-        }
-        let Some(result) = owner_registry_call::<DocsSourceGetResult>(
-            data,
-            Command::DocsSourceGet(DocsSourceGetArgs { name: name.clone() }),
-            origin.clone(),
-        )
-        .await?
-        else {
-            return Ok(None);
-        };
-        if let Some(path) = result.source.path.to_str() {
-            used += registry::charge(&result.source.name, path);
-        }
-        if used > registry::REGISTRY_BUDGET {
-            return Err(registry::limit_error(used));
-        }
-        rows.push(result.source);
-    }
-    Ok(Some(rows))
+    let rows = owner_registry_call::<DocsSourceListResult>(
+        data,
+        Command::DocsSourceList(DocsSourceListArgs {}),
+        origin,
+    )
+    .await?;
+    rows.map(|result| {
+        sources::selected(&result.items, names)?;
+        Ok(result
+            .items
+            .into_iter()
+            .filter(|row| names.is_empty() || names.contains(&row.name))
+            .collect())
+    })
+    .transpose()
 }
 
 fn unavailable(names: Vec<String>) -> ApiError {

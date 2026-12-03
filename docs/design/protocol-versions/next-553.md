@@ -22,5 +22,7 @@ path plus four bytes per registration. Over-budget add/update returns
 `input_limit` with `actual_bytes` and `limit_bytes`. A legacy registry that
 cannot fit is not imported; startup reports `not_applied_over_budget` with
 `limit_bytes`. Reduce `docs.sources` in the selected file and restart. When
+legacy entries are invalid, the owner instead reports
+`not_applied_invalid_legacy` and can retry after correction and restart. When
 the entire file exceeds the config inspection size limit, `config.get`
 returns its normal `input_limit` with the notice in `error.details`.

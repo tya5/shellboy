@@ -445,7 +445,7 @@ pub(crate) fn docs_move_notice(startup: &Config) -> Option<crate::docs::registry
     let path = &startup.source.as_ref()?.path;
     match read_state(path) {
         Ok(state) => move_notice_from_snapshot(startup, path, &state.bytes),
-        Err(error) if error.code == ErrorCode::InputLimit => receipt.over_budget_notice(path),
+        Err(error) if error.code == ErrorCode::InputLimit => receipt.not_applied_notice(path),
         Err(_) => None,
     }
 }
@@ -469,7 +469,7 @@ pub fn read(startup: &Config) -> Result<Value, ApiError> {
             && let Some(notice) = startup
                 .docs_move
                 .as_ref()
-                .and_then(|receipt| receipt.over_budget_notice(&source.path))
+                .and_then(|receipt| receipt.not_applied_notice(&source.path))
             && let Some(details) = &mut error.details
         {
             details["docs_source_move"] = json!(notice);

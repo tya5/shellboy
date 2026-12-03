@@ -1792,19 +1792,21 @@ async fn docs_registry_imports_once_and_cli_uses_owner_not_toml() {
         let initial = initial.result.unwrap();
         crate::operation_result_schema::assert_result("docs.source.list", &initial);
         assert_eq!(initial["items"], json!([{"name":"legacy","path":guide}]));
-        let read = || async {
+        let docs = |args: Vec<&'static str>| async {
             let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_shellboy"))
                 .kill_on_drop(true)
                 .arg("--data-dir")
                 .arg(&data)
                 .arg("--config")
                 .arg(&decoy)
-                .args(["docs", "get", "--id", "legacy/guide.md"])
+                .arg("docs")
+                .args(args)
                 .output()
                 .await
                 .unwrap();
             serde_json::from_slice::<Value>(&output.stdout).unwrap()
         };
+        let read = || docs(vec!["get", "--id", "legacy/guide.md"]);
         assert_eq!(read().await["result"]["text"], "# Copied guide\n");
         let name = "extra".to_owned();
         let add = Command::DocsSourceAdd(DocsSourceAddArgs {
@@ -1834,6 +1836,14 @@ async fn docs_registry_imports_once_and_cli_uses_owner_not_toml() {
             .result
             .unwrap();
         assert_eq!(got["source"]["path"], json!(moved));
+        let filtered = docs(vec!["list", "--source", "extra", "--source", "legacy"]).await;
+        let ids: Vec<_> = filtered["result"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, ["legacy", "extra"]);
         let removed = call(
             Command::DocsSourceRemove(DocsSourceRemoveArgs {
                 name: "legacy".into(),
@@ -1912,6 +1922,55 @@ async fn docs_registry_imports_once_and_cli_uses_owner_not_toml() {
             read().await["error"]["details"]["requested_sources"],
             json!(["legacy"])
         );
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn invalid_legacy_docs_do_not_block_startup_and_can_be_corrected() {
+    use shellboy::{app::DataOwner, protocol::DocsSourceListArgs};
+    crate::test_watchdog::watchdog("Invalid legacy Docs migration", async {
+        let root = tempfile::tempdir().unwrap();
+        let config = root.path().join("selected.toml");
+        let data = root.path().join("data");
+        let guide = root.path().canonicalize().unwrap();
+        let valid = format!(
+            "{FULL}\n[[docs.sources]]\nname = 'guide'\npath = {}\n",
+            toml::Value::String(guide.to_str().unwrap().into())
+        );
+        for bad in [Some("path = 42"), Some("path = 'relative'"), None] {
+            let text = match bad {
+                Some(path) => format!("{valid}\n[[docs.sources]]\nname = 'bad'\n{path}\n"),
+                None => valid.clone(),
+            };
+            std::fs::write(&config, &text).unwrap();
+            let owner =
+                DataOwner::start(Some(config.clone()), Some(data.clone()), root.path().into())
+                    .await
+                    .unwrap();
+            let control = Control::new(&owner, root.path().into());
+            let listed = request(&control, Command::DocsSourceList(DocsSourceListArgs {})).await;
+            let settings = request(&control, Command::ConfigGet(ConfigGetArgs {})).await;
+            if bad.is_some() {
+                assert_eq!(listed["items"], json!([]));
+                assert_eq!(
+                    settings["docs_source_move"]["state"],
+                    "not_applied_invalid_legacy"
+                );
+                let status = request(&control, Command::Status(Default::default())).await;
+                assert_eq!(status["docs_source_move"], settings["docs_source_move"]);
+            } else {
+                assert_eq!(listed["items"], json!([{"name":"guide","path":guide}]));
+                assert_eq!(
+                    settings["docs_source_move"]["state"],
+                    "moved_remove_from_config"
+                );
+            }
+            assert_eq!(std::fs::read_to_string(&config).unwrap(), text);
+            drop(control);
+            owner.shutdown().await.unwrap();
+        }
     })
     .await
     .unwrap();
