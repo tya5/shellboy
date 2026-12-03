@@ -66,10 +66,14 @@ there is no checked-in report to go stale.
 collects license texts for the release dependency graph, including build
 and transitive dependencies but not dev-only dependencies. After fetching
 locked sources, generation runs offline and fails on an unaccepted license.
+The same `.github/core-release-targets.json` supplies targets to both the
+license scan and the release build matrix.
 `about.toml` accepts only the reviewed permissive terms; it does not accept
-MPL or LGPL on their own. The report also preserves the combined AWS-LC
-license from the locked crate source rather than relying on separated SPDX
-texts for its upstream attribution.
+MPL or LGPL on their own. The report checks package-level coverage before
+rendering. Canonical SPDX fallback text is not attribution: each fallback
+requires a reviewed source for that crate version, either from the locked
+crate or a checked-in copy from a pinned upstream revision. The combined
+AWS-LC notice is always included for the locked AWS-LC package.
 
 ## Historical v0.3.0 preparation (#62, superseded)
 

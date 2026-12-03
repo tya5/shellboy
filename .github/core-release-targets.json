@@ -1,0 +1,22 @@
+{
+  "include": [
+    {
+      "os": "windows-latest",
+      "target": "x86_64-pc-windows-msvc",
+      "executable": "shellboy.exe",
+      "archive": "zip"
+    },
+    {
+      "os": "macos-15",
+      "target": "aarch64-apple-darwin",
+      "executable": "shellboy",
+      "archive": "tar.gz"
+    },
+    {
+      "os": "ubuntu-22.04",
+      "target": "x86_64-unknown-linux-gnu",
+      "executable": "shellboy",
+      "archive": "tar.gz"
+    }
+  ]
+}

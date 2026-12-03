@@ -1,0 +1,139 @@
+{
+  "aws-lc-rs 1.18.2": {
+    "licenses": [
+      "ISC"
+    ],
+    "package_file": "LICENSE"
+  },
+  "aws-lc-sys 0.46.0": {
+    "licenses": [
+      "Apache-2.0",
+      "BSD-3-Clause",
+      "ISC"
+    ],
+    "package_file": "LICENSE"
+  },
+  "chrono 0.4.45": {
+    "licenses": [
+      "MIT"
+    ],
+    "package_file": "LICENSE.txt"
+  },
+  "clipboard-win 5.4.3": {
+    "licenses": [
+      "BSL-1.0"
+    ],
+    "upstream_file": "clipboard-LICENSE",
+    "upstream_url": "https://github.com/DoumanAsh/clipboard-win/blob/ed27008ae5d1f10cfbb266de039f0fb35fd05a56/LICENSE"
+  },
+  "objc2 0.6.5": {
+    "licenses": [
+      "MIT"
+    ],
+    "upstream_file": "objc-LICENSE.md",
+    "upstream_url": "https://github.com/madsmtm/objc2/blob/d7d2fa23ceaa5e6096c923b081040e5d81b3b9df/LICENSE.md"
+  },
+  "objc2-app-kit 0.3.2": {
+    "licenses": [
+      "MIT"
+    ],
+    "upstream_file": "objc-LICENSE.md",
+    "upstream_url": "https://github.com/madsmtm/objc2/blob/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md"
+  },
+  "objc2-core-foundation 0.3.2": {
+    "licenses": [
+      "MIT"
+    ],
+    "upstream_file": "objc-LICENSE.md",
+    "upstream_url": "https://github.com/madsmtm/objc2/blob/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md"
+  },
+  "objc2-core-graphics 0.3.2": {
+    "licenses": [
+      "MIT"
+    ],
+    "upstream_file": "objc-LICENSE.md",
+    "upstream_url": "https://github.com/madsmtm/objc2/blob/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md"
+  },
+  "objc2-encode 4.1.0": {
+    "licenses": [
+      "MIT"
+    ],
+    "upstream_file": "objc-LICENSE.md",
+    "upstream_url": "https://github.com/madsmtm/objc2/blob/8d214f5477365ffcbcbb7de058c86ed9a518efb7/LICENSE.md"
+  },
+  "objc2-foundation 0.3.2": {
+    "licenses": [
+      "MIT"
+    ],
+    "upstream_file": "objc-LICENSE.md",
+    "upstream_url": "https://github.com/madsmtm/objc2/blob/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md"
+  },
+  "ryu 1.0.23": {
+    "licenses": [
+      "Apache-2.0"
+    ],
+    "package_file": "LICENSE-APACHE"
+  },
+  "sqlite-vec 0.1.9": {
+    "licenses": [
+      "MIT"
+    ],
+    "upstream_file": "sqlite-vec-LICENSE-MIT",
+    "upstream_url": "https://github.com/asg017/sqlite-vec/blob/e9f598abfa0c06b328d8fe5da9c3760cce74be10/LICENSE-MIT"
+  },
+  "sync_wrapper 1.0.2": {
+    "licenses": [
+      "Apache-2.0"
+    ],
+    "package_file": "LICENSE"
+  },
+  "tui-markdown 0.3.12": {
+    "licenses": [
+      "MIT"
+    ],
+    "upstream_file": "tui-markdown-LICENSE-MIT",
+    "upstream_url": "https://github.com/joshka/tui-markdown/blob/60ca93207130d20b8c9ab8bb88b0ec0aec8e0f0f/LICENSE-MIT"
+  },
+  "windows-core 0.62.2": {
+    "licenses": [
+      "MIT"
+    ],
+    "package_file": "license-mit"
+  },
+  "windows-implement 0.60.2": {
+    "licenses": [
+      "MIT"
+    ],
+    "package_file": "license-mit"
+  },
+  "windows-interface 0.59.3": {
+    "licenses": [
+      "MIT"
+    ],
+    "package_file": "license-mit"
+  },
+  "windows-link 0.2.1": {
+    "licenses": [
+      "MIT"
+    ],
+    "package_file": "license-mit"
+  },
+  "windows-result 0.4.1": {
+    "licenses": [
+      "MIT"
+    ],
+    "package_file": "license-mit"
+  },
+  "windows-strings 0.5.1": {
+    "licenses": [
+      "MIT"
+    ],
+    "package_file": "license-mit"
+  },
+  "windows-sys 0.61.2": {
+    "licenses": [
+      "MIT"
+    ],
+    "package_file": "license-mit"
+  }
+}
