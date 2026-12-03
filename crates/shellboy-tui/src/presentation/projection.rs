@@ -37,13 +37,15 @@ pub fn project(
 }
 
 /// Project a verified native extent without reconstructing a storage payload.
-pub(crate) fn project_display(
+pub fn project_display(
     kind: &str,
     text: &str,
     base: usize,
-    outline: &crate::protocol::HistoryDisplayOutline,
+    outline: &shellboy_protocol::history_display::HistoryDisplayOutline,
 ) -> NodePresentation {
-    use crate::protocol::{HistoryDisplayNode as Node, HistoryDisplayRole as Role};
+    use shellboy_protocol::history_display::{
+        HistoryDisplayNode as Node, HistoryDisplayRole as Role,
+    };
     let (mut p, fallback) = initial(kind, &Value::Null);
     let mut structured = false;
     match &outline.node {
@@ -60,11 +62,11 @@ pub(crate) fn project_display(
         _ => {}
     }
     // Provisional labels match the saved-field walk until the shapes rename them.
-    let field = |f: &crate::protocol::HistoryDisplayField| PresentationField {
+    let field = |f: &shellboy_protocol::history_display::HistoryDisplayField| PresentationField {
         key: f.path.clone(),
         label: if matches!(
             f.shape.last(),
-            Some(crate::protocol::HistoryDisplayPathSegment::Count)
+            Some(shellboy_protocol::history_display::HistoryDisplayPathSegment::Count)
         ) {
             format!("{} 件数", f.path)
         } else {
@@ -118,7 +120,7 @@ pub(crate) fn project_display(
                 ordinal: saved.ordinal,
                 execution_id: saved.execution_id.clone(),
                 command: saved.command.as_ref().map(outline_text).unwrap_or_default(),
-                description: crate::tool_description::label(
+                description: shellboy_protocol::tool_description::label(
                     saved.description.as_ref().map(outline_text).as_deref(),
                 ),
                 status: saved.status.as_ref().map(outline_text).unwrap_or_else(|| {
@@ -231,10 +233,8 @@ fn set_reclaimed_title(p: &mut NodePresentation, reason: &str) {
     p.ui_messages.title = Some(messages::Message::Reclaimed {
         reason: short(reason, 256),
     });
-    p.title = crate::ui::text_width::glyphs::formatted!(
-        "原文回収済み · {reason}",
-        "原文回収済み | {reason}"
-    );
+    p.title =
+        crate::text_width::glyphs::formatted!("原文回収済み · {reason}", "原文回収済み | {reason}");
     p.kind = PresentationKind::Unknown;
 }
 
@@ -350,14 +350,14 @@ fn summary_projection<'a>(
 fn set_summary_title(p: &mut NodePresentation, count: usize, replaced: bool) {
     p.ui_messages.title = Some(messages::Message::Summary { count, replaced });
     p.title = if replaced {
-        crate::ui::text_width::glyphs::formatted!(
+        crate::text_width::glyphs::formatted!(
             "要約 · 置換{}件 · 出典{}件 · F6→O 原文",
             "要約 | 置換{}件 | 出典{}件 | F6>O 原文",
             count,
             count
         )
     } else {
-        crate::ui::text_width::glyphs::formatted!(
+        crate::text_width::glyphs::formatted!(
             "要約 · 出典{}件 · F6→O 原文",
             "要約 | 出典{}件 | F6>O 原文",
             count
@@ -381,12 +381,12 @@ fn project_window<'a>(
         envelopes: vec![],
         omitted_chars: 0,
     };
-    crate::shared::payload::visit(payload, |leaf| {
+    shellboy_protocol::payload::visit(payload, |leaf| {
         let kind = match leaf.context.kind {
-            crate::shared::payload::LeafKind::Natural => block_kind.clone(),
-            crate::shared::payload::LeafKind::Reasoning => BlockKind::Reasoning,
-            crate::shared::payload::LeafKind::ToolCall => BlockKind::ToolCall,
-            crate::shared::payload::LeafKind::ToolResult => BlockKind::ToolResult,
+            shellboy_protocol::payload::LeafKind::Natural => block_kind.clone(),
+            shellboy_protocol::payload::LeafKind::Reasoning => BlockKind::Reasoning,
+            shellboy_protocol::payload::LeafKind::ToolCall => BlockKind::ToolCall,
+            shellboy_protocol::payload::LeafKind::ToolResult => BlockKind::ToolResult,
         };
         if let Some(summary) = decoded_summary.filter(|summary| summary.body == leaf.text) {
             for part in &summary.parts {
@@ -450,7 +450,7 @@ fn fallback_window(
 #[cfg(test)]
 mod language_audit_tests {
     use super::*;
-    use crate::shared::startup::UiLanguage::{En, Ja};
+    use shellboy_protocol::startup::UiLanguage::{En, Ja};
 
     #[test]
     fn generated_titles_pair_japanese_with_english_without_changing_source_values() {
