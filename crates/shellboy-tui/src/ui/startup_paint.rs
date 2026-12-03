@@ -1,5 +1,6 @@
 //! Presentation of an observed startup stage; no polling or owner access.
 use crate::{i18n, theme};
+use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::{
     Frame,
     layout::{Constraint, Direction, Layout},
@@ -8,6 +9,7 @@ use ratatui::{
     widgets::{Paragraph, Wrap},
 };
 use shellboy_protocol::startup::{MotionMode, StartupStage, UiLanguage};
+use tokio_util::sync::CancellationToken;
 
 pub struct Paint<'a> {
     pub language: UiLanguage,
@@ -225,4 +227,42 @@ pub fn draw(
         )
     };
     frame.render_widget(Paragraph::new(footer).wrap(Wrap { trim: false }), zones[2]);
+}
+
+/// True when an already-failed startup screen should close.
+pub fn event(
+    event: Event,
+    cancel: &CancellationToken,
+    failed: bool,
+    stopping: &mut bool,
+    ignored_input: &mut bool,
+) -> bool {
+    if matches!(event, Event::Paste(_)) {
+        *ignored_input = true;
+        return false;
+    }
+    let Event::Key(KeyEvent {
+        code,
+        modifiers,
+        kind,
+        ..
+    }) = event
+    else {
+        return false;
+    };
+    if kind == KeyEventKind::Release {
+        return false;
+    }
+    let quit = code == KeyCode::Esc
+        || (modifiers.contains(KeyModifiers::CONTROL) && matches!(code, KeyCode::Char('c' | 'q')));
+    if failed {
+        return quit || code == KeyCode::Enter;
+    }
+    if quit {
+        *stopping = true;
+        cancel.cancel();
+    } else {
+        *ignored_input = true;
+    }
+    false
 }
