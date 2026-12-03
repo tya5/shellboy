@@ -28,6 +28,8 @@ pub trait Host {
     fn error(code: ErrorCode, message: &'static str) -> Self::Error;
 
     fn config_slash(argument: &str) -> Result<ConfigSlashAction, String>;
+    fn slash_path(argument: &str, cwd: &Path)
+    -> Result<(std::path::PathBuf, String), &'static str>;
 
     fn ask_slash(argument: &str) -> Result<Command, String>;
     fn scheduled_work_slash(text: &str) -> Result<Command, String>;
