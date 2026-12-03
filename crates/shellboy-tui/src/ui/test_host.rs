@@ -470,6 +470,15 @@ impl<C: FixtureClient> Host for TestHost<C> {
         .into()
     }
 
+    fn tool_excerpt_bytes(_: &Self::Config) -> u64 {
+        16 * 1024
+    }
+    fn management_filter_facts(_: &serde_json::Value) -> Option<(Self::ContentFilterFacts, bool)> {
+        None
+    }
+    fn attachment_reload_uncertain(_: &Self::Error) -> bool {
+        false
+    }
     fn draft_bytes(config: &Self::Config) -> u64 {
         let _ = config;
         1_048_576

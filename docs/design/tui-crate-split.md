@@ -66,6 +66,9 @@ Additional approved sites (line anchors at `db85bea2ec`):
 | `selected_call` (existing) | Core selected IPC decode | Existing `DraftGet`, `DraftList`, `DraftRestore`, `AttachmentReload` | Existing typed result or existing compose diagnostic | `src/tui_host.rs:819`; runner calls at `frontend/mod.rs:1557`, `:3595`; `frontend/message_queue.rs:64`, `:86`, `:170` | Only the existing calls being moved from `compose_call`; no new IPC |
 | `image_acquisition_error` | Core native error construction; TUI selects the existing localized suffix | Native error and borrowed suffix | Same native error with guidance appended to its message; other fields unchanged | `frontend/mod.rs:3672` at `7391f59ee9` | Clipboard paste acquisition/upload failure only |
 | `report_error` | Core native report facts; TUI retains field assembly | Borrowed native error (code/message via existing accessors) | Borrowed optional hint and detail facts; no envelope | `frontend/mod.rs:505`, `:3036` at `7391f59ee9` | `prepare_management` and `BackgroundResult::Command` worker failure display only |
+| `tool_excerpt_bytes` | Core configuration | Borrowed config at the original read | Existing byte limit | `frontend/mod.rs:2194` at `04c4a28e6a` plus the local generic runner conversion | `UiAction::LoadToolPreview` only; TUI applies both existing clamps |
+| `management_filter_facts` | Core validates saved recovery hints; TUI assembles fields | Borrowed report payload with existing recovery hint | Existing typed filter facts and existing limited bit | `src/presentation/content_filter.rs:70` | Management report preparation only |
+| `attachment_reload_uncertain` | Core native receipt uncertainty | Borrowed native error | Whether the request may have been applied | `frontend/management.rs:119` at `04c4a28e6a` | Attachment reload notice only |
 
 Client shutdown returns a typed forced-drain result; composition creates the
 existing native error. No shutdown Host method is added.

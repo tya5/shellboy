@@ -66,31 +66,14 @@ mod tests {
     }
 }
 
-/// The hint remains canonical JSON; this adds display-only, localized fields.
-pub(crate) fn append_fields(
-    fields: &mut Vec<shellboy_protocol::history_display::fields::PresentationField>,
-    root: &serde_json::Value,
-    language: UiLanguage,
-) {
-    let Some(reason) = root.get("recovery_hint") else {
-        return;
-    };
-    let error = match reason.as_str() {
-        Some(text) => serde_json::from_str::<crate::protocol::ApiError>(text),
-        None => serde_json::from_value::<crate::protocol::ApiError>(reason.clone()),
-    };
-    let Ok(error) = error else {
-        return;
-    };
-    let Some(facts) = error
-        .details
-        .as_ref()
-        .and_then(|d| d.get("content_filter"))
-        .and_then(|v| serde_json::from_value::<ContentFilterFacts>(v.clone()).ok())
-    else {
-        return;
-    };
-    fields.push(render::field(details(&facts, language), language));
+pub(crate) fn saved_facts(root: &Value) -> Option<ContentFilterFacts> {
+    let reason = root.get("recovery_hint")?;
+    let error: crate::protocol::ApiError = match reason.as_str() {
+        Some(text) => serde_json::from_str(text),
+        None => serde_json::from_value(reason.clone()),
+    }
+    .ok()?;
+    serde_json::from_value(error.details?.get("content_filter")?.clone()).ok()
 }
 
 #[cfg(test)]
@@ -121,7 +104,8 @@ mod readback_tests {
                     ..Default::default()
                 },
             ];
-            append_fields(&mut fields, &source, language);
+            let facts = saved_facts(&source).unwrap();
+            fields.push(render::field(details(&facts, language), language));
             assert_eq!(fields.len(), 2);
             assert_eq!(fields[0].key, "/recovery_hint");
             assert_eq!(fields[0].value.as_bytes(), hint.as_bytes());
