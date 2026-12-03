@@ -1182,13 +1182,13 @@ mod tests {
 
     #[test]
     fn human_terms_do_not_replace_cli_operation_identity() {
-        for (kind, label, wire) in [
+        for (kind, expected_label, wire) in [
             (OpKind::ThreadGet, "会話 | 詳細", "thread.get"),
             (OpKind::UsageGet, "使用量 | 合計", "usage.get"),
             (OpKind::RunGet, "作業 | 詳細", "run.get"),
             (OpKind::TurnGet, "応答処理 | 詳細", "turn.get"),
         ] {
-            assert_eq!(label(kind), label);
+            assert_eq!(label(kind), expected_label);
             assert_eq!(wire_name(kind), wire);
         }
     }
