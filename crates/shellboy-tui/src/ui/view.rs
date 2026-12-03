@@ -2547,7 +2547,7 @@ mod completion_notice_tests {
             new_epoch: false,
         });
         let palette = crate::ui::theme::Palette::from_capabilities(
-            crate::config::PaletteMode::Dark,
+            shellboy_protocol::startup::PaletteMode::Dark,
             false,
             true,
         );

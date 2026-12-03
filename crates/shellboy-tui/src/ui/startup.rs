@@ -66,7 +66,7 @@ fn draw(frame: &mut Frame<'_>, screen: &Screen, stage: StartupStage, tick: usize
     startup_paint::draw(frame, screen.paint(), stage, tick, paint_palette);
 }
 fn paint_palette() -> shellboy_tui::theme::Palette {
-    super::detect_palette(crate::config::PaletteMode::Dark)
+    crate::tui_host::detect_palette(shellboy_protocol::startup::PaletteMode::Dark)
 }
 
 /// Poll only bounded observations; completion and cleanup stay on async workers.
@@ -153,7 +153,8 @@ fn wait_inner<T>(
             screen.motion = progress.motion;
             screen.elapsed_seconds = start.elapsed().as_secs();
             screen.migration = progress.migration;
-            let palette = super::detect_palette(crate::config::PaletteMode::Dark);
+            let palette =
+                crate::tui_host::detect_palette(shellboy_protocol::startup::PaletteMode::Dark);
             let now = Instant::now();
             let demand = shellboy_tui::animation::MotionDemand {
                 footer: shellboy_protocol::activity::ActivityPhase::Idle,

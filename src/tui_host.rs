@@ -181,3 +181,18 @@ pub async fn copy_source(
     )
     .await
 }
+
+pub(crate) fn detect_palette(
+    choice: shellboy_protocol::startup::PaletteMode,
+) -> shellboy_tui::theme::Palette {
+    let no_color = std::env::var_os("NO_COLOR").is_some_and(|value| !value.is_empty());
+    let term = std::env::var("TERM")
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let color = std::env::var("COLORTERM")
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let rich = term != "dumb"
+        && (term.contains("256color") || matches!(color.as_str(), "truecolor" | "24bit"));
+    shellboy_tui::theme::Palette::from_capabilities(choice, no_color, rich)
+}

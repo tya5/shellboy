@@ -475,8 +475,8 @@ mod tests {
     #[test]
     fn metadata_is_muted_without_losing_selected_or_no_color_styles() {
         for choice in [
-            crate::config::PaletteMode::Dark,
-            crate::config::PaletteMode::Light,
+            shellboy_protocol::startup::PaletteMode::Dark,
+            shellboy_protocol::startup::PaletteMode::Light,
         ] {
             for no_color in [false, true] {
                 for selected in [false, true] {
@@ -601,8 +601,11 @@ mod tests {
     #[test]
     fn selected_line_is_reverse_bold_even_without_color_and_no_caret() {
         let mut ui = ui();
-        ui.active_view_mut().palette =
-            theme::Palette::from_capabilities(crate::config::PaletteMode::Dark, true, true);
+        ui.active_view_mut().palette = theme::Palette::from_capabilities(
+            shellboy_protocol::startup::PaletteMode::Dark,
+            true,
+            true,
+        );
         ui.held_select(0);
         for width in [18, 80, 120] {
             let buffer = screen(ui.view(), width, UiLanguage::En);

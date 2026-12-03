@@ -1190,7 +1190,7 @@ mod tests {
                     area,
                     &ui.view().live_work,
                     theme::Palette::from_capabilities(
-                        crate::config::PaletteMode::Dark,
+                        shellboy_protocol::startup::PaletteMode::Dark,
                         true,
                         false,
                     ),
@@ -1251,7 +1251,7 @@ mod tests {
     }
     #[test]
     fn quiet_heading_blink_is_one_frame_per_second_and_static_when_motion_or_color_is_off() {
-        use crate::{config::PaletteMode, shared::startup::MotionMode};
+        use shellboy_protocol::startup::{MotionMode, PaletteMode};
         let at = Instant::now();
         for (motion, no_color, expected) in [
             (MotionMode::On, false, 60),
@@ -1308,8 +1308,11 @@ mod tests {
     fn heading_blink_changes_only_the_mark_brightness() {
         let at = Instant::now();
         let ui = ui(at);
-        let palette =
-            theme::Palette::from_capabilities(crate::config::PaletteMode::Dark, false, true);
+        let palette = theme::Palette::from_capabilities(
+            shellboy_protocol::startup::PaletteMode::Dark,
+            false,
+            true,
+        );
         let render = |dim: bool| {
             let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(80, 5)).unwrap();
             let mut view = japanese_view();
@@ -1568,7 +1571,7 @@ mod tests {
                     area,
                     &view,
                     theme::Palette::from_capabilities(
-                        crate::config::PaletteMode::Dark,
+                        shellboy_protocol::startup::PaletteMode::Dark,
                         false,
                         true,
                     ),
@@ -1785,9 +1788,9 @@ mod tests {
                 for policy in [None, Some(1), Some(2)] {
                     text_width::set_terminal_width(policy);
                     for (choice, plain) in [
-                        (crate::config::PaletteMode::Dark, false),
-                        (crate::config::PaletteMode::Light, false),
-                        (crate::config::PaletteMode::Dark, true),
+                        (shellboy_protocol::startup::PaletteMode::Dark, false),
+                        (shellboy_protocol::startup::PaletteMode::Light, false),
+                        (shellboy_protocol::startup::PaletteMode::Dark, true),
                     ] {
                         let palette = theme::Palette::from_capabilities(choice, plain, true);
                         for state in 0..8 {
@@ -2102,7 +2105,7 @@ mod tests {
                                 Rect::new(0, 0, width, 5),
                                 &view,
                                 theme::Palette::from_capabilities(
-                                    crate::config::PaletteMode::Dark,
+                                    shellboy_protocol::startup::PaletteMode::Dark,
                                     true,
                                     false,
                                 ),
