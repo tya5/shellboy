@@ -1,178 +1,31 @@
-//! One bounded, ordered UI outbox shared by the frontend and its finite workers.
+//! Core shutdown error policy and owner-backed outbox witnesses.
 use super::*;
-use crate::protocol::ApiError;
-use crate::shared::content_filter::ContentFilterFacts;
 #[cfg(test)]
-use shellboy_tui::pending_updates::MAIN_RESERVE;
-use shellboy_tui::pending_updates::{ADMISSION_LIMIT, CRITICAL_LIMIT, Pending, WORKER_LIMIT};
-use shellboy_tui::ui_action::UiAction;
-#[cfg(test)]
-use shellboy_tui::ui_update::ReceiptStatus;
-use shellboy_tui::ui_update::UiUpdate;
-use std::sync::{
-    Mutex,
-    atomic::{AtomicBool, Ordering},
-};
-struct Delivery {
-    raw: SyncSender<UiUpdate<ApiError, ContentFilterFacts>>,
-    pending: Mutex<Pending<ApiError, ContentFilterFacts>>,
-    closed: AtomicBool,
-    ready: tokio::sync::Notify,
-    #[cfg(test)]
-    observed_attempt: tokio::sync::Notify,
-}
-pub(crate) struct BufferedUpdates {
-    delivery: Arc<Delivery>,
-    worker: bool,
-}
-// Cloning may cross a task boundary: it must never duplicate main reserve rights.
-impl Clone for BufferedUpdates {
-    fn clone(&self) -> Self {
-        self.worker()
+use shellboy_tui::pending_updates::{CRITICAL_LIMIT, MAIN_RESERVE, WORKER_LIMIT};
+pub(super) async fn finish(
+    updates: &BufferedUpdates<ApiError, ContentFilterFacts>,
+    actions: &mut shellboy_tui::action_channel::ActionReceiver<
+        crate::client_operation::ClientOperation,
+    >,
+    result: Result<(), ApiError>,
+) -> Result<(), ApiError> {
+    if result.as_ref().err().is_some_and(|error| {
+        error
+            .details
+            .as_ref()
+            .is_some_and(|details| details["forced_shutdown"] == true)
+    }) {
+        return result;
     }
-}
-impl BufferedUpdates {
-    pub(crate) fn new(raw: SyncSender<UiUpdate<ApiError, ContentFilterFacts>>) -> Self {
-        Self {
-            worker: false,
-            delivery: Arc::new(Delivery {
-                raw,
-                pending: Mutex::new(Pending::default()),
-                closed: AtomicBool::new(false),
-                ready: tokio::sync::Notify::new(),
-                #[cfg(test)]
-                observed_attempt: tokio::sync::Notify::new(),
-            }),
-        }
-    }
-    /// All producers share the same order and finite outbox; no raw bypass.
-    pub(super) fn worker(&self) -> Self {
-        Self {
-            delivery: self.delivery.clone(),
-            worker: true,
-        }
-    }
-    /// A main-loop handler emits at most two critical updates. Workers cannot
-    /// consume the reserve between this check and those nonblocking insertions.
-    pub(super) fn main_ready(&self) -> bool {
-        self.delivery
-            .pending
-            .lock()
-            .expect("UI delivery lock")
-            .critical_len()
-            <= WORKER_LIMIT
-    }
-    pub(super) fn main_slot(&self) -> bool {
-        self.delivery
-            .pending
-            .lock()
-            .expect("UI delivery lock")
-            .critical_len()
-            < CRITICAL_LIMIT
-    }
-    /// Notify keeps one wake permit if a worker enqueues before select polls.
-    pub(super) async fn notified(&self) {
-        self.delivery.ready.notified().await;
-    }
-    pub(super) fn backpressured(&self) -> bool {
-        self.delivery
-            .pending
-            .lock()
-            .expect("UI delivery lock")
-            .critical_len()
-            >= ADMISSION_LIMIT
-    }
-    pub(super) fn pending(&self) -> bool {
-        let q = self.delivery.pending.lock().expect("UI delivery lock");
-        !q.is_empty()
-    }
-    pub(super) fn closed(&self) -> bool {
-        self.delivery.closed.load(Ordering::Relaxed)
-    }
-    pub(super) async fn finish(
-        &self,
-        actions: &mut shellboy_tui::action_channel::ActionReceiver<
-            crate::client_operation::ClientOperation,
-        >,
-        result: Result<(), ApiError>,
-    ) -> Result<(), ApiError> {
-        if result.as_ref().err().is_some_and(|error| {
-            error
-                .details
-                .as_ref()
-                .is_some_and(|details| details["forced_shutdown"] == true)
-        }) {
-            return result;
-        }
-        if self.drain(actions).await {
-            return Err(ApiError::new(
-                ErrorCode::InvalidState,
-                "Forced shutdown while UI delivery was pending",
-            )
-            .details(serde_json::json!({"forced_shutdown": true})));
-        }
-        result
-    }
-    async fn drain(
-        &self,
-        actions: &mut shellboy_tui::action_channel::ActionReceiver<
-            crate::client_operation::ClientOperation,
-        >,
-    ) -> bool {
-        while self.pending() && !self.closed() {
-            self.flush();
-            if !self.pending() || self.closed() {
-                break;
-            }
-            tokio::select! {
-                _=tokio::time::sleep(Duration::from_millis(5))=>{},
-                action=shellboy_tui::action_channel::recv_with_admission(actions, false)=> {
-                    if matches!(action,Some(UiAction::ForceQuit)) {return true;}
-                    if action.is_none() {return true;}
-                }
-            }
-        }
-        false
-    }
-    pub(super) fn flush(&self) {
-        let mut q = self.delivery.pending.lock().expect("UI delivery lock");
-        q.flush(&self.delivery.raw, &self.delivery.closed);
-    }
-}
-impl UpdateTarget<ApiError, ContentFilterFacts> for BufferedUpdates {
-    fn flush_pending(&self) {
-        self.flush();
-    }
-    #[allow(clippy::result_large_err)] // Preserve ownership on bounded-channel rejection, without allocation.
-    fn try_send(
-        &self,
-        value: UiUpdate<ApiError, ContentFilterFacts>,
-    ) -> Result<(), std::sync::mpsc::TrySendError<UiUpdate<ApiError, ContentFilterFacts>>> {
-        use std::sync::mpsc::TrySendError;
-        #[cfg(test)]
-        let _observed_attempt = {
-            struct WakeOnReturn<'a>(&'a tokio::sync::Notify);
-            impl Drop for WakeOnReturn<'_> {
-                fn drop(&mut self) {
-                    self.0.notify_waiters();
-                }
-            }
-            WakeOnReturn(&self.delivery.observed_attempt)
-        };
-        if self.closed() {
-            return Err(TrySendError::Disconnected(value));
-        }
-        let mut q = self.delivery.pending.lock().expect("UI delivery lock");
-        q.try_send(
-            &self.delivery.raw,
-            &self.delivery.closed,
-            &self.delivery.ready,
-            self.worker,
-            value,
+    if updates.drain(actions).await {
+        return Err(ApiError::new(
+            ErrorCode::InvalidState,
+            "Forced shutdown while UI delivery was pending",
         )
+        .details(serde_json::json!({"forced_shutdown": true})));
     }
+    result
 }
-
 #[cfg(test)]
 type TestUpdate = UiUpdate<ApiError, ContentFilterFacts>;
 
@@ -262,11 +115,10 @@ mod tests {
                     .is_none()
             );
         }
-        {
-            let pending = updates.delivery.pending.lock().unwrap();
+        updates.inspect_pending(|pending| {
             assert!(pending.critical_len() == 0);
             assert_eq!(pending.latest_values().len(), 2);
-        }
+        });
         rx.recv().unwrap();
         updates.flush_pending();
         assert!(matches!(
@@ -464,7 +316,7 @@ mod tests {
         // No UI receiver has read a single update. Cancellation is real durable
         // control work, not just acceptance into the reserved action mailbox.
         assert_eq!(
-            observer.delivery.pending.lock().unwrap().critical_len(),
+            observer.inspect_pending(|pending| pending.critical_len()),
             CRITICAL_LIMIT
         );
         // Keep the workload below owner IPC capacity: this witness saturates
@@ -511,7 +363,7 @@ mod tests {
         let mut changes = events(None, vec![]).await;
         crate::test_watchdog::watchdog("real frontend cancel quit and one force survive full reserve and retained batch", async {
             loop {
-                let attempted=observer.delivery.observed_attempt.notified();
+                let attempted=observer.observed_attempt().notified();
                 tokio::pin!(attempted);
                 attempted.as_mut().enable();
                 let saved: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM draft WHERE id='closing-draft' AND revision=99)", [], |r| r.get(0)).unwrap();
@@ -535,16 +387,11 @@ mod tests {
             "real frontend cancel quit and one force survive full reserve and retained batch",
             async {
                 loop {
-                    let attempted = observer.delivery.observed_attempt.notified();
+                    let attempted = observer.observed_attempt().notified();
                     tokio::pin!(attempted);
                     attempted.as_mut().enable();
-                    if observer
-                        .delivery
-                        .pending
-                        .lock()
-                        .unwrap()
-                        .latest_values()
-                        .any(|value| {
+                    if observer.inspect_pending(|pending| {
+                        pending.latest_values().any(|value| {
                             matches!(
                                 value,
                                 UiUpdate::ShutdownProgress {
@@ -553,7 +400,7 @@ mod tests {
                                 }
                             )
                         })
-                    {
+                    }) {
                         break;
                     }
                     assert!(
@@ -611,7 +458,7 @@ mod tests {
             .unwrap_err();
             assert_eq!(error.details.unwrap()["forced_shutdown"], true);
             assert_eq!(
-                out.delivery.pending.lock().unwrap().critical_len(),
+                out.inspect_pending(|pending| pending.critical_len()),
                 CRITICAL_LIMIT
             );
         }
@@ -684,7 +531,7 @@ mod tests {
         } = receipt_startup();
         batch.drain(&mut pending, &out);
         assert_eq!(
-            out.delivery.pending.lock().unwrap().critical_len(),
+            out.inspect_pending(|pending| pending.critical_len()),
             CRITICAL_LIMIT
         );
         assert!(batch.active());
@@ -780,7 +627,7 @@ mod tests {
             );
         }
         assert_eq!(
-            out.delivery.pending.lock().unwrap().latest_values().len(),
+            out.inspect_pending(|pending| pending.latest_values().len()),
             1
         );
         for n in 0..CRITICAL_LIMIT {
@@ -983,7 +830,7 @@ mod tests {
                 std::future::pending(),
             )
             .await;
-            worker.finish(&mut receiver, result).await
+            finish(&worker, &mut receiver, result).await
         });
         // The first tick enables force. Observe it through the bounded shared
         // outbox without freeing any raw UI capacity or sending a second force.
@@ -991,13 +838,8 @@ mod tests {
             "accepted force at full reserve never waits for ui or second force",
             async {
                 loop {
-                    if out
-                        .delivery
-                        .pending
-                        .lock()
-                        .unwrap()
-                        .latest_values()
-                        .any(|value| {
+                    if out.inspect_pending(|pending| {
+                        pending.latest_values().any(|value| {
                             matches!(
                                 value,
                                 UiUpdate::ShutdownProgress {
@@ -1006,7 +848,7 @@ mod tests {
                                 }
                             )
                         })
-                    {
+                    }) {
                         break;
                     }
                     tokio::time::sleep(Duration::from_millis(1)).await;
@@ -1026,7 +868,7 @@ mod tests {
         .unwrap_err();
         assert_eq!(error.details.unwrap()["forced_shutdown"], true);
         assert_eq!(
-            out.delivery.pending.lock().unwrap().critical_len(),
+            out.inspect_pending(|pending| pending.critical_len()),
             CRITICAL_LIMIT
         );
     }
@@ -1086,13 +928,8 @@ mod tests {
             "shutdown progress wakes delivery and enables one force after ui backpressure",
             async {
                 loop {
-                    if out
-                        .delivery
-                        .pending
-                        .lock()
-                        .unwrap()
-                        .latest_values()
-                        .any(|value| {
+                    if out.inspect_pending(|pending| {
+                        pending.latest_values().any(|value| {
                             matches!(
                                 value,
                                 UiUpdate::ShutdownProgress {
@@ -1101,7 +938,7 @@ mod tests {
                                 }
                             )
                         })
-                    {
+                    }) {
                         break;
                     }
                     tokio::time::sleep(Duration::from_millis(1)).await;

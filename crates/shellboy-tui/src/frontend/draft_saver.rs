@@ -186,7 +186,7 @@ impl DraftSaver {
     pub(super) fn pump_delivery(
         &mut self,
         failure: &mut Option<String>,
-        updates: &BufferedUpdates,
+        updates: &BufferedUpdates<ApiError, ContentFilterFacts>,
     ) {
         if failure.is_none() {
             *failure = self.pump();
