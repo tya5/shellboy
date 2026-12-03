@@ -112,8 +112,8 @@ mod tests {
             text: "saved before deletion".into(),
             ..Default::default()
         };
-        save_draft(
-            &selected_owner(&control),
+        Native::save_draft(
+            selected_owner(&control),
             "thread".into(),
             draft.clone(),
             ViewAnchor::default(),
@@ -186,8 +186,8 @@ mod tests {
         late.revision += 1;
         late.text = "must never return".into();
         assert_eq!(
-            save_draft(
-                &selected_owner(&control),
+            Native::save_draft(
+                selected_owner(&control),
                 "thread".into(),
                 late,
                 ViewAnchor::default(),
@@ -231,8 +231,8 @@ mod tests {
     async fn failed_saved_view_cleanup_rolls_back_thread_deletion_and_draft_cleanup() {
         let (root, owner, control, server) = crate::frontend::control_tests::fixture().await;
         let client = selected_owner(&control);
-        save_draft(
-            &client,
+        Native::save_draft(
+            client,
             "thread".into(),
             DraftSnapshot {
                 draft_id: "preserved-draft".into(),
