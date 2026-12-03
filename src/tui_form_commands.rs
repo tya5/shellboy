@@ -1,7 +1,7 @@
 use super::*;
 
 impl Form {
-    fn new(operation: OpKind, c: &Context) -> Self {
+    pub(super) fn new(operation: OpKind, c: &Context) -> Self {
         use Kind::*;
         let f = |name, label, value, kind| Field::new(name, label, value, kind);
         let thread = || f("thread", "会話ID", c.thread.clone(), Text);
@@ -1113,7 +1113,7 @@ impl Form {
             reader: std::cell::RefCell::new(popup::Reader::default()),
         }
     }
-    fn value(&self, name: &str) -> Result<&str, String> {
+    pub(super) fn value(&self, name: &str) -> Result<&str, String> {
         self.fields
             .iter()
             .find(|field| field.name == name)
@@ -1127,17 +1127,20 @@ impl Form {
                 }
             })
     }
-    fn optional(&self, name: &str) -> Result<Option<String>, String> {
+    pub(super) fn optional(&self, name: &str) -> Result<Option<String>, String> {
         let value = self.value(name)?;
         Ok((!value.is_empty()).then(|| value.to_owned()))
     }
-    fn number<T: std::str::FromStr>(&self, name: &str) -> Result<T, String> {
+    pub(super) fn number<T: std::str::FromStr>(&self, name: &str) -> Result<T, String> {
         self.value(name)?.parse().map_err(|_| match self.language {
             UiLanguage::Ja => format!("{name}: 正の数値を入力してください"),
             UiLanguage::En => format!("{name}: Enter a positive number"),
         })
     }
-    fn optional_number<T: std::str::FromStr>(&self, name: &str) -> Result<Option<T>, String> {
+    pub(super) fn optional_number<T: std::str::FromStr>(
+        &self,
+        name: &str,
+    ) -> Result<Option<T>, String> {
         self.optional(name)?
             .map(|value| {
                 value.parse().map_err(|_| match self.language {
@@ -1147,13 +1150,13 @@ impl Form {
             })
             .transpose()
     }
-    fn boolean(&self, name: &str) -> Result<bool, String> {
+    pub(super) fn boolean(&self, name: &str) -> Result<bool, String> {
         self.value(name)?.parse().map_err(|_| match self.language {
             UiLanguage::Ja => format!("{name}: true / false を選択してください"),
             UiLanguage::En => format!("{name}: Select true or false"),
         })
     }
-    fn path(&self, name: &str, cwd: &Path) -> Result<Option<String>, String> {
+    pub(super) fn path(&self, name: &str, cwd: &Path) -> Result<Option<String>, String> {
         self.optional(name)?
             .map(|value| {
                 let path = crate::input_path::relative_to(Path::new(&value), cwd);
@@ -1166,7 +1169,7 @@ impl Form {
             .transpose()
     }
 
-    fn target_path(&self, name: &str, cwd: &Path) -> Result<Option<String>, String> {
+    pub(super) fn target_path(&self, name: &str, cwd: &Path) -> Result<Option<String>, String> {
         // Check representability locally, but leave relative resolution to Control:
         // this form may target a Thread other than the currently displayed one.
         self.path(name, cwd)?;
@@ -1174,7 +1177,7 @@ impl Form {
     }
 
     /// Optional text where `none` becomes the empty string that clears the saved value.
-    fn clearable(&self, name: &str) -> Result<Option<String>, String> {
+    pub(super) fn clearable(&self, name: &str) -> Result<Option<String>, String> {
         Ok(self.optional(name)?.map(|value| {
             if value == "none" {
                 String::new()
@@ -1183,10 +1186,10 @@ impl Form {
             }
         }))
     }
-    fn effort(&self) -> Result<Option<String>, String> {
+    pub(super) fn effort(&self) -> Result<Option<String>, String> {
         self.clearable("effort")
     }
-    fn condition(&self) -> Result<WaitCondition, String> {
+    pub(super) fn condition(&self) -> Result<WaitCondition, String> {
         let id = self.value("target")?.to_owned();
         if id.is_empty() {
             return Err(local!(
@@ -1222,7 +1225,7 @@ impl Form {
             }
         })
     }
-    fn owned(&self, name: &str) -> Result<String, String> {
+    pub(super) fn owned(&self, name: &str) -> Result<String, String> {
         Ok(self.value(name)?.to_owned())
     }
     fn thread_target(&self) -> Result<ThreadTarget, String> {
@@ -1287,7 +1290,7 @@ impl Form {
             ),
         })
     }
-    fn invocation(&self, cwd: &Path) -> Result<Outcome, String> {
+    pub(super) fn invocation(&self, cwd: &Path) -> Result<Outcome, String> {
         match self.build {
             FormBuilder::Owner(_) => self.command(cwd).map(Outcome::Execute),
             FormBuilder::Client(build) => {
@@ -1309,7 +1312,7 @@ impl Form {
             }
         }
     }
-    fn command(&self, cwd: &Path) -> Result<Command, String> {
+    pub(super) fn command(&self, cwd: &Path) -> Result<Command, String> {
         let FormBuilder::Owner(build) = self.build else {
             return Err(local!(
                 self.language,
