@@ -11,7 +11,7 @@ use crate::{
 
 type ClientBuilder = fn(&command_builders::Input<'_>, &Path) -> Result<ClientOperation, String>;
 
-pub(super) fn new(operation: OpKind, c: &Context) -> Form {
+pub(super) fn definition(operation: OpKind, c: &Context) -> (Vec<Field>, FormBuilder) {
     use Kind::*;
     let f = |name, label, value: &str, kind| Field::new(name, label, value, kind);
     let db = || f("db", "独立RAG DB（空=起動時data-dir/rag.db）", "", Text);
@@ -499,24 +499,11 @@ pub(super) fn new(operation: OpKind, c: &Context) -> Form {
         ),
         // This branch builds the actual owner form; it never returns a client
         // stub or attempts a terminal/subprocess fallback.
-        _ => return Form::new(operation, c),
+        _ => return command_builders::definition(operation, c),
     };
-    Form {
-        language: UiLanguage::Ja,
-        operation,
-        fields,
-        build: FormBuilder::Client(build),
-        selected: 0,
-        conditions: Vec::new(),
-        error: None,
-        follows_current: false,
-        help: false,
-        help_scroll: std::cell::Cell::new(0),
-        help_page: std::cell::Cell::new(1),
-        client_confirmation: None,
-        reader: std::cell::RefCell::new(popup::Reader::default()),
-    }
+    (fields, FormBuilder::Client(build))
 }
+
 fn required(form: &command_builders::Input<'_>, name: &str) -> Result<String, String> {
     let value = form.value(name)?;
     if value.is_empty() {
