@@ -6,7 +6,7 @@ use crate::shared::operations::{DefaultOrigin, Effect, FieldId, OperationId};
 use crate::tui_catalogue_text::operation_for;
 use shellboy_protocol::activity::ActivityPhase;
 use shellboy_protocol::startup::UiLanguage;
-use shellboy_tui::operation_kind::OpKind;
+use shellboy_tui::operation_kind::{FormInput, OpKind};
 mod client_forms;
 #[path = "../../../../src/tui_form_commands.rs"]
 mod command_builders;
@@ -217,11 +217,11 @@ pub(super) struct Operations {
     #[cfg(test)]
     row_builds: std::cell::Cell<usize>,
 }
-type BuildCommand = fn(&Form, &Path) -> Result<Command, String>;
+type BuildCommand = fn(&command_builders::Input<'_>, &Path) -> Result<Command, String>;
 #[derive(Clone, Copy)]
 enum FormBuilder {
     Owner(BuildCommand),
-    Client(fn(&Form, &Path) -> Result<ClientOperation, String>),
+    Client(fn(&command_builders::Input<'_>, &Path) -> Result<ClientOperation, String>),
 }
 
 struct Form {
@@ -962,7 +962,7 @@ fn english_field_label(label: &str) -> &str {
 }
 
 /// Comma-separated tags typed in one line; CLI and wire accept any tag text.
-fn comma_list(form: &Form, name: &str) -> Result<Vec<String>, String> {
+fn comma_list(form: &command_builders::Input<'_>, name: &str) -> Result<Vec<String>, String> {
     Ok(form
         .value(name)?
         .split(',')

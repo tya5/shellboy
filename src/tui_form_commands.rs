@@ -761,7 +761,7 @@ impl Form {
                 ],
                 |form, _cwd| {
                     Ok({
-                        let mut conditions = form.conditions.clone();
+                        let mut conditions = form.conditions.to_vec();
                         if !form.value("target")?.is_empty() {
                             if conditions.len() >= 64 {
                                 return Err(local!(
@@ -1262,18 +1262,88 @@ impl Form {
         }
     }
     pub(super) fn value(&self, name: &str) -> Result<&str, String> {
-        self.fields
+        field_value(
+            self.fields
+                .iter()
+                .map(|field| (field.name, field.value.as_str())),
+            self.language,
+            name,
+        )
+    }
+    #[cfg(test)]
+    pub(super) fn optional(&self, name: &str) -> Result<Option<String>, String> {
+        let value = self.value(name)?;
+        Ok((!value.is_empty()).then(|| value.to_owned()))
+    }
+    pub(super) fn boolean(&self, name: &str) -> Result<bool, String> {
+        boolean(self.value(name)?, self.language, name)
+    }
+    pub(super) fn condition(&self) -> Result<WaitCondition, String> {
+        self.with_build_input(Path::new(""), |input| input.condition())
+    }
+    fn with_build_input<T>(&self, cwd: &Path, build: impl FnOnce(&Input<'_>) -> T) -> T {
+        let fields = self
+            .fields
             .iter()
-            .find(|field| field.name == name)
-            .map(|field| field.value.as_str())
-            .ok_or_else(|| match self.language {
-                UiLanguage::Ja => {
-                    format!("必要な入力欄（{name}）が見つかりません。操作は送信していません")
+            .map(|field| (field.name, field.value.as_str()))
+            .collect::<Vec<_>>();
+        build(&Input(FormInput {
+            operation: self.operation,
+            language: self.language,
+            fields: &fields,
+            conditions: &self.conditions,
+            cwd,
+        }))
+    }
+    pub(super) fn invocation(&self, cwd: &Path) -> Result<Outcome, String> {
+        match self.build {
+            FormBuilder::Owner(_) => self.command(cwd).map(Outcome::Execute),
+            FormBuilder::Client(build) => {
+                if self
+                    .fields
+                    .iter()
+                    .map(|field| field.value.len())
+                    .sum::<usize>()
+                    > 1024 * 1024
+                {
+                    return Err(local!(
+                        self.language,
+                        "フォームの入力合計は1MiBまでです。本文ファイル入力も利用できます",
+                        "Total form input is limited to 1 MiB. A text file can also be used."
+                    )
+                    .into());
                 }
-                UiLanguage::En => {
-                    format!("Required field {name} is missing. The operation was not submitted.")
-                }
-            })
+                self.with_build_input(cwd, |input| build(input, input.cwd))
+                    .map(Outcome::Client)
+            }
+        }
+    }
+    pub(super) fn command(&self, cwd: &Path) -> Result<Command, String> {
+        let FormBuilder::Owner(build) = self.build else {
+            return Err(local!(
+                self.language,
+                "この操作は独立クライアントとして実行します",
+                "This operation runs as a standalone client"
+            )
+            .into());
+        };
+        let command = self.with_build_input(cwd, |input| build(input, input.cwd))?;
+        command.validate().map_err(|e| e.to_string())?;
+        Ok(command)
+    }
+}
+
+/// Core validation helpers over the borrowed production projection.
+pub(super) struct Input<'a>(FormInput<'a>);
+impl<'a> std::ops::Deref for Input<'a> {
+    type Target = FormInput<'a>;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl Input<'_> {
+    pub(super) fn value(&self, name: &str) -> Result<&str, String> {
+        field_value(self.fields.iter().copied(), self.language, name)
     }
     pub(super) fn optional(&self, name: &str) -> Result<Option<String>, String> {
         let value = self.value(name)?;
@@ -1299,10 +1369,7 @@ impl Form {
             .transpose()
     }
     pub(super) fn boolean(&self, name: &str) -> Result<bool, String> {
-        self.value(name)?.parse().map_err(|_| match self.language {
-            UiLanguage::Ja => format!("{name}: true / false を選択してください"),
-            UiLanguage::En => format!("{name}: Select true or false"),
-        })
+        boolean(self.value(name)?, self.language, name)
     }
     pub(super) fn path(&self, name: &str, cwd: &Path) -> Result<Option<String>, String> {
         self.optional(name)?
@@ -1438,39 +1505,27 @@ impl Form {
             ),
         })
     }
-    pub(super) fn invocation(&self, cwd: &Path) -> Result<Outcome, String> {
-        match self.build {
-            FormBuilder::Owner(_) => self.command(cwd).map(Outcome::Execute),
-            FormBuilder::Client(build) => {
-                if self
-                    .fields
-                    .iter()
-                    .map(|field| field.value.len())
-                    .sum::<usize>()
-                    > 1024 * 1024
-                {
-                    return Err(local!(
-                        self.language,
-                        "フォームの入力合計は1MiBまでです。本文ファイル入力も利用できます",
-                        "Total form input is limited to 1 MiB. A text file can also be used."
-                    )
-                    .into());
-                }
-                build(self, cwd).map(Outcome::Client)
+}
+fn field_value<'a>(
+    mut fields: impl Iterator<Item = (&'static str, &'a str)>,
+    language: UiLanguage,
+    name: &str,
+) -> Result<&'a str, String> {
+    fields
+        .find(|field| field.0 == name)
+        .map(|field| field.1)
+        .ok_or_else(|| match language {
+            UiLanguage::Ja => {
+                format!("必要な入力欄（{name}）が見つかりません。操作は送信していません")
             }
-        }
-    }
-    pub(super) fn command(&self, cwd: &Path) -> Result<Command, String> {
-        let FormBuilder::Owner(build) = self.build else {
-            return Err(local!(
-                self.language,
-                "この操作は独立クライアントとして実行します",
-                "This operation runs as a standalone client"
-            )
-            .into());
-        };
-        let command = build(self, cwd)?;
-        command.validate().map_err(|e| e.to_string())?;
-        Ok(command)
-    }
+            UiLanguage::En => {
+                format!("Required field {name} is missing. The operation was not submitted.")
+            }
+        })
+}
+fn boolean(value: &str, language: UiLanguage, name: &str) -> Result<bool, String> {
+    value.parse().map_err(|_| match language {
+        UiLanguage::Ja => format!("{name}: true / false を選択してください"),
+        UiLanguage::En => format!("{name}: Select true or false"),
+    })
 }
