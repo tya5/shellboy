@@ -101,8 +101,7 @@ fn wait_inner<T>(
         stopping: cancel.is_cancelled(),
         ..Default::default()
     };
-    let mut drawn = None;
-    let mut animation = shellboy_tui::animation::Animation::new(start);
+    let mut frames = startup_paint::Frames::new(start);
     let mut ready = None;
     loop {
         if let Some(termination) = termination {
@@ -155,62 +154,22 @@ fn wait_inner<T>(
             screen.migration = progress.migration;
             let palette =
                 crate::tui_host::detect_palette(shellboy_protocol::startup::PaletteMode::Dark);
-            let now = Instant::now();
-            let demand = shellboy_tui::animation::MotionDemand {
-                footer: shellboy_protocol::activity::ActivityPhase::Idle,
-                spinner: true,
-                blink: progress
-                    .migration
-                    .and_then(|_| palette.live_work_dim().map(|_| start)),
-            };
-            animation.tick_demand(
-                now,
-                demand,
-                true,
-                10,
-                screen.motion == crate::shared::startup::MotionMode::On,
-            );
-            screen.blink_dim = animation.blink_dim(now);
-            let stage = progress.stage;
-            let tick = if screen.error.is_some()
-                || screen.motion == crate::shared::startup::MotionMode::Off
-            {
-                0
-            } else {
-                (start.elapsed().as_millis() / 100) as usize
-            };
-            let signature = (
-                stage,
-                screen.language,
-                screen.elapsed_seconds,
-                screen.migration,
-                screen.blink_dim,
+            let (blink_dim, tick) = frames.advance(progress, palette, screen.error.is_some());
+            screen.blink_dim = blink_dim;
+            frames.draw_if_changed(
+                &mut session.inner,
+                progress.stage,
                 tick,
-                screen.stopping,
-                screen.ignored_input,
-                screen.error.is_some(),
-            );
-            if drawn != Some(signature) {
-                let snapshot = &session.inner.link_snapshot;
-                session.inner.terminal.draw(|frame| {
-                    startup_paint::render(
-                        frame,
-                        screen.paint(),
-                        stage,
-                        tick,
-                        paint_palette,
-                        snapshot,
-                    )
-                })?;
-                drawn = Some(signature);
-            }
+                screen.paint(),
+                paint_palette,
+            )?;
             let event = session.poll_input(Duration::from_millis(25))?;
             if session.inner.capabilities.take_changed() {
-                drawn = None;
+                frames.invalidate();
             }
             if let Some(event) = event {
                 if matches!(event, Event::Resize(..)) {
-                    drawn = None;
+                    frames.invalidate();
                 }
                 if screen.event(event, cancel) {
                     return Ok(true);
