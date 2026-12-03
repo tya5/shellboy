@@ -2193,7 +2193,7 @@ mod paired_message_tests {
     #[test]
     fn catalogue_display_preserves_separator_when_terminal_measures_one_cell() {
         for (observed, separator) in [(Some(1), " · "), (Some(2), " | "), (None, " | ")] {
-            shellboy_tui::ui::text_width::set_terminal_width(observed);
+            shellboy_tui::text_width::set_terminal_width(observed);
             for language in [UiLanguage::Ja, UiLanguage::En] {
                 let label =
                     crate::tui_catalogue_text::catalogue_label(OperationId::ConfigInit, language);
@@ -2203,7 +2203,7 @@ mod paired_message_tests {
                 );
             }
         }
-        shellboy_tui::ui::text_width::clear_terminal_width();
+        shellboy_tui::text_width::clear_terminal_width();
     }
 
     #[test]
