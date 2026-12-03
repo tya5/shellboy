@@ -1772,7 +1772,12 @@ impl ThreadView {
     ) -> bool {
         let position = attachment.position.unwrap_or(self.draft.cursor);
         if !self.draft.text.is_char_boundary(position)
-            || self.draft.text.len().saturating_add(draft::MARKER.len()) > limit
+            || self
+                .draft
+                .text
+                .len()
+                .saturating_add(shellboy_tui::draft_editor::MARKER.len())
+                > limit
         {
             self.status = super::i18n::local!(
                 self.language,
