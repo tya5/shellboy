@@ -767,7 +767,7 @@ mod tests {
     use ratatui::{Terminal, backend::TestBackend};
     fn fixture() -> UiState {
         let mut config = Config::default();
-        config.ui.language = crate::shared::startup::UiLanguage::Ja;
+        config.ui.language = shellboy_protocol::startup::UiLanguage::Ja;
         let mut ui = UiState::new(&config, std::env::temp_dir());
         ui.select_thread("thread".into());
         ui.apply(UiUpdate::History {
@@ -932,8 +932,8 @@ mod tests {
     #[test]
     fn single_notice_enter_and_copy_target_original_in_both_languages() {
         for language in [
-            crate::shared::startup::UiLanguage::Ja,
-            crate::shared::startup::UiLanguage::En,
+            shellboy_protocol::startup::UiLanguage::Ja,
+            shellboy_protocol::startup::UiLanguage::En,
         ] {
             let mut ui = fixture();
             ui.config.ui.language = language;
@@ -1067,7 +1067,7 @@ mod tests {
         );
     }
 
-    fn branch_ui(language: crate::shared::startup::UiLanguage) -> UiState {
+    fn branch_ui(language: shellboy_protocol::startup::UiLanguage) -> UiState {
         use shellboy_tui::presentation::branch_marker::{Alt, BranchMarker};
         let mut config = Config::default();
         config.ui.language = language;
@@ -1121,7 +1121,7 @@ mod tests {
     }
     #[test]
     fn branch_marker_row_follows_the_arrow_keys_and_enter_opens_the_previewed_thread() {
-        use crate::shared::startup::UiLanguage;
+        use shellboy_protocol::startup::UiLanguage;
         // Wide characters leave continuation cells; compare without spaces.
         let squash = |text: String| text.replace(['\n', '\u{a0}', ' '], "");
         for (language, current, branch) in [
@@ -1182,7 +1182,7 @@ mod tests {
     }
     #[test]
     fn enter_on_the_followed_alternative_keeps_its_usual_meaning() {
-        let mut ui = branch_ui(crate::shared::startup::UiLanguage::En);
+        let mut ui = branch_ui(shellboy_protocol::startup::UiLanguage::En);
         key(&mut ui, KeyCode::Tab);
         let before = ui.view().thread_id.clone();
         key(&mut ui, KeyCode::Enter);
@@ -1199,7 +1199,7 @@ mod tests {
     }
     #[test]
     fn previewing_changes_the_render_stamp_so_cached_rows_are_rebuilt() {
-        let mut ui = branch_ui(crate::shared::startup::UiLanguage::En);
+        let mut ui = branch_ui(shellboy_protocol::startup::UiLanguage::En);
         ui.active_view_mut().nodes_mut_for_test()[0]
             .presentation
             .projection_stamp = Some([7; 32]);
@@ -1727,7 +1727,7 @@ mod heading_focus_tests {
                     assert_ne!(
                         palette.history_focus().bg,
                         palette
-                            .user_band(crate::shared::input_source::InputSource::Human)
+                            .user_band(shellboy_protocol::input_source::InputSource::Human)
                             .bg
                     );
                 }

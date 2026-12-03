@@ -5,7 +5,7 @@ use crate::client_operation::ClientOperation;
 use crate::protocol::ApiError;
 #[cfg(test)]
 use crate::shared::content_filter::ContentFilterFacts;
-use crate::shared::startup::UiLanguage;
+use shellboy_protocol::startup::UiLanguage;
 #[cfg(test)]
 use shellboy_tui::queue_model::PendingMessage;
 use shellboy_tui::queue_model::PendingMessages;

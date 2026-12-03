@@ -31,7 +31,7 @@ fn retry_display_keeps_billing_consequence_before_optional_counts_and_preserves_
 }
 #[test]
 fn quota_summary_keeps_provider_reset_timestamp_window_and_raw_message() {
-    use crate::shared::usage_limit::{LimitKind, UsageLimit};
+    use shellboy_protocol::usage_limit::{LimitKind, UsageLimit};
     for kind in [LimitKind::UsageLimitReached, LimitKind::RateLimitRetryAfter] {
         for window in [None, Some(1), Some(60)] {
             let recovery = shellboy_tui::activity_model::RecoverySnapshot::<

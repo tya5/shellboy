@@ -436,7 +436,7 @@ mod tests {
     #[test]
     fn motion_off_freezes_every_region_on_static_marks() {
         let mut config = Config::default();
-        config.ui.motion = crate::shared::startup::MotionMode::Off;
+        config.ui.motion = shellboy_protocol::startup::MotionMode::Off;
         let mut ui = running_ui(&config, false);
         let now = Instant::now();
         for tick in 0..=100u64 {
@@ -458,7 +458,7 @@ mod tests {
         assert!(crate::config::Config::parse("[ui]\nmotion='slow'").is_err());
         assert_eq!(
             Config::default().ui.motion,
-            crate::shared::startup::MotionMode::On
+            shellboy_protocol::startup::MotionMode::On
         );
     }
 }

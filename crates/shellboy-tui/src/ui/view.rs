@@ -17,7 +17,7 @@ pub(super) use navigation::{NavEvent, ReadEvent};
 
 #[derive(Debug)]
 pub struct ThreadView {
-    pub(super) language: crate::shared::startup::UiLanguage,
+    pub(super) language: shellboy_protocol::startup::UiLanguage,
     pub(super) palette: theme::Palette,
     pub(super) describe_calls: bool,
     pub(super) items: history_items::ItemState,
@@ -801,8 +801,10 @@ impl ThreadView {
                 Ok(error) => {
                     let message = crate::config_setup::tui_error(&error);
                     match self.language {
-                        crate::shared::startup::UiLanguage::Ja => format!("復旧待ち: {message}"),
-                        crate::shared::startup::UiLanguage::En => {
+                        shellboy_protocol::startup::UiLanguage::Ja => {
+                            format!("復旧待ち: {message}")
+                        }
+                        shellboy_protocol::startup::UiLanguage::En => {
                             format!("Recovery pending: {message}")
                         }
                     }
@@ -1695,7 +1697,7 @@ impl ThreadView {
                 self.status.push_str(": ");
                 self.status.push_str(message);
             }
-        } else if self.language == crate::shared::startup::UiLanguage::En {
+        } else if self.language == shellboy_protocol::startup::UiLanguage::En {
             self.status = receipt_english(&status, revision, message.as_deref(), retained);
         } else {
             self.status = format!(
@@ -1779,8 +1781,8 @@ impl ThreadView {
             self.draft.insert_attachment(attachment, position);
             self.draft.revision += 1;
             self.status = match self.language {
-                crate::shared::startup::UiLanguage::Ja => "画像を添付しました",
-                crate::shared::startup::UiLanguage::En => "Image attached",
+                shellboy_protocol::startup::UiLanguage::Ja => "画像を添付しました",
+                shellboy_protocol::startup::UiLanguage::En => "Image attached",
             }
             .into();
             true
@@ -2138,34 +2140,37 @@ mod owner_tests {
     #[test]
     fn language_follows_config_for_new_views_and_separates_render_caches() {
         let mut config = Config::default();
-        config.ui.language = crate::shared::startup::UiLanguage::Ja;
+        config.ui.language = shellboy_protocol::startup::UiLanguage::Ja;
         let mut state = UiState::new(&config, std::env::temp_dir());
         assert_eq!(
             state.view().language,
-            crate::shared::startup::UiLanguage::Ja
+            shellboy_protocol::startup::UiLanguage::Ja
         );
         let whole_ja = history_layout_key("owner", state.view(), 80, 20);
         let unit_ja = render_unit_key(state.view(), 0, 0, 80, &[]).unwrap();
         state.new_chat();
         assert_eq!(
             state.view().language,
-            crate::shared::startup::UiLanguage::Ja
+            shellboy_protocol::startup::UiLanguage::Ja
         );
         state.select_thread("saved-thread".into());
         assert_eq!(
             state.view().language,
-            crate::shared::startup::UiLanguage::Ja
+            shellboy_protocol::startup::UiLanguage::Ja
         );
 
         let mut english = ThreadView::new(&Config::default(), std::env::temp_dir());
-        english.language = crate::shared::startup::UiLanguage::Ja;
+        english.language = shellboy_protocol::startup::UiLanguage::Ja;
         let whole_same = history_layout_key("owner", &english, 80, 20);
         let unit_same = render_unit_key(&english, 0, 0, 80, &[]).unwrap();
-        english.language = crate::shared::startup::UiLanguage::En;
+        english.language = shellboy_protocol::startup::UiLanguage::En;
         assert_ne!(whole_same, history_layout_key("owner", &english, 80, 20));
         assert_ne!(unit_same, render_unit_key(&english, 0, 0, 80, &[]).unwrap());
-        assert_eq!(whole_ja.language, crate::shared::startup::UiLanguage::Ja);
-        assert_eq!(unit_ja.language, crate::shared::startup::UiLanguage::Ja);
+        assert_eq!(
+            whole_ja.language,
+            shellboy_protocol::startup::UiLanguage::Ja
+        );
+        assert_eq!(unit_ja.language, shellboy_protocol::startup::UiLanguage::Ja);
     }
 
     #[test]
@@ -3431,8 +3436,11 @@ mod received_tests {
     #[test]
     fn unsaved_conversation_title_follows_language_without_creating_a_thread() {
         for (language, title) in [
-            (crate::shared::startup::UiLanguage::Ja, "新しい会話"),
-            (crate::shared::startup::UiLanguage::En, "New conversation"),
+            (shellboy_protocol::startup::UiLanguage::Ja, "新しい会話"),
+            (
+                shellboy_protocol::startup::UiLanguage::En,
+                "New conversation",
+            ),
         ] {
             let mut config = Config::default();
             config.ui.language = language;
@@ -3444,8 +3452,8 @@ mod received_tests {
 
     #[test]
     fn settled_stream_titles_are_localized_without_changing_raw_text_or_identity() {
-        use crate::shared::startup::UiLanguage::{En, Ja};
         use crate::ui::text_width;
+        use shellboy_protocol::startup::UiLanguage::{En, Ja};
         for language in [Ja, En] {
             for policy in [Some(1), Some(2), None] {
                 text_width::set_terminal_width(policy);
@@ -3495,7 +3503,7 @@ mod received_tests {
     #[test]
     fn terminal_failure_keeps_visible_paid_text_and_fresh_generations_own_saved_previews() {
         let mut config = Config::default();
-        config.ui.language = crate::shared::startup::UiLanguage::Ja;
+        config.ui.language = shellboy_protocol::startup::UiLanguage::Ja;
         let mut ui = UiState::new(&config, std::env::temp_dir());
         ui.select_thread("t".into());
         let generation = ui.view().generation;
@@ -3719,7 +3727,8 @@ pub(super) fn string_vec_bytes(value: &Vec<String>) -> usize {
 pub(super) fn draft_storage(draft: &DraftSnapshot) -> usize {
     draft.draft_id.capacity()
         + draft.text.capacity()
-        + draft.attachments.capacity() * std::mem::size_of::<crate::shared::draft::UiAttachment>()
+        + draft.attachments.capacity()
+            * std::mem::size_of::<shellboy_protocol::draft::UiAttachment>()
         + draft
             .attachments
             .iter()
@@ -3730,7 +3739,7 @@ pub(super) fn draft_storage(draft: &DraftSnapshot) -> usize {
                     + item.state.capacity()
             })
             .sum::<usize>()
-        + draft.folds.capacity() * std::mem::size_of::<crate::shared::draft::PasteFold>()
+        + draft.folds.capacity() * std::mem::size_of::<shellboy_protocol::draft::PasteFold>()
         + draft
             .restored_source
             .as_ref()

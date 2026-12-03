@@ -38,11 +38,11 @@ impl super::UiState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shared::startup::UiLanguage;
     use crate::ui::text_width::UnicodeWidthStr;
     use crate::ui::{UiState, draw};
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
     use ratatui::{Terminal, backend::TestBackend};
+    use shellboy_protocol::startup::UiLanguage;
 
     fn japanese_config() -> Config {
         let mut config = Config::default();

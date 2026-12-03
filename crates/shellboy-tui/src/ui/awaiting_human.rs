@@ -1,9 +1,9 @@
 //! Pending replies for the active Thread, separated by the existing person/model marks.
 use super::*;
 use crate::client_operation::ClientOperation;
-use crate::shared::startup::UiLanguage;
 use crate::ui::text_width::glyphs;
 use ratatui::style::Style;
+use shellboy_protocol::startup::UiLanguage;
 use shellboy_tui::queue_model::ReplyTarget;
 use shellboy_tui::region::{RegionHit, RegionLayout, RegionRow};
 use shellboy_tui::ui_action::UiAction;

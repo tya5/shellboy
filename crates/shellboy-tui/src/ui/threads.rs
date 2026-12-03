@@ -29,7 +29,7 @@ use std::{
 };
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::shared::startup::UiLanguage;
+use shellboy_protocol::startup::UiLanguage;
 use shellboy_tui::thread_patch::ThreadDisplayTime;
 #[derive(Clone, Copy)]
 enum BrowserText {
@@ -1242,7 +1242,7 @@ impl ThreadBrowser {
     }
 
     fn notice_for_language(&self) -> Option<&str> {
-        if self.language == crate::shared::startup::UiLanguage::En {
+        if self.language == shellboy_protocol::startup::UiLanguage::En {
             self.notice_en.as_deref().or(self.notice.as_deref())
         } else {
             self.notice.as_deref()
@@ -1437,7 +1437,7 @@ impl ThreadBrowser {
                     || self.reconfirming_row.as_deref() == Some(row.thread_id.as_str())
                     || (!exhaustive
                         && self.watch.borrow().retains(&row.thread_id)
-                        && crate::shared::thread_filter::matches_filter(
+                        && shellboy_protocol::thread_filter::matches_filter(
                             &row.thread_id,
                             &row.title,
                             &row.cwd,
@@ -1721,10 +1721,19 @@ impl ThreadBrowser {
             }
             accepted = true;
             let known_match = if limited.contains(&id) {
-                crate::shared::thread_filter::matches_filter(&row.thread_id, "", "", &self.filter)
-                    || crate::shared::thread_filter::matches_filter("", "", &row.cwd, &self.filter)
+                shellboy_protocol::thread_filter::matches_filter(
+                    &row.thread_id,
+                    "",
+                    "",
+                    &self.filter,
+                ) || shellboy_protocol::thread_filter::matches_filter(
+                    "",
+                    "",
+                    &row.cwd,
+                    &self.filter,
+                )
             } else {
-                crate::shared::thread_filter::matches_filter(
+                shellboy_protocol::thread_filter::matches_filter(
                     &row.thread_id,
                     &row.title,
                     &row.cwd,
@@ -4500,7 +4509,7 @@ mod tests {
             ) {
                 let prepared = crate::owner_session::initialize(
                     None, Some(data.to_owned()), CancellationToken::new(),
-                    tokio::sync::watch::channel(crate::shared::startup::StartupStage::Configuration).0,
+                    tokio::sync::watch::channel(shellboy_protocol::startup::StartupStage::Configuration).0,
                 ).await.unwrap().unwrap();
                 let instance = prepared.owner.instance_id.clone();
                 prepared.owner.db.call(move |db| {
@@ -5463,13 +5472,13 @@ mod patch_tests {
         let mut browser = ThreadBrowser::default();
         let generation = browser.generation;
         assert!(browser.resync_with_translation(generation, japanese.into(), Some(english.into())));
-        browser.language = crate::shared::startup::UiLanguage::En;
+        browser.language = shellboy_protocol::startup::UiLanguage::En;
         assert_eq!(browser.notice_for_language(), Some(english));
         assert!(browser.notice_for_language().unwrap().is_ascii());
-        browser.language = crate::shared::startup::UiLanguage::Ja;
+        browser.language = shellboy_protocol::startup::UiLanguage::Ja;
         assert_eq!(browser.notice_for_language(), Some(japanese));
         browser.notice("Provider response: 原文維持".into());
-        browser.language = crate::shared::startup::UiLanguage::En;
+        browser.language = shellboy_protocol::startup::UiLanguage::En;
         assert_eq!(
             browser.notice_for_language(),
             Some("Provider response: 原文維持")
