@@ -41,10 +41,14 @@ use crate::shared::draft::{DraftSnapshot, EditRequestTarget, PasteFold, UiAttach
 mod help;
 mod history_interaction;
 mod history_items;
-pub(crate) mod i18n;
 #[cfg(test)]
 pub(crate) use history_items::ItemState as PreviewItemState;
 pub use history_items::{ItemKey, Preview as ToolPreview};
+pub(crate) mod i18n {
+    pub(crate) use shellboy_tui::i18n::{Message, local};
+    #[cfg(test)]
+    include!("i18n_mount.rs");
+}
 mod awaiting_human;
 mod branches;
 mod held_input;
@@ -470,15 +474,7 @@ pub struct CommandSubmission {
     pub draft_id: String,
     pub revision: u64,
 }
-/// Copy extent is UI metadata; original text and core receipts are unchanged.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CopyScope {
-    OriginalPage { has_more: bool },
-    ManagementPage { has_more: bool },
-    Value,
-    Body,
-    CodeBlock { index: usize },
-}
+pub use shellboy_tui::ui_diagnostics::CopyScope;
 #[derive(Clone, Debug)]
 pub struct ToolObservation {
     pub revision: u64,

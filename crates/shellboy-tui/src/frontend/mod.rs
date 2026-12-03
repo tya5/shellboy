@@ -68,7 +68,9 @@ mod window_facts;
 
 use crate::shared::startup::UiLanguage;
 use crate::ui::i18n;
-mod ui_diagnostics;
+use shellboy_tui::ui_diagnostics;
+#[cfg(test)]
+mod ui_diagnostics_mount;
 use crate::{
     attachments::clipboard::{ClipboardAdapter, ClipboardPixels, CopyOutcome},
     config::CopyBackend,
