@@ -10,6 +10,7 @@ pub struct ModelDefaults {
 }
 
 pub trait Host {
+    type ClientOperation;
     type Config;
     type Error;
 

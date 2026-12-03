@@ -8,6 +8,7 @@ use shellboy_tui::host::{Host, ModelDefaults};
 use std::path::Path;
 
 pub(crate) struct Native;
+pub type UiAction = shellboy_tui::ui_action::UiAction<<Native as Host>::ClientOperation>;
 pub(crate) type SelectedOwner<'a> = shellboy_tui::selected_history::Owner<'a, Native>;
 
 pub(crate) type SelectedBrowser<'a> = shellboy_tui::selected_browser::Browser<'a, Native>;
@@ -44,6 +45,7 @@ pub(crate) fn operation_alias_help(
 }
 
 impl Host for Native {
+    type ClientOperation = crate::client_operation::ClientOperation;
     type Config = crate::config::Config;
     type Error = ApiError;
 
