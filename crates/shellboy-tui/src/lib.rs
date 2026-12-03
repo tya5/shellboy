@@ -65,3 +65,6 @@ pub mod watch_page;
 
 #[path = "frontend/management_state.rs"]
 pub mod management_state;
+
+pub mod key_matches;
+pub mod lifecycle;
