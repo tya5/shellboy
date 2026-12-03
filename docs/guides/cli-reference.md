@@ -560,7 +560,9 @@ Common flag: `[--category raw|managed-images|history|index|all]`. Omitted collec
 rotations. The standalone command refuses if the directory lock is held. It
 reports removed paths; on partial failure, the nonzero exit and `io_failed`
 carry `error.details.removed` and per-path `error.details.failures`. The
-current log is kept. Config/credential staging, VACUUM temp, installer scratch,
+current log is kept. A linked logs directory contributes to `log_bytes` but
+not `rotated_log_bytes`; cleanup refuses it. Cleanup also refuses non-UTF-8
+paths before removing files. Config/credential staging, VACUUM temp, installer scratch,
 and installer rollback copies are not removable with this command.
 
 Logical usage, reclaimable bytes, DB/WAL physical size, and SQLite reusable pages differ. GC need not shrink files by the same amount; no automatic VACUUM (explicit `storage vacuum` below). History GC targets unreachable portions after explicit deletion, never surviving conversations by age alone. See [recovery and storage](recovery-and-storage.md).

@@ -113,14 +113,14 @@ pub(super) fn physical_usage(directory: &Path) -> Result<Physical> {
         }
         Ok(total)
     }
-    let (logs, rotated_logs) = crate::storage::logs::usage(&directory.join("logs"))?;
+    let logs_dir = directory.join("logs");
     Ok(Physical {
         db: size(&directory.join("shellboy.db"))?,
         wal: size(&directory.join("shellboy.db-wal"))?,
         managed: files(&directory.join("managed/clipboard"))?
             .saturating_add(files(&directory.join("tmp"))?),
-        logs,
-        rotated_logs,
+        logs: files(&logs_dir)?,
+        rotated_logs: crate::storage::logs::rotated_bytes(&logs_dir)?,
         free: super::disk::volume_free(directory),
     })
 }
@@ -128,6 +128,18 @@ pub(super) fn physical_usage(directory: &Path) -> Result<Physical> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn linked_logs_keep_total_without_counting_rotations() {
+        let root = tempfile::tempdir().unwrap();
+        let target = tempfile::tempdir().unwrap();
+        std::fs::write(target.path().join("shellboy.log.1"), "old").unwrap();
+        std::os::unix::fs::symlink(target.path(), root.path().join("logs")).unwrap();
+        let usage = physical_usage(root.path()).unwrap();
+        assert_eq!(usage.logs, 3);
+        assert_eq!(usage.rotated_logs, 0);
+    }
 
     const HISTORY_REFERENCE_QUERIES: &[&str] = &[
         "SELECT COALESCE(SUM(COALESCE(octet_length(token),0)+COALESCE(octet_length(reason),0)+COALESCE(octet_length(trigger_json),0)+COALESCE(octet_length(closed_spill),0)+COALESCE(octet_length(active_spill),0)+COALESCE(octet_length(closed_summary),0)+COALESCE(octet_length(active_summary),0)+COALESCE(octet_length(failure_json),0)+COALESCE(octet_length(outcome),0)+COALESCE(octet_length(result_json),0)+COALESCE(octet_length(ended_at),0)),0) FROM automatic_compaction",
