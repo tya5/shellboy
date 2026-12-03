@@ -13,6 +13,7 @@ pub mod composer;
 pub mod display_header;
 #[path = "presentation/events.rs"]
 pub mod events;
+pub mod help_page;
 pub mod history_extent;
 pub mod host;
 #[path = "ui/i18n.rs"]
