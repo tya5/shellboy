@@ -2,30 +2,15 @@
 use super::*;
 use crate::protocol::ApiError;
 use crate::shared::content_filter::ContentFilterFacts;
+#[cfg(test)]
+use shellboy_tui::pending_updates::MAIN_RESERVE;
+use shellboy_tui::pending_updates::{ADMISSION_LIMIT, CRITICAL_LIMIT, Pending, WORKER_LIMIT};
 use shellboy_tui::ui_action::UiAction;
 use shellboy_tui::ui_update::UiUpdate;
-use std::{
-    collections::{BTreeMap, VecDeque},
-    sync::{
-        Mutex,
-        atomic::{AtomicBool, Ordering},
-    },
+use std::sync::{
+    Mutex,
+    atomic::{AtomicBool, Ordering},
 };
-const CRITICAL_LIMIT: usize = 512;
-const MAIN_RESERVE: usize = 32;
-const WORKER_LIMIT: usize = CRITICAL_LIMIT - MAIN_RESERVE;
-const ADMISSION_LIMIT: usize = 128;
-const LATEST_LIMIT: usize = 128;
-struct Item {
-    sequence: u64,
-    value: UiUpdate<ApiError, ContentFilterFacts>,
-}
-#[derive(Default)]
-struct Pending {
-    sequence: u64,
-    critical: VecDeque<Item>,
-    latest: BTreeMap<String, Item>,
-}
 pub(super) trait UpdateTarget: Sync {
     #[allow(clippy::result_large_err)] // Preserve ownership on bounded-channel rejection, without allocation.
     fn try_send(
@@ -55,7 +40,7 @@ impl UpdateTarget for SyncSender<UiUpdate<ApiError, ContentFilterFacts>> {
 }
 struct Delivery {
     raw: SyncSender<UiUpdate<ApiError, ContentFilterFacts>>,
-    pending: Mutex<Pending>,
+    pending: Mutex<Pending<ApiError, ContentFilterFacts>>,
     closed: AtomicBool,
     ready: tokio::sync::Notify,
     #[cfg(test)]
@@ -99,8 +84,7 @@ impl BufferedUpdates {
             .pending
             .lock()
             .expect("UI delivery lock")
-            .critical
-            .len()
+            .critical_len()
             <= WORKER_LIMIT
     }
     pub(super) fn main_slot(&self) -> bool {
@@ -108,8 +92,7 @@ impl BufferedUpdates {
             .pending
             .lock()
             .expect("UI delivery lock")
-            .critical
-            .len()
+            .critical_len()
             < CRITICAL_LIMIT
     }
     /// Notify keeps one wake permit if a worker enqueues before select polls.
@@ -121,13 +104,12 @@ impl BufferedUpdates {
             .pending
             .lock()
             .expect("UI delivery lock")
-            .critical
-            .len()
+            .critical_len()
             >= ADMISSION_LIMIT
     }
     pub(super) fn pending(&self) -> bool {
         let q = self.delivery.pending.lock().expect("UI delivery lock");
-        !q.critical.is_empty() || !q.latest.is_empty()
+        !q.is_empty()
     }
     pub(super) fn closed(&self) -> bool {
         self.delivery.closed.load(Ordering::Relaxed)
@@ -179,46 +161,7 @@ impl BufferedUpdates {
     }
     pub(super) fn flush(&self) {
         let mut q = self.delivery.pending.lock().expect("UI delivery lock");
-        for _ in 0..32 {
-            let oldest = q
-                .latest
-                .iter()
-                .min_by_key(|(_, item)| item.sequence)
-                .map(|(key, item)| (key.clone(), item.sequence));
-            let key = oldest
-                .filter(|(_, sequence)| {
-                    q.critical
-                        .front()
-                        .is_none_or(|front| *sequence < front.sequence)
-                })
-                .map(|(key, _)| key);
-            let item = if let Some(key) = &key {
-                q.latest.remove(key)
-            } else {
-                q.critical.pop_front()
-            };
-            let Some(mut item) = item else {
-                break;
-            };
-            match self.delivery.raw.try_send(item.value) {
-                Ok(()) => {}
-                Err(std::sync::mpsc::TrySendError::Full(value)) => {
-                    item.value = value;
-                    if let Some(key) = key {
-                        q.latest.insert(key, item);
-                    } else {
-                        q.critical.push_front(item);
-                    }
-                    break;
-                }
-                Err(std::sync::mpsc::TrySendError::Disconnected(_)) => {
-                    self.delivery.closed.store(true, Ordering::Relaxed);
-                    q.latest.clear();
-                    q.critical.clear();
-                    break;
-                }
-            }
-        }
+        q.flush(&self.delivery.raw, &self.delivery.closed);
     }
 }
 impl UpdateTarget for BufferedUpdates {
@@ -245,94 +188,14 @@ impl UpdateTarget for BufferedUpdates {
             return Err(TrySendError::Disconnected(value));
         }
         let mut q = self.delivery.pending.lock().expect("UI delivery lock");
-        let was_empty = q.critical.is_empty() && q.latest.is_empty();
-        let value = if was_empty {
-            match self.delivery.raw.try_send(value) {
-                Ok(()) => return Ok(()),
-                Err(std::sync::mpsc::TrySendError::Disconnected(value)) => {
-                    self.delivery.closed.store(true, Ordering::Relaxed);
-                    return Err(TrySendError::Disconnected(value));
-                }
-                Err(std::sync::mpsc::TrySendError::Full(value)) => value,
-            }
-        } else {
-            value
-        };
-        if let Some(key) = latest_key(&value) {
-            if !q.latest.contains_key(&key)
-                && q.latest.len() >= LATEST_LIMIT
-                && let Some(old) = q
-                    .latest
-                    .iter()
-                    .filter(|(key, _)| key.as_str() != "confirmation-sources-changed")
-                    .min_by_key(|(_, item)| item.sequence)
-                    .map(|(key, _)| key.clone())
-            {
-                q.latest.remove(&old);
-            }
-            q.sequence = q.sequence.wrapping_add(1);
-            let sequence = q.sequence;
-            q.latest.insert(key, Item { sequence, value });
-            if was_empty {
-                self.delivery.ready.notify_one();
-            }
-            Ok(())
-        } else if q.critical.len()
-            < if self.worker {
-                WORKER_LIMIT
-            } else {
-                CRITICAL_LIMIT
-            }
-        {
-            q.sequence = q.sequence.wrapping_add(1);
-            let sequence = q.sequence;
-            q.critical.push_back(Item { sequence, value });
-            if was_empty {
-                self.delivery.ready.notify_one();
-            }
-            Ok(())
-        } else {
-            // Reserve exhaustion cannot discard a receipt or report success.
-            // The producer retries through this outbox after flushing older items.
-            Err(TrySendError::Full(value))
-        }
+        q.try_send(
+            &self.delivery.raw,
+            &self.delivery.closed,
+            &self.delivery.ready,
+            self.worker,
+            value,
+        )
     }
-}
-fn latest_key(value: &UiUpdate<ApiError, ContentFilterFacts>) -> Option<String> {
-    Some(match value {
-        UiUpdate::ProgramStatus(_) => "program_status".into(),
-        UiUpdate::Status { thread_id, .. } => format!("status:{thread_id:?}"),
-        UiUpdate::DraftStatus { draft_id, .. } => format!("draft:{draft_id}"),
-        UiUpdate::Progress { thread_id, .. } => format!("progress:{thread_id}"),
-        UiUpdate::LiveWorkObserved {
-            thread_id,
-            generation,
-            ..
-        } => format!("live-markers:{thread_id}:{generation}"),
-        UiUpdate::LiveWorkPreview {
-            thread_id,
-            generation,
-            ..
-        } => format!("live-preview:{thread_id}:{generation}"),
-        UiUpdate::ModelReceive {
-            thread_id,
-            generation,
-            ..
-        } => format!("receive:{thread_id}:{generation}"),
-        UiUpdate::Activity {
-            thread_id,
-            generation,
-            ..
-        }
-        | UiUpdate::ActivityUnavailable {
-            thread_id,
-            generation,
-            ..
-        } => format!("activity:{thread_id}:{generation}"),
-        UiUpdate::RecoveryBell => "bell".into(),
-        UiUpdate::ShutdownProgress { .. } => "shutdown-progress".into(),
-        _ => return None,
-    })
 }
 
 #[cfg(test)]
@@ -426,8 +289,8 @@ mod tests {
         }
         {
             let pending = updates.delivery.pending.lock().unwrap();
-            assert!(pending.critical.is_empty());
-            assert_eq!(pending.latest.len(), 2);
+            assert!(pending.critical_len() == 0);
+            assert_eq!(pending.latest_values().len(), 2);
         }
         rx.recv().unwrap();
         updates.flush_pending();
@@ -625,7 +488,7 @@ mod tests {
         // No UI receiver has read a single update. Cancellation is real durable
         // control work, not just acceptance into the reserved action mailbox.
         assert_eq!(
-            observer.delivery.pending.lock().unwrap().critical.len(),
+            observer.delivery.pending.lock().unwrap().critical_len(),
             CRITICAL_LIMIT
         );
         // Keep the workload below owner IPC capacity: this witness saturates
@@ -704,11 +567,10 @@ mod tests {
                         .pending
                         .lock()
                         .unwrap()
-                        .latest
-                        .values()
-                        .any(|item| {
+                        .latest_values()
+                        .any(|value| {
                             matches!(
-                                item.value,
+                                value,
                                 UiUpdate::ShutdownProgress {
                                     force_available: true,
                                     ..
@@ -771,7 +633,7 @@ mod tests {
             .unwrap_err();
             assert_eq!(error.details.unwrap()["forced_shutdown"], true);
             assert_eq!(
-                out.delivery.pending.lock().unwrap().critical.len(),
+                out.delivery.pending.lock().unwrap().critical_len(),
                 CRITICAL_LIMIT
             );
         }
@@ -843,7 +705,7 @@ mod tests {
         } = receipt_startup();
         batch.drain(&mut pending, &out);
         assert_eq!(
-            out.delivery.pending.lock().unwrap().critical.len(),
+            out.delivery.pending.lock().unwrap().critical_len(),
             CRITICAL_LIMIT
         );
         assert!(batch.active());
@@ -935,7 +797,10 @@ mod tests {
                 .is_none()
             );
         }
-        assert_eq!(out.delivery.pending.lock().unwrap().latest.len(), 1);
+        assert_eq!(
+            out.delivery.pending.lock().unwrap().latest_values().len(),
+            1
+        );
         for n in 0..CRITICAL_LIMIT {
             assert!(
                 out.defer(UiUpdate::ThreadDeletion {
@@ -1147,11 +1012,10 @@ mod tests {
                         .pending
                         .lock()
                         .unwrap()
-                        .latest
-                        .values()
-                        .any(|item| {
+                        .latest_values()
+                        .any(|value| {
                             matches!(
-                                item.value,
+                                value,
                                 UiUpdate::ShutdownProgress {
                                     force_available: true,
                                     ..
@@ -1178,7 +1042,7 @@ mod tests {
         .unwrap_err();
         assert_eq!(error.details.unwrap()["forced_shutdown"], true);
         assert_eq!(
-            out.delivery.pending.lock().unwrap().critical.len(),
+            out.delivery.pending.lock().unwrap().critical_len(),
             CRITICAL_LIMIT
         );
     }
@@ -1242,11 +1106,10 @@ mod tests {
                         .pending
                         .lock()
                         .unwrap()
-                        .latest
-                        .values()
-                        .any(|item| {
+                        .latest_values()
+                        .any(|value| {
                             matches!(
-                                item.value,
+                                value,
                                 UiUpdate::ShutdownProgress {
                                     force_available: true,
                                     ..
