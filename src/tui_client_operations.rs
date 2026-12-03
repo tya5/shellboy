@@ -14,12 +14,7 @@ use shellboy_tui::ui_action::UiAction;
 use shellboy_tui::ui_update::UiUpdate;
 use std::path::{Path, PathBuf};
 
-#[derive(Clone)]
-pub(super) struct ClientContext {
-    pub config_path: Option<PathBuf>,
-    pub data_dir: PathBuf,
-    pub cwd: PathBuf,
-}
+pub(super) use crate::tui_runner::ClientContext;
 fn envelope(result: Result<Value, ApiError>) -> Value {
     match result {
         Ok(value) => {
