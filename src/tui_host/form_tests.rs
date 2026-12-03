@@ -1027,8 +1027,8 @@ fn missing_fields_are_rejected_but_a_blank_optional_connection_is_accepted() {
 fn operation_metadata_projects_real_list_markers_and_delete_warning() {
     let context = context();
     for (kind, marker) in [
-        (OpKind::ThreadSet, "[変更]"),
-        (OpKind::RunStop, "[制御]"),
+        (OpKind::ThreadSet, "[変更] "),
+        (OpKind::RunStop, "[制御] "),
         (OpKind::RunGet, ""),
     ] {
         assert_eq!(
@@ -1059,11 +1059,15 @@ fn status_and_title_forms_reject_cleared_and_unknown_choices() {
         (OpKind::ThreadSet, "title_mode", "keep"),
     ] {
         let mut form = OwnerInput::new(kind, &context);
+        if kind == OpKind::ThreadSet {
+            set(&mut form, "model", "fixture-model");
+        }
         for invalid in ["", "unknown"] {
             set(&mut form, field, invalid);
             assert!(form.command(&context.cwd).is_err());
         }
         set(&mut form, field, valid);
-        assert!(form.command(&context.cwd).is_ok());
+        form.command(&context.cwd)
+            .unwrap_or_else(|error| panic!("{kind:?}: {error}"));
     }
 }
