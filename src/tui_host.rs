@@ -117,6 +117,12 @@ impl Host for Native {
     }
 }
 
+pub(crate) async fn presentation_work<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, ApiError> {
+    Native::projection_work(work).await
+}
+
 pub(crate) fn model_defaults(config: &crate::config::Config) -> ModelDefaults {
     Native::model_defaults(config)
 }

@@ -18,7 +18,7 @@ use crate::thread_header as header;
 mod draft_images;
 mod draft_saver;
 mod history_reader;
-pub(crate) use shellboy_tui::host;
+use crate::tui_host::presentation_work;
 #[cfg(test)]
 mod input_history;
 use crate::control::db::thread_lineage as lineage;
@@ -4024,12 +4024,6 @@ fn tool_preview_at(
     }
 }
 
-async fn presentation_work<T: Send + 'static>(
-    work: impl FnOnce() -> T + Send + 'static,
-) -> Result<T, ApiError> {
-    use host::Host;
-    crate::tui_host::Native::projection_work(work).await
-}
 #[derive(Clone, Copy)]
 enum NodePosition {
     At(usize),
