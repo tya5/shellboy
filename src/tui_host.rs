@@ -478,3 +478,15 @@ mod form_tests;
 
 #[cfg(test)]
 mod slash_tests;
+
+#[cfg(test)]
+#[test]
+fn motion_configuration_accepts_only_supported_modes_and_defaults_to_on() {
+    use crate::config::Config;
+    assert!(crate::config::Config::parse("[ui]\nmotion='off'").is_ok());
+    assert!(crate::config::Config::parse("[ui]\nmotion='slow'").is_err());
+    assert_eq!(
+        Config::default().ui.motion,
+        shellboy_protocol::startup::MotionMode::On
+    );
+}
