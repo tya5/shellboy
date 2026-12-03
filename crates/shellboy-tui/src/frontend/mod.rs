@@ -827,7 +827,7 @@ async fn run_client(
     let stream_period = Duration::from_secs_f64(1.0 / f64::from(config.ui.max_fps.clamp(1, 30)));
     #[cfg(not(test))]
     let (mut pending, mut receipt_batch) = (
-        HashMap::<String, receipt_delivery::PendingReceipt>::new(),
+        HashMap::<String, shellboy_tui::queue_model::PendingReceipt>::new(),
         receipt_delivery::Batch::default(),
     );
     #[cfg(test)]
@@ -947,7 +947,7 @@ async fn run_client(
                 break;
             };
             dirty_threads.remove(&thread);
-            let ids = receipt_delivery::next_ids(&mut pending, &thread);
+            let ids = shellboy_tui::queue_model::next_ids(&mut pending, &thread);
             let generation = selection.generations.get(&thread).copied();
             let visible = selection.active_thread.as_deref() == Some(&thread);
             if ids.is_empty() && !visible {
@@ -2938,7 +2938,7 @@ async fn run_client(
                     match receipts {
                         Ok(receipts) => {
                             receipt_batch = receipt_delivery::Batch::new(receipts);
-                            if receipt_delivery::continue_scan(&mut pending, &thread_id) {
+                            if shellboy_tui::queue_model::continue_scan(&mut pending, &thread_id) {
                                 dirty_threads.insert(thread_id);
                             }
                         }
@@ -3287,7 +3287,7 @@ async fn run_client(
                             browser.changed(&thread_id);
                             descendants.changed(&thread_id);
                             selection.changed(&thread_id);
-                            receipt_delivery::changed(&mut pending, &thread_id);
+                            shellboy_tui::queue_model::changed(&mut pending, &thread_id);
                             if selection.active_thread.as_deref() == Some(&thread_id)
                                 || pending.values().any(|receipt| receipt.thread == thread_id) {
                                 dirty_threads.insert(thread_id);

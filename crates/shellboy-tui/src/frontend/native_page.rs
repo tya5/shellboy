@@ -153,7 +153,7 @@ pub(super) async fn receipts(
             TurnState::Completed => "completed",
             _ => "other",
         });
-        if let Some(status) = super::receipt_delivery::project_state(receipt, turn) {
+        if let Some(status) = shellboy_tui::queue_model::project_state(receipt, turn) {
             states.push((id.clone(), status));
         }
     }

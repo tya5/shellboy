@@ -1,7 +1,9 @@
 use crate::i18n;
+use crate::ui_update::ReceiptStatus;
 use shellboy_protocol::{
     history_reply::MessageHeldBy, sender::SenderKind, startup::UiLanguage, states::DeliveryStatus,
 };
+use std::collections::HashMap;
 
 impl PendingMessages {
     pub fn retained_bytes(&self) -> usize {
@@ -270,4 +272,71 @@ pub fn pending_message(
         attachment_count: row.attachment_count,
         expect_reply: row.expect_reply,
     }
+}
+
+/// A terminal Turn is not evidence that its original input was cancelled or
+/// answered. Shared recovery owns that distinction in the saved receipt.
+pub fn project_state(receipt: &str, turn: Option<&str>) -> Option<ReceiptStatus> {
+    match (receipt, turn) {
+        ("cancelled", _) => Some(ReceiptStatus::Cancelled),
+        ("applied", Some("completed")) => Some(ReceiptStatus::Completed),
+        ("applied", _) => Some(ReceiptStatus::Applied),
+        ("held", _) => Some(ReceiptStatus::Held),
+        _ => None,
+    }
+}
+pub const BATCH_LIMIT: usize = 128;
+pub struct PendingReceipt {
+    pub thread: String,
+    pub draft: String,
+    pub revision: u64,
+    // One bit per existing pending receipt; no per-thread cursor cache.
+    pub checked: bool,
+    pub repeat: bool,
+}
+pub fn next_ids(pending: &mut HashMap<String, PendingReceipt>, thread: &str) -> Vec<String> {
+    let any_checked = pending
+        .values()
+        .any(|receipt| receipt.thread == thread && receipt.checked);
+    let any_unchecked = pending
+        .values()
+        .any(|receipt| receipt.thread == thread && !receipt.checked);
+    if !any_checked || !any_unchecked {
+        // A fresh query observes all changes so far. Only a mixed partial pass
+        // must retain a request to revisit already checked IDs.
+        for receipt in pending
+            .values_mut()
+            .filter(|receipt| receipt.thread == thread)
+        {
+            receipt.checked = false;
+            receipt.repeat = false;
+        }
+    }
+    pending
+        .iter_mut()
+        .filter(|(_, receipt)| receipt.thread == thread && !receipt.checked)
+        .take(BATCH_LIMIT)
+        .map(|(id, receipt)| {
+            receipt.checked = true;
+            id.clone()
+        })
+        .collect()
+}
+
+// Do not restart a partial scan: that would starve IDs past its first page.
+pub fn changed(pending: &mut HashMap<String, PendingReceipt>, thread: &str) {
+    for receipt in pending.values_mut().filter(|r| r.thread == thread) {
+        receipt.repeat = true;
+    }
+}
+pub fn continue_scan(pending: &mut HashMap<String, PendingReceipt>, thread: &str) -> bool {
+    if pending.values().any(|r| r.thread == thread && !r.checked) {
+        return true;
+    }
+    let repeat = pending.values().any(|r| r.thread == thread && r.repeat);
+    for receipt in pending.values_mut().filter(|r| r.thread == thread) {
+        receipt.checked = false;
+        receipt.repeat = false;
+    }
+    repeat
 }
