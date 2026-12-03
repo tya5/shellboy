@@ -562,11 +562,14 @@ fn windows_replace_preserves_settings_when_target_denies_delete_sharing() {
         .unwrap();
     let error = apply(&path, &hash, &[change("ui.bell", json!(true))]).unwrap_err();
     assert_eq!(error.code, ErrorCode::IoFailed);
-    assert_eq!(
-        error.details.as_ref().expect("sharing conflict details")["reason"],
-        "file_in_use"
-    );
-    assert_eq!(error.details.as_ref().unwrap()["written"], false);
+    let details = error.details.as_ref().expect("sharing conflict details");
+    assert_eq!(details["reason"], "file_in_use");
+    assert_eq!(details["written"], false);
+    match details["win32_error"].as_i64() {
+        Some(32) => assert_eq!(details["win32_error_name"], "ERROR_SHARING_VIOLATION"),
+        Some(33) => assert_eq!(details["win32_error_name"], "ERROR_LOCK_VIOLATION"),
+        other => panic!("expected a native sharing or lock violation, got {other:?}"),
+    }
     assert!(
         error
             .hint
@@ -659,6 +662,8 @@ fn an_interrupted_windows_replace_keeps_the_only_copy_and_finishes_the_move() {
         let details = error.details.unwrap();
         assert_eq!(details["reason"], "replace_interrupted");
         assert_eq!(details["previous_version_survives"], survives);
+        #[cfg(windows)]
+        assert_eq!(details["win32_error"], code);
         let kept = PathBuf::from(details["recovery_file"].as_str().unwrap());
         assert!(
             !Config::parse(&std::fs::read_to_string(&kept).unwrap())
@@ -679,6 +684,17 @@ fn an_interrupted_windows_replace_keeps_the_only_copy_and_finishes_the_move() {
         |_, _, _| interrupted(1175),
     )
     .unwrap_err();
+    assert_eq!(error.code, ErrorCode::IoFailed);
+    let details = error.details.as_ref().unwrap();
+    assert_eq!(details["written"], false);
+    #[cfg(windows)]
+    {
+        assert_eq!(details["win32_error"], 1175);
+        assert_eq!(
+            details["win32_error_name"],
+            "ERROR_UNABLE_TO_REMOVE_REPLACED"
+        );
+    }
     assert!(error.message.contains("unchanged"), "{}", error.message);
     assert_eq!(std::fs::read_to_string(&path).unwrap(), FULL);
     assert_eq!(entries(root.path()), ["config.toml"]);
