@@ -1262,6 +1262,8 @@ pub fn help_for(language: UiLanguage) -> &'static str {
 }
 #[cfg(test)]
 mod help_copy_tests {
+    use shellboy_protocol::startup::UiLanguage;
+
     #[test]
     fn global_help_copy_follows_language() {
         assert!(super::help_for(UiLanguage::Ja).contains("会話へ戻る"));
