@@ -64,6 +64,7 @@ pub mod terminal_links {
 }
 pub mod thread_export;
 pub mod thread_import;
+pub mod tui_client;
 mod tui_client_operations;
 mod tui_host;
 pub mod tui_terminal;

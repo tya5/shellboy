@@ -1,7 +1,7 @@
 use shellboy::shared::content_filter::ContentFilterFacts;
 use shellboy::{
-    app::DataOwner, config::LoadedConfig, control::Control, frontend, ipc::LocalServer,
-    protocol::ApiError,
+    app::DataOwner, config::LoadedConfig, control::Control, ipc::LocalServer, protocol::ApiError,
+    tui_client,
 };
 use shellboy_tui::ui_update::UiUpdate;
 use std::{
@@ -39,7 +39,7 @@ impl AttachedOwner {
             .expect("handshake with the fixture owner")
             .expect("attachment not cancelled");
         assert_eq!(welcome.instance_id, owner.instance_id);
-        let bridge = tokio::spawn(frontend::run_attached(
+        let bridge = tokio::spawn(tui_client::run_attached(
             loaded,
             welcome,
             cwd,

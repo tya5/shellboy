@@ -388,7 +388,6 @@ fn cancelled_summary(outcome: MessageCancelOutcome, count: usize) -> String {
 mod tests {
     use super::*;
     use rusqlite::params;
-    use shellboy_tui::ui_update::ReceiptStatus;
 
     #[test]
     fn cancellation_summary_uses_english_for_all_outcomes_and_counts() {
@@ -743,6 +742,7 @@ mod retention_tests {
     use super::*;
     use rusqlite::params;
     use serde_json::json;
+    use shellboy_tui::ui_update::ReceiptStatus;
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn exact_owner_submission_outside_first_page_reconciles_matching_view() {

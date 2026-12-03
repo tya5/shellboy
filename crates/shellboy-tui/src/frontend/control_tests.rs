@@ -1180,7 +1180,7 @@ async fn cancel_stops_its_thread_while_all_ordinary_command_slots_are_waiting() 
         root.path().into(),
         owner,
         server,
-        std::sync::Arc::new(super::ClipboardAdapter::new().unwrap()),
+        std::sync::Arc::new(crate::attachments::clipboard::ClipboardAdapter::new().unwrap()),
         slots.clone(),
     ));
     for _ in 0..2 {
@@ -1445,7 +1445,7 @@ async fn thread_stop_remains_available_at_full_receipt_budget_and_saves_outcomes
         root.path().into(),
         owner,
         server,
-        std::sync::Arc::new(super::ClipboardAdapter::new().unwrap()),
+        std::sync::Arc::new(crate::attachments::clipboard::ClipboardAdapter::new().unwrap()),
         slots.clone(),
     ));
     let native = super::selected_owner(&control);
@@ -1623,7 +1623,7 @@ async fn slash_queue_rejection_and_domain_error_recover_input_but_success_releas
         root.path().into(),
         owner,
         server,
-        std::sync::Arc::new(super::ClipboardAdapter::new().unwrap()),
+        std::sync::Arc::new(crate::attachments::clipboard::ClipboardAdapter::new().unwrap()),
         slots.clone(),
     ));
     for (command, successful) in [
@@ -1705,7 +1705,7 @@ async fn send_preparation_failure_keeps_newer_input_and_the_original_snapshot() 
         root.path().into(),
         owner,
         server,
-        std::sync::Arc::new(super::ClipboardAdapter::new().unwrap()),
+        std::sync::Arc::new(crate::attachments::clipboard::ClipboardAdapter::new().unwrap()),
         std::sync::Arc::new(tokio::sync::Semaphore::new(1)),
     ));
     let mut ui = UiState::new(&control.store.config, root.path().into());
@@ -3435,7 +3435,7 @@ pub(crate) async fn run_attached_fixture(
         data_dir: owner.loaded.data_dir.clone(),
         config: owner.loaded.config.clone(),
     };
-    let result = super::run_attached(loaded, welcome, cwd, actions, updates).await;
+    let result = crate::tui_client::run_attached(loaded, welcome, cwd, actions, updates).await;
     let cleanup = crate::owner_session::close(owner, Some(control), Some(server)).await;
     result.and(cleanup)
 }

@@ -48,7 +48,7 @@ struct Delivery {
     #[cfg(test)]
     observed_attempt: tokio::sync::Notify,
 }
-pub(super) struct BufferedUpdates {
+pub(crate) struct BufferedUpdates {
     delivery: Arc<Delivery>,
     worker: bool,
 }
@@ -59,7 +59,7 @@ impl Clone for BufferedUpdates {
     }
 }
 impl BufferedUpdates {
-    pub(super) fn new(raw: SyncSender<UiUpdate<ApiError, ContentFilterFacts>>) -> Self {
+    pub(crate) fn new(raw: SyncSender<UiUpdate<ApiError, ContentFilterFacts>>) -> Self {
         Self {
             worker: false,
             delivery: Arc::new(Delivery {
@@ -426,7 +426,7 @@ mod tests {
                 out,
                 cwd,
                 &owner,
-                Arc::new(ClipboardAdapter::new().unwrap()),
+                Arc::new(crate::attachments::clipboard::ClipboardAdapter::new().unwrap()),
                 Arc::new(Semaphore::new(32)),
                 Some(receipt_startup()),
             )
