@@ -210,7 +210,7 @@ impl UiState {
             RegionOwner::Held => {
                 self.held_input_collapsed = !self.held_input_collapsed;
                 let collapsed = self.held_input_collapsed;
-                let capacity = self.config.ui.held_input_rows;
+                let capacity = crate::tui_host::held_input_rows(&self.config);
                 self.active_view_mut()
                     .held_input
                     .configure(collapsed, capacity);
@@ -219,7 +219,7 @@ impl UiState {
             RegionOwner::Human => {
                 self.awaiting_human_collapsed = !self.awaiting_human_collapsed;
                 let collapsed = self.awaiting_human_collapsed;
-                let capacity = self.config.ui.awaiting_human_rows;
+                let capacity = crate::tui_host::awaiting_human_rows(&self.config);
                 self.active_view_mut()
                     .awaiting_human
                     .configure(collapsed, capacity);

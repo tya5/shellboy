@@ -17,7 +17,7 @@ impl super::UiState {
     ) -> Vec<UiAction<ClientOperation>> {
         let Some(thread_id) = thread.or_else(|| self.view().thread_id.clone()) else {
             return self.command_error(local!(
-                self.config.ui.language,
+                crate::tui_host::language(&self.config),
                 "/branches は保存済みの会話で使えます",
                 "/branches needs a saved conversation"
             ));
@@ -25,7 +25,7 @@ impl super::UiState {
         self.next_branches_request += 1;
         let request_id = self.next_branches_request;
         self.branches = Some(BranchPanel::new(
-            self.config.ui.language,
+            crate::tui_host::language(&self.config),
             thread_id.clone(),
             request_id,
         ));
@@ -56,7 +56,7 @@ impl super::UiState {
         let Some(panel) = self.branches.as_mut() else {
             return vec![];
         };
-        panel.set_language(self.config.ui.language);
+        panel.set_language(crate::tui_host::language(&self.config));
         match panel.key(key) {
             Outcome::None => vec![],
             Outcome::Close => {
@@ -101,7 +101,7 @@ impl super::UiState {
                 context.thread = thread_id;
                 context.node = node_id;
                 let mut operations = super::operations::Operations::new(context);
-                operations.set_language(self.config.ui.language);
+                operations.set_language(crate::tui_host::language(&self.config));
                 operations.select(shellboy_tui::operation_kind::OpKind::ThreadPrune);
                 self.invalidate_management();
                 self.operations = Some(operations);

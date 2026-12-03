@@ -362,14 +362,18 @@ impl UiState {
                             .ui_messages
                             .notice
                             .as_ref()
-                            .map(|message| message.render(self.config.ui.language))
+                            .map(|message| message.render(crate::tui_host::language(&self.config)))
                             .unwrap_or(legacy)
                     }),
                     field("/ui_notice/source_error").map(|legacy| {
                         node.presentation
                             .ui_messages
                             .source_error
-                            .map(|message| message.render(self.config.ui.language).to_owned())
+                            .map(|message| {
+                                message
+                                    .render(crate::tui_host::language(&self.config))
+                                    .to_owned()
+                            })
                             .unwrap_or(legacy)
                     }),
                 )
@@ -412,7 +416,7 @@ impl UiState {
                     self.dirty = true;
                     return Some(vec![action]);
                 }
-                let language = self.config.ui.language;
+                let language = crate::tui_host::language(&self.config);
                 self.active_view_mut().status = source_error.unwrap_or_else(|| {
                     shellboy_tui::presentation::messages::Text::SourceOutsideWindow
                         .render(language)
@@ -557,7 +561,7 @@ impl UiState {
         else {
             return false;
         };
-        let language = self.config.ui.language;
+        let language = crate::tui_host::language(&self.config);
         let text = command_diagnostics::failed_operation(
             language,
             *restoration,
