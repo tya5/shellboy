@@ -472,14 +472,14 @@ pub(super) fn welcome<H: crate::host::Host>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::test_host::{Facts, TestHost};
 
     #[test]
     fn draft_pause_update_displays_and_clears_saved_fact() {
-        use crate::{index::PauseReason, ui::UiState};
-        let mut ui = UiState::new(
-            &crate::config::Config::default(),
-            std::path::PathBuf::from("/synthetic"),
-        );
+        use crate::ui::UiState;
+        use shellboy_protocol::states::PauseReason;
+        let mut ui =
+            UiState::<TestHost>::new(&Facts::default(), std::path::PathBuf::from("/synthetic"));
         assert!(ui.view().activity.snapshot.is_none());
         ui.apply(UiUpdate::DraftIndexPause {
             pause: Some(PauseReason::Transport),
@@ -502,8 +502,9 @@ mod tests {
 
     #[test]
     fn index_pause_and_automatic_compaction_coexist_in_the_footer() {
-        use crate::{index::PauseReason, shared::startup::UiLanguage, ui::UiState};
+        use crate::ui::UiState;
         use shellboy_protocol::activity::ActivityPhase;
+        use shellboy_protocol::{startup::UiLanguage, states::PauseReason};
         use std::path::PathBuf;
         for (language, paused, compacting, reason) in [
             (UiLanguage::Ja, "索引停止中", "自動圧縮中", "通信失敗"),
@@ -516,9 +517,9 @@ mod tests {
         ] {
             for ambiguous in [None, Some(1), Some(2)] {
                 crate::ui::text_width::set_terminal_width(ambiguous);
-                let mut config = crate::config::Config::default();
-                config.ui.language = language;
-                let mut ui = UiState::new(&config, PathBuf::from("/synthetic"));
+                let mut config = Facts::default();
+                config.language = language;
+                let mut ui = UiState::<TestHost>::new(&config, PathBuf::from("/synthetic"));
                 let palette = super::super::theme::Palette::from_capabilities(
                     shellboy_protocol::startup::PaletteMode::Dark,
                     false,
@@ -611,7 +612,8 @@ mod tests {
 
     #[test]
     fn index_pause_footer_is_bilingual_bounded_and_clears() {
-        use crate::{index::PauseReason, shared::startup::UiLanguage, ui::UiState};
+        use crate::ui::UiState;
+        use shellboy_protocol::{startup::UiLanguage, states::PauseReason};
         use std::path::PathBuf;
         for (language, expected) in [
             (UiLanguage::Ja, "索引停止中"),
@@ -619,9 +621,9 @@ mod tests {
         ] {
             for ambiguous in [None, Some(1), Some(2)] {
                 crate::ui::text_width::set_terminal_width(ambiguous);
-                let mut config = crate::config::Config::default();
-                config.ui.language = language;
-                let mut ui = UiState::new(&config, PathBuf::from("/synthetic"));
+                let mut config = Facts::default();
+                config.language = language;
+                let mut ui = UiState::<TestHost>::new(&config, PathBuf::from("/synthetic"));
                 let palette = super::super::theme::Palette::from_capabilities(
                     shellboy_protocol::startup::PaletteMode::Dark,
                     false,
@@ -686,12 +688,12 @@ mod tests {
         }
     }
 
-    use crate::{config::Config, ui::UiState};
+    use crate::ui::UiState;
     use ratatui::{Terminal, backend::TestBackend};
     use shellboy_protocol::activity::ActivityPhase;
     use std::path::PathBuf;
 
-    fn frame_text(ui: &mut UiState, width: u16, height: u16) -> String {
+    fn frame_text(ui: &mut UiState<TestHost>, width: u16, height: u16) -> String {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         terminal.draw(|frame| crate::ui::draw(frame, ui)).unwrap();
         let buffer = terminal.backend().buffer();
@@ -709,7 +711,8 @@ mod tests {
     }
     #[test]
     fn localized_status_surfaces_preserve_width_policies_and_attachment_data() {
-        use crate::{shared::draft::UiAttachment, ui::text_width};
+        use crate::ui::text_width;
+        use shellboy_protocol::draft::UiAttachment;
         use shellboy_protocol::startup::UiLanguage;
         for (language, image, cache) in [
             (UiLanguage::Ja, "画像を添付しました", "キャッシュ86%"),
@@ -717,9 +720,12 @@ mod tests {
         ] {
             for policy in [Some(1), Some(2), None] {
                 text_width::set_terminal_width(policy);
-                let mut config = Config::parse("default_connection='fixture'\ndefault_model='fixture'\n[connections.fixture]\nbase_url='http://127.0.0.1:1/v1'").unwrap();
-                config.ui.language = language;
-                let mut ui = UiState::new(&config, PathBuf::from("/synthetic"));
+                let mut config = Facts {
+                    configured: true,
+                    ..Facts::default()
+                };
+                config.language = language;
+                let mut ui = UiState::<TestHost>::new(&config, PathBuf::from("/synthetic"));
                 let shown = frame_text(&mut ui, 120, 16);
                 assert!(
                     !shown.contains("/attach パス"),
@@ -774,23 +780,20 @@ mod tests {
         for language in [UiLanguage::Ja, UiLanguage::En] {
             for policy in [Some(1), Some(2), None] {
                 text_width::set_terminal_width(policy);
-                let mut config = Config::parse("default_connection='fixture'\ndefault_model='fixture'\n[connections.fixture]\nbase_url='http://127.0.0.1:1/v1'").unwrap();
-                config.ui.language = language;
-                let ui = UiState::new(&config, PathBuf::from("/synthetic"));
+                let mut config = Facts {
+                    configured: true,
+                    ..Facts::default()
+                };
+                config.language = language;
+                let ui = UiState::<TestHost>::new(&config, PathBuf::from("/synthetic"));
                 for width in [54, 80] {
                     let palette = crate::ui::theme::Palette::from_capabilities(
                         shellboy_protocol::startup::PaletteMode::Dark,
                         false,
                         true,
                     );
-                    let lines = welcome(
-                        ui.view(),
-                        &config,
-                        &config.ui.newline_keys,
-                        palette,
-                        width,
-                        0,
-                    );
+                    let lines =
+                        welcome(ui.view(), &config, &config.newline_keys, palette, width, 0);
                     let hint = lines
                         .last()
                         .unwrap()
@@ -823,21 +826,21 @@ mod tests {
         width: u16,
         height: u16,
     ) -> Vec<ratatui::text::Line<'static>> {
-        let mut config = Config::parse("default_connection='fixture'\ndefault_model='fixture'\n[connections.fixture]\nbase_url='http://127.0.0.1:1/v1'").unwrap();
-        config.ui.language = language;
+        let mut config = Facts {
+            configured: true,
+            ..Facts::default()
+        };
+        config.language = language;
         config.data_dir = Some(PathBuf::from("/synthetic/data"));
-        config.source = Some(crate::config::ConfigSource {
-            path: PathBuf::from("/synthetic/config.toml"),
-            present: true,
-            content_hash: None,
-        });
-        let mut ui = UiState::new(&config, PathBuf::from("/synthetic/work"));
+        config.config_path = Some(PathBuf::from("/synthetic/config.toml"));
+        config.config_present = true;
+        let mut ui = UiState::<TestHost>::new(&config, PathBuf::from("/synthetic/work"));
         ui.view_mut().model = Some("fixture-model".into());
         let palette = crate::ui::theme::Palette::from_capabilities(mode, no_color, true);
         welcome(
             ui.view(),
             &config,
-            &config.ui.newline_keys,
+            &config.newline_keys,
             palette,
             width,
             height,
@@ -937,14 +940,17 @@ mod tests {
 
     #[test]
     fn empty_thread_frame_shows_logo_only_when_the_body_has_room() {
-        let config = Config::parse("default_connection='fixture'\ndefault_model='fixture'\n[connections.fixture]\nbase_url='http://127.0.0.1:1/v1'").unwrap();
-        let mut ui = UiState::new(&config, PathBuf::from("/synthetic"));
+        let config = Facts {
+            configured: true,
+            ..Facts::default()
+        };
+        let mut ui = UiState::<TestHost>::new(&config, PathBuf::from("/synthetic"));
         let tall = frame_text(&mut ui, 100, 40);
         assert!(
             tall.contains("|____________________________________/"),
             "{tall}"
         );
-        let mut ui = UiState::new(&config, PathBuf::from("/synthetic"));
+        let mut ui = UiState::<TestHost>::new(&config, PathBuf::from("/synthetic"));
         let short = frame_text(&mut ui, 100, 14);
         println!("100x14:\n{short}");
         assert!(!short.contains("|____"), "{short}");
@@ -979,14 +985,17 @@ mod tests {
     #[test]
     fn empty_conversation_uses_measured_separators_without_changing_bindings() {
         use crate::ui::text_width;
-        let mut config = Config::parse("default_connection='fixture'\ndefault_model='fixture'\n[connections.fixture]\nbase_url='http://127.0.0.1:1/v1'").unwrap();
-        config.ui.language = shellboy_protocol::startup::UiLanguage::Ja;
-        config.ui.send_key = "Ctrl+Enter".into();
-        config.ui.newline_keys = vec!["Enter".into()];
+        let mut config = Facts {
+            configured: true,
+            ..Facts::default()
+        };
+        config.language = shellboy_protocol::startup::UiLanguage::Ja;
+        config.send_key = "Ctrl+Enter".into();
+        config.newline_keys = vec!["Enter".into()];
         for (policy, separator) in [(Some(1), " · "), (Some(2), " | "), (None, " | ")] {
             text_width::set_terminal_width(policy);
             for width in [80, 120] {
-                let mut ui = UiState::new(&config, PathBuf::from("/synthetic"));
+                let mut ui = UiState::<TestHost>::new(&config, PathBuf::from("/synthetic"));
                 let shown = frame_text(&mut ui, width, 16);
                 assert!(
                     shown.contains(&format!("送信: Ctrl+Enter{separator}改行: Enter")),
@@ -996,7 +1005,7 @@ mod tests {
                     shown.contains(&format!("/ コマンド{separator}/image")),
                     "{policy:?}: {shown}"
                 );
-                assert_eq!(config.ui.send_key, "Ctrl+Enter");
+                assert_eq!(config.send_key, "Ctrl+Enter");
             }
         }
         text_width::clear_terminal_width();
@@ -1004,13 +1013,16 @@ mod tests {
 
     #[test]
     fn empty_conversation_explains_actual_bindings_cwd_and_unobserved_agents() {
-        let mut config = Config::parse("default_connection='fixture'\ndefault_model='fixture'\n[connections.fixture]\nbase_url='http://127.0.0.1:1/v1'").unwrap();
-        config.ui.language = shellboy_protocol::startup::UiLanguage::Ja;
-        config.ui.send_key = "Ctrl+Enter".into();
-        config.ui.newline_keys = vec!["Enter".into()];
+        let mut config = Facts {
+            configured: true,
+            ..Facts::default()
+        };
+        config.language = shellboy_protocol::startup::UiLanguage::Ja;
+        config.send_key = "Ctrl+Enter".into();
+        config.newline_keys = vec!["Enter".into()];
         let cwd = PathBuf::from("/synthetic/missing-workspace");
         let expected_agents = format!("AGENTS: {}", cwd.join("AGENTS.md").display());
-        let mut ui = UiState::new(&config, cwd);
+        let mut ui = UiState::<TestHost>::new(&config, cwd);
         let shown = frame_text(&mut ui, 100, 16);
         for expected in [
             "依頼を入力",
@@ -1027,20 +1039,17 @@ mod tests {
     fn first_run_welcome_shows_source_missing_facts_template_and_next_steps() {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("chosen.toml");
-        let mut config = Config::default();
-        config.ui.language = shellboy_protocol::startup::UiLanguage::En;
-        let mut english_ui = UiState::new(&config, root.path().into());
+        let mut config = Facts::default();
+        config.language = shellboy_protocol::startup::UiLanguage::En;
+        let mut english_ui = UiState::<TestHost>::new(&config, root.path().into());
         let english = frame_text(&mut english_ui, 150, 32);
         assert!(english.contains("Configuration required:"));
         assert!(!english.contains("設定が必要です:"));
         // This fixture also asserts the legacy Japanese first-run copy explicitly.
-        config.ui.language = shellboy_protocol::startup::UiLanguage::Ja;
-        config.source = Some(crate::config::ConfigSource {
-            path: path.clone(),
-            present: false,
-            content_hash: None,
-        });
-        let mut ui = UiState::new(&config, root.path().into());
+        config.language = shellboy_protocol::startup::UiLanguage::Ja;
+        config.config_path = Some(path.clone());
+        config.config_present = false;
+        let mut ui = UiState::<TestHost>::new(&config, root.path().into());
         let shown = frame_text(&mut ui, 150, 32);
         for expected in [
             "接続が未設定",
@@ -1075,14 +1084,17 @@ mod tests {
         ] {
             assert!(rejected.contains(expected), "{expected}: {rejected}");
         }
-        let configured = Config::parse("default_connection='fixture'\ndefault_model='fixture'\n[connections.fixture]\nbase_url='http://127.0.0.1:1/v1'").unwrap();
-        let mut ui = UiState::new(&configured, root.path().into());
+        let configured = Facts {
+            configured: true,
+            ..Facts::default()
+        };
+        let mut ui = UiState::<TestHost>::new(&configured, root.path().into());
         assert!(!frame_text(&mut ui, 150, 32).contains("設定が必要"));
     }
     #[test]
     fn selection_fixed_header_is_visible_and_exit_preserves_the_source_anchor() {
         use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
-        let mut ui = UiState::new(&Config::default(), PathBuf::from("/synthetic"));
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), PathBuf::from("/synthetic"));
         let before = ui.view().navigation.anchor.clone();
         ui.event(Event::Key(KeyEvent::new(KeyCode::F(2), KeyModifiers::NONE)));
         let shown = frame_text(&mut ui, 60, 20);
@@ -1108,7 +1120,7 @@ mod tests {
     fn minimum_selection_banner_remains_visible_above_a_readonly_popup() {
         use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
         for (width, height) in [(8, 5), (80, 5), (24, 10), (60, 20)] {
-            let mut ui = UiState::new(&Config::default(), PathBuf::from("/synthetic"));
+            let mut ui = UiState::<TestHost>::new(&Facts::default(), PathBuf::from("/synthetic"));
             for code in [KeyCode::F(1), KeyCode::F(2)] {
                 ui.event(Event::Key(KeyEvent::new(code, KeyModifiers::NONE)));
             }
@@ -1123,7 +1135,7 @@ mod tests {
     #[test]
     fn narrow_main_screen_keeps_phase_and_minimum_input_history_areas() {
         for (width, height) in [(35, 12), (60, 20), (120, 40)] {
-            let mut ui = UiState::new(&Config::default(), PathBuf::from("/synthetic"));
+            let mut ui = UiState::<TestHost>::new(&Facts::default(), PathBuf::from("/synthetic"));
             ui.select_thread("t".into());
             ui.apply(UiUpdate::Activity {
                 thread_id: "t".into(),
@@ -1150,7 +1162,8 @@ mod tests {
     }
     #[test]
     fn long_titles_preserve_state_and_model_and_short_titles_leave_a_path_suffix() {
-        let mut ui = UiState::new(&Config::default(), PathBuf::from("/workspace/project"));
+        let mut ui =
+            UiState::<TestHost>::new(&Facts::default(), PathBuf::from("/workspace/project"));
         ui.select_thread("thread".into());
         ui.view_mut().title = "長い題名とe\u{301}を含む依頼".repeat(16);
         ui.view_mut().model = Some("mock-model".into());
@@ -1198,9 +1211,9 @@ mod tests {
         use ratatui::style::{Modifier, Style};
         use ratatui::text::Span;
         use shellboy_protocol::startup::PaletteMode;
-        let mut config = Config::default();
-        config.ui.language = shellboy_protocol::startup::UiLanguage::Ja;
-        let mut ui = UiState::new(&config, PathBuf::from("/long/synthetic/project"));
+        let mut config = Facts::default();
+        config.language = shellboy_protocol::startup::UiLanguage::Ja;
+        let mut ui = UiState::<TestHost>::new(&config, PathBuf::from("/long/synthetic/project"));
         ui.view_mut().title = "Important conversation".into();
         ui.view_mut().connection = Some("fixture-link".into());
         ui.view_mut().model = Some("fixture-model".into());
@@ -1275,9 +1288,9 @@ mod tests {
     }
     #[test]
     fn descendant_count_stays_visible_when_other_footer_facts_fill_the_row() {
-        let mut config = Config::default();
-        config.ui.language = shellboy_protocol::startup::UiLanguage::Ja;
-        let mut ui = UiState::new(&config, PathBuf::from("/synthetic"));
+        let mut config = Facts::default();
+        config.language = shellboy_protocol::startup::UiLanguage::Ja;
+        let mut ui = UiState::<TestHost>::new(&config, PathBuf::from("/synthetic"));
         ui.select_thread("t".into());
         ui.view_mut().navigation.set_loading(false);
         ui.view_mut().tool_calls = 9999;
@@ -1325,6 +1338,7 @@ mod tests {
 mod context_bar_tests {
     use super::*;
     use crate::context_bar::ContextUsage;
+    use crate::ui::test_host::{Facts, TestHost};
     use shellboy_protocol::startup::UiLanguage;
     fn bar(input: Option<u64>, out: Option<u64>, cached: Option<u64>, auto_at: u64) -> ContextBar {
         ContextBar {
@@ -1405,7 +1419,7 @@ mod context_bar_tests {
             "^159K/200K v-"
         );
         use ratatui::style::Color;
-        let view = crate::ui::new_thread_view(&crate::config::Config::default(), "/".into());
+        let view = crate::ui::new_thread_view::<TestHost>(&Facts::default(), "/".into());
         let rich = crate::ui::theme::Palette::from_capabilities(
             shellboy_protocol::startup::PaletteMode::Dark,
             false,
@@ -1430,12 +1444,15 @@ mod context_bar_tests {
 #[cfg(test)]
 mod terminal_time_tests {
     use super::*;
-    use crate::config::Config;
+    use crate::ui::test_host::{Facts, TestHost};
+
     use shellboy_protocol::activity::ActivityPhase;
     #[test]
     fn ended_footer_uses_saved_date_only_for_terminal_phases() {
-        let mut view =
-            crate::ui::new_thread_view(&Config::default(), std::path::PathBuf::from("/"));
+        let mut view = crate::ui::new_thread_view::<TestHost>(
+            &Facts::default(),
+            std::path::PathBuf::from("/"),
+        );
         let at = chrono::DateTime::parse_from_rfc3339("2020-01-02T03:04:00Z").unwrap();
         for phase in [
             ActivityPhase::Completed,
@@ -1486,11 +1503,13 @@ mod terminal_time_tests {
 #[cfg(test)]
 mod context_wait_footer_tests {
     use super::*;
+    use crate::ui::test_host::{Facts, TestHost};
     #[test]
     fn footer_shows_saved_boundary_owner_and_removes_it_on_fresh_empty_snapshot() {
-        let mut config = crate::config::Config::default();
-        config.ui.language = shellboy_protocol::startup::UiLanguage::Ja;
-        let mut view = crate::ui::new_thread_view(&config, std::path::PathBuf::from("/"));
+        let mut config = Facts::default();
+        config.language = shellboy_protocol::startup::UiLanguage::Ja;
+        let mut view =
+            crate::ui::new_thread_view::<TestHost>(&config, std::path::PathBuf::from("/"));
         let reason = shellboy_protocol::history_reply::RunWaitReason {
             kind: "context_edit_boundary".into(),
             operation_id: "fixture".into(),

@@ -24,6 +24,11 @@ pub(super) struct Facts {
     pub(super) live_work_rows: usize,
     pub(super) clean_redraw: bool,
     pub(super) program_status: bool,
+    pub(super) bell: bool,
+    pub(super) configured: bool,
+    pub(super) config_path: Option<std::path::PathBuf>,
+    pub(super) config_present: bool,
+    pub(super) data_dir: Option<std::path::PathBuf>,
     pub(super) motion: MotionMode,
 }
 
@@ -38,6 +43,11 @@ impl Default for Facts {
             live_work_rows: 3,
             clean_redraw: false,
             program_status: false,
+            bell: false,
+            configured: false,
+            config_path: None,
+            config_present: false,
+            data_dir: None,
             motion: MotionMode::Off,
         }
     }
@@ -242,8 +252,7 @@ impl Host for TestHost {
     }
 
     fn bell_enabled(config: &Self::Config) -> bool {
-        let _ = config;
-        false
+        config.bell
     }
 
     fn program_status_enabled(config: &Self::Config) -> bool {
@@ -260,32 +269,40 @@ impl Host for TestHost {
         connection: Option<&str>,
         model: Option<&str>,
     ) -> (crate::setup_report::SetupReport, &'static str) {
-        let _ = (config, connection, model);
+        let _ = (connection, model);
         (
             crate::setup_report::SetupReport {
-                config_path: None,
-                config_file_present: false,
-                data_dir: None,
-                missing: Vec::new(),
+                config_path: config
+                    .config_path
+                    .as_ref()
+                    .map(|path| path.display().to_string()),
+                config_file_present: config.config_present,
+                data_dir: config
+                    .data_dir
+                    .as_ref()
+                    .map(|path| path.display().to_string()),
+                missing: if config.configured {
+                    vec![]
+                } else {
+                    vec!["connection".into(), "model".into()]
+                },
                 credential_env: None,
                 credential_set: None,
                 precedence: String::new(),
                 next: String::new(),
             },
-            "",
+            "default_connection = \"fixture\"\nbase_url = \"https://example.invalid\"\napi_key_env = \"FIXTURE_KEY\"",
         )
     }
 
     fn config_paths(config: &Self::Config) -> (Option<&Path>, Option<&Path>) {
-        let _ = config;
-        (None, None)
+        (config.config_path.as_deref(), config.data_dir.as_deref())
     }
 
     fn model_defaults(config: &Self::Config) -> ModelDefaults {
-        let _ = config;
         ModelDefaults {
-            connection: None,
-            model: None,
+            connection: config.configured.then(|| "fixture".into()),
+            model: config.configured.then(|| "fixture".into()),
             effort: None,
         }
     }

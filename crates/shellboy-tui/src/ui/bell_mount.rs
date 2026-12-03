@@ -1,13 +1,16 @@
-use super::{Config, UiState};
+use super::{
+    UiState,
+    test_host::{Facts, TestHost},
+};
 use crate::ui_update::UiUpdate;
 use std::time::Instant;
 
 #[test]
 fn disabled_bell_is_silent_and_global_notification_keeps_ui_state() {
     for enabled in [false, true] {
-        let mut config = Config::default();
-        config.ui.bell = enabled;
-        let mut ui = UiState::new(&config, std::env::temp_dir());
+        let mut config = Facts::default();
+        config.bell = enabled;
+        let mut ui = UiState::<TestHost>::new(&config, std::env::temp_dir());
         ui.insert("keep draft", false);
         ui.selection_mode = true;
         ui.help_visible = true;

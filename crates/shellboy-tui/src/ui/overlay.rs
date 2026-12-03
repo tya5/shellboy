@@ -838,8 +838,11 @@ mod tests {
         assert_eq!(mode(&ui.slash("/threads filter")), watch::BrowserMode::List);
         assert_eq!(ui.thread_filter(), "filter");
         close(&mut ui);
-        ui.thread_browser
-            .open_watch(String::new(), Some("old-root".into()), None);
+        ui.thread_browser.open_watch::<std::convert::Infallible>(
+            String::new(),
+            Some("old-root".into()),
+            None,
+        );
         close(&mut ui);
         let actions = ui.event(key(KeyCode::Char('t'), KeyModifiers::CONTROL));
         assert_eq!(mode(&actions), watch::BrowserMode::Watch);
@@ -994,7 +997,8 @@ mod tests {
     fn derived_owner_keeps_valid_stacking_without_extra_mode_state() {
         let mut ui = state();
         assert!(ui.composer_active());
-        ui.thread_browser.open(String::new(), vec![], None);
+        ui.thread_browser
+            .open::<std::convert::Infallible>(String::new(), vec![], None);
         assert_eq!(ui.top_overlay(), Some(Overlay::Threads));
         ui.help_visible = true;
         assert_eq!(ui.top_overlay(), Some(Overlay::Help));
@@ -1032,10 +1036,11 @@ mod tests {
     fn key(code: KeyCode, modifiers: KeyModifiers) -> Event {
         Event::Key(KeyEvent::new(code, modifiers))
     }
-    fn install(ui: &mut UiState, owner: Overlay) {
+    fn install(ui: &mut UiState<TestHost>, owner: Overlay) {
         match owner {
             Overlay::Threads => {
-                ui.thread_browser.open(String::new(), vec![], None);
+                ui.thread_browser
+                    .open::<std::convert::Infallible>(String::new(), vec![], None);
             }
             Overlay::Help => ui.help_visible = true,
             Overlay::Queue => ui.queue_popup.visible = true,
