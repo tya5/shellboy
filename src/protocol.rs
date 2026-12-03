@@ -16,9 +16,10 @@ pub use shellboy_protocol::event_reply::{
 };
 pub use shellboy_protocol::history_reply::{
     AttemptOutputLimit, HistoryBody, HistoryExecutionLink, HistoryItem, HistoryNodeItems,
-    HistorySelection, HistorySnippet, HistoryWindow, HistoryWindowActivity, HistoryWindowBranch,
-    HistoryWindowBranchAlternative, HistoryWindowCommittedAttempt, HistoryWindowCompaction,
-    HistoryWindowInputBytes, HistoryWindowNotice, HistoryWindowObservation, HistoryWindowPending,
+    HistoryRecallResult, HistoryRecalledInput, HistorySelection, HistorySnippet, HistoryWindow,
+    HistoryWindowActivity, HistoryWindowBranch, HistoryWindowBranchAlternative,
+    HistoryWindowCommittedAttempt, HistoryWindowCompaction, HistoryWindowInputBytes,
+    HistoryWindowNotice, HistoryWindowObservation, HistoryWindowPending,
     HistoryWindowPendingMessage, HistoryWindowReceived, HistoryWindowRecovery,
     HistoryWindowRecoveryReason, HistoryWindowSource, HistoryWindowToolCall, HistoryWindowTools,
     HistoryWindowUsage, HistoryWindowUsageSource, MessageHeldBy, MessageProvenance, NodeProvenance,
@@ -510,23 +511,6 @@ record!(HistoryReceivedPage { items: Vec<HistoryReceivedRow>,
 record!(HistoryReceivedRow { node_id: String, turn_id: String, kind: String, at: String,
     state: String, request: Option<String>, request_limited: bool, excerpt: Option<String>, excerpt_limited: bool
 });
-record!(HistoryRecalledInput {
-    ordinal: u64,
-    node_id: String,
-    text: String
-});
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "status", rename_all = "snake_case")]
-pub enum HistoryRecallResult {
-    Found {
-        input: HistoryRecalledInput,
-    },
-    NotInWindow {
-        boundary: HistoryRecallAnchor,
-        revision: u64,
-    },
-    End,
-}
 record!(HistoryExportPage {items: Vec<HistoryExportRecord>, next_cursor: Option<String>, change_position: u64});
 record!(HistoryExportNode {id: String, order: i64, current_ordinal: Option<i64>, #[serde(skip_serializing_if = "Option::is_none")] payload_json: Option<String>, #[serde(default, skip_serializing_if = "Vec::is_empty")] import_origins: Vec<ImportOrigin>, provenance: NodeProvenance});
 record!(ImportOrigin {

@@ -1,43 +1,6 @@
-//! Native selected-path input recall, independent of the viewport.
-use crate::{protocol::*, ui::RecalledPrompt};
-
-pub(super) async fn recall(
-    owner: &super::native_history::Owner<'_>,
-    thread_id: String,
-    before_ordinal: Option<u64>,
-    before_node_id: Option<String>,
-    older: bool,
-) -> Result<Option<RecalledPrompt>, ApiError> {
-    let mut args = HistoryRecallArgs {
-        thread_id,
-        older,
-        anchor: before_ordinal
-            .zip(before_node_id)
-            .map(|(ordinal, node_id)| HistoryRecallAnchor { ordinal, node_id }),
-        expected_revision: None,
-    };
-    // One initial window and one continuation; neither depends on retained size.
-    for _ in 0..2 {
-        match owner.call(Command::HistoryRecall(args.clone())).await? {
-            HistoryRecallResult::Found { input } => {
-                return Ok(Some(RecalledPrompt {
-                    ordinal: input.ordinal,
-                    node_id: input.node_id,
-                    text: input.text,
-                }));
-            }
-            HistoryRecallResult::End => return Ok(None),
-            HistoryRecallResult::NotInWindow { boundary, revision } => {
-                args.anchor = Some(boundary);
-                args.expected_revision = Some(revision);
-            }
-        }
-    }
-    Err(ApiError::new(
-        ErrorCode::InputLimit,
-        "No saved input within recall's coverage limit",
-    ))
-}
+#![cfg(test)]
+use crate::protocol::*;
+use shellboy_tui::input_recall::recall;
 
 #[cfg(test)]
 mod tests {

@@ -19,6 +19,7 @@ mod draft_images;
 mod draft_saver;
 mod history_reader;
 pub(crate) use shellboy_tui::host;
+#[cfg(test)]
 mod input_history;
 use crate::control::db::thread_lineage as lineage;
 pub(crate) use shellboy_tui::inspection_external;
@@ -2360,7 +2361,7 @@ async fn run_client(
                             &read_slots,
                             &selection.cancel,
                             async move {
-                                let result = input_history::recall(
+                                let result = shellboy_tui::input_recall::recall(
                                     &native_history::Owner::new(&data_dir, &instance),
                                     target.clone(),
                                     before_ordinal,
