@@ -1969,7 +1969,7 @@ impl ThreadView {
         if let Some(item) = &self.history_focus_item {
             bytes += size_of::<history_items::ItemRegion>()
                 + 2 * size_of::<usize>()
-                + history_interaction::key_bytes(&item.key)
+                + shellboy_tui::history_items::key_bytes(&item.key)
                 + string_vec_bytes(&item.source_node_ids)
                 + item.primary_node_id.capacity()
                 + item.outcome.capacity()

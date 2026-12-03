@@ -1,11 +1,11 @@
 //! The conversation's single motion slot (#90). Pure selection over the
 //! already-projected view plus a one-cell overlay on visible cached rows: no
 //! I/O, no layout, cache, source or selection change.
-use super::presentation::RowSource;
 use super::view::ThreadView;
 use crate::presentation::rows::RowKind;
 use ratatui::text::Line;
 use shellboy_protocol::activity::ActivityPhase;
+use shellboy_tui::history_items::RowSource;
 #[cfg(test)]
 use shellboy_tui::rows::{SPINNER_FRAMES, spinner_frame};
 
@@ -338,7 +338,7 @@ mod tests {
         assert_eq!(running(&cached), 2);
         for (index, frame) in SPINNER_FRAMES.iter().enumerate() {
             assert_eq!(spinner_frame(index), *frame);
-            let mut painted = super::super::presentation::borrowed(&cached);
+            let mut painted = shellboy_tui::line_layout::borrowed(&cached);
             assert!(paint_spinner(&mut painted, &sources, &view, &target, frame));
             assert_eq!(running(&painted), 1, "other running rows keep ⏵");
             let mut changed = 0;
@@ -357,7 +357,7 @@ mod tests {
             assert_eq!(changed, 1);
         }
         // An off-screen winner leaves visible rows untouched.
-        let mut painted = super::super::presentation::borrowed(&cached[..0]);
+        let mut painted = shellboy_tui::line_layout::borrowed(&cached[..0]);
         assert!(!paint_spinner(
             &mut painted,
             &sources[..0],
@@ -375,7 +375,7 @@ mod tests {
         );
         let (cached, _, sources) = super::super::presentation::history(&view, 80);
         let target = select(&view).unwrap();
-        let mut painted = super::super::presentation::borrowed(&cached);
+        let mut painted = shellboy_tui::line_layout::borrowed(&cached);
         assert!(paint_spinner(&mut painted, &sources, &view, &target, "⠙"));
         let text = super::super::presentation::plain(&painted);
         assert!(text.contains("⠙ 途中の回答"), "{text}");

@@ -167,7 +167,7 @@ impl QueuePopup {
                 .items
                 .iter()
                 .map(|item| {
-                    let mut lines = presentation::hanging_wrap(
+                    let mut lines = shellboy_tui::line_layout::hanging_wrap(
                         vec![
                             Line::from(
                                 crate::presentation::sanitize_plain(&item.label(language), 0).0,
@@ -177,12 +177,12 @@ impl QueuePopup {
                         body.width.saturating_sub(3).max(1),
                     );
                     if let Some(action) = item.action(language) {
-                        lines.extend(presentation::indented_wrap(
+                        lines.extend(shellboy_tui::line_layout::indented_wrap(
                             vec![Line::from(action)],
                             body.width.saturating_sub(3),
                         ));
                     }
-                    lines.extend(presentation::indented_wrap(
+                    lines.extend(shellboy_tui::line_layout::indented_wrap(
                         vec![Line::from(
                             crate::presentation::sanitize_plain(&item.excerpt, 0)
                                 .0

@@ -1,6 +1,9 @@
 //! Bounded, ephemeral conversation identity and inline interaction state.
 use crate::presentation::{PresentationBlock, ToolPresentation};
-use std::collections::BTreeMap;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ItemKey {
@@ -11,12 +14,7 @@ pub enum ItemKey {
 }
 impl ItemKey {
     fn retained_bytes(&self) -> usize {
-        std::mem::size_of::<Self>()
-            + match self {
-                Self::Node(id) | Self::NoticeGroup(id) => id.capacity(),
-                Self::Tool { group_id, call_id } => group_id.capacity() + call_id.capacity(),
-                Self::LocalTool { node_id, .. } => node_id.capacity(),
-            }
+        std::mem::size_of::<Self>() + key_bytes(self)
     }
     pub fn tool(tool: &ToolPresentation, node: &str, block_index: usize) -> Self {
         match tool.group_id.as_ref().filter(|group| !group.is_empty()) {
@@ -41,6 +39,48 @@ pub struct ItemRegion {
     pub default_open: bool,
     pub outcome: String,
 }
+/// One physical wrapped row and its nearest original Unicode position. Decoration
+/// rows intentionally share an anchor; the viewport keeps their row displacement.
+#[derive(Clone, Debug)]
+pub struct RowSource {
+    pub node: usize,
+    /// Exclusive end of the source nodes represented by this physical row.
+    /// Event groups retain their first-node anchor while covering every member.
+    pub covered_end: usize,
+    pub offset: usize,
+    pub item: Option<Arc<ItemRegion>>,
+}
+
+pub fn key_bytes(key: &ItemKey) -> usize {
+    match key {
+        ItemKey::Node(id) | ItemKey::NoticeGroup(id) => id.capacity(),
+        ItemKey::Tool { group_id, call_id } => group_id.capacity() + call_id.capacity(),
+        ItemKey::LocalTool { node_id, .. } => node_id.capacity(),
+    }
+}
+pub fn region_bytes(sources: &[RowSource]) -> usize {
+    let mut seen = BTreeSet::new();
+    sources
+        .iter()
+        .filter_map(|row| row.item.as_ref())
+        .filter(|item| seen.insert(Arc::as_ptr(item) as usize))
+        .map(|item| {
+            std::mem::size_of::<ItemRegion>()
+                + 32
+                + key_bytes(&item.key)
+                + item.primary_node_id.capacity()
+                + item.execution_id.as_ref().map_or(0, String::capacity)
+                + item.source_node_ids.capacity() * std::mem::size_of::<String>()
+                + item
+                    .source_node_ids
+                    .iter()
+                    .map(String::capacity)
+                    .sum::<usize>()
+                + item.outcome.capacity()
+        })
+        .sum()
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Preview {
     pub blocks: Vec<PresentationBlock>,

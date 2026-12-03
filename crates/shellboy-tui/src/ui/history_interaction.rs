@@ -19,36 +19,6 @@ pub(super) struct OperationNotice {
     pub failure: Option<Box<(Option<u64>, ApiError)>>,
 }
 
-pub(super) fn key_bytes(key: &ItemKey) -> usize {
-    match key {
-        ItemKey::Node(id) | ItemKey::NoticeGroup(id) => id.capacity(),
-        ItemKey::Tool { group_id, call_id } => group_id.capacity() + call_id.capacity(),
-        ItemKey::LocalTool { node_id, .. } => node_id.capacity(),
-    }
-}
-pub(super) fn region_bytes(sources: &[presentation::RowSource]) -> usize {
-    let mut seen = BTreeSet::new();
-    sources
-        .iter()
-        .filter_map(|row| row.item.as_ref())
-        .filter(|item| seen.insert(Arc::as_ptr(item) as usize))
-        .map(|item| {
-            std::mem::size_of::<ItemRegion>()
-                + 32
-                + key_bytes(&item.key)
-                + item.primary_node_id.capacity()
-                + item.execution_id.as_ref().map_or(0, String::capacity)
-                + item.source_node_ids.capacity() * std::mem::size_of::<String>()
-                + item
-                    .source_node_ids
-                    .iter()
-                    .map(String::capacity)
-                    .sum::<usize>()
-                + item.outcome.capacity()
-        })
-        .sum()
-}
-
 fn is_send_progress_status(status: &str) -> bool {
     matches!(
         status,
@@ -1729,7 +1699,7 @@ mod heading_focus_tests {
             lines: 3,
             targets: vec![],
             sources: (0..3)
-                .map(|offset| presentation::RowSource {
+                .map(|offset| shellboy_tui::history_items::RowSource {
                     node: 0,
                     covered_end: 1,
                     offset,
