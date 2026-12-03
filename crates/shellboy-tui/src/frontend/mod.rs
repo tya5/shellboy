@@ -267,33 +267,33 @@ enum UnknownCompose {
     },
 }
 
-type ActivityProjection = shellboy_tui::activity_model::Projection<ContentFilterFacts>;
+type ActivityProjection<F = ContentFilterFacts> = shellboy_tui::activity_model::Projection<F>;
 
-enum BackgroundResult<E = ApiError> {
-    DraftIndexPause(Result<Option<shellboy_protocol::states::PauseReason>, ApiError>),
+enum BackgroundResult<E = ApiError, F = ContentFilterFacts> {
+    DraftIndexPause(Result<Option<shellboy_protocol::states::PauseReason>, E>),
     ProgramStatus {
         epoch: u64,
-        result: Result<shellboy_tui::program_status::Snapshot, ApiError>,
+        result: Result<shellboy_tui::program_status::Snapshot, E>,
     },
     ViewFacts {
         tickets: shellboy_tui::browser_schedule::Tickets,
-        result: Result<Box<(view_read::Prepared<ApiError>, u64)>, ApiError>,
+        result: Result<Box<(view_read::Prepared<E>, u64)>, E>,
     },
     ThreadPage {
         generation: u64,
         requested_cursor: Option<String>,
         stop: CancellationToken,
-        result: Result<ThreadPageResult, ApiError>,
+        result: Result<ThreadPageResult, E>,
     },
     ThreadDeletion {
         request_id: u64,
         args: ThreadDeleteArgs,
         execute: bool,
-        result: Result<thread_deletion::Outcome, ApiError>,
+        result: Result<thread_deletion::Outcome, E>,
     },
     StreamFrame {
         ticket: streaming::Ticket,
-        result: Result<streaming::Outcome, ApiError>,
+        result: Result<streaming::Outcome, E>,
     },
     LivePreview {
         ticket: live_output::Ticket,
@@ -310,8 +310,8 @@ enum BackgroundResult<E = ApiError> {
     Refreshed {
         thread_id: String,
         settled_submissions: Vec<String>,
-        receipts: Result<Vec<(String, ReceiptStatus)>, ApiError>,
-        progress: Option<Result<ActivityProjection, ApiError>>,
+        receipts: Result<Vec<(String, ReceiptStatus)>, E>,
+        progress: Option<Result<ActivityProjection<F>, E>>,
         epoch: u64,
         generation: Option<u64>,
     },
@@ -320,7 +320,7 @@ enum BackgroundResult<E = ApiError> {
         epoch: u64,
         generation: u64,
         pause_notification_epoch: u64,
-        result: Result<ActivityProjection, ApiError>,
+        result: Result<ActivityProjection<F>, E>,
     },
     SendStarted {
         thread: Option<String>,
@@ -328,11 +328,11 @@ enum BackgroundResult<E = ApiError> {
     },
     Sent {
         generation: u64,
-        projection: Option<Result<Box<UiUpdate<ApiError, ContentFilterFacts>>, ApiError>>,
+        projection: Option<Result<Box<UiUpdate<E, F>>, E>>,
         draft_id: String,
         revision: u64,
         attachments: HashSet<String>,
-        result: Result<Value, ApiError>,
+        result: Result<Value, E>,
     },
     Image {
         ticket: u64,
@@ -341,11 +341,11 @@ enum BackgroundResult<E = ApiError> {
         revision: u64,
         position: usize,
         submission: Option<CommandSubmission>,
-        result: Result<UiAttachment, ApiError>,
+        result: Result<UiAttachment, E>,
     },
     Copied {
         scope: CopyScope,
-        result: Result<(Option<Vec<u8>>, usize), ApiError>,
+        result: Result<(Option<Vec<u8>>, usize), E>,
     },
     Command {
         external: Option<inspection_external::ExternalReply>,
@@ -353,25 +353,25 @@ enum BackgroundResult<E = ApiError> {
         context: Option<ManagementContext>,
         generation: u64,
         title: String,
-        result: Result<management::Report, ApiError>,
+        result: Result<management::Report, E>,
     },
     IndexPreview {
         context: Option<ManagementContext>,
         args: IndexArgs,
         attempt: u64,
-        result: Result<String, ApiError>,
+        result: Result<String, E>,
     },
     EditRequest {
         thread_id: String,
         node_id: String,
         generation: u64,
         draft_revision: u64,
-        result: Result<EditableRequest, ApiError>,
+        result: Result<EditableRequest, E>,
     },
     Branches {
         request_id: u64,
         append: bool,
-        result: Result<Value, ApiError>,
+        result: Result<Value, E>,
     },
 }
 struct EditableRequest {
@@ -847,7 +847,7 @@ pub(crate) async fn run_client(
             selection.refresh_started(&thread, tokio::time::Instant::now());
             let tool_scope = visible.then(|| selection.tool_scope.clone()).flatten();
             let known = known_submissions.get(&thread).cloned().unwrap_or_default();
-            read_workers.spawn(refresh::run(
+            read_workers.spawn(refresh::run::<Native>(
                 refresh::Query {
                     data_dir: client_context.data_dir.clone(),
                     instance_id: event_instance.clone(),
@@ -3261,7 +3261,7 @@ pub(crate) async fn run_client(
                     let stop = selection.cancel.child_token();
                     let ticket = frame.ticket.clone();
                     read_workers.spawn(async move {
-                        let result = frame.deliver(sender, stop).await;
+                        let result = frame.deliver::<Native>(sender, stop).await;
                         let _ = results
                             .send(BackgroundResult::StreamFrame { ticket, result })
                             .await;
@@ -3517,7 +3517,7 @@ async fn submit_announced<H: Host>(
     data: &Path,
     instance: &str,
     command: Command,
-    sender: &mpsc::Sender<BackgroundResult<H::Error>>,
+    sender: &mpsc::Sender<BackgroundResult<H::Error, H::ContentFilterFacts>>,
     diagnostics: &H::Diagnostics,
     thread: Option<&str>,
     draft_id: &str,

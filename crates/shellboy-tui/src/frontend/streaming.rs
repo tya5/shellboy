@@ -1,6 +1,7 @@
 //! Incremental model source window; independent of UI queue and persistence.
-use crate::protocol::MAX_BODY_BYTES;
+#[cfg(test)]
 use crate::shared::content_filter::ContentFilterFacts;
+use shellboy_protocol::wire_defaults::MAX_BODY_BYTES;
 use shellboy_tui::ui_update::UiUpdate;
 
 #[derive(Default)]
@@ -47,7 +48,9 @@ impl StreamBody {
     }
 }
 
-use super::{ApiError, UiNode, UpdateTarget, presentation_work};
+#[cfg(test)]
+use super::{ApiError, Native};
+use super::{Host, UiNode, UpdateTarget};
 use std::{
     collections::VecDeque,
     sync::{Arc, mpsc::TrySendError},
@@ -267,9 +270,9 @@ impl Display {
     }
 }
 impl Prepared {
-    async fn prepare(mut self) -> Result<Self, ApiError> {
+    async fn prepare<H: Host>(mut self) -> Result<Self, H::Error> {
         if !self.prepared {
-            self = presentation_work(move || {
+            self = H::projection_work(move || {
                 if let Some(node) = &mut self.node {
                     node.presentation = shellboy_tui::presentation::project_stream_window(
                         &node.text,
@@ -288,15 +291,15 @@ impl Prepared {
         }
         Ok(self)
     }
-    pub async fn deliver(
+    pub async fn deliver<H: Host>(
         self,
-        updates: impl UpdateTarget<ApiError, ContentFilterFacts> + Send + 'static,
+        updates: impl UpdateTarget<H::Error, H::ContentFilterFacts> + Send + 'static,
         cancel: CancellationToken,
-    ) -> Result<Outcome, ApiError> {
+    ) -> Result<Outcome, H::Error> {
         if cancel.is_cancelled() {
             return Ok(Outcome::Cancelled);
         }
-        let mut frame = self.prepare().await?;
+        let mut frame = self.prepare::<H>().await?;
         if cancel.is_cancelled() {
             return Ok(Outcome::Cancelled);
         }
@@ -468,10 +471,13 @@ mod tests {
             })
             .unwrap();
         let mut display = Display::default();
-        let prepared = frame(&mut display, "a", "hello").prepare().await.unwrap();
+        let prepared = frame(&mut display, "a", "hello")
+            .prepare::<Native>()
+            .await
+            .unwrap();
         let text_ptr = prepared.node.as_ref().unwrap().text.as_ptr();
         let result = prepared
-            .deliver(updates.clone(), CancellationToken::new())
+            .deliver::<Native>(updates.clone(), CancellationToken::new())
             .await
             .unwrap();
         let Outcome::Full(prepared) = result else {
@@ -483,8 +489,11 @@ mod tests {
             incoming.try_recv().unwrap(),
             UiUpdate::Status { .. }
         ));
-        let job =
-            tokio::spawn(async move { prepared.deliver(updates, CancellationToken::new()).await });
+        let job = tokio::spawn(async move {
+            prepared
+                .deliver::<Native>(updates, CancellationToken::new())
+                .await
+        });
         let ack = acknowledge(next(&incoming).await);
         assert!(!job.is_finished());
         ack.notify_one();
@@ -499,14 +508,17 @@ mod tests {
         let cancel = CancellationToken::new();
         let token = cancel.clone();
         let u = updates.clone();
-        let job = tokio::spawn(async move { prepared.deliver(u, token).await });
+        let job = tokio::spawn(async move { prepared.deliver::<Native>(u, token).await });
         let old_ack = acknowledge(next(&incoming).await);
         cancel.cancel();
         assert!(matches!(job.await.unwrap().unwrap(), Outcome::Cancelled));
         display.invalidate("thread");
         let prepared = display.take(7, 80).unwrap();
-        let job =
-            tokio::spawn(async move { prepared.deliver(updates, CancellationToken::new()).await });
+        let job = tokio::spawn(async move {
+            prepared
+                .deliver::<Native>(updates, CancellationToken::new())
+                .await
+        });
         let ack = acknowledge(next(&incoming).await);
         assert!(!Arc::ptr_eq(&ack, &old_ack));
         old_ack.notify_one();
@@ -550,7 +562,7 @@ mod tests {
         let result = display
             .take(8, 80)
             .unwrap()
-            .deliver(updates, CancellationToken::new())
+            .deliver::<Native>(updates, CancellationToken::new())
             .await
             .unwrap();
         assert!(matches!(result, Outcome::Unchanged));
@@ -663,13 +675,13 @@ fn corresponding_offset(
     }
     Ok(start + offset - source.base_char_offset)
 }
-pub(super) async fn rebase(
-    owner: crate::tui_host::SelectedOwner<'_>,
+pub(super) async fn rebase<H: Host>(
+    owner: shellboy_tui::selected_history::Owner<'_, H>,
     language: shellboy_protocol::startup::UiLanguage,
-    updates: &dyn super::UpdateTarget<ApiError, ContentFilterFacts>,
+    updates: &dyn super::UpdateTarget<H::Error, H::ContentFilterFacts>,
     request: shellboy_tui::history_node::StreamRebase,
     width: u16,
-) -> Result<(), ApiError> {
+) -> Result<(), H::Error> {
     let canonical = super::HistoryReader::new(owner, language, updates, width)
         .node(request.node_id.clone(), 0, &request.thread_id)
         .await?;
@@ -682,7 +694,7 @@ pub(super) async fn rebase(
         anchor,
     } = request;
     let mapped =
-        presentation_work(move || corresponding_offset(&source, &canonical, anchor.char_offset))
+        H::projection_work(move || corresponding_offset(&source, &canonical, anchor.char_offset))
             .await?;
     let (offset, note) = match mapped {
         Ok(offset) => (

@@ -21,11 +21,12 @@ pub(super) struct DraftSaver<H: Host> {
 impl<H: Host + 'static> DraftSaver<H>
 where
     H::Error: Clone + Send + 'static,
+    H::ContentFilterFacts: Send + 'static,
 {
     pub(super) fn new(
         owner: shellboy_tui::selected_history::Owner<'_, H>,
         language: UiLanguage,
-        results: mpsc::Sender<BackgroundResult<H::Error>>,
+        results: mpsc::Sender<BackgroundResult<H::Error, H::ContentFilterFacts>>,
         disconnected: Arc<std::sync::atomic::AtomicBool>,
     ) -> Self {
         use std::sync::atomic::Ordering;

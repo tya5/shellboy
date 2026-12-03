@@ -1,16 +1,17 @@
-use super::{ActivityProjection, ApiError, UpdateTarget, status, update};
-use crate::shared::content_filter::ContentFilterFacts;
+use super::{ActivityProjection, UpdateTarget, status, update};
+#[cfg(test)]
+use super::{ApiError, ContentFilterFacts};
 use shellboy_tui::selection::Selection;
 #[cfg(test)]
 use shellboy_tui::selection::ToolObservation;
 use shellboy_tui::ui_update::UiUpdate;
 
-pub(super) async fn handle_initial_activity(
+pub(super) async fn handle_initial_activity<E: std::fmt::Display, F>(
     selection: &mut Selection,
-    updates: &impl UpdateTarget<ApiError, ContentFilterFacts>,
+    updates: &impl UpdateTarget<E, F>,
     dirty_threads: &mut std::collections::HashSet<String>,
     (thread, generation, epoch, pause_epoch): (String, u64, u64, u64),
-    result: Result<ActivityProjection, ApiError>,
+    result: Result<ActivityProjection<F>, E>,
 ) {
     if selection.pause_notification_epoch == pause_epoch {
         publish_activity(selection, updates, thread, generation, epoch, result).await;
@@ -18,13 +19,13 @@ pub(super) async fn handle_initial_activity(
         dirty_threads.insert(thread);
     }
 }
-pub(super) async fn publish_activity(
+pub(super) async fn publish_activity<E: std::fmt::Display, F>(
     selection: &mut Selection,
-    updates: &impl UpdateTarget<ApiError, ContentFilterFacts>,
+    updates: &impl UpdateTarget<E, F>,
     thread: String,
     generation: u64,
     epoch: u64,
-    result: Result<ActivityProjection, ApiError>,
+    result: Result<ActivityProjection<F>, E>,
 ) {
     if !selection.accepts(&thread, generation, epoch) {
         return;
@@ -124,7 +125,8 @@ mod refresh_scope_tests {
         let pause_epoch = selected.pause_notification_epoch;
         selected.select_thread("b".into(), 2);
         let epoch = selected.progress_epoch;
-        let (updates, incoming) = std::sync::mpsc::sync_channel(4);
+        let (updates, incoming) =
+            std::sync::mpsc::sync_channel::<UiUpdate<ApiError, ContentFilterFacts>>(4);
         let mut dirty = std::collections::HashSet::new();
         let error = || {
             Err(ApiError::new(
@@ -172,7 +174,8 @@ mod refresh_scope_tests {
         let mut selected = Selection::default();
         selected.select_thread("t".into(), 7);
         let epoch = selected.progress_epoch;
-        let (updates, incoming) = std::sync::mpsc::sync_channel(4);
+        let (updates, incoming) =
+            std::sync::mpsc::sync_channel::<UiUpdate<ApiError, ContentFilterFacts>>(4);
         publish_activity(
             &mut selected,
             &updates,
