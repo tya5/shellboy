@@ -3351,18 +3351,6 @@ pub enum ClientExit<E> {
     Forced(&'static str),
 }
 
-#[cfg(test)]
-async fn wait_for_shutdown_delivery<F: Future<Output = Result<(), ApiError>>>(
-    actions: &mut crate::action_channel::ActionReceiver<crate::client_operation::ClientOperation>,
-    updates: &BufferedUpdates<ApiError, ContentFilterFacts>,
-    grace: Duration,
-    shutdown: F,
-) -> Result<(), ApiError> {
-    wait_for_shutdown_delivery_localized(actions, updates, grace, shutdown, UiLanguage::En)
-        .await
-        .map_err(crate::tui_client::client_error)
-}
-
 // Drive delivery while the shutdown future is pending, not just the active loop.
 async fn wait_for_shutdown_delivery_localized<C: Send, E: std::fmt::Display + Send, F: Send>(
     actions: &mut crate::action_channel::ActionReceiver<C>,
