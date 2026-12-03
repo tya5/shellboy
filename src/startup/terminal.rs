@@ -151,10 +151,10 @@ fn wait_inner<T>(
             frames.refresh(&mut session.inner, progress, screen.paint(), paint_palette)?;
             let event = session.poll_input(Duration::from_millis(25))?;
             frames.observe_input(session.inner.capabilities.take_changed(), event.as_ref());
-            if let Some(event) = event {
-                if screen.event(event, cancel) {
-                    return Ok(true);
-                }
+            if let Some(event) = event
+                && screen.event(event, cancel)
+            {
+                return Ok(true);
             }
             Ok(false)
         })();
