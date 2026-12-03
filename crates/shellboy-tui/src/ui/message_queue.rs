@@ -1184,7 +1184,7 @@ mod language_tests {
     #[test]
     fn queue_and_archive_screens_are_registered_in_both_languages() {
         i18n::verify_screen(
-            |ui| ui.queue_popup.visible = true,
+            |ui: &mut UiState<TestHost>| ui.queue_popup.visible = true,
             |language| match language {
                 UiLanguage::En => &[
                     "Pending input",

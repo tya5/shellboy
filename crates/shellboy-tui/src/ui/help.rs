@@ -152,7 +152,7 @@ mod tests {
         let anchor = ui.view().navigation.anchor.clone();
         key(&mut ui, KeyCode::F(1));
         let first = screen(&mut ui, 80, 24);
-        let details = TestHost::thread_details_label(config.language);
+        let details = <TestHost as Host>::thread_details_label(config.language);
         assert!(first.contains(&details), "{details}: {first}");
         assert!(first.contains("Ctrl+Enter"), "configured send key: {first}");
         for _ in 0..30 {

@@ -1022,3 +1022,48 @@ fn missing_fields_are_rejected_but_a_blank_optional_connection_is_accepted() {
     read.fields.retain(|field| field.name != "thread");
     assert!(read.command(cwd).unwrap_err().contains("thread"));
 }
+
+#[test]
+fn operation_metadata_projects_real_list_markers_and_delete_warning() {
+    let context = context();
+    for (kind, marker) in [
+        (OpKind::ThreadSet, "[変更]"),
+        (OpKind::RunStop, "[制御]"),
+        (OpKind::RunGet, ""),
+    ] {
+        assert_eq!(
+            OwnerInput::new(kind, &context).metadata(None).list_marker,
+            marker
+        );
+    }
+    let form = OwnerInput::new(OpKind::ThreadDelete, &context);
+    for (language, warning) in [
+        (
+            UiLanguage::En,
+            "Review deletion targets and running work before deleting",
+        ),
+        (UiLanguage::Ja, "削除対象と実行状態を確認してから削除します"),
+    ] {
+        let facts = form.with_input(&context.cwd, |input| {
+            Native::form_metadata(FormInput { language, ..input }, Some("thread"), true)
+        });
+        assert!(facts.help.unwrap().confirmation.contains(warning));
+    }
+}
+
+#[test]
+fn status_and_title_forms_reject_cleared_and_unknown_choices() {
+    let context = context();
+    for (kind, field, valid) in [
+        (OpKind::Status, "all", "false"),
+        (OpKind::ThreadSet, "title_mode", "keep"),
+    ] {
+        let mut form = OwnerInput::new(kind, &context);
+        for invalid in ["", "unknown"] {
+            set(&mut form, field, invalid);
+            assert!(form.command(&context.cwd).is_err());
+        }
+        set(&mut form, field, valid);
+        assert!(form.command(&context.cwd).is_ok());
+    }
+}

@@ -1,20 +1,7 @@
 //! Operation-specific help; typed builders and actual field values stay local.
 use super::*;
-#[cfg(test)]
-use crate::tui_catalogue_text::text_for;
-
-#[cfg(test)]
-pub(super) fn text(value: Text) -> &'static str {
-    text_for(value, shellboy_protocol::startup::UiLanguage::Ja)
-}
 
 impl<H: Host> Form<H> {
-    #[cfg(test)]
-    pub(super) fn verb(&self) -> &'static str {
-        text(crate::shared::operations::enter_text(
-            operation_for(self.operation).enter_verb(self.effect()),
-        ))
-    }
     fn origin(&self, field: &crate::operation_kind::FormFieldMetadata) -> &'static str {
         if !self.follows_current && field.reference_origin {
             local!(

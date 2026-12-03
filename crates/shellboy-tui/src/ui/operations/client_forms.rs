@@ -3,58 +3,13 @@ use super::*;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shared::operations::Route;
-    use crate::{
-        config_setup::ConfigCommand,
-        docs::DocsRead,
-        rag::{IngestKind, RagCommand, SearchMode, SourceCommand},
-    };
     fn context() -> Context {
-        Context {
-            thread: "current".into(),
-            cwd: PathBuf::from("/thread-cwd"),
-            ..Default::default()
-        }
-    }
-    fn set(form: &mut Form<Native>, name: &str, value: &str) {
-        form.fields
-            .iter_mut()
-            .find(|field| field.name == name)
-            .unwrap()
-            .value = value.into();
-    }
-    fn fixture(kind: OpKind) -> Form<Native> {
-        let mut form = Form::<Native>::new(kind, &context());
-        for (name, value) in [
-            ("schema", "schema.json"),
-            ("text", "hello"),
-            ("document", "document-id"),
-            ("query", "needle"),
-            ("path", "relative/materials"),
-            ("source_name", "source name"),
-            ("source", "source-id"),
-            ("source_file", "source.pdf"),
-            ("text_file", "extracted.txt"),
-            ("reference", "saved-ref"),
-        ] {
-            if form.fields.iter().any(|field| field.name == name)
-                && !(kind == OpKind::RagIngest && name == "text")
-            {
-                set(&mut form, name, value);
-            }
-        }
-        form
-    }
-    fn client(form: &Form<Native>) -> ClientOperation {
-        match form.invocation(Path::new("/thread-cwd")).unwrap() {
-            Outcome::Client(operation) => operation,
-            _ => panic!("expected actual typed client operation"),
-        }
+        Context::default()
     }
     fn key(code: KeyCode) -> KeyEvent {
         KeyEvent::new(code, KeyModifiers::NONE)
     }
-    fn draw(operations: &Operations<Native>, width: u16, height: u16) {
+    fn draw(operations: &Operations<TestHost<FixtureOperation>>, width: u16, height: u16) {
         let mut terminal =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
         terminal
@@ -63,7 +18,7 @@ mod tests {
     }
     #[test]
     fn mutations_require_explicit_confirmation_read_only_and_zero_field_forms_do_not_fake_inputs() {
-        let mut operations = Operations::<Native>::new(context());
+        let mut operations = Operations::<TestHost<FixtureOperation>>::new(context());
         operations.select(OpKind::ConfigInit);
         assert!(operations.form.as_ref().unwrap().fields.is_empty());
         operations.key(key(KeyCode::Up));
@@ -91,14 +46,14 @@ mod tests {
         operations.key(key(KeyCode::Enter));
         assert!(matches!(
             operations.key(key(KeyCode::Char('y'))),
-            Outcome::Client(ClientOperation::Config(ConfigCommand::Init))
+            Outcome::Client(FixtureOperation::Confirm(text)) if text.is_empty()
         ));
         operations.select(OpKind::ConfigCheck);
         assert!(matches!(
             operations.key(key(KeyCode::Enter)),
-            Outcome::Client(ClientOperation::Config(ConfigCommand::Check))
+            Outcome::Client(FixtureOperation::Inspect)
         ));
-        let mut exec = fixture(OpKind::Exec);
+        let mut exec = Form::<TestHost<FixtureOperation>>::new(OpKind::Exec, &context());
         assert!(matches!(
             exec.key(key(KeyCode::Enter), Path::new("/")),
             Outcome::None
@@ -113,7 +68,7 @@ mod tests {
     }
     #[test]
     fn wheel_only_moves_cached_focus_or_reader() {
-        let mut operations = Operations::<Native>::new(context());
+        let mut operations = Operations::<TestHost<FixtureOperation>>::new(context());
         draw(&operations, 80, 24);
         assert!(operations.paint_bounds().is_some());
         let initial = operations.selected;
