@@ -112,12 +112,7 @@ mod tests {
         assert_eq!(exec.value("text").unwrap(), "hello");
     }
     #[test]
-    fn form_input_is_bounded_before_dispatch_and_wheel_only_moves_cached_focus_or_reader() {
-        let mut ingest = fixture(OpKind::RagIngest);
-        set(&mut ingest, "input_mode", "inline");
-        set(&mut ingest, "text_file", "");
-        set(&mut ingest, "text", &"x".repeat(1024 * 1024));
-        assert!(ingest.invocation(Path::new("/")).is_err());
+    fn wheel_only_moves_cached_focus_or_reader() {
         let mut operations = Operations::<Native>::new(context());
         draw(&operations, 80, 24);
         assert!(operations.paint_bounds().is_some());

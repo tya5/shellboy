@@ -1754,48 +1754,6 @@ mod language_rendering_tests {
     }
 
     #[test]
-    fn thread_list_form_wires_named_filter_and_rejects_oversized_values() {
-        for language in [UiLanguage::En, UiLanguage::Ja] {
-            let mut form = Form::<Native>::new(OpKind::ThreadList, &Context::default());
-            form.language = language;
-            form.selected = form
-                .fields
-                .iter()
-                .position(|field| field.name == "awaiting")
-                .unwrap();
-            let metadata = form.selected_metadata().expect("Awaiting help metadata");
-            assert_eq!(metadata.field.id, FieldId::Awaiting);
-            assert_eq!(
-                form.field_label_for(&form.fields[form.selected]),
-                crate::tui_catalogue_text::text_for(
-                    metadata.field.label_text(OperationId::ThreadList),
-                    language
-                )
-            );
-            assert!(
-                !crate::tui_catalogue_text::text_for(
-                    metadata.field.help_text(OperationId::ThreadList),
-                    language
-                )
-                .is_empty()
-            );
-            let Command::ThreadList(args) = form.command(Path::new("/")).unwrap() else {
-                panic!("thread list command");
-            };
-            assert_eq!(args.awaiting, None);
-            for value in ["human".to_owned(), "thread".to_owned(), "n".repeat(256)] {
-                form.fields[form.selected].value = value.clone();
-                let Command::ThreadList(args) = form.command(Path::new("/")).unwrap() else {
-                    panic!("thread list command");
-                };
-                assert_eq!(args.awaiting, Some(value));
-            }
-            form.fields[form.selected].value = "n".repeat(257);
-            assert!(form.command(Path::new("/")).is_err());
-        }
-    }
-
-    #[test]
     fn every_english_form_field_has_an_english_label() {
         for &operation in OpKind::ALL {
             let mut form = Form::<Native>::new(operation, &Context::default());

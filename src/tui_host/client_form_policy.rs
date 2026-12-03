@@ -209,3 +209,12 @@ fn rag_modes_exclusions_repeated_scopes_and_dry_run_effect_match_actual_argument
     assert_eq!(client(&index).effect(), Effect::Inspect);
     assert_eq!(index.metadata(None).verb_label, "表示");
 }
+
+#[test]
+fn oversized_owned_ingest_is_rejected_before_dispatch() {
+    let mut form = fixture(OpKind::RagIngest);
+    set(&mut form, "input_mode", "inline");
+    set(&mut form, "text_file", "");
+    set(&mut form, "text", &"x".repeat(1024 * 1024));
+    assert!(form.invocation(Path::new("/")).is_err());
+}
