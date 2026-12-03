@@ -17,7 +17,7 @@ struct Seed {
     batch: Batch,
 }
 
-fn critical(request_id: u64) -> UiUpdate<(), ()> {
+fn critical<E>(request_id: u64) -> UiUpdate<E, ()> {
     UiUpdate::ThreadDeletion {
         request_id,
         args: ThreadDeleteArgs {
@@ -149,4 +149,66 @@ async fn shutdown_finishes_a_seeded_receipt_batch_with_capacity() {
     assert!(pending.is_empty());
     assert!(!batch.active());
     assert_eq!(rx.try_iter().count(), BATCH_LIMIT);
+}
+
+#[tokio::test]
+async fn priority_quit_and_one_force_do_not_require_a_seeded_receipt_batch_to_finish() {
+    use crate::ui_action::UiAction;
+    use shellboy_protocol::startup::UiLanguage;
+    use std::time::Duration;
+
+    let (tx, rx) = std::sync::mpsc::sync_channel::<UiUpdate<std::io::Error, ()>>(1);
+    tx.send(UiUpdate::RecoveryBell).unwrap();
+    let out = BufferedUpdates::new(tx);
+    for index in 0..CRITICAL_LIMIT {
+        assert!(out.defer(critical(index as u64)).is_none());
+    }
+    let Seed {
+        mut pending,
+        mut batch,
+    } = receipt_startup();
+    batch.drain(&mut pending, &out);
+    assert_eq!(pending.len(), BATCH_LIMIT);
+    let (send, mut actions) = crate::action_channel::channel::<()>(1);
+    send.try_send(UiAction::RenderWidth { width: 120 }).unwrap();
+    send.try_send(UiAction::Quit).unwrap();
+    assert!(matches!(actions.recv().await, Some(UiAction::Quit)));
+    let result = {
+        let shutdown = super::wait_for_shutdown_delivery_localized(
+            &mut actions,
+            &out,
+            Duration::ZERO,
+            async {
+                batch.finish(&mut pending, &out).await;
+                Ok(())
+            },
+            UiLanguage::En,
+        );
+        let choose_force = async {
+            loop {
+                while let Ok(update) = rx.try_recv() {
+                    if matches!(
+                        update,
+                        UiUpdate::ShutdownProgress {
+                            force_available: true,
+                            ..
+                        }
+                    ) {
+                        send.try_send(UiAction::ForceQuit).unwrap();
+                        return;
+                    }
+                    assert!(!matches!(update, UiUpdate::Shutdown));
+                }
+                tokio::task::yield_now().await;
+            }
+        };
+        let deadline = Deadline::new("one explicit force with a full reserve");
+        tokio::select! {
+            (result, ()) = async { tokio::join!(shutdown, choose_force) } => result,
+            () = tokio::time::sleep_until(deadline.at().into()) => panic!("force did not finish"),
+        }
+    };
+    assert!(matches!(result, Err(super::ClientExit::Forced(_))));
+    assert!(batch.active());
+    assert!(!pending.is_empty());
 }

@@ -16,13 +16,6 @@ mod batch;
 pub(super) use batch::Batch;
 
 #[cfg(test)]
-#[derive(Default)]
-pub(crate) struct Startup {
-    pub pending: HashMap<String, PendingReceipt>,
-    pub(super) batch: Batch,
-}
-
-#[cfg(test)]
 mod tests {
     use super::*;
     use crate::queue_model::{changed, continue_scan, next_ids, project_state};
