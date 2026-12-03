@@ -102,13 +102,13 @@ impl std::fmt::Display for TestError {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct FilterFacts {
     pub(super) reason: serde_json::Value,
-    pub(super) verdicts: Vec<(&'static str, serde_json::Value)>,
+    pub(super) verdicts: Vec<(&'static str, Option<serde_json::Value>)>,
 }
 
 impl FilterFacts {
     pub(crate) fn new(
         reason: serde_json::Value,
-        verdicts: Vec<(&'static str, serde_json::Value)>,
+        verdicts: Vec<(&'static str, Option<serde_json::Value>)>,
     ) -> Self {
         Self { reason, verdicts }
     }
@@ -606,7 +606,7 @@ impl<C: FixtureClient> Host for TestHost<C> {
         facts
             .verdicts
             .iter()
-            .map(|(name, value)| (*name, Some(value)))
+            .map(|(name, value)| (*name, value.as_ref()))
     }
 
     fn is_content_filter(facts: &Self::ContentFilterFacts) -> bool {
