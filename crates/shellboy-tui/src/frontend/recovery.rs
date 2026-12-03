@@ -5,15 +5,16 @@ pub(super) use shellboy_tui::history_observation::recovery::apply_window;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{app::DataOwner, control::Control, presentation};
+    use crate::{app::DataOwner, control::Control};
     use serde_json::json;
+    use shellboy_tui::presentation;
 
     fn requests(nodes: &[UiNode]) -> Vec<(usize, String)> {
         nodes
             .iter()
             .enumerate()
             .filter(|(_, node)| {
-                node.presentation.kind == crate::presentation::PresentationKind::Event
+                node.presentation.kind == shellboy_tui::presentation::PresentationKind::Event
             })
             .map(|(index, node)| (index, node.node_id.clone()))
             .collect()

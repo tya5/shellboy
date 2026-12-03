@@ -1565,7 +1565,7 @@ fn cached_history_render_replaces_same_length_source_and_recomputes_resize() {
 #[test]
 fn typed_conversation_has_inline_markers_and_details_copy_full_urls_without_changing_draft_anchor()
 {
-    use shellboy::presentation::project;
+    use shellboy_tui::presentation::project;
     let mut ui = state();
     ui.select_thread("thread".into());
     let value = "# 日本語の調査\n\n文章と[参照](https://example.test/complete/path?key=value)。";
@@ -1576,7 +1576,7 @@ fn typed_conversation_has_inline_markers_and_details_copy_full_urls_without_chan
         value,
         0,
     );
-    shellboy::presentation::render_markdown(&mut presentation, 60);
+    shellboy_tui::presentation::render_markdown(&mut presentation, 60);
     ui.apply(UiUpdate::History {
         pending: Default::default(),
         read_revision: 0,
@@ -1708,7 +1708,7 @@ fn structured_management_focus_pages_and_wait_cancel_use_typed_worker_actions() 
         work_status: false,
         request_id: 7,
         title: "待機結果".into(),
-        fields: vec![shellboy::presentation::PresentationField {
+        fields: vec![shellboy_tui::presentation::PresentationField {
             value_omitted: false,
             omission: None,
             display: None,
@@ -1777,7 +1777,8 @@ fn structured_management_focus_pages_and_wait_cancel_use_typed_worker_actions() 
 
 #[test]
 fn work_status_uses_read_actions_and_preserves_the_conversation_draft() {
-    use shellboy::{presentation::PresentationField, protocol::*};
+    use shellboy::protocol::*;
+    use shellboy_tui::presentation::PresentationField;
     let mut ui = state();
     text(&mut ui, "/status");
     assert!(
@@ -1864,8 +1865,8 @@ fn markdown_resize_and_internal_source_anchor_request_bounded_worker_reprojectio
     let payload =
         serde_json::json!({"role":"assistant","content":[{"type":"output_text","text":original}]});
     let mut projection =
-        shellboy::presentation::project("assistant_response", &payload, original, 0);
-    shellboy::presentation::render_markdown(&mut projection, 60);
+        shellboy_tui::presentation::project("assistant_response", &payload, original, 0);
+    shellboy_tui::presentation::render_markdown(&mut projection, 60);
     ui.apply(UiUpdate::History {
         pending: Default::default(),
         read_revision: 0,
@@ -1904,8 +1905,8 @@ fn markdown_resize_and_internal_source_anchor_request_bounded_worker_reprojectio
     assert!(ui.take_deferred_actions().is_empty());
     let slice = original.chars().skip(offset).collect::<String>();
     let mut projected =
-        shellboy::presentation::project("assistant_response", &payload, &slice, offset);
-    shellboy::presentation::render_markdown(&mut projected, 60);
+        shellboy_tui::presentation::project("assistant_response", &payload, &slice, offset);
+    shellboy_tui::presentation::render_markdown(&mut projected, 60);
     ui.apply(UiUpdate::NodeWindow {
         thread_id: "thread".into(),
         generation: ui.view().generation,
@@ -2125,10 +2126,8 @@ fn more_than_u16_wrapped_rows_draw_the_actual_tail_without_scroll_clamping() {
 #[test]
 fn long_folded_reasoning_and_inline_markdown_keep_original_body_position_on_resize() {
     use serde_json::json;
-    use shellboy::{
-        history::text_of_payload,
-        presentation::{project, render_markdown},
-    };
+    use shellboy::history::text_of_payload;
+    use shellboy_tui::presentation::{project, render_markdown};
     let reasoning = "非表示の推論。".repeat(700);
     let body = (0..28)
         .map(|i| {
@@ -2179,7 +2178,8 @@ fn long_folded_reasoning_and_inline_markdown_keep_original_body_position_on_resi
 #[test]
 fn derived_tool_excerpt_moves_by_visible_rows() {
     use serde_json::json;
-    use shellboy::{history::text_of_payload, presentation::project};
+    use shellboy::history::text_of_payload;
+    use shellboy_tui::presentation::project;
     let mut output = (0..60)
         .map(|i| format!("O{i:03} {}\n", "long output ".repeat(30)))
         .collect::<String>();
@@ -2244,9 +2244,9 @@ fn derived_tool_excerpt_moves_by_visible_rows() {
         key: request.2,
         request_revision: request.3,
         result: Ok(ToolPreview {
-            blocks: vec![shellboy::presentation::PresentationBlock {
-                kind: shellboy::presentation::BlockKind::ToolResult,
-                stream: Some(shellboy::presentation::OutputStream::Stdout),
+            blocks: vec![shellboy_tui::presentation::PresentationBlock {
+                kind: shellboy_tui::presentation::BlockKind::ToolResult,
+                stream: Some(shellboy_tui::presentation::OutputStream::Stdout),
                 text: tail,
                 source_exact: false,
                 ..Default::default()
@@ -2943,7 +2943,7 @@ fn adjacent_partial_prefix_and_suffix_gaps_preserve_full_reference_page_position
 #[test]
 fn cancelling_an_inflight_scroll_allows_later_resize_and_rejects_its_stale_body() {
     use serde_json::json;
-    use shellboy::presentation::{project, render_markdown};
+    use shellboy_tui::presentation::{project, render_markdown};
     for switch_thread in [false, true] {
         let text = (0..80).map(|i| format!("row {i:03}\n")).collect::<String>();
         let full_source = format!("{}{text}", "p".repeat(90_000));
@@ -3101,7 +3101,7 @@ fn dense_thread_rows_and_selected_preview_stay_compact() {
 fn quiet_scroll_event(index: usize) -> UiNode {
     let mut node = scroll_fixture_node(index, "context changed".into());
     node.role = "event".into();
-    node.presentation.kind = shellboy::presentation::PresentationKind::Event;
+    node.presentation.kind = shellboy_tui::presentation::PresentationKind::Event;
     node.presentation.title = if index.is_multiple_of(2) {
         "AGENTS.md none"
     } else {
@@ -3812,8 +3812,8 @@ fn saved_thread_recovery_status_shows_message_without_serialized_error_fields() 
 
 #[test]
 fn recovery_reason_survives_transient_results_and_retry_targets_the_current_run() {
-    use shellboy::presentation::PresentationField;
     use shellboy_protocol::activity::ActivityPhase;
+    use shellboy_tui::presentation::PresentationField;
     let mut config = Config::default();
     config.ui.language = shellboy::shared::startup::UiLanguage::Ja;
     let mut ui = UiState::new(&config, cwd());
@@ -3928,7 +3928,7 @@ fn stopped_recovery_keeps_the_original_reason_and_requires_a_new_explicit_choice
 
 #[test]
 fn tab_in_management_detail_does_not_move_the_hidden_field_selection() {
-    use shellboy::presentation::PresentationField;
+    use shellboy_tui::presentation::PresentationField;
     let mut ui = state();
     ui.apply(UiUpdate::StructuredManagement {
         work_status: false,
@@ -3983,7 +3983,7 @@ fn tab_in_management_detail_does_not_move_the_hidden_field_selection() {
 fn a_literal_omission_marker_is_copied_as_complete_metadata() {
     let mut ui = state();
     let literal = "利用者が入力した [詳細は原文参照] という文字列";
-    let fields = shellboy::presentation::fields_of_value(&serde_json::json!({"note":literal}));
+    let fields = shellboy_tui::presentation::fields_of_value(&serde_json::json!({"note":literal}));
     ui.apply(UiUpdate::StructuredManagement {
         work_status: false,
         request_id: 391,
@@ -4005,7 +4005,7 @@ fn omitted_long_and_deep_metadata_use_the_complete_value_reader_for_copy() {
     }
     for value in [serde_json::json!({"note":"あ".repeat(1025)}), deep] {
         let mut ui = state();
-        let fields = shellboy::presentation::fields_of_value(&value);
+        let fields = shellboy_tui::presentation::fields_of_value(&value);
         assert_eq!(fields.len(), 1);
         assert!(fields[0].value_omitted);
         let pointer = fields[0].key.clone();
@@ -4170,12 +4170,16 @@ fn collapsed_history_source(i: usize, windowed: bool, chars: usize) -> UiNode {
     node.role = "tool".into();
     node.base_char_offset = text.chars().count().saturating_sub(chars);
     node.text = text.chars().skip(node.base_char_offset).collect();
-    node.presentation =
-        shellboy::presentation::project("tool_result", &payload, &node.text, node.base_char_offset);
+    node.presentation = shellboy_tui::presentation::project(
+        "tool_result",
+        &payload,
+        &node.text,
+        node.base_char_offset,
+    );
     if !windowed {
         node.text = text.clone();
         node.base_char_offset = 0;
-        node.presentation = shellboy::presentation::project("tool_result", &payload, &text, 0);
+        node.presentation = shellboy_tui::presentation::project("tool_result", &payload, &text, 0);
     }
     for tool in node
         .presentation

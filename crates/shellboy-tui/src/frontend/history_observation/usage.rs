@@ -1,5 +1,6 @@
 //! Saved attempt usage for F6; never infer the attempt from the latest Turn.
-use crate::{history_node::UiNode, presentation::PresentationField};
+use crate::history_node::UiNode;
+use crate::presentation::PresentationField;
 
 use crate::presentation::fields::{
     ATTEMPT_CACHED_TOKENS as FIELD, ATTEMPT_ID as ATTEMPT, ATTEMPT_INPUT_BYTES as BYTES,

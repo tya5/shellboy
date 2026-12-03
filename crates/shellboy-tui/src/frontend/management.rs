@@ -1,12 +1,10 @@
 //! One active management response; bounded immutable detail pages, never JSON dumps.
 use crate::protocol::ApiError;
+use crate::protocol::*;
 use crate::shared::content_filter::ContentFilterFacts;
-use crate::{
-    presentation::{self, PresentationField},
-    protocol::*,
-};
 use crate::{shared::startup::UiLanguage, ui::i18n};
 use serde_json::Value;
+use shellboy_tui::presentation::{self, PresentationField};
 use shellboy_tui::ui_update::UiUpdate;
 use std::mem::size_of;
 
@@ -128,7 +126,7 @@ pub(super) fn report(value: Value, budget: usize) -> Report {
 }
 pub(super) fn report_in(language: UiLanguage, value: Value, budget: usize) -> Report {
     let mut filter_fields = Vec::new();
-    presentation::content_filter::append_fields(&mut filter_fields, &value, language);
+    crate::presentation::content_filter::append_fields(&mut filter_fields, &value, language);
     let safe = presentation::safe_detail_value_for_language(value, language);
     if safe.get("filters").is_some() && safe.get("items").is_some() {
         return work_report(language, safe, budget);
@@ -914,7 +912,7 @@ mod tests {
             assert!(completion_text(language, "RAW_TITLE", false, &response).contains("RAW_TITLE"));
             let value = serde_json::json!({"error":ApiError::new(ErrorCode::SaveFailed,raw).hint(raw),"raw_status":"native-state","id":"id-42"});
             let expected =
-                crate::presentation::safe_detail_value_for_language(value.clone(), language);
+                shellboy_tui::presentation::safe_detail_value_for_language(value.clone(), language);
             let localized = report_in(language, value.clone(), usize::MAX);
             assert_eq!(localized.detail.as_ref(), Some(&expected));
             let reference = report(value, usize::MAX);

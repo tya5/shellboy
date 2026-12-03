@@ -71,9 +71,9 @@ mod tests {
                 );
             }
             let mut presentation =
-                crate::presentation::project(&self.kind, &payload, &text, base_char_offset);
+                shellboy_tui::presentation::project(&self.kind, &payload, &text, base_char_offset);
             presentation.output_limited = self.output_limited;
-            crate::presentation::render_markdown(&mut presentation, width.max(1));
+            shellboy_tui::presentation::render_markdown(&mut presentation, width.max(1));
             UiNode {
                 presentation,
                 node_id: self.id,
@@ -137,7 +137,7 @@ mod tests {
         assert_eq!(projection.blocks.len(), 1);
         assert_eq!(
             projection.blocks[0].kind,
-            crate::presentation::BlockKind::Reasoning
+            shellboy_tui::presentation::BlockKind::Reasoning
         );
         assert_eq!(projection.blocks[0].text, text);
         assert_eq!(
@@ -475,7 +475,7 @@ mod tests {
         assert!(call.background);
         let answer = native.iter().find(|node| node.node_id == "answer").unwrap();
         assert!(answer.presentation.fields.iter().any(|field| field.key
-            == crate::presentation::fields::ATTEMPT_CACHED_TOKENS
+            == shellboy_tui::presentation::fields::ATTEMPT_CACHED_TOKENS
             && field.value == "17"));
         let notice = native
             .iter()
@@ -539,7 +539,7 @@ mod tests {
         check("kind/title", (&n.kind, &n.title) == (&e.kind, &e.title));
         check("ui_messages", n.ui_messages == e.ui_messages);
         check("blocks", n.blocks == e.blocks);
-        let keyed = |p: &crate::presentation::NodePresentation| {
+        let keyed = |p: &shellboy_tui::presentation::NodePresentation| {
             p.fields
                 .iter()
                 .map(|f| {
@@ -553,7 +553,7 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         check("field values", keyed(n) == keyed(e));
-        let labels = |p: &crate::presentation::NodePresentation| {
+        let labels = |p: &shellboy_tui::presentation::NodePresentation| {
             p.fields.iter().map(|f| f.label.clone()).collect::<Vec<_>>()
         };
         check("field labels", labels(n) == labels(e));
@@ -572,7 +572,7 @@ mod tests {
                 e.body_extent_unknown,
             ),
         );
-        let rest = |p: &crate::presentation::NodePresentation| {
+        let rest = |p: &shellboy_tui::presentation::NodePresentation| {
             let mut p = p.clone();
             p.blocks.clear();
             p.fields.clear();

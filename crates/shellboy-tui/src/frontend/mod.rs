@@ -3129,7 +3129,7 @@ async fn run_client(
                     match result {
                         Ok(mut report) => {
                             if let Some(notice) = notice {
-                                report.fields.insert(0, crate::presentation::PresentationField { key: "/observation_notice".into(), label: i18n::local!(language, "観測", "Observation").into(), value: notice, display: None, value_omitted: false, omission: None });
+                                report.fields.insert(0, shellboy_tui::presentation::PresentationField { key: "/observation_notice".into(), label: i18n::local!(language, "観測", "Observation").into(), value: notice, display: None, value_omitted: false, omission: None });
                             }
                             management.detail = report.detail.map(Arc::new);
                             let structured = UiUpdate::StructuredManagement {
@@ -3334,7 +3334,7 @@ async fn run_client(
                             if ended.contains(&live.attempt_id) {
                                 continue;
                             }
-                            let source = crate::presentation::PreviewSource {
+                            let source = shellboy_tui::presentation::PreviewSource {
                                 input_through_node_id: live.input_through_node_id,
                             };
                             if let Some(age) = live.receive_age_ms
@@ -3980,7 +3980,7 @@ fn tool_preview_at(
     observed_at: chrono::DateTime<chrono::Utc>,
     language: UiLanguage,
 ) -> ToolPreview {
-    use crate::presentation::{BlockKind, OutputStream, PresentationBlock};
+    use shellboy_tui::presentation::{BlockKind, OutputStream, PresentationBlock};
     let mut notices = Vec::new();
     if page.skipped {
         notices.push(i18n::local!(
@@ -4181,8 +4181,8 @@ mod stream_tests {
                 let window = &text[extent.clone()];
                 let base = text[..extent.start].chars().count();
                 let mut presentation =
-                    crate::presentation::project("assistant", &value, window, base);
-                crate::presentation::render_markdown(&mut presentation, 76);
+                    shellboy_tui::presentation::project("assistant", &value, window, base);
+                shellboy_tui::presentation::render_markdown(&mut presentation, 76);
                 UiNode {
                     text: window.into(),
                     presentation,
@@ -4256,7 +4256,7 @@ mod catalogue_glyph_tests {
 #[cfg(test)]
 mod tool_preview_tests {
     use super::*;
-    use crate::presentation::OutputStream;
+    use shellboy_tui::presentation::OutputStream;
     use streams::PreviewPage;
 
     #[test]

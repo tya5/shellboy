@@ -8,7 +8,7 @@ pub(super) async fn read(
     language: UiLanguage,
     thread: String,
     cursor: Option<String>,
-) -> Result<(String, Vec<crate::presentation::PresentationField>), ApiError> {
+) -> Result<(String, Vec<shellboy_tui::presentation::PresentationField>), ApiError> {
     let continued = cursor.is_some();
     let page: HistoryReceivedPage = owner
         .call(Command::HistoryReceived(HistoryReceivedArgs {
@@ -24,7 +24,7 @@ pub(super) async fn read(
         );
         let mut fields = Vec::new();
         if continued {
-            fields.push(crate::presentation::PresentationField {
+            fields.push(shellboy_tui::presentation::PresentationField {
                 key: "/received/cursor/".into(),
                 label: i18n::local!(language, "最初から", "Start over").into(),
                 value: thread.clone(),
@@ -49,17 +49,14 @@ pub(super) async fn read(
             let limited_excerpt = excerpt_limited.then(|| {
                 i18n::local!(language, "応答本文は表示上限外", "Response preview omitted").into()
             });
-            fields.push(crate::presentation::PresentationField {
+            fields.push(shellboy_tui::presentation::PresentationField {
                 key: format!("/received/source/{node_id}"),
                 label: crate::ui::text_width::glyphs::formatted!(
                     "{} · {} · Turn {}",
                     "{} | {} | Turn {}",
-                    crate::presentation::fields::local_time(&at).unwrap_or_else(|| i18n::local!(
-                        language,
-                        "時刻不明",
-                        "Time unknown"
-                    )
-                    .into()),
+                    shellboy_tui::presentation::fields::local_time(&at).unwrap_or_else(|| {
+                        i18n::local!(language, "時刻不明", "Time unknown").into()
+                    }),
                     classification(language, &kind, &state),
                     turn_id.chars().take(8).collect::<String>(),
                 ),
@@ -73,7 +70,7 @@ pub(super) async fn read(
             });
         }
         if let Some(token) = page.next_cursor {
-            fields.push(crate::presentation::PresentationField {
+            fields.push(shellboy_tui::presentation::PresentationField {
                 key: format!("/received/cursor/{token}"),
                 label: i18n::local!(language, "続き", "More").into(),
                 value: thread,
@@ -122,7 +119,7 @@ fn classification(language: UiLanguage, kind: &str, state: &str) -> &'static str
 
 fn display(language: UiLanguage, request: &Option<String>, excerpt: Option<&str>) -> String {
     let single_line = |text: &str| {
-        crate::presentation::sanitize_plain(text, 0)
+        shellboy_tui::presentation::sanitize_plain(text, 0)
             .0
             .split_whitespace()
             .collect::<Vec<_>>()

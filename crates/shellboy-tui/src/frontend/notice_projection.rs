@@ -1,10 +1,8 @@
 //! Bounded current metadata for saved notifications; never reads raw output.
-use crate::{
-    history_node::UiNode,
-    presentation::{
-        PresentationField, PresentationKind,
-        messages::{Message, Text},
-    },
+use crate::history_node::UiNode;
+use crate::presentation::{
+    PresentationField, PresentationKind,
+    messages::{Message, Text},
 };
 
 pub const PREFIX: &str = "/ui_notice/";

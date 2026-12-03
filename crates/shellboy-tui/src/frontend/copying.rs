@@ -141,7 +141,7 @@ pub(crate) async fn text(
             return Err(CopyError::SourceChanged.error(language));
         }
         let result = if let Some(index) = block {
-            crate::presentation::markdown_code_blocks(&text)
+            shellboy_tui::presentation::markdown_code_blocks(&text)
                 .nth(index)
                 .map(|b| b.text)
                 .ok_or_else(|| CopyError::MissingBlock.error(language))?

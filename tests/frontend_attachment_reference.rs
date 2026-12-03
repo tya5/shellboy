@@ -6,10 +6,10 @@ use shellboy::{
     app::DataOwner,
     control::Control,
     ipc::LocalServer,
-    presentation::PresentationField,
     protocol::{AttachmentListArgs, Command, OperationTarget},
     ui::ManagementFollow,
 };
+use shellboy_tui::presentation::PresentationField;
 use shellboy_tui::ui_action::UiAction;
 use shellboy_tui::ui_update::UiUpdate;
 

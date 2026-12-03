@@ -1,6 +1,5 @@
 //! Core adapters for localized content-filter presentation.
 use crate::{shared::content_filter::ContentFilterFacts, shared::startup::UiLanguage};
-pub use render::compact_actions;
 #[cfg(test)]
 use render::unknown;
 use serde_json::Value;
@@ -67,7 +66,7 @@ mod tests {
 
 /// The hint remains canonical JSON; this adds display-only, localized fields.
 pub(crate) fn append_fields(
-    fields: &mut Vec<super::PresentationField>,
+    fields: &mut Vec<shellboy_protocol::history_display::fields::PresentationField>,
     root: &serde_json::Value,
     language: UiLanguage,
 ) {
@@ -113,11 +112,13 @@ mod readback_tests {
         .unwrap();
         let source = json!({"recovery_hint":hint});
         for language in [UiLanguage::En, UiLanguage::Ja] {
-            let mut fields = vec![super::super::PresentationField {
-                key: "/recovery_hint".into(),
-                value: hint.clone(),
-                ..Default::default()
-            }];
+            let mut fields = vec![
+                shellboy_protocol::history_display::fields::PresentationField {
+                    key: "/recovery_hint".into(),
+                    value: hint.clone(),
+                    ..Default::default()
+                },
+            ];
             append_fields(&mut fields, &source, language);
             assert_eq!(fields.len(), 2);
             assert_eq!(fields[0].key, "/recovery_hint");

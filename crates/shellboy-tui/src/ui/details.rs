@@ -5,7 +5,6 @@ use super::popup::Item as ListItem;
 use super::theme;
 use super::{ThreadView, UiNode, popup};
 use crate::client_operation::ClientOperation;
-use crate::presentation::{PresentationField, PresentationKind};
 use crate::shared::startup::UiLanguage;
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::{
@@ -15,6 +14,7 @@ use ratatui::{
     text::{Line, Span},
 };
 use shellboy_protocol::history_reply::HistoryBody;
+use shellboy_tui::presentation::{PresentationField, PresentationKind};
 use shellboy_tui::ui_action::UiAction;
 #[cfg(test)]
 use shellboy_tui::ui_update::UiUpdate;
@@ -108,7 +108,7 @@ pub(super) enum Outcome {
     Operation(super::operations::OpKind),
 }
 fn safe(text: &str) -> String {
-    crate::presentation::sanitize_plain(text, 0).0
+    shellboy_tui::presentation::sanitize_plain(text, 0).0
 }
 #[cfg(test)]
 thread_local! { static ORIGINAL_PREPARATIONS: Cell<usize> = const { Cell::new(0) }; }
@@ -138,7 +138,7 @@ fn entry(node: &super::UiNode, width: usize) -> (String, String) {
     entry_for(node, width, UiLanguage::Ja)
 }
 fn entry_for(node: &super::UiNode, width: usize, language: UiLanguage) -> (String, String) {
-    use crate::presentation::{BlockKind, PresentationKind};
+    use shellboy_tui::presentation::{BlockKind, PresentationKind};
     let sep = crate::ui::text_width::glyphs::separator();
     let event_title = || {
         if language == UiLanguage::En {
@@ -194,7 +194,7 @@ fn entry_for(node: &super::UiNode, width: usize, language: UiLanguage) -> (Strin
         },
         PresentationKind::Summary => local!(language, "会話の要約", "Conversation summary").into(),
         PresentationKind::Spill
-            if node.presentation.title == crate::presentation::CONTEXT_TRIM_TITLE =>
+            if node.presentation.title == shellboy_tui::presentation::CONTEXT_TRIM_TITLE =>
         {
             local!(
                 language,
@@ -355,15 +355,18 @@ fn conversation_fields_for(node: &UiNode, language: UiLanguage) -> Vec<Presentat
     // The adopted request's size facts (#186): measured bytes and reported
     // tokens, each localized on its own; never converted into each other.
     for field in &mut fields {
-        if let Some(display) =
-            crate::presentation::fields::index_recovery_value(&field.key, &field.value, language)
-        {
+        if let Some(display) = shellboy_tui::presentation::fields::index_recovery_value(
+            &field.key,
+            &field.value,
+            language,
+        ) {
             field.display = Some(display);
         }
-        if let Some(label) = crate::presentation::fields::attempt_label(&field.key, language) {
+        if let Some(label) = shellboy_tui::presentation::fields::attempt_label(&field.key, language)
+        {
             field.label = label.into();
             field.display =
-                crate::presentation::fields::attempt_value(&field.key, &field.value, language);
+                crate::tui_attempt_fields::attempt_value(&field.key, &field.value, language);
         }
     }
     fields
@@ -699,7 +702,7 @@ impl Details {
         self.invalidate_sources();
         true
     }
-    fn links(&self, view: &ThreadView) -> Vec<crate::presentation::PresentationLink> {
+    fn links(&self, view: &ThreadView) -> Vec<shellboy_tui::presentation::PresentationLink> {
         let mut links = Vec::new();
         for id in &self.source_node_ids {
             let observed = self
@@ -723,7 +726,9 @@ impl Details {
                 }
                 if !links
                     .iter()
-                    .any(|saved: &crate::presentation::PresentationLink| saved.url == link.url)
+                    .any(|saved: &shellboy_tui::presentation::PresentationLink| {
+                        saved.url == link.url
+                    })
                 {
                     links.push(link.clone());
                 }
@@ -849,7 +854,7 @@ impl Details {
                         if source.unavailable_reason.is_none() {
                             for link in &source.links {
                                 if !links.iter().any(
-                                    |saved: &&crate::presentation::PresentationLink| {
+                                    |saved: &&shellboy_tui::presentation::PresentationLink| {
                                         saved.url == link.url
                                     },
                                 ) {
@@ -907,7 +912,7 @@ impl Details {
             });
         } else {
             let node = UiNode {
-                presentation: crate::presentation::NodePresentation {
+                presentation: shellboy_tui::presentation::NodePresentation {
                     kind: if source.kind == PresentationKind::Unknown {
                         self.source_kind.clone()
                     } else {
@@ -940,7 +945,7 @@ impl Details {
         fields.sort_by_key(|field| {
             (
                 !field.key.starts_with("/current_tools/"),
-                crate::presentation::fields::group(&field.key).0,
+                shellboy_tui::presentation::fields::group(&field.key).0,
             )
         });
         Some(fields)
@@ -981,7 +986,7 @@ impl Details {
         {
             fields.extend(sender_fields_for(sender, self.language.get()));
         }
-        fields.sort_by_key(|field| crate::presentation::fields::group(&field.key).0);
+        fields.sort_by_key(|field| shellboy_tui::presentation::fields::group(&field.key).0);
         fields
     }
     #[cfg(test)]
@@ -1542,7 +1547,8 @@ impl Details {
                 let mut previous = None;
                 let mut selected_row = 0;
                 for (index, field) in self.fields(view).iter().enumerate() {
-                    let group = crate::presentation::fields::group_label(&field.key, language);
+                    let group =
+                        shellboy_tui::presentation::fields::group_label(&field.key, language);
                     if previous != Some(group.0) {
                         let heading = if language == UiLanguage::En {
                             format!("-- {} --", group.1)
@@ -1565,7 +1571,7 @@ impl Details {
                         popup::item(
                             &format!(
                                 "{}{}{}",
-                                safe(&crate::presentation::fields::display_label(
+                                safe(&shellboy_tui::presentation::fields::display_label(
                                     &field.key,
                                     &field.label,
                                     language,
@@ -1575,7 +1581,9 @@ impl Details {
                                 } else {
                                     ": "
                                 },
-                                safe(&crate::presentation::localized_value(&field, language))
+                                safe(&shellboy_tui::presentation::localized_value(
+                                    &field, language
+                                ))
                             ),
                             body.width,
                         )
@@ -1696,8 +1704,8 @@ mod tests {
 
     #[test]
     fn event_entry_localizes_only_known_projection_and_preserves_saved_values() {
-        use crate::presentation::messages::{Message, PresentationMessages};
-        use crate::presentation::{
+        use shellboy_tui::presentation::messages::{Message, PresentationMessages};
+        use shellboy_tui::presentation::{
             BlockKind, NodePresentation, PresentationBlock, PresentationField, PresentationKind,
         };
         let mut node = UiNode {
@@ -1763,11 +1771,11 @@ mod tests {
 
     use crate::{
         config::Config,
-        presentation::{NodePresentation, PresentationLink},
         ui::{UiNode, UiState},
     };
     use crossterm::event::KeyModifiers;
     use ratatui::{Terminal, backend::TestBackend};
+    use shellboy_tui::presentation::{NodePresentation, PresentationLink};
     fn state() -> UiState {
         let mut config = Config::default();
         config.ui.language = UiLanguage::Ja;
@@ -1865,7 +1873,7 @@ mod tests {
             ]});
             let raw = crate::history::text_of_payload(&payload);
             let presentation =
-                crate::presentation::project("assistant_response", &payload, &raw, 0);
+                shellboy_tui::presentation::project("assistant_response", &payload, &raw, 0);
             *ui.view_mut().nodes_mut_for_test() = vec![UiNode {
                 node_id: "node-fixture".into(),
                 role: "assistant".into(),
@@ -2573,7 +2581,7 @@ mod tests {
     }
     #[test]
     fn tool_metadata_membership_growth_refreshes_open_popup_without_retargeting_original() {
-        use crate::presentation::{BlockKind, PresentationBlock, ToolPresentation};
+        use shellboy_tui::presentation::{BlockKind, PresentationBlock, ToolPresentation};
         let mut ui = state();
         let generation = ui.view().generation;
         let base = Instant::now();
@@ -2713,7 +2721,7 @@ mod tests {
             node.text = text.clone();
             node.total_chars = text.chars().count();
             node.presentation =
-                crate::presentation::project("interruption_details", &payload, &text, 0);
+                shellboy_tui::presentation::project("interruption_details", &payload, &text, 0);
             assert_eq!(entry(&node, 80).0, format!("前回の保存記録 | {label}"));
             ui.view_mut().nodes_mut_for_test().push(node);
         }
@@ -2826,7 +2834,7 @@ mod tests {
         let mut ui = state();
         let value = format!("本文先頭\n{}本文末尾", "中間の行\n".repeat(80));
         ui.view_mut().nodes_mut_for_test()[0].presentation.fields =
-            crate::presentation::fields_of_value(&serde_json::json!({
+            shellboy_tui::presentation::fields_of_value(&serde_json::json!({
                 "status":"completed", "text":value
             }));
         for (width, height) in [(100, 30), (80, 24)] {
@@ -2916,7 +2924,7 @@ mod tests {
         );
         let mut ui = state();
         ui.view_mut().nodes_mut_for_test()[0].presentation.fields =
-            crate::presentation::fields_of_value(&serde_json::json!({"deep": deep}));
+            shellboy_tui::presentation::fields_of_value(&serde_json::json!({"deep": deep}));
         let mut details = Details::new(ui.view(), false);
         details.mode = Mode::Fields;
         let field = details
@@ -2929,7 +2937,7 @@ mod tests {
         let mut rendered = Vec::new();
         for language in [En, Ja] {
             set_terminal_width(Some(2));
-            let label = crate::presentation::localized_value(&field, language);
+            let label = shellboy_tui::presentation::localized_value(&field, language);
             let mut terminal = Terminal::new(TestBackend::new(120, 32)).unwrap();
             terminal
                 .draw(|frame| {
@@ -2949,7 +2957,7 @@ mod tests {
         let literal = "入力の [詳細は原文参照] は値そのもの";
         let mut ui = state();
         ui.view_mut().nodes_mut_for_test()[0].presentation.fields =
-            crate::presentation::fields_of_value(&serde_json::json!({"note":literal}));
+            shellboy_tui::presentation::fields_of_value(&serde_json::json!({"note":literal}));
         let mut details = Details::new(ui.view(), false);
         details.mode = Mode::Fields;
         details.selected = details
@@ -2981,7 +2989,7 @@ mod tests {
             base_char_offset: 0,
             total_chars: text.chars().count(),
             reasoning_ranges: vec![],
-            presentation: crate::presentation::project(
+            presentation: shellboy_tui::presentation::project(
                 kind,
                 &serde_json::json!({"text":text}),
                 text,
@@ -3065,8 +3073,8 @@ mod tests {
     fn grouped_fields_copy_the_original_time_and_complete_reference_not_display_text() {
         let mut ui = state();
         let value = serde_json::json!({"state":"running","execution_id":"complete-execution-reference","started_at":"2026-10-25T00:00:00Z","reason":null});
-        let mut fields = crate::presentation::fields_of_value(&value);
-        crate::presentation::fields::decorate(&mut fields, &value);
+        let mut fields = shellboy_tui::presentation::fields_of_value(&value);
+        shellboy_tui::presentation::fields::decorate(&mut fields, &value);
         ui.view_mut().nodes_mut_for_test()[0].presentation.fields = fields;
         let mut details = Details::new(ui.view(), false);
         details.mode = Mode::Fields;
@@ -3130,7 +3138,7 @@ mod tests {
         let command = "printf '日本語の確認'";
         let payload = serde_json::json!({"type":"function_call", "name":"shell", "arguments":serde_json::json!({"command":command}).to_string()});
         node.text = payload.to_string();
-        node.presentation = crate::presentation::project(
+        node.presentation = shellboy_tui::presentation::project(
             "assistant_response",
             &payload,
             &serde_json::json!({"command":command}).to_string(),
@@ -3146,15 +3154,15 @@ mod tests {
         assert!(preview.ends_with('.'));
         node.text.clear();
         assert!(entry(&node, 80).1.contains("未読込"));
-        node.presentation.kind = crate::presentation::PresentationKind::Assistant;
+        node.presentation.kind = shellboy_tui::presentation::PresentationKind::Assistant;
         node.presentation.blocks = vec![
-            crate::presentation::PresentationBlock {
-                kind: crate::presentation::BlockKind::Reasoning,
+            shellboy_tui::presentation::PresentationBlock {
+                kind: shellboy_tui::presentation::BlockKind::Reasoning,
                 text: "内部の検討".into(),
                 ..Default::default()
             },
-            crate::presentation::PresentationBlock {
-                kind: crate::presentation::BlockKind::Prose,
+            shellboy_tui::presentation::PresentationBlock {
+                kind: shellboy_tui::presentation::BlockKind::Prose,
                 text: "確認できた回答".into(),
                 ..Default::default()
             },
@@ -3321,7 +3329,8 @@ mod tests {
         let node = &mut ui.view_mut().nodes_mut_for_test()[0];
         node.text = raw.clone();
         node.total_chars = raw.chars().count();
-        node.presentation = crate::presentation::project("assistant_response", &payload, &raw, 0);
+        node.presentation =
+            shellboy_tui::presentation::project("assistant_response", &payload, &raw, 0);
         let raw_fields = serde_json::to_value(&node.presentation.fields).unwrap();
         let mut details = Details::new(ui.view(), false);
         let mut next = 0;
@@ -3419,7 +3428,7 @@ mod tests {
         let payload = serde_json::json!({"reasoning_epoch":1,"items":[
             {"type":"message","role":"assistant","content":[{"type":"output_text","text":"first"},{"type":"output_text","text":"second"}]},
             {"type":"message","role":"assistant","content":[{"type":"output_text","text":"third"}]}]});
-        ui.view_mut().nodes_mut_for_test()[0].presentation = crate::presentation::project(
+        ui.view_mut().nodes_mut_for_test()[0].presentation = shellboy_tui::presentation::project(
             "assistant_response",
             &payload,
             &crate::history::text_of_payload(&payload),
@@ -3441,7 +3450,7 @@ mod tests {
         let message = serde_json::json!({"type":"message","role":"assistant","content":[{"type":"output_text","text":"nested"}]});
         let payload = serde_json::json!({"response":{"output":[message.clone()]}});
         ui.view_mut().nodes_mut_for_test()[0].presentation =
-            crate::presentation::project("assistant_response", &payload, "nested", 0);
+            shellboy_tui::presentation::project("assistant_response", &payload, "nested", 0);
         assert!(
             conversation_fields(&ui.view().nodes()[0])
                 .iter()
@@ -3449,7 +3458,7 @@ mod tests {
         );
         let payload = serde_json::json!({"output":[message.clone()],"items":[message]});
         ui.view_mut().nodes_mut_for_test()[0].presentation =
-            crate::presentation::project("assistant_response", &payload, "nested", 0);
+            shellboy_tui::presentation::project("assistant_response", &payload, "nested", 0);
         assert_eq!(
             serde_json::to_value(conversation_fields(&ui.view().nodes()[0])).unwrap(),
             serde_json::to_value(&ui.view().nodes()[0].presentation.fields).unwrap(),
@@ -3457,21 +3466,21 @@ mod tests {
         );
         let payload = serde_json::json!({"output":[{"type":"message","role":"assistant"}],"item":{"type":"message","role":"assistant"}});
         ui.view_mut().nodes_mut_for_test()[0].presentation =
-            crate::presentation::project("assistant_response", &payload, "", 0);
+            shellboy_tui::presentation::project("assistant_response", &payload, "", 0);
         assert_eq!(
             serde_json::to_value(conversation_fields(&ui.view().nodes()[0])).unwrap(),
             serde_json::to_value(&ui.view().nodes()[0].presentation.fields).unwrap()
         );
         let payload = serde_json::json!({"items":{"18446744073709551615":{"type":"message","role":"assistant","content":{"18446744073709551615":{"type":"output_text","text":"opaque"}}}}});
         ui.view_mut().nodes_mut_for_test()[0].presentation =
-            crate::presentation::project("assistant_response", &payload, "opaque", 0);
+            shellboy_tui::presentation::project("assistant_response", &payload, "opaque", 0);
         assert_eq!(
             serde_json::to_value(conversation_fields(&ui.view().nodes()[0])).unwrap(),
             serde_json::to_value(&ui.view().nodes()[0].presentation.fields).unwrap()
         );
         let payload = serde_json::json!({"items":[{"type":"future_item","role":"assistant","content":[{"type":"future_text","text":"opaque"}]}]});
         ui.view_mut().nodes_mut_for_test()[0].presentation =
-            crate::presentation::project("assistant_response", &payload, "opaque", 0);
+            shellboy_tui::presentation::project("assistant_response", &payload, "opaque", 0);
         assert_eq!(
             serde_json::to_value(conversation_fields(&ui.view().nodes()[0])).unwrap(),
             serde_json::to_value(&ui.view().nodes()[0].presentation.fields).unwrap()
@@ -3709,7 +3718,7 @@ mod description_context_tests {
     use super::*;
     #[test]
     fn described_command_context_follows_tool_row_disclosure() {
-        use crate::presentation::{
+        use shellboy_tui::presentation::{
             BlockKind, NodePresentation, PresentationBlock, PresentationKind, ToolPresentation,
         };
 
@@ -3758,7 +3767,7 @@ mod description_context_tests {
 
     #[test]
     fn shared_original_node_keeps_selected_adjacent_call_identity_in_details_and_original() {
-        use crate::presentation::{
+        use shellboy_tui::presentation::{
             BlockKind, NodePresentation, PresentationBlock, PresentationKind, ToolPresentation,
         };
         let mut view = ThreadView::new(&crate::config::Config::default(), std::env::temp_dir());

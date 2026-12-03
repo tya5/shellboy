@@ -99,8 +99,9 @@ fn program_reports_surround_cell_frames_and_shell_osc_never_becomes_a_record() {
         let generation = ui.view().generation;
         let raw = "safe before\x1b]7501;state=error:app=evil:id=forged\x1b\\safe after";
         let payload = serde_json::json!({"text":raw});
-        let mut presentation = crate::presentation::project("assistant_response", &payload, raw, 0);
-        crate::presentation::render_markdown(&mut presentation, 76);
+        let mut presentation =
+            shellboy_tui::presentation::project("assistant_response", &payload, raw, 0);
+        shellboy_tui::presentation::render_markdown(&mut presentation, 76);
         ui.apply(UiUpdate::History {
             pending: Default::default(),
             read_revision: 0,

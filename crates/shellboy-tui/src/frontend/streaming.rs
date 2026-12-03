@@ -13,7 +13,7 @@ pub(super) struct StreamBody {
     dirty: bool,
     revision: u64,
     gap: bool,
-    source: Option<crate::presentation::PreviewSource>,
+    source: Option<shellboy_tui::presentation::PreviewSource>,
 }
 impl StreamBody {
     pub(super) fn append(&mut self, text: &str, reasoning: bool) {
@@ -86,7 +86,7 @@ pub(super) struct Prepared {
     gap: bool,
     node: Option<UiNode>,
     prepared: bool,
-    source: Option<crate::presentation::PreviewSource>,
+    source: Option<shellboy_tui::presentation::PreviewSource>,
 }
 pub(super) enum Outcome {
     Queued,
@@ -194,7 +194,7 @@ impl Display {
         attempt: &str,
         text: &str,
         gap: bool,
-        source: &crate::presentation::PreviewSource,
+        source: &shellboy_tui::presentation::PreviewSource,
     ) {
         // Provisional answer coordinates exclude all private reasoning bytes.
         let offset = self
@@ -272,7 +272,7 @@ impl Prepared {
         if !self.prepared {
             self = presentation_work(move || {
                 if let Some(node) = &mut self.node {
-                    node.presentation = crate::presentation::project_stream_window(
+                    node.presentation = shellboy_tui::presentation::project_stream_window(
                         &node.text,
                         node.base_char_offset,
                         &node.reasoning_ranges,
@@ -612,7 +612,7 @@ fn corresponding_offset(
     canonical: &UiNode,
     offset: usize,
 ) -> Result<usize, RebaseFailure> {
-    if canonical.presentation.kind != crate::presentation::PresentationKind::Assistant {
+    if canonical.presentation.kind != shellboy_tui::presentation::PresentationKind::Assistant {
         return Err(RebaseFailure::Unavailable);
     }
     if canonical.base_char_offset != 0
@@ -739,8 +739,8 @@ mod anchor_tests {
     use super::*;
     fn source(text: &str) -> UiNode {
         UiNode {
-            presentation: crate::presentation::NodePresentation {
-                kind: crate::presentation::PresentationKind::Assistant,
+            presentation: shellboy_tui::presentation::NodePresentation {
+                kind: shellboy_tui::presentation::PresentationKind::Assistant,
                 ..Default::default()
             },
             text: text.into(),
@@ -820,7 +820,7 @@ mod reasoning_anchor_tests {
             ..Default::default()
         };
         let mut canonical = source.clone();
-        canonical.presentation.kind = crate::presentation::PresentationKind::Assistant;
+        canonical.presentation.kind = shellboy_tui::presentation::PresentationKind::Assistant;
         assert_eq!(corresponding_offset(&source, &canonical, 2), Ok(2));
         let source = UiNode {
             base_char_offset: 100,

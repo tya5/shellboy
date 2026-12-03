@@ -161,7 +161,7 @@ impl ManagementPopup {
             return false;
         }
         let prefix = error.chars().take(512).collect::<String>();
-        let reason = crate::presentation::sanitize_plain(&prefix, 0).0;
+        let reason = shellboy_tui::presentation::sanitize_plain(&prefix, 0).0;
         state.pending_pointer = None;
         state.pending_cursor = None;
         state.detail_error = Some(reason.clone());
@@ -485,7 +485,7 @@ impl ManagementPopup {
         } else {
             text.to_owned()
         };
-        let safe: String = crate::presentation::sanitize_plain(&text, 0)
+        let safe: String = shellboy_tui::presentation::sanitize_plain(&text, 0)
             .0
             .chars()
             .take(4096)
@@ -509,7 +509,7 @@ impl ManagementPopup {
                 "前回の結果 | 古い情報（再確認が必要）",
                 "Previous result | Stale (review again)"
             ))));
-            let safe: String = crate::presentation::sanitize_plain(previous, 0)
+            let safe: String = shellboy_tui::presentation::sanitize_plain(previous, 0)
                 .0
                 .chars()
                 .take(4096)
@@ -1094,7 +1094,7 @@ impl ManagementPopup {
                             .split('/')
                             .next()
                             .unwrap_or("");
-                        let group = crate::presentation::fields::display_label(
+                        let group = shellboy_tui::presentation::fields::display_label(
                             group_key,
                             group,
                             self.language,
@@ -1112,10 +1112,11 @@ impl ManagementPopup {
                         if index == structured.selected {
                             selected_row = items.len();
                         }
-                        let displayed = crate::presentation::localized_value(&field, self.language);
-                        let value = crate::presentation::sanitize_plain(&displayed, 0).0;
-                        let label = crate::presentation::sanitize_plain(
-                            &crate::presentation::fields::display_label(
+                        let displayed =
+                            shellboy_tui::presentation::localized_value(&field, self.language);
+                        let value = shellboy_tui::presentation::sanitize_plain(&displayed, 0).0;
+                        let label = shellboy_tui::presentation::sanitize_plain(
+                            &shellboy_tui::presentation::fields::display_label(
                                 &field.key,
                                 label,
                                 self.language,

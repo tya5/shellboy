@@ -825,7 +825,9 @@ impl Operations {
             }
             if let Some(error) = &form.error {
                 let lines = shellboy_tui::line_layout::hanging_wrap(
-                    vec![Line::from(crate::presentation::sanitize_plain(error, 0).0)],
+                    vec![Line::from(
+                        shellboy_tui::presentation::sanitize_plain(error, 0).0,
+                    )],
                     body.width.saturating_sub(1).max(1),
                 );
                 let height = (lines.len().min(usize::from(body.height.saturating_sub(1)))) as u16;
@@ -843,7 +845,7 @@ impl Operations {
                 .iter()
                 .map(|field| {
                     popup::item(
-                        &crate::presentation::sanitize_plain(
+                        &shellboy_tui::presentation::sanitize_plain(
                             &format!(
                                 "{}: {}",
                                 form.field_label_for(field),
@@ -3543,7 +3545,7 @@ mod entry_tests {
         let envelope = serde_json::json!({"section":"shells","items":[]});
         let text = envelope.to_string();
         let payload = serde_json::json!({"text":text});
-        let saved = crate::presentation::project("interruption_details", &payload, &text, 0);
+        let saved = shellboy_tui::presentation::project("interruption_details", &payload, &text, 0);
         let received_source = include_str!("../frontend/received.rs");
         let management_source = include_str!("management.rs");
         let actual = |caption: &str| {

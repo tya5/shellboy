@@ -1261,7 +1261,7 @@ mod tests {
                 total_chars: 5,
                 reasoning_ranges: vec![],
                 presentation: NodePresentation {
-                    links: vec![crate::presentation::PresentationLink {
+                    links: vec![shellboy_tui::presentation::PresentationLink {
                         label: "fixture link".into(),
                         url: "https://example.invalid/exact?keep=all".into(),
                         ..Default::default()

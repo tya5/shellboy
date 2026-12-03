@@ -377,9 +377,9 @@ async fn wall_clock_changes_do_not_change_ui_observation_time_or_saved_shell_mea
     use shellboy::{
         config::Config,
         history::text_of_payload,
-        presentation,
         ui::{self, UiNode, UiState},
     };
+    use shellboy_tui::presentation;
     use std::time::{Duration, Instant};
     let root = tempfile::tempdir().unwrap();
     let db = DbWorker::open(root.path().join("db")).await.unwrap();

@@ -248,7 +248,7 @@ async fn recovery_retry_new_instruction_and_stop_keep_current_targets_and_saved_
             request_id: 999,
             title: "以前の作業".into(),
             omitted: false,
-            fields: vec![shellboy::presentation::PresentationField {
+            fields: vec![shellboy_tui::presentation::PresentationField {
                 value_omitted: false,
                 omission: None,
                 display: None,
@@ -423,7 +423,7 @@ fn ordered_tool_group_visible(nodes: &[ui::UiNode]) -> bool {
     }) && tools.clone().any(|tool| {
         tool.call_id == "two"
             && tool.status == "running"
-            && tool.reason_kind == shellboy::presentation::ToolReasonKind::ShellBackgrounded
+            && tool.reason_kind == shellboy_tui::presentation::ToolReasonKind::ShellBackgrounded
     }) && nodes
         .iter()
         .filter(|node| node.role == "tool")
@@ -662,7 +662,7 @@ async fn multiple_calls_keep_source_order_numbers_commands_background_and_cancel
         && tool.command == "printf MUST_NOT_RUN"));
     assert!(early_facts.iter().any(|tool| tool.call_id == "two"
         && tool.status == "running"
-        && tool.reason_kind == shellboy::presentation::ToolReasonKind::ShellBackgrounded));
+        && tool.reason_kind == shellboy_tui::presentation::ToolReasonKind::ShellBackgrounded));
     assert_eq!(
         early_enriched
             .iter()
@@ -680,7 +680,7 @@ async fn multiple_calls_keep_source_order_numbers_commands_background_and_cancel
         .nodes()
         .iter()
         .flat_map(|node| &node.presentation.blocks)
-        .filter(|block| block.kind == shellboy::presentation::BlockKind::ToolCall)
+        .filter(|block| block.kind == shellboy_tui::presentation::BlockKind::ToolCall)
         .filter_map(|block| block.tool.as_ref())
         .collect::<Vec<_>>();
     assert_eq!(

@@ -120,22 +120,22 @@ impl<'a> WorkMessage<'a> {
             (Ja, Self::More(count)) => format!("他{count}件"),
             (En, Self::Elapsed(seconds)) => format!("{seconds}s"),
             (Ja, Self::Elapsed(seconds)) => {
-                crate::presentation::elapsed_text(seconds.saturating_mul(1000), false)
+                shellboy_tui::presentation::elapsed_text(seconds.saturating_mul(1000), false)
             }
             (En, Self::OutputAge(seconds)) => format!("Last output: {seconds}s ago"),
             (Ja, Self::OutputAge(seconds)) => format!(
                 "最後の出力 {}前",
-                crate::presentation::elapsed_text(seconds.saturating_mul(1000), false)
+                shellboy_tui::presentation::elapsed_text(seconds.saturating_mul(1000), false)
             ),
             (En, Self::Oldest(seconds)) => format!("Oldest work: {seconds}s"),
             (Ja, Self::Oldest(seconds)) => format!(
                 "最古 {}",
-                crate::presentation::elapsed_text(seconds.saturating_mul(1000), false)
+                shellboy_tui::presentation::elapsed_text(seconds.saturating_mul(1000), false)
             ),
             (En, Self::Deadline(Some(seconds))) => format!("Deadline estimate: {seconds}s"),
             (Ja, Self::Deadline(Some(seconds))) => format!(
                 "期限目安 {}",
-                crate::presentation::elapsed_text(seconds.saturating_mul(1000), false)
+                shellboy_tui::presentation::elapsed_text(seconds.saturating_mul(1000), false)
             ),
             (En, Self::Deadline(None)) => "Deadline unknown".into(),
             (Ja, Self::Deadline(None)) => "期限不明".into(),
@@ -224,7 +224,7 @@ pub(super) struct LiveWorkView {
     published: Option<(Vec<String>, Option<String>)>,
 }
 fn bounded(text: &str, limit: usize) -> String {
-    crate::presentation::sanitize_plain(&text.chars().take(limit).collect::<String>(), 0)
+    shellboy_tui::presentation::sanitize_plain(&text.chars().take(limit).collect::<String>(), 0)
         .0
         .replace(['\n', '\r', '\t'], " ")
         .chars()
@@ -559,8 +559,8 @@ impl LiveWorkView {
             Ok(mut preview)
                 if preview.stdout.len().saturating_add(preview.stderr.len()) <= 4096 =>
             {
-                preview.stdout = crate::presentation::sanitize_plain(&preview.stdout, 0).0;
-                preview.stderr = crate::presentation::sanitize_plain(&preview.stderr, 0).0;
+                preview.stdout = shellboy_tui::presentation::sanitize_plain(&preview.stdout, 0).0;
+                preview.stderr = shellboy_tui::presentation::sanitize_plain(&preview.stderr, 0).0;
                 preview
                     .stdout
                     .truncate(byte_boundary(&preview.stdout, 4096));

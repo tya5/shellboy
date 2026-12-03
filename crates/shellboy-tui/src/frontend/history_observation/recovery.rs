@@ -1,8 +1,6 @@
 //! Historical failure evidence for a saved resume observation, never a live target.
-use crate::{
-    history_node::UiNode,
-    presentation::{BlockKind, PresentationField},
-};
+use crate::history_node::UiNode;
+use crate::presentation::{BlockKind, PresentationField};
 
 /// Saved failure reason as shown: a sanitized 256-character excerpt plus the
 /// F6 value. The window observation carries only the bounded excerpt.

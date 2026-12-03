@@ -2693,11 +2693,11 @@ async fn assert_background_notice(has_remaining_call: bool) {
                 .iter()
                 .flat_map(|node| &node.presentation.blocks)
                 .any(|block| {
-                    block.kind == shellboy::presentation::BlockKind::ToolResult
+                    block.kind == shellboy_tui::presentation::BlockKind::ToolResult
                         && block.tool.as_ref().is_some_and(|tool| {
                             tool.call_id == notice_call
                                 && ui.view().status
-                                    == shellboy::presentation::messages::tool_heading(
+                                    == shellboy_tui::presentation::messages::tool_heading(
                                         tool,
                                         false,
                                         shellboy::shared::startup::UiLanguage::En,
