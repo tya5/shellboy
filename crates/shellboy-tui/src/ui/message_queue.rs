@@ -501,7 +501,7 @@ mod tests {
             "狭い表示幅でも折り返さずに省略する日本語の抜粋。",
         ] {
             for width in [0, 1, 2, 3, 12, 48] {
-                let shown = super::super::region::fit(text, width);
+                let shown = shellboy_tui::region::fit(text, width);
                 assert!(shown.width() <= width, "{width}: {shown}");
                 assert!(!shown.contains('\n'));
             }
@@ -1144,9 +1144,9 @@ mod language_tests {
         let raw = "user | · → │ source";
         for (policy, suffix) in [(Some(1), "…"), (Some(2), "."), (None, ".")] {
             text_width::set_terminal_width(policy);
-            assert_eq!(super::super::region::fit(raw, 120), raw);
+            assert_eq!(shellboy_tui::region::fit(raw, 120), raw);
             for width in 0..16 {
-                let shown = super::super::region::fit(raw, width);
+                let shown = shellboy_tui::region::fit(raw, width);
                 assert!(shown.width() <= width, "{policy:?} {width}: {shown}");
                 if width > 0 && raw.width() > width {
                     assert!(shown.ends_with(suffix), "{shown}");
@@ -1438,7 +1438,7 @@ mod language_tests {
                         "{language:?} width={width}: {body}"
                     );
                     assert_eq!(ui.view().pending_messages, before);
-                    let label = super::super::region::fit(
+                    let label = shellboy_tui::region::fit(
                         &before.items[0].label(language),
                         usize::from(width),
                     );
@@ -1459,7 +1459,7 @@ mod language_tests {
         for observed in [Some(1), Some(2), None] {
             crate::ui::text_width::set_terminal_width(observed);
             for width in 0..60 {
-                let label = super::super::region::fit(source, width);
+                let label = shellboy_tui::region::fit(source, width);
                 assert!(label.width() <= width);
                 if label != source && !label.is_empty() {
                     let ellipsis = crate::ui::text_width::glyphs::ellipsis();

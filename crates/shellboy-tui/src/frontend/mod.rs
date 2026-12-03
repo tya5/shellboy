@@ -36,7 +36,7 @@ use crate::tui_host::presentation_work;
 #[cfg(test)]
 mod input_history;
 use crate::control::db::thread_lineage as lineage;
-pub(crate) use shellboy_tui::inspection_external;
+use shellboy_tui::inspection_external;
 use shellboy_tui::live_output;
 mod live_work;
 mod message_metadata;
@@ -517,8 +517,8 @@ async fn prepare_external(
     mut response: Result<Value, ApiError>,
     budget: u64,
     external: Option<(
-        crate::ui::observation_notice::RequestWitness,
-        crate::ui::observation_notice::ObservationKind,
+        shellboy_tui::observation_notice::RequestWitness,
+        shellboy_tui::observation_notice::ObservationKind,
         Option<Arc<Value>>,
     )>,
 ) -> (
@@ -1482,7 +1482,7 @@ pub(crate) async fn run_client(
                             .flatten()
                             .and_then(|owner| inspection_external::request_identity(&owner, &*operation, generation))
                             .map(|identity| {
-                                let kind = crate::ui::observation_notice::ObservationKind::StandaloneClient;
+                                let kind = shellboy_tui::observation_notice::ObservationKind::StandaloneClient;
                                 let previous = inspection_external::retained_result(&external_observation, &identity, kind);
                                 (identity, kind, previous)
                             });
@@ -1551,7 +1551,7 @@ pub(crate) async fn run_client(
                         let external = memory_observation.then(|| external_owner(context.as_ref())
                             .and_then(|owner| inspection_external::request_identity(&owner, &command, generation))
                             .map(|identity| {
-                                let kind = crate::ui::observation_notice::ObservationKind::NativeMemory;
+                                let kind = shellboy_tui::observation_notice::ObservationKind::NativeMemory;
                                 let previous = inspection_external::retained_result(&external_observation, &identity, kind);
                                 (identity, kind, previous)
                             })).flatten();
