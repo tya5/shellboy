@@ -79,13 +79,18 @@ fn accepted_client_work_keeps_the_localized_screen_warning() {
         let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 32)).unwrap();
         term.draw(|frame| shellboy_tui::ui::draw(frame, &mut ui))
             .unwrap();
-        let text: String = term
-            .backend()
-            .buffer()
-            .content
-            .iter()
-            .map(|cell| cell.symbol())
-            .collect();
+        use shellboy_tui::text_width::UnicodeWidthStr;
+        let buffer = term.backend().buffer();
+        let mut text = String::new();
+        for y in 0..buffer.area.height {
+            let mut x = 0;
+            while x < buffer.area.width {
+                let symbol = buffer[(x, y)].symbol();
+                text.push_str(symbol);
+                x += symbol.width().max(1) as u16;
+            }
+            text.push('\n');
+        }
         assert!(text.contains(warning), "{text}");
     }
 }
