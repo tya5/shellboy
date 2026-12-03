@@ -50,6 +50,14 @@ impl Host for Native {
         crate::tui_form_commands::build(builder, input)
     }
 
+    async fn request_management(
+        owner: SelectedOwner<'_>,
+        command: Command,
+        cancel: tokio_util::sync::CancellationToken,
+    ) -> Result<shellboy_tui::host::ManagementAdmission<Self::Error>, Self::Error> {
+        management_request(owner, command, cancel).await
+    }
+
     fn client_operation_facts(
         operation: &Self::ClientOperation,
         language: shellboy_protocol::startup::UiLanguage,
@@ -798,8 +806,9 @@ pub(crate) async fn management_request(
     owner: SelectedOwner<'_>,
     command: Command,
     cancel: tokio_util::sync::CancellationToken,
-) -> Result<Value, ApiError> {
+) -> Result<shellboy_tui::host::ManagementAdmission<ApiError>, ApiError> {
     use crate::protocol::CommandPolicy;
+    use shellboy_tui::host::ManagementAdmission;
     let is_read_projection = !command.requires_receipt();
     let closes_connection = is_read_projection || matches!(command, Command::Wait(_));
     let response = tokio::select! { biased;
@@ -810,35 +819,41 @@ pub(crate) async fn management_request(
         Ok(response) => response,
         Err(error) => return Ok(management_native_failure(error)),
     };
-    let operation_id = response.operation_id;
-    let mut result = if response.ok {
-        response.result.unwrap_or(Value::Null)
+    let receipt_id = (!is_read_projection).then_some(response.operation_id);
+    let result = if response.ok {
+        Ok(response.result.unwrap_or(Value::Null))
     } else {
-        if is_read_projection {
-            return Ok(
-                serde_json::json!({"error":response.error.unwrap_or_else(||ApiError::new(ErrorCode::IoFailed,"Operation failed without details"))}),
-            );
-        }
-        return Ok(
-            serde_json::json!({"request_operation_id":operation_id,"error":response.error.unwrap_or_else(|| ApiError::new(ErrorCode::IoFailed,"Operation failed without details"))}),
-        );
+        Err(management_failure(response.error.unwrap_or_else(|| {
+            ApiError::new(ErrorCode::IoFailed, "Operation failed without details")
+        })))
     };
-    if !result.is_object() {
-        result = serde_json::json!({"items":result});
-    }
-    if !is_read_projection && let Value::Object(object) = &mut result {
-        object.insert("request_operation_id".into(), Value::String(operation_id));
-    }
-    Ok(result)
+    Ok(ManagementAdmission { result, receipt_id })
 }
-pub(crate) fn management_native_failure(error: ApiError) -> Value {
-    match error
+
+fn management_failure(error: ApiError) -> shellboy_tui::host::ManagementFailure<ApiError> {
+    let uncertain = error
         .details
         .as_ref()
-        .and_then(|details| details.get("operation_id"))
-    {
-        Some(id) => serde_json::json!({"request_operation_id":id,"error":error}),
-        None => serde_json::json!({"error":error}),
+        .is_some_and(|detail| detail["request_may_have_been_applied"].as_bool() == Some(true));
+    shellboy_tui::host::ManagementFailure {
+        uncertain,
+        hint: error.hint.clone(),
+        detail: error.details.clone(),
+        error,
+    }
+}
+
+pub(crate) fn management_native_failure(
+    error: ApiError,
+) -> shellboy_tui::host::ManagementAdmission<ApiError> {
+    let receipt_id = error
+        .details
+        .as_ref()
+        .and_then(|details| details["operation_id"].as_str())
+        .map(str::to_owned);
+    shellboy_tui::host::ManagementAdmission {
+        result: Err(management_failure(error)),
+        receipt_id,
     }
 }
 

@@ -48,6 +48,54 @@ impl NoticeOwner {
 pub(super) fn work_status(command: &Command) -> bool {
     matches!(command, Command::Status(args) if !args.memory)
 }
+/// Build the existing inspectable field tree, not an IPC response envelope.
+pub(super) fn admission_fields<H: shellboy_tui::host::Host>(
+    admission: shellboy_tui::host::ManagementAdmission<H::Error>,
+) -> Value {
+    let mut fields = match admission.result {
+        Ok(value) if value.is_object() => value,
+        Ok(value) => serde_json::json!({"items": value}),
+        Err(failure) => {
+            let mut error = serde_json::json!({
+                "code": H::error_code(&failure.error),
+                "message": H::error_message(&failure.error),
+            });
+            if let Some(hint) = failure.hint {
+                error["hint"] = Value::String(hint);
+            }
+            if let Some(detail) = failure.detail {
+                error["details"] = detail;
+            }
+            serde_json::json!({"error": error})
+        }
+    };
+    if let Some(id) = admission.receipt_id {
+        fields["request_operation_id"] = Value::String(id);
+    }
+    fields
+}
+
+pub(super) fn admission_notice<H: shellboy_tui::host::Host>(
+    language: UiLanguage,
+    title: &str,
+    stop: bool,
+    response: &Result<shellboy_tui::host::ManagementAdmission<H::Error>, H::Error>,
+) -> String {
+    let id = response
+        .as_ref()
+        .ok()
+        .and_then(|admission| admission.receipt_id.as_deref());
+    let status = match response {
+        Ok(admission) => admission
+            .result
+            .as_ref()
+            .map(|_| ())
+            .map_err(|failure| (H::error_message(&failure.error), failure.uncertain)),
+        Err(error) => Err((H::error_message(error), false)),
+    };
+    completion_notice(language, title, stop, id, status)
+}
+
 pub(super) fn completion_text(
     language: UiLanguage,
     title: &str,
@@ -58,9 +106,33 @@ pub(super) fn completion_text(
         .as_ref()
         .ok()
         .and_then(|value| value.get("request_operation_id"))
-        .and_then(Value::as_str)
-        .unwrap_or(i18n::local!(language, "未取得", "Not retrieved"));
-    let status = match super::management_outcome(response) {
+        .and_then(Value::as_str);
+    let result = super::management_outcome(response);
+    completion_notice(
+        language,
+        title,
+        stop,
+        id,
+        result.as_ref().map(|_| ()).map_err(|error| {
+            (
+                error.message.as_str(),
+                error.details.as_ref().is_some_and(|details| {
+                    details["request_may_have_been_applied"].as_bool() == Some(true)
+                }),
+            )
+        }),
+    )
+}
+
+fn completion_notice(
+    language: UiLanguage,
+    title: &str,
+    stop: bool,
+    id: Option<&str>,
+    result: Result<(), (&str, bool)>,
+) -> String {
+    let id = id.unwrap_or(i18n::local!(language, "未取得", "Not retrieved"));
+    let status = match result {
         Ok(()) if stop => i18n::local!(
             language,
             "停止要求を受け付けました",
@@ -68,21 +140,15 @@ pub(super) fn completion_text(
         )
         .to_owned(),
         Ok(()) => i18n::local!(language, "受付結果: 成功", "Admission result: success").to_owned(),
-        Err(error)
-            if error.details.as_ref().is_some_and(|details| {
-                details["request_may_have_been_applied"].as_bool() == Some(true)
-            }) =>
-        {
-            i18n::local!(
-                language,
-                "操作結果は未確認です。再操作の前に照会してください",
-                "Operation outcome unknown. Look up the request before retrying"
-            )
-            .to_owned()
-        }
-        Err(error) => match language {
-            UiLanguage::Ja => format!("受付結果: 失敗（{}）", error.message),
-            UiLanguage::En => format!("Admission result: failed ({})", error.message),
+        Err((_, true)) => i18n::local!(
+            language,
+            "操作結果は未確認です。再操作の前に照会してください",
+            "Operation outcome unknown. Look up the request before retrying"
+        )
+        .to_owned(),
+        Err((message, false)) => match language {
+            UiLanguage::Ja => format!("受付結果: 失敗（{message}）"),
+            UiLanguage::En => format!("Admission result: failed ({message})"),
         },
     };
     let separator = shellboy_tui::text_width::glyphs::separator();
@@ -1456,6 +1522,7 @@ mod completion_review_tests {
                 serde_json::json!({"operation_id":id,"request_may_have_been_applied":true}),
             ),
         );
+        let result = admission_fields::<crate::tui_terminal::Native>(result);
         assert!(
             matches!(follow(&result, "/request_operation_id", shellboy_tui::ui_action::ManagementFollow::Inspect).unwrap(), Command::OperationGet(args) if args.operation_id == id)
         );

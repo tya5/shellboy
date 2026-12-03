@@ -31,7 +31,17 @@ mod compaction_markers;
 use crate::thread_header as header;
 mod draft_saver;
 pub(crate) mod history_reader;
-use crate::tui_host::{management_request, presentation_work};
+use crate::tui_host::presentation_work;
+#[cfg(test)]
+async fn management_request(
+    owner: crate::tui_host::SelectedOwner<'_>,
+    command: Command,
+    cancel: CancellationToken,
+) -> Result<Value, ApiError> {
+    crate::tui_host::management_request(owner, command, cancel)
+        .await
+        .map(management::admission_fields::<Native>)
+}
 use crate::tui_terminal::Native;
 use shellboy_tui::host::{ComposeReceipt, DrainStage, Host, SendMilestone};
 #[cfg(test)]
@@ -649,13 +659,18 @@ fn dispatch_shown_refresh(
     let data_dir = owner.data_dir.to_owned();
     let instance = owner.instance.to_owned();
     spawn_work(workers, permit, async move {
-        let response = management_request(
+        let response = Native::request_management(
             crate::tui_host::SelectedOwner::new(&data_dir, &instance),
             shown.command,
             CancellationToken::new(),
         )
         .await;
-        let result = prepare_management(language, response, body_bytes).await;
+        let result = prepare_management(
+            language,
+            response.map(management::admission_fields::<Native>),
+            body_bytes,
+        )
+        .await;
         let _ = sender
             .send(BackgroundResult::Command {
                 external: None,
@@ -1476,7 +1491,15 @@ pub(crate) async fn run_client(
                             })).flatten();
                         let data_dir = client_context.data_dir.clone();
                         spawn_work(&mut workers, permit, async move {
-                            let mut response = management_request(crate::tui_host::SelectedOwner::new(&data_dir, &instance), command, observe).await;
+                            let response = Native::request_management(crate::tui_host::SelectedOwner::new(&data_dir, &instance), command, observe).await;
+                            let outcome = response.as_ref().map_err(Clone::clone).and_then(|admission| {
+                                admission.result.as_ref().map(|_| ()).map_err(|failure| failure.error.clone())
+                            });
+                            command_outcome(&outcomes, submission, &outcome).await;
+                            if mutation && let Some(owner) = notice_owner {
+                                update(&outcomes, owner.update(management::admission_notice::<Native>(language, &title, stop, &response))).await;
+                            }
+                            let mut response = response.map(management::admission_fields::<Native>);
                             if memory_observation && let Ok(value) = &mut response {
                                 value["client_observation"] = serde_json::json!({
                                     "completed_at": chrono::Utc::now().to_rfc3339(),
@@ -1486,15 +1509,6 @@ pub(crate) async fn run_client(
                                 if let Some(caches) = native_caches {
                                     value["client_observation"]["native_caches"] = caches;
                                 }
-                            }
-                            command_outcome(&outcomes, submission, &management_outcome(&response))
-                                .await;
-                            if mutation && let Some(owner) = notice_owner {
-                                update(
-                                    &outcomes,
-                                    owner.update(management::completion_text(language,&title, stop, &response)),
-                                )
-                                .await;
                             }
                             let (external, result) =
                                 prepare_external(language,response, body_bytes, external).await;
@@ -1642,8 +1656,11 @@ pub(crate) async fn run_client(
                         let outcomes = updates.worker();
                         let data_dir = client_context.data_dir.clone();
                         spawn_work(&mut workers, permit, async move {
-                            let response = management_request(crate::tui_host::SelectedOwner::new(&data_dir, &instance), command, observe).await;
-                            let result = management_outcome(&response).map(|()| response.unwrap_or_default());
+                            let response = Native::request_management(crate::tui_host::SelectedOwner::new(&data_dir, &instance), command, observe).await;
+                            let result = response.and_then(|admission| match admission.result {
+                                Ok(_) => Ok(management::admission_fields::<Native>(admission)),
+                                Err(failure) => Err(failure.error),
+                            });
                             command_outcome(&outcomes, submission, &result).await;
                             update(&outcomes, UiUpdate::RewindResult { request_id, args, result: result.map_err(|error| error.message) }).await;
                         });
@@ -2474,9 +2491,9 @@ pub(crate) async fn run_client(
                             };
                             let title=Native::command_title(&command, language);
                             let work_status=management::work_status(&command);
-                            let response=management_request(crate::tui_host::SelectedOwner::new(&data_dir, &instance), command,CancellationToken::new()).await;
+                            let response=Native::request_management(crate::tui_host::SelectedOwner::new(&data_dir, &instance), command,CancellationToken::new()).await;
                             let observed=match response {
-                                Ok(value)=>value,
+                                Ok(admission)=>management::admission_fields::<Native>(admission),
                                 Err(error)=> {
                                     management_status(&follow_updates,context.clone(),error).await;
                                     return;

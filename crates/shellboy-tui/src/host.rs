@@ -46,6 +46,18 @@ pub struct ClientOperationFacts {
     pub observation: Option<crate::observation_notice::RequestWitness>,
 }
 
+pub struct ManagementAdmission<E> {
+    pub result: Result<serde_json::Value, ManagementFailure<E>>,
+    pub receipt_id: Option<String>,
+}
+
+pub struct ManagementFailure<E> {
+    pub error: E,
+    pub uncertain: bool,
+    pub hint: Option<String>,
+    pub detail: Option<serde_json::Value>,
+}
+
 pub trait Host: Sized {
     type ClientOperation;
     type Clipboard: Send + Sync + ?Sized;
@@ -64,6 +76,12 @@ pub trait Host: Sized {
         builder: Self::FormBuilder,
         input: FormInput<'_>,
     ) -> Result<FormSubmission<Self::ClientOperation>, String>;
+    fn request_management(
+        owner: crate::selected_history::Owner<'_, Self>,
+        command: Command,
+        cancel: tokio_util::sync::CancellationToken,
+    ) -> impl Future<Output = Result<ManagementAdmission<Self::Error>, Self::Error>> + Send;
+
     fn client_operation_facts(
         operation: &Self::ClientOperation,
         language: shellboy_protocol::startup::UiLanguage,
