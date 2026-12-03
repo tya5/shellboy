@@ -662,7 +662,7 @@ fn run_tui(cli: Cli, runtime: tokio::runtime::Runtime) -> ExitCode {
     };
     termination.configure_shutdown(&loaded.config);
     let config = loaded.config.clone();
-    let (actions_send, actions_receive) = shellboy::ui::actions::channel(128);
+    let (actions_send, actions_receive) = shellboy_tui::action_channel::channel(128);
     let (updates_send, updates_receive) = std::sync::mpsc::sync_channel(128);
     let bridge = runtime.spawn(shellboy::tui_client::run_attached(
         loaded,

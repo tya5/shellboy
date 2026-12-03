@@ -2,9 +2,25 @@
 use crate::ui_action::UiAction;
 use std::{
     collections::BTreeSet,
+    future::Future,
     sync::{Arc, Mutex},
 };
 use tokio::sync::{Notify, mpsc};
+
+/// Existing callers can continue using an ordinary Tokio receiver for shutdown.
+pub trait ActionStream<C> {
+    fn next_action(&mut self) -> impl Future<Output = Option<UiAction<C>>> + Send;
+}
+impl<C: Send> ActionStream<C> for ActionReceiver<C> {
+    fn next_action(&mut self) -> impl Future<Output = Option<UiAction<C>>> + Send {
+        self.recv()
+    }
+}
+impl<C: Send> ActionStream<C> for mpsc::Receiver<UiAction<C>> {
+    fn next_action(&mut self) -> impl Future<Output = Option<UiAction<C>>> + Send {
+        self.recv()
+    }
+}
 
 const CANCEL_TARGETS: usize = 32;
 struct Controls<C> {
@@ -312,4 +328,30 @@ pub async fn recv_with_admission<C>(
     admit: bool,
 ) -> Option<UiAction<C>> {
     receiver.recv_with_admission(admit).await
+}
+
+#[cfg(test)]
+mod output_admission_tests {
+    use super::*;
+    #[tokio::test]
+    async fn paused_normal_admission_preserves_priority_cancel_and_quit() {
+        let (sender, mut receiver) = channel::<()>(1);
+        sender
+            .try_send(UiAction::RenderWidth { width: 120 })
+            .unwrap();
+        sender
+            .try_send(UiAction::Cancel {
+                thread_id: "thread".into(),
+            })
+            .unwrap();
+        assert!(
+            matches!(recv_with_admission(&mut receiver, false).await,Some(UiAction::Cancel{thread_id})if thread_id=="thread")
+        );
+        receiver.complete_cancel();
+        sender.try_send(UiAction::Quit).unwrap();
+        assert!(matches!(
+            recv_with_admission(&mut receiver, false).await,
+            Some(UiAction::Quit)
+        ));
+    }
 }

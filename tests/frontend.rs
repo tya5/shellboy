@@ -2628,7 +2628,8 @@ async fn quit_accepted_before_frontend_binding_still_drains_queued_send_and_late
     let (rpc, requests) = tokio::sync::mpsc::channel(1);
     let server = LocalServer::bind(&owner, rpc).await.unwrap();
     tokio::spawn(control.clone().serve(requests));
-    let (send, receive) = shellboy::ui::actions::channel(2);
+    let (send, receive) =
+        shellboy_tui::action_channel::channel::<shellboy::client_operation::ClientOperation>(2);
     send.try_send(UiAction::Send {
         generation: 0,
         selection_revision: 0,

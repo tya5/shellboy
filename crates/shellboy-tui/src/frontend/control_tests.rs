@@ -1,10 +1,7 @@
 use crate::client_operation::ClientOperation;
 use crate::protocol::ApiError;
 use crate::shared::content_filter::ContentFilterFacts;
-use crate::{
-    shared::draft::{DraftSnapshot, ViewAnchor},
-    ui::actions,
-};
+use crate::shared::draft::{DraftSnapshot, ViewAnchor};
 use shellboy_tui::management_state::ManagementContext;
 use shellboy_tui::ui_action::UiAction;
 use shellboy_tui::ui_update::ReceiptStatus;
@@ -138,7 +135,8 @@ fn save(text: &str, revision: u64) -> UiAction<ClientOperation> {
 
 #[tokio::test]
 async fn cancel_has_a_reserved_bounded_coalesced_mailbox_and_closed_receiver_rejects() {
-    let (sender, mut receiver) = actions::channel(1);
+    let (sender, mut receiver) =
+        shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(1);
     sender
         .try_send(UiAction::RenderWidth { width: 10 })
         .unwrap();
@@ -184,7 +182,8 @@ async fn cancel_has_a_reserved_bounded_coalesced_mailbox_and_closed_receiver_rej
 
 #[tokio::test]
 async fn quit_bypasses_full_normal_queue_but_preserves_accepted_send_and_drafts_in_order() {
-    let (sender, mut receiver) = actions::channel(3);
+    let (sender, mut receiver) =
+        shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(3);
     sender
         .try_send(UiAction::Send {
             generation: 0,
@@ -795,7 +794,8 @@ async fn normal_refresh_retires_only_the_observed_submission() {
                 }
             }
         });
-        let (sender, receiver) = actions::channel(8);
+        let (sender, receiver) =
+            shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(8);
         let (updates, source) = std::sync::mpsc::sync_channel(128);
         let (forward, mut incoming) = mpsc::channel(128);
         let forwarder = tokio::task::spawn_blocking(move || {
@@ -1171,7 +1171,8 @@ pub(super) async fn finish_bridge(
 async fn cancel_stops_its_thread_while_all_ordinary_command_slots_are_waiting() {
     use crate::protocol::{Command, WaitArgs, WaitCondition};
     let (root, owner, control, server) = fixture().await;
-    let (sender, receiver) = actions::channel(128);
+    let (sender, receiver) =
+        shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(128);
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
     let slots = std::sync::Arc::new(tokio::sync::Semaphore::new(2));
     let bridge = tokio::spawn(crate::frontend::control_tests::run_injected_fixture(
@@ -1286,7 +1287,8 @@ async fn saturated_queue_quit_persists_prior_send_and_latest_snapshot_without_st
         })
         .await
         .unwrap();
-    let (sender, receiver) = actions::channel(8);
+    let (sender, receiver) =
+        shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(8);
     sender
         .try_send(UiAction::Send {
             generation: 0,
@@ -1365,7 +1367,8 @@ async fn saturated_queue_quit_persists_prior_send_and_latest_snapshot_without_st
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn reserved_shutdown_choices_keep_the_existing_grace_wait_and_force_boundaries() {
-    let (sender, mut receiver) = actions::channel(1);
+    let (sender, mut receiver) =
+        shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(1);
     sender
         .try_send(UiAction::RenderWidth { width: 20 })
         .unwrap();
@@ -1436,7 +1439,8 @@ async fn thread_stop_remains_available_at_full_receipt_budget_and_saves_outcomes
             }
         }
     });
-    let (sender, receiver) = actions::channel(4);
+    let (sender, receiver) =
+        shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(4);
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
     let slots = std::sync::Arc::new(tokio::sync::Semaphore::new(2));
     let bridge = tokio::spawn(crate::frontend::control_tests::run_injected_fixture(
@@ -1613,7 +1617,8 @@ async fn slash_queue_rejection_and_domain_error_recover_input_but_success_releas
     use crate::ui::UiState;
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
     let (root, owner, control, server) = fixture().await;
-    let (sender, receiver) = actions::channel(16);
+    let (sender, receiver) =
+        shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(16);
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
     let slots = std::sync::Arc::new(tokio::sync::Semaphore::new(1));
     let mut saturation = Some(slots.clone().acquire_owned().await.unwrap());
@@ -1697,7 +1702,8 @@ async fn send_preparation_failure_keeps_newer_input_and_the_original_snapshot() 
     use crate::{shared::draft::UiAttachment, ui::UiState};
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
     let (root, owner, control, server) = fixture().await;
-    let (sender, receiver) = actions::channel(16);
+    let (sender, receiver) =
+        shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(16);
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
     let bridge = tokio::spawn(crate::frontend::control_tests::run_injected_fixture(
         control.clone(),
@@ -1962,7 +1968,8 @@ async fn changed_refreshes_a_pinned_tool_outside_the_latest_fifty_nodes_without_
     let (root, owner, control, server) = fixture().await;
     seed_pinned_tool_history(&control).await;
     let mut ui = UiState::new(&control.store.config, root.path().into());
-    let (sender, receiver) = actions::channel(32);
+    let (sender, receiver) =
+        shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(32);
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
     let bridge = tokio::spawn(crate::frontend::control_tests::run_attached_fixture(
         control.clone(),
@@ -2215,7 +2222,8 @@ async fn stale_mutation_report_retains_authoritative_outcome_on_its_ui_owner() {
         let (old, _) = request(&mut ui);
         ui.event(Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)));
         let (_, latest) = request(&mut ui);
-        let (sender, receiver) = actions::channel(16);
+        let (sender, receiver) =
+            shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(16);
         let (updates, incoming) = std::sync::mpsc::sync_channel(128);
         let slots = std::sync::Arc::new(tokio::sync::Semaphore::new(2));
         // Both requests occupy their worker slot before the DB gate opens. No
@@ -2366,7 +2374,8 @@ async fn copy_worker_preserves_raw_scope_budget_and_distinguishes_os_completion_
     use shellboy_tui::ui_diagnostics::CopyScope;
     let (root, owner, control, server) = fixture_with_language("ja").await;
     let clipboard = std::sync::Arc::new(ScopeClipboard::default());
-    let (sender, receiver) = actions::channel(16);
+    let (sender, receiver) =
+        shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(16);
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
     let bridge = tokio::spawn(crate::frontend::control_tests::run_injected_fixture(
         control,
@@ -2477,7 +2486,8 @@ async fn quit_preserves_rejected_inactive_and_active_drafts_at_saturated_admissi
     ui.insert("inactive latest 日本語", false);
     let rejected = ui.select_thread("independent".into()).remove(0);
     ui.insert("active latest 😀", false);
-    let (sender, receiver) = actions::channel(1);
+    let (sender, receiver) =
+        shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(1);
     sender
         .try_send(UiAction::RenderWidth { width: 20 })
         .unwrap();
@@ -2551,7 +2561,8 @@ async fn quit_before_initial_draft_restore_cannot_mask_an_existing_saved_draft()
     .unwrap();
     let mut ui = crate::ui::UiState::new(&owner.loaded.config, root.path().into());
     ui.select_thread("thread".into()); // Deliberately do not deliver Thread restore yet.
-    let (sender, receiver) = actions::channel(1);
+    let (sender, receiver) =
+        shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(1);
     let quit = ui.event(Event::Key(KeyEvent::new(
         KeyCode::Char('q'),
         KeyModifiers::CONTROL,
@@ -2595,7 +2606,8 @@ async fn f8_usage_shows_the_wire_result_once_and_a_resubmission_reads_again() {
     owner.db.call(|db|{
         db.execute("INSERT INTO model_attempt(kind,thread_id,id,turn_id,generation,selection_revision,profile_id,model_id,reasoning_epoch,state,input_manifest_json,usage_json,started_at,ended_at)VALUES('conversation',(SELECT thread_id FROM turn WHERE id='target-run'),'usage-ui','target-run',0,0,'fixture','fixture-model',0,'completed','{}','{\"input_tokens\":10}','2026-10-30T00:00:00Z','2026-10-30T00:00:00.010Z')",[])?;Ok(())
     }).await.unwrap();
-    let (send, receive) = actions::channel(32);
+    let (send, receive) =
+        shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(32);
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
     let bridge = tokio::spawn(crate::frontend::control_tests::run_attached_fixture(
         control.clone(),
@@ -3223,7 +3235,8 @@ async fn recovery_enter_with_new_instructions_resumes_the_same_turn() {
         snapshot: activity.snapshot,
     });
     ui.insert("new instructions", false);
-    let (sender, receiver) = actions::channel(4);
+    let (sender, receiver) =
+        shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(4);
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
     let bridge = tokio::spawn(crate::frontend::control_tests::run_injected_fixture(
         control.clone(),

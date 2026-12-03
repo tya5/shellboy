@@ -49,7 +49,8 @@ async fn foreground_db_stall_keeps_submission_and_input_responsive() {
     for language in ["en", "ja"] {
         let (root, owner, control, server) = fixture_with_language(language).await;
         let gate = ForegroundGate::start(owner.db.clone()).await;
-        let (sender, receiver) = actions::channel(16);
+        let (sender, receiver) =
+            shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(16);
         let (updates, incoming) = mpsc::sync_channel(128);
         let mut ui = UiState::new(&control.store.config, root.path().into());
         ui.apply(UiUpdate::Initialize {

@@ -382,7 +382,8 @@ mod tests {
     async fn submitted_image_failure_is_reported_once_while_unsubmitted_failure_keeps_draft_notice()
     {
         let (root, owner, control, server) = crate::frontend::control_tests::fixture().await;
-        let (sender, receiver) = crate::ui::actions::channel(16);
+        let (sender, receiver) =
+            shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(16);
         let (updates, incoming) = std::sync::mpsc::sync_channel(128);
         let bridge = tokio::spawn(crate::frontend::control_tests::run_injected_fixture(
             control,

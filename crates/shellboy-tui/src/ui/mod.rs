@@ -9,7 +9,6 @@ use shellboy_tui::history_layout::{
 use shellboy_tui::ui_action::UiAction;
 use shellboy_tui::ui_update::ReceiptStatus;
 use shellboy_tui::ui_update::UiUpdate;
-pub mod actions;
 mod autosave;
 mod update_batch;
 

@@ -2,6 +2,7 @@
 pub mod activity;
 use crate::protocol::ApiError;
 use crate::shared::content_filter::ContentFilterFacts;
+use shellboy_tui::action_channel::ActionStream;
 use shellboy_tui::admission;
 use shellboy_tui::history_node::UiNode;
 use shellboy_tui::management_state::ManagementContext;
@@ -3462,7 +3463,7 @@ async fn wait_for_shutdown_delivery_localized<F: Future<Output = Result<(), ApiE
 /// Keep the terminal responsive while owned shutdown proceeds. A force request
 /// becomes available only after the configured grace and is always explicit.
 pub async fn wait_for_shutdown<F: Future<Output = Result<(), ApiError>>>(
-    actions: &mut impl crate::ui::actions::ActionStream,
+    actions: &mut impl ActionStream<crate::client_operation::ClientOperation>,
     updates: &SyncSender<UiUpdate<ApiError, ContentFilterFacts>>,
     grace: Duration,
     shutdown: F,
@@ -3470,7 +3471,7 @@ pub async fn wait_for_shutdown<F: Future<Output = Result<(), ApiError>>>(
     wait_for_shutdown_updates(actions, updates, grace, shutdown).await
 }
 async fn wait_for_shutdown_updates<F: Future<Output = Result<(), ApiError>>>(
-    actions: &mut impl crate::ui::actions::ActionStream,
+    actions: &mut impl ActionStream<crate::client_operation::ClientOperation>,
     updates: &(impl UpdateTarget + ?Sized),
     grace: Duration,
     shutdown: F,
@@ -3478,7 +3479,7 @@ async fn wait_for_shutdown_updates<F: Future<Output = Result<(), ApiError>>>(
     wait_for_shutdown_updates_localized(actions, updates, grace, shutdown, UiLanguage::En).await
 }
 async fn wait_for_shutdown_updates_localized<F: Future<Output = Result<(), ApiError>>>(
-    actions: &mut impl crate::ui::actions::ActionStream,
+    actions: &mut impl ActionStream<crate::client_operation::ClientOperation>,
     updates: &(impl UpdateTarget + ?Sized),
     grace: Duration,
     shutdown: F,
@@ -3521,7 +3522,7 @@ async fn wait_for_shutdown_updates_localized<F: Future<Output = Result<(), ApiEr
 // Owned work has finished. Retain at most its error status and terminal marker;
 // waiting for presentation capacity must still honor one explicit ForceQuit.
 async fn finish_shutdown_updates(
-    actions: &mut impl crate::ui::actions::ActionStream,
+    actions: &mut impl ActionStream<crate::client_operation::ClientOperation>,
     updates: &(impl UpdateTarget + ?Sized),
     result: Result<(), ApiError>,
 ) -> Result<(), ApiError> {
