@@ -22,15 +22,16 @@ args!(ConfigAdoptArgs {
     expected_hash: String
 });
 args!(DocsSourceListArgs {});
+args!(DocsSourceGetArgs { name: String });
 args!(DocsSourceAddArgs {
     name: String,
-    path: String,
-    expected_hash: String
+    path: String
 });
-args!(DocsSourceRemoveArgs {
+args!(DocsSourceUpdateArgs {
     name: String,
-    expected_hash: String
+    path: String
 });
+args!(DocsSourceRemoveArgs { name: String });
 args!(ConfigSetArgs {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     expected_hash: Option<String>,

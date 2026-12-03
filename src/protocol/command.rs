@@ -140,7 +140,9 @@ impl CommandPolicy for Command {
             Self::ConfigGet(_) => CommandRoute::Runtime,
             Self::ConfigSet(_) => CommandRoute::Runtime,
             Self::ConfigAdopt(_) => CommandRoute::Runtime,
+            Self::DocsSourceGet(_) => CommandRoute::Runtime,
             Self::DocsSourceList(_) => CommandRoute::Runtime,
+            Self::DocsSourceUpdate(_) => CommandRoute::Runtime,
             Self::DocsSourceAdd(_) => CommandRoute::Runtime,
             Self::DocsSourceRemove(_) => CommandRoute::Runtime,
             Self::CredentialsSet(_) => CommandRoute::Runtime,
@@ -202,6 +204,7 @@ impl CommandPolicy for Command {
             | Self::StorageStatus(_)
             | Self::StorageCollect(_)
             | Self::ConnectionTest(_)
+            | Self::DocsSourceGet(_)
             | Self::DocsSourceList(_)
             | Self::ConfigGet(_) => true,
             Self::TurnInterrupt(_) | Self::ShellBackground(_) => false,
@@ -270,6 +273,7 @@ impl CommandPolicy for Command {
             | Self::Compact(_)
             | Self::ContextEdit(_)
             | Self::IndexStatus(_)
+            | Self::DocsSourceUpdate(_)
             | Self::DocsSourceAdd(_)
             | Self::DocsSourceRemove(_)
             | Self::ConfigSet(_)
@@ -387,9 +391,11 @@ impl CommandPolicy for Command {
             | Self::IndexRemove(_)
             | Self::StorageStatus(_)
             | Self::StorageCollect(_)
+            | Self::DocsSourceGet(_)
             | Self::DocsSourceList(_)
             | Self::ConfigGet(_)
             | Self::ConnectionTest(_)
+            | Self::DocsSourceUpdate(_)
             | Self::DocsSourceAdd(_)
             | Self::DocsSourceRemove(_)
             | Self::ConfigSet(_)
@@ -507,9 +513,11 @@ impl CommandPolicy for Command {
             | Self::IndexRemove(_)
             | Self::StorageStatus(_)
             | Self::StorageCollect(_)
+            | Self::DocsSourceGet(_)
             | Self::DocsSourceList(_)
             | Self::ConfigGet(_)
             | Self::ConnectionTest(_)
+            | Self::DocsSourceUpdate(_)
             | Self::DocsSourceAdd(_)
             | Self::DocsSourceRemove(_)
             | Self::ConfigSet(_)

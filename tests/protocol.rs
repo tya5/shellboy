@@ -2,38 +2,22 @@ use serde_json::{Value, json};
 use shellboy::protocol::*;
 
 #[test]
-fn config_and_docs_mutations_share_the_content_hash_format() {
-    let config = |expected_hash| {
-        Command::ConfigSet(ConfigSetArgs {
-            expected_hash,
+fn config_mutations_accept_only_valid_content_hashes() {
+    for (hash, valid) in [
+        (None, true),
+        (Some("0123abcd".repeat(8)), true),
+        (Some("a".repeat(63)), false),
+        (Some("A".repeat(64)), false),
+        (Some("g".repeat(64)), false),
+    ] {
+        let command = Command::ConfigSet(ConfigSetArgs {
+            expected_hash: hash,
             changes: vec![ConfigChange {
                 field: "ui.bell".into(),
                 value: Some(json!(false)),
             }],
-        })
-    };
-    assert!(config(None).validate().is_ok());
-    let cwd = std::env::current_dir().unwrap();
-    for (hash, valid) in [
-        ("0123abcd".repeat(8), true),
-        ("a".repeat(63), false),
-        ("A".repeat(64), false),
-        ("g".repeat(64), false),
-    ] {
-        for command in [
-            config(Some(hash.clone())),
-            Command::DocsSourceAdd(DocsSourceAddArgs {
-                name: "guide".into(),
-                path: cwd.to_string_lossy().into_owned(),
-                expected_hash: hash.clone(),
-            }),
-            Command::DocsSourceRemove(DocsSourceRemoveArgs {
-                name: "guide".into(),
-                expected_hash: hash,
-            }),
-        ] {
-            assert_eq!(command.validate().is_ok(), valid, "{command:?}");
-        }
+        });
+        assert_eq!(command.validate().is_ok(), valid);
     }
 }
 

@@ -1473,7 +1473,9 @@ fn nullable_origin_identity(generator: &mut schemars::SchemaGenerator) -> schema
 // Config edit details are open; authenticated change provenance is not.
 record!(DocsSourceListResult {
     items: Vec<crate::docs::Registration>,
-    content_hash: String,
+});
+record!(DocsSourceGetResult {
+    source: crate::docs::Registration
 });
 record!(DocsSourceAddResult {
     source: crate::docs::Registration,
@@ -2340,6 +2342,7 @@ record!(StartupEmbeddingConnection {
     field_state: std::collections::BTreeMap<String, ConfigFieldState>,
 });
 record!(ConfigGetResult {
+    #[serde(default, skip_serializing_if = "Option::is_none")] docs_source_move: Option<crate::docs::registry::MoveNotice>,
     config_path: Option<std::path::PathBuf>,
     loaded: ConfigLoadedView,
     file: ConfigFileView,

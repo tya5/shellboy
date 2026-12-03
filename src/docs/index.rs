@@ -137,8 +137,18 @@ async fn index(
         ));
     }
     let env = PathEnvironment::current();
-    let (_, _, settings) = super::sources::load_sources(config.as_deref(), cwd)?;
-    let rows = settings.sources;
+    let data = resolve_cli_data_dir(data.as_deref(), &env, cwd)
+        .map_err(|e| ApiError::new(ErrorCode::ConfigInvalid, e.to_string()))?;
+    let registry = if !all && names.iter().all(|name| name == "shellboy") {
+        Some(Vec::new())
+    } else {
+        super::owner_rows(&data, None).await?
+    };
+    if registry.is_none() && !all {
+        return Err(super::unavailable(names));
+    }
+    let offline = registry.is_none();
+    let rows = registry.unwrap_or_default();
     super::sources::selected(&rows, &names)
         .map_err(|_| ApiError::new(ErrorCode::TargetUnavailable, "Unknown docs source"))?;
     let selected = std::iter::once(("shellboy", None))
@@ -146,11 +156,9 @@ async fn index(
         .filter(|(name, _)| all || names.iter().any(|selected| selected.as_str() == *name));
     if dry_run {
         return Ok(
-            json!({"dry_run":true,"sources":selected.map(|(_,row)|preview(row)).collect::<Vec<_>>(),"embedding_may_charge":true,"counts":"docs_only_not_rag_changes"}),
+            json!({"dry_run":true,"sources":selected.map(|(_,row)|preview(row)).collect::<Vec<_>>(),"embedding_may_charge":true,"counts":"docs_only_not_rag_changes", "custom_sources":offline.then_some("owner_unavailable")}),
         );
     }
-    let data = resolve_cli_data_dir(data.as_deref(), &env, cwd)
-        .map_err(|e| ApiError::new(ErrorCode::ConfigInvalid, e.to_string()))?;
     let invoke = |command| {
         crate::rag::execute_with_text(
             RagOptions { db: None, command },
@@ -213,7 +221,7 @@ async fn index(
         }
     }
     Ok(
-        json!({"dry_run":false,"initialization":init,"sources":results,"partial_failure":partial,"embedding_may_charge":true}),
+        json!({"dry_run":false,"initialization":init,"sources":results,"partial_failure":partial,"custom_sources":offline.then_some("owner_unavailable"),"embedding_may_charge":true}),
     )
 }
 

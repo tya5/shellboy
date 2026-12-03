@@ -2748,10 +2748,42 @@
         {
           "properties": {
             "args": {
+              "$ref": "#/definitions/DocsSourceGetArgs"
+            },
+            "command": {
+              "const": "docs.source.get",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "args"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "args": {
               "$ref": "#/definitions/DocsSourceAddArgs"
             },
             "command": {
               "const": "docs.source.add",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "args"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "args": {
+              "$ref": "#/definitions/DocsSourceUpdateArgs"
+            },
+            "command": {
+              "const": "docs.source.update",
               "type": "string"
             }
           },
@@ -3181,6 +3213,16 @@
         },
         "differs": {
           "type": "boolean"
+        },
+        "docs_source_move": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/MoveNotice"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "embedding_connection": {
           "anyOf": [
@@ -3632,9 +3674,6 @@
     "DocsSourceAddArgs": {
       "additionalProperties": false,
       "properties": {
-        "expected_hash": {
-          "type": "string"
-        },
         "name": {
           "type": "string"
         },
@@ -3644,8 +3683,19 @@
       },
       "required": [
         "name",
-        "path",
-        "expected_hash"
+        "path"
+      ],
+      "type": "object"
+    },
+    "DocsSourceGetArgs": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
       ],
       "type": "object"
     },
@@ -3656,16 +3706,28 @@
     "DocsSourceRemoveArgs": {
       "additionalProperties": false,
       "properties": {
-        "expected_hash": {
-          "type": "string"
-        },
         "name": {
           "type": "string"
         }
       },
       "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "DocsSourceUpdateArgs": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
         "name",
-        "expected_hash"
+        "path"
       ],
       "type": "object"
     },
@@ -9089,6 +9151,32 @@
       "title": "ModelListResult",
       "type": "object"
     },
+    "MoveNotice": {
+      "properties": {
+        "config_path": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/definitions/MoveState"
+        }
+      },
+      "required": [
+        "key",
+        "config_path",
+        "state"
+      ],
+      "type": "object"
+    },
+    "MoveState": {
+      "enum": [
+        "moved_remove_from_config",
+        "changed_after_move"
+      ],
+      "type": "string"
+    },
     "NamedRecipient": {
       "properties": {
         "name": {
@@ -13872,10 +13960,68 @@
           "additionalProperties": false,
           "properties": {
             "args": {
+              "$ref": "#/definitions/DocsSourceGetArgs"
+            },
+            "command": {
+              "const": "docs.source.get",
+              "type": "string"
+            },
+            "operation_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "origin": true,
+            "protocol_version": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "args",
+            "command",
+            "operation_id",
+            "protocol_version"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "args": {
               "$ref": "#/definitions/DocsSourceAddArgs"
             },
             "command": {
               "const": "docs.source.add",
+              "type": "string"
+            },
+            "operation_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "origin": true,
+            "protocol_version": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "args",
+            "command",
+            "operation_id",
+            "protocol_version"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "args": {
+              "$ref": "#/definitions/DocsSourceUpdateArgs"
+            },
+            "command": {
+              "const": "docs.source.update",
               "type": "string"
             },
             "operation_id": {
@@ -15864,6 +16010,16 @@
         },
         "consistency": {
           "type": "string"
+        },
+        "docs_source_move": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/MoveNotice"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "filters": {
           "$ref": "#/definitions/StatusFilters"
@@ -19648,6 +19804,16 @@
         "differs": {
           "type": "boolean"
         },
+        "docs_source_move": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/MoveNotice"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "embedding_connection": {
           "anyOf": [
             {
@@ -19828,12 +19994,22 @@
       "title": "DocsSourceAddResult",
       "type": "object"
     },
+    "docs.source.get": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "source": {
+          "$ref": "#/definitions/Registration"
+        }
+      },
+      "required": [
+        "source"
+      ],
+      "title": "DocsSourceGetResult",
+      "type": "object"
+    },
     "docs.source.list": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
-        "content_hash": {
-          "type": "string"
-        },
         "items": {
           "items": {
             "$ref": "#/definitions/Registration"
@@ -19842,8 +20018,7 @@
         }
       },
       "required": [
-        "items",
-        "content_hash"
+        "items"
       ],
       "title": "DocsSourceListResult",
       "type": "object"
@@ -19867,6 +20042,23 @@
         "written"
       ],
       "title": "DocsSourceRemoveResult",
+      "type": "object"
+    },
+    "docs.source.update": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "source": {
+          "$ref": "#/definitions/Registration"
+        },
+        "written": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "source",
+        "written"
+      ],
+      "title": "DocsSourceAddResult",
       "type": "object"
     },
     "draft.get": {

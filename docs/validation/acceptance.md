@@ -134,3 +134,9 @@ selection by check scope and file generation, page-count scaling, minimum
 progress for remaining time, and omission when the historical baseline is exhausted.
 These are synthetic fixtures; end-to-end Studio
 presentation and real force-quit behavior on each OS require separate acceptance.
+
+## Owner Docs registry (#553 step 1)
+
+- The registry IPC/CLI test uses a temporary owner and checks that custom reads use its registry even with a different selected CLI configuration. It covers registration changes, typed migration notices, and no TOML rewrite.
+- The startup transaction failpoint reopens a disposable database after a pre-commit error and checks that neither rows nor receipt survived. After commit, it verifies that a later startup with a different config path does not restore a removed source.
+- Hosted Linux, macOS, and Windows results are required; these tests do not establish acceptance on an installed owner or real user configuration.

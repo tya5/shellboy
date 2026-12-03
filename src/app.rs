@@ -532,11 +532,11 @@ impl DataOwner {
             .and_then(|result| result)
             .map_err(|error| startup_failure(StartupStage::OwnerLock, error))?;
         // Keep database and endpoint I/O on the same resolved directory as the lock.
+        let mut loaded = loaded;
         #[cfg(windows)]
-        let loaded = LoadedConfig {
-            data_dir: lock.directory.clone(),
-            ..loaded
-        };
+        {
+            loaded.data_dir = lock.directory.clone();
+        }
         let diagnostics = crate::diagnostics::Diagnostics::start(
             loaded.data_dir.join("logs"),
             loaded.config.logging.clone(),
@@ -558,6 +558,27 @@ impl DataOwner {
         )
         .await
         .map_err(|error| startup_failure(StartupStage::Database, storage_error(error)))?;
+        let retired = std::mem::take(&mut loaded.config.docs);
+        let selected = loaded
+            .config
+            .source
+            .as_ref()
+            .expect("loaded configuration source")
+            .path
+            .clone();
+        let moved = db
+            .call(move |conn| crate::docs::registry::startup(conn, &selected, retired))
+            .await;
+        loaded.config.docs_move = match moved {
+            Ok(receipt) => Some(receipt),
+            Err(error) => {
+                let _ = db.shutdown().await;
+                return Err(startup_failure(
+                    StartupStage::Database,
+                    storage_error(error),
+                ));
+            }
+        };
         db.attach_diagnostics(diagnostics.clone());
         diagnostics.record(
             crate::diagnostics::DiagnosticEvent::Startup,

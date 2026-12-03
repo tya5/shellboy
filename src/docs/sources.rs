@@ -1,10 +1,6 @@
 use super::*;
 use crate::input_path::{FOLDER_WALK_MAX_DEPTH, FOLDER_WALK_MAX_ENTRIES};
-use crate::{
-    config::{PathEnvironment, resolve_config_path},
-    config_edit,
-    protocol::{ApiError, ConfigChange, ErrorCode, PROTOCOL_VERSION},
-};
+use crate::protocol::{ApiError, ErrorCode, PROTOCOL_VERSION};
 use std::{
     collections::{BTreeMap, HashSet},
     fs::{self, File},
@@ -16,39 +12,32 @@ pub(crate) const DOCS_LIST_MAX: usize = 200;
 pub(crate) const DOCS_SEARCH_MAX: usize = 100;
 const TEXT_WORK: usize = 65536;
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct DocsConfig {
-    pub sources: Vec<Registration>,
-}
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Registration {
     pub name: String,
     pub path: PathBuf,
 }
-fn valid_name(name: &str) -> bool {
+pub(super) fn valid_name(name: &str) -> bool {
     !name.is_empty()
         && name != "shellboy"
         && name
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
 }
-impl DocsConfig {
-    pub(crate) fn validate(&self) -> Result<(), &'static str> {
-        let mut names = HashSet::new();
-        if self.sources.iter().any(|row| {
-            !valid_name(&row.name)
-                || !row.path.is_absolute()
-                || row.path.to_str().is_none_or(|p| p.len() > 4096)
-                || !names.insert(&row.name)
-        }) {
-            return Err(
-                "Expected unique, non-reserved names and absolute UTF-8 paths (up to 4096 bytes)",
-            );
-        }
-        Ok(())
+pub(super) fn validate_registrations(rows: &[Registration]) -> Result<(), &'static str> {
+    let mut names = HashSet::new();
+    if rows.iter().any(|row| {
+        !valid_name(&row.name)
+            || !row.path.is_absolute()
+            || row.path.to_str().is_none_or(|p| p.len() > 4096)
+            || !names.insert(&row.name)
+    }) {
+        return Err(
+            "Expected unique, non-reserved names and absolute UTF-8 paths (up to 4096 bytes)",
+        );
     }
+    Ok(())
 }
 #[derive(Clone, Debug, Subcommand)]
 pub enum SourceCommand {
@@ -77,85 +66,6 @@ pub enum SourceCommand {
 fn refusal(code: ErrorCode, message: impl Into<String>) -> ApiError {
     ApiError::new(code, message)
 }
-fn registration_command(
-    command: SourceCommand,
-    mut settings: DocsConfig,
-    path: &Path,
-    cwd: &Path,
-    expected_hash: &str,
-) -> Result<Value, ApiError> {
-    let (name, folder, add) = match command {
-        SourceCommand::List => return Ok(json!({"items":settings.sources})),
-        SourceCommand::Get { name } => {
-            return settings
-                .sources
-                .iter()
-                .find(|row| row.name == name)
-                .map(|row| json!({"source":row}))
-                .ok_or_else(|| refusal(ErrorCode::TargetUnavailable, "Unknown docs source"));
-        }
-        SourceCommand::Add { name, path } => (name, Some(path), true),
-        SourceCommand::Update { name, path } => (name, Some(path), false),
-        SourceCommand::Remove { name } => (name, None, false),
-    };
-    if !valid_name(&name) {
-        return Err(refusal(
-            ErrorCode::InvalidArgument,
-            "Invalid or reserved docs source name",
-        ));
-    }
-    let existing = settings.sources.iter().position(|row| row.name == name);
-    if !add && existing.is_none() {
-        return Err(refusal(ErrorCode::TargetUnavailable, "Unknown docs source"));
-    }
-    let output = if let Some(folder) = folder {
-        let candidate = cwd.join(folder);
-        let folder = if existing.is_some_and(|i| settings.sources[i].path == candidate) {
-            candidate
-        } else {
-            fs::canonicalize(candidate)
-                .map_err(|_| refusal(ErrorCode::TargetUnavailable, "Docs folder is unavailable"))?
-        };
-        if let Some(i) = existing {
-            if settings.sources[i].path == folder {
-                return Ok(json!({"source":settings.sources[i],"written":false}));
-            }
-            if add {
-                return Err(refusal(
-                    ErrorCode::OperationConflict,
-                    "The source already has a different path; use docs source update",
-                ));
-            }
-        }
-        if !folder.is_dir() {
-            return Err(refusal(
-                ErrorCode::InvalidArgument,
-                "Docs source must be a folder",
-            ));
-        }
-        let source = Registration { name, path: folder };
-        match existing {
-            Some(i) => settings.sources[i] = source.clone(),
-            None => settings.sources.push(source.clone()),
-        }
-        json!({"source":source,"written":true})
-    } else {
-        json!({"source":settings.sources.remove(existing.expect("checked above")),"removed":true,"written":true})
-    };
-    settings
-        .validate()
-        .map_err(|e| refusal(ErrorCode::InputLimit, e))?;
-    config_edit::apply(
-        path,
-        expected_hash,
-        &[ConfigChange {
-            field: "docs.sources".into(),
-            value: Some(json!(settings.sources)),
-        }],
-    )?;
-    Ok(output)
-}
-
 #[derive(Debug)]
 enum ObservationError {
     Api(ApiError),
@@ -184,9 +94,12 @@ impl ObservationError {
     }
 }
 
-pub fn configured_response(command: DocsRead, explicit: Option<&Path>, cwd: &Path) -> Value {
-    // Explicit bundled scope is also the recovery route for broken config.
-    let bundled_only = match &command {
+pub(super) fn is_bundled(id: &str) -> bool {
+    id.split('/').next() == Some("shellboy")
+}
+
+pub(super) fn bundled_only(command: &DocsRead) -> bool {
+    match command {
         DocsRead::Get { id, sources, .. } => {
             is_bundled(id) && sources.iter().all(|s| s == "shellboy")
         }
@@ -199,67 +112,14 @@ pub fn configured_response(command: DocsRead, explicit: Option<&Path>, cwd: &Pat
             (parent.as_deref().is_some_and(is_bundled) || !sources.is_empty())
                 && sources.iter().all(|s| s == "shellboy")
         }
-    };
-    envelope(if bundled_only {
-        browse(command, &[], None)
-    } else {
-        load_sources(explicit, cwd)
-            .and_then(|(path, _, settings)| browse(command, &settings.sources, Some(&path)))
-    })
-}
-
-pub fn source_response(command: SourceCommand, explicit: Option<&Path>, cwd: &Path) -> Value {
-    envelope(
-        load_sources(explicit, cwd).and_then(|(path, state, settings)| {
-            registration_command(command, settings, &path, cwd, &state.hash)
-        }),
-    )
-}
-
-pub(crate) fn owner_source(
-    command: SourceCommand,
-    path: &Path,
-    expected_hash: Option<&str>,
-) -> Result<Value, ApiError> {
-    let state = config_edit::read_state(path)?;
-    if let Some(expected) = expected_hash
-        && state.hash != expected
-    {
-        return Err(config_edit::conflict(&state.hash));
     }
-    let settings = config_edit::parse_file(&state.bytes, path)
-        .map_err(|_| refusal(ErrorCode::ConfigInvalid, "Cannot load docs sources"))?
-        .docs;
-    if matches!(command, SourceCommand::List) {
-        return Ok(json!({"items":settings.sources,"content_hash":state.hash}));
-    }
-    // IPC accepts absolute source paths only. No caller cwd or config override.
-    registration_command(command, settings, path, Path::new(""), &state.hash)
 }
 
-fn envelope(result: Result<Value, ApiError>) -> Value {
+pub(super) fn envelope(result: Result<Value, ApiError>) -> Value {
     match result {
         Ok(result) => json!({"protocol_version":PROTOCOL_VERSION,"ok":true,"result":result}),
         Err(error) => json!({"protocol_version":PROTOCOL_VERSION,"ok":false,"error":error}),
     }
-}
-
-pub(super) fn load_sources(
-    explicit: Option<&Path>,
-    cwd: &Path,
-) -> Result<(PathBuf, config_edit::FileState, DocsConfig), ApiError> {
-    let path = resolve_config_path(explicit, cwd, &PathEnvironment::current())
-        .map_err(|e| refusal(ErrorCode::ConfigInvalid, e.to_string()))?;
-    let state = config_edit::read_state(&path)?;
-    let settings = config_edit::parse_file(&state.bytes, &path)
-            .map_err(|_| refusal(ErrorCode::ConfigInvalid,
-                "Cannot load docs sources. For bundled recovery guides use docs list --source shellboy or docs get --id shellboy/configuration"))?
-            .docs;
-    Ok((path, state, settings))
-}
-
-fn is_bundled(id: &str) -> bool {
-    id.split('/').next() == Some("shellboy")
 }
 
 fn canonical_root(path: &Path) -> Result<PathBuf, ApiError> {
@@ -510,10 +370,10 @@ fn attach_reader(
     let mut args = Vec::new();
     if let Some(config) = config {
         let Some(config) = config.to_str() else {
-            hit["owner_read"] = json!({"unavailable": "config_path_not_unicode"});
+            hit["owner_read"] = json!({"unavailable": "data_dir_not_unicode"});
             return;
         };
-        args.extend(["--config", config]);
+        args.extend(["--data-dir", config]);
     }
     args.extend(["docs", "get", "--id", guide]);
     if let Some(section) = section {
@@ -540,7 +400,7 @@ fn branch(id: &str, available: bool, version: &str) -> Value {
     json!({"id":id,"parent_id":parent,"kind":"category","title":title,"summary":"","version":version,"availability":if available {json!({"state":"available"})} else {json!({"state":"unavailable","reason":"folder_unavailable"})}})
 }
 
-fn browse(
+pub(super) fn browse(
     command: DocsRead,
     rows: &[Registration],
     config: Option<&Path>,
@@ -1456,7 +1316,7 @@ mod tests {
             assert_eq!(original["text"], content);
             assert!(hit["indexed_fingerprint"].is_string());
             assert_eq!(hit["indexed_fingerprint"], original["fingerprint"]);
-            assert_eq!(hit["owner_read"]["unavailable"], "config_path_not_unicode");
+            assert_eq!(hit["owner_read"]["unavailable"], "data_dir_not_unicode");
             assert!(hit["owner_read"].get("args").is_none());
         }
     }
@@ -1834,10 +1694,9 @@ alpha
     }
 
     #[test]
-    fn registration_and_ownerless_browse_share_the_same_config() {
+    fn registered_browse_reports_unavailable_roots_without_deleting_files() {
         let root = tempfile::tempdir().unwrap();
         let cwd = root.path().canonicalize().unwrap();
-        let config = cwd.join("config.toml");
         let folder = cwd.join("skills");
         fs::create_dir_all(folder.join("demo")).unwrap();
         fs::write(
@@ -1845,19 +1704,11 @@ alpha
             "# Literal heading\n\nLook up frobnicate here.\n",
         )
         .unwrap();
-        let run = |command| configured_response(command, Some(&config), &cwd);
-        let manage = |command| source_response(command, Some(&config), &cwd);
-        let add = || SourceCommand::Add {
+        let rows = [Registration {
             name: "recipes".into(),
-            path: "skills".into(),
-        };
-        assert_eq!(manage(add())["result"]["written"], true);
-        assert_eq!(manage(add())["result"]["written"], false);
-        assert!(
-            fs::read_to_string(&config)
-                .unwrap()
-                .contains("[[docs.sources]]")
-        );
+            path: folder.clone(),
+        }];
+        let run = |command| envelope(browse(command, &rows, None));
         let list = run(DocsRead::List {
             parent: Some("recipes/demo".into()),
             sources: vec!["shellboy".into(), "recipes".into()],
@@ -1905,12 +1756,6 @@ alpha
         assert_eq!(
             list["result"]["items"][1]["availability"]["state"],
             "unavailable"
-        );
-        assert_eq!(
-            manage(SourceCommand::Remove {
-                name: "recipes".into()
-            })["ok"],
-            true
         );
         assert!(cwd.join("moved/demo/SKILL.md").is_file());
     }
