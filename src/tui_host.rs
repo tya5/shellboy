@@ -1079,6 +1079,18 @@ mod error_policy_tests {
     use super::*;
 
     #[test]
+    fn image_acquisition_appends_guidance_without_replacing_native_error_facts() {
+        let mut error = ApiError::new(ErrorCode::InvalidState, "capture unavailable");
+        error.hint = Some("original hint".into());
+        error.details = Some(serde_json::json!({"fixture":true}));
+        let result = Native::image_acquisition_error(error.clone(), "; attach a file instead");
+        assert_eq!(result.code, error.code);
+        assert_eq!(result.hint, error.hint);
+        assert_eq!(result.details, error.details);
+        assert_eq!(result.message, "capture unavailable; attach a file instead");
+    }
+
+    #[test]
     fn unexpected_no_rows_is_not_reclassified_as_a_missing_ui_target() {
         let error = crate::app::storage_error(crate::storage::StorageError::Sqlite(
             rusqlite::Error::QueryReturnedNoRows,
