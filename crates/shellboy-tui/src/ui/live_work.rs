@@ -1104,7 +1104,9 @@ mod tests {
             thread_id: "thread".into(),
             generation: ui.view().generation,
             epoch: 1,
-            snapshot: activity::ActivitySnapshot {
+            snapshot: shellboy_tui::activity_model::ActivitySnapshot::<
+                crate::shared::content_filter::ContentFilterFacts,
+            > {
                 run_id: Some("owner".into()),
                 turn_id: Some("answered-turn".into()),
                 phase: activity::ActivityPhase::Background,
@@ -1161,7 +1163,9 @@ mod tests {
             thread_id: "thread".into(),
             generation: ui.view().generation,
             epoch: 1,
-            snapshot: activity::ActivitySnapshot {
+            snapshot: shellboy_tui::activity_model::ActivitySnapshot::<
+                crate::shared::content_filter::ContentFilterFacts,
+            > {
                 run_id: Some("owner".into()),
                 phase: activity::ActivityPhase::Background,
                 live_work: Some(snapshot(at)),
@@ -1267,7 +1271,9 @@ mod tests {
                 thread_id: "thread".into(),
                 generation: ui.view().generation,
                 epoch: 1,
-                snapshot: activity::ActivitySnapshot {
+                snapshot: shellboy_tui::activity_model::ActivitySnapshot::<
+                    crate::shared::content_filter::ContentFilterFacts,
+                > {
                     run_id: Some("owner".into()),
                     phase: activity::ActivityPhase::Background,
                     live_work: Some(work),
@@ -1352,7 +1358,9 @@ mod tests {
             thread_id: "thread".into(),
             generation: ui.view().generation,
             epoch: 1,
-            snapshot: activity::ActivitySnapshot {
+            snapshot: shellboy_tui::activity_model::ActivitySnapshot::<
+                crate::shared::content_filter::ContentFilterFacts,
+            > {
                 run_id: Some("owner".into()),
                 phase: activity::ActivityPhase::Background,
                 live_work: Some(work),
@@ -1914,7 +1922,9 @@ mod tests {
             thread_id: "thread".into(),
             generation: ui.view().generation,
             epoch,
-            snapshot: activity::ActivitySnapshot {
+            snapshot: shellboy_tui::activity_model::ActivitySnapshot::<
+                crate::shared::content_filter::ContentFilterFacts,
+            > {
                 run_id: Some("owner".into()),
                 phase: activity::ActivityPhase::Background,
                 live_work: work,

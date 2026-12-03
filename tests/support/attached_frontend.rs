@@ -1,7 +1,7 @@
 use shellboy::shared::content_filter::ContentFilterFacts;
 use shellboy::{
     app::DataOwner, config::LoadedConfig, control::Control, frontend, ipc::LocalServer,
-    protocol::ApiError, ui::actions::ActionReceiver,
+    protocol::ApiError,
 };
 use shellboy_tui::ui_update::UiUpdate;
 use std::{
@@ -22,7 +22,11 @@ impl AttachedOwner {
         control: Arc<Control>,
         server: LocalServer,
         cwd: PathBuf,
-        actions: impl Into<ActionReceiver>,
+        actions: impl Into<
+            shellboy_tui::action_channel::ActionReceiver<
+                shellboy::client_operation::ClientOperation,
+            >,
+        >,
         updates: SyncSender<UiUpdate<ApiError, ContentFilterFacts>>,
     ) -> (Self, JoinHandle<Result<(), ApiError>>) {
         let loaded = LoadedConfig {

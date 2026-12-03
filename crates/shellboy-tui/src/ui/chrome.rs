@@ -684,7 +684,7 @@ mod tests {
             shared::startup::UiLanguage,
             ui::{
                 UiState,
-                activity::{ActivityPhase, ActivitySnapshot, AutomaticCompactionSnapshot},
+                activity::{ActivityPhase, AutomaticCompactionSnapshot},
             },
         };
         use std::path::PathBuf;
@@ -712,7 +712,9 @@ mod tests {
                     threshold: 200_000,
                     started_at: "2026-01-01T00:00:00Z".into(),
                 };
-                let snapshot = ActivitySnapshot {
+                let snapshot = shellboy_tui::activity_model::ActivitySnapshot::<
+                    crate::shared::content_filter::ContentFilterFacts,
+                > {
                     phase: ActivityPhase::Preparing,
                     turn_in_progress: true,
                     run_id: Some("synthetic-run".into()),
@@ -754,7 +756,9 @@ mod tests {
                 }
                 ui.view_mut().activity.accept(
                     2,
-                    ActivitySnapshot {
+                    shellboy_tui::activity_model::ActivitySnapshot::<
+                        crate::shared::content_filter::ContentFilterFacts,
+                    > {
                         automatic_compaction: Some(auto),
                         ..Default::default()
                     },
@@ -771,7 +775,9 @@ mod tests {
                 );
                 ui.view_mut().activity.accept(
                     3,
-                    ActivitySnapshot {
+                    shellboy_tui::activity_model::ActivitySnapshot::<
+                        crate::shared::content_filter::ContentFilterFacts,
+                    > {
                         index_pause: Some(PauseReason::Transport),
                         ..Default::default()
                     },
@@ -793,11 +799,7 @@ mod tests {
 
     #[test]
     fn index_pause_footer_is_bilingual_bounded_and_clears() {
-        use crate::{
-            index::PauseReason,
-            shared::startup::UiLanguage,
-            ui::{UiState, activity::ActivitySnapshot},
-        };
+        use crate::{index::PauseReason, shared::startup::UiLanguage, ui::UiState};
         use std::path::PathBuf;
         for (language, expected) in [
             (UiLanguage::Ja, "索引停止中"),
@@ -834,7 +836,9 @@ mod tests {
                         epoch += 1;
                         ui.view_mut().activity.accept(
                             epoch,
-                            ActivitySnapshot {
+                            shellboy_tui::activity_model::ActivitySnapshot::<
+                                crate::shared::content_filter::ContentFilterFacts,
+                            > {
                                 index_pause: Some(reason),
                                 ..Default::default()
                             },
@@ -856,9 +860,12 @@ mod tests {
                         assert!(text.width() <= usize::from(width));
                     }
                     epoch += 1;
-                    ui.view_mut()
-                        .activity
-                        .accept(epoch, ActivitySnapshot::default());
+                    ui.view_mut().activity.accept(
+                        epoch,
+                        shellboy_tui::activity_model::ActivitySnapshot::<
+                            crate::shared::content_filter::ContentFilterFacts,
+                        >::default(),
+                    );
                     let rows = footer_lines(ui.view(), width, "", palette, vec![], None, None);
                     assert!(!rows[0].spans.iter().any(|s| s.content.contains("⌕")));
                 }
@@ -869,10 +876,7 @@ mod tests {
 
     use crate::{
         config::Config,
-        ui::{
-            UiState,
-            activity::{ActivityPhase, ActivitySnapshot},
-        },
+        ui::{UiState, activity::ActivityPhase},
     };
     use ratatui::{Terminal, backend::TestBackend};
     use std::path::PathBuf;
@@ -1307,7 +1311,9 @@ mod tests {
                 generation: ui.view().generation,
                 epoch: 1,
                 observed_at: std::time::Instant::now(),
-                snapshot: ActivitySnapshot {
+                snapshot: shellboy_tui::activity_model::ActivitySnapshot::<
+                    crate::shared::content_filter::ContentFilterFacts,
+                > {
                     phase: ActivityPhase::Recovery,
                     ..Default::default()
                 },
@@ -1334,7 +1340,9 @@ mod tests {
             generation: ui.view().generation,
             epoch: 1,
             observed_at: std::time::Instant::now(),
-            snapshot: ActivitySnapshot {
+            snapshot: shellboy_tui::activity_model::ActivitySnapshot::<
+                crate::shared::content_filter::ContentFilterFacts,
+            > {
                 phase: ActivityPhase::Recovery,
                 ..Default::default()
             },
@@ -1461,7 +1469,9 @@ mod tests {
             generation: ui.view().generation,
             epoch: 1,
             observed_at: std::time::Instant::now(),
-            snapshot: ActivitySnapshot {
+            snapshot: shellboy_tui::activity_model::ActivitySnapshot::<
+                crate::shared::content_filter::ContentFilterFacts,
+            > {
                 phase: ActivityPhase::Running,
                 turn_in_progress: true,
                 revisit: Some("saved revisit metadata ".repeat(20)),
@@ -1607,7 +1617,7 @@ mod terminal_time_tests {
     use crate::{
         config::Config,
         ui::{
-            activity::{ActivityPhase, ActivitySnapshot, SavedTiming},
+            activity::{ActivityPhase, SavedTiming},
             view::ThreadView,
         },
     };
@@ -1623,7 +1633,9 @@ mod terminal_time_tests {
         ] {
             view.activity.accept(
                 1,
-                ActivitySnapshot {
+                shellboy_tui::activity_model::ActivitySnapshot::<
+                    crate::shared::content_filter::ContentFilterFacts,
+                > {
                     run_id: Some("saved".into()),
                     phase,
                     timing: SavedTiming {
@@ -1683,7 +1695,9 @@ mod context_wait_footer_tests {
         );
         view.activity.accept(
             1,
-            crate::ui::activity::ActivitySnapshot {
+            shellboy_tui::activity_model::ActivitySnapshot::<
+                crate::shared::content_filter::ContentFilterFacts,
+            > {
                 phase: crate::activity::ActivityPhase::Running,
                 run_id: Some("r".into()),
                 waiting_reason: Some(reason),
@@ -1698,7 +1712,9 @@ mod context_wait_footer_tests {
         assert!(text.contains("会話要約の完了待ち"), "{text}");
         view.activity.accept(
             2,
-            crate::ui::activity::ActivitySnapshot {
+            shellboy_tui::activity_model::ActivitySnapshot::<
+                crate::shared::content_filter::ContentFilterFacts,
+            > {
                 phase: crate::activity::ActivityPhase::AwaitingModel,
                 run_id: Some("r".into()),
                 ..Default::default()

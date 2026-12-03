@@ -3,16 +3,15 @@
 use crate::shared::content_filter::ContentFilterFacts;
 use crate::{
     protocol::{ApiError, ThreadActivity, ThreadActivityErrorKind},
-    ui::activity::{
-        ActivitySnapshot, AutomaticRetrySnapshot, RecoverySnapshot, RecoveryStage,
-        RecoveryStageDetails,
-    },
+    ui::activity::{AutomaticRetrySnapshot, RecoveryStage, RecoveryStageDetails},
 };
 use shellboy_tui::ui_update::UiUpdate;
 
 #[derive(Clone, Debug)]
 pub struct Projection {
-    pub snapshot: ActivitySnapshot,
+    pub snapshot: shellboy_tui::activity_model::ActivitySnapshot<
+        crate::shared::content_filter::ContentFilterFacts,
+    >,
     pub observed_at: std::time::Instant,
     pub tool_calls: u64,
     pub cancelled_calls: u64,
@@ -91,7 +90,9 @@ pub(super) fn prepare_in(
     }) = activity
     else {
         return Projection {
-            snapshot: ActivitySnapshot::default(),
+            snapshot: shellboy_tui::activity_model::ActivitySnapshot::<
+                crate::shared::content_filter::ContentFilterFacts,
+            >::default(),
             observed_at: std::time::Instant::now(),
             tool_calls: 0,
             cancelled_calls: 0,
@@ -108,7 +109,9 @@ pub(super) fn prepare_in(
     let tool_started_at = tools.and_then(|tools| tools.running_since.clone());
     let tool_running = tool_started_at.is_some();
     let mut counts_capped = tools.is_some_and(|tools| tools.capped);
-    let mut snapshot = ActivitySnapshot {
+    let mut snapshot = shellboy_tui::activity_model::ActivitySnapshot::<
+        crate::shared::content_filter::ContentFilterFacts,
+    > {
         tool_running,
         timing: crate::ui::activity::SavedTiming {
             tool_started_at,
@@ -218,7 +221,9 @@ pub(super) fn prepare_in(
                 .as_ref()
                 .expect("saved recovery reason has collected recovery counts");
             counts_capped |= counts.capped;
-            snapshot.recovery = Some(RecoverySnapshot {
+            snapshot.recovery = Some(shellboy_tui::activity_model::RecoverySnapshot::<
+                crate::shared::content_filter::ContentFilterFacts,
+            > {
                 resolved: !(run_state == "failed"
                     || (matches!(run_state.as_str(), "live" | "stopping")
                         && matches!(turn_state.as_str(), "recovery_wait" | "failed"))),

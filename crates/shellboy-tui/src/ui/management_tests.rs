@@ -234,7 +234,7 @@ fn index_preview_is_invalidated_on_close_and_same_scope_reopening_but_not_detail
 
 #[test]
 fn operation_defaults_follow_fresh_activity_without_retargeting_an_open_form() {
-    use super::activity::{ActivityPhase, ActivitySnapshot};
+    use super::activity::ActivityPhase;
     fn command(action: &UiAction<ClientOperation>) -> &Command {
         match action {
             UiAction::ManagementIntent { action, .. }
@@ -253,10 +253,14 @@ fn operation_defaults_follow_fresh_activity_without_retargeting_an_open_form() {
         generation,
         epoch,
         observed_at: std::time::Instant::now(),
-        snapshot: ActivitySnapshot {
+        snapshot: shellboy_tui::activity_model::ActivitySnapshot::<
+            crate::shared::content_filter::ContentFilterFacts,
+        > {
             phase,
             run_id: Some(run.into()),
-            ..ActivitySnapshot::default()
+            ..shellboy_tui::activity_model::ActivitySnapshot::<
+                crate::shared::content_filter::ContentFilterFacts,
+            >::default()
         },
     };
     ui.apply(update(1, old, ActivityPhase::Recovery));

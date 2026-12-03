@@ -133,7 +133,12 @@ impl UiState {
         }
         self.autosave.admitted.insert(key, signature);
     }
-    pub(super) fn submit_saves(&mut self, actions: &actions::ActionSender) {
+    pub(super) fn submit_saves(
+        &mut self,
+        actions: &shellboy_tui::action_channel::ActionSender<
+            crate::client_operation::ClientOperation,
+        >,
+    ) {
         for Request {
             key,
             signature,
