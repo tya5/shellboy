@@ -39,8 +39,6 @@ async fn management_request(
         .map(management::admission_fields::<Native>)
 }
 use crate::host::{ComposeReceipt, DrainStage, Host, SendMilestone};
-#[cfg(test)]
-mod input_history;
 use crate::inspection_external;
 use crate::live_output;
 mod message_metadata;
@@ -73,8 +71,6 @@ mod streaming;
 mod streams;
 #[cfg(test)]
 use streaming::StreamBody;
-#[cfg(test)]
-mod notices;
 mod tools;
 #[cfg(test)]
 mod usage;

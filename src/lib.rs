@@ -59,6 +59,8 @@ pub mod thread_import;
 mod tui_attached_clipboard_tests;
 #[cfg(test)]
 mod tui_attached_fixture;
+#[cfg(test)]
+mod tui_attached_recall_tests;
 mod tui_catalogue_text;
 pub mod tui_client;
 mod tui_client_operations;
@@ -69,6 +71,8 @@ mod tui_host;
 mod tui_live_work;
 mod tui_native_page;
 mod tui_program_status;
+#[cfg(test)]
+mod tui_saved_notice_tests;
 mod tui_standalone_forms;
 pub mod tui_terminal;
 pub mod tui_termination;

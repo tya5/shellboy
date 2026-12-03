@@ -26,6 +26,7 @@ pub(crate) struct Startup {
 mod tests {
     use super::*;
     use crate::queue_model::{changed, continue_scan, next_ids, project_state};
+    use crate::ui::test_host::{Facts, FilterFacts, TestError, TestHost};
     #[test]
     fn saved_delivery_fact_precedes_terminal_turn_labels() {
         for turn in [
@@ -51,7 +52,7 @@ mod tests {
     #[test]
     fn held_is_tracked_until_its_saved_admission_without_restore_hint() {
         let (send, receive) = std::sync::mpsc::sync_channel(8);
-        let updates = BufferedUpdates::<ApiError, ContentFilterFacts>::new(send);
+        let updates = BufferedUpdates::<TestError, FilterFacts>::new(send);
         let mut pending = HashMap::from([(
             "message".into(),
             PendingReceipt {
@@ -89,13 +90,9 @@ mod tests {
             for status in [ReceiptStatus::Cancelled, ReceiptStatus::Failed] {
                 for edit_after_send in [false, true] {
                     let (send, receive) = std::sync::mpsc::sync_channel(8);
-                    let updates = BufferedUpdates::<ApiError, ContentFilterFacts>::new(send);
-                    let mut config = crate::config::Config::default();
-                    config.ui.language = language;
-                    let mut ui = crate::ui::UiState::<crate::tui_terminal::Native>::new(
-                        &config,
-                        std::env::temp_dir(),
-                    );
+                    let updates = BufferedUpdates::<TestError, FilterFacts>::new(send);
+                    let config = Facts::with_language(language);
+                    let mut ui = crate::ui::UiState::<TestHost>::new(&config, std::env::temp_dir());
                     let enter = crossterm::event::Event::Key(crossterm::event::KeyEvent::new(
                         crossterm::event::KeyCode::Enter,
                         crossterm::event::KeyModifiers::NONE,

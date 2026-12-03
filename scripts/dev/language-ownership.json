@@ -4,7 +4,7 @@
   "src/config.rs": "defer B-6",
   "src/control/db.rs": "W6 task 1 landed; read-only here",
   "crates/shellboy-tui/src/frontend/mod.rs": "defer B-5",
-  "crates/shellboy-tui/src/frontend/notices.rs": "defer B-6",
+  "src/tui_saved_notice_tests.rs": "defer B-6",
   "src/ipc/server.rs": "W6 task 1 landed; read-only here",
   "crates/shellboy-tui/src/presentation/mod.rs": "defer B-6",
   "crates/shellboy-tui/src/presentation/messages.rs": "defer B-6",

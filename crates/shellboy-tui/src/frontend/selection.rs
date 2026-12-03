@@ -1,6 +1,4 @@
 use super::{ActivityProjection, UpdateTarget, status, update};
-#[cfg(test)]
-use super::{ApiError, ContentFilterFacts};
 use crate::selection::Selection;
 #[cfg(test)]
 use crate::selection::ToolObservation;
@@ -125,15 +123,9 @@ mod refresh_scope_tests {
         let pause_epoch = selected.pause_notification_epoch;
         selected.select_thread("b".into(), 2);
         let epoch = selected.progress_epoch;
-        let (updates, incoming) =
-            std::sync::mpsc::sync_channel::<UiUpdate<ApiError, ContentFilterFacts>>(4);
+        let (updates, incoming) = std::sync::mpsc::sync_channel::<UiUpdate<&'static str, ()>>(4);
         let mut dirty = std::collections::HashSet::new();
-        let error = || {
-            Err(ApiError::new(
-                crate::protocol::ErrorCode::IoFailed,
-                "synthetic read failure",
-            ))
-        };
+        let error = || Err("synthetic read failure");
         handle_initial_activity(
             &mut selected,
             &updates,
@@ -174,18 +166,14 @@ mod refresh_scope_tests {
         let mut selected = Selection::default();
         selected.select_thread("t".into(), 7);
         let epoch = selected.progress_epoch;
-        let (updates, incoming) =
-            std::sync::mpsc::sync_channel::<UiUpdate<ApiError, ContentFilterFacts>>(4);
+        let (updates, incoming) = std::sync::mpsc::sync_channel::<UiUpdate<&'static str, ()>>(4);
         publish_activity(
             &mut selected,
             &updates,
             "t".into(),
             7,
             epoch,
-            Err(ApiError::new(
-                crate::protocol::ErrorCode::IoFailed,
-                "synthetic observation failure",
-            )),
+            Err("synthetic observation failure"),
         )
         .await;
         match incoming.try_recv().unwrap() {
