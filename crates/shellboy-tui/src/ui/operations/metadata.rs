@@ -152,8 +152,10 @@ impl Form {
             };
         }
         let origin = if !field.initial_value.is_empty()
-            && matches!(field.kind, Kind::Choice(_) | Kind::Boolean | Kind::Number)
-        {
+            && matches!(
+                field.kind,
+                FieldKind::Choice(_) | FieldKind::Boolean | FieldKind::Number
+            ) {
             local!(language, "このフォームの初期選択", "Initial form selection")
         } else {
             self.origin(metadata.default_origin)
@@ -199,7 +201,7 @@ impl Form {
             }));
             lines.push(Line::from(text_for(field.field.help_text(id), language)));
             if let Some(input) = self.fields.get(self.selected)
-                && let Kind::Choice(choices) = input.kind
+                && let FieldKind::Choice(choices) = input.kind
             {
                 let choices = choices.join(" / ");
                 lines.push(Line::from(match language {
@@ -213,7 +215,7 @@ impl Form {
                 UiLanguage::En => format!("Initial value source: {origin}"),
             }));
             if let Some(input) = self.fields.get(self.selected)
-                && !matches!(input.kind, Kind::Multiline)
+                && !matches!(input.kind, FieldKind::Multiline)
             {
                 let initial = input.initial_value.chars().take(80).collect::<String>();
                 lines.push(Line::from(match (language, initial.is_empty()) {
