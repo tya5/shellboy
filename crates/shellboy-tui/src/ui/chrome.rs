@@ -8,8 +8,8 @@ use shellboy_tui::ui_update::UiUpdate;
 use shellboy_tui::welcome::fit;
 
 /// Fixed header surface; metadata occupies a separate right-aligned region.
-pub(super) fn header_line(
-    view: &ThreadView,
+pub(super) fn header_line<H: shellboy_tui::host::Host>(
+    view: &ThreadView<H>,
     width: u16,
     selection: bool,
     palette: super::theme::Palette,
@@ -161,7 +161,11 @@ fn frozen_header_label(
 }
 
 #[cfg(test)]
-fn header(view: &ThreadView, width: u16, selection: bool) -> String {
+fn header<H: shellboy_tui::host::Host>(
+    view: &ThreadView<H>,
+    width: u16,
+    selection: bool,
+) -> String {
     header_line(
         view,
         width,
@@ -184,8 +188,8 @@ fn header(view: &ThreadView, width: u16, selection: bool) -> String {
 pub(super) use shellboy_tui::context_bar::ContextBar;
 
 /// Two quiet footer rows. Caller owns animation and transient-notice lifetime.
-pub(super) fn footer_lines(
-    view: &ThreadView,
+pub(super) fn footer_lines<H: shellboy_tui::host::Host>(
+    view: &ThreadView<H>,
     width: u16,
     hints: &str,
     palette: super::theme::Palette,
@@ -448,28 +452,28 @@ pub(super) fn footer_lines(
     ]
 }
 
-pub(super) fn welcome(
-    view: &ThreadView,
-    config: &crate::config::Config,
+pub(super) fn welcome<H: shellboy_tui::host::Host>(
+    view: &ThreadView<H>,
+    config: &H::Config,
     newline_keys: &[String],
     palette: super::theme::Palette,
     width: u16,
     height: u16,
 ) -> Vec<ratatui::text::Line<'static>> {
     let (setup, example) =
-        crate::tui_host::welcome_setup(config, view.connection.as_deref(), view.model.as_deref());
+        H::welcome_setup(config, view.connection.as_deref(), view.model.as_deref());
     shellboy_tui::welcome::Welcome {
         setup,
         setup_language: view.language,
         example,
-        language: crate::tui_host::language(config),
-        send_key: crate::tui_host::keyboard(config).0,
+        language: H::language(config),
+        send_key: H::keyboard(config).0,
         newline_keys,
         model: view.model.as_deref(),
         cwd: &view.cwd,
         agents: &view.agents_path,
-        config_path: config.source.as_ref().map(|source| source.path.as_path()),
-        data_dir: config.data_dir.as_deref(),
+        config_path: H::config_paths(config).0,
+        data_dir: H::config_paths(config).1,
         version: env!("CARGO_PKG_VERSION"),
     }
     .lines(palette, width, height)

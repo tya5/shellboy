@@ -20,7 +20,7 @@ pub(super) enum Overlay {
     Help,
     Threads,
 }
-impl UiState {
+impl<H: Host> UiState<H> {
     fn top_popup(&self) -> Option<Overlay> {
         if self.lifecycle.blocks_input() {
             Some(Overlay::Shutdown)
@@ -66,7 +66,7 @@ impl UiState {
     pub(super) fn history_links_active(&self) -> bool {
         self.history_mouse_active()
     }
-    pub fn event(&mut self, event: Event) -> Vec<UiAction<ClientOperation>> {
+    pub fn event(&mut self, event: Event) -> Vec<UiAction<H::ClientOperation>> {
         if matches!(&event, Event::Paste(_))
             || matches!(&event, Event::Key(key) if key.kind != KeyEventKind::Release)
         {
@@ -127,9 +127,9 @@ impl UiState {
     }
     pub(super) fn scope_management_actions(
         &mut self,
-        mut actions: Vec<UiAction<ClientOperation>>,
-    ) -> Vec<UiAction<ClientOperation>> {
-        fn needs_scope(action: &UiAction<ClientOperation>) -> bool {
+        mut actions: Vec<UiAction<H::ClientOperation>>,
+    ) -> Vec<UiAction<H::ClientOperation>> {
+        fn needs_scope<C>(action: &UiAction<C>) -> bool {
             match action {
                 UiAction::SubmittedCommand { action, .. } => needs_scope(action),
                 UiAction::LoadReceived { .. }
@@ -145,10 +145,7 @@ impl UiState {
                 _ => false,
             }
         }
-        fn scope(
-            action: UiAction<ClientOperation>,
-            context: &ManagementContext,
-        ) -> UiAction<ClientOperation> {
+        fn scope<C>(action: UiAction<C>, context: &ManagementContext) -> UiAction<C> {
             match action {
                 UiAction::SubmittedCommand { submission, action } => UiAction::SubmittedCommand {
                     submission,
@@ -162,7 +159,7 @@ impl UiState {
             }
         }
 
-        fn starts_scope(action: &UiAction<ClientOperation>) -> bool {
+        fn starts_scope<C>(action: &UiAction<C>) -> bool {
             match action {
                 UiAction::SubmittedCommand { action, .. } => starts_scope(action),
                 UiAction::LoadManagementDetail { .. } => false,
@@ -191,7 +188,7 @@ impl UiState {
         }
         actions
     }
-    fn event_inner(&mut self, event: Event) -> Vec<UiAction<ClientOperation>> {
+    fn event_inner(&mut self, event: Event) -> Vec<UiAction<H::ClientOperation>> {
         match event {
             Event::Paste(text) => {
                 self.dirty = true;
@@ -202,28 +199,28 @@ impl UiState {
                     Some(Overlay::Selection) => {
                         self.selection_mode = false;
                         self.input_notice = Some(local!(
-                            crate::tui_host::language(&self.config),
+                            H::language(&self.config),
                             "未反映: 選択モードを解除したので再貼付してください",
                             "Denied: Selection mode ended; paste again"
                         ));
                     }
                     Some(Overlay::Shutdown) => {
                         self.input_notice = Some(local!(
-                            crate::tui_host::language(&self.config),
+                            H::language(&self.config),
                             "未反映: 終了処理中は貼付けできません",
                             "Denied: Cannot paste during shutdown"
                         ))
                     }
                     Some(Overlay::Confirmation) => {
                         self.input_notice = Some(local!(
-                            crate::tui_host::language(&self.config),
+                            H::language(&self.config),
                             "未反映: 確認を閉じてから再貼付してください",
                             "Denied: Close the confirmation and paste again"
                         ))
                     }
                     _ => {
                         self.input_notice = Some(local!(
-                            crate::tui_host::language(&self.config),
+                            H::language(&self.config),
                             "未反映: Escで戻って再貼付してください",
                             "Denied: Press Esc, then paste again"
                         ))
@@ -297,7 +294,7 @@ impl UiState {
             _ => vec![],
         }
     }
-    pub(super) fn key(&mut self, key: KeyEvent) -> Vec<UiAction<ClientOperation>> {
+    pub(super) fn key(&mut self, key: KeyEvent) -> Vec<UiAction<H::ClientOperation>> {
         self.expire_rewind_undo();
         if let Some(actions) = self.global_key(key) {
             return actions;
@@ -503,7 +500,7 @@ impl UiState {
         }
         vec![]
     }
-    fn global_key(&mut self, key: KeyEvent) -> Option<Vec<UiAction<ClientOperation>>> {
+    fn global_key(&mut self, key: KeyEvent) -> Option<Vec<UiAction<H::ClientOperation>>> {
         if self.is_stopped() {
             return Some(vec![]);
         }
@@ -564,7 +561,7 @@ impl UiState {
         }
         None
     }
-    fn overlay_key(&mut self, owner: Overlay, key: KeyEvent) -> Vec<UiAction<ClientOperation>> {
+    fn overlay_key(&mut self, owner: Overlay, key: KeyEvent) -> Vec<UiAction<H::ClientOperation>> {
         match owner {
             Overlay::Queue => self.queue_key(key),
             Overlay::Models => self.models_key(key),
@@ -593,7 +590,7 @@ impl UiState {
                 let page = popup::body_area(
                     popup::viewport(self.viewport),
                     self.help_page.context,
-                    shellboy_tui::help_page::footer(crate::tui_host::language(&self.config)),
+                    shellboy_tui::help_page::footer(H::language(&self.config)),
                     None,
                 )
                 .height
@@ -660,8 +657,8 @@ pub(super) fn shutdown_progress(
 }
 
 // The shared confirmation dispatcher falls back for force quit and other owners.
-pub(super) fn confirmation_title(
-    confirmation: &Confirmation,
+pub(super) fn confirmation_title<H: Host>(
+    confirmation: &Confirmation<H>,
     language: shellboy_protocol::startup::UiLanguage,
 ) -> Option<&'static str> {
     (!matches!(confirmation, Confirmation::ForceQuit)).then_some(local!(
@@ -670,8 +667,8 @@ pub(super) fn confirmation_title(
         "Confirm action"
     ))
 }
-pub(super) fn confirmation_context(
-    confirmation: &Confirmation,
+pub(super) fn confirmation_context<H: Host>(
+    confirmation: &Confirmation<H>,
     language: shellboy_protocol::startup::UiLanguage,
 ) -> Option<&'static str> {
     (!matches!(confirmation, Confirmation::ForceQuit)).then_some(local!(
@@ -680,8 +677,8 @@ pub(super) fn confirmation_context(
         "Review the details"
     ))
 }
-pub(super) fn confirmation_footer(
-    confirmation: &Confirmation,
+pub(super) fn confirmation_footer<H: Host>(
+    confirmation: &Confirmation<H>,
     language: shellboy_protocol::startup::UiLanguage,
 ) -> Option<&'static str> {
     match confirmation {
@@ -695,8 +692,8 @@ pub(super) fn confirmation_footer(
         )),
     }
 }
-pub(super) fn confirmation_text(
-    confirmation: &Confirmation,
+pub(super) fn confirmation_text<H: Host>(
+    confirmation: &Confirmation<H>,
     language: shellboy_protocol::startup::UiLanguage,
 ) -> Option<String> {
     use shellboy_protocol::startup::UiLanguage;

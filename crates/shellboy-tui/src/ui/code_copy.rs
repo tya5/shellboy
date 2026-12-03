@@ -69,7 +69,7 @@ impl Choices {
         request_id: u64,
         node_id: &str,
         result: Result<CopyOffer, String>,
-    ) -> Option<UiAction<ClientOperation>> {
+    ) -> Option<UiAction<H::ClientOperation>> {
         if self.cancel.is_cancelled()
             || self.blocks.is_some()
             || self.owner != Owner::of(view)
@@ -113,7 +113,7 @@ impl Choices {
     pub fn matches<H: shellboy_tui::host::Host>(&self, view: &ThreadView<H>) -> bool {
         !self.cancel.is_cancelled() && self.owner == Owner::of(view)
     }
-    pub fn key(&mut self, key: KeyEvent) -> details::Outcome {
+    pub fn key<C>(&mut self, key: KeyEvent) -> details::Outcome<C> {
         let key = shellboy_tui::key_vocabulary::readonly_key(key);
         if key.code == KeyCode::Esc {
             return details::Outcome::Close;
@@ -245,7 +245,7 @@ impl Drop for Choices {
         self.cancel.cancel();
     }
 }
-impl UiState {
+impl<H: Host> UiState<H> {
     pub(super) fn copy_target(&self) -> Option<String> {
         self.view()
             .history_focus_item
@@ -261,10 +261,10 @@ impl UiState {
                     .map(|node| node.node_id.clone())
             })
     }
-    pub(super) fn choose_code(&mut self, prefer: bool) -> Vec<UiAction<ClientOperation>> {
+    pub(super) fn choose_code(&mut self, prefer: bool) -> Vec<UiAction<H::ClientOperation>> {
         let Some(node_id) = self.copy_target() else {
             return self.command_error(i18n::local!(
-                crate::tui_host::language(&self.config),
+                H::language(&self.config),
                 "コピー対象の回答がありません",
                 "No answer available to copy"
             ));

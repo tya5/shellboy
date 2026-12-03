@@ -401,17 +401,17 @@ impl ModelPicker {
         }
     }
 }
-impl UiState {
-    pub(super) fn open_models(&mut self, argument: &str) -> Vec<UiAction<ClientOperation>> {
+impl<H: Host> UiState<H> {
+    pub(super) fn open_models(&mut self, argument: &str) -> Vec<UiAction<H::ClientOperation>> {
         self.refresh_connection_defaults();
         let name = if argument.is_empty() {
             self.view().connection.as_deref()
         } else {
             Some(argument)
         };
-        let Some(connection) = crate::tui_host::configured_connection(&self.config, name) else {
+        let Some(connection) = H::configured_connection(&self.config, name) else {
             let message = local!(
-                crate::tui_host::language(&self.config),
+                H::language(&self.config),
                 "/models [connection] に設定済みの接続名を指定してください",
                 "Specify a configured connection name with /models [connection]"
             );
@@ -419,7 +419,7 @@ impl UiState {
         };
         self.next_model_request = self.next_model_request.wrapping_add(1);
         self.models = Some(ModelPicker {
-            language: crate::tui_host::language(&self.config),
+            language: H::language(&self.config),
             paint: Default::default(),
             filtered_indices: Vec::new(),
             request: self.next_model_request,
@@ -441,7 +441,7 @@ impl UiState {
             request_id: self.next_model_request,
         }]
     }
-    pub(super) fn models_key(&mut self, key: KeyEvent) -> Vec<UiAction<ClientOperation>> {
+    pub(super) fn models_key(&mut self, key: KeyEvent) -> Vec<UiAction<H::ClientOperation>> {
         let Some(picker) = self.models.as_mut() else {
             return vec![];
         };
@@ -476,7 +476,7 @@ impl UiState {
         &mut self,
         connection: String,
         model: String,
-    ) -> Vec<UiAction<ClientOperation>> {
+    ) -> Vec<UiAction<H::ClientOperation>> {
         if let Some(thread_id) = self.view().thread_id.clone() {
             vec![UiAction::Command(Command::ThreadSet(Box::new(
                 ThreadSetArgs {

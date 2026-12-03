@@ -820,7 +820,7 @@ impl<H: Host> ThreadView<H> {
             };
         }
         // Only install the saved draft into an untouched placeholder.
-        if let Some(draft) = draft.filter(valid_draft)
+        if let Some(draft) = draft.filter(valid_draft::<H>)
             && self.draft.revision == 0
             && self.draft.text.is_empty()
             && self.pending.is_empty()

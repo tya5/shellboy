@@ -740,9 +740,9 @@ struct BrowserObservation {
     detail_ids: Vec<String>,
     detail_parent_ids: Vec<String>,
 }
-pub(super) enum ThreadOutcome {
+pub(super) enum ThreadOutcome<C> {
     None,
-    Load(Box<UiAction<ClientOperation>>),
+    Load(Box<UiAction<C>>),
     Open(String),
     Delete(String),
     /// Archive (`true`) or unarchive (`false`) a Thread and its descendants.
@@ -980,7 +980,7 @@ impl ThreadBrowser {
         self.notice = None;
         self.notice_en = None;
     }
-    fn begin(&mut self, cursor: Option<String>) -> UiAction<ClientOperation> {
+    fn begin<C>(&mut self, cursor: Option<String>) -> UiAction<C> {
         self.filter_deadline = None;
         if cursor.is_none() {
             self.invalidate(None);
@@ -992,10 +992,7 @@ impl ThreadBrowser {
         }
         self.request(cursor)
     }
-    pub(super) fn take_filter_request(
-        &mut self,
-        now: Instant,
-    ) -> Option<UiAction<ClientOperation>> {
+    pub(super) fn take_filter_request<C>(&mut self, now: Instant) -> Option<UiAction<C>> {
         if !self.visible
             || self
                 .observed_scope
@@ -1020,7 +1017,7 @@ impl ThreadBrowser {
         self.filter_deadline
             .map(|deadline| deadline.saturating_duration_since(now))
     }
-    fn request(&self, cursor: Option<String>) -> UiAction<ClientOperation> {
+    fn request<C>(&self, cursor: Option<String>) -> UiAction<C> {
         UiAction::LoadThreads {
             cursor,
             filter: self.filter.clone(),
@@ -1104,10 +1101,10 @@ impl ThreadBrowser {
     }
 
     /// Localized outcome of an archive or unarchive key, shown as the list notice.
-    pub fn archive_result(
+    pub fn archive_result<H: super::Host>(
         &mut self,
         archive: bool,
-        result: Result<usize, crate::protocol::ApiError>,
+        result: Result<usize, H::Error>,
     ) {
         let (ja, en) = match (archive, result) {
             (true, Ok(0)) => (
@@ -1130,9 +1127,7 @@ impl ThreadBrowser {
                 format!("{count}件の会話のアーカイブを解除しました"),
                 format!("Unarchived {count} conversation(s)"),
             ),
-            (_, Err(ref error))
-                if let Some(operation) = crate::tui_host::unknown_archive(error) =>
-            {
+            (_, Err(ref error)) if let Some(operation) = H::unknown_archive(error) => {
                 if let Some(id) = operation {
                     self.retain_unknown_archive(id);
                 }
@@ -1170,30 +1165,30 @@ impl ThreadBrowser {
             None
         }
     }
-    pub fn open_watch(
+    pub fn open_watch<C>(
         &mut self,
         filter: String,
         root: Option<String>,
         preferred: Option<String>,
-    ) -> UiAction<ClientOperation> {
+    ) -> UiAction<C> {
         self.open_scope(BrowserMode::Watch, filter, root, vec![], preferred)
     }
-    pub fn open(
+    pub fn open<C>(
         &mut self,
         filter: String,
         drafts: Vec<ThreadSummary>,
         preferred: Option<String>,
-    ) -> UiAction<ClientOperation> {
+    ) -> UiAction<C> {
         self.open_scope(BrowserMode::List, filter, None, drafts, preferred)
     }
-    fn open_scope(
+    fn open_scope<C>(
         &mut self,
         mode: BrowserMode,
         filter: String,
         root: Option<String>,
         drafts: Vec<ThreadSummary>,
         preferred: Option<String>,
-    ) -> UiAction<ClientOperation> {
+    ) -> UiAction<C> {
         self.remember_scope_rows();
         self.watch.get_mut().close();
         self.visible = true;
@@ -1555,7 +1550,7 @@ impl ThreadBrowser {
                 .then_with(|| b.thread_id.cmp(&a.thread_id))
         });
     }
-    pub fn observe(&mut self, visible: bool) -> Option<UiAction<ClientOperation>> {
+    pub fn observe<C>(&mut self, visible: bool) -> Option<UiAction<C>> {
         let visible = visible && self.visible;
         if !visible {
             self.clear_watch_detail_scope();
@@ -2103,10 +2098,10 @@ impl ThreadBrowser {
         self.selected = index;
         true
     }
-    pub fn key(&mut self, key: KeyEvent) -> ThreadOutcome {
+    pub fn key<C>(&mut self, key: KeyEvent) -> ThreadOutcome<C> {
         self.key_at(key, Instant::now())
     }
-    fn key_at(&mut self, key: KeyEvent, now: Instant) -> ThreadOutcome {
+    fn key_at<C>(&mut self, key: KeyEvent, now: Instant) -> ThreadOutcome<C> {
         if key.kind == KeyEventKind::Release {
             return ThreadOutcome::None;
         }

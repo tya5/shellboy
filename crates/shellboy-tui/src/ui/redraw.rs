@@ -16,7 +16,7 @@ pub(super) struct HistoryPaint {
     area: Rect,
 }
 
-fn history_paint(state: &UiState) -> Option<HistoryPaint> {
+fn history_paint<H: Host>(state: &UiState<H>) -> Option<HistoryPaint> {
     if state.top_overlay().is_some() {
         return None;
     }
@@ -30,7 +30,7 @@ fn history_paint(state: &UiState) -> Option<HistoryPaint> {
     })
 }
 
-impl UiState {
+impl<H: Host> UiState<H> {
     fn overlay_presence(&self) -> u16 {
         [
             self.help_visible,
@@ -71,15 +71,15 @@ impl UiState {
     }
 }
 
-pub(super) fn draw_terminal<B: Backend>(
+pub(super) fn draw_terminal<B: Backend, H: Host>(
     terminal: &mut Terminal<B>,
-    state: &mut UiState,
+    state: &mut UiState<H>,
     links: &SharedLinkSnapshot,
 ) -> Result<(), B::Error> {
     let overlays = state.overlay_presence();
     let overlay_closed = state.painted_overlays & !overlays != 0;
-    let full_redraw = state.full_redraw_requested
-        || (crate::tui_host::clean_redraw(&state.config) && overlay_closed);
+    let full_redraw =
+        state.full_redraw_requested || (H::clean_redraw(&state.config) && overlay_closed);
     if full_redraw {
         // Ratatui's clear() queries the physical cursor and can wait for a DSR
         // reply. Its fullscreen resize path performs the same screen/buffer
@@ -92,7 +92,7 @@ pub(super) fn draw_terminal<B: Backend>(
     terminal.draw(|frame| {
         draw(frame, state);
         history = history_paint(state);
-        let repaint_rows = if crate::tui_host::clean_redraw(&state.config) && !full_redraw {
+        let repaint_rows = if H::clean_redraw(&state.config) && !full_redraw {
             match (&state.painted_history, &history) {
                 (Some(previous), Some(current)) if previous != current => {
                     let area = current.area.intersection(frame.area());

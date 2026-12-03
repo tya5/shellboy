@@ -18,9 +18,9 @@ pub enum ConfigSlashAction {
 pub trait Host {
     type ClientOperation;
     type ContentFilterFacts: Default + PartialEq;
-    type Config;
+    type Config: Clone;
     type Diagnostics: Clone;
-    type Error;
+    type Error: std::fmt::Display;
     type FormBuilder: Copy;
 
     fn form_definition(
@@ -54,6 +54,11 @@ pub trait Host {
     fn keyboard(config: &Self::Config) -> (&str, &[String]);
 
     fn language(config: &Self::Config) -> shellboy_protocol::startup::UiLanguage;
+    fn detect_palette(choice: shellboy_protocol::startup::PaletteMode) -> crate::theme::Palette;
+    fn decode_draft_text(
+        text: &str,
+        attachments: Vec<shellboy_protocol::draft::UiAttachment>,
+    ) -> Result<String, String>;
     fn palette_mode(config: &Self::Config) -> shellboy_protocol::startup::PaletteMode;
     fn describe_calls(config: &Self::Config) -> bool;
     fn live_work_rows(config: &Self::Config) -> usize;
@@ -78,6 +83,7 @@ pub trait Host {
         connection: Option<&str>,
         model: Option<&str>,
     ) -> (crate::setup_report::SetupReport, &'static str);
+    fn config_paths(config: &Self::Config) -> (Option<&Path>, Option<&Path>);
     fn model_defaults(config: &Self::Config) -> ModelDefaults;
     fn configured_connection(config: &Self::Config, name: Option<&str>) -> Option<String>;
     fn context_threshold(config: &Self::Config, name: Option<&str>, thread: Option<u64>) -> u64;
@@ -89,6 +95,7 @@ pub trait Host {
     ) -> impl Iterator<Item = (&str, Option<&serde_json::Value>)> + Clone;
     fn is_content_filter(facts: &Self::ContentFilterFacts) -> bool;
 
+    fn error_details(error: &Self::Error) -> String;
     fn error_message(error: &Self::Error) -> &str;
     fn error_code(error: &Self::Error) -> ErrorCode;
     fn stored_recovery_message(reason: &str) -> Option<String>;

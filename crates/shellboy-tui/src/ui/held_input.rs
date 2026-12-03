@@ -80,7 +80,7 @@ impl HeldRow<'_> {
     }
 }
 
-fn rows(view: &ThreadView) -> impl Iterator<Item = HeldRow<'_>> {
+fn rows<H: Host>(view: &ThreadView<H>) -> impl Iterator<Item = HeldRow<'_>> {
     view.pending_messages
         .items
         .iter()
@@ -94,7 +94,7 @@ fn rows(view: &ThreadView) -> impl Iterator<Item = HeldRow<'_>> {
                 .map(|(id, pending)| HeldRow::Accepting(*id, pending)),
         )
 }
-fn total(view: &ThreadView) -> u64 {
+fn total<H: Host>(view: &ThreadView<H>) -> u64 {
     view.pending_messages.total.saturating_add(
         view.pending
             .values()
@@ -103,10 +103,20 @@ fn total(view: &ThreadView) -> u64 {
     )
 }
 
-pub(super) fn height(view: &ThreadView, available: u16, collapsed: bool, capacity: usize) -> u16 {
+pub(super) fn height<H: Host>(
+    view: &ThreadView<H>,
+    available: u16,
+    collapsed: bool,
+    capacity: usize,
+) -> u16 {
     RegionLayout::new(capacity, collapsed).height(available, 0, total(view) > 0)
 }
-pub(super) fn configure(view: &mut ThreadView, collapsed: bool, capacity: usize, area: Rect) {
+pub(super) fn configure<H: Host>(
+    view: &mut ThreadView<H>,
+    collapsed: bool,
+    capacity: usize,
+    area: Rect,
+) {
     let count = rows(view).count();
     let overflow = total(view) > count as u64 || count > capacity;
     view.held_input.configure(collapsed, capacity);
@@ -126,7 +136,12 @@ pub(super) fn configure(view: &mut ThreadView, collapsed: bool, capacity: usize,
     }
 }
 
-pub(super) fn draw(frame: &mut Frame<'_>, area: Rect, view: &ThreadView, language: UiLanguage) {
+pub(super) fn draw<H: Host>(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    view: &ThreadView<H>,
+    language: UiLanguage,
+) {
     if area.height == 0 {
         return;
     }
@@ -203,14 +218,14 @@ pub(super) fn draw(frame: &mut Frame<'_>, area: Rect, view: &ThreadView, languag
     frame.render_widget(Paragraph::new(lines), area);
 }
 
-impl UiState {
+impl<H: Host> UiState<H> {
     pub(super) fn toggle_focused_region(&mut self) {
         match self.region_owner {
             RegionOwner::Live => self.toggle_live_work_section(),
             RegionOwner::Held => {
                 self.held_input_collapsed = !self.held_input_collapsed;
                 let collapsed = self.held_input_collapsed;
-                let capacity = crate::tui_host::held_input_rows(&self.config);
+                let capacity = H::held_input_rows(&self.config);
                 self.active_view_mut()
                     .held_input
                     .configure(collapsed, capacity);
@@ -219,7 +234,7 @@ impl UiState {
             RegionOwner::Human => {
                 self.awaiting_human_collapsed = !self.awaiting_human_collapsed;
                 let collapsed = self.awaiting_human_collapsed;
-                let capacity = crate::tui_host::awaiting_human_rows(&self.config);
+                let capacity = H::awaiting_human_rows(&self.config);
                 self.active_view_mut()
                     .awaiting_human
                     .configure(collapsed, capacity);
@@ -256,7 +271,10 @@ impl UiState {
         true
     }
     /// Shift+Tab visits each displayed stable identity, then returns to composer.
-    pub(super) fn region_key(&mut self, key: KeyEvent) -> Option<Vec<UiAction<ClientOperation>>> {
+    pub(super) fn region_key(
+        &mut self,
+        key: KeyEvent,
+    ) -> Option<Vec<UiAction<H::ClientOperation>>> {
         if !self.composer_active()
             || self.has_completions()
             || key

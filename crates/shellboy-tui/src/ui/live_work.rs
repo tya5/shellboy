@@ -452,12 +452,12 @@ impl LiveWorkView {
         }
         changed
     }
-    pub fn observe(
+    pub fn observe<C>(
         &mut self,
         thread: String,
         generation: u64,
         visible: bool,
-    ) -> Option<UiAction<ClientOperation>> {
+    ) -> Option<UiAction<C>> {
         let executions = if visible && self.region.area.is_some() {
             self.rows()
                 .iter()
@@ -493,11 +493,7 @@ impl LiveWorkView {
             open: desired.1,
         })
     }
-    pub fn deactivate(
-        &mut self,
-        thread: String,
-        generation: u64,
-    ) -> Option<UiAction<ClientOperation>> {
+    pub fn deactivate<C>(&mut self, thread: String, generation: u64) -> Option<UiAction<C>> {
         self.region.active = false;
         self.region.area = None;
         self.region.visible_rows = 0;
@@ -902,21 +898,18 @@ pub(super) fn draw(
     }
     frame.render_widget(Paragraph::new(lines), area);
 }
-impl UiState {
+impl<H: Host> UiState<H> {
     /// Fold or unfold the owned-work body. Remembered for this UI process.
     pub(super) fn toggle_live_work_section(&mut self) {
         self.live_work_collapsed = !self.live_work_collapsed;
-        let (collapsed, rows) = (
-            self.live_work_collapsed,
-            crate::tui_host::live_work_rows(&self.config),
-        );
+        let (collapsed, rows) = (self.live_work_collapsed, H::live_work_rows(&self.config));
         self.live_work_mut().configure(collapsed, rows);
         self.dirty = true;
     }
     pub(super) fn live_work_key(
         &mut self,
         key: KeyEvent,
-    ) -> Option<Vec<UiAction<ClientOperation>>> {
+    ) -> Option<Vec<UiAction<H::ClientOperation>>> {
         if !self.composer_active() || self.has_completions() {
             return None;
         }
@@ -961,7 +954,7 @@ impl UiState {
                 };
                 self.invalidate_management();
                 let mut popup = operations::Operations::new(context);
-                popup.set_language(crate::tui_host::language(&self.config));
+                popup.set_language(H::language(&self.config));
                 popup.select(operation);
                 self.operations = Some(popup);
             }

@@ -141,6 +141,21 @@ impl Host for Native {
         config.ui.language
     }
 
+    fn detect_palette(
+        choice: shellboy_protocol::startup::PaletteMode,
+    ) -> shellboy_tui::theme::Palette {
+        detect_palette(choice)
+    }
+
+    fn decode_draft_text(
+        text: &str,
+        attachments: Vec<shellboy_protocol::draft::UiAttachment>,
+    ) -> Result<String, String> {
+        crate::draft::decode(text, attachments)
+            .map(|(content, _)| content.text)
+            .map_err(|error| error.to_string())
+    }
+
     fn palette_mode(config: &Self::Config) -> shellboy_protocol::startup::PaletteMode {
         config.ui.palette
     }
@@ -231,6 +246,13 @@ impl Host for Native {
         (report(config, connection, model, credential_set), MINIMAL)
     }
 
+    fn config_paths(config: &Self::Config) -> (Option<&Path>, Option<&Path>) {
+        (
+            config.source.as_ref().map(|source| source.path.as_path()),
+            config.data_dir.as_deref(),
+        )
+    }
+
     fn model_defaults(config: &Self::Config) -> ModelDefaults {
         let config = config.current();
         let effort = config
@@ -293,6 +315,10 @@ impl Host for Native {
 
     fn is_content_filter(facts: &Self::ContentFilterFacts) -> bool {
         facts.is_content_filter()
+    }
+
+    fn error_details(error: &Self::Error) -> String {
+        crate::config_setup::tui_error_details(error)
     }
 
     fn error_message(error: &Self::Error) -> &str {

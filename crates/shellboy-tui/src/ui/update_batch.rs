@@ -5,7 +5,7 @@ use crate::shared::content_filter::ContentFilterFacts;
 use shellboy_tui::ui_update::UiUpdate;
 const MAX_UPDATES: usize = 32;
 const UPDATE_BUDGET: Duration = Duration::from_millis(4);
-impl UiState {
+impl<H: Host> UiState<H> {
     pub(super) fn finish_retention(&mut self) {
         if std::mem::take(&mut self.retention_pending) {
             self.trim_bodies();
@@ -13,13 +13,13 @@ impl UiState {
     }
     pub(super) fn drain_updates(
         &mut self,
-        updates: &Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
+        updates: &Receiver<UiUpdate<H::Error, H::ContentFilterFacts>>,
     ) {
         self.drain_update_turn(updates, UPDATE_BUDGET);
     }
     fn drain_update_turn(
         &mut self,
-        updates: &Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
+        updates: &Receiver<UiUpdate<H::Error, H::ContentFilterFacts>>,
         budget: Duration,
     ) -> usize {
         let started = Instant::now();

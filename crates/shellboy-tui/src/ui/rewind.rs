@@ -110,9 +110,9 @@ pub(super) struct RewindUndo {
     pub base_revision: u64,
 }
 
-impl UiState {
+impl<H: Host> UiState<H> {
     /// The key on a selected request in the history view.
-    pub(super) fn rewind_selected(&mut self) -> Vec<UiAction<ClientOperation>> {
+    pub(super) fn rewind_selected(&mut self) -> Vec<UiAction<H::ClientOperation>> {
         let node = self.selected_history_item().and_then(|item| {
             let id = item.primary_node_id.clone();
             self.view()
@@ -123,7 +123,7 @@ impl UiState {
         });
         let (Some(thread_id), Some(node_id)) = (self.view().thread_id.clone(), node) else {
             return self.command_error(i18n::local!(
-                crate::tui_host::language(&self.config),
+                H::language(&self.config),
                 "巻き戻すには保存済みの依頼を選んでください",
                 "Select a saved request to rewind to just before it"
             ));
@@ -136,7 +136,7 @@ impl UiState {
         &mut self,
         thread_id: String,
         node_id: String,
-    ) -> Vec<UiAction<ClientOperation>> {
+    ) -> Vec<UiAction<H::ClientOperation>> {
         if self.rewind_pending.is_some() {
             return vec![];
         }
@@ -160,7 +160,7 @@ impl UiState {
         &mut self,
         mut args: ThreadRewindArgs,
         facts: RewindFacts,
-    ) -> Vec<UiAction<ClientOperation>> {
+    ) -> Vec<UiAction<H::ClientOperation>> {
         if self.rewind_pending.is_some() {
             return vec![];
         }
@@ -182,7 +182,7 @@ impl UiState {
             return;
         }
         self.rewind_pending = None;
-        let language = crate::tui_host::language(&self.config);
+        let language = H::language(&self.config);
         let same_thread = self.view().thread_id == args.thread_id;
         let fail = |ui: &mut Self, message: String| {
             ui.active_view_mut().status = format!(
@@ -309,7 +309,7 @@ impl UiState {
     }
 
     /// Alt+U: open the branch Thread holding the removed part (one use).
-    pub(super) fn undo_rewind(&mut self) -> Vec<UiAction<ClientOperation>> {
+    pub(super) fn undo_rewind(&mut self) -> Vec<UiAction<H::ClientOperation>> {
         if !self.rewind_undo_valid() {
             self.rewind_undo = None;
             return vec![];

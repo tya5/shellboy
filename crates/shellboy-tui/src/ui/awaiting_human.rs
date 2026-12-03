@@ -8,7 +8,7 @@ use shellboy_tui::queue_model::ReplyTarget;
 use shellboy_tui::region::{RegionHit, RegionLayout, RegionRow};
 use shellboy_tui::ui_action::UiAction;
 
-fn rows(view: &ThreadView) -> &[ReplyTarget] {
+fn rows<H: Host>(view: &ThreadView<H>) -> &[ReplyTarget] {
     &view.pending_messages.awaiting_replies
 }
 pub(super) fn height(available: u16, collapsed: bool, capacity: usize, count: usize) -> u16 {
@@ -17,7 +17,12 @@ pub(super) fn height(available: u16, collapsed: bool, capacity: usize, count: us
     }
     RegionLayout::new(capacity, collapsed).height(available, 0, true)
 }
-pub(super) fn configure(view: &mut ThreadView, collapsed: bool, capacity: usize, area: Rect) {
+pub(super) fn configure<H: Host>(
+    view: &mut ThreadView<H>,
+    collapsed: bool,
+    capacity: usize,
+    area: Rect,
+) {
     let count = rows(view).len();
     view.awaiting_human.configure(collapsed, capacity);
     view.awaiting_human.set_area(area, count, count > capacity);
@@ -39,7 +44,12 @@ pub(super) fn configure(view: &mut ThreadView, collapsed: bool, capacity: usize,
         view.awaiting_human.active = false;
     }
 }
-pub(super) fn draw(frame: &mut Frame<'_>, area: Rect, view: &ThreadView, language: UiLanguage) {
+pub(super) fn draw<H: Host>(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    view: &ThreadView<H>,
+    language: UiLanguage,
+) {
     if area.height == 0 {
         return;
     }
@@ -105,7 +115,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, area: Rect, view: &ThreadView, languag
     state.layout().pad_body(area, &mut lines);
     frame.render_widget(Paragraph::new(lines), area);
 }
-impl UiState {
+impl<H: Host> UiState<H> {
     pub(super) fn awaiting_human_click(&mut self, column: u16, row: u16) -> bool {
         match self.view().awaiting_human.hit(column, row) {
             RegionHit::Outside => return false,
@@ -137,7 +147,7 @@ impl UiState {
         }
         self.dirty = true;
     }
-    pub(super) fn human_key(&mut self, key: KeyEvent) -> Option<Vec<UiAction<ClientOperation>>> {
+    pub(super) fn human_key(&mut self, key: KeyEvent) -> Option<Vec<UiAction<H::ClientOperation>>> {
         if !self.view().awaiting_human.active {
             return None;
         }
@@ -161,7 +171,7 @@ impl UiState {
                     self.active_view_mut().composer.reply = Some(target);
                     self.active_view_mut().awaiting_human.active = false;
                     self.active_view_mut().status = i18n::local!(
-                        crate::tui_host::language(&self.config),
+                        H::language(&self.config),
                         "判断への返信を入力してください",
                         "Enter your decision"
                     )

@@ -380,7 +380,7 @@ impl Composer {
     }
 }
 
-impl UiState {
+impl<H: Host> UiState<H> {
     pub(super) fn cancel_input_recall(&mut self) {
         let view = self.active_view_mut();
         if view.composer.cancel_request() {
@@ -417,7 +417,10 @@ impl UiState {
             .map_or(0, |(_, index)| *index)
             .min(count.saturating_sub(1))
     }
-    pub(super) fn composer_key(&mut self, key: KeyEvent) -> Option<Vec<UiAction<ClientOperation>>> {
+    pub(super) fn composer_key(
+        &mut self,
+        key: KeyEvent,
+    ) -> Option<Vec<UiAction<H::ClientOperation>>> {
         if key_matches(self.send_key(), key)
             && self
                 .view()
@@ -452,7 +455,7 @@ impl UiState {
                         return None;
                     }
                     let completed = format!("{name} ");
-                    if completed.len() as u64 > crate::tui_host::draft_bytes(&self.config) {
+                    if completed.len() as u64 > H::draft_bytes(&self.config) {
                         let language = self.view().language;
                         self.active_view_mut().status = local!(
                             language,
@@ -497,7 +500,7 @@ impl UiState {
         }
         None
     }
-    fn recall_input(&mut self, older: bool) -> Vec<UiAction<ClientOperation>> {
+    fn recall_input(&mut self, older: bool) -> Vec<UiAction<H::ClientOperation>> {
         let Some(thread_id) = self.view().thread_id.clone() else {
             return vec![];
         };
@@ -615,7 +618,7 @@ impl UiState {
                 node_id,
                 text,
             })) => {
-                if text.len() as u64 > crate::tui_host::draft_bytes(&self.config) {
+                if text.len() as u64 > H::draft_bytes(&self.config) {
                     let language = self.view().language;
                     self.active_view_mut().status = local!(
                         language,
@@ -634,8 +637,8 @@ impl UiState {
                 }
                 let fold_id = self.next_fold;
                 self.next_fold = self.next_fold.wrapping_add(1);
-                let fold = text.chars().count() > crate::tui_host::paste_fold_chars(&self.config)
-                    || text.lines().count() > crate::tui_host::paste_fold_lines(&self.config);
+                let fold = text.chars().count() > H::paste_fold_chars(&self.config)
+                    || text.lines().count() > H::paste_fold_lines(&self.config);
                 let view = self.active_view_mut();
                 view.draft.text = text;
                 // Recall replaces the whole text. Retained unsent references

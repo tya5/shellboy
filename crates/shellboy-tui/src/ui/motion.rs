@@ -29,7 +29,7 @@ pub(super) enum MotionTarget {
 /// and never hands the slot to an older visible row. Background intervention
 /// uses the same exact foreground identity before viewport filtering; an
 /// answer or absent target cannot produce an intervention action.
-pub(super) fn select(view: &ThreadView) -> Option<MotionTarget> {
+pub(super) fn select<H: shellboy_tui::host::Host>(view: &ThreadView<H>) -> Option<MotionTarget> {
     let snapshot = view.activity.snapshot.as_ref()?;
     if !snapshot.turn_in_progress {
         return None;
@@ -66,10 +66,10 @@ pub(super) fn select(view: &ThreadView) -> Option<MotionTarget> {
 
 /// Replace the static mark of the first visible row of `target` with one
 /// one-column spinner frame. Returns whether a row was painted.
-pub(super) fn paint_spinner(
+pub(super) fn paint_spinner<H: shellboy_tui::host::Host>(
     lines: &mut [Line<'_>],
     sources: &[RowSource],
-    view: &ThreadView,
+    view: &ThreadView<H>,
     target: &MotionTarget,
     frame: &'static str,
 ) -> bool {
