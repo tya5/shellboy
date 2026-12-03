@@ -292,7 +292,6 @@ impl UiState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use shellboy_tui::markdown::{caption, caption_in};
     fn view() -> ThreadView {
         ThreadView::new(&Config::default(), PathBuf::from("/fixture"))
     }
@@ -442,6 +441,7 @@ mod tests {
 #[cfg(test)]
 mod language_tests {
     use super::*;
+    use shellboy_tui::markdown::{caption, caption_in};
     fn configure(ui: &mut UiState, result: Option<Result<CopyOffer, String>>) {
         let mut details = details::Details::for_node(ui.view(), "source-node".into(), false);
         let mut choices = Choices::new(ui.view(), "source-node".into(), 73, false);
