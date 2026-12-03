@@ -1918,28 +1918,53 @@ mod automatic_compaction_tests {
 
     #[tokio::test]
     async fn compaction_outcome_log_has_only_closed_content_free_fact() {
+        use crate::compaction::discard::{
+            CompactionOutcomeFact, CompactionPhase, FailureOrigin, FailureReason, Outcome,
+            RejectionReason,
+        };
         let root = tempfile::tempdir().unwrap();
         let diagnostics = Diagnostics::start(root.path().into(), Logging::default());
         diagnostics.record_compaction_outcome(
             DiagnosticIds::default(),
-            crate::compaction::discard::CompactionOutcomeFact {
-                outcome: crate::compaction::discard::Outcome::Rejected {
-                    reason: crate::compaction::discard::RejectionReason::RunStarted,
+            CompactionOutcomeFact {
+                outcome: Outcome::Rejected {
+                    reason: RejectionReason::RunStarted,
                 },
-                phase: crate::compaction::discard::CompactionPhase::ClosedSummary,
+                phase: CompactionPhase::ClosedSummary,
                 elapsed_ms: 17,
+            },
+        );
+        diagnostics.record_compaction_outcome(
+            DiagnosticIds::default(),
+            CompactionOutcomeFact {
+                outcome: Outcome::Failed {
+                    reason: FailureReason::ProviderError,
+                    origin: FailureOrigin::ProviderResponse,
+                    http_status: Some(429),
+                    provider_status: None,
+                    provider_status_source: None,
+                    final_group_count: None,
+                    final_source_nodes: None,
+                },
+                phase: CompactionPhase::ClosedSummary,
+                elapsed_ms: 18,
             },
         );
         diagnostics.shutdown().await;
         let text = std::fs::read_to_string(root.path().join("shellboy.log")).unwrap();
-        let row: serde_json::Value = serde_json::from_str(text.trim()).unwrap();
-        assert_eq!(row["event"], "compaction_outcome");
-        assert_eq!(
-            row["compaction_outcome"],
-            serde_json::json!({"outcome":{"kind":"rejected","reason":"run_started"},"phase":"closed_summary","elapsed_ms":17})
-        );
-        assert!(row.get("automatic_compaction_counts").is_none());
-        assert!(!text.contains("PRIVATE_SENTINEL"));
+        let mut rows = text
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap());
+        for expected in [
+            serde_json::json!({"outcome":{"kind":"rejected","reason":"run_started"},"phase":"closed_summary","elapsed_ms":17}),
+            serde_json::json!({"outcome":{"kind":"failed","reason":"provider_error","origin":"provider_response","http_status":429},"phase":"closed_summary","elapsed_ms":18}),
+        ] {
+            let row = rows.next().unwrap();
+            assert_eq!(row["event"], "compaction_outcome");
+            assert_eq!(row["compaction_outcome"], expected);
+            assert!(row.get("automatic_compaction_counts").is_none());
+        }
+        assert!(rows.next().is_none());
     }
     #[tokio::test]
     async fn skip_and_rejection_diagnostics_have_only_fixed_bounded_counts() {
