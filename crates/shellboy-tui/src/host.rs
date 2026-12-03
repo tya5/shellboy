@@ -33,6 +33,13 @@ pub enum DrainStage {
     Workers,
 }
 
+pub enum ComposeReceipt<E> {
+    Succeeded {
+        committed_attachment: Option<String>,
+    },
+    Failed(E),
+}
+
 pub trait Host: Sized {
     type ClientOperation;
     type Clipboard: Send + Sync + ?Sized;
@@ -213,6 +220,14 @@ pub trait Host: Sized {
         command: Command,
         announce: &mut (dyn FnMut(&str) + Send),
     ) -> impl Future<Output = Result<serde_json::Value, Self::Error>> + Send;
+
+    fn check_compose_connection(
+        owner: crate::selected_history::Owner<'_, Self>,
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send;
+    fn compose_receipt(
+        owner: crate::selected_history::Owner<'_, Self>,
+        operation: &str,
+    ) -> impl Future<Output = Result<ComposeReceipt<Self::Error>, Self::Error>> + Send;
 
     fn unknown_compose_operation(error: &Self::Error) -> Option<&str>;
     fn compose_transport_error(error: &Self::Error) -> bool;

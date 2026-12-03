@@ -33,7 +33,7 @@ mod draft_saver;
 mod history_reader;
 use crate::tui_host::{management_request, presentation_work};
 use crate::tui_terminal::Native;
-use shellboy_tui::host::{DrainStage, Host, SendMilestone};
+use shellboy_tui::host::{ComposeReceipt, DrainStage, Host, SendMilestone};
 #[cfg(test)]
 mod input_history;
 use shellboy_tui::inspection_external;
@@ -3389,9 +3389,7 @@ fn reconcile_compose<'a>(
 ) -> Pin<Box<impl Future<Output = Result<(), ApiError>> + Send + 'a>> {
     Box::pin(async move {
         if compose_unknown.is_empty() {
-            let _: Value =
-                crate::tui_host::compose_call(&owner, Command::Status(StatusArgs::default()), None)
-                    .await?;
+            Native::check_compose_connection(owner).await?;
         }
         let operations: Vec<_> = compose_unknown.keys().cloned().collect();
         for operation in operations {
@@ -3435,30 +3433,8 @@ fn reconcile_compose<'a>(
                     Err(error) => return Err(error),
                 }
             }
-            let receipt: Value = crate::tui_host::compose_call(
-                &owner,
-                Command::OperationGet(crate::protocol::OperationTarget {
-                    operation_id: operation.clone(),
-                }),
-                None,
-            )
-            .await?;
-            let outcome = match receipt["state"].as_str() {
-                Some("completed") => receipt["outcome"].get("result").cloned().map(Ok),
-                Some("failed") => receipt["outcome"]
-                    .get("error")
-                    .cloned()
-                    .and_then(|error| serde_json::from_value::<ApiError>(error).ok())
-                    .map(Err),
-                _ => None,
-            }
-            .ok_or_else(|| {
-                ApiError::new(
-                    ErrorCode::InvalidState,
-                    format!("Operation {operation} is still unconfirmed"),
-                )
-            })?;
-            if outcome.is_ok()
+            let outcome = Native::compose_receipt(owner, &operation).await?;
+            if matches!(outcome, ComposeReceipt::Succeeded { .. })
                 && matches!(
                     compose_unknown.get(&operation),
                     Some(UnknownCompose::Send { .. })
@@ -3472,12 +3448,12 @@ fn reconcile_compose<'a>(
             match compose_unknown.remove(&operation).expect("known operation") {
                 UnknownCompose::Save => {}
                 UnknownCompose::Image { draft_id } => {
-                    if let Ok(value) = outcome
-                        && let Ok(crate::protocol::DraftImageResult::Committed { attachment }) =
-                            serde_json::from_value(value)
+                    if let ComposeReceipt::Succeeded {
+                        committed_attachment: Some(attachment),
+                    } = outcome
                     {
                         // A lost paste reply never inserted a chip into the composer.
-                        images.reject(draft_id, attachment.id);
+                        images.reject(draft_id, attachment);
                     }
                 }
                 UnknownCompose::Send {
@@ -3487,7 +3463,7 @@ fn reconcile_compose<'a>(
                     ..
                 } => {
                     shellboy_tui::queue_model::forget_operation(known_submissions, &operation);
-                    let Err(error) = outcome else {
+                    let ComposeReceipt::Failed(error) = outcome else {
                         unreachable!("unconfirmed send was retained")
                     };
                     images.end_send(&draft_id, &attachments);

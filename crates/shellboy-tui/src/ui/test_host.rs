@@ -726,6 +726,25 @@ impl<C: FixtureClient> Host for TestHost<C> {
         ))
     }
 
+    async fn check_compose_connection(
+        _: crate::selected_history::Owner<'_, Self>,
+    ) -> Result<(), Self::Error> {
+        Err(TestError::new(
+            ErrorCode::AppNotRunning,
+            "No owner in UI fixture",
+        ))
+    }
+
+    async fn compose_receipt(
+        _: crate::selected_history::Owner<'_, Self>,
+        _: &str,
+    ) -> Result<crate::host::ComposeReceipt<Self::Error>, Self::Error> {
+        Err(TestError::new(
+            ErrorCode::AppNotRunning,
+            "No owner in UI fixture",
+        ))
+    }
+
     fn unknown_compose_operation(error: &Self::Error) -> Option<&str> {
         error.unknown_receipt.as_deref()
     }
