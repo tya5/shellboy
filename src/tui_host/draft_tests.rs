@@ -143,3 +143,151 @@ async fn fresh_ui_restores_owner_draft_and_reading_anchor() {
     control.shutdown().await.unwrap();
     owner.shutdown().await.unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn disconnected_paste_refuses_once_and_releases_its_target() {
+    use crate::{
+        frontend::control_tests::fixture,
+        protocol::{ApiError, ErrorCode},
+    };
+    struct Offline;
+    impl crate::frontend::ClipboardBackend for Offline {
+        fn capture(
+            &self,
+            _: u64,
+            _: tokio_util::sync::CancellationToken,
+        ) -> crate::frontend::ClipboardFuture<'_, crate::attachments::clipboard::ClipboardPixels>
+        {
+            Box::pin(async {
+                Err(ApiError::new(
+                    ErrorCode::AppNotRunning,
+                    "capture fixture disconnected",
+                ))
+            })
+        }
+        fn copy(
+            &self,
+            _: String,
+            _: crate::config::CopyBackend,
+            _: usize,
+            _: u64,
+            _: tokio_util::sync::CancellationToken,
+        ) -> crate::frontend::ClipboardFuture<'_, crate::attachments::clipboard::CopyOutcome>
+        {
+            unreachable!("copy not requested")
+        }
+    }
+    let (root, owner, control, server) = fixture().await;
+    let (send, receive) =
+        shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(16);
+    let (updates, incoming) = std::sync::mpsc::sync_channel(128);
+    let bridge = tokio::spawn(crate::frontend::control_tests::run_injected_fixture(
+        control,
+        receive,
+        updates,
+        root.path().into(),
+        owner,
+        server,
+        std::sync::Arc::new(Offline),
+        std::sync::Arc::new(tokio::sync::Semaphore::new(
+            shellboy_tui::action_channel::COMMAND_CAPACITY,
+        )),
+    ));
+    let mut config = Config::default();
+    config.cache.body_bytes = 0;
+    let mut ui = UiState::<Native>::new(&config, root.path().into());
+    let draft_id = ui.view().draft.draft_id.clone();
+    let revision = ui.view().draft.revision;
+    fn paste(ui: &mut UiState<Native>) -> UiAction<ClientOperation> {
+        use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+        ui.insert("/image", false);
+        ui.event(Event::Key(KeyEvent::new(
+            KeyCode::Enter,
+            KeyModifiers::NONE,
+        )))
+        .into_iter()
+        .find_map(|action| match action {
+            action @ UiAction::PasteImage { .. } => Some(action),
+            UiAction::SubmittedCommand { action, .. }
+                if matches!(*action, UiAction::PasteImage { .. }) =>
+            {
+                Some(*action)
+            }
+            _ => None,
+        })
+        .expect("paste action")
+    }
+    let first = paste(&mut ui);
+    let refused = paste(&mut ui);
+    ui.new_chat();
+    let (relay, mut observed) = tokio::sync::mpsc::unbounded_channel();
+    let relay_task = tokio::task::spawn_blocking(move || {
+        for update in incoming {
+            if relay.send(update).is_err() {
+                break;
+            }
+        }
+    });
+    send.try_send(first).unwrap();
+    crate::test_watchdog::watchdog("clipboard disconnect and refusal", async {
+        loop {
+            let update = observed.recv().await.unwrap();
+            let settled = matches!(&update, UiUpdate::ClipboardPasteSettled { .. });
+            ui.apply(update);
+            if settled {
+                break;
+            }
+        }
+        send.try_send(UiAction::SubmittedCommand {
+            submission: shellboy_tui::ui_action::CommandSubmission {
+                draft_id: draft_id.clone(),
+                revision,
+            },
+            action: Box::new(refused),
+        })
+        .unwrap();
+        let mut failures = 0;
+        loop {
+            let update = observed.recv().await.unwrap();
+            if let UiUpdate::CommandOutcome {
+                submission,
+                result: Err(error),
+            } = &update
+            {
+                assert_eq!(submission.draft_id, draft_id);
+                assert_eq!(submission.revision, revision);
+                assert_eq!(error.code, ErrorCode::IoFailed);
+                failures += 1;
+            }
+            let settled = matches!(
+                &update,
+                UiUpdate::ClipboardPasteSettled {
+                    attachment: None,
+                    ..
+                }
+            );
+            ui.apply(update);
+            if settled {
+                break;
+            }
+        }
+        assert_eq!(failures, 1);
+    })
+    .await
+    .unwrap();
+    let actions = ui.select_thread(format!("draft:{draft_id}"));
+    assert!(
+        !actions
+            .iter()
+            .any(|a| matches!(a, UiAction::ActivateDraft { draft_id: id } if id == &draft_id))
+    );
+    send.try_send(UiAction::Quit).unwrap();
+    bridge.await.unwrap().unwrap();
+    relay_task.await.unwrap();
+    assert!(
+        !std::iter::from_fn(|| observed.try_recv().ok()).any(|update| matches!(
+            update,
+            UiUpdate::CommandOutcome { .. } | UiUpdate::ClipboardPasteSettled { .. }
+        ))
+    );
+}

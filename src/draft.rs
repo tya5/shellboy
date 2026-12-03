@@ -152,3 +152,112 @@ pub(crate) fn validate_positions(snapshot: &DraftSnapshot, limit: u64) -> Result
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    fn attachment(id: &str, position: Option<usize>) -> UiAttachment {
+        UiAttachment {
+            id: id.into(),
+            path: format!("/{id}.png").into(),
+            kind: "image".into(),
+            state: "active".into(),
+            position,
+        }
+    }
+
+    #[test]
+    fn marker_is_owned_by_id_position_and_literal_unicode_stays_plain_text() {
+        let text = format!("literal {MARKER} 前{MARKER}後");
+        let at = format!("literal {MARKER} 前").len();
+        let attachments = vec![attachment("a", Some(at))];
+        let (content, ordered) = decode(&text, attachments.clone()).unwrap();
+        assert_eq!(content.text, format!("literal {MARKER} 前後"));
+        assert_eq!(content.positions, [at]);
+        assert_eq!(
+            ordered.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(),
+            ["a"]
+        );
+        let draft = DraftSnapshot {
+            text,
+            attachments,
+            cursor: at,
+            ..DraftSnapshot::default()
+        };
+        let saved = serde_json::to_string(&draft).unwrap();
+        let restored: DraftSnapshot = serde_json::from_str(&saved).unwrap();
+        assert_eq!(draft, restored);
+        assert_eq!(
+            decode(&restored.text, restored.attachments).unwrap().0.text,
+            content.text
+        );
+        assert!(decode("前", vec![attachment("a", Some(1))]).is_err());
+        assert!(
+            decode(
+                MARKER,
+                vec![attachment("a", Some(0)), attachment("b", Some(0))]
+            )
+            .is_err()
+        );
+        assert!(decode("normal", vec![attachment("a", Some(0))]).is_err());
+        assert!(
+            serde_json::from_value::<UiAttachment>(json!({
+                "id":"old","path":"/old","kind":"file","state":"ready"
+            }))
+            .is_err(),
+            "a missing position is not silently appended"
+        );
+        let pending: UiAttachment = serde_json::from_value(json!({
+            "id":"pending","path":"/pending","kind":"file","state":"ready","position":null
+        }))
+        .unwrap();
+        assert!(
+            pending.position.is_none(),
+            "unpositioned metadata is valid before marker placement"
+        );
+        assert!(
+            decode("text", vec![pending]).is_err(),
+            "sending requires owned markers"
+        );
+    }
+    #[test]
+    fn restore_uses_canonical_source_order_and_drops_only_explicitly_unselected_refs() {
+        let payload = json!({"role":"user","content":[
+            {"type":"input_text","text":format!("前{MARKER}")},
+            {"type":"attachment_ref","attachment_id":"b"},
+            {"type":"input_text","text":"中"},
+            {"type":"attachment_ref","attachment_id":"a"},
+            {"type":"input_text","text":"後"}
+        ]});
+        let records = vec![attachment("a", None), attachment("b", None)];
+        let (text, ordered) = restore(&payload, records.clone(), false).unwrap();
+        let (content, ordered) = decode(&text, ordered).unwrap();
+        assert_eq!(
+            content
+                .elements(&ordered.iter().map(|a| a.id.clone()).collect::<Vec<_>>())
+                .unwrap(),
+            payload["content"].as_array().unwrap().clone()
+        );
+        let mut selected = records.clone();
+        selected[0].state = "excluded".into();
+        assert_eq!(
+            restore(&payload, selected, true)
+                .unwrap()
+                .1
+                .iter()
+                .map(|a| a.id.as_str())
+                .collect::<Vec<_>>(),
+            ["b"]
+        );
+        assert!(restore(&payload, vec![attachment("b", None)], false).is_err());
+        assert!(
+            restore(
+                &payload,
+                vec![attachment("b", None), attachment("b", None)],
+                false
+            )
+            .is_err()
+        );
+    }
+}
