@@ -1,0 +1,298 @@
+use crate::tui_attached_fixture::{finish_bridge, fixture, run_attached_fixture};
+use crate::{
+    client_operation::ClientOperation, protocol::ApiError,
+    shared::content_filter::ContentFilterFacts,
+};
+use shellboy_protocol::draft::{DraftSnapshot, ViewAnchor};
+use shellboy_tui::{ui_action::UiAction, ui_update::UiUpdate};
+
+fn save(text: &str, revision: u64) -> UiAction<ClientOperation> {
+    UiAction::SaveDraft {
+        thread_id: "thread".into(),
+        draft: DraftSnapshot {
+            text: text.into(),
+            revision,
+            ..DraftSnapshot::default()
+        },
+        anchor: ViewAnchor::default(),
+        follow: true,
+    }
+}
+
+fn drain(updates: &std::sync::mpsc::Receiver<UiUpdate<ApiError, ContentFilterFacts>>) {
+    while updates.try_recv().is_ok() {}
+}
+
+// These tests assert eventual cleanup, not the UI's shutdown grace. Await the
+// task directly while draining its bounded update channel, instead of keeping
+// a test runtime busy with yield_now polling during filesystem/IPC shutdown.
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn saturated_queue_quit_persists_prior_send_and_latest_snapshot_without_starting_management_waits()
+ {
+    use crate::protocol::{Command, WaitArgs, WaitCondition};
+    let (root, owner, control, server) = fixture().await;
+    // This case exercises a fresh Run rather than explicit recovery of the seed.
+    control
+        .store
+        .database
+        .call(|db| {
+            db.execute("UPDATE turn SET state='stopped'", [])?;
+            db.execute("UPDATE run SET state='stopped'", [])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let (sender, receiver) =
+        shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(8);
+    sender
+        .try_send(UiAction::Send {
+            generation: 0,
+            selection_revision: 0,
+            snapshot: None,
+            draft_id: "accepted-send".into(),
+            revision: 1,
+            thread_id: Some("thread".into()),
+            cwd: root.path().into(),
+            text: "preserved queued message".into(),
+            attachments: vec![],
+            connection: None,
+            model: None,
+            effort: None,
+        })
+        .unwrap();
+    sender.try_send(save("older saved snapshot", 1)).unwrap();
+    for _ in 0..6 {
+        sender
+            .try_send(UiAction::Manage(Command::Wait(WaitArgs {
+                settlement_cursor: None,
+                conditions: vec![WaitCondition::RunEnded {
+                    run_id: "independent-run".into(),
+                }],
+                timeout_ms: 60000,
+            })))
+            .unwrap();
+    }
+    assert!(matches!(
+        sender.try_send(UiAction::RenderWidth { width: 20 }),
+        Err(tokio::sync::mpsc::error::TrySendError::Full(_))
+    ));
+    assert!(
+        sender
+            .try_send_batch(vec![save("latest quit snapshot", 2), UiAction::Quit])
+            .is_empty()
+    );
+    let (updates, incoming) = std::sync::mpsc::sync_channel(128);
+    let bridge = tokio::spawn(run_attached_fixture(
+        control,
+        receiver,
+        updates,
+        root.path().into(),
+        owner,
+        server,
+    ));
+    finish_bridge(bridge, &incoming).await;
+    let db = rusqlite::Connection::open(root.path().join("data/shellboy.db")).unwrap();
+    let count:i64=db.query_row("SELECT COUNT(*) FROM node WHERE kind='user' AND payload_json LIKE '%preserved queued message%'",[],|row|row.get(0)).unwrap();
+    assert_eq!(count, 1);
+    let body: String = db
+        .query_row(
+            "SELECT body_json FROM draft WHERE thread_id='thread' ORDER BY revision DESC LIMIT 1",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<DraftSnapshot>(&body).unwrap().text,
+        "latest quit snapshot"
+    );
+    let unexpected: i64 = db
+        .query_row(
+            "SELECT count(*) FROM operation_receipt o WHERE NOT EXISTS (
+             SELECT 1 FROM receipt r WHERE r.client_operation_id=o.operation_id
+         ) AND json_extract(o.result_ref_json,'$.result.accepted') IS NOT 1",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        unexpected, 0,
+        "only the accepted send and draft saves may have receipts"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn reserved_shutdown_choices_keep_the_existing_grace_wait_and_force_boundaries() {
+    let (sender, mut receiver) =
+        shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(1);
+    sender
+        .try_send(UiAction::RenderWidth { width: 20 })
+        .unwrap();
+    sender.try_send(UiAction::Quit).unwrap();
+    assert!(matches!(receiver.recv().await, Some(UiAction::Quit)));
+    // An early force is ignored just as it is on the ordinary receiver.
+    sender.try_send(UiAction::ForceQuit).unwrap();
+    let (updates, incoming) = std::sync::mpsc::sync_channel(128);
+    let shutdown = tokio::spawn(async move {
+        crate::frontend::wait_for_shutdown(
+            &mut receiver,
+            &updates,
+            std::time::Duration::from_millis(20),
+            std::future::pending(),
+        )
+        .await
+    });
+    async fn progress(
+        incoming: &std::sync::mpsc::Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
+        wanted: bool,
+    ) {
+        crate::test_watchdog::watchdog("progress", async{
+            loop {
+                while let Ok(update)=incoming.try_recv(){if matches!(update,UiUpdate::ShutdownProgress{force_available,..} if force_available==wanted){return;}}
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        }).await.unwrap();
+    }
+    progress(&incoming, true).await;
+    assert!(!shutdown.is_finished());
+    drain(&incoming);
+    sender.try_send(UiAction::WaitForShutdown).unwrap();
+    progress(&incoming, false).await;
+    assert!(!shutdown.is_finished());
+    progress(&incoming, true).await;
+    sender.try_send(UiAction::ForceQuit).unwrap();
+    let error = crate::test_watchdog::watchdog("progress", shutdown)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(error.details.unwrap()["forced_shutdown"], true);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn quit_preserves_rejected_inactive_and_active_drafts_at_saturated_admission() {
+    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+    let (root, owner, control, server) = fixture().await;
+    let mut ui = shellboy_tui::ui::UiState::<crate::tui_terminal::Native>::new(
+        &owner.loaded.config,
+        root.path().into(),
+    );
+    ui.select_thread("thread".into());
+    ui.insert("inactive latest 日本語", false);
+    let rejected = ui.select_thread("independent".into()).remove(0);
+    ui.insert("active latest 😀", false);
+    let (sender, receiver) =
+        shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(1);
+    sender
+        .try_send(UiAction::RenderWidth { width: 20 })
+        .unwrap();
+    ui.action_rejected(&sender.try_send(rejected).unwrap_err().into_inner());
+    let quit = ui.event(Event::Key(KeyEvent::new(
+        KeyCode::Char('q'),
+        KeyModifiers::CONTROL,
+    )));
+    assert_eq!(
+        quit.iter()
+            .filter(|a| matches!(a, UiAction::SaveDraft { .. }))
+            .count(),
+        2
+    );
+    assert!(sender.try_send_batch(quit).is_empty());
+    // A duplicate shutdown request cannot replace the accepted final snapshots.
+    assert!(
+        sender
+            .try_send_batch(vec![
+                save("must not replace accepted bundle", 99),
+                UiAction::Quit
+            ])
+            .is_empty()
+    );
+    let (updates, incoming) = std::sync::mpsc::sync_channel(128);
+    let bridge = tokio::spawn(run_attached_fixture(
+        control,
+        receiver,
+        updates,
+        root.path().into(),
+        owner,
+        server,
+    ));
+    finish_bridge(bridge, &incoming).await;
+    let db = rusqlite::Connection::open(root.path().join("data/shellboy.db")).unwrap();
+    for (thread, expected) in [
+        ("thread", "inactive latest 日本語"),
+        ("independent", "active latest 😀"),
+    ] {
+        let raw: String = db
+            .query_row(
+                "SELECT body_json FROM draft WHERE thread_id=?1",
+                [thread],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<DraftSnapshot>(&raw).unwrap().text,
+            expected
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn quit_before_initial_draft_restore_cannot_mask_an_existing_saved_draft() {
+    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+    let (root, owner, control, server) = fixture().await;
+    <crate::tui_terminal::Native as shellboy_tui::host::Host>::save_draft(
+        crate::tui_host::selected_owner(&control),
+        "thread".into(),
+        DraftSnapshot {
+            draft_id: "persisted".into(),
+            revision: 7,
+            text: "saved before startup".into(),
+            ..Default::default()
+        },
+        ViewAnchor::default(),
+        true,
+    )
+    .await
+    .unwrap();
+    let mut ui = shellboy_tui::ui::UiState::<crate::tui_terminal::Native>::new(
+        &owner.loaded.config,
+        root.path().into(),
+    );
+    ui.select_thread("thread".into()); // Deliberately do not deliver Thread restore yet.
+    let (sender, receiver) =
+        shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(1);
+    let quit = ui.event(Event::Key(KeyEvent::new(
+        KeyCode::Char('q'),
+        KeyModifiers::CONTROL,
+    )));
+    assert_eq!(
+        quit.iter()
+            .filter(|a| matches!(a, UiAction::SaveDraft { .. }))
+            .count(),
+        0
+    );
+    assert!(sender.try_send_batch(quit).is_empty());
+    let (updates, incoming) = std::sync::mpsc::sync_channel(128);
+    let bridge = tokio::spawn(run_attached_fixture(
+        control,
+        receiver,
+        updates,
+        root.path().into(),
+        owner,
+        server,
+    ));
+    finish_bridge(bridge, &incoming).await;
+    let db = rusqlite::Connection::open(root.path().join("data/shellboy.db")).unwrap();
+    let (count, raw): (i64, String) = db
+        .query_row(
+            "SELECT count(*),body_json FROM draft WHERE thread_id='thread'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(count, 1);
+    assert_eq!(
+        serde_json::from_str::<DraftSnapshot>(&raw).unwrap().text,
+        "saved before startup"
+    );
+}

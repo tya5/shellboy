@@ -71,6 +71,8 @@ mod tui_attached_preview_tests;
 mod tui_attached_recall_tests;
 #[cfg(test)]
 mod tui_attached_settings_tests;
+#[cfg(test)]
+mod tui_attached_shutdown_tests;
 mod tui_catalogue_text;
 pub mod tui_client;
 mod tui_client_operations;
