@@ -4,6 +4,7 @@ mod api;
 mod command;
 pub mod command_args;
 pub mod draft;
+pub mod event_reply;
 pub mod wire_defaults;
 pub use api::Api;
 pub use command::Command;
