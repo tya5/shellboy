@@ -1142,12 +1142,12 @@ mod read_stamping_tests {
             ),
             ..Default::default()
         };
-        streams::seal_node(&mut node);
+        crate::received_projection::seal_node(&mut node);
         let before = node.presentation.projection_stamp;
         let serialized = serde_json::to_value(&node).unwrap();
         node.presentation.read_revision = 901;
         node.presentation.body_evicted = true;
-        streams::seal_node(&mut node);
+        crate::received_projection::seal_node(&mut node);
         assert_eq!(node.presentation.projection_stamp, before);
         assert_eq!(serde_json::to_value(&node).unwrap(), serialized);
         let decoded: UiNode = serde_json::from_value(serialized).unwrap();

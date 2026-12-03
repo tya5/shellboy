@@ -321,8 +321,10 @@ mod tests {
 
     #[tokio::test]
     async fn oversized_paused_scope_is_rejected_before_any_owner_read() {
-        let root = tempfile::tempdir().unwrap();
-        let (owner, control, server) = served(&root).await;
+        use crate::ui::test_host::{Facts, TestHost};
+
+        let selected =
+            crate::selected_history::Owner::<TestHost>::new(std::path::Path::new("."), "fixture");
         let scope = ToolObservation {
             revision: 7,
             view_revision: 3,
@@ -333,12 +335,22 @@ mod tests {
                 })
                 .collect(),
         };
-        let observed = refresh(&control, &owner.loaded.data_dir, vec![], Some(scope)).await;
-        let error = observed.progress.unwrap().err().unwrap();
-        assert_eq!(error.code, ErrorCode::InputLimit);
-        assert!(observed.view.is_none());
-        server.shutdown().await.unwrap();
-        owner.shutdown().await.unwrap();
+        let error = read_current::<TestHost>(
+            &Facts::default(),
+            &selected,
+            "t",
+            80,
+            &[],
+            Some(scope),
+            CancellationToken::new(),
+        )
+        .await
+        .err()
+        .expect("scope must be rejected");
+        assert_eq!(
+            <TestHost as Host>::error_code(&error),
+            ErrorCode::InputLimit
+        );
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
