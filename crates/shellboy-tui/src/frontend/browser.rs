@@ -1,8 +1,8 @@
 //! Owner reads for visible browser tickets.
 use super::*;
-use shellboy_tui::browser_schedule::Ticket;
 #[cfg(test)]
-use shellboy_tui::browser_schedule::{Browser, LIMIT, PERIOD};
+use shellboy_tui::browser_schedule::Browser;
+use shellboy_tui::browser_schedule::Ticket;
 use std::collections::BTreeSet;
 
 pub(super) struct WatchDetailsBatch {
@@ -25,30 +25,33 @@ pub(super) fn read_tx(
     db: &rusqlite::Connection,
     ticket: &Ticket,
     allowed_scope: Option<(bool, Vec<String>)>,
+    detail_parent_ids: &[String],
 ) -> Result<RawObservation, crate::storage::StorageError> {
     use crate::control::db::thread_summary;
+    const LIMIT: usize = 128;
     if ticket.ids.len() > LIMIT
         || ticket.detail_ids.len() > LIMIT
-        || ticket.detail_parent_ids.len() > LIMIT
-        || ticket.known_requested_ids.len() > LIMIT
+        || detail_parent_ids.len() > LIMIT
     {
         return Err(ApiError::new(ErrorCode::InputLimit, "Browser scope exceeds128 IDs").into());
     }
-    let allowed = allowed_scope.or_else(|| ticket.cached_scope.clone());
-    if allowed.as_ref().is_some_and(|(_, ids)| ids.len() > 256) {
+    if allowed_scope
+        .as_ref()
+        .is_some_and(|(_, ids)| ids.len() > 256)
+    {
         return Err(ApiError::new(ErrorCode::InputLimit, "Browser lineage exceeds256 IDs").into());
     }
     let scoped = ticket.mode == BrowserMode::Watch && ticket.descendant_root.is_some();
     let permitted = |id: &String| {
         !scoped
-            || allowed.as_ref().is_some_and(|(available, ids)| {
+            || allowed_scope.as_ref().is_some_and(|(available, ids)| {
                 *available && ids.contains(id) && Some(id) != ticket.descendant_root.as_ref()
             })
     };
     let requested = ticket
         .ids
         .iter()
-        .filter(|id| permitted(id) || ticket.detail_parent_ids.contains(id))
+        .filter(|id| permitted(id) || detail_parent_ids.contains(id))
         .cloned()
         .collect::<Vec<_>>();
     // Watch still needs raw run/answer identities and titles for its Unit 2 enrichment.
@@ -72,7 +75,7 @@ pub(super) fn read_tx(
         // Watch observes the same Threads as List; only parent-title
         // dependencies outside the permitted scope are title-only.
         for row in &rows {
-            if ticket.detail_parent_ids.contains(&row.thread_id) && !permitted(&row.thread_id) {
+            if detail_parent_ids.contains(&row.thread_id) && !permitted(&row.thread_id) {
                 title_only.insert(row.thread_id.clone());
             }
         }
@@ -316,7 +319,7 @@ mod watch_tests {
             .unwrap();
         browser.changed("failed");
         let ticket = browser.take(tokio::time::Instant::now()).unwrap();
-        let raw = read_tx(&db, &ticket, None).unwrap();
+        let raw = read_tx(&db, &ticket, None, &[]).unwrap();
         let observation = prepare(raw, 1, 1);
         assert!(observation.details.is_none());
         let patch = observation.patch.unwrap();
@@ -344,7 +347,11 @@ mod watch_tests {
             browser.changed(id);
         }
         let ticket = browser.take(tokio::time::Instant::now()).unwrap();
-        let result = prepare(read_tx(&db, &ticket, None).unwrap(), 1, 1);
+        let result = prepare(
+            read_tx(&db, &ticket, None, &["parent".into()]).unwrap(),
+            1,
+            1,
+        );
         let patch = result.patch.unwrap();
         assert_eq!(
             patch
@@ -359,11 +366,15 @@ mod watch_tests {
         browser.adopt_patch(1, 1, &patch.rows, None);
         browser.complete(&ticket);
         browser.changed("stopped");
-        tokio::time::advance(PERIOD).await;
+        tokio::time::advance(Duration::from_millis(500)).await;
         let ticket = browser.take(tokio::time::Instant::now()).unwrap();
-        let patch = prepare(read_tx(&db, &ticket, None).unwrap(), 2, 1)
-            .patch
-            .unwrap();
+        let patch = prepare(
+            read_tx(&db, &ticket, None, &["parent".into()]).unwrap(),
+            2,
+            1,
+        )
+        .patch
+        .unwrap();
         assert_eq!(patch.rows[0].activity, ActivityPhase::Stopped);
     }
     #[test]
@@ -384,7 +395,7 @@ mod watch_tests {
             .unwrap();
         let now = tokio::time::Instant::now();
         let ticket = browser.take(now).unwrap();
-        let raw = read_tx(&db, &ticket, None).unwrap();
+        let raw = read_tx(&db, &ticket, None, &["parent".into()]).unwrap();
         let observation = prepare(raw, 1, 1);
         assert!(observation.patch.unwrap().excerpt.is_none());
         browser.complete(&ticket);
@@ -412,7 +423,7 @@ mod watch_tests {
                 vec!["parent".into()],
             )
             .unwrap();
-        let resumed=browser.take(now+PERIOD).expect("resuming refetches details even when an old completed delivery was discarded by the UI");
+        let resumed=browser.take(now+Duration::from_millis(500)).expect("resuming refetches details even when an old completed delivery was discarded by the UI");
         assert_eq!(resumed.detail_ids, ["child"]);
     }
     #[test]
@@ -422,7 +433,11 @@ mod watch_tests {
         observe(&mut browser, &["child"], &["parent"]);
         browser.changed("parent");
         let ticket = browser.take(tokio::time::Instant::now()).unwrap();
-        let observation = prepare(read_tx(&db, &ticket, None).unwrap(), 1, 1);
+        let observation = prepare(
+            read_tx(&db, &ticket, None, &["parent".into()]).unwrap(),
+            1,
+            1,
+        );
         let patch = observation.patch.unwrap();
         assert_eq!(patch.rows.len(), 1);
         assert_eq!(patch.rows[0].thread_id, "parent");
@@ -462,7 +477,13 @@ mod watch_tests {
         );
         let ticket = browser.take(tokio::time::Instant::now()).unwrap();
         let result = prepare(
-            read_tx(&db, &ticket, Some((true, vec!["child".into()]))).unwrap(),
+            read_tx(
+                &db,
+                &ticket,
+                Some((true, vec!["child".into()])),
+                &["parent".into()],
+            )
+            .unwrap(),
             1,
             1,
         );
@@ -494,9 +515,9 @@ mod watch_tests {
         browser.changed("child");
         let mut ticket = browser.take(tokio::time::Instant::now()).unwrap();
         ticket.ids = vec!["child".into(); 129];
-        assert!(read_tx(&db, &ticket, None).is_err());
+        assert!(read_tx(&db, &ticket, None, &[]).is_err());
         ticket.ids.clear();
-        let raw = read_tx(&db, &ticket, None).unwrap();
+        let raw = read_tx(&db, &ticket, None, &[]).unwrap();
         let result = prepare(raw, 1, 1);
         assert!(result.patch.is_none() && result.details.is_none());
     }
