@@ -17,6 +17,8 @@ pub enum ConfigSlashAction {
 
 pub trait Host: Sized {
     type ClientOperation;
+    type Clipboard: Send + Sync + ?Sized;
+    type CopyBackend: Send;
     type ContentFilterFacts: Default + PartialEq;
     type Config: Clone;
     type Diagnostics: Clone;
@@ -116,6 +118,22 @@ pub trait Host: Sized {
 
     fn ask_slash(argument: &str) -> Result<Command, String>;
     fn scheduled_work_slash(text: &str) -> Result<Command, String>;
+
+    fn file_prepare_timeout_ms(config: &Self::Config) -> u64;
+    fn copy_backend(config: &Self::Config) -> Self::CopyBackend;
+    fn capture_clipboard_png(
+        clipboard: &Self::Clipboard,
+        timeout_ms: u64,
+        cancel: tokio_util::sync::CancellationToken,
+    ) -> impl Future<Output = Result<Vec<u8>, Self::Error>> + Send;
+    fn copy_clipboard(
+        clipboard: &Self::Clipboard,
+        text: String,
+        backend: Self::CopyBackend,
+        max_bytes: usize,
+        timeout_ms: u64,
+        cancel: tokio_util::sync::CancellationToken,
+    ) -> impl Future<Output = Result<Option<Vec<u8>>, Self::Error>> + Send;
 
     fn save_draft(
         owner: crate::selected_history::Owner<'_, Self>,
