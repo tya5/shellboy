@@ -3362,7 +3362,7 @@ async fn refused_native_send_restores_the_exact_frozen_draft() {
 // admission and delivery injection. The client has no owner shutdown hooks.
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn run_injected_client(
-    actions: actions::ActionReceiver,
+    actions: shellboy_tui::action_channel::ActionReceiver<crate::client_operation::ClientOperation>,
     updates: super::BufferedUpdates,
     cwd: std::path::PathBuf,
     owner: &crate::app::DataOwner,
@@ -3396,7 +3396,9 @@ pub(super) async fn run_injected_client(
 
 pub(crate) async fn run_attached_fixture(
     control: std::sync::Arc<crate::control::Control>,
-    actions: impl Into<actions::ActionReceiver>,
+    actions: impl Into<
+        shellboy_tui::action_channel::ActionReceiver<crate::client_operation::ClientOperation>,
+    >,
     updates: std::sync::mpsc::SyncSender<UiUpdate<ApiError, ContentFilterFacts>>,
     cwd: std::path::PathBuf,
     owner: crate::app::DataOwner,
@@ -3419,7 +3421,9 @@ pub(crate) async fn run_attached_fixture(
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn run_injected_fixture(
     control: std::sync::Arc<crate::control::Control>,
-    actions: impl Into<actions::ActionReceiver>,
+    actions: impl Into<
+        shellboy_tui::action_channel::ActionReceiver<crate::client_operation::ClientOperation>,
+    >,
     updates: std::sync::mpsc::SyncSender<UiUpdate<ApiError, ContentFilterFacts>>,
     cwd: std::path::PathBuf,
     owner: crate::app::DataOwner,

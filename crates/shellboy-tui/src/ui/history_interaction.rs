@@ -1323,9 +1323,13 @@ mod tests {
     #[test]
     fn independent_operation_failure_remains_visible_during_recovery() {
         let mut ui = fixture();
-        ui.view_mut().activity.snapshot = Some(activity::ActivitySnapshot {
+        ui.view_mut().activity.snapshot = Some(shellboy_tui::activity_model::ActivitySnapshot::<
+            crate::shared::content_filter::ContentFilterFacts,
+        > {
             phase: activity::ActivityPhase::Recovery,
-            recovery: Some(activity::RecoverySnapshot {
+            recovery: Some(shellboy_tui::activity_model::RecoverySnapshot::<
+                crate::shared::content_filter::ContentFilterFacts,
+            > {
                 message: "Saved recovery fact".into(),
                 ..Default::default()
             }),

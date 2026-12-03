@@ -64,7 +64,9 @@ fn quota_summary_keeps_provider_reset_timestamp_window_and_raw_message() {
     use crate::shared::usage_limit::{LimitKind, UsageLimit};
     for kind in [LimitKind::UsageLimitReached, LimitKind::RateLimitRetryAfter] {
         for window in [None, Some(1), Some(60)] {
-            let recovery = RecoverySnapshot {
+            let recovery = shellboy_tui::activity_model::RecoverySnapshot::<
+                crate::shared::content_filter::ContentFilterFacts,
+            > {
                 message: "素文 provider error 🙂".into(),
                 usage_limit: Some(UsageLimit {
                     kind,
@@ -83,7 +85,9 @@ fn quota_summary_keeps_provider_reset_timestamp_window_and_raw_message() {
             assert_eq!(recovery, before);
         }
     }
-    let invalid = RecoverySnapshot {
+    let invalid = shellboy_tui::activity_model::RecoverySnapshot::<
+        crate::shared::content_filter::ContentFilterFacts,
+    > {
         usage_limit: Some(UsageLimit {
             kind: LimitKind::UsageLimitReached,
             resets_at: i64::MAX,
@@ -126,7 +130,9 @@ fn observed_age_and_unknown_saved_age_remain_distinct_in_both_languages() {
     let mut view = ActivityView::default();
     view.accept_at(
         1,
-        ActivitySnapshot {
+        shellboy_tui::activity_model::ActivitySnapshot::<
+            crate::shared::content_filter::ContentFilterFacts,
+        > {
             phase: ActivityPhase::Preparing,
             run_id: Some("r".into()),
             turn_id: Some("u".into()),
@@ -149,7 +155,9 @@ fn observed_age_and_unknown_saved_age_remain_distinct_in_both_languages() {
     assert_eq!(view.snapshot, before);
     view.accept_at(
         2,
-        ActivitySnapshot {
+        shellboy_tui::activity_model::ActivitySnapshot::<
+            crate::shared::content_filter::ContentFilterFacts,
+        > {
             phase: ActivityPhase::AwaitingModel,
             run_id: Some("r".into()),
             turn_id: Some("u".into()),
@@ -176,7 +184,9 @@ fn observed_age_and_unknown_saved_age_remain_distinct_in_both_languages() {
 
 #[test]
 fn recovery_diagnostics_have_complete_localized_text_and_keep_raw_messages() {
-    let stage = RecoverySnapshot {
+    let stage = shellboy_tui::activity_model::RecoverySnapshot::<
+        crate::shared::content_filter::ContentFilterFacts,
+    > {
         stage: RecoveryStage::ModelContextLimit
             .localized(UiLanguage::Ja)
             .to_owned(),
@@ -213,7 +223,9 @@ fn recovery_diagnostics_have_complete_localized_text_and_keep_raw_messages() {
         )
     );
 
-    let raw = RecoverySnapshot {
+    let raw = shellboy_tui::activity_model::RecoverySnapshot::<
+        crate::shared::content_filter::ContentFilterFacts,
+    > {
         message: "Provider response: use the supplied reset time".into(),
         ..Default::default()
     };

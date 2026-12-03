@@ -8,10 +8,7 @@ use shellboy::{
     app::DataOwner,
     control::Control,
     ipc::LocalServer,
-    ui::{
-        self, UiState,
-        activity::{ActivityPhase, ActivitySnapshot},
-    },
+    ui::{self, UiState, activity::ActivityPhase},
 };
 use shellboy_tui::ui_action::UiAction;
 use shellboy_tui::ui_update::UiUpdate;
@@ -85,7 +82,12 @@ fn enter(ui: &mut UiState) -> Vec<UiAction<ClientOperation>> {
         KeyModifiers::NONE,
     )))
 }
-fn deliver(sender: &ui::actions::ActionSender, actions: Vec<UiAction<ClientOperation>>) {
+fn deliver(
+    sender: &shellboy_tui::action_channel::ActionSender<
+        shellboy::client_operation::ClientOperation,
+    >,
+    actions: Vec<UiAction<ClientOperation>>,
+) {
     assert!(sender.try_send_batch(actions).is_empty());
 }
 // The real UI keeps consuming bounded updates while the model is in flight.
@@ -93,7 +95,9 @@ async fn request_with_ui(
     requests: &mut mpsc::Receiver<Request>,
     incoming: &Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
     ui: &mut UiState,
-    sender: &ui::actions::ActionSender,
+    sender: &shellboy_tui::action_channel::ActionSender<
+        shellboy::client_operation::ClientOperation,
+    >,
 ) -> Request {
     let mut recent = std::collections::VecDeque::new();
     let result = crate::test_watchdog::watchdog("request with ui", async {
@@ -124,9 +128,13 @@ async fn request_with_ui(
 async fn phase(
     incoming: &Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
     ui: &mut UiState,
-    sender: &ui::actions::ActionSender,
+    sender: &shellboy_tui::action_channel::ActionSender<
+        shellboy::client_operation::ClientOperation,
+    >,
     wanted: ActivityPhase,
-) -> ActivitySnapshot {
+) -> shellboy_tui::activity_model::ActivitySnapshot<
+    shellboy::shared::content_filter::ContentFilterFacts,
+> {
     crate::test_watchdog::watchdog("phase", async {
         loop {
             while let Ok(update) = incoming.try_recv() {

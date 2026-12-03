@@ -3,9 +3,12 @@ use shellboy_tui::ui_action::UiAction;
 use std::future::Future;
 use tokio::sync::mpsc;
 
-pub type ActionSender = shellboy_tui::action_channel::ActionSender<ClientOperation>;
-pub type ActionReceiver = shellboy_tui::action_channel::ActionReceiver<ClientOperation>;
-pub fn channel(capacity: usize) -> (ActionSender, ActionReceiver) {
+pub fn channel(
+    capacity: usize,
+) -> (
+    shellboy_tui::action_channel::ActionSender<crate::client_operation::ClientOperation>,
+    shellboy_tui::action_channel::ActionReceiver<crate::client_operation::ClientOperation>,
+) {
     shellboy_tui::action_channel::channel(capacity)
 }
 
@@ -13,7 +16,9 @@ pub fn channel(capacity: usize) -> (ActionSender, ActionReceiver) {
 pub trait ActionStream {
     fn next_action(&mut self) -> impl Future<Output = Option<UiAction<ClientOperation>>> + Send;
 }
-impl ActionStream for ActionReceiver {
+impl ActionStream
+    for shellboy_tui::action_channel::ActionReceiver<crate::client_operation::ClientOperation>
+{
     fn next_action(&mut self) -> impl Future<Output = Option<UiAction<ClientOperation>>> + Send {
         self.recv()
     }

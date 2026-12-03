@@ -173,7 +173,9 @@ fn displayed_values_clip_on_graphemes_in_terminal_cells_without_changing_source(
 }
 
 fn test_recovery_lines(
-    snapshot: &super::super::activity::ActivitySnapshot,
+    snapshot: &shellboy_tui::activity_model::ActivitySnapshot<
+        crate::shared::content_filter::ContentFilterFacts,
+    >,
     language: UiLanguage,
     width: u16,
     height: u16,
@@ -189,13 +191,16 @@ fn test_recovery_lines(
 
 #[test]
 fn recovery_keeps_unique_saved_guidance_after_typed_facts() {
-    use crate::ui::activity::{ActivitySnapshot, RecoverySnapshot};
     for language in [UiLanguage::En, UiLanguage::Ja] {
         let localized = crate::presentation::content_filter::compact_actions(language);
         let unique = "Remove relevant tool output before retrying.";
-        let snapshot = ActivitySnapshot {
+        let snapshot = shellboy_tui::activity_model::ActivitySnapshot::<
+            crate::shared::content_filter::ContentFilterFacts,
+        > {
             phase: crate::activity::ActivityPhase::Recovery,
-            recovery: Some(RecoverySnapshot {
+            recovery: Some(shellboy_tui::activity_model::RecoverySnapshot::<
+                crate::shared::content_filter::ContentFilterFacts,
+            > {
                 message: "Saved provider reason".into(),
                 content_filter: Some(
                     crate::shared::content_filter::ContentFilterFacts::from_response(
@@ -220,12 +225,16 @@ fn recovery_keeps_unique_saved_guidance_after_typed_facts() {
 #[test]
 fn recovery_detail_localizes_only_generated_facts() {
     use crate::ui::activity::{
-        ActivitySnapshot, ContextReductionSummary, RecoverySnapshot, RecoveryStage,
-        RecoveryStageDetails, saved_recovery_reason_unavailable,
+        ContextReductionSummary, RecoveryStage, RecoveryStageDetails,
+        saved_recovery_reason_unavailable,
     };
-    let snapshot = ActivitySnapshot {
+    let snapshot = shellboy_tui::activity_model::ActivitySnapshot::<
+        crate::shared::content_filter::ContentFilterFacts,
+    > {
         phase: crate::activity::ActivityPhase::Recovery,
-        recovery: Some(RecoverySnapshot {
+        recovery: Some(shellboy_tui::activity_model::RecoverySnapshot::<
+            crate::shared::content_filter::ContentFilterFacts,
+        > {
             stage: RecoveryStage::ModelContextLimit
                 .localized(UiLanguage::Ja)
                 .into(),
@@ -253,7 +262,9 @@ fn recovery_detail_localizes_only_generated_facts() {
     fallback_recovery.stage = "recovery".into();
     fallback_recovery.stage_kind = None;
     fallback_recovery.stage_details = None;
-    let fallback_only = ActivitySnapshot {
+    let fallback_only = shellboy_tui::activity_model::ActivitySnapshot::<
+        crate::shared::content_filter::ContentFilterFacts,
+    > {
         phase: crate::activity::ActivityPhase::Recovery,
         recovery: Some(fallback_recovery),
         ..Default::default()
@@ -278,9 +289,13 @@ fn recovery_detail_localizes_only_generated_facts() {
     assert!(japanese_detail.contains("保存された復旧理由を詳細で確認してください"));
     assert!(japanese.contains("自動縮小済み"));
 
-    let source = ActivitySnapshot {
+    let source = shellboy_tui::activity_model::ActivitySnapshot::<
+        crate::shared::content_filter::ContentFilterFacts,
+    > {
         phase: crate::activity::ActivityPhase::Recovery,
-        recovery: Some(RecoverySnapshot {
+        recovery: Some(shellboy_tui::activity_model::RecoverySnapshot::<
+            crate::shared::content_filter::ContentFilterFacts,
+        > {
             stage: "raw saved stage".into(),
             message: "Provider response: use the supplied reset time".into(),
             ..Default::default()
@@ -319,7 +334,9 @@ fn recovery_banner(ui: &mut UiState) {
         generation: ui.view().generation,
         epoch: 1,
         observed_at: std::time::Instant::now(),
-        snapshot: super::super::activity::ActivitySnapshot {
+        snapshot: shellboy_tui::activity_model::ActivitySnapshot::<
+            crate::shared::content_filter::ContentFilterFacts,
+        > {
             phase: crate::activity::ActivityPhase::Recovery,
             run_id: Some("fixture-run".into()),
             context_reduction: Some(super::super::activity::ContextReductionSummary {
@@ -328,7 +345,9 @@ fn recovery_banner(ui: &mut UiState) {
                 spilled_groups: 3,
                 omitted_items: 7,
             }),
-            recovery: Some(super::super::activity::RecoverySnapshot {
+            recovery: Some(shellboy_tui::activity_model::RecoverySnapshot::<
+                crate::shared::content_filter::ContentFilterFacts,
+            > {
                 stage_kind: Some(super::super::activity::RecoveryStage::ModelRequest),
                 stage_details: Some(super::super::activity::RecoveryStageDetails {
                     retries: json!(12),
@@ -542,7 +561,9 @@ fn activity_fixture(
     quota: bool,
 ) {
     history(ui, Vec::new());
-    let mut snapshot = super::super::activity::ActivitySnapshot {
+    let mut snapshot = shellboy_tui::activity_model::ActivitySnapshot::<
+        crate::shared::content_filter::ContentFilterFacts,
+    > {
         phase,
         run_id: Some("fixture-run".into()),
         turn_id: Some("fixture-turn".into()),
@@ -567,7 +588,9 @@ fn activity_fixture(
         });
     }
     if quota {
-        snapshot.recovery = Some(super::super::activity::RecoverySnapshot {
+        snapshot.recovery = Some(shellboy_tui::activity_model::RecoverySnapshot::<
+            crate::shared::content_filter::ContentFilterFacts,
+        > {
             stage: "request".into(),
             message: "Synthetic limit".into(),
             usage_limit: Some(crate::shared::usage_limit::UsageLimit {
@@ -740,16 +763,19 @@ fn resumed_saved_failure_count_and_raw_reason_survive_provenance_in_both_languag
 
 #[test]
 fn content_filter_banner_keeps_provider_category_and_recovery_actions_in_both_languages() {
-    use crate::ui::activity::{ActivitySnapshot, RecoverySnapshot};
     let facts = crate::shared::content_filter::ContentFilterFacts::from_response(&json!({
         "incomplete_details":{"reason":"content_filter"},
         "content_filter_results":{"protected_material_code":{"filtered":true,"detected":true}}
     }));
     for language in [UiLanguage::En, UiLanguage::Ja] {
         for width in [80, 120] {
-            let snapshot = ActivitySnapshot {
+            let snapshot = shellboy_tui::activity_model::ActivitySnapshot::<
+                crate::shared::content_filter::ContentFilterFacts,
+            > {
                 phase: crate::activity::ActivityPhase::Recovery,
-                recovery: Some(RecoverySnapshot {
+                recovery: Some(shellboy_tui::activity_model::RecoverySnapshot::<
+                    crate::shared::content_filter::ContentFilterFacts,
+                > {
                     content_filter: Some(facts.clone()),
                     ..Default::default()
                 }),

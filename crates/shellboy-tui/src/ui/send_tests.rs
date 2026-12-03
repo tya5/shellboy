@@ -155,7 +155,9 @@ fn preparing(ui: &mut UiState) {
         thread_id: "t".into(),
         generation: ui.view().generation,
         epoch: 1,
-        snapshot: activity::ActivitySnapshot {
+        snapshot: shellboy_tui::activity_model::ActivitySnapshot::<
+            crate::shared::content_filter::ContentFilterFacts,
+        > {
             phase: activity::ActivityPhase::Preparing,
             run_id: Some("r".into()),
             turn_id: Some("u".into()),
@@ -321,10 +323,13 @@ fn completed_send_with_a_bound_source_outside_the_history_window_is_no_longer_bu
 fn recovery_stays_static_when_a_new_send_is_pending() {
     let mut ui = ui_in(crate::shared::startup::UiLanguage::Ja);
     let _ = send(&mut ui, "resume request");
-    ui.active_view_mut().activity.snapshot = Some(activity::ActivitySnapshot {
-        phase: activity::ActivityPhase::Recovery,
-        ..Default::default()
-    });
+    ui.active_view_mut().activity.snapshot =
+        Some(shellboy_tui::activity_model::ActivitySnapshot::<
+            crate::shared::content_filter::ContentFilterFacts,
+        > {
+            phase: activity::ActivityPhase::Recovery,
+            ..Default::default()
+        });
     assert!(footer(&ui).contains("復旧待ち"));
     assert!(footer(&ui).contains("送信受付中"));
     ui.animation_tick(Instant::now());
@@ -381,7 +386,9 @@ fn send_progress_does_not_become_a_stale_operation_notice() {
         generation,
         epoch: 1,
         observed_at: Instant::now(),
-        snapshot: activity::ActivitySnapshot {
+        snapshot: shellboy_tui::activity_model::ActivitySnapshot::<
+            crate::shared::content_filter::ContentFilterFacts,
+        > {
             phase: activity::ActivityPhase::Completed,
             ..Default::default()
         },
@@ -427,7 +434,9 @@ fn unknown_activity_is_not_displayed_as_known_idle() {
         generation,
         epoch: 1,
         observed_at: Instant::now(),
-        snapshot: activity::ActivitySnapshot {
+        snapshot: shellboy_tui::activity_model::ActivitySnapshot::<
+            crate::shared::content_filter::ContentFilterFacts,
+        > {
             phase: activity::ActivityPhase::Idle,
             ..Default::default()
         },

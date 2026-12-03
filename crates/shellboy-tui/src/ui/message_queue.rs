@@ -1034,11 +1034,14 @@ mod tests {
     fn escape_dismisses_queue_before_interrupting_exact_turn_and_ctrl_c_stops_run() {
         let mut ui = ui();
         ui.select_thread("thread".into());
-        ui.active_view_mut().activity.snapshot = Some(activity::ActivitySnapshot {
-            turn_id: Some("turn".into()),
-            turn_in_progress: true,
-            ..Default::default()
-        });
+        ui.active_view_mut().activity.snapshot =
+            Some(shellboy_tui::activity_model::ActivitySnapshot::<
+                crate::shared::content_filter::ContentFilterFacts,
+            > {
+                turn_id: Some("turn".into()),
+                turn_in_progress: true,
+                ..Default::default()
+            });
         ui.slash("/queue");
         assert!(ui.event(key(KeyCode::Esc, KeyModifiers::NONE)).is_empty());
         assert!(

@@ -3813,7 +3813,7 @@ fn saved_thread_recovery_status_shows_message_without_serialized_error_fields() 
 #[test]
 fn recovery_reason_survives_transient_results_and_retry_targets_the_current_run() {
     use shellboy::presentation::PresentationField;
-    use shellboy::ui::activity::{ActivityPhase, ActivitySnapshot, RecoverySnapshot};
+    use shellboy::ui::activity::ActivityPhase;
     let mut config = Config::default();
     config.ui.language = shellboy::shared::startup::UiLanguage::Ja;
     let mut ui = UiState::new(&config, cwd());
@@ -3825,11 +3825,15 @@ fn recovery_reason_survives_transient_results_and_retry_targets_the_current_run(
         generation,
         epoch: 1,
         observed_at: std::time::Instant::now(),
-        snapshot: ActivitySnapshot {
+        snapshot: shellboy_tui::activity_model::ActivitySnapshot::<
+            shellboy::shared::content_filter::ContentFilterFacts,
+        > {
             run_id: Some("current-recovery-run".into()),
             turn_id: Some("current-turn".into()),
             phase: ActivityPhase::Recovery,
-            recovery: Some(RecoverySnapshot {
+            recovery: Some(shellboy_tui::activity_model::RecoverySnapshot::<
+                shellboy::shared::content_filter::ContentFilterFacts,
+            > {
                 stage: "モデル要求".into(),
                 message: "fixture failure".into(),
                 pending_messages: 1,
@@ -3883,7 +3887,7 @@ fn recovery_reason_survives_transient_results_and_retry_targets_the_current_run(
 
 #[test]
 fn stopped_recovery_keeps_the_original_reason_and_requires_a_new_explicit_choice() {
-    use shellboy::ui::activity::{ActivityPhase, ActivitySnapshot, RecoverySnapshot};
+    use shellboy::ui::activity::ActivityPhase;
     let mut config = Config::default();
     config.ui.language = shellboy::shared::startup::UiLanguage::Ja;
     let mut ui = UiState::new(&config, cwd());
@@ -3893,10 +3897,14 @@ fn stopped_recovery_keeps_the_original_reason_and_requires_a_new_explicit_choice
         generation: ui.view().generation,
         epoch: 1,
         observed_at: std::time::Instant::now(),
-        snapshot: ActivitySnapshot {
+        snapshot: shellboy_tui::activity_model::ActivitySnapshot::<
+            shellboy::shared::content_filter::ContentFilterFacts,
+        > {
             run_id: Some("stopped-run".into()),
             phase: ActivityPhase::Stopped,
-            recovery: Some(RecoverySnapshot {
+            recovery: Some(shellboy_tui::activity_model::RecoverySnapshot::<
+                shellboy::shared::content_filter::ContentFilterFacts,
+            > {
                 stage: "処理（段階の記録なし）".into(),
                 message: "original failure".into(),
                 stop_reason: Some("explicit_stop".into()),
