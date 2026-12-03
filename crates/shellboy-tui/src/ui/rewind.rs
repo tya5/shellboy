@@ -421,7 +421,7 @@ mod tests {
 
     #[test]
     fn the_rewind_key_conflicts_with_no_binding_in_the_history_focus() {
-        use key_hints::{Action, Context};
+        use shellboy_tui::{key_hints::Context, key_vocabulary::Action};
         // Every action offered with a request selected has its own binding,
         // and none is one of the fixed navigation keys of that focus.
         let mut seen = std::collections::BTreeSet::new();

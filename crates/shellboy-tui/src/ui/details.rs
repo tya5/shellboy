@@ -1,6 +1,5 @@
 //! Transient selected-node detail navigation; canonical viewport/draft stay unchanged.
 use super::i18n::local;
-use super::key_hints::Action;
 use super::popup::Item as ListItem;
 use super::theme;
 use super::{ThreadView, popup};
@@ -15,6 +14,7 @@ use ratatui::{
 };
 use shellboy_protocol::history_reply::HistoryBody;
 use shellboy_tui::history_node::UiNode;
+use shellboy_tui::key_vocabulary::Action;
 use shellboy_tui::presentation::{PresentationField, PresentationKind};
 use shellboy_tui::ui_action::UiAction;
 use shellboy_tui::ui_update::DetailSourceSnapshot;
@@ -1150,7 +1150,7 @@ impl Details {
             };
         }
         self.sync_node(view);
-        let code = super::key_hints::readonly_key(key).code;
+        let code = shellboy_tui::key_vocabulary::readonly_key(key).code;
         match code {
             KeyCode::Esc => return Outcome::Close,
             code if Action::Refresh.matches(code) && !matches!(self.mode, Mode::Original) => {

@@ -61,7 +61,9 @@ mod branches;
 mod held_input;
 #[cfg(test)]
 mod input;
-mod key_hints;
+use shellboy_tui::key_hints;
+#[cfg(test)]
+mod key_hint_tests;
 mod lifecycle;
 mod management;
 mod message_queue;
@@ -5524,9 +5526,14 @@ fn draw_status(frame: &mut Frame<'_>, area: Rect, state: &UiState) {
             text_width::glyphs::separator()
         )));
     }
-    let hints = state
-        .key_hints
-        .text(state.hint_context(), area.width, &state.config);
+    let config = &state.config.ui;
+    let hints = state.key_hints.text(
+        state.hint_context(),
+        area.width,
+        config.language,
+        &config.send_key,
+        &config.newline_keys,
+    );
     let context = state.live_context_bar();
     let lines = chrome::footer_lines(
         view,
@@ -9488,5 +9495,72 @@ mod command_diagnostics_screen_tests {
             }
         }
         i18n::verify_screen(configure, expected);
+    }
+}
+
+impl UiState {
+    pub(super) fn hint_context(&self) -> key_hints::Context {
+        use key_hints::Context;
+        use overlay::Overlay;
+        match self.top_overlay() {
+            Some(Overlay::Shutdown) => Context::Shutdown,
+            Some(Overlay::Confirmation) => Context::Confirmation,
+            Some(Overlay::Selection) => Context::Selection,
+            Some(Overlay::Help) => Context::Help,
+            Some(Overlay::Details) => self.details.as_ref().unwrap().hint_context(),
+            Some(Overlay::Management) => Context::Management,
+            Some(Overlay::Operations) => self.operations.as_ref().unwrap().hint_context(),
+            Some(_) => Context::Popup,
+            None if self.view().items.active => match self.view().items.focus.as_ref() {
+                Some(ItemKey::NoticeGroup(_)) => Context::HistoryNoticeGroup,
+                Some(ItemKey::Node(id))
+                    if self.view().nodes().iter().any(|node| {
+                        node.node_id == *id
+                            && node.presentation.kind
+                                == shellboy_tui::presentation::PresentationKind::Event
+                            && node.presentation.fields.iter().any(|field| {
+                                matches!(
+                                    field.key.as_str(),
+                                    "/ui_notice/execution_id"
+                                        | "/payload/execution_id"
+                                        | "/ui_notice/thread_id"
+                                        | "/payload/thread_id"
+                                        | "/ui_notice/unavailable"
+                                )
+                            })
+                    }) =>
+                {
+                    Context::HistoryNotice
+                }
+                Some(ItemKey::Node(id))
+                    if self
+                        .view()
+                        .nodes()
+                        .iter()
+                        .any(|node| node.node_id == *id && node.role == "user") =>
+                {
+                    Context::HistoryRequest
+                }
+                _ => Context::History,
+            },
+            None if self.view().live_work.region.active => Context::LiveWork,
+            None if self.view().held_input.active => Context::HeldInput,
+            None if self.has_completions() => Context::Completion,
+            None if self
+                .view()
+                .activity
+                .snapshot
+                .as_ref()
+                .is_some_and(|s| s.turn_in_progress && s.turn_id.is_some())
+                && self.view().thread_id.is_some() =>
+            {
+                Context::Running
+            }
+            None if self.view().draft.text.is_empty() && self.rewind_undo_available() => {
+                Context::EmptyUndo
+            }
+            None if self.view().draft.text.is_empty() => Context::Empty,
+            None => Context::Typing,
+        }
     }
 }

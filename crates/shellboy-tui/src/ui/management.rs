@@ -657,7 +657,7 @@ impl ManagementPopup {
             .max(1)
     }
     pub(super) fn key(&mut self, key: KeyEvent, page: u16, thread_id: Option<String>) -> Outcome {
-        let key = key_hints::readonly_key(key);
+        let key = shellboy_tui::key_vocabulary::readonly_key(key);
         if key.code == KeyCode::Char('n')
             && key.modifiers.is_empty()
             && self
