@@ -1,4 +1,5 @@
 //! Bounded saved source facts for presentation, never inferred from rendered roles.
+#[cfg(test)]
 use crate::ui::UiNode;
 #[cfg(test)]
 use crate::{
@@ -7,6 +8,9 @@ use crate::{
 };
 #[cfg(test)]
 use rusqlite::{Connection, params};
+pub(super) use shellboy_tui::source_projection::apply_pinned;
+#[cfg(test)]
+use shellboy_tui::source_projection::apply_reply;
 
 #[cfg(test)]
 struct Metadata {
@@ -33,47 +37,6 @@ fn apply(nodes: &mut [UiNode], facts: &SourceFacts) {
             node,
             raw.reply_state.as_deref(),
             raw.reply_excerpt.as_deref(),
-        );
-    }
-}
-
-fn apply_reply(node: &mut UiNode, state: Option<&str>, excerpt: Option<&str>) {
-    use crate::presentation::ReplyState;
-    node.presentation.reply_state = match state {
-        Some("pending") => Some(ReplyState::Pending),
-        Some("replied") => Some(ReplyState::Replied),
-        Some("ignored") => Some(ReplyState::Ignored),
-        Some("cancelled") => Some(ReplyState::Cancelled),
-        Some("recipient_deleted") => Some(ReplyState::RecipientDeleted),
-        _ => None,
-    };
-    node.presentation.reply_excerpt = excerpt.map(|v| {
-        crate::presentation::sanitize_plain(v, 0)
-            .0
-            .replace(['\n', '\r'], " ")
-            .chars()
-            .take(512)
-            .collect()
-    });
-    node.presentation.bound_metadata();
-}
-
-pub(super) fn apply_pinned(nodes: &mut [UiNode], facts: &[crate::protocol::HistoryWindowSource]) {
-    for node in nodes {
-        let Some(fact) = facts.iter().find(|fact| fact.node_id == node.node_id) else {
-            continue;
-        };
-        node.presentation.created_at.clone_from(&fact.created_at);
-        node.presentation.input_source = fact.relationship;
-        node.presentation.input_sender_label = fact
-            .sender
-            .label
-            .clone()
-            .filter(|label| !label.trim().is_empty());
-        apply_reply(
-            node,
-            fact.reply_state.as_deref(),
-            fact.reply_excerpt.as_deref(),
         );
     }
 }

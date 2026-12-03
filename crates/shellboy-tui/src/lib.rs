@@ -71,3 +71,8 @@ pub mod lifecycle;
 
 #[path = "frontend/inspection_external.rs"]
 pub mod inspection_external;
+
+#[path = "ui/history_node.rs"]
+pub mod history_node;
+#[path = "frontend/source_projection.rs"]
+pub mod source_projection;
