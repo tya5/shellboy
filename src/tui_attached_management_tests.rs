@@ -92,7 +92,9 @@ async fn an_already_queued_management_result_stays_durable_but_cannot_reopen_a_c
     crate::tui_attached_fixture::finish_bridge(bridge, &incoming).await;
 }
 
-use crate::tui_attached_fixture::{fixture, unbound_fixture};
+use crate::tui_attached_fixture::{
+    finish_bridge, fixture, fixture_with_language, run_injected_fixture, unbound_fixture,
+};
 
 fn admission_error(
     admission: Result<
@@ -498,4 +500,300 @@ async fn recurring_management_reads_are_instance_fenced_without_fallback() {
     server.shutdown().await.unwrap();
     control.shutdown().await.unwrap();
     owner.shutdown().await.unwrap();
+}
+
+use crate::{
+    client_operation::ClientOperation, protocol::ApiError,
+    shared::content_filter::ContentFilterFacts,
+};
+use shellboy_tui::management_state::ManagementContext;
+
+fn drain(updates: &std::sync::mpsc::Receiver<UiUpdate<ApiError, ContentFilterFacts>>) {
+    while updates.try_recv().is_ok() {}
+}
+
+// These tests assert eventual cleanup, not the UI's shutdown grace. Await the
+// task directly while draining its bounded update channel, instead of keeping
+// a test runtime busy with yield_now polling during filesystem/IPC shutdown.
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn slash_queue_rejection_and_domain_error_recover_input_but_success_releases_it() {
+    let (root, owner, control, server) = fixture().await;
+    let (sender, receiver) =
+        shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(16);
+    let (updates, incoming) = std::sync::mpsc::sync_channel(128);
+    let slots = std::sync::Arc::new(tokio::sync::Semaphore::new(1));
+    let mut saturation = Some(slots.clone().acquire_owned().await.unwrap());
+    let bridge = tokio::spawn(run_injected_fixture(
+        control.clone(),
+        receiver,
+        updates,
+        root.path().into(),
+        owner,
+        server,
+        std::sync::Arc::new(crate::attachments::clipboard::ClipboardAdapter::new().unwrap()),
+        slots.clone(),
+    ));
+    for (command, successful) in [
+        ("/compact".to_owned(), false),
+        ("/fork missing-node".into(), false),
+        (format!("/cwd {}", root.path().display()), true),
+    ] {
+        let mut ui =
+            UiState::<crate::tui_terminal::Native>::new(&control.store.config, root.path().into());
+        ui.select_thread("thread".into());
+        ui.insert(&command, false);
+        let actions = ui.event(Event::Key(KeyEvent::new(
+            KeyCode::Enter,
+            KeyModifiers::NONE,
+        )));
+        let UiAction::SubmittedCommand { submission, .. } = &actions[0] else {
+            panic!("{actions:?}")
+        };
+        let revision = submission.revision;
+        sender.try_send(actions[0].clone()).unwrap();
+        let outcome = crate::test_watchdog::watchdog(
+            "slash queue rejection and domain error recover input but success releases it",
+            async {
+                loop {
+                    while let Ok(update) = incoming.try_recv() {
+                        if let UiUpdate::CommandOutcome { submission, result } = update {
+                            assert_eq!(result.is_ok(), successful, "{command}: {result:?}");
+                            return UiUpdate::CommandOutcome { submission, result };
+                        }
+                    }
+                    tokio::task::yield_now().await;
+                }
+            },
+        )
+        .await
+        .unwrap();
+        ui.apply(outcome);
+        if successful {
+            assert!(ui.view().draft.text.is_empty());
+            assert!(!ui.view().pending.contains_key(&revision));
+        } else {
+            assert_eq!(ui.view().draft.text, command);
+            assert_eq!(
+                ui.view().pending[&revision].status,
+                shellboy_tui::ui_update::ReceiptStatus::Failed
+            );
+        }
+        // First rejection is deterministic frontend admission, not a core reply.
+        // The following operations enter the real dispatcher with a free slot.
+        if command == "/compact" {
+            drop(saturation.take());
+        }
+        crate::test_watchdog::watchdog(
+            "slash queue rejection and domain error recover input but success releases it",
+            async {
+                while slots.available_permits() == 0 {
+                    drain(&incoming);
+                    tokio::task::yield_now().await;
+                }
+            },
+        )
+        .await
+        .unwrap();
+    }
+    sender.try_send(UiAction::Quit).unwrap();
+    finish_bridge(bridge, &incoming).await;
+}
+
+struct UnusedClipboard;
+impl crate::frontend::ClipboardBackend for UnusedClipboard {
+    fn capture(
+        &self,
+        _: u64,
+        _: tokio_util::sync::CancellationToken,
+    ) -> crate::frontend::ClipboardFuture<'_, crate::attachments::clipboard::ClipboardPixels> {
+        panic!("management fixtures must not access the host clipboard")
+    }
+    fn copy(
+        &self,
+        _: String,
+        _: crate::config::CopyBackend,
+        _: usize,
+        _: u64,
+        _: tokio_util::sync::CancellationToken,
+    ) -> crate::frontend::ClipboardFuture<'_, crate::attachments::clipboard::CopyOutcome> {
+        panic!("management fixtures must not access the host clipboard")
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stale_mutation_report_retains_authoritative_outcome_on_its_ui_owner() {
+    use crate::protocol::*;
+    fn request(
+        ui: &mut UiState<crate::tui_terminal::Native>,
+    ) -> (ManagementContext, UiAction<ClientOperation>) {
+        fn context(action: &UiAction<ClientOperation>) -> ManagementContext {
+            match action {
+                UiAction::SubmittedCommand { action, .. } => context(action),
+                UiAction::ManagementIntent { context, .. } => context.clone(),
+                _ => panic!("expected scoped command"),
+            }
+        }
+        ui.insert("/status", false);
+        let action = ui
+            .event(Event::Key(KeyEvent::new(
+                KeyCode::Enter,
+                KeyModifiers::NONE,
+            )))
+            .remove(0);
+        (context(&action), action)
+    }
+    for (command, success, stop) in [
+        (
+            Command::ThreadDelete(ThreadDeleteArgs {
+                preview_marker: None,
+                thread_id: "deletable".into(),
+                descendants: false,
+            }),
+            true,
+            false,
+        ),
+        (
+            Command::ThreadDelete(ThreadDeleteArgs {
+                preview_marker: None,
+                thread_id: "missing".into(),
+                descendants: false,
+            }),
+            false,
+            false,
+        ),
+        (
+            Command::RunStop(crate::protocol::RunStopTarget::exact("target-run".into())),
+            true,
+            true,
+        ),
+        (
+            Command::StorageCollect(StorageArgs {
+                category: Some(StorageCategory::Raw),
+            }),
+            true,
+            false,
+        ),
+    ] {
+        let (root, owner, control, server) = fixture_with_language("ja").await;
+        owner.db.call(|db| {
+            db.execute("UPDATE thread SET updated_at='2026-01-01T00:00:00Z'", [])?;
+            db.execute("UPDATE run SET created_at='2026-01-01T00:00:00Z'", [])?;
+            db.execute("UPDATE turn SET created_at='2026-01-01T00:00:00Z'", [])?;
+            db.execute("INSERT INTO thread(id,title,cwd,agents_path,profile_id,model_id,updated_at) SELECT 'deletable','delete',cwd,agents_path,profile_id,model_id,updated_at FROM thread WHERE id='thread'", [])?;
+            Ok(())
+        }).await.unwrap();
+        let mut ui =
+            UiState::<crate::tui_terminal::Native>::new(&control.store.config, root.path().into());
+        ui.select_thread("thread".into());
+        let (old, _) = request(&mut ui);
+        ui.event(Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)));
+        let (_, latest) = request(&mut ui);
+        let (sender, receiver) =
+            shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(16);
+        let (updates, incoming) = std::sync::mpsc::sync_channel(128);
+        let slots = std::sync::Arc::new(tokio::sync::Semaphore::new(2));
+        // Both requests occupy their worker slot before the DB gate opens. No
+        // time-based scheduling assumption can let the old report win the epoch.
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let db = owner.db.clone();
+        let gate = tokio::spawn(async move {
+            db.call(move |_| {
+                started_tx.send(()).unwrap();
+                release_rx.recv().unwrap();
+                Ok(())
+            })
+            .await
+            .unwrap();
+        });
+        started_rx.await.unwrap();
+        let bridge = tokio::spawn(run_injected_fixture(
+            control.clone(),
+            receiver,
+            updates,
+            root.path().into(),
+            owner,
+            server,
+            std::sync::Arc::new(UnusedClipboard),
+            slots.clone(),
+        ));
+        sender
+            .try_send(UiAction::ManagementIntent {
+                context: old,
+                action: Box::new(UiAction::Manage(command)),
+            })
+            .unwrap();
+        sender.try_send(latest).unwrap();
+        crate::test_watchdog::watchdog("context", async {
+            while slots.available_permits() != 0 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        release_tx.send(()).unwrap();
+        gate.await.unwrap();
+        let mut notices = Vec::new();
+        let mut reports = Vec::new();
+        crate::test_watchdog::watchdog("context", async {
+            loop {
+                while let Ok(update) = incoming.try_recv() {
+                    match &update {
+                        UiUpdate::Status {
+                            thread_id: Some(thread),
+                            text,
+                        } if text.contains("照会ID") => {
+                            assert_eq!(
+                                thread, "thread",
+                                "notification owner must not become the referenced target"
+                            );
+                            notices.push(text.clone());
+                        }
+                        UiUpdate::ScopedManagement { update, .. } => {
+                            if let UiUpdate::StructuredManagement { title, .. } = update.as_ref() {
+                                reports.push(title.clone());
+                            }
+                        }
+                        _ => {}
+                    }
+                    ui.apply(update);
+                }
+                if !notices.is_empty() && !reports.is_empty() && slots.available_permits() == 2 {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            reports,
+            ["作業 | 状態一覧"],
+            "the stale report body is never emitted"
+        );
+        assert_eq!(notices.len(), 1);
+        let (id, response): (String, String) = control.store.database.call(|db| {
+            Ok(db.query_row("SELECT operation_id,result_ref_json FROM operation_receipt WHERE result_ref_json IS NOT NULL", [], |r| Ok((r.get(0)?, r.get(1)?)))?)
+        }).await.unwrap();
+        let response: serde_json::Value = serde_json::from_str(&response).unwrap();
+        assert_eq!(response["error"].is_null(), success, "{response}");
+        assert_eq!(response["result"].is_null(), !success, "{response}");
+        assert!(notices[0].ends_with(&id), "{}", notices[0]);
+        assert!(notices[0].starts_with(if stop {
+            "停止要求を受け付けました"
+        } else if success {
+            "受付結果: 成功"
+        } else {
+            "受付結果: 失敗"
+        }));
+        assert_eq!(
+            ui.view().status,
+            notices[0],
+            "new read reports must not consume the outcome notice"
+        );
+        assert_eq!(ui.management.as_ref().unwrap().title, "作業 | 状態一覧");
+        sender.try_send(UiAction::Quit).unwrap();
+        finish_bridge(bridge, &incoming).await;
+    }
 }
