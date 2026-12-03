@@ -84,8 +84,8 @@ impl super::UiState {
             }
             Outcome::Fork { thread_id, node_id } => {
                 self.branches = None;
-                vec![UiAction::Command(crate::protocol::Command::ThreadFork(
-                    crate::protocol::ThreadForkArgs {
+                vec![UiAction::Command(shellboy_protocol::Command::ThreadFork(
+                    shellboy_protocol::command_args::ThreadForkArgs {
                         agents: None,
                         thread_id,
                         node_id,

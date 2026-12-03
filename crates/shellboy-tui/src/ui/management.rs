@@ -16,7 +16,7 @@ pub(super) enum ManagementMode {
 const COVERAGE_CURSOR: &str = "/coverage_window/next_cursor";
 /// The Index view reads status together with one coverage window.
 pub(super) fn index_status(args: IndexArgs) -> Command {
-    Command::IndexStatus(crate::protocol::IndexStatusArgs {
+    Command::IndexStatus(shellboy_protocol::command_args::IndexStatusArgs {
         coverage: true,
         ..args.into()
     })
@@ -941,7 +941,7 @@ impl ManagementPopup {
                             AttachmentListArgs {
                                 attachment_ids: None,
                                 thread_id: Some(thread_id),
-                                limit: crate::protocol::DEFAULT_LIST_LIMIT,
+                                limit: shellboy_protocol::DEFAULT_LIST_LIMIT,
                                 cursor: None,
                             },
                         ))]

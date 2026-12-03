@@ -280,7 +280,7 @@ impl UiState {
             scroll: 0,
         });
         vec![UiAction::Manage(Command::MessageGet(
-            crate::protocol::MessageTarget {
+            shellboy_protocol::command_args::MessageTarget {
                 source_thread_id: None,
                 message_id: id,
             },
