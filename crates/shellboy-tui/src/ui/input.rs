@@ -160,7 +160,7 @@ mod tests {
         // This assertion exercises the rich palette deliberately. The host may
         // set NO_COLOR/TERM=dumb; never mutate process-wide environment in tests.
         let palette = super::super::theme::Palette::from_capabilities(
-            crate::config::PaletteMode::Dark,
+            shellboy_protocol::startup::PaletteMode::Dark,
             false,
             true,
         );

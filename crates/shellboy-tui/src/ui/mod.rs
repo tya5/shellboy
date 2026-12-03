@@ -106,18 +106,6 @@ use shellboy_tui::terminal_session::{
     UiExitReason, output_closed, set_mouse_capture, write_requests,
 };
 pub(crate) use shellboy_tui::theme;
-pub(crate) fn detect_palette(choice: crate::config::PaletteMode) -> theme::Palette {
-    let no_color = std::env::var_os("NO_COLOR").is_some_and(|value| !value.is_empty());
-    let term = std::env::var("TERM")
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    let color = std::env::var("COLORTERM")
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    let rich = term != "dumb"
-        && (term.contains("256color") || matches!(color.as_str(), "truecolor" | "24bit"));
-    theme::Palette::from_capabilities(choice, no_color, rich)
-}
 
 mod thread_deletion;
 mod threads;
@@ -602,7 +590,7 @@ impl UiState {
         self.thread_browser.generation()
     }
     pub fn new(config: &Config, cwd: PathBuf) -> Self {
-        let palette = detect_palette(config.ui.palette);
+        let palette = crate::tui_host::detect_palette(config.ui.palette);
         let mut view = ThreadView::new(config, cwd.clone());
         view.palette = palette;
         let active = view.draft.draft_id.clone();
@@ -9310,8 +9298,8 @@ mod band_extent_tests {
     fn header_background_is_full_width_but_both_text_edges_are_blank() {
         for width in [80, 81, 140] {
             for mode in [
-                crate::config::PaletteMode::Dark,
-                crate::config::PaletteMode::Light,
+                shellboy_protocol::startup::PaletteMode::Dark,
+                shellboy_protocol::startup::PaletteMode::Light,
             ] {
                 for plain in [false, true] {
                     let mut state = UiState::new(&Config::default(), PathBuf::from("/fixture"));
@@ -9343,8 +9331,8 @@ mod band_extent_tests {
     fn a_short_continuation_and_a_later_plain_row_own_their_last_cells() {
         for width in [80, 81, 140] {
             for mode in [
-                crate::config::PaletteMode::Dark,
-                crate::config::PaletteMode::Light,
+                shellboy_protocol::startup::PaletteMode::Dark,
+                shellboy_protocol::startup::PaletteMode::Light,
             ] {
                 let mut view = ThreadView::new(&Config::default(), PathBuf::from("/fixture"));
                 view.palette = theme::Palette::from_capabilities(mode, false, true);

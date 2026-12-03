@@ -627,7 +627,7 @@ pub enum CopyBackend {
     Os,
     Osc52,
 }
-pub use shellboy_protocol::startup::PaletteMode;
+use shellboy_protocol::startup::PaletteMode;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ProgramStatus {
@@ -1124,7 +1124,8 @@ mod spill_policy_tests {
 
 #[cfg(test)]
 mod palette_tests {
-    use super::{Config, PaletteMode};
+    use super::Config;
+    use shellboy_protocol::startup::PaletteMode;
     #[test]
     fn palette_config_defaults_and_strict_variants_match() {
         assert_eq!(Config::default().ui.palette, PaletteMode::Dark);
