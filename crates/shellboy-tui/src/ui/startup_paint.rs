@@ -45,7 +45,27 @@ impl Frames {
             drawn: None,
         }
     }
-    pub fn advance(
+    pub fn refresh(
+        &mut self,
+        session: &mut crate::terminal_session::Session,
+        progress: StartupProgress,
+        mut screen: Paint<'_>,
+        palette: impl Fn() -> theme::Palette,
+    ) -> std::io::Result<()> {
+        screen.language = progress.language;
+        screen.motion = progress.motion;
+        screen.elapsed_seconds = self.start.elapsed().as_secs();
+        screen.migration = progress.migration;
+        let (blink_dim, tick) = self.advance(progress, palette(), screen.error.is_some());
+        screen.blink_dim = blink_dim;
+        self.draw_if_changed(session, progress.stage, tick, screen, palette)
+    }
+    pub fn observe_input(&mut self, capabilities_changed: bool, event: Option<&Event>) {
+        if capabilities_changed || matches!(event, Some(Event::Resize(..))) {
+            self.drawn = None;
+        }
+    }
+    fn advance(
         &mut self,
         progress: StartupProgress,
         palette: theme::Palette,
@@ -69,7 +89,7 @@ impl Frames {
 
         (self.animation.blink_dim(now), tick)
     }
-    pub fn draw_if_changed(
+    fn draw_if_changed(
         &mut self,
         session: &mut crate::terminal_session::Session,
         stage: StartupStage,
@@ -86,9 +106,6 @@ impl Frames {
             self.drawn = Some(signature);
         }
         Ok(())
-    }
-    pub fn invalidate(&mut self) {
-        self.drawn = None;
     }
 }
 fn signature(stage: StartupStage, tick: usize, screen: &Paint<'_>) -> Signature {
