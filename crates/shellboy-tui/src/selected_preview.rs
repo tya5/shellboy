@@ -132,7 +132,7 @@ pub fn normalize_page(page: &mut PreviewPage, budget: usize) {
     page.stdout = normalize(&page.stdout, budget.saturating_sub(page.stderr.len()));
 }
 
-pub fn from_native_tail<H: Host>(
+fn from_native_tail<H: Host>(
     execution: &str,
     output: ShellOutput,
     limit: usize,
@@ -169,6 +169,69 @@ pub fn from_native_tail<H: Host>(
     }
     normalize_page(&mut page, limit);
     Ok(page)
+}
+
+#[derive(Clone, Debug)]
+pub struct LiveOutputPreview {
+    pub stdout: String,
+    pub stderr: String,
+    pub decode_uncertain: bool,
+    pub skipped: bool,
+    pub complete: bool,
+}
+
+pub async fn live_output<H: Host>(
+    owner: &Owner<'_, H>,
+    thread: &str,
+    execution: &str,
+) -> Result<LiveOutputPreview, String>
+where
+    H::Error: std::fmt::Display,
+{
+    use shellboy_protocol::{
+        command_args::{ExecutionTarget, ShellReadOwner},
+        shell_reply::ShellDetails,
+        states::ShellState,
+    };
+    const LIMIT: usize = 4096;
+    let shell: ShellDetails = owner
+        .call(Command::ShellGet(ExecutionTarget {
+            execution_id: execution.to_owned(),
+        }))
+        .await
+        .map_err(|error| error.to_string())?;
+    let run_id = shell
+        .run_id
+        .filter(|_| shell.execution_id == *execution && shell.thread_id.as_deref() == Some(thread))
+        .ok_or_else(|| "Live output owner changed".to_owned())?;
+    let output: ShellOutput = owner
+        .call(Command::ShellRead(ShellReadArgs {
+            execution_id: execution.to_owned(),
+            expected_owner: Some(ShellReadOwner {
+                thread_id: thread.to_owned(),
+                run_id,
+            }),
+            tail: true,
+            segments: true,
+            cursor: None,
+            encoding: None,
+            limit_bytes: LIMIT as u32,
+        }))
+        .await
+        .map_err(|error| error.to_string())?;
+    let terminal = matches!(
+        shell.state,
+        ShellState::Exited | ShellState::Failed | ShellState::Stopped
+    );
+    let page = from_native_tail::<H>(execution, output, LIMIT, terminal)
+        .map_err(|error| error.to_string())?;
+    Ok(LiveOutputPreview {
+        stdout: page.stdout,
+        stderr: page.stderr,
+        decode_uncertain: page.decode_uncertain || page.decode_errors,
+        skipped: page.skipped,
+        complete: page.terminal && page.output_complete,
+    })
 }
 
 #[cfg(test)]
