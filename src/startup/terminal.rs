@@ -1,7 +1,7 @@
 //! Owner readiness and termination around the one-shot TUI startup screen.
 use crate::protocol::{ApiError, ErrorCode};
 use crate::shared::startup::UiLanguage;
-use crate::ui::TerminalSession;
+use crate::tui_terminal::TerminalSession;
 use crossterm::event::Event;
 #[cfg(test)]
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
