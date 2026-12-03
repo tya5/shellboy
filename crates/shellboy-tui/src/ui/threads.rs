@@ -3346,9 +3346,10 @@ fn japanese_browser() -> ThreadBrowser {
 
 #[cfg(test)]
 fn japanese_config() -> Facts {
-    let mut config = Facts::default();
-    config.language = UiLanguage::Ja;
-    config
+    Facts {
+        language: UiLanguage::Ja,
+        ..Default::default()
+    }
 }
 
 #[cfg(test)]
@@ -6016,8 +6017,10 @@ mod archive_tests {
             (UiLanguage::En, "Archive outcome unknown"),
             (UiLanguage::Ja, "結果は未確認"),
         ] {
-            let mut config = Facts::default();
-            config.language = language;
+            let config = Facts {
+                language,
+                ..Default::default()
+            };
             let mut ui = crate::ui::UiState::<TestHost>::new(&config, std::path::PathBuf::new());
             // A committed archive can leave the list empty before the lost reply is reported.
             ui.thread_browser = opened(language, vec![]);
@@ -7239,8 +7242,10 @@ mod language_tests {
             for width in [80, 120] {
                 for language in [UiLanguage::En, UiLanguage::Ja] {
                     for watch in [false, true] {
-                        let mut config = Facts::default();
-                        config.language = language;
+                        let config = Facts {
+                            language,
+                            ..Default::default()
+                        };
                         let mut ui = UiState::<TestHost>::new(&config, std::path::PathBuf::new());
                         populate(&mut ui, watch);
                         let mut terminal = Terminal::new(TestBackend::new(width, 30)).unwrap();

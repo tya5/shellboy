@@ -353,8 +353,10 @@ fn recovery_banner(ui: &mut UiState<TestHost>) {
 #[test]
 fn recovery_reason_and_actions_are_drawn_on_a_short_narrow_terminal() {
     for language in [UiLanguage::En, UiLanguage::Ja] {
-        let mut config = Facts::default();
-        config.language = language;
+        let config = Facts {
+            language,
+            ..Default::default()
+        };
         let mut ui = UiState::<TestHost>::new(&config, std::path::PathBuf::new());
         recovery_banner(&mut ui);
         for height in [10, 12] {

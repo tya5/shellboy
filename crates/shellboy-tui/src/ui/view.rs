@@ -2136,8 +2136,10 @@ mod owner_tests {
 
     #[test]
     fn language_follows_config_for_new_views_and_separates_render_caches() {
-        let mut config = Facts::default();
-        config.language = shellboy_protocol::startup::UiLanguage::Ja;
+        let config = Facts {
+            language: shellboy_protocol::startup::UiLanguage::Ja,
+            ..Default::default()
+        };
         let mut state = UiState::<TestHost>::new(&config, std::env::temp_dir());
         assert_eq!(
             state.view().language,
@@ -3461,8 +3463,10 @@ mod received_tests {
                 "New conversation",
             ),
         ] {
-            let mut config = Facts::default();
-            config.language = language;
+            let config = Facts {
+                language,
+                ..Default::default()
+            };
             let ui = UiState::<TestHost>::new(&config, std::env::temp_dir());
             assert_eq!(ui.view().title, title);
             assert!(ui.view().thread_id.is_none());
@@ -3484,8 +3488,10 @@ mod received_tests {
                         "Interrupted response",
                     ),
                 ] {
-                    let mut config = Facts::default();
-                    config.language = language;
+                    let config = Facts {
+                        language,
+                        ..Default::default()
+                    };
                     let mut ui = UiState::<TestHost>::new(&config, std::env::temp_dir());
                     ui.view_mut().nodes.push(UiNode {
                         node_id: "attempt-raw".into(),
@@ -3521,8 +3527,10 @@ mod received_tests {
 
     #[test]
     fn terminal_failure_keeps_visible_paid_text_and_fresh_generations_own_saved_previews() {
-        let mut config = Facts::default();
-        config.language = shellboy_protocol::startup::UiLanguage::Ja;
+        let config = Facts {
+            language: shellboy_protocol::startup::UiLanguage::Ja,
+            ..Default::default()
+        };
         let mut ui = UiState::<TestHost>::new(&config, std::env::temp_dir());
         ui.select_thread("t".into());
         let generation = ui.view().generation;

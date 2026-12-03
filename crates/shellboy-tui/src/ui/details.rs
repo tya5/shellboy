@@ -1799,8 +1799,10 @@ mod tests {
     use crossterm::event::KeyModifiers;
     use ratatui::{Terminal, backend::TestBackend};
     fn state() -> UiState<TestHost> {
-        let mut config = Facts::default();
-        config.language = UiLanguage::Ja;
+        let config = Facts {
+            language: UiLanguage::Ja,
+            ..Default::default()
+        };
         let mut ui = UiState::<TestHost>::new(&config, std::env::temp_dir());
         ui.select_thread("anonymous".into());
         *ui.view_mut().nodes_mut_for_test() = vec![UiNode {
@@ -2116,8 +2118,10 @@ mod tests {
 
     #[test]
     fn rejected_link_action_exits_loading_with_an_actionable_error() {
-        let mut config = Facts::default();
-        config.language = UiLanguage::Ja;
+        let config = Facts {
+            language: UiLanguage::Ja,
+            ..Default::default()
+        };
         let mut ui = UiState::<TestHost>::new(&config, std::env::temp_dir());
         ui.select_thread("t".into());
         let mut details = Details::for_node(ui.view(), "source".into(), true);

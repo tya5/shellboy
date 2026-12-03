@@ -573,7 +573,7 @@ impl<H: Host> UiState<H> {
                     }
                     operations::Outcome::Execute(command) => {
                         self.operations = None;
-                        self.execute_operation(command)
+                        self.execute_operation(*command)
                     }
                     operations::Outcome::Client(operation) => {
                         self.operations = None;

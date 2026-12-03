@@ -8,8 +8,10 @@ use std::time::Instant;
 #[test]
 fn disabled_bell_is_silent_and_global_notification_keeps_ui_state() {
     for enabled in [false, true] {
-        let mut config = Facts::default();
-        config.bell = enabled;
+        let config = Facts {
+            bell: enabled,
+            ..Default::default()
+        };
         let mut ui = UiState::<TestHost>::new(&config, std::env::temp_dir());
         ui.insert("keep draft", false);
         ui.selection_mode = true;

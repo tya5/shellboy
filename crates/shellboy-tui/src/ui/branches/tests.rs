@@ -1,9 +1,7 @@
-#[path = "../../branch_panel/test_facts.rs"]
-mod test_facts;
+use crate::branch_panel::test_facts::{key, sample};
 use crate::ui_action::UiAction;
 use crate::ui_update::UiUpdate;
 use crossterm::event::KeyCode;
-use test_facts::{key, sample};
 
 use crate::ui::UiState;
 use crate::ui::test_host::{Facts, TestHost};

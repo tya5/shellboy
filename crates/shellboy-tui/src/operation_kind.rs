@@ -200,7 +200,7 @@ impl Context {
 
 /// The existing typed operations produced on form submission.
 pub enum FormSubmission<C> {
-    Owner(shellboy_protocol::Command),
+    Owner(Box<shellboy_protocol::Command>),
     Client(C),
 }
 

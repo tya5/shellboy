@@ -763,8 +763,10 @@ mod tests {
     use crate::ui::test_host::{Facts, TestHost};
     use ratatui::{Terminal, backend::TestBackend};
     fn fixture() -> UiState<TestHost> {
-        let mut config = Facts::default();
-        config.language = shellboy_protocol::startup::UiLanguage::Ja;
+        let config = Facts {
+            language: shellboy_protocol::startup::UiLanguage::Ja,
+            ..Default::default()
+        };
         let mut ui = UiState::<TestHost>::new(&config, std::env::temp_dir());
         ui.select_thread("thread".into());
         ui.apply(UiUpdate::History {
@@ -1064,8 +1066,10 @@ mod tests {
 
     fn branch_ui(language: shellboy_protocol::startup::UiLanguage) -> UiState<TestHost> {
         use crate::presentation::branch_marker::{Alt, BranchMarker};
-        let mut config = Facts::default();
-        config.language = language;
+        let config = Facts {
+            language,
+            ..Default::default()
+        };
         let mut ui = UiState::<TestHost>::new(&config, std::env::temp_dir());
         ui.select_thread("thread".into());
         let alt = |id: &str, text: &str| Alt {

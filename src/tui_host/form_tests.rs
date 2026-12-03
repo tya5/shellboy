@@ -47,7 +47,7 @@ impl OwnerInput {
 
     fn command(&self, cwd: &Path) -> Result<Command, String> {
         match self.invocation(cwd)? {
-            FormSubmission::Owner(command) => Ok(command),
+            FormSubmission::Owner(command) => Ok(*command),
             FormSubmission::Client(_) => panic!("expected an owner command"),
         }
     }

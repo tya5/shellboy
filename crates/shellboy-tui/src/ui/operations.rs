@@ -189,7 +189,7 @@ struct Form<H: Host> {
 pub(super) enum Outcome<C> {
     None,
     Close,
-    Execute(Command),
+    Execute(Box<Command>),
     Client(C),
 }
 impl<H: Host> Operations<H> {

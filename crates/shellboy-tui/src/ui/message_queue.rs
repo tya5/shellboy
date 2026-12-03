@@ -937,8 +937,10 @@ mod tests {
     #[test]
     fn only_the_configured_composer_send_key_submits() {
         for normal in ["Enter", "Ctrl+Enter"] {
-            let mut config = Facts::default();
-            config.send_key = normal.into();
+            let config = Facts {
+                send_key: normal.into(),
+                ..Default::default()
+            };
             let mut ui = UiState::<TestHost>::new(&config, std::env::temp_dir());
             ui.insert("ordinary", false);
             let _ = ui.event(key(KeyCode::Char('x'), KeyModifiers::CONTROL));
@@ -1396,8 +1398,10 @@ mod language_tests {
             crate::ui::text_width::set_terminal_width(observed);
             for width in [80, 120] {
                 for language in [UiLanguage::En, UiLanguage::Ja] {
-                    let mut config = Facts::default();
-                    config.language = language;
+                    let config = Facts {
+                        language,
+                        ..Default::default()
+                    };
                     let mut ui = UiState::<TestHost>::new(&config, PathBuf::new());
                     long_pending(&mut ui);
                     let before = ui.view().pending_messages.clone();
@@ -1468,8 +1472,10 @@ mod language_tests {
     #[test]
     fn locale_does_not_expand_the_captured_cancellation_scope() {
         for language in [UiLanguage::En, UiLanguage::Ja] {
-            let mut config = Facts::default();
-            config.language = language;
+            let config = Facts {
+                language,
+                ..Default::default()
+            };
             let mut ui = UiState::<TestHost>::new(&config, PathBuf::new());
             ui.select_thread("thread-id".into());
             pending(&mut ui);

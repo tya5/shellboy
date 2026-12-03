@@ -1,10 +1,10 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use serde_json::{Value, json};
 
-pub(super) fn key(code: KeyCode) -> KeyEvent {
+pub(crate) fn key(code: KeyCode) -> KeyEvent {
     KeyEvent::new(code, KeyModifiers::NONE)
 }
-pub(super) fn item(
+pub(crate) fn item(
     id: &str,
     parent: Option<&str>,
     state: &str,
@@ -27,11 +27,11 @@ pub(super) fn item(
         "size": {"path_nodes": nodes, "nodes_after_divergence": point.map(|_| 3), "bytes": null},
     })
 }
-pub(super) fn page(items: Vec<Value>, next: Option<&str>) -> Value {
+pub(crate) fn page(items: Vec<Value>, next: Option<&str>) -> Value {
     json!({"items": items, "next_cursor": next, "family_truncated": false, "ancestors_truncated": false})
 }
 /// Root with two divergence points; the first holds two branches, one with a child.
-pub(super) fn sample() -> Value {
+pub(crate) fn sample() -> Value {
     page(
         vec![
             item("r", None, "current", None, "make CI pass", 38),

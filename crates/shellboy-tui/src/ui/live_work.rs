@@ -1001,9 +1001,10 @@ mod tests {
         view
     }
     fn japanese_config() -> Facts {
-        let mut config = Facts::default();
-        config.language = UiLanguage::Ja;
-        config
+        Facts {
+            language: UiLanguage::Ja,
+            ..Default::default()
+        }
     }
 
     use super::*;
@@ -1931,8 +1932,10 @@ mod tests {
     fn work_heading_shows_clocks_and_footer_falls_back_when_hidden() {
         for language in [UiLanguage::Ja, UiLanguage::En] {
             let at = Instant::now();
-            let mut config = Facts::default();
-            config.language = language;
+            let config = Facts {
+                language,
+                ..Default::default()
+            };
             let mut ui = UiState::<TestHost>::new(&config, PathBuf::from("/"));
             ui.select_thread("thread".into());
             set_work(&mut ui, Some(snapshot(at)), 1, at);
@@ -1970,8 +1973,10 @@ mod tests {
         // completed is its owned shell. Nothing here asserts a wall-clock bound.
         for language in [UiLanguage::En, UiLanguage::Ja] {
             let at = Instant::now();
-            let mut config = Facts::default();
-            config.language = language;
+            let config = Facts {
+                language,
+                ..Default::default()
+            };
             let mut ui = UiState::<TestHost>::new(&config, PathBuf::from("/"));
             ui.select_thread("thread".into());
             let mut work = snapshot(at);

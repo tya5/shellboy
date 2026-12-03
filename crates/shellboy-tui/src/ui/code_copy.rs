@@ -579,8 +579,10 @@ mod language_tests {
     #[test]
     fn language_projection_keeps_exact_copy_actions_and_owner_fences() {
         for language in [UiLanguage::En, UiLanguage::Ja] {
-            let mut config = Facts::default();
-            config.language = language;
+            let config = Facts {
+                language,
+                ..Default::default()
+            };
             let mut ui = UiState::<TestHost>::new(&config, PathBuf::new());
             listed(&mut ui);
             let mut terminal =

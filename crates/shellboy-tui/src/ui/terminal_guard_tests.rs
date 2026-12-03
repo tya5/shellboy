@@ -1,5 +1,4 @@
-#[path = "../../../../tests/support/deadline.rs"]
-mod deadline;
+use super::deadline;
 
 use crossterm::event::{
     KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,

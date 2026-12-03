@@ -646,4 +646,6 @@ fn emit(
 }
 
 #[cfg(test)]
+pub(crate) mod test_facts;
+#[cfg(test)]
 mod tests;
