@@ -2,8 +2,6 @@
 //! Saved elapsed bases are independent of the UI-observed Turn clock.
 use super::*;
 #[cfg(test)]
-use crate::client_operation::ClientOperation;
-#[cfg(test)]
 use crate::region::fit;
 use crate::region::{RegionHit, RegionState};
 use crate::ui::text_width::glyphs;
@@ -1002,13 +1000,14 @@ mod tests {
         view.set_language(UiLanguage::Ja);
         view
     }
-    fn japanese_config() -> Config {
-        let mut config = Config::default();
-        config.ui.language = UiLanguage::Ja;
+    fn japanese_config() -> Facts {
+        let mut config = Facts::default();
+        config.language = UiLanguage::Ja;
         config
     }
 
     use super::*;
+    use crate::ui::test_host::{Facts, TestHost};
     #[test]
     fn capped_counts_and_overflow_are_explicit_lower_bounds() {
         let mut data = snapshot(Instant::now());
@@ -1092,16 +1091,14 @@ mod tests {
             ],
         }
     }
-    fn ui(at: Instant) -> UiState {
-        let mut ui = UiState::new(&japanese_config(), PathBuf::from("/"));
+    fn ui(at: Instant) -> UiState<TestHost> {
+        let mut ui = UiState::<TestHost>::new(&japanese_config(), PathBuf::from("/"));
         ui.select_thread("thread".into());
         ui.apply(UiUpdate::Activity {
             thread_id: "thread".into(),
             generation: ui.view().generation,
             epoch: 1,
-            snapshot: crate::activity_model::ActivitySnapshot::<
-                crate::shared::content_filter::ContentFilterFacts,
-            > {
+            snapshot: crate::activity_model::ActivitySnapshot::<()> {
                 run_id: Some("owner".into()),
                 turn_id: Some("answered-turn".into()),
                 phase: shellboy_protocol::activity::ActivityPhase::Background,
@@ -1119,7 +1116,7 @@ mod tests {
         for language in [UiLanguage::En, UiLanguage::Ja] {
             let at = Instant::now();
             let mut ui = ui(at);
-            ui.config.ui.language = language;
+            ui.config.language = language;
             ui.view_mut().live_work.set_area(Rect::new(0, 0, 100, 10));
             ui.view_mut().live_work.region.active = true;
             ui.view_mut().live_work.region.selected = Some(LiveWorkTarget::Shell {
@@ -1151,16 +1148,14 @@ mod tests {
     fn configured_cap_applies_to_ui_and_counts_hidden_rows() {
         let at = Instant::now();
         let mut config = japanese_config();
-        config.ui.live_work_rows = 1;
-        let mut ui = UiState::new(&config, PathBuf::from("/"));
+        config.live_work_rows = 1;
+        let mut ui = UiState::<TestHost>::new(&config, PathBuf::from("/"));
         ui.select_thread("thread".into());
         ui.apply(UiUpdate::Activity {
             thread_id: "thread".into(),
             generation: ui.view().generation,
             epoch: 1,
-            snapshot: crate::activity_model::ActivitySnapshot::<
-                crate::shared::content_filter::ContentFilterFacts,
-            > {
+            snapshot: crate::activity_model::ActivitySnapshot::<()> {
                 run_id: Some("owner".into()),
                 phase: shellboy_protocol::activity::ActivityPhase::Background,
                 live_work: Some(snapshot(at)),
@@ -1254,8 +1249,8 @@ mod tests {
             (MotionMode::On, true, 0),
         ] {
             let mut config = japanese_config();
-            config.ui.motion = motion;
-            let mut ui = UiState::new(&config, PathBuf::from("/"));
+            config.motion = motion;
+            let mut ui = UiState::<TestHost>::new(&config, PathBuf::from("/"));
             ui.palette = theme::Palette::from_capabilities(PaletteMode::Dark, no_color, true);
             ui.select_thread("thread".into());
             // A child row alone has no ticking seconds: only the blink can move.
@@ -1266,9 +1261,7 @@ mod tests {
                 thread_id: "thread".into(),
                 generation: ui.view().generation,
                 epoch: 1,
-                snapshot: crate::activity_model::ActivitySnapshot::<
-                    crate::shared::content_filter::ContentFilterFacts,
-                > {
+                snapshot: crate::activity_model::ActivitySnapshot::<()> {
                     run_id: Some("owner".into()),
                     phase: shellboy_protocol::activity::ActivityPhase::Background,
                     live_work: Some(work),
@@ -1333,8 +1326,8 @@ mod tests {
     fn maximum_rows_share_one_quiet_clock_without_reads() {
         let at = Instant::now();
         let mut config = japanese_config();
-        config.ui.live_work_rows = 10;
-        let mut ui = UiState::new(&config, PathBuf::from("/"));
+        config.live_work_rows = 10;
+        let mut ui = UiState::<TestHost>::new(&config, PathBuf::from("/"));
         ui.select_thread("thread".into());
         let mut work = snapshot(at);
         let template = work.rows[0].clone();
@@ -1356,9 +1349,7 @@ mod tests {
             thread_id: "thread".into(),
             generation: ui.view().generation,
             epoch: 1,
-            snapshot: crate::activity_model::ActivitySnapshot::<
-                crate::shared::content_filter::ContentFilterFacts,
-            > {
+            snapshot: crate::activity_model::ActivitySnapshot::<()> {
                 run_id: Some("owner".into()),
                 phase: shellboy_protocol::activity::ActivityPhase::Background,
                 live_work: Some(work),
@@ -1890,10 +1881,10 @@ mod tests {
         assert_eq!(digest, 0x59bbb08be0a8ce81);
     }
 
-    fn screen(ui: &mut UiState) -> (String, u16) {
+    fn screen(ui: &mut UiState<TestHost>) -> (String, u16) {
         screen_at(ui, 80, 24)
     }
-    fn screen_at(ui: &mut UiState, width: u16, height: u16) -> (String, u16) {
+    fn screen_at(ui: &mut UiState<TestHost>, width: u16, height: u16) -> (String, u16) {
         let mut terminal =
             Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
         terminal
@@ -1915,14 +1906,17 @@ mod tests {
             ui.view().live_work.region.area.map_or(0, |a| a.height),
         )
     }
-    fn set_work(ui: &mut UiState, work: Option<LiveWorkSnapshot>, epoch: u64, at: Instant) {
+    fn set_work(
+        ui: &mut UiState<TestHost>,
+        work: Option<LiveWorkSnapshot>,
+        epoch: u64,
+        at: Instant,
+    ) {
         ui.apply(UiUpdate::Activity {
             thread_id: "thread".into(),
             generation: ui.view().generation,
             epoch,
-            snapshot: crate::activity_model::ActivitySnapshot::<
-                crate::shared::content_filter::ContentFilterFacts,
-            > {
+            snapshot: crate::activity_model::ActivitySnapshot::<()> {
                 run_id: Some("owner".into()),
                 phase: shellboy_protocol::activity::ActivityPhase::Background,
                 live_work: work,
@@ -1935,9 +1929,9 @@ mod tests {
     fn work_heading_shows_clocks_and_footer_falls_back_when_hidden() {
         for language in [UiLanguage::Ja, UiLanguage::En] {
             let at = Instant::now();
-            let mut config = Config::default();
-            config.ui.language = language;
-            let mut ui = UiState::new(&config, PathBuf::from("/"));
+            let mut config = Facts::default();
+            config.language = language;
+            let mut ui = UiState::<TestHost>::new(&config, PathBuf::from("/"));
             ui.select_thread("thread".into());
             set_work(&mut ui, Some(snapshot(at)), 1, at);
             let (title, oldest, output) = match language {
@@ -1974,9 +1968,9 @@ mod tests {
         // completed is its owned shell. Nothing here asserts a wall-clock bound.
         for language in [UiLanguage::En, UiLanguage::Ja] {
             let at = Instant::now();
-            let mut config = Config::default();
-            config.ui.language = language;
-            let mut ui = UiState::new(&config, PathBuf::from("/"));
+            let mut config = Facts::default();
+            config.language = language;
+            let mut ui = UiState::<TestHost>::new(&config, PathBuf::from("/"));
             ui.select_thread("thread".into());
             let mut work = snapshot(at);
             work.shells = 1;
@@ -2005,7 +1999,7 @@ mod tests {
     #[test]
     fn empty_work_uses_one_row_without_blinking_and_work_keeps_its_configured_height() {
         let at = Instant::now();
-        let mut ui = UiState::new(&japanese_config(), PathBuf::from("/"));
+        let mut ui = UiState::<TestHost>::new(&japanese_config(), PathBuf::from("/"));
         ui.select_thread("thread".into());
         let (text, empty) = screen(&mut ui);
         assert!(text.contains("◉ 抱えている作業 | なし"), "{text}");
@@ -2032,8 +2026,8 @@ mod tests {
         for rows in [1, 5] {
             let at = Instant::now();
             let mut config = japanese_config();
-            config.ui.live_work_rows = rows;
-            let mut ui = UiState::new(&config, PathBuf::from("/"));
+            config.live_work_rows = rows;
+            let mut ui = UiState::<TestHost>::new(&config, PathBuf::from("/"));
             ui.select_thread("thread".into());
             set_work(&mut ui, Some(snapshot(at)), 1, at);
             let (_, open) = screen(&mut ui);
@@ -2062,7 +2056,7 @@ mod tests {
             assert_eq!(glyph.width_cjk(), 1, "{glyph} ambiguous under CJK");
         }
     }
-    fn body_lines(ui: &mut UiState) -> Vec<String> {
+    fn body_lines(ui: &mut UiState<TestHost>) -> Vec<String> {
         let (text, _) = screen(ui);
         text.lines()
             .filter(|l| {
@@ -2164,7 +2158,7 @@ mod tests {
     fn tree_connectors_cover_single_multiple_and_overflow_rows_and_all_kinds() {
         crate::ui::text_width::set_terminal_width(Some(1));
         let at = Instant::now();
-        let mut ui = UiState::new(&japanese_config(), PathBuf::from("/"));
+        let mut ui = UiState::<TestHost>::new(&japanese_config(), PathBuf::from("/"));
         ui.select_thread("thread".into());
         let mut one = snapshot(at);
         one.rows.truncate(1);
@@ -2208,7 +2202,8 @@ mod tests {
 #[cfg(test)]
 mod language_tests {
     use super::*;
-    fn populate(ui: &mut UiState) {
+    use crate::ui::test_host::{Facts, TestHost};
+    fn populate(ui: &mut UiState<TestHost>) {
         let view = &mut ui.active_view_mut().live_work;
         let targets = [
             LiveWorkTarget::Shell {
@@ -2265,7 +2260,7 @@ mod language_tests {
     }
     #[test]
     fn folded_and_empty_work_are_registered() {
-        fn folded(ui: &mut UiState) {
+        fn folded(ui: &mut UiState<TestHost>) {
             populate(ui);
             ui.toggle_live_work_section();
         }
@@ -2275,7 +2270,7 @@ mod language_tests {
                 UiLanguage::Ja => &["抱えている作業", "折りたたみ", "shell 1"],
             }
         }
-        fn empty(_: &mut UiState) {}
+        fn empty(_: &mut UiState<TestHost>) {}
         fn empty_expected(language: UiLanguage) -> &'static [&'static str] {
             match language {
                 UiLanguage::En => &["Owned work", "None"],
@@ -2307,7 +2302,7 @@ mod language_tests {
             (Stopped, "Stopped"),
             (Completed, "Completed"),
         ];
-        let mut ui = UiState::new(&Config::default(), PathBuf::new());
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), PathBuf::new());
         populate(&mut ui);
         let mut row = ui.view().live_work.snapshot.as_ref().unwrap().rows[1].clone();
         assert_eq!(ui.view().live_work.language, UiLanguage::En);
@@ -2331,7 +2326,7 @@ mod language_tests {
     }
     #[test]
     fn state_projection_preserves_unknown_and_non_child_source_bytes() {
-        let mut ui = UiState::new(&Config::default(), PathBuf::new());
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), PathBuf::new());
         populate(&mut ui);
         for mut row in ui.view().live_work.snapshot.as_ref().unwrap().rows.clone() {
             for source in ["external | 値（raw） -> …", "stopping-now"] {
@@ -2357,7 +2352,7 @@ mod language_tests {
     }
     #[test]
     fn canonical_wait_states_render_at_both_widths_for_one_two_and_many() {
-        fn children<const COUNT: usize>(ui: &mut UiState) {
+        fn children<const COUNT: usize>(ui: &mut UiState<TestHost>) {
             populate(ui);
             let view = &mut ui.active_view_mut().live_work;
             let mut data = view.snapshot.as_ref().unwrap().clone();

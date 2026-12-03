@@ -1,5 +1,6 @@
 //! Regression of key geometry before drawing and across modal/resize transitions.
 use super::*;
+use crate::ui::test_host::{Facts, TestHost};
 use crate::ui::text_width::UnicodeWidthStr;
 use ratatui::backend::TestBackend;
 
@@ -19,10 +20,10 @@ fn rendered_text(terminal: &Terminal<TestBackend>) -> String {
     text
 }
 
-fn state() -> UiState {
-    UiState::new(&Config::default(), PathBuf::new())
+fn state() -> UiState<TestHost> {
+    UiState::<TestHost>::new(&Facts::default(), PathBuf::new())
 }
-fn key(ui: &mut UiState, code: KeyCode) {
+fn key(ui: &mut UiState<TestHost>, code: KeyCode) {
     ui.event(Event::Key(KeyEvent::new(code, KeyModifiers::NONE)));
 }
 #[test]
@@ -78,9 +79,9 @@ fn reader_page_is_owned_by_current_popup_not_the_last_drawn_popup() {
 #[test]
 fn confirmation_measures_the_actual_wide_popup_and_keeps_footer_fixed_when_small() {
     for (width, height) in [(120, 40), (200, 45), (35, 18), (8, 5)] {
-        let mut config = Config::default();
-        config.ui.language = shellboy_protocol::startup::UiLanguage::Ja;
-        let mut ui = UiState::new(&config, PathBuf::new());
+        let mut config = Facts::default();
+        config.language = shellboy_protocol::startup::UiLanguage::Ja;
+        let mut ui = UiState::<TestHost>::new(&config, PathBuf::new());
         let source = format!("{}a", "日".repeat(53));
         ui.set_confirmation(Confirmation::Operation {
             command: Command::Status(StatusArgs::default()),
@@ -91,7 +92,7 @@ fn confirmation_measures_the_actual_wide_popup_and_keeps_footer_fixed_when_small
             .confirmation
             .as_ref()
             .unwrap()
-            .layout(area, ui.config.ui.language);
+            .layout(area, ui.config.language);
         assert_eq!(text, source);
         let confirmation = ui.confirmation.as_ref().unwrap();
         let body = popup::body_area(

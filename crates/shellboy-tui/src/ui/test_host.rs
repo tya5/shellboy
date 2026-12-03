@@ -18,6 +18,8 @@ pub(super) struct Facts {
     pub(super) newline_keys: Vec<String>,
     pub(super) body_cache_bytes: u64,
     pub(super) layout_cache_bytes: u64,
+    pub(super) live_work_rows: usize,
+    pub(super) clean_redraw: bool,
     pub(super) motion: MotionMode,
 }
 
@@ -29,6 +31,8 @@ impl Default for Facts {
             newline_keys: vec!["Ctrl+J".into(), "Shift+Enter".into()],
             body_cache_bytes: 1_048_576,
             layout_cache_bytes: 1_048_576,
+            live_work_rows: 3,
+            clean_redraw: false,
             motion: MotionMode::Off,
         }
     }
@@ -126,8 +130,7 @@ impl Host for TestHost {
     }
 
     fn live_work_rows(config: &Self::Config) -> usize {
-        let _ = config;
-        3
+        config.live_work_rows
     }
 
     fn held_input_rows(config: &Self::Config) -> usize {
@@ -181,8 +184,7 @@ impl Host for TestHost {
     }
 
     fn clean_redraw(config: &Self::Config) -> bool {
-        let _ = config;
-        false
+        config.clean_redraw
     }
 
     fn max_fps(config: &Self::Config) -> u32 {
