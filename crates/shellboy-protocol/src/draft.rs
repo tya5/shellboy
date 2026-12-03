@@ -1,5 +1,8 @@
 use std::path::PathBuf;
 
+/// Attachment placeholder in a saved draft. Ownership is recorded separately.
+pub const MARKER: &str = "\u{fffc}";
+
 #[derive(
     Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
 )]
