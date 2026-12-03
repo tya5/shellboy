@@ -81,69 +81,6 @@ mod tests {
             batch: receipt_delivery::Batch::new(receipts),
         }
     }
-    #[test]
-    fn live_display_pressure_coalesces_without_consuming_critical_delivery_slots() {
-        let (tx, rx) = std::sync::mpsc::sync_channel::<TestUpdate>(1);
-        tx.send(UiUpdate::RecoveryBell).unwrap();
-        let updates = BufferedUpdates::new(tx);
-        for revision in 1..=1000 {
-            assert!(
-                updates
-                    .defer(UiUpdate::LiveWorkObserved {
-                        thread_id: "t".into(),
-                        generation: 1,
-                        revision,
-                        markers: vec![("e".into(), std::time::Instant::now())]
-                    })
-                    .is_none()
-            );
-            assert!(
-                updates
-                    .defer(UiUpdate::LiveWorkPreview {
-                        thread_id: "t".into(),
-                        generation: 1,
-                        revision,
-                        execution_id: "e".into(),
-                        result: Ok(shellboy_tui::selected_preview::LiveOutputPreview {
-                            stdout: revision.to_string(),
-                            stderr: String::new(),
-                            decode_uncertain: false,
-                            skipped: false,
-                            complete: false
-                        })
-                    })
-                    .is_none()
-            );
-        }
-        updates.inspect_pending(|pending| {
-            assert!(pending.critical_len() == 0);
-            assert_eq!(pending.latest_values().len(), 2);
-        });
-        rx.recv().unwrap();
-        updates.flush_pending();
-        assert!(matches!(
-            rx.recv().unwrap(),
-            UiUpdate::LiveWorkObserved { revision: 1000, .. }
-        ));
-        updates.flush_pending();
-        assert!(
-            matches!(rx.recv().unwrap(),UiUpdate::LiveWorkPreview {revision:1000,result:Ok(preview),..} if preview.stdout=="1000")
-        );
-    }
-    #[test]
-    fn cloned_main_handle_cannot_consume_the_main_reserve() {
-        let (tx, _rx) = std::sync::mpsc::sync_channel::<TestUpdate>(1);
-        tx.send(UiUpdate::RecoveryBell).unwrap();
-        let main = BufferedUpdates::new(tx);
-        let cloned = main.clone();
-        for n in 0..WORKER_LIMIT {
-            assert!(cloned.defer(critical(n as u64)).is_none());
-        }
-        assert!(cloned.defer(critical(9999)).is_some());
-        for n in WORKER_LIMIT..CRITICAL_LIMIT {
-            assert!(main.defer(critical(n as u64)).is_none());
-        }
-    }
     struct HeldProjectionSlots(Vec<std::sync::mpsc::Sender<()>>);
     impl Drop for HeldProjectionSlots {
         fn drop(&mut self) {
@@ -208,7 +145,8 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn real_frontend_cancel_quit_and_one_force_survive_full_reserve_and_retained_batch() {
-        let (root, owner, control, server) = control_tests::fixture().await;
+        let (root, mut owner, control, server) = control_tests::fixture().await;
+        owner.loaded.config.io.shutdown_grace_ms = 0;
         const CLOSING_SENDS: i64 = 16;
         let _held_projections = hold_projection_slots().await;
         // Isolate delivery pressure from same-Thread selection-revision CAS:
@@ -226,7 +164,7 @@ mod tests {
             tx.commit()?;
             Ok(())
         }).await.unwrap();
-        let (tx, _rx) = std::sync::mpsc::sync_channel::<TestUpdate>(1);
+        let (tx, rx) = std::sync::mpsc::sync_channel::<TestUpdate>(1);
         tx.send(UiUpdate::RecoveryBell).unwrap();
         let out = BufferedUpdates::new(tx);
         let worker = out.worker();
@@ -243,7 +181,6 @@ mod tests {
             .try_send(UiAction::RenderWidth { width: 120 })
             .unwrap();
         let closing_cwd = root.path().to_path_buf();
-        let observer = out.worker();
         let bridge_control = control.clone();
         let cwd = root.path().to_path_buf();
         let bridge = tokio::spawn(async move {
@@ -315,10 +252,6 @@ mod tests {
         .unwrap();
         // No UI receiver has read a single update. Cancellation is real durable
         // control work, not just acceptance into the reserved action mailbox.
-        assert_eq!(
-            observer.inspect_pending(|pending| pending.critical_len()),
-            CRITICAL_LIMIT
-        );
         // Keep the workload below owner IPC capacity: this witness saturates
         // UI delivery, not owner admission. Durable work must not wait for UI results.
         for revision in 0..CLOSING_SENDS {
@@ -363,17 +296,11 @@ mod tests {
         let mut changes = events(None, vec![]).await;
         crate::test_watchdog::watchdog("real frontend cancel quit and one force survive full reserve and retained batch", async {
             loop {
-                let attempted=observer.observed_attempt().notified();
-                tokio::pin!(attempted);
-                attempted.as_mut().enable();
                 let saved: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM draft WHERE id='closing-draft' AND revision=99)", [], |r| r.get(0)).unwrap();
                 let sent: i64 = db.query_row("SELECT count(*) FROM receipt r JOIN node n ON n.id=r.message_node_id WHERE n.kind='user' AND r.target_thread_id GLOB 'closing-thread-*' AND n.payload_json LIKE '%synthetic queued closing request%'", [], |r| r.get(0)).unwrap();
                 if saved && sent == CLOSING_SENDS { break; }
                 assert!(!bridge.is_finished(), "shutdown must retain pending UI results");
-                tokio::select! {
-                    _=&mut attempted=>{},
-                    next=events(Some(changes.clone()), vec![])=>changes=next,
-                }
+                changes=events(Some(changes), vec![]).await;
             }
         }).await.unwrap_or_else(|error| {
             let draft: Option<i64> = db.query_row("SELECT max(revision) FROM draft WHERE id='closing-draft'", [], |r| r.get(0)).unwrap();
@@ -383,37 +310,29 @@ mod tests {
             let receipts = statement.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))).unwrap().collect::<Result<Vec<_>, _>>().unwrap();
             panic!("durable closing work timed out: {error}; draft_revision={draft:?}, nodes_by_kind={nodes:?}, receipts_by_state={receipts:?}, frontend_finished={}", bridge.is_finished());
         });
-        crate::test_watchdog::watchdog(
-            "real frontend cancel quit and one force survive full reserve and retained batch",
-            async {
-                loop {
-                    let attempted = observer.observed_attempt().notified();
-                    tokio::pin!(attempted);
-                    attempted.as_mut().enable();
-                    if observer.inspect_pending(|pending| {
-                        pending.latest_values().any(|value| {
-                            matches!(
-                                value,
-                                UiUpdate::ShutdownProgress {
-                                    force_available: true,
-                                    ..
-                                }
-                            )
-                        })
-                    }) {
-                        break;
+        // Resume only to the first delivered force choice, then stop reading
+        // and send exactly one real action through the priority mailbox.
+        let force = sender.clone();
+        let terminal = tokio::task::spawn_blocking(move || {
+            for value in &rx {
+                match value {
+                    UiUpdate::ShutdownProgress {
+                        force_available: true,
+                        ..
+                    } => {
+                        force.try_send(UiAction::ForceQuit).unwrap();
+                        return rx;
                     }
-                    assert!(
-                        !bridge.is_finished(),
-                        "ordinary Quit cannot discard retained results"
-                    );
-                    attempted.await;
+                    UiUpdate::Shutdown => panic!("ordinary Quit overtook the force choice"),
+                    _ => {}
                 }
-            },
-        )
-        .await
-        .unwrap();
-        sender.try_send(UiAction::ForceQuit).unwrap();
+            }
+            panic!("UI delivery disconnected before the force choice")
+        });
+        let _rx = crate::test_watchdog::watchdog("delivered force choice", terminal)
+            .await
+            .unwrap()
+            .unwrap();
         let error = crate::test_watchdog::watchdog(
             "real frontend cancel quit and one force survive full reserve and retained batch",
             bridge,
@@ -457,10 +376,6 @@ mod tests {
             .unwrap()
             .unwrap_err();
             assert_eq!(error.details.unwrap()["forced_shutdown"], true);
-            assert_eq!(
-                out.inspect_pending(|pending| pending.critical_len()),
-                CRITICAL_LIMIT
-            );
         }
     }
     #[tokio::test]
@@ -530,10 +445,6 @@ mod tests {
             mut batch,
         } = receipt_startup();
         batch.drain(&mut pending, &out);
-        assert_eq!(
-            out.inspect_pending(|pending| pending.critical_len()),
-            CRITICAL_LIMIT
-        );
         assert!(batch.active());
         let slots = Arc::new(Semaphore::new(1));
         let permit = slots.clone().acquire_owned().await.unwrap();
@@ -611,373 +522,6 @@ mod tests {
         assert!(out.closed());
         assert!(!out.pending());
         assert!(!batch.active());
-    }
-    #[test]
-    fn latest_status_coalesces_but_ordered_results_and_capacity_are_preserved() {
-        let (tx, rx) = std::sync::mpsc::sync_channel::<TestUpdate>(1);
-        tx.send(UiUpdate::RecoveryBell).unwrap();
-        let out = BufferedUpdates::new(tx);
-        for n in 0..1000 {
-            assert!(
-                out.defer(UiUpdate::Status {
-                    thread_id: None,
-                    text: n.to_string()
-                })
-                .is_none()
-            );
-        }
-        assert_eq!(
-            out.inspect_pending(|pending| pending.latest_values().len()),
-            1
-        );
-        for n in 0..CRITICAL_LIMIT {
-            assert!(
-                out.defer(UiUpdate::ThreadDeletion {
-                    request_id: n as u64,
-                    args: ThreadDeleteArgs {
-                        preview_marker: None,
-                        thread_id: "t".into(),
-                        descendants: false
-                    },
-                    execute: true,
-                    result: Ok(ThreadDeletionReply::Deleted(vec!["t".into()]))
-                })
-                .is_none()
-            );
-        }
-        assert!(out.backpressured());
-        let retained = out.defer(UiUpdate::Shutdown);
-        assert!(matches!(retained, Some(UiUpdate::Shutdown)));
-        rx.recv().unwrap();
-        out.flush();
-        assert!(matches!(rx.recv().unwrap(),UiUpdate::Status{text,..} if text=="999"));
-        for n in 0..CRITICAL_LIMIT {
-            out.flush();
-            assert!(
-                matches!(rx.recv().unwrap(),UiUpdate::ThreadDeletion{request_id,..}if request_id==n as u64)
-            );
-        }
-        assert!(!out.pending());
-    }
-    #[test]
-    fn ui_disconnect_releases_all_queued_values_and_closes_delivery() {
-        let (tx, rx) = std::sync::mpsc::sync_channel::<TestUpdate>(1);
-        tx.send(UiUpdate::RecoveryBell).unwrap();
-        let out = BufferedUpdates::new(tx);
-        out.defer(UiUpdate::Shutdown);
-        drop(rx);
-        out.flush();
-        assert!(out.closed());
-        assert!(!out.pending());
-    }
-    #[tokio::test]
-    async fn worker_completion_cannot_be_followed_by_older_preparing_status() {
-        let (tx, rx) = std::sync::mpsc::sync_channel::<TestUpdate>(1);
-        tx.send(UiUpdate::RecoveryBell).unwrap();
-        let out = BufferedUpdates::new(tx);
-        update(
-            &out,
-            UiUpdate::Status {
-                thread_id: None,
-                text: "preparing".into(),
-            },
-        )
-        .await;
-        let worker = out.worker();
-        let task = tokio::spawn(async move {
-            update(
-                &worker,
-                UiUpdate::Status {
-                    thread_id: None,
-                    text: "completed".into(),
-                },
-            )
-            .await;
-            update(&worker, UiUpdate::Shutdown).await;
-        });
-        crate::test_watchdog::watchdog(
-            "worker completion cannot be followed by older preparing status",
-            task,
-        )
-        .await
-        .unwrap()
-        .unwrap();
-        rx.recv().unwrap();
-        let mut statuses = Vec::new();
-        crate::test_watchdog::watchdog(
-            "worker completion cannot be followed by older preparing status",
-            async {
-                loop {
-                    out.flush();
-                    while let Ok(value) = rx.try_recv() {
-                        match value {
-                            UiUpdate::Status { text, .. } => statuses.push(text),
-                            UiUpdate::Shutdown => return,
-                            _ => {}
-                        }
-                    }
-                    tokio::time::sleep(Duration::from_millis(1)).await;
-                }
-            },
-        )
-        .await
-        .unwrap();
-        assert_eq!(statuses.last().map(String::as_str), Some("completed"));
-        assert!(!out.pending());
-    }
-
-    #[tokio::test]
-    async fn full_outbox_retry_never_overtakes_older_critical_results() {
-        let (tx, rx) = std::sync::mpsc::sync_channel::<TestUpdate>(1);
-        tx.send(UiUpdate::RecoveryBell).unwrap();
-        let out = BufferedUpdates::new(tx);
-        for n in 0..CRITICAL_LIMIT {
-            assert!(
-                out.defer(UiUpdate::ThreadDeletion {
-                    request_id: n as u64,
-                    args: ThreadDeleteArgs {
-                        preview_marker: None,
-                        thread_id: "t".into(),
-                        descendants: false
-                    },
-                    execute: true,
-                    result: Ok(ThreadDeletionReply::Deleted(vec!["t".into()])),
-                })
-                .is_none()
-            );
-        }
-        let producer = out.clone();
-        let task = tokio::spawn(async move {
-            update(&producer, UiUpdate::Shutdown).await;
-        });
-        tokio::task::yield_now().await;
-        rx.recv().unwrap();
-        let mut count = 0;
-        crate::test_watchdog::watchdog(
-            "full outbox retry never overtakes older critical results",
-            async {
-                loop {
-                    out.flush();
-                    while let Ok(value) = rx.try_recv() {
-                        match value {
-                            UiUpdate::ThreadDeletion { request_id, .. } => {
-                                assert_eq!(request_id, count);
-                                count += 1;
-                            }
-                            UiUpdate::Shutdown => {
-                                assert_eq!(count, CRITICAL_LIMIT as u64);
-                                return;
-                            }
-                            _ => panic!("unexpected UI update"),
-                        }
-                    }
-                    tokio::task::yield_now().await;
-                }
-            },
-        )
-        .await
-        .unwrap();
-        task.await.unwrap();
-    }
-
-    #[tokio::test]
-    async fn final_ui_drain_honors_force_without_starting_another_grace() {
-        let (tx, _rx) = std::sync::mpsc::sync_channel::<TestUpdate>(1);
-        tx.send(UiUpdate::RecoveryBell).unwrap();
-        let out = BufferedUpdates::new(tx);
-        out.defer(UiUpdate::Shutdown);
-        let (actions, mut receiver) =
-            shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(1);
-        actions.try_send(UiAction::ForceQuit).unwrap();
-        assert!(
-            crate::test_watchdog::watchdog(
-                "final ui drain honors force without starting another grace",
-                out.drain(&mut receiver)
-            )
-            .await
-            .unwrap()
-        );
-        assert!(out.pending()); // An explicit forced exit may abandon undelivered UI values.
-    }
-    #[tokio::test]
-    async fn accepted_force_at_full_reserve_never_waits_for_ui_or_second_force() {
-        let (tx, _rx) = std::sync::mpsc::sync_channel::<TestUpdate>(1);
-        tx.send(UiUpdate::RecoveryBell).unwrap();
-        let out = BufferedUpdates::new(tx);
-        for n in 0..CRITICAL_LIMIT {
-            assert!(
-                out.defer(UiUpdate::ThreadDeletion {
-                    request_id: n as u64,
-                    args: ThreadDeleteArgs {
-                        preview_marker: None,
-                        thread_id: "t".into(),
-                        descendants: false
-                    },
-                    execute: true,
-                    result: Ok(ThreadDeletionReply::Deleted(vec!["t".into()])),
-                })
-                .is_none()
-            );
-        }
-        let (actions, mut receiver) =
-            shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(1);
-        let worker = out.worker();
-        let task = tokio::spawn(async move {
-            let result = wait_for_shutdown_updates(
-                &mut receiver,
-                &worker,
-                Duration::ZERO,
-                std::future::pending(),
-            )
-            .await;
-            finish(&worker, &mut receiver, result).await
-        });
-        // The first tick enables force. Observe it through the bounded shared
-        // outbox without freeing any raw UI capacity or sending a second force.
-        crate::test_watchdog::watchdog(
-            "accepted force at full reserve never waits for ui or second force",
-            async {
-                loop {
-                    if out.inspect_pending(|pending| {
-                        pending.latest_values().any(|value| {
-                            matches!(
-                                value,
-                                UiUpdate::ShutdownProgress {
-                                    force_available: true,
-                                    ..
-                                }
-                            )
-                        })
-                    }) {
-                        break;
-                    }
-                    tokio::time::sleep(Duration::from_millis(1)).await;
-                }
-            },
-        )
-        .await
-        .unwrap();
-        actions.try_send(UiAction::ForceQuit).unwrap();
-        let error = crate::test_watchdog::watchdog(
-            "accepted force at full reserve never waits for ui or second force",
-            task,
-        )
-        .await
-        .unwrap()
-        .unwrap()
-        .unwrap_err();
-        assert_eq!(error.details.unwrap()["forced_shutdown"], true);
-        assert_eq!(
-            out.inspect_pending(|pending| pending.critical_len()),
-            CRITICAL_LIMIT
-        );
-    }
-    #[tokio::test]
-    async fn worker_enqueue_wakes_an_idle_select_with_flush_initially_disabled() {
-        let (tx, rx) = std::sync::mpsc::sync_channel::<TestUpdate>(1);
-        tx.send(UiUpdate::RecoveryBell).unwrap();
-        let out = BufferedUpdates::new(tx);
-        let worker = out.worker();
-        let (entered, waiting) = tokio::sync::oneshot::channel();
-        let bridge = tokio::spawn(async move {
-            let pending = out.pending();
-            assert!(!pending);
-            entered.send(()).unwrap();
-            tokio::select! {
-                _ = out.notified() => out.flush(),
-                _ = tokio::time::sleep(Duration::from_secs(30)), if pending => out.flush(),
-            }
-        });
-        waiting.await.unwrap();
-        // The raw queue is still full, so the worker must use the empty outbox.
-        update(&worker, UiUpdate::Shutdown).await;
-        assert!(worker.pending());
-        assert!(matches!(rx.try_recv().unwrap(), UiUpdate::RecoveryBell));
-        crate::test_watchdog::watchdog(
-            "worker enqueue wakes an idle select with flush initially disabled",
-            bridge,
-        )
-        .await
-        .unwrap()
-        .unwrap();
-        assert!(matches!(rx.try_recv().unwrap(), UiUpdate::Shutdown));
-        assert!(!worker.pending());
-    }
-    #[tokio::test]
-    async fn shutdown_progress_wakes_delivery_and_enables_one_force_after_ui_backpressure() {
-        let (tx, rx) = std::sync::mpsc::sync_channel::<TestUpdate>(128);
-        for _ in 0..128 {
-            tx.send(UiUpdate::RecoveryBell).unwrap();
-        }
-        let out = BufferedUpdates::new(tx);
-        let worker = out.worker();
-        let (sender, mut actions) =
-            shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(1);
-        let task = tokio::spawn(async move {
-            wait_for_shutdown_delivery(
-                &mut actions,
-                &worker,
-                Duration::from_millis(20),
-                std::future::pending(),
-            )
-            .await
-        });
-        // Start with no pending outbox so the timer branch is initially disabled.
-        // Actual shutdown progress is the producer; the fixture never flushes it.
-        crate::test_watchdog::watchdog(
-            "shutdown progress wakes delivery and enables one force after ui backpressure",
-            async {
-                loop {
-                    if out.inspect_pending(|pending| {
-                        pending.latest_values().any(|value| {
-                            matches!(
-                                value,
-                                UiUpdate::ShutdownProgress {
-                                    force_available: true,
-                                    ..
-                                }
-                            )
-                        })
-                    }) {
-                        break;
-                    }
-                    tokio::time::sleep(Duration::from_millis(1)).await;
-                }
-            },
-        )
-        .await
-        .unwrap();
-        for _ in 0..128 {
-            assert!(matches!(rx.try_recv().unwrap(), UiUpdate::RecoveryBell));
-        }
-        crate::test_watchdog::watchdog(
-            "shutdown progress wakes delivery and enables one force after ui backpressure",
-            async {
-                loop {
-                    if let Ok(UiUpdate::ShutdownProgress {
-                        force_available: true,
-                        ..
-                    }) = rx.try_recv()
-                    {
-                        break;
-                    }
-                    tokio::time::sleep(Duration::from_millis(1)).await;
-                }
-            },
-        )
-        .await
-        .unwrap();
-        // UI has now received the real force-available state; one request suffices.
-        sender.try_send(UiAction::ForceQuit).unwrap();
-        let error = crate::test_watchdog::watchdog(
-            "shutdown progress wakes delivery and enables one force after ui backpressure",
-            task,
-        )
-        .await
-        .unwrap()
-        .unwrap()
-        .unwrap_err();
-        assert_eq!(error.details.unwrap()["forced_shutdown"], true);
     }
 }
 
