@@ -1,4 +1,5 @@
 use super::{ApiError, UpdateTarget, activity, status, update};
+use crate::shared::content_filter::ContentFilterFacts;
 use shellboy_tui::selection::Selection;
 #[cfg(test)]
 use shellboy_tui::selection::ToolObservation;
@@ -6,7 +7,7 @@ use shellboy_tui::ui_update::UiUpdate;
 
 pub(super) async fn handle_initial_activity(
     selection: &mut Selection,
-    updates: &impl UpdateTarget,
+    updates: &impl UpdateTarget<ApiError, ContentFilterFacts>,
     dirty_threads: &mut std::collections::HashSet<String>,
     (thread, generation, epoch, pause_epoch): (String, u64, u64, u64),
     result: Result<activity::Projection, ApiError>,
@@ -19,7 +20,7 @@ pub(super) async fn handle_initial_activity(
 }
 pub(super) async fn publish_activity(
     selection: &mut Selection,
-    updates: &impl UpdateTarget,
+    updates: &impl UpdateTarget<ApiError, ContentFilterFacts>,
     thread: String,
     generation: u64,
     epoch: u64,

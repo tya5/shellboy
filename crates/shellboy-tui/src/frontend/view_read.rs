@@ -3,6 +3,7 @@
 #[cfg(test)]
 use super::Control;
 use super::{ApiError, browser};
+use crate::shared::content_filter::ContentFilterFacts;
 use shellboy_tui::ui_update::UiUpdate;
 use shellboy_tui::{lineage_observer, selected_lineage::Prepared as PreparedLineage};
 
@@ -36,7 +37,7 @@ pub(super) async fn complete(
     diagnostics: &crate::diagnostics::Diagnostics,
     browser: &mut browser::Browser,
     descendants: &mut lineage_observer::Observer,
-    updates: &(impl super::UpdateTarget + ?Sized),
+    updates: &(impl super::UpdateTarget<ApiError, ContentFilterFacts> + ?Sized),
     tickets: Tickets,
     result: Result<(Prepared, u64), ApiError>,
 ) {
