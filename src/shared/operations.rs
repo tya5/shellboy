@@ -2,6 +2,8 @@
 //! Builders stay in the CLI/client/TUI modules. This catalogue does not execute
 //! commands, interpret field expressions or claim an unsupported form succeeded.
 
+use shellboy_tui::key_hints::EnterVerb;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum OperationId {
     Status,
@@ -121,12 +123,6 @@ pub(crate) enum Effect {
     Inspect,
     SavedMutation,
     RuntimeControl,
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum EnterVerb {
-    Display,
-    Execute,
-    Send,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Confirmation {
@@ -3205,18 +3201,17 @@ impl Effect {
         }
     }
 }
-impl EnterVerb {
-    pub(crate) fn text(self) -> Text {
-        Text {
-            key: TextKey::Enter(self),
-            fallback: match self {
-                Self::Display => "表示",
-                Self::Execute => "実行",
-                Self::Send => "送信",
-            },
-        }
+pub(crate) fn enter_text(verb: EnterVerb) -> Text {
+    Text {
+        key: TextKey::Enter(verb),
+        fallback: match verb {
+            EnterVerb::Display => "表示",
+            EnterVerb::Execute => "実行",
+            EnterVerb::Send => "送信",
+        },
     }
 }
+
 impl Term {
     pub(crate) fn text(self) -> Text {
         Text {

@@ -30,7 +30,9 @@ impl Form {
     }
     #[cfg(test)]
     pub(super) fn verb(&self) -> &'static str {
-        text(self.operation.catalogue().enter_verb(self.effect()).text())
+        text(crate::shared::operations::enter_text(
+            self.operation.catalogue().enter_verb(self.effect()),
+        ))
     }
     pub(super) fn metadata_id(&self, name: &str) -> Option<FieldId> {
         Some(match name {
@@ -2405,7 +2407,8 @@ fn term_for(id: Term, language: crate::shared::startup::UiLanguage) -> &'static 
 }
 
 pub(super) fn text_for(value: Text, language: crate::shared::startup::UiLanguage) -> &'static str {
-    use crate::shared::operations::{EnterVerb, TextKey};
+    use crate::shared::operations::TextKey;
+    use shellboy_tui::key_hints::EnterVerb;
     let rendered = match value.key {
         TextKey::Label(id) => operation_label_for(id, language),
         TextKey::Meaning(id) => operation_meaning_for(id, language),
@@ -2563,7 +2566,9 @@ mod paired_message_tests {
             let spec = id.spec();
             verify(spec.effect.text());
             verify(spec.effect.list_marker());
-            verify(id.enter_verb(spec.effect).text());
+            verify(crate::shared::operations::enter_text(
+                id.enter_verb(spec.effect),
+            ));
             for &field in spec.fields {
                 let field = spec.field(field).expect("catalogue field");
                 verify(field.field.label_text(id));

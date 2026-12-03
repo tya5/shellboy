@@ -197,7 +197,7 @@ impl UiState {
         &mut self,
         key: KeyEvent,
     ) -> Option<Vec<UiAction<ClientOperation>>> {
-        let key = key_hints::readonly_key(key);
+        let key = shellboy_tui::key_vocabulary::readonly_key(key);
         if !self.composer_active() {
             return None;
         }
@@ -308,12 +308,16 @@ impl UiState {
                 },
             ),
             KeyCode::Char(' ') => Some(self.toggle_history_item()),
-            code if key_hints::Action::Code.matches(code) => Some(self.choose_code(false)),
-            code if key_hints::Action::Original.matches(code) => {
+            code if shellboy_tui::key_vocabulary::Action::Code.matches(code) => {
+                Some(self.choose_code(false))
+            }
+            code if shellboy_tui::key_vocabulary::Action::Original.matches(code) => {
                 Some(self.open_history_details(false, true))
             }
-            code if key_hints::Action::Rewind.matches(code) => Some(self.rewind_selected()),
-            code if key_hints::Action::Copy.matches(code) => Some(
+            code if shellboy_tui::key_vocabulary::Action::Rewind.matches(code) => {
+                Some(self.rewind_selected())
+            }
+            code if shellboy_tui::key_vocabulary::Action::Copy.matches(code) => Some(
                 self.selected_history_item()
                     .map(|item| UiAction::Copy {
                         node_id: item.primary_node_id.clone(),

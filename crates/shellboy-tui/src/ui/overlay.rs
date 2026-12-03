@@ -1003,7 +1003,7 @@ mod tests {
         );
         assert_eq!(
             ui.hint_context(),
-            key_hints::Context::Form(crate::shared::operations::EnterVerb::Execute)
+            key_hints::Context::Form(shellboy_tui::key_hints::EnterVerb::Execute)
         );
     }
     #[test]
