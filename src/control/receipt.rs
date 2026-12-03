@@ -1,5 +1,7 @@
 //! Receipt budget and retention on the existing serialized DB connection.
-use crate::protocol::{ApiError, Command, ErrorCode, MAX_FRAME_BYTES, Request, Response};
+use crate::protocol::{
+    ApiError, Command, ErrorCode, MAX_FRAME_BYTES, MAX_OPAQUE_TOKEN_BYTES, Request, Response,
+};
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
 
@@ -8,7 +10,7 @@ const TOTAL_BYTES: u64 = 256 * 1024 * 1024;
 // Two bounded IPC stop requests can reserve their maximum outcome and metadata
 // even when ordinary admission has consumed its entire budget.
 const CONTROL_HEADROOM_BYTES: u64 = 2 * (MAX_OUTCOME_BYTES + MAX_FRAME_BYTES as u64 + 4096);
-// A request's full wire metadata bounds the stored origin and operation ID.
+// The request frame bounds origin metadata; new operation IDs have their own bound.
 const WAIT_TOTAL_BYTES: u64 =
     crate::ipc::MAX_WAIT_WORK as u64 * (MAX_OUTCOME_BYTES + MAX_FRAME_BYTES as u64 + 4096);
 const CONTROL_TOTAL_BYTES: u64 = TOTAL_BYTES + CONTROL_HEADROOM_BYTES;
@@ -128,11 +130,22 @@ impl OperationEpoch {
     pub fn mint(&self) -> String {
         mint_operation_id(&self.current())
     }
-    /// True when an unknown operation with this ID may execute.
-    pub fn admits(&self, operation_id: &str) -> bool {
-        operation_id
+    /// Validate only after checking for a saved operation, which can predate the size bound.
+    pub(super) fn validate_new(&self, operation_id: &str, stale: &str) -> Result<()> {
+        if operation_id.len() > MAX_OPAQUE_TOKEN_BYTES {
+            return Err(ApiError::new(
+                ErrorCode::InvalidArgument,
+                format!("operation_id exceeds {MAX_OPAQUE_TOKEN_BYTES} bytes"),
+            )
+            .details(json!({"field":"operation_id","limit_bytes":MAX_OPAQUE_TOKEN_BYTES})));
+        }
+        if !operation_id
             .split_once(':')
             .is_some_and(|(prefix, nonce)| prefix == self.current() && !nonce.is_empty())
+        {
+            return Err(epoch_stale(stale));
+        }
+        Ok(())
     }
     /// Moves to the next epoch so identities of the current one fall under the
     /// old-prefix retention rule. Only the admission job on the DB worker calls
@@ -158,7 +171,7 @@ pub(super) fn epoch_rolled(mut error: ApiError) -> ApiError {
 }
 /// Reject an unknown non-current ID without claiming it never ran: the owner
 /// may have reclaimed its earlier receipt.
-pub(super) fn epoch_stale(message: &'static str) -> ApiError {
+pub(super) fn epoch_stale(message: &str) -> ApiError {
     ApiError::new(ErrorCode::OperationExpired, message).details(json!({
         "reason": "operation_epoch_stale",
         "request_may_have_been_applied": true,

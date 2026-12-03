@@ -933,7 +933,17 @@ fn outcome_tx(
             if stopping {
                 None
             } else {
-                Some(super::db::start_run_tx(db, &thread, json!({"kind":"shellboy"}), at, None)?.0)
+                Some(
+                    super::db::start_run_tx(
+                        db,
+                        &thread,
+                        json!({"kind":"shellboy"}),
+                        at,
+                        None,
+                        None,
+                    )?
+                    .0,
+                )
             }
         }
     };

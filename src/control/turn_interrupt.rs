@@ -208,7 +208,7 @@ pub(super) async fn acknowledge(
         let carried_count:i64=tx.query_row("SELECT count(*) FROM receipt WHERE turn_id=?1 AND target_thread_id=?2 AND state='held' AND path_admission='unadmitted'",params![turn,thread],|r|r.get(0))?;
         let carried_sources=tx.prepare("SELECT id,message_node_id,run_id,turn_id FROM receipt WHERE turn_id=?1 AND target_thread_id=?2 AND state='held' AND path_admission='unadmitted' ORDER BY created_at,rowid LIMIT 128")?.query_map(params![turn,thread],|r|Ok(json!({"receipt_id":r.get::<_,String>(0)?,"message_id":r.get::<_,String>(1)?,"original_run_id":r.get::<_,Option<String>>(2)?,"original_turn_id":r.get::<_,Option<String>>(3)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
         let last_carried:Option<String>=tx.query_row("SELECT message_node_id FROM receipt WHERE turn_id=?1 AND target_thread_id=?2 AND state='held' AND path_admission='unadmitted' ORDER BY created_at DESC,rowid DESC LIMIT 1",params![turn,thread],|r|r.get(0)).optional()?;
-        let new_turn=if carried_count>0{Some(state::create_turn_tx(&tx,&thread,&run,&at,&at)?)}else{None};
+        let new_turn=if carried_count>0{Some(state::create_turn_tx(&tx,&thread,&run,&at,&at,None)?)}else{None};
         let adopted_group:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM tool_group WHERE turn_id=?1)",[&turn],|r|r.get(0))?;
         let interrupted_attempt: Option<String> = tx.query_row(
             "SELECT id FROM model_attempt WHERE turn_id=?1 AND kind='conversation' AND (state='cancelled' AND ended_at>=?2 OR json_extract(input_manifest_json,'$.adoption.outcome')='not_adopted') AND generation=(SELECT generation-1 FROM turn WHERE id=?1) ORDER BY started_at DESC,rowid DESC LIMIT 1",
@@ -416,7 +416,8 @@ mod tests {
             .call(move |db| {
                 let tx = db.transaction()?;
                 tx.execute("UPDATE turn SET state='completed' WHERE id=?1", [saved_old])?;
-                let next = state::create_turn_tx(&tx, &saved_thread, &saved_run, "now", "now")?;
+                let next =
+                    state::create_turn_tx(&tx, &saved_thread, &saved_run, "now", "now", None)?;
                 tx.commit()?;
                 Ok(next)
             })
@@ -613,7 +614,7 @@ mod tests {
             let tx=db.transaction()?;tx.execute("UPDATE turn SET state='completed' WHERE id=?1",[saved_old])?;
             tx.execute("UPDATE run SET state='completed' WHERE id=?1",[saved_run])?;
             tx.execute("INSERT INTO run(id,thread_id,state,created_at)VALUES('replacement-run',?1,'live','now')",[&saved_thread])?;
-            let next=state::create_turn_tx(&tx,&saved_thread,"replacement-run","now","now")?;tx.commit()?;Ok(next)
+            let next=state::create_turn_tx(&tx,&saved_thread,"replacement-run","now","now",None)?;tx.commit()?;Ok(next)
         }).await.unwrap();
         let (entered, receive) = tokio::sync::oneshot::channel();
         let (release, blocked) = std::sync::mpsc::channel();
