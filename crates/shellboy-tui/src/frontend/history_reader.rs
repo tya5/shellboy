@@ -9,7 +9,7 @@ use shellboy_tui::queue_model::KnownSubmission;
 use shellboy_tui::queue_model::PendingMessages;
 use shellboy_tui::selected_history::SelectedWindow;
 use shellboy_tui::ui_update::ReceiptStatus;
-use shellboy_tui::ui_update::UiUpdate;
+use shellboy_tui::ui_update::{DetailSourceFacts, DetailSourceSnapshot, UiUpdate};
 
 pub(super) struct HistoryReader<'a> {
     owner: SelectedOwner<'a>,

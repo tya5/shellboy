@@ -39,7 +39,6 @@ use shellboy_tui::terminal_input;
 mod composer;
 mod details;
 pub mod live_work;
-pub use details::{DetailSourceFacts, DetailSourceSnapshot};
 pub(crate) use shellboy_tui::region;
 use shellboy_tui::watch;
 #[path = "draft_mount.rs"]
@@ -110,7 +109,6 @@ mod threads;
 mod view;
 use draft::{adjust_folds, prev_grapheme};
 use shellboy_tui::watch::{BrowserMode, WatchActionTarget};
-pub use threads::ThreadDisplayTime;
 use view::{NavEvent, ReadEvent};
 pub use view::{Navigation, ThreadView};
 
