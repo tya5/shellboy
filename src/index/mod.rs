@@ -291,19 +291,7 @@ impl IndexWorkers {
         }
     }
 }
-/// A fixed classification of the persisted pause, never provider prose.
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum PauseReason {
-    Transport,
-    Authentication,
-    Configuration,
-    Dimension,
-    Capacity,
-    Other,
-}
+pub use shellboy_protocol::states::PauseReason;
 
 // Match the existing saved-observation metadata bound, including normal provider errors.
 const MAX_DISPLAY_PAUSE_BYTES: usize = 128 * 1024;

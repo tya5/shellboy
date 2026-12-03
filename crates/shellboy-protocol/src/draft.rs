@@ -82,3 +82,11 @@ pub struct ViewAnchor {
     pub node_id: Option<String>,
     pub char_offset: usize,
 }
+
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum DraftAnchorRefusal {
+    CursorExpired,
+}

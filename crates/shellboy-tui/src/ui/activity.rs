@@ -8,57 +8,21 @@ use std::time::{Duration, Instant};
 use timing::PhaseClock;
 pub use timing::SavedTiming;
 
+pub type ActivitySnapshot = shellboy_tui::activity_model::ActivitySnapshot<
+    crate::shared::content_filter::ContentFilterFacts,
+>;
+pub type RecoverySnapshot = shellboy_tui::activity_model::RecoverySnapshot<
+    crate::shared::content_filter::ContentFilterFacts,
+>;
 mod wait;
 pub use crate::activity::{ActivityPhase, AutomaticRetrySnapshot};
-/// Stable footer vocabulary for the later #35 translation layer.
-#[derive(Clone, Copy, Debug)]
-pub enum FooterText {
-    Observed,
-    UnknownAge,
-    UsageLimit,
-    RateLimit,
-    RecoveryActions,
-    EndedUnknown,
-}
-impl FooterText {
-    pub fn key(self) -> &'static str {
-        match self {
-            Self::Observed => "ui.activity.age.observed",
-            Self::UnknownAge => "ui.activity.age.unknown",
-            Self::UsageLimit => "ui.activity.limit.usage",
-            Self::RateLimit => "ui.activity.limit.rate",
-            Self::RecoveryActions => "ui.activity.limit.actions",
-            Self::EndedUnknown => "ui.activity.ended_unknown",
-        }
-    }
-    pub fn localized(self, language: UiLanguage) -> &'static str {
-        if language == UiLanguage::Ja {
-            return self.text();
-        }
-        match self {
-            Self::Observed => "Observed ",
-            Self::UnknownAge => "Elapsed time unavailable",
-            Self::UsageLimit => "Usage limit",
-            Self::RateLimit => "Rate limit",
-            Self::RecoveryActions => crate::ui::text_width::glyphs::select(
-                "Retry is manual after reset · /model to switch connection",
-                "Retry is manual after reset | /model to switch connection",
-            ),
-            Self::EndedUnknown => "End time unavailable",
-        }
-    }
-    pub fn text(self) -> &'static str {
-        match self {
-            Self::Observed => "観測 ",
-            Self::UnknownAge => "経過未取得",
-            Self::UsageLimit => "使用量上限",
-            Self::RateLimit => "要求頻度の制限",
-            Self::RecoveryActions => "待つ・時刻後も明示的に再試行 / /model で接続を選ぶ",
-            Self::EndedUnknown => crate::presentation::TIME_TEXT[3].1,
-        }
-    }
-}
-
+#[cfg(test)]
+use shellboy_tui::activity_model::retry_label;
+pub(crate) use shellboy_tui::activity_model::saved_recovery_reason_unavailable;
+pub use shellboy_tui::activity_model::{
+    AutomaticCompactionSnapshot, ContextReductionSummary, FooterText, RecoveryStage,
+    RecoveryStageDetails,
+};
 #[cfg(test)]
 pub(super) use wait::label as context_wait_label;
 pub(super) use wait::label_localized as context_wait_label_localized;
@@ -88,262 +52,6 @@ pub(crate) fn count_label(count: u64, capped: bool, language: UiLanguage) -> Str
     }
 }
 
-/// Stable stage kinds; their labels are localized only when rendered.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum RecoveryStage {
-    #[default]
-    Unrecorded,
-    ModelRequest,
-    ModelContextLimit,
-}
-impl RecoveryStage {
-    pub fn localized(self, language: UiLanguage) -> &'static str {
-        match self {
-            Self::Unrecorded => crate::ui::i18n::local!(
-                language,
-                "処理（段階の記録なし）",
-                "Processing (stage not recorded)"
-            ),
-            Self::ModelRequest => crate::ui::i18n::local!(language, "モデル要求", "Model request"),
-            Self::ModelContextLimit => crate::ui::i18n::local!(
-                language,
-                "モデル要求（入力容量超過）",
-                "Model request (input capacity exceeded)"
-            ),
-        }
-    }
-}
-
-fn diagnostic_value(value: &serde_json::Value) -> String {
-    value
-        .as_u64()
-        .map_or_else(|| "?".into(), |number| number.to_string())
-}
-
-pub(crate) fn saved_recovery_reason_unavailable(language: UiLanguage) -> &'static str {
-    crate::ui::i18n::local!(
-        language,
-        "保存された復旧理由を詳細で確認してください",
-        "Review the saved recovery reason in Details."
-    )
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RecoveryStageDetails {
-    pub retries: serde_json::Value,
-    pub retry_limit: serde_json::Value,
-    pub request_bytes: serde_json::Value,
-    pub tool_bytes: serde_json::Value,
-}
-
-/// Existing saved facts for human recovery; never a new lifecycle state.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct RecoverySnapshot {
-    pub resolved: bool,
-    pub usage_limit: Option<crate::shared::usage_limit::UsageLimit>,
-    pub content_filter: Option<crate::shared::content_filter::ContentFilterFacts>,
-    pub stage: String,
-    pub stage_kind: Option<RecoveryStage>,
-    pub stage_details: Option<RecoveryStageDetails>,
-    pub message: String,
-    pub message_is_fallback: bool,
-    pub guidance: Vec<String>,
-    pub pending_messages: u64,
-    pub saved_tool_results: u64,
-    pub live_shells: u64,
-    pub uncollected_shells: u64,
-    pub counts_capped: bool,
-    pub stop_reason: Option<String>,
-}
-impl RecoverySnapshot {
-    pub fn stage_localized(&self, language: UiLanguage) -> String {
-        let stage = self
-            .stage_kind
-            .map(|kind| kind.localized(language))
-            .unwrap_or(&self.stage);
-        let Some(details) = &self.stage_details else {
-            return stage.to_owned();
-        };
-        match language {
-            UiLanguage::En => format!(
-                "{stage} | Retry {}/{}; request: {} B; tool: {} B",
-                diagnostic_value(&details.retries),
-                diagnostic_value(&details.retry_limit),
-                diagnostic_value(&details.request_bytes),
-                diagnostic_value(&details.tool_bytes)
-            ),
-            UiLanguage::Ja => {
-                let separator = crate::ui::text_width::glyphs::separator();
-                format!(
-                    "{stage}{separator}retry {}/{}{separator}request {}B{separator}tool {}B",
-                    diagnostic_value(&details.retries),
-                    diagnostic_value(&details.retry_limit),
-                    diagnostic_value(&details.request_bytes),
-                    diagnostic_value(&details.tool_bytes)
-                )
-            }
-        }
-    }
-
-    pub fn message_localized(&self, language: UiLanguage) -> String {
-        if self.message_is_fallback {
-            saved_recovery_reason_unavailable(language).to_owned()
-        } else {
-            self.message.clone()
-        }
-    }
-
-    pub fn limit_summary_localized(&self, language: UiLanguage) -> Option<String> {
-        if language == UiLanguage::Ja {
-            return self.limit_summary();
-        }
-        let limit = self.usage_limit?;
-        let at = chrono::DateTime::from_timestamp(limit.resets_at, 0)?;
-        let kind = match limit.kind {
-            crate::shared::usage_limit::LimitKind::UsageLimitReached => FooterText::UsageLimit,
-            crate::shared::usage_limit::LimitKind::RateLimitRetryAfter => FooterText::RateLimit,
-        }
-        .localized(language);
-        Some(match limit.limit_window_minutes {
-            Some(n) => crate::ui::text_width::glyphs::formatted!(
-                "{kind} · Resets {} UTC · {n}-minute window",
-                "{kind} | Resets {} UTC | {n}-minute window",
-                at.format("%m-%d %H:%M")
-            ),
-            None => crate::ui::text_width::glyphs::formatted!(
-                "{kind} · Resets {} UTC",
-                "{kind} | Resets {} UTC",
-                at.format("%m-%d %H:%M")
-            ),
-        })
-    }
-    pub fn limit_summary(&self) -> Option<String> {
-        let limit = self.usage_limit?;
-        let at = chrono::DateTime::from_timestamp(limit.resets_at, 0)?;
-        let kind = match limit.kind {
-            crate::shared::usage_limit::LimitKind::UsageLimitReached => FooterText::UsageLimit,
-            crate::shared::usage_limit::LimitKind::RateLimitRetryAfter => FooterText::RateLimit,
-        };
-        Some(crate::ui::text_width::glyphs::formatted!(
-            "{} · {} UTC{}",
-            "{} | {} UTC{}",
-            kind.text(),
-            at.format("%m-%d %H:%M"),
-            limit.limit_window_minutes.map_or(
-                String::new(),
-                |n| crate::ui::text_width::glyphs::formatted!(" · {n}分枠", " | {n}分枠")
-            )
-        ))
-    }
-}
-impl AutomaticRetrySnapshot {
-    pub(super) fn label_localized(&self, language: UiLanguage) -> String {
-        let wait = Message::Elapsed {
-            ms: self.delay_ms.div_ceil(1000).saturating_mul(1000),
-            decimal: false,
-        }
-        .render(language);
-        // Consequences precede optional progress counts in constrained footers.
-        match (language, self.partial_response_discarded) {
-            (UiLanguage::En, true) => crate::ui::text_width::glyphs::formatted!(
-                "Re-sending may be billed twice · Retry {}/{} in {wait} · Partial response saved; starting over",
-                "Re-sending may be billed twice | Retry {}/{} in {wait} | Partial response saved; starting over",
-                self.number,
-                self.limit
-            ),
-            (UiLanguage::En, false) => crate::ui::text_width::glyphs::formatted!(
-                "Re-sending may be billed twice · Retry {}/{} in {wait}",
-                "Re-sending may be billed twice | Retry {}/{} in {wait}",
-                self.number,
-                self.limit
-            ),
-            (UiLanguage::Ja, true) => crate::ui::text_width::glyphs::formatted!(
-                "再送は重複課金の可能性 · 再試行（{}/{}） · {wait}待機 · 途中応答を保存して作り直し",
-                "再送は重複課金の可能性 | 再試行（{}/{}） | {wait}待機 | 途中応答を保存して作り直し",
-                self.number,
-                self.limit
-            ),
-            (UiLanguage::Ja, false) => crate::ui::text_width::glyphs::formatted!(
-                "再送は重複課金の可能性 · 再試行（{}/{}） · {wait}待機",
-                "再送は重複課金の可能性 | 再試行（{}/{}） | {wait}待機",
-                self.number,
-                self.limit
-            ),
-        }
-    }
-}
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AutomaticCompactionSnapshot {
-    pub input_tokens: u64,
-    pub threshold: u64,
-    pub started_at: String,
-}
-impl AutomaticCompactionSnapshot {
-    pub fn label_localized(&self, language: UiLanguage) -> String {
-        let input = self.input_tokens;
-        let threshold = self.threshold;
-        let sep = crate::ui::text_width::glyphs::separator();
-        match language {
-            UiLanguage::Ja => format!("自動圧縮中{sep}入力 {input} / 閾値 {threshold}"),
-            UiLanguage::En => format!("Auto-compacting{sep}Input {input} / threshold {threshold}"),
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct ContextReductionSummary {
-    pub before_characters: u64,
-    pub after_characters: u64,
-    pub spilled_groups: u64,
-    pub omitted_items: u64,
-}
-impl ContextReductionSummary {
-    pub fn localized(self, language: UiLanguage) -> String {
-        let Self {
-            before_characters,
-            after_characters,
-            spilled_groups,
-            omitted_items,
-        } = self;
-        match language {
-            UiLanguage::En => format!(
-                "Context was auto-compacted from {before_characters} to {after_characters} characters after spilling {spilled_groups} groups and omitting {omitted_items} items."
-            ),
-            UiLanguage::Ja => crate::ui::text_width::glyphs::formatted!(
-                "自動縮小済み · spill {spilled_groups}組 · 省略 {omitted_items}件 · {before_characters}→{after_characters} chars",
-                "自動縮小済み | spill {spilled_groups}組 | 省略 {omitted_items}件 | {before_characters}>{after_characters} chars"
-            ),
-        }
-    }
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ActivitySnapshot {
-    pub timing: SavedTiming,
-    pub tool_running: bool,
-    /// Saved live-Run Revisit count/reservation, projected by the reader.
-    pub revisit: Option<String>,
-    /// Saved automatic-trim facts for this Turn/generation, if observed.
-    pub context_reduction: Option<ContextReductionSummary>,
-    /// Last admitted request contained at least one unavailable attachment.
-    pub attachment_unavailable: bool,
-    /// At least one unavailable attachment had an unrecognized binary format.
-    pub attachment_unsupported: bool,
-    /// The bounded attempt prefix did not prove all attachment states were read.
-    pub attachment_check_limited: bool,
-    pub automatic_retry: Option<AutomaticRetrySnapshot>,
-    pub automatic_compaction: Option<AutomaticCompactionSnapshot>,
-    /// Persisted index pause, read on the existing snapshot cadence.
-    pub index_pause: Option<crate::index::PauseReason>,
-    pub recovery: Option<RecoverySnapshot>,
-    pub run_id: Option<String>,
-    pub turn_id: Option<String>,
-    pub attempt_id: Option<String>,
-    pub phase: ActivityPhase,
-    pub turn_in_progress: bool,
-    pub live_work: Option<super::live_work::LiveWorkSnapshot>,
-    pub waiting_reason: Option<crate::protocol::RunWaitReason>,
-}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Motion {
     Still,
@@ -987,7 +695,7 @@ mod tests {
             assert_eq!(phase_marker(ActivityPhase::Idle), idle);
             assert_eq!(phase_marker(ActivityPhase::Running), active);
             for language in [UiLanguage::En, UiLanguage::Ja] {
-                let text = retry.label_localized(language);
+                let text = retry_label(&retry, language);
                 let separators = if language == UiLanguage::Ja { 3 } else { 2 };
                 assert_eq!(
                     text.matches(separator).count(),

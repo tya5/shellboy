@@ -1,5 +1,6 @@
 //! Terminal client for the Shellboy binary.
 pub mod action_channel;
+pub mod activity_model;
 #[path = "frontend/admission.rs"]
 pub mod admission;
 #[path = "presentation/branch_marker.rs"]

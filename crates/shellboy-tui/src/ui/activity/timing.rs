@@ -1,25 +1,7 @@
 //! UI phase anchors only; no scheduler, persistence or I/O.
 use super::*;
 
-#[derive(Clone, Debug, Default)]
-pub struct SavedTiming {
-    pub generation: Option<i64>,
-    pub attempt_started_at: Option<String>,
-    pub tool_started_at: Option<String>,
-    pub wall_at: Option<chrono::DateTime<chrono::Utc>>,
-    pub ended_at: Option<chrono::DateTime<chrono::FixedOffset>>,
-    pub local_offset_seconds: i32,
-}
-impl PartialEq for SavedTiming {
-    fn eq(&self, other: &Self) -> bool {
-        self.generation == other.generation
-            && self.attempt_started_at == other.attempt_started_at
-            && self.tool_started_at == other.tool_started_at
-            && self.ended_at == other.ended_at
-            && self.local_offset_seconds == other.local_offset_seconds
-    }
-}
-impl Eq for SavedTiming {}
+pub use shellboy_tui::activity_model::SavedTiming;
 
 #[derive(Clone, Debug)]
 pub(super) struct PhaseClock {

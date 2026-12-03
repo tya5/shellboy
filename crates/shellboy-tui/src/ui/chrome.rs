@@ -229,7 +229,10 @@ pub(super) fn footer_lines(
         .as_ref()
         .and_then(|s| s.automatic_retry.as_ref())
     {
-        facts.push(retry.label_localized(view.language));
+        facts.push(shellboy_tui::activity_model::retry_label(
+            retry,
+            view.language,
+        ));
     }
     if let Some(limit) = view
         .activity
