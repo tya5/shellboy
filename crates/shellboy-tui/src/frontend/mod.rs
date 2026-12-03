@@ -4104,57 +4104,7 @@ fn image_acquisition_error(
     });
     error
 }
-pub fn fenced_code_block(text: &str, index: usize) -> Option<String> {
-    source_code_block(text, index, true)
-}
-
-fn source_code_block(text: &str, index: usize, source_complete: bool) -> Option<String> {
-    crate::presentation::markdown_code_blocks(text)
-        .nth(index)
-        .filter(|block| block.is_complete(text.len(), source_complete))
-        .map(|block| block.text)
-}
-
-#[cfg(test)]
-mod code_copy_tests {
-    use super::source_code_block;
-
-    #[test]
-    fn incomplete_pages_never_copy_a_block_that_can_continue() {
-        for text in [
-            "```",
-            "```rust\n",
-            "```rust\nx",
-            "```rust\nx\n``",
-            "    code\n",
-        ] {
-            assert!(source_code_block(text, 0, false).is_none(), "{text:?}");
-            assert!(
-                source_code_block(text, 0, true).is_some(),
-                "complete source {text:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn explicit_closing_and_container_ends_remain_copyable_on_partial_pages() {
-        for (text, expected) in [
-            ("```\n```", ""),
-            ("```rust\nx\n```", "x\n"),
-            ("```\r\nx\r\n```", "x\n"),
-            ("- item\n\n    ```\n    nested\n    ```", "nested\n"),
-            ("> ```\n> quoted\n> ```", "quoted\n"),
-            ("> ```\n> quoted\n\nprose", "quoted\n"),
-            ("    indented\n\nprose", "indented\n"),
-        ] {
-            assert_eq!(
-                source_code_block(text, 0, false).as_deref(),
-                Some(expected),
-                "{text:?}"
-            );
-        }
-    }
-}
+pub use shellboy_tui::markdown::fenced_code_block;
 
 #[cfg(test)]
 mod stream_tests {

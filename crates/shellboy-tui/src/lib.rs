@@ -6,6 +6,8 @@ pub mod display_header;
 pub mod history_extent;
 pub mod host;
 mod input_decoder;
+#[path = "presentation/markdown.rs"]
+pub mod markdown;
 pub mod selected_browser;
 pub mod selected_events;
 pub mod selected_history;
