@@ -7,17 +7,13 @@ use shellboy_protocol::startup::UiLanguage;
 use shellboy_tui::ui_action::UiAction;
 use shellboy_tui::ui_update::ThreadDeletionReply;
 fn failure_text(error: &crate::protocol::ApiError, language: UiLanguage) -> String {
-    let uncertain = error
-        .details
-        .as_ref()
-        .and_then(|details| details.get("deletion_outcome_uncertain"))
-        .and_then(Value::as_bool)
-        == Some(true);
+    let uncertain = crate::tui_host::deletion_uncertain(error);
+    let message = crate::tui_host::error_message(error);
     match (language, uncertain) {
-        (UiLanguage::En, true) => format!("Deletion outcome is unknown: {}", error.message),
-        (UiLanguage::En, false) => format!("Could not delete: {}", error.message),
-        (UiLanguage::Ja, true) => format!("削除結果は未確認です: {}", error.message),
-        (UiLanguage::Ja, false) => format!("削除できません: {}", error.message),
+        (UiLanguage::En, true) => format!("Deletion outcome is unknown: {message}"),
+        (UiLanguage::En, false) => format!("Could not delete: {message}"),
+        (UiLanguage::Ja, true) => format!("削除結果は未確認です: {message}"),
+        (UiLanguage::Ja, false) => format!("削除できません: {message}"),
     }
 }
 #[derive(Clone, Debug)]
@@ -48,13 +44,7 @@ impl DeletionDialog {
                 .map_or(0, |marker| marker.ids_hash.capacity())
             + match &self.phase {
                 Phase::Ready(value) => crate::memory::json_retained_bytes(value),
-                Phase::Failed(error) => {
-                    error.message.capacity()
-                        + error
-                            .details
-                            .as_ref()
-                            .map_or(0, crate::memory::json_retained_bytes)
-                }
+                Phase::Failed(error) => crate::tui_host::deletion_error_bytes(error),
                 _ => 0,
             }
     }
@@ -356,7 +346,8 @@ impl UiState {
             Err(error) => {
                 if execute
                     && matches
-                    && error.code == shellboy_protocol::states::ErrorCode::PreviewStale
+                    && crate::tui_host::error_code(&error)
+                        == shellboy_protocol::states::ErrorCode::PreviewStale
                 {
                     // A stale compare never retries the mutation: get a new
                     // snapshot/request fence, then require a fresh confirmation.

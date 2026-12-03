@@ -282,6 +282,43 @@ impl Host for Native {
         facts.is_content_filter()
     }
 
+    fn error_message(error: &Self::Error) -> &str {
+        &error.message
+    }
+
+    fn error_code(error: &Self::Error) -> ErrorCode {
+        error.code
+    }
+
+    fn stored_recovery_message(reason: &str) -> Option<String> {
+        serde_json::from_str::<ApiError>(reason)
+            .ok()
+            .map(|error| crate::config_setup::tui_error(&error))
+    }
+
+    fn unknown_archive(error: &Self::Error) -> Option<Option<&str>> {
+        let details = error.details.as_ref()?;
+        (details["request_may_have_been_applied"].as_bool() == Some(true))
+            .then(|| details["operation_id"].as_str())
+    }
+
+    fn deletion_uncertain(error: &Self::Error) -> bool {
+        error
+            .details
+            .as_ref()
+            .and_then(|details| details.get("deletion_outcome_uncertain"))
+            .and_then(serde_json::Value::as_bool)
+            == Some(true)
+    }
+
+    fn deletion_error_bytes(error: &Self::Error) -> usize {
+        error.message.capacity()
+            + error
+                .details
+                .as_ref()
+                .map_or(0, crate::memory::json_retained_bytes)
+    }
+
     fn error(code: ErrorCode, message: &'static str) -> ApiError {
         ApiError::new(code, message)
     }
@@ -395,6 +432,30 @@ pub(crate) fn filter_verdicts(
 
 pub(crate) fn is_content_filter(facts: &crate::shared::content_filter::ContentFilterFacts) -> bool {
     Native::is_content_filter(facts)
+}
+
+pub(crate) fn error_message(error: &ApiError) -> &str {
+    Native::error_message(error)
+}
+
+pub(crate) fn error_code(error: &ApiError) -> ErrorCode {
+    Native::error_code(error)
+}
+
+pub(crate) fn stored_recovery_message(reason: &str) -> Option<String> {
+    Native::stored_recovery_message(reason)
+}
+
+pub(crate) fn unknown_archive(error: &ApiError) -> Option<Option<&str>> {
+    Native::unknown_archive(error)
+}
+
+pub(crate) fn deletion_uncertain(error: &ApiError) -> bool {
+    Native::deletion_uncertain(error)
+}
+
+pub(crate) fn deletion_error_bytes(error: &ApiError) -> usize {
+    Native::deletion_error_bytes(error)
 }
 
 pub(crate) fn error(code: ErrorCode, message: &'static str) -> ApiError {
