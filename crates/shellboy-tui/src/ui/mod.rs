@@ -12,16 +12,18 @@ use shellboy_tui::ui_update::UiUpdate;
 mod autosave;
 mod update_batch;
 
-use crate::{
-    config::Config,
-    protocol::{
-        ApiError, AttachmentListArgs, AttachmentRemoveArgs, Command, ContextEditAction,
-        ContextEditArgs, HistorySearchArgs, IndexArgs, IndexScope, StatusArgs, ThreadDeleteArgs,
-        ThreadForkArgs, ThreadRewindArgs, ThreadSetArgs, ThreadTarget,
-    },
-};
+use crate::{config::Config, protocol::ApiError};
 use shellboy_protocol::thread_reply::ThreadDetails;
 use shellboy_protocol::thread_reply::ThreadSummary;
+use shellboy_protocol::{
+    Command,
+    command_args::{
+        AttachmentListArgs, AttachmentRemoveArgs, ContextEditArgs, HistorySearchArgs, IndexArgs,
+        IndexScope, StatusArgs, ThreadDeleteArgs, ThreadForkArgs, ThreadRewindArgs, ThreadSetArgs,
+        ThreadTarget,
+    },
+    states::ContextEditAction,
+};
 use shellboy_tui::presentation::{NodePresentation, PresentationField};
 
 pub mod activity;
@@ -1838,12 +1840,13 @@ impl UiState {
                 notice,
             } => {
                 // Unsent drafts are never archived; the archived list has none.
-                let drafts =
-                    if self.thread_browser.archived() == crate::protocol::ArchivedFilter::Only {
-                        Vec::new()
-                    } else {
-                        self.local_drafts(self.thread_browser.filter())
-                    };
+                let drafts = if self.thread_browser.archived()
+                    == shellboy_protocol::command_args::ArchivedFilter::Only
+                {
+                    Vec::new()
+                } else {
+                    self.local_drafts(self.thread_browser.filter())
+                };
                 let active = self.view().thread_id.clone();
                 if !self.thread_browser.apply(
                     generation,
@@ -2785,7 +2788,7 @@ impl UiState {
             self.command_outcome(
                 submission.clone(),
                 Err(crate::tui_host::error(
-                    crate::protocol::ErrorCode::IoFailed,
+                    shellboy_protocol::states::ErrorCode::IoFailed,
                     i18n::local!(
                         crate::tui_host::language(&self.config),
                         "受付キューが満杯または終了済みです。再操作してください",
@@ -2917,7 +2920,7 @@ impl UiState {
                 args.clone(),
                 *execute,
                 Err(crate::tui_host::error(
-                    crate::protocol::ErrorCode::InvalidState,
+                    shellboy_protocol::states::ErrorCode::InvalidState,
                     i18n::local!(
                         crate::tui_host::language(&self.config),
                         "処理キューが満杯です。削除は未受付です。もう一度開いてください",
@@ -3447,7 +3450,7 @@ impl UiState {
         vec![UiAction::SubmittedCommand {
             submission,
             action: Box::new(UiAction::Command(Command::MessageReply(
-                crate::protocol::MessageReplyArgs {
+                shellboy_protocol::command_args::MessageReplyArgs {
                     message_id: target.message_id,
                     text: original.text,
                     sender_label: None,
@@ -3688,7 +3691,7 @@ impl UiState {
                     return self.command_error(i18n::local!(crate::tui_host::language(&self.config), "復旧対象が未取得です。F8で状態を確認してください", "The recovery target is not loaded. F8 shows its state"));
                 };
                 vec![UiAction::Command(Command::RunRetry(
-                    crate::protocol::RunRetryArgs::exact(run_id),
+                    shellboy_protocol::execution::RunRetryArgs::exact(run_id),
                 ))]
             }
             "/stop" => thread_id
@@ -3890,7 +3893,7 @@ impl UiState {
                     };
                     let defaults = crate::tui_host::model_defaults(&self.config);
                     let follow_defaults = !view.explicit_model;
-                    let args = crate::protocol::ThreadCreateArgs {
+                    let args = shellboy_protocol::command_args::ThreadCreateArgs {
                         agents: Some(argument.into()),
                         cwd: Some(cwd),
                         connection: if follow_defaults { defaults.connection } else { view.connection.clone() },
@@ -3990,7 +3993,7 @@ impl UiState {
                         vec![UiAction::Manage(Command::AttachmentList(AttachmentListArgs {
                             attachment_ids: None,
                             thread_id: Some(thread_id),
-limit: crate::protocol::DEFAULT_LIST_LIMIT,
+limit: shellboy_protocol::DEFAULT_LIST_LIMIT,
 cursor: None,
                         }))]
                     })
@@ -4452,7 +4455,7 @@ cursor: None,
     }
     fn select_agents(
         &mut self,
-        args: crate::protocol::ThreadCreateArgs,
+        args: shellboy_protocol::command_args::ThreadCreateArgs,
     ) -> Vec<UiAction<ClientOperation>> {
         let view = self.active_view_mut();
         if view.selecting_agents.is_some() {

@@ -354,7 +354,10 @@ impl UiState {
                 }
             }
             Err(error) => {
-                if execute && matches && error.code == crate::protocol::ErrorCode::PreviewStale {
+                if execute
+                    && matches
+                    && error.code == shellboy_protocol::states::ErrorCode::PreviewStale
+                {
                     // A stale compare never retries the mutation: get a new
                     // snapshot/request fence, then require a fresh confirmation.
                     self.next_thread_deletion_request =
@@ -561,7 +564,7 @@ mod observation_tests {
             args,
             false,
             Err(crate::protocol::ApiError::new(
-                crate::protocol::ErrorCode::InvalidState,
+                shellboy_protocol::states::ErrorCode::InvalidState,
                 "late failure",
             )),
         );
@@ -681,7 +684,7 @@ mod language_rendering_tests {
                 panic!("preview request")
             };
             let error = crate::protocol::ApiError::new(
-                crate::protocol::ErrorCode::InvalidState,
+                shellboy_protocol::states::ErrorCode::InvalidState,
                 "PROVIDER-ERROR: opaque detail",
             );
             ui.apply_thread_deletion(request_id, args, false, Err(error));
