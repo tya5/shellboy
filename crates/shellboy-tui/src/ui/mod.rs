@@ -628,7 +628,7 @@ impl UiState {
             selection_frozen_at: None,
             help_visible: false,
             help_above_popups: false,
-            help_page: help::guide(
+            help_page: help::guide::<crate::tui_host::Native>(
                 config,
                 terminal_newline_keys
                     .as_deref()
@@ -3277,7 +3277,7 @@ impl UiState {
         actions
     }
     fn general_help(&self) -> shellboy_tui::help_page::Page {
-        help::guide(&self.config, self.newline_keys())
+        help::guide::<crate::tui_host::Native>(&self.config, self.newline_keys())
     }
 
     /// Animation deadlines only invalidate the visible footer; no worker action
