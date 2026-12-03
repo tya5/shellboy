@@ -8313,23 +8313,6 @@
       ],
       "type": "object"
     },
-    "LaunchInstructionWarningSummary": {
-      "properties": {
-        "count": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "layer_list": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "count",
-        "layer_list"
-      ],
-      "type": "object"
-    },
     "LayerArgs": {
       "additionalProperties": false,
       "properties": {
@@ -19406,11 +19389,13 @@
         "id": {
           "type": "string"
         },
-        "instruction_warnings": {
-          "items": {
-            "$ref": "#/definitions/InstructionWarning"
-          },
-          "type": "array"
+        "instruction_warning_count": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "kind": {
           "type": "string"
@@ -19419,16 +19404,6 @@
           "type": [
             "string",
             "null"
-          ]
-        },
-        "launch_instruction_warnings": {
-          "anyOf": [
-            {
-              "$ref": "#/definitions/LaunchInstructionWarningSummary"
-            },
-            {
-              "type": "null"
-            }
           ]
         },
         "message": {

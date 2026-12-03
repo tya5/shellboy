@@ -3475,13 +3475,13 @@ async fn extra_instruction_warning_survives_snapshot_replay() {
         .iter()
         .find(|item| item.kind == "run")
         .unwrap();
-    for warnings in [&run.instruction_warnings, &thread.instruction_warnings] {
-        let warning = warnings
-            .iter()
-            .find(|warning| warning.path == missing)
-            .expect("missing source warning");
-        assert_eq!(warning.reason, InstructionWarningReason::NotFound);
-    }
+    assert_eq!(run.instruction_warning_count, Some(1));
+    let warning = thread
+        .instruction_warnings
+        .iter()
+        .find(|warning| warning.path == missing)
+        .expect("missing source warning");
+    assert_eq!(warning.reason, InstructionWarningReason::NotFound);
     assert!(thread.recovery_reason.is_none());
     close(control, owner).await;
 }
