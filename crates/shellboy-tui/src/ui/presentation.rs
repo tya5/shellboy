@@ -970,7 +970,12 @@ fn exit_code_label(code: i64) -> String {
     format!("exit {code}")
 }
 
-fn notice_row(view: &ThreadView, node: &UiNode, width: u16, prefix: String) -> Line<'static> {
+fn notice_row<H: shellboy_tui::host::Host>(
+    view: &ThreadView<H>,
+    node: &UiNode,
+    width: u16,
+    prefix: String,
+) -> Line<'static> {
     use crate::ui::text_width::glyphs;
     let language = view.language;
     let field = |key: &str| {
@@ -1219,15 +1224,17 @@ fn interruption_group(nodes: &[UiNode]) -> Option<usize> {
         .then_some(details)
 }
 #[cfg(test)]
-pub(super) fn history(
-    view: &ThreadView,
+pub(super) fn history<H: shellboy_tui::host::Host>(
+    view: &ThreadView<H>,
     width: u16,
 ) -> (Vec<Line<'static>>, Vec<std::sync::Arc<str>>, Vec<RowSource>) {
     history_with_cache(view, width, None, 0)
 }
 /// Canonical source window examined by the projection, including zero-row
 /// quiet/duplicate members. Navigation must not infer this from visible rows.
-pub(super) fn projection_bounds(view: &ThreadView) -> (usize, usize) {
+pub(super) fn projection_bounds<H: shellboy_tui::host::Host>(
+    view: &ThreadView<H>,
+) -> (usize, usize) {
     // Layout only a contiguous neighborhood, independent of retained cache size.
     // A single body is already bounded by the frontend's source-window limit.
     let focus = super::projection_node_index(view);
@@ -1261,8 +1268,8 @@ pub(super) fn projection_bounds(view: &ThreadView) -> (usize, usize) {
     }
     (begin, end)
 }
-pub(super) fn history_with_cache(
-    view: &ThreadView,
+pub(super) fn history_with_cache<H: shellboy_tui::host::Host>(
+    view: &ThreadView<H>,
     width: u16,
     mut cache: Option<&mut super::HistoryLayoutCache>,
     budget: usize,
@@ -1723,7 +1730,7 @@ fn user_band(
         .into_line(width, palette.user_band(node.presentation.input_source));
     }
 }
-fn node_region(view: &ThreadView, node: &UiNode) -> ItemRegion {
+fn node_region<H: shellboy_tui::host::Host>(view: &ThreadView<H>, node: &UiNode) -> ItemRegion {
     let execution = if node.presentation.kind == PresentationKind::Event {
         node.presentation
             .fields
@@ -2080,8 +2087,8 @@ fn append_item_rows(
     }
 }
 #[allow(clippy::too_many_arguments)]
-fn append_node_cached(
-    view: &ThreadView,
+fn append_node_cached<H: shellboy_tui::host::Host>(
+    view: &ThreadView<H>,
     index: usize,
     block_index: usize,
     node: &UiNode,
@@ -2179,7 +2186,11 @@ pub(super) fn tool_observation_rank(
         block.kind == BlockKind::ToolResult,
     )
 }
-fn result_owners(view: &ThreadView, begin: usize, end: usize) -> BTreeMap<String, Option<ItemKey>> {
+fn result_owners<H: shellboy_tui::host::Host>(
+    view: &ThreadView<H>,
+    begin: usize,
+    end: usize,
+) -> BTreeMap<String, Option<ItemKey>> {
     let mut owners = BTreeMap::new();
     for node in view.nodes().iter().take(end).skip(begin) {
         for (index, block) in node.presentation.blocks.iter().enumerate() {
@@ -2218,8 +2229,8 @@ fn correlated_tool_key(
         key
     }
 }
-fn append_notice_run(
-    view: &ThreadView,
+fn append_notice_run<H: shellboy_tui::host::Host>(
+    view: &ThreadView<H>,
     begin: usize,
     end: usize,
     width: u16,
@@ -2311,8 +2322,8 @@ fn append_notice_run(
     }
 }
 
-fn typed_history(
-    view: &ThreadView,
+fn typed_history<H: shellboy_tui::host::Host>(
+    view: &ThreadView<H>,
     begin: usize,
     end: usize,
     width: u16,
@@ -2748,8 +2759,8 @@ fn typed_history(
     (lines, links, sources)
 }
 
-fn row_boundaries(
-    view: &ThreadView,
+fn row_boundaries<H: shellboy_tui::host::Host>(
+    view: &ThreadView<H>,
     lines: Vec<Line<'static>>,
     sources: Vec<RowSource>,
 ) -> (Vec<Line<'static>>, Vec<RowSource>) {
@@ -2828,11 +2839,11 @@ pub(super) fn plain(lines: &[Line<'_>]) -> String {
 }
 
 /// Paint live seconds over cached rows; no source/layout revision or DB read.
-pub(super) fn paint_live_times(
+pub(super) fn paint_live_times<H: shellboy_tui::host::Host>(
     lines: &mut [Line<'_>],
     cached: &[Line<'static>],
     sources: &[RowSource],
-    view: &ThreadView,
+    view: &ThreadView<H>,
     width: u16,
     now: std::time::Instant,
 ) {

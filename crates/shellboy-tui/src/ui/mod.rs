@@ -187,9 +187,9 @@ enum Confirmation {
     },
     ForceQuit,
 }
-fn history_layout_key(
+fn history_layout_key<H: shellboy_tui::host::Host>(
     view_key: &str,
-    view: &ThreadView,
+    view: &ThreadView<H>,
     width: u16,
     _height: u16,
 ) -> HistoryLayoutKey {
@@ -217,8 +217,8 @@ fn history_layout_key(
     }
 }
 
-fn render_unit_key(
-    view: &ThreadView,
+fn render_unit_key<H: shellboy_tui::host::Host>(
+    view: &ThreadView<H>,
     start: usize,
     end: usize,
     width: u16,
@@ -260,8 +260,8 @@ fn render_unit_key(
         palette: view.palette,
     })
 }
-fn render_item_key(
-    view: &ThreadView,
+fn render_item_key<H: shellboy_tui::host::Host>(
+    view: &ThreadView<H>,
     primary: usize,
     block_index: usize,
     dependency: Option<usize>,
@@ -5203,13 +5203,17 @@ cursor: None,
         }
     }
 }
-fn merge_navigation_window(view: &mut ThreadView, incoming: &mut Vec<UiNode>, first: &mut u64) {
+fn merge_navigation_window<H: shellboy_tui::host::Host>(
+    view: &mut ThreadView<H>,
+    incoming: &mut Vec<UiNode>,
+    first: &mut u64,
+) {
     view.merge_navigation_window(incoming, first);
 }
-fn viewport_node_index(view: &ThreadView) -> usize {
+fn viewport_node_index<H: shellboy_tui::host::Host>(view: &ThreadView<H>) -> usize {
     view.viewport_node_index()
 }
-fn projection_node_index(view: &ThreadView) -> usize {
+fn projection_node_index<H: shellboy_tui::host::Host>(view: &ThreadView<H>) -> usize {
     view.projection_node_index()
 }
 fn working_node_ids(view: &ThreadView) -> Vec<String> {

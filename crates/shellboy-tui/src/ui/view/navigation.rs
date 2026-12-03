@@ -1,6 +1,5 @@
 //! Conversation navigation ownership. Structural migration: transitions retain their existing behaviour.
 use super::*;
-use crate::client_operation::ClientOperation;
 use shellboy_tui::ui_action::UiAction;
 
 mod events;
@@ -145,13 +144,13 @@ impl Navigation {
     }
 }
 
-enum BoundaryProgress {
+enum BoundaryProgress<C> {
     Clear,
     Advance,
-    Actions(Vec<UiAction<ClientOperation>>),
+    Actions(Vec<UiAction<C>>),
 }
 
-impl ThreadView {
+impl<H: shellboy_tui::host::Host> ThreadView<H> {
     fn traverse_boundary(
         &mut self,
         boundary: Option<bool>,
@@ -160,7 +159,7 @@ impl ThreadView {
         origin: ViewAnchor,
         within: usize,
         top: usize,
-    ) -> BoundaryProgress {
+    ) -> BoundaryProgress<H::ClientOperation> {
         let view = self;
         if let Some(forward) = boundary
             && let Some(thread_id) = view.thread_id.clone()
@@ -263,7 +262,7 @@ impl ThreadView {
         view_key: &str,
         cache: &mut HistoryLayoutCache,
         budget: usize,
-    ) -> Option<Vec<UiAction<ClientOperation>>> {
+    ) -> Option<Vec<UiAction<H::ClientOperation>>> {
         if self.navigation.is_loading() {
             if self.navigation.request().is_some() {
                 if self.navigation.pending() != 0 {
@@ -326,7 +325,10 @@ impl ThreadView {
         }
         None
     }
-    fn hydrate_scroll_anchor(&mut self, amount: isize) -> Option<Vec<UiAction<ClientOperation>>> {
+    fn hydrate_scroll_anchor(
+        &mut self,
+        amount: isize,
+    ) -> Option<Vec<UiAction<H::ClientOperation>>> {
         if !self.navigation.follow() {
             let view = &mut *self;
             if let Some(node) = view
@@ -438,7 +440,7 @@ impl ThreadView {
         view_key: &str,
         cache: &mut HistoryLayoutCache,
         budget: usize,
-    ) -> Vec<UiAction<ClientOperation>> {
+    ) -> Vec<UiAction<H::ClientOperation>> {
         let amount = if self.navigation.request().is_none() {
             amount.saturating_add(
                 self.navigation

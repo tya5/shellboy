@@ -24,7 +24,7 @@ struct Owner {
     focus: Option<ItemKey>,
 }
 impl Owner {
-    fn of(view: &ThreadView) -> Self {
+    fn of<H: shellboy_tui::host::Host>(view: &ThreadView<H>) -> Self {
         Self {
             draft: view.draft.draft_id.clone(),
             thread: view.thread_id.clone(),
@@ -45,7 +45,12 @@ pub(super) struct Choices {
     error: Option<String>,
 }
 impl Choices {
-    pub fn new(view: &ThreadView, node_id: String, request_id: u64, prefer: bool) -> Self {
+    pub fn new<H: shellboy_tui::host::Host>(
+        view: &ThreadView<H>,
+        node_id: String,
+        request_id: u64,
+        prefer: bool,
+    ) -> Self {
         Self {
             owner: Owner::of(view),
             cancel: tokio_util::sync::CancellationToken::new(),
@@ -58,9 +63,9 @@ impl Choices {
             error: None,
         }
     }
-    pub fn accept(
+    pub fn accept<H: shellboy_tui::host::Host>(
         &mut self,
-        view: &ThreadView,
+        view: &ThreadView<H>,
         request_id: u64,
         node_id: &str,
         result: Result<CopyOffer, String>,
@@ -105,7 +110,7 @@ impl Choices {
             Some(_) => key_hints::Context::CodeChoices,
         }
     }
-    pub fn matches(&self, view: &ThreadView) -> bool {
+    pub fn matches<H: shellboy_tui::host::Host>(&self, view: &ThreadView<H>) -> bool {
         !self.cancel.is_cancelled() && self.owner == Owner::of(view)
     }
     pub fn key(&mut self, key: KeyEvent) -> details::Outcome {
