@@ -185,7 +185,7 @@ fn validate_restore(snapshot: &DraftSnapshot, limit: u64) -> Result<(), ApiError
 pub(super) async fn restore(
     owner: &crate::tui_host::SelectedOwner<'_>,
     language: UiLanguage,
-    updates: &dyn UpdateTarget,
+    updates: &dyn UpdateTarget<ApiError, ContentFilterFacts>,
     target: DraftRecoveryTarget,
     id: String,
 ) {
@@ -245,7 +245,7 @@ pub(super) async fn cancel(
     owner: &crate::tui_host::SelectedOwner<'_>,
     language: UiLanguage,
     draft_bytes: u64,
-    updates: &dyn UpdateTarget,
+    updates: &dyn UpdateTarget<ApiError, ContentFilterFacts>,
     target: DraftRecoveryTarget,
     ids: Vec<String>,
 ) {

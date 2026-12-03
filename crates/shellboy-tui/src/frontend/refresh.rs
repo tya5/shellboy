@@ -129,7 +129,7 @@ async fn read_current(
 pub(super) async fn run(
     query: Query,
     ui: crate::config::Ui,
-    updates: impl UpdateTarget + Send + 'static,
+    updates: impl UpdateTarget<ApiError, ContentFilterFacts> + Send + 'static,
     sender: mpsc::Sender<BackgroundResult>,
     stop: CancellationToken,
     progress_slots: Arc<Semaphore>,

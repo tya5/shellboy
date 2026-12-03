@@ -60,7 +60,8 @@ pub(crate) mod update_delivery;
 pub(crate) use update_delivery::test_outbox;
 mod view_read;
 use history_reader::{HistoryReader, Reply, WindowReply, WindowRequest};
-use update_delivery::{BufferedUpdates, UpdateTarget};
+use shellboy_tui::pending_updates::{UpdateTarget, update};
+use update_delivery::BufferedUpdates;
 mod management;
 use shellboy_tui::management_state;
 #[cfg(test)]
@@ -151,7 +152,7 @@ async fn post_commit_projection<T>(
 
 /// Install the saved projection, or fall back to the pending mark and report why.
 async fn saved_projection(
-    updates: &(impl UpdateTarget + ?Sized),
+    updates: &(impl UpdateTarget<ApiError, ContentFilterFacts> + ?Sized),
     projection: Option<Result<Box<UiUpdate<ApiError, ContentFilterFacts>>, ApiError>>,
     thread: Option<String>,
     draft_id: String,
@@ -184,20 +185,6 @@ async fn saved_projection(
                 .await;
             }
         }
-    }
-}
-
-async fn update(
-    sender: &(impl UpdateTarget + ?Sized),
-    mut value: UiUpdate<ApiError, ContentFilterFacts>,
-) {
-    loop {
-        let Some(next) = sender.defer(value) else {
-            return;
-        };
-        value = next;
-        sender.flush_pending();
-        tokio::time::sleep(Duration::from_millis(5)).await;
     }
 }
 
@@ -242,7 +229,7 @@ async fn management_request(
     Ok(result)
 }
 async fn management_update(
-    sender: &(impl UpdateTarget + ?Sized),
+    sender: &(impl UpdateTarget<ApiError, ContentFilterFacts> + ?Sized),
     context: Option<ManagementContext>,
     value: UiUpdate<ApiError, ContentFilterFacts>,
 ) {
@@ -259,7 +246,7 @@ async fn management_update(
     .await;
 }
 async fn management_status(
-    sender: &(impl UpdateTarget + ?Sized),
+    sender: &(impl UpdateTarget<ApiError, ContentFilterFacts> + ?Sized),
     context: Option<ManagementContext>,
     text: impl ToString,
 ) {
@@ -275,7 +262,7 @@ async fn management_status(
 }
 
 async fn status(
-    sender: &(impl UpdateTarget + ?Sized),
+    sender: &(impl UpdateTarget<ApiError, ContentFilterFacts> + ?Sized),
     thread_id: Option<String>,
     text: impl std::fmt::Display,
 ) {
@@ -454,7 +441,7 @@ fn command_title(command: &Command, language: crate::shared::startup::UiLanguage
 // Report operation acceptance separately from presentation: a report-rendering
 // failure must not invite retrying an already-applied mutation.
 async fn command_outcome<T>(
-    updates: &(impl UpdateTarget + ?Sized),
+    updates: &(impl UpdateTarget<ApiError, ContentFilterFacts> + ?Sized),
     submission: Option<CommandSubmission>,
     result: &Result<T, ApiError>,
 ) {
@@ -636,7 +623,7 @@ fn storage_error(error: crate::storage::StorageError) -> ApiError {
     }
 }
 async fn load_failed(
-    sender: &(impl UpdateTarget + ?Sized),
+    sender: &(impl UpdateTarget<ApiError, ContentFilterFacts> + ?Sized),
     thread_id: String,
     generation: u64,
     error: ApiError,
@@ -644,7 +631,7 @@ async fn load_failed(
     load_failed_at(sender, thread_id, generation, None, error).await;
 }
 async fn load_failed_at(
-    sender: &(impl UpdateTarget + ?Sized),
+    sender: &(impl UpdateTarget<ApiError, ContentFilterFacts> + ?Sized),
     thread_id: String,
     generation: u64,
     view_revision: Option<u64>,
@@ -675,7 +662,7 @@ async fn load_failed_at(
 }
 
 async fn stream_commits(
-    updates: &(impl UpdateTarget + ?Sized),
+    updates: &(impl UpdateTarget<ApiError, ContentFilterFacts> + ?Sized),
     thread: &str,
     generation: u64,
     mappings: Vec<(String, String)>,
@@ -3472,7 +3459,7 @@ pub async fn wait_for_shutdown<F: Future<Output = Result<(), ApiError>>>(
 }
 async fn wait_for_shutdown_updates<F: Future<Output = Result<(), ApiError>>>(
     actions: &mut impl ActionStream<crate::client_operation::ClientOperation>,
-    updates: &(impl UpdateTarget + ?Sized),
+    updates: &(impl UpdateTarget<ApiError, ContentFilterFacts> + ?Sized),
     grace: Duration,
     shutdown: F,
 ) -> Result<(), ApiError> {
@@ -3480,78 +3467,17 @@ async fn wait_for_shutdown_updates<F: Future<Output = Result<(), ApiError>>>(
 }
 async fn wait_for_shutdown_updates_localized<F: Future<Output = Result<(), ApiError>>>(
     actions: &mut impl ActionStream<crate::client_operation::ClientOperation>,
-    updates: &(impl UpdateTarget + ?Sized),
+    updates: &(impl UpdateTarget<ApiError, ContentFilterFacts> + ?Sized),
     grace: Duration,
     shutdown: F,
     language: UiLanguage,
 ) -> Result<(), ApiError> {
-    let started = tokio::time::Instant::now();
-    let mut next_choice = started + grace;
-    let mut force_available = false;
-    let mut actions_open = true;
-    let mut tick = tokio::time::interval(Duration::from_millis(100));
-    tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
-    tokio::pin!(shutdown);
-    loop {
-        tokio::select! {biased;
-            result=&mut shutdown=>{
-                return finish_shutdown_updates(actions, updates, result).await;
-            },
-            action=actions.next_action(),if actions_open=>match action {
-                Some(UiAction::ForceQuit) if force_available=>{
-                    // Force is explicit: reporting it must never wait for a stalled UI.
-                    let _ = updates.defer(UiUpdate::ForceShutdown);
-                    return Err(ApiError::new(ErrorCode::InvalidState,"Forced shutdown selected; saved data and owned process collection may be incomplete").details(serde_json::json!({"forced_shutdown":true})));
-                },
-                Some(UiAction::WaitForShutdown)=>{
-                    force_available=false;next_choice=tokio::time::Instant::now()+grace;
-                    update(updates,UiUpdate::ShutdownProgress{elapsed_ms:started.elapsed().as_millis().min(u64::MAX as u128)as u64,detail:i18n::local!(language, "停止・保存を継続しています", "Continuing shutdown and saving").into(),force_available:false}).await;
-                },
-                None=>actions_open=false,
-                _=>{},
-            },
-            _=tick.tick()=>{
-
-                if tokio::time::Instant::now()>=next_choice{force_available=true;}
-                update(updates,UiUpdate::ShutdownProgress{elapsed_ms:started.elapsed().as_millis().min(u64::MAX as u128)as u64,detail:if force_available{i18n::local!(language, "停止・保存が猶予時間を超えました。待機継続または強制終了を選択してください。強制終了では未保存・未回収が残る可能性があります", "Shutdown exceeded its grace period. Keep waiting or force quit. Force quit may leave unsaved data and uncollected processes").into()}else{i18n::local!(language, "新規受付を停止し、所有処理・下書き・出力を保存して解放しています", "New requests stopped. Saving and releasing owned work, drafts, and output").into()},force_available}).await;
-            },
-        }
-    }
-}
-
-// Owned work has finished. Retain at most its error status and terminal marker;
-// waiting for presentation capacity must still honor one explicit ForceQuit.
-async fn finish_shutdown_updates(
-    actions: &mut impl ActionStream<crate::client_operation::ClientOperation>,
-    updates: &(impl UpdateTarget + ?Sized),
-    result: Result<(), ApiError>,
-) -> Result<(), ApiError> {
-    let terminal = result
-        .as_ref()
-        .err()
-        .map(|error| UiUpdate::Status {
-            thread_id: None,
-            text: error.to_string(),
-        })
-        .into_iter()
-        .chain(std::iter::once(UiUpdate::Shutdown));
-    for mut value in terminal {
-        while let Some(retained) = updates.defer(value) {
-            value = retained;
-            updates.flush_pending();
-            tokio::select! {
-                _ = tokio::time::sleep(Duration::from_millis(5)) => {},
-                action = actions.next_action() => {
-                    if matches!(action, Some(UiAction::ForceQuit) | None) {
-                        return Err(ApiError::new(ErrorCode::InvalidState,
-                            "Forced shutdown while terminal UI delivery was pending")
-                            .details(serde_json::json!({"forced_shutdown": true})));
-                    }
-                }
-            }
-        }
-    }
-    result
+    shellboy_tui::lifecycle::wait_for_shutdown(actions, updates, grace, shutdown, language)
+        .await
+        .map_err(|message| {
+            ApiError::new(ErrorCode::InvalidState, message)
+                .details(serde_json::json!({"forced_shutdown": true}))
+        })?
 }
 
 fn unknown_compose_operation(error: &ApiError) -> Option<&str> {
@@ -3829,7 +3755,7 @@ async fn save_draft(
 async fn select_thread(
     owner: crate::tui_host::SelectedOwner<'_>,
     language: UiLanguage,
-    updates: &dyn UpdateTarget,
+    updates: &dyn UpdateTarget<ApiError, ContentFilterFacts>,
     thread: &str,
     generation: u64,
     view_revision: u64,
