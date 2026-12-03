@@ -595,7 +595,7 @@ impl UiState {
                 let page = popup::body_area(
                     popup::viewport(self.viewport),
                     self.help_page.context,
-                    help::footer(self.config.ui.language),
+                    shellboy_tui::help_page::footer(self.config.ui.language),
                     None,
                 )
                 .height
@@ -1376,7 +1376,7 @@ mod tests {
         for (width, height) in [(8, 5), (12, 8), (40, 12), (80, 24), (160, 60)] {
             let mut ui = state();
             ui.config.ui.language = crate::shared::startup::UiLanguage::Ja;
-            ui.show_help(help::Page::info(
+            ui.show_help(shellboy_tui::help_page::Page::info(
                 "fixture reader",
                 "fixture",
                 format!("{}END_MARKER", "reader row\n".repeat(120)),

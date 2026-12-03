@@ -1,5 +1,4 @@
 use super::UiState;
-pub(super) use shellboy_tui::lifecycle::Lifecycle;
 
 impl UiState {
     pub fn is_quitting(&self) -> bool {

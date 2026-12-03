@@ -454,7 +454,7 @@ pub struct UiState {
     pub help_visible: bool,
     // F1 can temporarily cover a popup without discarding its selection/source.
     help_above_popups: bool,
-    help_page: help::Page,
+    help_page: shellboy_tui::help_page::Page,
     help_scroll: u16,
     viewport: Rect,
     confirmation_scroll: u16,
@@ -462,7 +462,7 @@ pub struct UiState {
     full_redraw_requested: bool,
     painted_overlays: u16,
     painted_history: Option<redraw::HistoryPaint>,
-    lifecycle: lifecycle::Lifecycle,
+    lifecycle: shellboy_tui::lifecycle::Lifecycle,
     // One static UI rejection, no pasted content; cleared by the next input gesture.
     input_notice: Option<&'static str>,
     pub management: management::ManagementPopup,
@@ -3239,7 +3239,7 @@ impl UiState {
         self.dirty = true;
         actions
     }
-    fn general_help(&self) -> help::Page {
+    fn general_help(&self) -> shellboy_tui::help_page::Page {
         help::guide(&self.config)
     }
 
@@ -3814,7 +3814,7 @@ impl UiState {
             "/models" => self.open_models(argument),
             "/model" if argument.is_empty() => {
                 let view = self.view();
-                self.show_help(help::Page::info(
+                self.show_help(shellboy_tui::help_page::Page::info(
                     i18n::local!(self.config.ui.language, "モデル設定", "Model settings"),
                     i18n::local!(self.config.ui.language, "現在の会話の設定", "Settings for the current conversation"),
                     command_diagnostics::model_settings(self.config.ui.language, view.connection.as_deref(), view.model.as_deref(), view.effort.as_deref()),
@@ -3845,7 +3845,7 @@ impl UiState {
                     })))]
                 }
             }
-            "/agents" if argument.is_empty() => self.show_help(help::Page::info(
+            "/agents" if argument.is_empty() => self.show_help(shellboy_tui::help_page::Page::info(
                 i18n::local!(self.config.ui.language, "AGENTS参照", "AGENTS reference"),
                 i18n::local!(self.config.ui.language, "次の新しいTurnで読む指示ファイル（現在Turnのsnapshotは不変）", "Instruction file for the next new Turn (the current Turn snapshot stays unchanged)"),
                 command_diagnostics::agents_path(self.config.ui.language, &self.view().agents_path),
@@ -3880,7 +3880,7 @@ impl UiState {
                     self.select_agents(args)
                 }
             }
-            "/cwd" if argument.is_empty() => self.show_help(help::Page::info(
+            "/cwd" if argument.is_empty() => self.show_help(shellboy_tui::help_page::Page::info(
                 i18n::local!(self.config.ui.language, "作業フォルダー", "Working directory"),
                 i18n::local!(self.config.ui.language, "現在の会話でコマンドを実行する場所", "Where commands run in the current conversation"),
                 command_diagnostics::cwd_path(self.config.ui.language, self.view().cwd.display()),
@@ -4715,7 +4715,7 @@ cursor: None,
             area,
             self.help_page.title,
             self.help_page.context,
-            help::footer(self.config.ui.language),
+            shellboy_tui::help_page::footer(self.config.ui.language),
             &self.aux_popup_paint,
         );
 
@@ -4989,15 +4989,17 @@ cursor: None,
             threads::ThreadOutcome::None => vec![],
             threads::ThreadOutcome::Load(action) => vec![*action],
             threads::ThreadOutcome::Open(thread) => self.select_thread(thread),
-            threads::ThreadOutcome::Info(body) => self.show_help(help::Page::info(
-                i18n::local!(self.config.ui.language, "会話の情報", "Conversation info"),
-                i18n::local!(
-                    self.config.ui.language,
-                    "会話一覧で選んだ対象",
-                    "Selected from the conversation list"
-                ),
-                body,
-            )),
+            threads::ThreadOutcome::Info(body) => {
+                self.show_help(shellboy_tui::help_page::Page::info(
+                    i18n::local!(self.config.ui.language, "会話の情報", "Conversation info"),
+                    i18n::local!(
+                        self.config.ui.language,
+                        "会話一覧で選んだ対象",
+                        "Selected from the conversation list"
+                    ),
+                    body,
+                ))
+            }
         }
     }
     /// Publish derived frame geometry without changing the durable source anchor.
@@ -5864,25 +5866,6 @@ pub fn draw(frame: &mut Frame<'_>, state: &mut UiState) {
     state.capture_popup_paint();
     state.dirty = false;
 }
-pub const HELP: &str = "操作するときはEscで会話へ戻る | / でコマンド候補を表示";
-pub const HELP_EN: &str = "Press Esc to return to the conversation | / lists commands";
-
-pub fn help_for(language: crate::shared::startup::UiLanguage) -> &'static str {
-    match language {
-        crate::shared::startup::UiLanguage::Ja => HELP,
-        crate::shared::startup::UiLanguage::En => HELP_EN,
-    }
-}
-#[cfg(test)]
-mod help_copy_tests {
-    #[test]
-    fn global_help_copy_follows_language() {
-        assert!(super::help_for(crate::shared::startup::UiLanguage::Ja).contains("会話へ戻る"));
-        let english = super::help_for(crate::shared::startup::UiLanguage::En);
-        assert!(english.contains("conversation") && english.is_ascii());
-    }
-}
-
 /// Must run on the main OS thread. Updates should be sent through a bounded
 /// std::sync::mpsc::sync_channel; the UI only calls try_recv and try_send.
 pub fn run(

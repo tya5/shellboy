@@ -6227,7 +6227,7 @@
     "reason": "Japanese-compatible exported UI notice has an explicit English alternative through notice_source_outside_window; callers retain the old constant for compatibility.",
     "source_tokens_sha256": "0622ebe6e735cf860d3fdb99958309c1d9269a832db81b7ea855aa80f0e1d8e5"
   },
-  "crates/shellboy-tui/src/ui/mod.rs:c187b29692a65d7c:1": {
+  "crates/shellboy-tui/src/help_page.rs:c187b29692a65d7c:1": {
     "category": "a",
     "reason": "Japanese global help constant is preserved for compatibility and paired with HELP_EN/help_for; the bilingual regression checks both selected-language outputs.",
     "source_tokens_sha256": "899a7a82aff4c814eaf8bf4c60abad67df462b42bca470d29e5533b1c4541b0c"

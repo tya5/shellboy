@@ -1,7 +1,6 @@
 use crate::client_operation::ClientOperation;
 use crate::config::Config;
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-pub(super) use shellboy_tui::help_page::{Page, footer};
+use shellboy_tui::help_page::Page;
 use shellboy_tui::ui_action::UiAction;
 
 pub(super) fn guide(config: &Config) -> Page {
@@ -11,11 +10,6 @@ pub(super) fn guide(config: &Config) -> Page {
         ui.language,
         &ui.send_key,
         &ui.newline_keys,
-        shellboy_tui::key_matches::unbound(
-            KeyEvent::new(KeyCode::Char('l'), KeyModifiers::CONTROL),
-            &ui.send_key,
-            &ui.newline_keys,
-        ),
         &super::operations::catalogue_label(
             crate::shared::operations::OperationId::ThreadGet,
             ui.language,
@@ -113,7 +107,7 @@ mod tests {
                     }
                     assert!(text.contains(chain), "{policy:?} {language:?}: {text}");
                     assert!(text.contains(arrows), "{policy:?} {language:?}: {text}");
-                    assert!(footer(language).contains(arrows));
+                    assert!(shellboy_tui::help_page::footer(language).contains(arrows));
                     // Guide rows are wrapped by the popup reader, not Page::lines.
                     let mut ui = UiState::new(&config, std::env::temp_dir());
                     key(&mut ui, KeyCode::F(1));
