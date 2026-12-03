@@ -333,7 +333,7 @@ pub(super) async fn read_cancellable(
     thread: &str,
     stop: tokio_util::sync::CancellationToken,
 ) -> Result<Projection, ApiError> {
-    let header = super::native_header(owner.data_dir, owner.instance, thread).await?;
+    let header = owner.thread_header(thread).await?;
     project_native(ui, owner, thread, header.activity, stop).await
 }
 

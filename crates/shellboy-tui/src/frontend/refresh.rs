@@ -64,7 +64,7 @@ async fn read_current(
             "Visible tool source scope exceeds its node bound",
         ));
     }
-    let details = super::native_header(owner.data_dir, owner.instance, thread).await?;
+    let details = owner.thread_header(thread).await?;
     let pinned = tool_scope
         .as_ref()
         .map(|scope| {
@@ -109,7 +109,7 @@ async fn read_current(
     let activity =
         activity::project_native(ui, owner, thread, details.activity.clone(), stop).await?;
     Ok(Current {
-        details: super::display_header::project(details, language),
+        details: shellboy_tui::display_header::project(details, language),
         page,
         before_cursor,
         received,

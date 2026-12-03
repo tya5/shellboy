@@ -454,7 +454,7 @@ pub(super) fn prepare_in(
                             ),
                         };
                         let title = row.title_fallback.map(|fallback| {
-                            super::display_header::title_fallback(fallback, language)
+                            shellboy_tui::display_header::title_fallback(fallback, language)
                         });
                         let name = label(
                             title.as_deref().or(row.label.as_deref()),
