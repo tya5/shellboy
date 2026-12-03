@@ -134,3 +134,6 @@ pub mod draft_images;
 
 #[path = "frontend/lineage_observer.rs"]
 pub mod lineage_observer;
+
+#[path = "ui/activity/timing.rs"]
+pub mod activity_clock;

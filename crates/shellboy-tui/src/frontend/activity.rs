@@ -115,7 +115,7 @@ pub(super) fn prepare_in(
         crate::shared::content_filter::ContentFilterFacts,
     > {
         tool_running,
-        timing: crate::ui::activity::SavedTiming {
+        timing: shellboy_tui::activity_model::SavedTiming {
             tool_started_at,
             wall_at: Some(chrono::Utc::now()),
             ended_at: run
