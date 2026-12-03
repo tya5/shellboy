@@ -171,79 +171,8 @@ fn header(view: &ThreadView, width: u16, selection: bool) -> String {
 
 /// Saved reported usage of the Thread's latest adopted attempt plus the effective
 /// `auto_at_tokens` (0 = off). Pure projection: no estimate, no clock.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct ContextBar {
-    pub usage: super::ContextUsage,
-    pub auto_at: u64,
-}
-
+pub(super) use shellboy_tui::context_bar::ContextBar;
 pub(crate) use shellboy_tui::render_text::compact_tokens;
-
-impl ContextBar {
-    /// Input is at least 80% of an enabled threshold.
-    pub(super) fn warn(&self) -> bool {
-        self.auto_at > 0
-            && self
-                .usage
-                .input_tokens
-                .is_some_and(|input| u128::from(input) * 100 >= u128::from(self.auto_at) * 80)
-    }
-    fn variants(&self, plain: bool, language: crate::shared::startup::UiLanguage) -> Vec<String> {
-        let u = &self.usage;
-        let mark = if plain && self.warn() { "!" } else { "" };
-        if u.input_tokens.is_none() && u.output_tokens.is_none() && u.cached_tokens.is_none() {
-            return vec![format!(
-                "{mark}{}{}",
-                glyphs::select("↑", "^"),
-                glyphs::select("—", "-")
-            )];
-        }
-        let show = |v: Option<u64>| v.map_or(glyphs::select("—", "-").to_owned(), compact_tokens);
-        let up = format!("{mark}{}{}", glyphs::select("↑", "^"), show(u.input_tokens));
-        let up_limit = if self.auto_at > 0 {
-            format!("{up}/{}", compact_tokens(self.auto_at))
-        } else {
-            up.clone()
-        };
-        let down = format!("{}{}", glyphs::select("↓", "v"), show(u.output_tokens));
-        let cache = match (u.cached_tokens, u.input_tokens) {
-            (Some(cached), Some(input)) if input > 0 => {
-                let percent = ((u128::from(cached) * 100 + u128::from(input) / 2)
-                    / u128::from(input))
-                .min(100);
-                Some(match language {
-                    crate::shared::startup::UiLanguage::Ja => format!("キャッシュ{percent}%"),
-                    crate::shared::startup::UiLanguage::En => format!("Cache {percent}%"),
-                })
-            }
-            _ => None,
-        };
-        let mut out = Vec::new();
-        if let Some(cache) = cache {
-            out.push(format!("{up_limit} {down} {cache}"));
-        }
-        out.push(format!("{up_limit} {down}"));
-        out.push(up_limit.clone());
-        out.push(up);
-        out.dedup();
-        out
-    }
-    /// Drop order on narrow widths: cache, output, denominator, then input.
-    #[cfg(test)]
-    pub(super) fn text(&self, width: usize, plain: bool) -> Option<String> {
-        self.text_for(width, plain, crate::shared::startup::UiLanguage::Ja)
-    }
-    fn text_for(
-        &self,
-        width: usize,
-        plain: bool,
-        language: crate::shared::startup::UiLanguage,
-    ) -> Option<String> {
-        self.variants(plain, language)
-            .into_iter()
-            .find(|text| text.width() <= width)
-    }
-}
 
 /// Two quiet footer rows. Caller owns animation and transient-notice lifetime.
 pub(super) fn footer_lines(
@@ -1567,6 +1496,7 @@ mod tests {
 mod context_bar_tests {
     use super::*;
     use crate::ui::ContextUsage;
+    use shellboy_protocol::startup::UiLanguage;
     fn bar(input: Option<u64>, out: Option<u64>, cached: Option<u64>, auto_at: u64) -> ContextBar {
         ContextBar {
             usage: ContextUsage {
@@ -1591,29 +1521,43 @@ mod context_bar_tests {
     fn known_unknown_disabled_and_narrow() {
         let known = bar(Some(140_000), Some(20_000), Some(120_400), 200_000);
         assert_eq!(
-            known.text(80, false).unwrap(),
+            known.text_for(80, false, UiLanguage::Ja).unwrap(),
             "^140K/200K v20K キャッシュ86%"
         );
         // Drop order: cache, output, denominator, input.
-        assert_eq!(known.text(18, false).unwrap(), "^140K/200K v20K");
-        assert_eq!(known.text(14, false).unwrap(), "^140K/200K");
-        assert_eq!(known.text(9, false).unwrap(), "^140K");
-        assert_eq!(known.text(4, false), None);
+        assert_eq!(
+            known.text_for(18, false, UiLanguage::Ja).unwrap(),
+            "^140K/200K v20K"
+        );
+        assert_eq!(
+            known.text_for(14, false, UiLanguage::Ja).unwrap(),
+            "^140K/200K"
+        );
+        assert_eq!(known.text_for(9, false, UiLanguage::Ja).unwrap(), "^140K");
+        assert_eq!(known.text_for(4, false, UiLanguage::Ja), None);
         // Disabled threshold hides the denominator; unknown cache hides the percentage.
         assert_eq!(
-            bar(Some(5), Some(7), None, 0).text(80, false).unwrap(),
+            bar(Some(5), Some(7), None, 0)
+                .text_for(80, false, UiLanguage::Ja)
+                .unwrap(),
             "^5 v7"
         );
         assert_eq!(
-            bar(Some(5), None, Some(1), 100).text(80, false).unwrap(),
+            bar(Some(5), None, Some(1), 100)
+                .text_for(80, false, UiLanguage::Ja)
+                .unwrap(),
             "^5/100 v- キャッシュ20%"
         );
         assert_eq!(
-            bar(None, None, None, 200_000).text(80, false).unwrap(),
+            bar(None, None, None, 200_000)
+                .text_for(80, false, UiLanguage::Ja)
+                .unwrap(),
             "^-"
         );
         assert_eq!(
-            bar(None, Some(3), None, 0).text(80, false).unwrap(),
+            bar(None, Some(3), None, 0)
+                .text_for(80, false, UiLanguage::Ja)
+                .unwrap(),
             "^- v3"
         );
     }
@@ -1623,8 +1567,14 @@ mod context_bar_tests {
         let hot = bar(Some(160_000), None, None, 200_000);
         assert!(!ok.warn() && hot.warn());
         assert!(!bar(Some(999_999), None, None, 0).warn());
-        assert_eq!(hot.text(80, true).unwrap(), "!^160K/200K v-");
-        assert_eq!(ok.text(80, true).unwrap(), "^159K/200K v-");
+        assert_eq!(
+            hot.text_for(80, true, UiLanguage::Ja).unwrap(),
+            "!^160K/200K v-"
+        );
+        assert_eq!(
+            ok.text_for(80, true, UiLanguage::Ja).unwrap(),
+            "^159K/200K v-"
+        );
         use ratatui::style::Color;
         let view = crate::ui::ThreadView::new(&crate::config::Config::default(), "/".into());
         let rich = crate::ui::theme::Palette::from_capabilities(
