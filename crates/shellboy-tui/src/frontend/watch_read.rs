@@ -8,7 +8,9 @@ use shellboy_protocol::thread_reply::ThreadAvailability;
 use shellboy_protocol::thread_reply::ThreadListPage;
 use shellboy_protocol::thread_reply::ThreadSummary;
 use shellboy_tui::live_work_model::{LiveWorkRow, LiveWorkSnapshot, LiveWorkTarget};
-use shellboy_tui::watch::{PreparedWatchDetail, WatchAge, WatchAgeOrigin, WatchDetail};
+use shellboy_tui::watch::{
+    Parent, PreparedWatchDetail, WatchDetail, answer_label, parent_label, saved_age,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
@@ -26,11 +28,6 @@ pub(super) struct WatchFacts {
 struct ActiveShells {
     by_run: BTreeMap<String, ShellListItem>,
     limited_run_ids: Vec<String>,
-}
-
-enum Parent {
-    Available(String),
-    Deleted,
 }
 
 fn distinct<'a>(ids: impl Iterator<Item = &'a String>) -> Vec<String> {
@@ -184,16 +181,7 @@ pub(super) fn prepare_native(
     use shellboy_tui::watch::WatchReader;
     let observed_at = Instant::now();
     let now = chrono::Utc::now();
-    let age = |value: Option<&str>| {
-        shellboy_tui::live_work_model::age(value, now).map(|elapsed_base| WatchAge {
-            elapsed_base,
-            observed_at,
-            origin: WatchAgeOrigin::SavedTransition,
-            saved_at: value
-                .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-                .map(|t| t.with_timezone(&chrono::Utc)),
-        })
-    };
+    let age = |value| saved_age(value, observed_at, now);
     let activity = row.activity_detail.as_ref();
     let turn = activity.and_then(|a| a.turn.as_ref());
     let run = activity.map(|a| &a.run);
@@ -277,52 +265,25 @@ pub(super) fn prepare_native(
         }
     });
     let parent_title = row.parent_thread_id.as_ref().map(|id| {
-        match evidence
-            .parents
-            .as_ref()
-            .ok()
-            .and_then(|parents| parents.get(id))
-        {
-            Some(Parent::Deleted) => local!(language, "削除済みの親", "Deleted parent").into(),
-            Some(Parent::Available(title)) => title.clone(),
-            None => local!(
-                language,
-                "親の名称は取得範囲外",
-                "Parent title outside retrieval limit"
-            )
-            .into(),
-        }
+        parent_label(
+            evidence
+                .parents
+                .as_ref()
+                .ok()
+                .and_then(|parents| parents.get(id)),
+            language,
+        )
     });
     let answer_id = saved_turn.and_then(|t| t.end_message_node_id.clone());
     let answer = answer_id
         .as_ref()
         .and_then(|id| evidence.answers.as_ref().ok()?.get(id));
-    let answer_truncated = answer.and_then(|a| a.excerpt_truncated).unwrap_or(false);
-    let answer_preview = if let Some(excerpt) = answer.and_then(|a| a.excerpt.clone()) {
-        Some(if answer_truncated {
-            format!("{excerpt}…")
-        } else {
-            excerpt
-        })
-    } else if answer_truncated {
-        Some(
-            local!(
-                language,
-                "回答本文は取得範囲外（会話を開いて確認）",
-                "Answer outside retrieval limit (open conversation)"
-            )
-            .into(),
-        )
-    } else {
-        answer_id.as_ref().map(|_| {
-            local!(
-                language,
-                "回答本文は未取得（会話を開いて確認）",
-                "Answer not retrieved (open conversation)"
-            )
-            .into()
-        })
-    };
+    let answer_preview = answer_label(
+        answer.and_then(|a| a.excerpt.as_deref()),
+        answer.and_then(|a| a.excerpt_truncated).unwrap_or(false),
+        answer_id.is_some(),
+        language,
+    );
     let state_age = age(state_at);
     let recovery_reason = if saved_turn.is_some_and(|t| t.recovery_limited) {
         Some(
