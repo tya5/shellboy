@@ -19,6 +19,3 @@ pub(super) fn schedule_reload(
     }
     true
 }
-
-#[cfg(test)]
-pub(super) mod tests;

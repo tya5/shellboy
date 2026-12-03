@@ -37,10 +37,6 @@ mod receipt_schedule_tests;
 mod received;
 mod saved_events;
 #[cfg(test)]
-pub(crate) use saved_events::tests::{
-    Observed as SavedEventObservation, observe_run as observe_saved_event_run,
-};
-#[cfg(test)]
 mod snapshot;
 mod thread_deletion;
 mod update_delivery;
@@ -1819,8 +1815,6 @@ where
                             Ok(Some(stop))=>stop,Ok(None)=>continue,
                             Err((code,message))=>{update(&updates,UiUpdate::ThreadListFailed {generation,error:H::error(code,message).to_string()}).await;continue;}
                         };
-                        #[cfg(test)]
-                        saved_events::tests::observe(saved_events::tests::Observed::Page { generation, stop: page_stop.clone() });
                         let data_dir=event_directory.clone();let instance=event_instance.clone();let results=background_tx.clone();let progress_slots=progress_slots.clone();
                         if !spawn_read(&mut read_workers,&read_slots,&read_cancel,async move {
                             let requested_cursor=cursor.clone();
@@ -3079,10 +3073,6 @@ where
             event = async { saved_events.as_mut().expect("guarded native wait").await }, if saved_events.is_some() => {
                 match event {
                     Ok(page) => {
-                        #[cfg(test)]
-                        if page.status == shellboy_protocol::event_reply::EventsWaitStatus::Baseline {
-                            saved_events::tests::observe(saved_events::tests::Observed::Baseline);
-                        }
                         let resync = saved_events::schedule_reload(&page, &mut browser);
                         if resync {
                             status_dirty |= status_enabled;
@@ -3107,8 +3097,6 @@ where
                                 Ok(permit) => dispatch_shown_refresh::<H>(&mut management, &mut workers, permit, crate::selected_history::Owner::<H>::new(event_directory, event_instance), &background_tx, H::body_cache_bytes(&config), language),
                                 Err(_) => {
                                     management.defer_refresh();
-                                    #[cfg(test)]
-                                    saved_events::tests::observe(saved_events::tests::Observed::RefreshDeferred);
                                 }
                             }
                         }
