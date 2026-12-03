@@ -1,27 +1,6 @@
-//! Render selected compaction facts already read by the owner.
-use crate::{
-    presentation::{PresentationKind, messages::Message},
-    protocol::HistoryWindowCompaction,
-    ui::UiNode,
-};
-
-pub(super) fn apply(nodes: &mut [UiNode], markers: &[HistoryWindowCompaction]) {
-    for marker in markers {
-        let Some(node) = nodes.iter_mut().find(|node| node.node_id == marker.node_id) else {
-            continue;
-        };
-        if node.presentation.kind == PresentationKind::Summary {
-            node.presentation.title = crate::presentation::compaction_marker::render(
-                &marker.facts,
-                crate::shared::startup::UiLanguage::Ja,
-            );
-            node.presentation.ui_messages.title =
-                Some(Message::CompactionMarker(marker.facts.clone()));
-        } else if !marker.facts.has_summary {
-            node.presentation.compaction_note = Some(marker.facts.clone());
-        }
-    }
-}
+//! Owner-backed tests for saved compaction markers.
+use crate::{presentation::messages::Message, ui::UiNode};
+use shellboy_tui::history_observation::compaction::apply;
 
 #[cfg(test)]
 mod tests {
