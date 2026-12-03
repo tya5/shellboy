@@ -590,7 +590,8 @@ async fn cancel_stops_its_thread_while_all_ordinary_command_slots_are_waiting() 
                     })
                     .await
                     .unwrap();
-                if count == 2 && slots.available_permits() == 0 {
+                if count == 2 {
+                    assert!(slots.try_acquire().is_err());
                     break;
                 }
                 tokio::time::sleep(std::time::Duration::from_millis(5)).await;
