@@ -239,6 +239,12 @@ pub trait Host: Sized {
     fn unknown_compose_operation(error: &Self::Error) -> Option<&str>;
     fn compose_transport_error(error: &Self::Error) -> bool;
 
+    fn read_watch_facts(
+        owner: crate::selected_history::Owner<'_, Self>,
+        rows: &[shellboy_protocol::thread_reply::ThreadSummary],
+        language: shellboy_protocol::startup::UiLanguage,
+    ) -> impl Future<Output = crate::watch::WatchFacts<Self::Error>> + Send;
+
     fn read_activity(
         owner: crate::selected_history::Owner<'_, Self>,
         config: &Self::Config,

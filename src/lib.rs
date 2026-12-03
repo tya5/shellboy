@@ -71,6 +71,7 @@ mod tui_runner;
 mod tui_standalone_forms;
 pub mod tui_terminal;
 pub mod tui_termination;
+mod tui_watch_read;
 
 pub(crate) mod tool_description;
 #[doc(hidden)]

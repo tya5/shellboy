@@ -186,13 +186,15 @@ pub(super) async fn observe_native(
                 let sequence = page.read_sequence;
                 let evidence = tokio::select! { biased;
                     _ = ticket.detail_stop.cancelled() => return Ok((Observation { patch, details: None }, 0)),
-                    result = super::watch_read::read_native(owner, &page.items, language) => result,
+                    result = Native::read_watch_facts(*owner, &page.items, language) => result,
                 };
                 let details = presentation_work(move || {
                     let details = page
                         .items
                         .iter()
-                        .map(|row| super::watch_read::prepare_native(row, &evidence, language))
+                        .map(|row| {
+                            super::watch_read::prepare_native::<Native>(row, &evidence, language)
+                        })
                         .collect::<Vec<_>>();
                     let found: BTreeSet<_> = details
                         .iter()

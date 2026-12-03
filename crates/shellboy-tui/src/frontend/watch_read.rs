@@ -1,179 +1,14 @@
-//! Bounded Watch detail composed from independent owner reads.
-use crate::protocol::{
-    ApiError, Command, HistoryNodeObservation, HistoryNodeSelection, HistoryReadArgs,
-    MessagePendingArgs, MessagePendingItem, MessagePendingResult, ShellListArgs, ShellListItem,
-    ShellListResult, ThreadListArgs, TurnListArgs, TurnListResult, TurnSummary,
+//! Compose Watch display from independent bounded reads.
+use shellboy_tui::{
+    host::Host,
+    live_work_model::{LiveWorkRow, LiveWorkSnapshot, LiveWorkTarget},
+    watch::{PreparedWatchDetail, WatchDetail, WatchFacts, answer_label, parent_label, saved_age},
 };
-use shellboy_protocol::thread_reply::ThreadAvailability;
-use shellboy_protocol::thread_reply::ThreadListPage;
-use shellboy_protocol::thread_reply::ThreadSummary;
-use shellboy_tui::live_work_model::{LiveWorkRow, LiveWorkSnapshot, LiveWorkTarget};
-use shellboy_tui::watch::{
-    Parent, PreparedWatchDetail, WatchDetail, answer_label, parent_label, saved_age,
-};
-use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
-type Read<T> = Result<T, ApiError>;
-
-pub(super) struct WatchFacts {
-    parents: Read<BTreeMap<String, Parent>>,
-    shells: Read<ActiveShells>,
-    pending: Read<BTreeMap<String, MessagePendingItem>>,
-    turns: Read<BTreeMap<String, TurnSummary>>,
-    answers: Read<BTreeMap<String, HistoryNodeObservation>>,
-}
-
-#[derive(Default)]
-struct ActiveShells {
-    by_run: BTreeMap<String, ShellListItem>,
-    limited_run_ids: Vec<String>,
-}
-
-fn distinct<'a>(ids: impl Iterator<Item = &'a String>) -> Vec<String> {
-    ids.cloned().collect::<BTreeSet<_>>().into_iter().collect()
-}
-
-pub(super) async fn read_native(
-    owner: &crate::tui_host::SelectedOwner<'_>,
-    rows: &[ThreadSummary],
-    language: shellboy_protocol::startup::UiLanguage,
-) -> WatchFacts {
-    let parent_ids = distinct(rows.iter().filter_map(|row| row.parent_thread_id.as_ref()));
-    let runs = distinct(rows.iter().filter_map(|row| {
-        let run = &row.activity_detail.as_ref()?.run;
-        (run.owned_shells > 0).then_some(&run.run_id)
-    }));
-    let thread_ids = distinct(rows.iter().map(|row| &row.thread_id));
-    let turns = distinct(
-        rows.iter()
-            .filter_map(|row| Some(&row.activity_detail.as_ref()?.turn.as_ref()?.turn_id)),
-    );
-    let (parents, shells, pending, turns) = tokio::join!(
-        async {
-            let mut facts = BTreeMap::new();
-            if !parent_ids.is_empty() {
-                let page: ThreadListPage = owner
-                    .call(Command::ThreadList(ThreadListArgs {
-                        thread_ids: Some(parent_ids),
-                        include_availability: true,
-                        ..Default::default()
-                    }))
-                    .await?;
-                for row in page.items {
-                    let title = row.title_fallback.map_or(row.title, |fallback| {
-                        shellboy_tui::display_header::title_fallback(fallback, language)
-                    });
-                    facts.insert(row.thread_id, Parent::Available(title));
-                }
-                for entry in page.availability.unwrap_or_default() {
-                    if entry.availability == ThreadAvailability::Deleted {
-                        facts.insert(entry.thread_id, Parent::Deleted);
-                    }
-                }
-            }
-            Ok(facts)
-        },
-        async {
-            if runs.is_empty() {
-                return Ok(ActiveShells::default());
-            }
-            let page: ShellListResult = owner
-                .call(Command::ShellList(ShellListArgs {
-                    execution_ids: None,
-                    active_run_ids: Some(runs),
-                    thread_id: None,
-                    since: None,
-                    until: None,
-                    command_contains: None,
-                    state: None,
-                    exit_code: None,
-                    limit: crate::protocol::DEFAULT_LIST_LIMIT,
-                    cursor: None,
-                }))
-                .await?;
-            Ok(ActiveShells {
-                by_run: page
-                    .page
-                    .items
-                    .into_iter()
-                    .filter_map(|row| Some((row.run_id.clone()?, row)))
-                    .collect(),
-                limited_run_ids: page.limited_run_ids.unwrap_or_default(),
-            })
-        },
-        async {
-            if thread_ids.is_empty() {
-                return Ok(BTreeMap::new());
-            }
-            let page: MessagePendingResult = owner
-                .call(Command::MessagePending(MessagePendingArgs { thread_ids }))
-                .await?;
-            Ok(page
-                .items
-                .into_iter()
-                .map(|row| (row.thread_id.clone(), row))
-                .collect())
-        },
-        async {
-            if turns.is_empty() {
-                return Ok(BTreeMap::new());
-            }
-            let page: TurnListResult = owner
-                .call(Command::TurnList(TurnListArgs { turn_ids: turns }))
-                .await?;
-            Ok::<BTreeMap<String, TurnSummary>, crate::protocol::ApiError>(
-                page.items
-                    .into_iter()
-                    .map(|row| (row.turn_id.clone(), row))
-                    .collect(),
-            )
-        },
-    );
-    let node_ids = distinct(
-        turns
-            .as_ref()
-            .ok()
-            .into_iter()
-            .flat_map(BTreeMap::values)
-            .filter_map(|turn| turn.end_message_node_id.as_ref()),
-    );
-    let answers = async {
-        if node_ids.is_empty() {
-            return Ok(BTreeMap::new());
-        }
-        let page: HistoryNodeSelection = owner
-            .call(Command::HistoryRead(HistoryReadArgs {
-                excerpt_chars: Some(512),
-                display: None,
-                end_message_only: false,
-                parts: false,
-                node_id: String::new(),
-                node_ids: Some(node_ids),
-                limit_bytes: crate::protocol::MAX_BODY_BYTES,
-                cursor: None,
-                encoding: crate::protocol::DEFAULT_ENCODING.to_owned(),
-            }))
-            .await?;
-        Ok(page
-            .items
-            .into_iter()
-            .map(|row| (row.node_id.clone(), row))
-            .collect())
-    }
-    .await;
-    WatchFacts {
-        parents,
-        shells,
-        pending,
-        turns,
-        answers,
-    }
-}
-
-pub(super) fn prepare_native(
+pub(super) fn prepare_native<H: Host>(
     row: &shellboy_protocol::thread_reply::ThreadSummary,
-    evidence: &WatchFacts,
+    evidence: &WatchFacts<H::Error>,
     language: shellboy_protocol::startup::UiLanguage,
 ) -> PreparedWatchDetail {
     use shellboy_protocol::activity::ActivityPhase;
@@ -195,11 +30,7 @@ pub(super) fn prepare_native(
     let state_at = if completed {
         run.and_then(|r| r.ended_at.as_deref())
     } else if row.activity == ActivityPhase::Recovery {
-        saved_turn
-            .and_then(|turn| turn.recovery_error.as_ref())
-            .and_then(|e| e.details.as_ref())
-            .and_then(|d| d.get("last_failure_at"))
-            .and_then(serde_json::Value::as_str)
+        saved_turn.and_then(|turn| turn.recovery_failure_at.as_deref())
     } else {
         None
     };
@@ -279,8 +110,8 @@ pub(super) fn prepare_native(
         .as_ref()
         .and_then(|id| evidence.answers.as_ref().ok()?.get(id));
     let answer_preview = answer_label(
-        answer.and_then(|a| a.excerpt.as_deref()),
-        answer.and_then(|a| a.excerpt_truncated).unwrap_or(false),
+        answer.and_then(|a| a.0.as_deref()),
+        answer.map(|a| a.1).unwrap_or(false),
         answer_id.is_some(),
         language,
     );
@@ -298,10 +129,8 @@ pub(super) fn prepare_native(
         saved_turn
             .and_then(|t| t.recovery_error.as_ref())
             .map(|error| match language {
-                shellboy_protocol::startup::UiLanguage::Ja => {
-                    <crate::tui_terminal::Native as shellboy_tui::host::Host>::display_error(error)
-                }
-                shellboy_protocol::startup::UiLanguage::En => error.message.clone(),
+                shellboy_protocol::startup::UiLanguage::Ja => H::display_error(error),
+                shellboy_protocol::startup::UiLanguage::En => H::error_message(error).to_owned(),
             })
     };
     let refused_readers = [
@@ -348,7 +177,7 @@ pub(super) fn prepare_native(
             .as_ref()
             .ok()
             .and_then(|pending| pending.get(&row.thread_id))
-            .map(|item| (item.total, item.total_exact)),
+            .copied(),
         revisit: row.revisit.clone(),
     }
     .prepare_in(language)

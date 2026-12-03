@@ -1925,3 +1925,38 @@ mod tests {
         }
     }
 }
+
+/// Bounded native facts for the Watch page. Each source may fail independently.
+pub struct WatchFacts<E> {
+    pub parents: Result<std::collections::BTreeMap<String, Parent>, ()>,
+    pub shells: Result<WatchShells, ()>,
+    pub pending: Result<std::collections::BTreeMap<String, (u64, bool)>, ()>,
+    pub turns: Result<std::collections::BTreeMap<String, WatchTurn<E>>, ()>,
+    pub answers: Result<std::collections::BTreeMap<String, (Option<String>, bool)>, ()>,
+}
+
+#[derive(Default)]
+pub struct WatchShells {
+    pub by_run: std::collections::BTreeMap<String, WatchShell>,
+    pub limited_run_ids: Vec<String>,
+}
+
+pub struct WatchShell {
+    pub thread_id: String,
+    pub execution_id: String,
+    pub turn_id: Option<String>,
+    pub command_excerpt: Option<String>,
+    pub command_excerpt_truncated: bool,
+    pub state: String,
+    pub started_at: Option<String>,
+    pub last_output_at: Option<String>,
+}
+
+pub struct WatchTurn<E> {
+    pub thread_id: String,
+    pub run_id: String,
+    pub end_message_node_id: Option<String>,
+    pub recovery_error: Option<E>,
+    pub recovery_failure_at: Option<String>,
+    pub recovery_limited: bool,
+}

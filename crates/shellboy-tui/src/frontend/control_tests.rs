@@ -1773,7 +1773,7 @@ async fn recovery_projection_uses_saved_failure_and_freezes_time_without_guessin
     let native = super::selected_owner(&control);
     let read = || async {
         let details = native.thread_header("thread").await.unwrap();
-        super::activity::prepare(details.activity)
+        crate::frontend::activity::prepare(details.activity)
     };
     control.store.database.call(|db| {
         let reason = serde_json::json!({"code":"io_failed","message":"provider: fixture failure"});
@@ -3239,7 +3239,7 @@ async fn recovery_enter_with_new_instructions_resumes_the_same_turn() {
     let mut ui =
         UiState::<crate::tui_terminal::Native>::new(&owner.loaded.config, root.path().into());
     ui.select_thread("thread".into());
-    let activity = super::activity::read(
+    let activity = crate::frontend::activity::read(
         &owner.loaded.data_dir,
         &owner.instance_id,
         &owner.loaded.config.ui,
