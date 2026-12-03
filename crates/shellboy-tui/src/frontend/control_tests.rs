@@ -490,7 +490,7 @@ async fn watch_detail_composes_saved_owner_facts_over_ipc() {
     super::view_read::complete(
         control.diagnostics(),
         &mut browser,
-        &mut super::lineage_observer::Observer::default(),
+        &mut shellboy_tui::lineage_observer::Observer::default(),
         &updates,
         tickets,
         result,

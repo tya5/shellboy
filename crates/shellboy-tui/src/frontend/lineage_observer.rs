@@ -1,8 +1,9 @@
 //! At most two visible count scopes on existing frontend read admission.
-use crate::protocol::{ApiError, ErrorCode};
-use crate::shared::content_filter::ContentFilterFacts;
-use shellboy_tui::selected_lineage::DescendantCount;
-use shellboy_tui::ui_update::UiUpdate;
+use crate::{
+    selected_lineage::{DescendantCount, Prepared},
+    ui_update::UiUpdate,
+};
+use shellboy_protocol::states::ErrorCode;
 use std::{
     collections::{BTreeMap, BTreeSet},
     time::Duration,
@@ -11,16 +12,15 @@ use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 const PERIOD: Duration = Duration::from_millis(500);
 #[derive(Clone)]
-pub(super) struct Ticket {
+pub struct Ticket {
     pub generation: u64,
     pub roots: Vec<String>,
     pub stop: CancellationToken,
     serial: u64,
 }
-pub(super) use shellboy_tui::selected_lineage::Prepared;
 
 #[derive(Default)]
-pub(super) struct Observer {
+pub struct Observer {
     generation: Option<u64>,
     roots: Vec<String>,
     stop: CancellationToken,
@@ -39,12 +39,16 @@ impl Drop for Observer {
     }
 }
 impl Observer {
-    pub fn observe(&mut self, generation: u64, mut roots: Vec<String>) -> Result<bool, ApiError> {
+    pub fn observe(
+        &mut self,
+        generation: u64,
+        mut roots: Vec<String>,
+    ) -> Result<bool, (ErrorCode, &'static str)> {
         if self.generation.is_some_and(|old| generation < old) {
             return Ok(false);
         }
         if roots.len() > 2 || roots.iter().any(|id| id.is_empty() || id.len() > 256) {
-            return Err(ApiError::new(
+            return Err((
                 ErrorCode::InputLimit,
                 "Descendant observation exceeds its two-root identity bound",
             ));
@@ -53,7 +57,7 @@ impl Observer {
         roots.dedup();
         if self.generation == Some(generation) {
             if self.roots != roots {
-                return Err(ApiError::new(
+                return Err((
                     ErrorCode::InvalidState,
                     "Descendant roots changed without a new scope generation",
                 ));
@@ -117,12 +121,12 @@ impl Observer {
             serial: self.serial,
         })
     }
-    pub fn complete(
+    pub fn complete<E: std::fmt::Display, F>(
         &mut self,
         ticket: &Ticket,
         sequence: Option<u64>,
-        result: Result<Prepared, ApiError>,
-    ) -> Option<Completion> {
+        result: Result<Prepared, E>,
+    ) -> Option<Completion<E, F>> {
         if ticket.stop.is_cancelled()
             || self.generation != Some(ticket.generation)
             || self.inflight != Some(ticket.serial)
@@ -185,8 +189,8 @@ impl Observer {
         Some(Completion { update })
     }
 }
-pub(super) struct Completion {
-    pub update: Option<UiUpdate<ApiError, ContentFilterFacts>>,
+pub struct Completion<E, F> {
+    pub update: Option<UiUpdate<E, F>>,
 }
 #[cfg(test)]
 mod tests {
@@ -224,7 +228,7 @@ mod tests {
         assert!(observer.deadline().is_none());
         assert!(
             observer
-                .complete(&first, Some(1), Ok(prepared(snapshot("root"))))
+                .complete::<&str, ()>(&first, Some(1), Ok(prepared(snapshot("root"))))
                 .is_none()
         );
         observer.observe(3, vec!["other".into()]).unwrap();
@@ -241,13 +245,13 @@ mod tests {
         let first = observer.take(now).unwrap();
         observer.changed("late-child");
         let initial = observer
-            .complete(&first, Some(1), Ok(prepared(snapshot("root"))))
+            .complete::<&str, ()>(&first, Some(1), Ok(prepared(snapshot("root"))))
             .unwrap();
         assert!(initial.update.is_some());
         assert!(observer.deadline().is_some());
         let second = observer.take(now + PERIOD).unwrap();
         let next = observer
-            .complete(&second, Some(2), Ok(prepared(snapshot("root"))))
+            .complete::<&str, ()>(&second, Some(2), Ok(prepared(snapshot("root"))))
             .unwrap();
         assert!(next.update.is_none());
         assert!(observer.deadline().is_none());
@@ -258,18 +262,14 @@ mod tests {
         let mut observer = Observer::default();
         observer.observe(1, vec!["root".into()]).unwrap();
         let initial = observer.take(now).unwrap();
-        observer.complete(&initial, Some(1), Ok(prepared(snapshot("root"))));
+        observer.complete::<&str, ()>(&initial, Some(1), Ok(prepared(snapshot("root"))));
         for n in 0..129 {
             observer.changed(&format!("c{n}"));
         }
         assert!(observer.force && observer.changed.is_empty());
         let failed = observer.take(now + PERIOD).unwrap();
         let completion = observer
-            .complete(
-                &failed,
-                Some(2),
-                Err(ApiError::new(ErrorCode::InvalidState, "busy")),
-            )
+            .complete::<&str, ()>(&failed, Some(2), Err("busy"))
             .unwrap();
         assert!(
             matches!(completion.update,Some(UiUpdate::Descendants{counts,error:Some(_),..}) if counts[0].active==1)

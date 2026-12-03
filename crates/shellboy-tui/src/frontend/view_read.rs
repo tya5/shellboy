@@ -2,8 +2,9 @@
 //! Admission, task ownership and cancellation remain in the existing frontend.
 #[cfg(test)]
 use super::Control;
-use super::{ApiError, browser, lineage_observer};
+use super::{ApiError, browser};
 use shellboy_tui::ui_update::UiUpdate;
+use shellboy_tui::{lineage_observer, selected_lineage::Prepared as PreparedLineage};
 
 #[derive(Clone, Default)]
 pub(super) struct Tickets {
@@ -28,7 +29,7 @@ impl Tickets {
 }
 pub(super) struct Prepared {
     pub browser: Option<Result<browser::Observation, ApiError>>,
-    pub descendants: Option<Result<lineage_observer::Prepared, ApiError>>,
+    pub descendants: Option<Result<PreparedLineage, ApiError>>,
     descendant_sequence: Option<u64>,
 }
 pub(super) async fn complete(

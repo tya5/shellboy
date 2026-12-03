@@ -131,3 +131,6 @@ pub mod ui_update;
 
 #[path = "frontend/draft_images.rs"]
 pub mod draft_images;
+
+#[path = "frontend/lineage_observer.rs"]
+pub mod lineage_observer;
