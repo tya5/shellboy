@@ -731,7 +731,9 @@ At the time this historical section was written, Schema16 contained only derived
 owner lock and allocating the instance ID, it flushes one stdout JSON row with
 `protocol_version`, `event: "starting"`, `instance_id`, and absolute UTF-8
 `data_dir`, before writing the first `startup-progress.json` record (#556).
-Lock refusal emits no starting row. This row identifies the attempt, not
+Lock refusal emits no starting row. If the resolved path is not UTF-8 or the
+starting row cannot be written and flushed, startup fails before beginning the
+session or publishing progress. This row identifies the attempt, not
 readiness: its `instance_id` matches the progress record and later `ready` row.
 The readiness row
 has protocol_version, event/state `ready`, absolute UTF-8 data_dir and instance_id;

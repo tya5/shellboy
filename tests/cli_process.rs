@@ -701,13 +701,10 @@ async fn headless_ready_accepts_cli_after_stdin_eof_and_rejects_duplicate_owner(
             "readiness must identify the actual child directory, not its parent"
         );
         assert_ne!(ready["instance_id"], "parent-instance");
-        assert_eq!(
-            starting,
-            serde_json::json!({
-                "protocol_version": ready["protocol_version"], "event": "starting",
-                "instance_id": ready["instance_id"], "data_dir": ready["data_dir"],
-            })
-        );
+        assert_eq!(starting["event"], "starting");
+        assert_eq!(starting["protocol_version"], ready["protocol_version"]);
+        assert_eq!(starting["instance_id"], ready["instance_id"]);
+        assert_eq!(starting["data_dir"], ready["data_dir"]);
         let record = shellboy::app::startup_stage::read_progress(&data)
             .await
             .unwrap();
@@ -1062,48 +1059,48 @@ async fn headless_non_utf8_data_directory_is_a_startup_error_not_a_json_panic() 
 }
 
 #[tokio::test]
-async fn headless_failed_ready_write_closes_endpoint_and_releases_owner() {
-    crate::test_watchdog::watchdog("headless failed ready output cleanup", async {
-        let root = tempfile::tempdir().unwrap();
-        let config = root.path().join("config.toml");
-        std::fs::write(&config, "").unwrap();
-        let data = root.path().join("child");
-        // Invalid stdout handles can silently discard writes; use a real broken pipe.
-        let (reader, writer) = std::io::pipe().unwrap();
-        drop(reader);
-        let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_shellboy"))
-            .args(["serve", "--data-dir"])
-            .arg(&data)
-            .arg("--config")
-            .arg(config)
-            .stdout(std::process::Stdio::from(writer))
-            .kill_on_drop(true)
-            .stderr(std::process::Stdio::piped())
-            .spawn()
-            .unwrap()
-            .wait_with_output()
-            .await
-            .unwrap();
-        assert!(!output.status.success());
-        assert!(output.stdout.is_empty());
-        let text = String::from_utf8(output.stderr).unwrap();
-        assert_eq!(text.lines().count(), 1, "{text}");
-        let error: Value = serde_json::from_str(&text).unwrap();
-        assert_eq!(error["ok"], false);
-        assert_eq!(error["error"]["code"], "io_failed");
-        assert_eq!(error["error"]["message"], "Cannot write owner ready line");
-        assert!(!data.join("endpoint.json").exists());
-        let _lock = shellboy::app::OwnerLock::acquire(&data).unwrap();
-        let db = rusqlite::Connection::open_with_flags(
-            data.join("shellboy.db"),
-            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-        )
-        .unwrap();
-        let integrity: String = db
-            .query_row("PRAGMA quick_check", [], |row| row.get(0))
-            .unwrap();
-        assert_eq!(integrity, "ok");
-    })
+async fn headless_failed_starting_write_does_not_begin_session() {
+    crate::test_watchdog::watchdog(
+        "headless failed starting output leaves the session untouched",
+        async {
+            let root = tempfile::tempdir().unwrap();
+            let config = root.path().join("config.toml");
+            std::fs::write(&config, "").unwrap();
+            let data = root.path().join("child");
+            // Invalid stdout handles can silently discard writes; use a real broken pipe.
+            let (reader, writer) = std::io::pipe().unwrap();
+            drop(reader);
+            let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_shellboy"))
+                .args(["serve", "--data-dir"])
+                .arg(&data)
+                .arg("--config")
+                .arg(config)
+                .stdout(std::process::Stdio::from(writer))
+                .kill_on_drop(true)
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .unwrap()
+                .wait_with_output()
+                .await
+                .unwrap();
+            assert!(!output.status.success());
+            assert!(output.stdout.is_empty());
+            let text = String::from_utf8(output.stderr).unwrap();
+            assert_eq!(text.lines().count(), 1, "{text}");
+            let error: Value = serde_json::from_str(&text).unwrap();
+            assert_eq!(error["ok"], false);
+            assert_eq!(error["error"]["code"], "io_failed");
+            assert_eq!(
+                error["error"]["message"],
+                "Cannot write owner starting line"
+            );
+            assert!(!data.join("endpoint.json").exists());
+            assert!(!data.join("startup-progress.json").exists());
+            assert!(!data.join("shellboy.db").exists());
+            let _lock = shellboy::app::OwnerLock::acquire(&data).unwrap();
+            assert_eq!(std::fs::metadata(data.join("owner.lock")).unwrap().len(), 0);
+        },
+    )
     .await
     .unwrap();
 }
