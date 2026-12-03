@@ -218,3 +218,24 @@ fn oversized_owned_ingest_is_rejected_before_dispatch() {
     set(&mut form, "text", &"x".repeat(1024 * 1024));
     assert!(form.invocation(Path::new("/")).is_err());
 }
+
+#[test]
+fn required_document_validation_uses_the_requested_language() {
+    use shellboy_protocol::startup::UiLanguage;
+    use shellboy_tui::operation_kind::FormInput;
+
+    let form = OwnerInput::new(OpKind::DocsGet, &context());
+    for (language, expected) in [(UiLanguage::En, "required"), (UiLanguage::Ja, "入力が必要")]
+    {
+        let result = form.with_input(Path::new("/"), |input| {
+            Native::build_form(form.builder, FormInput { language, ..input })
+        });
+        let Err(error) = result else {
+            panic!("document is required")
+        };
+        assert!(error.contains(expected), "{error}");
+        if language == UiLanguage::En {
+            assert!(error.contains("document"), "{error}");
+        }
+    }
+}
