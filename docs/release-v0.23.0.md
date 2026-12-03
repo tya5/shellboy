@@ -47,10 +47,12 @@ configuration file before the first start of the new Core.
 After the first start, check `shellboy config get` or owner-wide `shellboy status`
 for `docs_source_move` and `extra_instructions_move`. For each key, the notice
 `moved_remove_from_config` means the move succeeded: remove that old key from
-`config.toml` by hand. Once moved, neither key is read as live configuration. If
-an import was not applied, keep the affected key, correct the input or resolve
-the reported Docs name/path conflict or size limit, and restart to retry that
-move. A refusal in one move does not block the other. See the
+`config.toml` by hand. Once moved, neither key is read as live configuration.
+`changed_after_move` means later TOML edits were ignored; restarting will not
+apply them. Use `docs source` or `layer` to change the registrations instead.
+For a `not_applied_*` notice, keep the affected key, correct the input or
+resolve the reported Docs name/path conflict or size limit, and restart to retry
+that move. A refusal in one move does not block the other. See the
 [Configuration guide](guides/configuration.md#docs-source-registrations).
 
 To downgrade, stop the new owner and restore the pre-upgrade data and
@@ -111,8 +113,10 @@ Docs が独自の登録を読む先は実行中の owner であり、TOML では
 初回起動後、`shellboy config get` または owner 全体の `shellboy status` で `docs_source_move` と
 `extra_instructions_move` を確認します。`moved_remove_from_config` が表示されたキーは移行済みです。
 そのキーを `config.toml` から手動で削除してください。移行済みのキーは実行時設定として読み込まれません。
-移行されなかったキーは残し、不正な入力や、報告された Docs の名前とパスの競合または容量超過を解消して
-再起動してください。一方の移行が保留されても他方は妨げられません。詳しくは
+`changed_after_move` は、移行後の TOML の編集が無視されたことを示します。再起動しても反映されません。
+登録を変更するには `docs source` または `layer` を使ってください。`not_applied_*` が表示された場合は、
+対象のキーを残し、不正な入力や、報告された Docs の名前とパスの競合または容量超過を解消してから
+再起動して移行をやり直してください。一方の移行が保留されても他方は妨げられません。詳しくは
 [設定ガイド](guides/configuration.md#docs-source-registrations)を参照してください。
 
 旧版へ戻す場合は、新しい owner を停止して、アップグレード前のデータと設定のバックアップを
