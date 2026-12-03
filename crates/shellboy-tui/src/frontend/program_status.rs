@@ -1,8 +1,11 @@
 //! Bounded terminal metadata on existing finite read admission.
 use super::native_history::Owner;
-use crate::program_status::{CHILD_LIMIT, Counts, Record, Snapshot, State, clean, thread_id};
+use crate::program_status::thread_id;
 use crate::protocol::{ApiError, Command, ErrorCode, MAX_LIST_LIMIT, StatusArgs};
 use crate::status::{ActivityCounts, StatusSnapshot, WorkItem};
+use shellboy_tui::program_status::{
+    CHILD_LIMIT, Counts, MSG_BYTES, Record, Snapshot, State, TITLE_BYTES, clean,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) struct Session {
@@ -114,8 +117,8 @@ fn project(
                 id: Some(thread_id(&item.thread_id)),
                 state,
                 auth,
-                title: clean(&item.thread_title, crate::program_status::TITLE_BYTES),
-                msg: clean(msg, crate::program_status::MSG_BYTES),
+                title: clean(&item.thread_title, TITLE_BYTES),
+                msg: clean(msg, MSG_BYTES),
             },
         );
     };

@@ -1,17 +1,13 @@
-//! OSC7501 publication and Core configuration binding.
-pub use shellboy_tui::program_status::{
-    CHILD_LIMIT, Counts, MSG_BYTES, Record, SEQUENCE_BYTES, Snapshot, State, TITLE_BYTES, clean,
-    encode, map_phase, valid_id,
-};
-use std::{
-    collections::BTreeMap,
-    io::{self, Write},
-};
+//! Core identity and configuration for OSC7501 status.
 #[cfg(test)]
 use {
     crate::activity::ActivityPhase,
     base64::{Engine, engine::general_purpose::STANDARD},
-    shellboy_tui::program_status::format_char,
+    shellboy_tui::program_status::{
+        Counts, MSG_BYTES, Record, SEQUENCE_BYTES, State, TITLE_BYTES, encode, format_char,
+        map_phase, valid_id,
+    },
+    std::collections::BTreeMap,
 };
 
 pub fn thread_id(id: &str) -> String {
@@ -19,83 +15,6 @@ pub fn thread_id(id: &str) -> String {
         .map(|id| id.simple().to_string())
         .unwrap_or_else(|_| crate::digest::sha256_hex(id)[..32].to_owned());
     format!("thread/{short}")
-}
-/// A bounded last-successful-write cache; no timer, task or terminal feature query.
-pub struct Publisher {
-    enabled: bool,
-    sent: BTreeMap<Option<String>, Vec<u8>>,
-}
-impl Publisher {
-    pub fn new(mode: crate::config::ProgramStatus) -> Self {
-        Self {
-            enabled: mode == crate::config::ProgramStatus::On,
-            sent: BTreeMap::new(),
-        }
-    }
-    pub fn sync(&mut self, snapshot: &Snapshot, writer: &mut impl Write) -> io::Result<()> {
-        if !self.enabled {
-            return Ok(());
-        }
-        let mut desired = BTreeMap::new();
-        let mut root = snapshot.counts.root();
-        if root.state == State::Blocked
-            && let Some(reason) = snapshot
-                .children
-                .iter()
-                .find(|record| record.state == State::Blocked && !record.msg.is_empty())
-        {
-            root.msg = reason.msg.clone();
-        }
-        desired.insert(None, encode(&root)?);
-        let mut children = snapshot
-            .children
-            .iter()
-            .filter(|r| r.id.is_some() && !matches!(r.state, State::Idle | State::Clear))
-            .collect::<Vec<_>>();
-        children.sort_by(|a, b| b.state.cmp(&a.state).then(a.id.cmp(&b.id)));
-        for record in children.into_iter().take(CHILD_LIMIT) {
-            desired.insert(record.id.clone(), encode(record)?);
-        }
-        let mut bytes = Vec::new();
-        for id in self
-            .sent
-            .keys()
-            .filter(|id| id.is_some() && !desired.contains_key(*id))
-        {
-            bytes.extend(encode(&Record {
-                id: id.clone(),
-                state: State::Clear,
-                auth: false,
-                title: String::new(),
-                msg: String::new(),
-            })?);
-        }
-        for (id, value) in &desired {
-            if self.sent.get(id) != Some(value) {
-                bytes.extend_from_slice(value);
-            }
-        }
-        if !bytes.is_empty() {
-            writer.write_all(&bytes)?;
-            writer.flush()?;
-        }
-        self.sent = desired;
-        Ok(())
-    }
-    pub fn clear(&mut self, writer: &mut impl Write) -> io::Result<()> {
-        if self.enabled {
-            writer.write_all(&encode(&Record {
-                id: None,
-                state: State::Clear,
-                auth: false,
-                title: String::new(),
-                msg: String::new(),
-            })?)?;
-            writer.flush()?;
-            self.sent.clear();
-        }
-        Ok(())
-    }
 }
 
 #[cfg(test)]
@@ -222,67 +141,6 @@ mod tests {
             counts.add(state, false);
             assert_eq!(counts.state(), state);
         }
-    }
-    #[test]
-    fn publisher_diffs_clear_idle_and_overflow_and_disabled_emits_nothing() {
-        let mut snapshot = Snapshot {
-            selected: None,
-            viewed: None,
-            counts: Counts {
-                working: 40,
-                ..Default::default()
-            },
-            children: (0..40)
-                .map(|i| record(Some(thread_id(&i.to_string())), State::Working))
-                .collect(),
-        };
-        let mut publisher = Publisher::new(crate::config::ProgramStatus::On);
-        let mut bytes = Vec::new();
-        publisher.sync(&snapshot, &mut bytes).unwrap();
-        assert_eq!(publisher.sent.len(), CHILD_LIMIT + 1);
-        assert_eq!(
-            bytes
-                .windows(7)
-                .filter(|bytes| *bytes == b"\x1b]7501;")
-                .count(),
-            33
-        );
-        let at = bytes.len();
-        publisher.sync(&snapshot, &mut bytes).unwrap();
-        assert_eq!(bytes.len(), at);
-        let excluded = snapshot
-            .children
-            .iter()
-            .position(|record| !publisher.sent.contains_key(&record.id))
-            .unwrap();
-        snapshot.children[excluded].state = State::Blocked;
-        snapshot.children[excluded].auth = true;
-        snapshot.counts.blocked = 1;
-        snapshot.counts.auth = 1;
-        snapshot.counts.working = 39;
-        publisher.sync(&snapshot, &mut bytes).unwrap();
-        assert_eq!(publisher.sent.len(), 33);
-        let added = std::str::from_utf8(&bytes[at..]).unwrap();
-        assert!(added.contains("state=clear:app=shellboy:id=thread/"));
-        assert!(
-            publisher
-                .sent
-                .values()
-                .any(|bytes| fields(bytes).get("state") == Some(&"blocked".into()))
-        );
-        snapshot.children.clear();
-        snapshot.counts = Counts::default();
-        publisher.sync(&snapshot, &mut bytes).unwrap();
-        assert_eq!(publisher.sent.len(), 1);
-        publisher.clear(&mut bytes).unwrap();
-        assert!(publisher.sent.is_empty());
-        let rootclear = encode(&record(None, State::Clear)).unwrap();
-        assert!(bytes.ends_with(&rootclear));
-        let mut disabled = Publisher::new(crate::config::ProgramStatus::Off);
-        let mut empty = Vec::new();
-        disabled.sync(&snapshot, &mut empty).unwrap();
-        disabled.clear(&mut empty).unwrap();
-        assert!(empty.is_empty());
     }
 }
 

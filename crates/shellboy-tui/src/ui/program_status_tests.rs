@@ -1,6 +1,6 @@
 //! Metadata-only UI admission and actual transport-byte separation regressions.
 use super::*;
-use crate::program_status::{Counts, Publisher, Record, Snapshot, State};
+use shellboy_tui::program_status::{Counts, Publisher, Record, Snapshot, State};
 use shellboy_tui::ui_action::UiAction;
 use shellboy_tui::ui_update::UiUpdate;
 use std::{
@@ -91,7 +91,7 @@ fn program_reports_surround_cell_frames_and_shell_osc_never_becomes_a_record() {
         };
         let links = Rc::new(RefCell::new(crate::terminal_links::LinkSnapshot::default()));
         let mut transport = crate::terminal_links::HyperlinkBackend::new(writer, links);
-        let mut publisher = Publisher::new(mode);
+        let mut publisher = Publisher::new(mode == crate::config::ProgramStatus::On);
         publisher.sync(&snapshot(None), &mut transport).unwrap();
         let before = bytes.borrow().len();
         let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
