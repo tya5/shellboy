@@ -523,12 +523,7 @@ impl<'a> HistoryReader<'a> {
             .map_err(|error| {
                 // Past the end of an unchanged path: the ordinal is gone. Past
                 // the end of a changed path: the requested selection expired.
-                let unchanged = error
-                    .details
-                    .as_ref()
-                    .and_then(|details| details.get("revision"))
-                    .and_then(Value::as_u64)
-                    == Some(expected_revision);
+                let unchanged = Native::history_error_revision(&error) == Some(expected_revision);
                 if error.code == ErrorCode::CursorExpired
                     && error.message == "position is past the end of the selected path"
                 {

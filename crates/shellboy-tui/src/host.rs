@@ -65,6 +65,12 @@ pub struct ClientCompletion {
     pub fields: serde_json::Map<String, serde_json::Value>,
 }
 
+pub enum DraftValidation {
+    Positions(u64),
+    Restore(u64),
+    EditedInputs,
+}
+
 pub trait Host: Sized {
     type ClientOperation;
     type Clipboard: Send + Sync + ?Sized;
@@ -333,6 +339,22 @@ pub trait Host: Sized {
         instance: &str,
         command: Command,
     ) -> impl Future<Output = Result<T, Self::Error>> + Send;
+
+    fn cancel_messages(
+        owner: crate::selected_history::Owner<'_, Self>,
+        ids: Vec<String>,
+    ) -> impl Future<
+        Output = (
+            Option<String>,
+            Result<shellboy_protocol::thread_reply::MessageCancelResult, Self::Error>,
+        ),
+    > + Send;
+    fn history_error_revision(error: &Self::Error) -> Option<u64>;
+    fn uncertain_deletion(message: &'static str) -> Self::Error;
+    fn validate_draft(
+        snapshot: &shellboy_protocol::draft::DraftSnapshot,
+        validation: DraftValidation,
+    ) -> Result<(), Self::Error>;
 
     fn projection_work<T: Send + 'static>(
         work: impl FnOnce() -> T + Send + 'static,

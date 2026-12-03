@@ -51,7 +51,10 @@ pub(super) fn submission_snapshot(
             "Submission snapshot does not match the sent draft; retain the original draft",
         ));
     }
-    crate::draft::validate_positions(&snapshot, limit)?;
+    Native::validate_draft(
+        &snapshot,
+        shellboy_tui::host::DraftValidation::Positions(limit),
+    )?;
     Ok(snapshot)
 }
 const DRAFT_VIEW_LIMIT: u32 = 128;
@@ -175,14 +178,10 @@ pub(super) async fn restore_archive(
     .await
 }
 fn validate_restore(snapshot: &DraftSnapshot, limit: u64) -> Result<(), ApiError> {
-    crate::draft::validate_positions(snapshot, limit)?;
-    crate::draft::decode(&snapshot.text, snapshot.attachments.clone()).map_err(|_| {
-        ApiError::new(
-            ErrorCode::InvalidState,
-            "Saved attachment order is malformed",
-        )
-    })?;
-    Ok(())
+    Native::validate_draft(
+        snapshot,
+        shellboy_tui::host::DraftValidation::Restore(limit),
+    )
 }
 pub(super) async fn restore(
     owner: &crate::tui_host::SelectedOwner<'_>,
@@ -251,35 +250,7 @@ pub(super) async fn cancel(
     target: DraftRecoveryTarget,
     ids: Vec<String>,
 ) {
-    let reply = crate::ipc::call_selected_operation(
-        owner.data_dir,
-        owner.instance,
-        Command::MessageCancel(MessageCancelArgs { message_ids: ids }),
-        None,
-    )
-    .await;
-    let notification_id = match &reply {
-        Ok(response) => Some(response.operation_id.clone()),
-        Err(error) => error
-            .details
-            .as_ref()
-            .and_then(|details| details.get("operation_id"))
-            .and_then(Value::as_str)
-            .map(str::to_owned),
-    };
-    let result = reply.and_then(|response| {
-        if response.ok {
-            serde_json::from_value::<MessageCancelResult>(response.result.unwrap_or(Value::Null))
-                .map_err(|_| ApiError::new(ErrorCode::InvalidState, "Invalid cancellation reply"))
-        } else {
-            Err(response.error.unwrap_or_else(|| {
-                ApiError::new(
-                    ErrorCode::InvalidState,
-                    "Cancellation failed without details",
-                )
-            }))
-        }
-    });
+    let (notification_id, result) = Native::cancel_messages(*owner, ids).await;
     let mut result = match result {
         Ok(result) => result,
         Err(error) => {

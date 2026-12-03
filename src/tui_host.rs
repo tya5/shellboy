@@ -788,19 +788,102 @@ impl Host for Native {
         command: Command,
     ) -> Result<T, ApiError> {
         let events = matches!(&command, Command::EventsWait(_));
+        let compose = matches!(
+            &command,
+            Command::DraftGet(_)
+                | Command::DraftList(_)
+                | Command::DraftRestore(_)
+                | Command::AttachmentReload(_)
+        );
         let malformed = || {
             if events {
                 ApiError::new(ErrorCode::ProtocolMismatch, "Invalid events response")
+            } else if compose {
+                ApiError::new(ErrorCode::ProtocolMismatch, "Invalid compose response")
             } else {
                 invalid_response()
             }
         };
         let response =
             crate::ipc::call_selected_operation(data_dir, instance, command, None).await?;
-        if !response.ok {
+        if (compose && response.error.is_some()) || (!compose && !response.ok) {
             return Err(response.error.unwrap_or_else(malformed));
         }
         serde_json::from_value(response.result.ok_or_else(malformed)?).map_err(|_| malformed())
+    }
+
+    async fn cancel_messages(
+        owner: SelectedOwner<'_>,
+        ids: Vec<String>,
+    ) -> (
+        Option<String>,
+        Result<crate::protocol::MessageCancelResult, ApiError>,
+    ) {
+        use crate::protocol::{MessageCancelArgs, MessageCancelResult};
+        let reply = crate::ipc::call_selected_operation(
+            owner.data_dir,
+            owner.instance,
+            Command::MessageCancel(MessageCancelArgs { message_ids: ids }),
+            None,
+        )
+        .await;
+        let notification_id = match &reply {
+            Ok(response) => Some(response.operation_id.clone()),
+            Err(error) => error
+                .details
+                .as_ref()
+                .and_then(|details| details.get("operation_id"))
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+        };
+        let result = reply.and_then(|response| {
+            if response.ok {
+                serde_json::from_value::<MessageCancelResult>(
+                    response.result.unwrap_or(Value::Null),
+                )
+                .map_err(|_| ApiError::new(ErrorCode::InvalidState, "Invalid cancellation reply"))
+            } else {
+                Err(response.error.unwrap_or_else(|| {
+                    ApiError::new(
+                        ErrorCode::InvalidState,
+                        "Cancellation failed without details",
+                    )
+                }))
+            }
+        });
+        (notification_id, result)
+    }
+
+    fn history_error_revision(error: &ApiError) -> Option<u64> {
+        error.details.as_ref()?.get("revision")?.as_u64()
+    }
+
+    fn uncertain_deletion(message: &'static str) -> ApiError {
+        ApiError::new(ErrorCode::IoFailed, message)
+            .details(serde_json::json!({"deletion_outcome_uncertain": true}))
+    }
+
+    fn validate_draft(
+        snapshot: &shellboy_protocol::draft::DraftSnapshot,
+        validation: shellboy_tui::host::DraftValidation,
+    ) -> Result<(), ApiError> {
+        use shellboy_tui::host::DraftValidation;
+        match validation {
+            DraftValidation::Positions(limit) => crate::draft::validate_positions(snapshot, limit),
+            DraftValidation::Restore(limit) => {
+                crate::draft::validate_positions(snapshot, limit)?;
+                crate::draft::decode(&snapshot.text, snapshot.attachments.clone()).map_err(
+                    |_| {
+                        ApiError::new(
+                            ErrorCode::InvalidState,
+                            "Saved attachment order is malformed",
+                        )
+                    },
+                )?;
+                Ok(())
+            }
+            DraftValidation::EditedInputs => crate::draft::submission_input(snapshot).map(|_| ()),
+        }
     }
 
     async fn projection_work<T: Send + 'static>(

@@ -28,10 +28,7 @@ pub(super) async fn guard<T>(
                 UiLanguage::En => "Deletion stopped unexpectedly. The outcome is unknown. Refresh the list and review the deletion impact before trying again.",
                 UiLanguage::Ja => "削除処理が予期せず停止しました。結果は未確認です。一覧を再取得し、削除影響を確認してから再操作してください",
             };
-            Err(ApiError::new(
-                ErrorCode::IoFailed,
-                message,
-            ).details(serde_json::json!({"deletion_outcome_uncertain": true})))
+            Err(Native::uncertain_deletion(message))
         })
 }
 
@@ -52,11 +49,9 @@ pub(super) async fn run(
     let result: crate::protocol::ThreadDeleteResult =
         owner.call(Command::ThreadDelete(args)).await?;
     if !result.accepted || !result.deleted_thread_ids.contains(&target) {
-        return Err(ApiError::new(
-            ErrorCode::IoFailed,
+        return Err(Native::uncertain_deletion(
             "Thread deletion receipt did not identify its committed targets",
-        )
-        .details(serde_json::json!({"deletion_outcome_uncertain": true})));
+        ));
     }
     Ok(Outcome::Applied(result.deleted_thread_ids))
 }

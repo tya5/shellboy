@@ -886,6 +886,34 @@ impl<C: FixtureClient> Host for TestHost<C> {
         ))
     }
 
+    async fn cancel_messages(
+        _: crate::selected_history::Owner<'_, Self>,
+        _: Vec<String>,
+    ) -> (
+        Option<String>,
+        Result<shellboy_protocol::thread_reply::MessageCancelResult, Self::Error>,
+    ) {
+        (
+            None,
+            Err(TestError::new(
+                ErrorCode::AppNotRunning,
+                "No owner in UI fixture",
+            )),
+        )
+    }
+    fn history_error_revision(_: &Self::Error) -> Option<u64> {
+        None
+    }
+    fn uncertain_deletion(message: &'static str) -> Self::Error {
+        TestError::new(ErrorCode::IoFailed, message)
+    }
+    fn validate_draft(
+        _: &shellboy_protocol::draft::DraftSnapshot,
+        _: crate::host::DraftValidation,
+    ) -> Result<(), Self::Error> {
+        panic!("No native draft validation in UI fixture")
+    }
+
     fn selected_call<T: DeserializeOwned>(
         data_dir: &Path,
         instance: &str,

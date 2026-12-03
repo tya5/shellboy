@@ -471,12 +471,7 @@ record!(MessagePendingItem {
 });
 record!(MessagePendingResult { items: Vec<MessagePendingItem> });
 
-record!(MessageCancelItem { message_id: String, outcome: MessageCancelOutcome,
-    #[serde(default, skip_serializing_if = "Option::is_none")] thread_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")] archive_draft_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")] archive_order: Option<u32>
-});
-record!(MessageCancelResult { items: Vec<MessageCancelItem> });
+pub use shellboy_protocol::thread_reply::{MessageCancelItem, MessageCancelResult};
 record!(IdResolveResult { id: String });
 record!(MessageSource {
     message_id: String,

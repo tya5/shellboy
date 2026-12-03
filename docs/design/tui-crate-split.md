@@ -55,6 +55,19 @@ and `selected_call`; do not export an IPC or CLI envelope.
 | `is_storage_failure` | Core error classification | Borrowed native error | Existing Boolean | `src/protocol.rs:98` | Draft-save failure at `runner:2777`. |
 | `display_error` | Core error redaction/display policy; TUI owns report layout | Borrowed native error | Core's existing safe display text (not the native error object or an envelope) | `src/config_setup.rs:130` | Saved projection `runner:158`, failed save `runner:2780`, send receipt `runner:2908`, and Watch failure `crates/shellboy-tui/src/frontend/watch_read.rs:301`. |
 
+Additional approved sites (line anchors at `db85bea2ec`):
+
+| Host method | Decision owner | Inputs | Outputs | Current implementation replaced | Existing callers only |
+| --- | --- | --- | --- | --- | --- |
+| `cancel_messages` | Core cancellation IPC and receipt identity | Selected endpoint, message IDs | Optional notification ID and typed cancellation result or native error | `frontend/message_queue.rs:253` | `message_queue::cancel` only |
+| `history_error_revision` | Core native error details | Borrowed error | Optional revision for the existing ordinal fence | `frontend/history_reader.rs:526` | `HistoryReader::window` only |
+| `uncertain_deletion` | Core native error construction | Existing static diagnostic message | Native uncertain deletion error with existing marker | `frontend/thread_deletion.rs:31`, `:55` | `thread_deletion::{guard,run}` only |
+| `validate_draft` | Core draft and attachment validation policy | Borrowed draft plus positions/restore bound or edited-input mode | Success or original ordered native validation error | `frontend/message_queue.rs:54`, `:178`; `frontend/mod.rs:1748` | `submission_snapshot`, `validate_restore`, and edited send invalid-cwd branch only |
+| `selected_call` (existing) | Core selected IPC decode | Existing `DraftGet`, `DraftList`, `DraftRestore`, `AttachmentReload` | Existing typed result or existing compose diagnostic | `src/tui_host.rs:819`; runner calls at `frontend/mod.rs:1557`, `:3595`; `frontend/message_queue.rs:64`, `:86`, `:170` | Only the existing calls being moved from `compose_call`; no new IPC |
+
+Client shutdown returns a typed forced-drain result; composition creates the
+existing native error. No shutdown Host method is added.
+
 ## First end-to-end proof
 
 After Unit 5, take just the production Thread List read vertically through the boundary: the selected profile's endpoint, native handshake, `thread.list`, typed `Page<ThreadSummary>`, and the existing browser state and row rendering. Start at `NativeBrowser::list` and `exact` in [frontend/browser.rs](../../src/frontend/browser.rs); discard the now-obsolete `embedded(&Control)` edge, not the browser's selected-ID behavior. Move the concrete native reader into the first `shellboy-tui` library slice and have the existing browser call it. Initially the in-tree browser can still own its state and renderer; those should not be promoted to public types just to extract this read. Move them with the UI once their internal dependency closure is ready. No parallel reader or public test entry point.
