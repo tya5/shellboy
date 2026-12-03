@@ -12,8 +12,10 @@ pub use sender::validate_sender_label;
 use shellboy_protocol::event_reply::EventsWaitResult;
 use shellboy_protocol::history_reply::{
     AttemptOutputLimit, HistoryBody, HistoryRecallResult, HistorySnippet, HistoryWindow,
-    HistoryWindowNotice, HistoryWindowToolCall, MessageHeldBy, NodeProvenance, RevisitSummary,
-    RunWaitReason,
+    MessageHeldBy, NodeProvenance, RevisitSummary, RunWaitReason,
+};
+pub use shellboy_protocol::history_reply::{
+    HistoryNodeAvailability, HistoryNodeObservation, HistoryNodeSelection,
 };
 use shellboy_protocol::sender::{MessageSender, SenderKind};
 use shellboy_protocol::thread_reply::{
@@ -50,9 +52,6 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 states!(HistoryExportReferenceScope { Internal => "internal", External => "external", Missing => "missing" });
 states!(HistoryExportRole { Current => "current", ReplacedSource => "replaced_source" });
 states!(RunStopSettlementFailure { Storage => "storage", Invariant => "invariant" });
-states!(HistoryNodeAvailability {
-    Available => "available", Tombstoned => "tombstoned", ThreadDeleted => "thread_deleted"
-});
 
 pub const PROTOCOL_VERSION: u32 = 86;
 pub const PROTOCOL_CAPABILITIES: &[&str] = &[
@@ -964,16 +963,6 @@ pub enum HistoryReadResult {
     Selection(HistoryNodeSelection),
     Body(Box<HistoryBody>),
 }
-record!(HistoryNodeSelection {
-    read_sequence: u64, observed_at: String, items: Vec<HistoryNodeObservation>
-});
-record!(HistoryNodeObservation {
-    #[serde(skip_serializing_if = "Option::is_none")] excerpt: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")] excerpt_truncated: Option<bool>,
-    node_id: String, availability: HistoryNodeAvailability, source_revision: Option<i64>,
-    tools: Vec<HistoryWindowToolCall>, tools_truncated: bool,
-    #[serde(skip_serializing_if = "Option::is_none")] notice: Option<HistoryWindowNotice>
-});
 record!(SearchMatch {
     node_id: String,
     excerpt: String,
