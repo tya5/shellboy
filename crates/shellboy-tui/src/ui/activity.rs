@@ -1,7 +1,7 @@
 //! Display facts and a local animation clock. No lifecycle writes, I/O or tasks.
 #[cfg(test)]
-#[path = "activity/timing_mount.rs"]
-mod timing_mount;
+#[path = "activity/timing_tests.rs"]
+mod timing_tests;
 use crate::activity_clock::PhaseClock;
 use crate::animation::phase_label;
 use crate::presentation::messages::Message;

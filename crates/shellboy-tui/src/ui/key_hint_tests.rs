@@ -1,4 +1,21 @@
-use super::{Config, UiState, overlay::Overlay};
+use shellboy_protocol::startup::UiLanguage;
+
+struct Bindings {
+    language: UiLanguage,
+    send_key: String,
+    newline_keys: Vec<String>,
+}
+
+impl Default for Bindings {
+    fn default() -> Self {
+        Self {
+            language: UiLanguage::En,
+            send_key: "Enter".into(),
+            newline_keys: vec!["Ctrl+J".into(), "Shift+Enter".into()],
+        }
+    }
+}
+
 use crate::{
     key_hints::{Cache, Context, detail_footer_for},
     key_vocabulary::{Action, readonly_key},
@@ -13,9 +30,9 @@ mod tests {
         use crate::ui::text_width::{self, UnicodeWidthStr};
         use shellboy_protocol::startup::UiLanguage;
         let cache = Cache::default();
-        let mut config = Config::default();
+        let mut bindings = Bindings::default();
         let raw = "custom | · →";
-        config.ui.send_key = raw.into();
+        bindings.send_key = raw.into();
         for (policy, arrows, separator) in [
             (Some(1), "↑↓", " · "),
             (Some(2), "^v", " | "),
@@ -23,12 +40,12 @@ mod tests {
         ] {
             text_width::set_terminal_width(policy);
             for language in [UiLanguage::En, UiLanguage::Ja] {
-                config.ui.language = language;
+                bindings.language = language;
                 assert_eq!(
                     Action::Move.binding(
-                        config.ui.language,
-                        &config.ui.send_key,
-                        &config.ui.newline_keys
+                        bindings.language,
+                        &bindings.send_key,
+                        &bindings.newline_keys
                     ),
                     "^v"
                 );
@@ -37,9 +54,9 @@ mod tests {
                     .text(
                         Context::Completion,
                         120,
-                        config.ui.language,
-                        &config.ui.send_key,
-                        &config.ui.newline_keys,
+                        bindings.language,
+                        &bindings.send_key,
+                        &bindings.newline_keys,
                     )
                     .to_string();
                 assert!(
@@ -51,9 +68,9 @@ mod tests {
                     .text(
                         Context::Typing,
                         120,
-                        config.ui.language,
-                        &config.ui.send_key,
-                        &config.ui.newline_keys,
+                        bindings.language,
+                        &bindings.send_key,
+                        &bindings.newline_keys,
                     )
                     .to_string();
                 assert!(typing.contains(raw), "{typing}");
@@ -106,21 +123,21 @@ mod tests {
         for (action, binding, label) in cases {
             assert_eq!(action.spec(), (binding, label), "{action:?}");
         }
-        let mut config = Config::default();
+        let mut bindings = Bindings::default();
         assert_eq!(
             Action::LongCopy.binding(
-                config.ui.language,
-                &config.ui.send_key,
-                &config.ui.newline_keys
+                bindings.language,
+                &bindings.send_key,
+                &bindings.newline_keys
             ),
             "History c"
         );
-        config.ui.language = shellboy_protocol::startup::UiLanguage::Ja;
+        bindings.language = shellboy_protocol::startup::UiLanguage::Ja;
         assert_eq!(
             Action::LongCopy.binding(
-                config.ui.language,
-                &config.ui.send_key,
-                &config.ui.newline_keys
+                bindings.language,
+                &bindings.send_key,
+                &bindings.newline_keys
             ),
             "会話の履歴で c"
         );
@@ -143,13 +160,13 @@ mod tests {
         ] {
             let cache = Cache::default();
             for width in 0..180 {
-                let config = Config::default();
+                let bindings = Bindings::default();
                 let text = cache.text(
                     context,
                     width,
-                    config.ui.language,
-                    &config.ui.send_key,
-                    &config.ui.newline_keys,
+                    bindings.language,
+                    &bindings.send_key,
+                    &bindings.newline_keys,
                 );
                 assert!(text.width() <= usize::from(width));
                 if width >= 2 {
@@ -162,27 +179,27 @@ mod tests {
     #[test]
     fn language_changes_invalidate_the_hint_cache() {
         let cache = Cache::default();
-        let mut config = Config::default();
+        let mut bindings = Bindings::default();
         assert!(
             cache
                 .text(
                     Context::Typing,
                     120,
-                    config.ui.language,
-                    &config.ui.send_key,
-                    &config.ui.newline_keys
+                    bindings.language,
+                    &bindings.send_key,
+                    &bindings.newline_keys
                 )
                 .contains("Send")
         );
-        config.ui.language = shellboy_protocol::startup::UiLanguage::Ja;
+        bindings.language = shellboy_protocol::startup::UiLanguage::Ja;
         assert!(
             cache
                 .text(
                     Context::Typing,
                     120,
-                    config.ui.language,
-                    &config.ui.send_key,
-                    &config.ui.newline_keys
+                    bindings.language,
+                    &bindings.send_key,
+                    &bindings.newline_keys
                 )
                 .contains("送信")
         );
@@ -194,15 +211,15 @@ mod tests {
     #[test]
     fn binding_changes_invalidate_but_clock_repaints_reuse_the_string() {
         let cache = Cache::default();
-        let mut config = Config::default();
-        config.ui.language = shellboy_protocol::startup::UiLanguage::Ja;
+        let mut bindings = Bindings::default();
+        bindings.language = shellboy_protocol::startup::UiLanguage::Ja;
         let pointer = cache
             .text(
                 Context::Typing,
                 120,
-                config.ui.language,
-                &config.ui.send_key,
-                &config.ui.newline_keys,
+                bindings.language,
+                &bindings.send_key,
+                &bindings.newline_keys,
             )
             .as_ptr();
         assert_eq!(
@@ -211,20 +228,20 @@ mod tests {
                 .text(
                     Context::Typing,
                     120,
-                    config.ui.language,
-                    &config.ui.send_key,
-                    &config.ui.newline_keys
+                    bindings.language,
+                    &bindings.send_key,
+                    &bindings.newline_keys
                 )
                 .as_ptr()
         );
-        config.ui.send_key = "Ctrl+Enter".into();
-        config.ui.newline_keys = vec!["Enter".into()];
+        bindings.send_key = "Ctrl+Enter".into();
+        bindings.newline_keys = vec!["Enter".into()];
         let text = cache.text(
             Context::Typing,
             120,
-            config.ui.language,
-            &config.ui.send_key,
-            &config.ui.newline_keys,
+            bindings.language,
+            &bindings.send_key,
+            &bindings.newline_keys,
         );
         assert!(text.contains("Ctrl+Enter 送信"));
         assert!(text.contains("Enter 改行"));
@@ -233,9 +250,9 @@ mod tests {
     fn form_cache_tracks_catalogue_verb_and_never_uses_the_composer_send_binding() {
         use crate::key_hints::EnterVerb;
         let cache = Cache::default();
-        let mut config = Config::default();
-        config.ui.language = shellboy_protocol::startup::UiLanguage::Ja;
-        config.ui.send_key = "Ctrl+Enter".into();
+        let mut bindings = Bindings::default();
+        bindings.language = shellboy_protocol::startup::UiLanguage::Ja;
+        bindings.send_key = "Ctrl+Enter".into();
         for (verb, expected) in [
             (EnterVerb::Display, "Enter 表示"),
             (EnterVerb::Execute, "Enter 実行"),
@@ -245,9 +262,9 @@ mod tests {
             let text = cache.text(
                 context,
                 120,
-                config.ui.language,
-                &config.ui.send_key,
-                &config.ui.newline_keys,
+                bindings.language,
+                &bindings.send_key,
+                &bindings.newline_keys,
             );
             assert!(text.contains(expected), "{text}");
             assert!(
@@ -262,9 +279,9 @@ mod tests {
                     .text(
                         context,
                         120,
-                        config.ui.language,
-                        &config.ui.send_key,
-                        &config.ui.newline_keys
+                        bindings.language,
+                        &bindings.send_key,
+                        &bindings.newline_keys
                     )
                     .as_ptr()
             );
@@ -274,6 +291,7 @@ mod tests {
 
 #[cfg(test)]
 mod owner_tests {
+    use super::super::{Config, UiState, overlay::Overlay};
     use super::*;
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
     fn ui() -> UiState {
@@ -383,14 +401,14 @@ mod selection_tests {
     #[test]
     fn selection_tip_does_not_toggle_an_existing_history_focus_back_to_composer() {
         let cache = Cache::default();
-        let mut config = Config::default();
-        config.ui.language = shellboy_protocol::startup::UiLanguage::Ja;
+        let mut bindings = Bindings::default();
+        bindings.language = shellboy_protocol::startup::UiLanguage::Ja;
         let text = cache.text(
             Context::Selection,
             100,
-            config.ui.language,
-            &config.ui.send_key,
-            &config.ui.newline_keys,
+            bindings.language,
+            &bindings.send_key,
+            &bindings.newline_keys,
         );
         assert!(text.contains("F2/Esc 戻る"));
         assert!(text.contains("会話の履歴で c"));

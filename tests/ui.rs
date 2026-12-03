@@ -76,7 +76,7 @@ fn operation_form_help_and_submission_use_native_catalogue() {
     assert!(help.contains("shellboy index probe"), "{help}");
     ui.event(key(KeyCode::Esc));
     let actions = enter(&mut ui);
-    assert!(command_actions(&actions).iter().any(|action| matches!(action, UiAction::Command(Command::IndexProbe(args)) if args.dimensions.is_none())), "{actions:?}");
+    assert!(command_actions(&actions).iter().any(|action| matches!(action, UiAction::Manage(Command::IndexProbe(args)) if args.dimensions.is_none())), "{actions:?}");
 }
 
 #[test]

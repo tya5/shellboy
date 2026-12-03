@@ -4,15 +4,11 @@ use super::*;
 mod tests {
     use super::*;
     use crate::activity_model::SavedTiming;
-    fn snapshot(
-        id: &str,
-        age: i64,
-    ) -> crate::activity_model::ActivitySnapshot<crate::shared::content_filter::ContentFilterFacts>
-    {
+    fn snapshot(id: &str, age: i64) -> crate::activity_model::ActivitySnapshot<()> {
         let wall = chrono::DateTime::parse_from_rfc3339("2026-10-31T10:00:00Z")
             .unwrap()
             .with_timezone(&chrono::Utc);
-        crate::activity_model::ActivitySnapshot::<crate::shared::content_filter::ContentFilterFacts> {
+        crate::activity_model::ActivitySnapshot::<()> {
             run_id: Some("r".into()),
             turn_id: Some("u".into()),
             attempt_id: Some(id.into()),
@@ -76,9 +72,7 @@ mod tests {
         view.receive_at("a", at);
         view.accept_at(
             1,
-            crate::activity_model::ActivitySnapshot::<
-                crate::shared::content_filter::ContentFilterFacts,
-            > {
+            crate::activity_model::ActivitySnapshot::<()> {
                 phase: ActivityPhase::Completed,
                 ..Default::default()
             },
