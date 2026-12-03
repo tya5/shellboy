@@ -1417,10 +1417,7 @@ mod queue_recovery {
         };
         assert_eq!(
             snapshot.text,
-            format!(
-                "before{}after\n\nsecond",
-                shellboy_tui::draft_editor::MARKER
-            )
+            format!("before{}after\n\nsecond", shellboy_protocol::draft::MARKER)
         );
         assert_eq!(snapshot.attachments.len(), 1);
         assert_eq!(snapshot.attachments[0].path, path);
@@ -1428,10 +1425,7 @@ mod queue_recovery {
         ui.apply(result);
         assert_eq!(
             ui.view().draft.text,
-            format!(
-                "before{}after\n\nsecond",
-                shellboy_tui::draft_editor::MARKER
-            )
+            format!("before{}after\n\nsecond", shellboy_protocol::draft::MARKER)
         );
         let listed = archives(&selected_owner(&control), Some("thread".into()))
             .await
@@ -1496,7 +1490,7 @@ mod queue_recovery {
         .unwrap();
         assert_eq!(
             restored.text,
-            format!("before{}after", shellboy_tui::draft_editor::MARKER)
+            format!("before{}after", shellboy_protocol::draft::MARKER)
         );
         assert_eq!(restored.attachments[0].position, Some(6));
         assert_eq!(
@@ -1535,5 +1529,247 @@ mod queue_recovery {
         drop(server);
         control.shutdown().await.unwrap();
         owner.shutdown().await.unwrap();
+    }
+
+    use crate::tui_terminal::Native;
+    use serde_json::json;
+    use shellboy_protocol::command_args::{DraftGetArgs, MessageCancelArgs, StorageCategory};
+    use shellboy_protocol::draft::{DraftRecord, DraftState, ViewAnchor};
+    use shellboy_tui::host::Host;
+
+    async fn submitted(owner: &SelectedOwner<'_>, operation: &str) -> DraftRecord {
+        let saved: DraftState = owner
+            .call(Command::DraftGet(DraftGetArgs {
+                thread_id: None,
+                operation_id: Some(operation.into()),
+            }))
+            .await
+            .unwrap();
+        saved.record.unwrap()
+    }
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn selected_exact_submission_is_available_outside_the_first_page() {
+        let (_root, owner, control, server) = fixture().await;
+        let operation_id = "old-operation";
+        let source = "old-composer";
+        let rev = 7;
+        owner.db.call(move |db| {
+            let tx = db.transaction()?;
+            tx.execute("INSERT INTO node(id,kind,created_at,payload_json) VALUES('old-message','user','0','{}')", [])?;
+            let retained = json!({"draft_submission":{"operation_id":operation_id,"source_draft_id":source,"source_revision":rev,"message_id":"old-message"}}).to_string();
+            tx.execute("INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,state,path_admission,created_at,result_json) VALUES('old-message',?1,'null','thread','old-message','applied','admitted','0',?2)", params![operation_id,retained])?;
+            // Acceptance binds each newer submission in its receipt.
+            for n in 0..128 {
+                let id = format!("new-{n}");
+                let binding = json!({"draft_submission":{"operation_id":id,"source_draft_id":id,"source_revision":1,"message_id":id}}).to_string();
+                tx.execute("INSERT INTO node(id,kind,created_at,payload_json) VALUES(?1,'user','1','{}')", [&id])?;
+                tx.execute("INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,state,path_admission,created_at,result_json) VALUES(?1,?1,'null','thread',?1,'applied','admitted','1',?2)", params![id,binding])?;
+            }
+            tx.commit()?;
+            Ok(())
+        }).await.unwrap();
+        let first: DraftListPage = crate::tui_host::compose_call(
+            &selected_owner(&control),
+            Command::DraftList(DraftListArgs {
+                thread_id: Some("thread".into()),
+                kind: DraftListKind::Submitted,
+                limit: 128,
+                cursor: None,
+            }),
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(first.items.len(), 128);
+        assert!(first.next_cursor.is_some());
+        assert!(!first.items.iter().any(|item| matches!(item, DraftRecord::Submitted {operation_id: id,..} if id == operation_id)));
+        let saved = submitted(&selected_owner(&control), operation_id).await;
+        assert!(
+            matches!(saved, DraftRecord::Submitted { operation_id: id, source_draft_id, source_revision: 7, thread_id, message_id, .. } if id == operation_id && source_draft_id == source && thread_id == "thread" && message_id == "old-message")
+        );
+        drop(server);
+        control.shutdown().await.unwrap();
+        owner.shutdown().await.unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn cancelled_copy_is_retired_but_text_and_attachment_restore_without_sending() {
+        let (root, owner, control, server) = fixture().await;
+        let path = root.path().join("retention-file.txt");
+        std::fs::write(&path, b"fixture attachment").unwrap();
+        let file = path.to_string_lossy().into_owned();
+        crate::control::test_support::seed_cancelled_copy_retention(&owner, file).await;
+        let before = owner
+            .db
+            .call(|db| {
+                Ok(db.query_row("SELECT count(*) FROM model_attempt", [], |r| {
+                    r.get::<_, i64>(0)
+                })?)
+            })
+            .await
+            .unwrap();
+        let native = selected_owner(&control);
+        let cancelled: crate::protocol::MessageCancelResult = crate::tui_host::compose_call(
+            &native,
+            Command::MessageCancel(MessageCancelArgs {
+                message_ids: vec!["retention-message".into()],
+            }),
+            Some(format!(
+                "{}:retention-cancel",
+                owner.operation_epoch.current()
+            )),
+        )
+        .await
+        .unwrap();
+        let archive = cancelled
+            .items
+            .into_iter()
+            .find(|item| item.message_id == "retention-message")
+            .and_then(|item| item.archive_draft_id)
+            .expect("cancelled message supplies the archive ID");
+        control
+            .gc
+            .collect(StorageCategory::History, chrono::Utc::now())
+            .await
+            .unwrap();
+        let snapshot = restore_archive(&selected_owner(&control), archive.clone())
+            .await
+            .unwrap();
+        assert_eq!(
+            snapshot.text,
+            format!("before{}after", shellboy_protocol::draft::MARKER)
+        );
+        assert_eq!(snapshot.attachments.len(), 1);
+        assert_eq!(snapshot.attachments[0].position, Some("before".len()));
+        assert_eq!(snapshot.attachments[0].path, path);
+        owner
+            .db
+            .call(move |db| {
+                assert!(!db.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM draft WHERE state='submitted')",
+                    [],
+                    |r| r.get::<_, bool>(0)
+                )?);
+                assert!(db.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM draft WHERE id=?1 AND state='archived')",
+                    [archive],
+                    |r| r.get::<_, bool>(0)
+                )?);
+                assert_eq!(
+                    db.query_row("SELECT count(*) FROM model_attempt", [], |r| r
+                        .get::<_, i64>(0))?,
+                    before
+                );
+                // The receipt keeps the sent draft's identity after retention.
+                assert!(db.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM receipt WHERE client_operation_id='retention-op'
+                       AND json_extract(result_json,'$.draft_submission.source_draft_id')='retention-composer'
+                       AND json_extract(result_json,'$.draft_submission.source_revision')=7)",
+                    [],
+                    |r| r.get::<_, bool>(0)
+                )?);
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let saved = submitted(&selected_owner(&control), "retention-op").await;
+        assert!(
+            matches!(saved, DraftRecord::Submitted { thread_id, source_draft_id, source_revision: 7, message_id, .. } if thread_id == "thread" && source_draft_id == "retention-composer" && message_id == "retention-message")
+        );
+        // Simulate a crash-before-ack editable copy and an older unfinished submission.
+        owner.db.call(|db| {
+            let snapshot=serde_json::to_string(&DraftSnapshot{draft_id:"retention-composer".into(),revision:7,text:"stale unsent copy".into(),..Default::default()}).unwrap();
+            db.execute("INSERT INTO draft VALUES('retention-composer','thread',7,?1,'editing','later')",[snapshot])?;
+            let snapshot=json!({"draft_id":"retention-composer","revision":6,"text":"older unfinished","attachments":[],"_submission":{"source_draft_id":"retention-composer","source_revision":6}}).to_string();
+            db.execute("INSERT INTO draft VALUES('older-submitting','thread',6,?1,'submitting','before')",[snapshot])?;Ok(())
+        }).await.unwrap();
+        let database = owner.db.clone();
+        let (send, actions) = shellboy_tui::action_channel::channel(8);
+        let (updates, incoming) = std::sync::mpsc::sync_channel(64);
+        let bridge = tokio::spawn(run_attached_fixture(
+            control.clone(),
+            actions,
+            updates,
+            root.path().into(),
+            owner,
+            server,
+        ));
+        send.try_send(UiAction::SelectThread {
+            thread_id: "thread".into(),
+            generation: 7,
+            view_revision: 0,
+            known_view: None,
+        })
+        .unwrap();
+        crate::test_watchdog::watchdog("selected consumed draft", async {
+            loop {
+                for update in incoming.try_iter() {
+                    match update {
+                        UiUpdate::Thread {
+                            generation: 7,
+                            draft,
+                            ..
+                        } => {
+                            assert!(draft.is_none());
+                            return;
+                        }
+                        UiUpdate::LoadFailed {
+                            generation: 7,
+                            message,
+                            ..
+                        } => panic!("{message}"),
+                        _ => {}
+                    }
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        assert!(
+            !archives(
+                &selected_owner(&control),
+                Some("thread".into())
+            )
+            .await
+            .unwrap()
+            .iter()
+            .any(|item| matches!(item, DraftRecord::Unconfirmed { draft_id, .. } if draft_id == "older-submitting"))
+        );
+        assert!(
+            restore_archive(&selected_owner(&control), "older-submitting".into())
+                .await
+                .is_err()
+        );
+        database.call(|db| {
+            assert!(db.query_row("SELECT EXISTS(SELECT 1 FROM draft WHERE id='older-submitting' AND state='submitting')",[],|r|r.get::<_,bool>(0))?);
+            // Remove the synthetic old editable fixture to observe insert rejection separately.
+            db.execute("DELETE FROM draft WHERE id='retention-composer'",[])?;Ok(())
+        }).await.unwrap();
+        for revision in [7, 8] {
+            let draft = DraftSnapshot {
+                draft_id: "retention-composer".into(),
+                revision,
+                text: "late autosave".into(),
+                ..Default::default()
+            };
+            let result = Native::save_draft(
+                selected_owner(&control),
+                "thread".into(),
+                draft,
+                ViewAnchor::default(),
+                true,
+            )
+            .await;
+            if revision == 7 {
+                assert_eq!(result.unwrap_err().code, ErrorCode::OperationConflict);
+            } else {
+                result.unwrap();
+            }
+            let exists=database.call(move|db|Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM draft WHERE id='retention-composer' AND state='editing' AND revision=?1)",[revision as i64],|r|r.get::<_,bool>(0))?)).await.unwrap();
+            assert_eq!(exists, revision == 8);
+        }
+        send.try_send(UiAction::Quit).unwrap();
+        finish_bridge(bridge, &incoming).await;
     }
 }
