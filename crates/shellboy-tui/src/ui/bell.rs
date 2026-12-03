@@ -7,13 +7,13 @@ use std::{
 const COALESCE: Duration = Duration::from_secs(2);
 
 #[derive(Default)]
-pub(super) struct Bell {
+pub struct Bell {
     pending: bool,
     last_sent: Option<Instant>,
 }
 
 impl Bell {
-    pub(super) fn request(&mut self, enabled: bool, now: Instant) {
+    pub fn request(&mut self, enabled: bool, now: Instant) {
         if enabled
             && self
                 .last_sent
@@ -25,7 +25,7 @@ impl Bell {
 
     /// Called only by the terminal loop, between terminal drawing operations.
     /// Notifications within the interval are coalesced, never delayed by a timer.
-    pub(super) fn flush(&mut self, writer: &mut impl Write, now: Instant) -> io::Result<()> {
+    pub fn flush(&mut self, writer: &mut impl Write, now: Instant) -> io::Result<()> {
         if self.pending {
             writer.write_all(b"\x07")?;
             writer.flush()?;
@@ -39,11 +39,6 @@ impl Bell {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        config::Config,
-        ui::{UiState, UiUpdate},
-    };
-
     #[test]
     fn terminal_backend_receives_exactly_one_bel_and_no_cursor_commands() {
         use crate::terminal_links::{HyperlinkBackend, LinkSnapshot};
@@ -89,27 +84,5 @@ mod tests {
             b"\x07\x07",
             "a later recovery may notify again"
         );
-    }
-
-    #[test]
-    fn disabled_bell_is_silent_and_global_notification_keeps_ui_state() {
-        for enabled in [false, true] {
-            let mut config = Config::default();
-            config.ui.bell = enabled;
-            let mut ui = UiState::new(&config, std::env::temp_dir());
-            ui.insert("keep draft", false);
-            ui.selection_mode = true;
-            ui.help_visible = true;
-            ui.dirty = false;
-            let active = ui.active.clone();
-            ui.apply(UiUpdate::RecoveryBell);
-            let mut bytes = Vec::new();
-            ui.bell.flush(&mut bytes, Instant::now()).unwrap();
-            assert_eq!(bytes, if enabled { vec![7] } else { vec![] });
-            assert_eq!(ui.active, active);
-            assert_eq!(ui.view().draft.text, "keep draft");
-            assert!(ui.selection_mode && ui.help_visible);
-            assert!(!ui.dirty, "notification must not require a redraw");
-        }
     }
 }

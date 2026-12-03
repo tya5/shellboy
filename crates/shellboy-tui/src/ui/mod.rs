@@ -17,7 +17,9 @@ use crate::{
 };
 
 pub mod activity;
-mod bell;
+use shellboy_tui::bell;
+#[cfg(test)]
+mod bell_mount;
 // Windows uses native console events; retain the Unix decoder for portable tests.
 #[cfg_attr(windows, allow(dead_code))]
 pub(crate) mod chrome;
@@ -39,10 +41,10 @@ pub(crate) mod draft;
 use crate::shared::draft::{DraftSnapshot, EditRequestTarget, PasteFold, UiAttachment, ViewAnchor};
 mod help;
 mod history_interaction;
-mod history_items;
 #[cfg(test)]
 pub(crate) use history_items::ItemState as PreviewItemState;
 pub use history_items::{ItemKey, Preview as ToolPreview};
+use shellboy_tui::history_items;
 pub(crate) mod i18n {
     #[cfg(test)]
     pub(super) use shellboy_tui::i18n::assert_invariant_ui_symbols;
