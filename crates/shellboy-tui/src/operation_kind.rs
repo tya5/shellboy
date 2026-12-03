@@ -80,3 +80,57 @@ operation_kinds! {
     RagSearch,
     RagGet,
 }
+
+impl OpKind {
+    pub fn shortcut_for(
+        self,
+        language: shellboy_protocol::startup::UiLanguage,
+    ) -> Option<&'static str> {
+        if self == Self::AttachmentAdd {
+            Some(crate::i18n::local!(
+                language,
+                "下書きへ: /attach",
+                "To draft: /attach"
+            ))
+        } else {
+            self.shortcut()
+        }
+    }
+    pub fn display_shortcut_for(
+        self,
+        language: shellboy_protocol::startup::UiLanguage,
+    ) -> Option<String> {
+        self.shortcut_for(language).map(|shortcut| {
+            let shortcut = match shortcut {
+                "/index > B" => crate::text_width::glyphs::select("/index → B", shortcut),
+                "/index > T" => crate::text_width::glyphs::select("/index → T", shortcut),
+                "/index > R" => crate::text_width::glyphs::select("/index → R", shortcut),
+                _ => shortcut,
+            };
+            crate::text_width::glyphs::decorate(shortcut)
+        })
+    }
+    pub fn shortcut(self) -> Option<&'static str> {
+        match self {
+            Self::ThreadList => Some("/threads"),
+            Self::ThreadBranches => Some("/branches"),
+            Self::ThreadFork => Some("/fork"),
+            Self::ThreadRewind => Some("/rewind"),
+            Self::ThreadSet => Some("/model | /effort"),
+            Self::MessageSend => Some("Enter"),
+            Self::RunRetry => Some("/retry"),
+            Self::RunStop => Some("/stop | Ctrl+C"),
+            Self::HistorySearch => Some("/search"),
+            Self::Compact => Some("/compact"),
+            Self::AttachmentList => Some("/attachments"),
+            Self::AttachmentRemove => Some("/detach"),
+            Self::IndexStatus => Some("/index"),
+            Self::IndexBackfill => Some("/index > B"),
+            Self::IndexRetry => Some("/index > T"),
+            Self::IndexRebuild => Some("/index > R"),
+            Self::ModelList => Some("/models"),
+            Self::Status => Some("/status"),
+            _ => None,
+        }
+    }
+}
