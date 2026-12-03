@@ -1,6 +1,6 @@
 //! Completed external/native facts on the existing single G request owner.
 //! No provider/OS/file probes, timers, retries, mutation or execution dispatch.
-use crate::ui::observation_notice::{
+use crate::observation_notice::{
     Freshness, MAX_IDENTITY_BYTES, MAX_METADATA_BYTES, NextAction, ObservationKind,
     ObservationNotice, RequestWitness, result_metadata_bytes,
 };
@@ -9,7 +9,7 @@ use serde_json::Value;
 use std::{mem::size_of, sync::Arc};
 
 #[derive(Clone)]
-pub(crate) struct ExternalReply {
+pub struct ExternalReply {
     pub identity: RequestWitness,
     pub kind: ObservationKind,
     pub completed_at: DateTime<Utc>,
@@ -17,7 +17,7 @@ pub(crate) struct ExternalReply {
 }
 
 #[derive(Clone)]
-pub(crate) struct ExternalObservation {
+pub struct ExternalObservation {
     identity: RequestWitness,
     kind: ObservationKind,
     result: Option<Arc<Value>>,
@@ -43,7 +43,7 @@ impl ExternalObservation {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum CompletionOutcome {
+pub enum CompletionOutcome {
     Accepted,
     FailedRetained,
     FailedUnavailable,
@@ -54,7 +54,7 @@ pub(crate) enum CompletionOutcome {
 
 /// Invocation is a delivery/completion, not a request to re-run any observation.
 /// The existing owner supplies one pending token and advances it on explicit repeat.
-pub(crate) fn completed_observation(
+pub fn completed_observation(
     slot: &mut Option<ExternalObservation>,
     current: &RequestWitness,
     reply: ExternalReply,
@@ -128,7 +128,7 @@ pub(crate) fn completed_observation(
     outcome
 }
 
-pub(crate) fn prepare_refresh_notice(
+pub fn prepare_refresh_notice(
     captured: &ExternalObservation,
     current: &RequestWitness,
     visible: bool,
@@ -161,7 +161,7 @@ pub(crate) fn prepare_refresh_notice(
 
 /// Hash the exact typed request without retaining form input or credentials.
 /// Abort rather than retain a partial identity for unusually large requests.
-pub(super) fn request_identity(
+pub fn request_identity(
     owner: &str,
     request: &impl std::fmt::Debug,
     sequence: u64,
@@ -202,7 +202,7 @@ pub(super) fn request_identity(
     Some(witness)
 }
 
-pub(super) fn retained_result(
+pub fn retained_result(
     slot: &Option<ExternalObservation>,
     current: &RequestWitness,
     kind: ObservationKind,
@@ -216,7 +216,7 @@ pub(super) fn retained_result(
         .flatten()
 }
 
-pub(super) fn capture_value(value: &Value) -> Option<Arc<Value>> {
+pub fn capture_value(value: &Value) -> Option<Arc<Value>> {
     let reserve = size_of::<ExternalObservation>()
         + 2 * (size_of::<RequestWitness>() + 2 * MAX_IDENTITY_BYTES);
     // A delivered fact and one awaiting UI acknowledgement can coexist.
@@ -280,8 +280,8 @@ mod tests {
                 }
             );
             assert_eq!(
-                notice.text_in(crate::shared::startup::UiLanguage::Ja),
-                notice.text_in(crate::shared::startup::UiLanguage::Ja)
+                notice.text_in(shellboy_protocol::startup::UiLanguage::Ja),
+                notice.text_in(shellboy_protocol::startup::UiLanguage::Ja)
             );
             assert!(!notice.confirmation_enabled);
             assert!(observation.metadata_bytes() <= MAX_METADATA_BYTES);
