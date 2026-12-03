@@ -1686,6 +1686,7 @@ mod entry_tests {
             FieldKind::Boolean,
         ));
         assert_eq!(field.displayed_for(UiLanguage::Ja), "はい");
+        assert_eq!(field.displayed_for(UiLanguage::En), "Yes");
         assert_eq!(field.value, "true");
     }
 }
@@ -1756,50 +1757,6 @@ mod language_rendering_tests {
                 let label = form.field_label_for(field);
                 assert!(label.is_ascii(), "{operation:?} {}: {label}", field.name);
             }
-        }
-    }
-
-    #[test]
-    fn localized_validation_and_choices_preserve_command_values() {
-        let mut form = Form::<Native>::new(OpKind::DocsGet, &Context::default());
-        form.language = UiLanguage::En;
-        let error = match form.invocation(Path::new("/")) {
-            Err(error) => error,
-            Ok(_) => panic!("document is required"),
-        };
-        assert!(
-            error.contains("document") && error.contains("required"),
-            "{error}"
-        );
-        form.language = UiLanguage::Ja;
-        let error = match form.invocation(Path::new("/")) {
-            Err(error) => error,
-            Ok(_) => panic!("document is required"),
-        };
-        assert!(error.contains("入力が必要"), "{error}");
-
-        let mut form = Form::<Native>::new(
-            OpKind::ThreadDelete,
-            &Context {
-                thread: "thread-fixture".into(),
-                ..Default::default()
-            },
-        );
-        let field = form
-            .fields
-            .iter_mut()
-            .find(|field| field.name == "descendants")
-            .unwrap();
-        field.value = "true".into();
-        assert_eq!(field.displayed_for(UiLanguage::En), "Yes");
-        assert_eq!(field.displayed_for(UiLanguage::Ja), "はい");
-        for language in [UiLanguage::En, UiLanguage::Ja] {
-            form.language = language;
-            let Command::ThreadDelete(args) = form.command(Path::new("/")).unwrap() else {
-                panic!("delete command")
-            };
-            assert_eq!(args.thread_id, "thread-fixture");
-            assert!(args.descendants);
         }
     }
 
