@@ -14,7 +14,7 @@ fn context() -> Context {
         ..Default::default()
     }
 }
-fn set(form: &mut Form, name: &str, value: &str) {
+fn set(form: &mut Form<Native>, name: &str, value: &str) {
     form.fields
         .iter_mut()
         .find(|field| field.name == name)
@@ -24,10 +24,10 @@ fn set(form: &mut Form, name: &str, value: &str) {
 fn key(code: KeyCode) -> KeyEvent {
     KeyEvent::new(code, KeyModifiers::NONE)
 }
-fn screen(operations: &Operations) -> String {
+fn screen(operations: &Operations<Native>) -> String {
     screen_at(operations, 120, 45)
 }
-fn screen_at(operations: &Operations, width: u16, height: u16) -> String {
+fn screen_at(operations: &Operations<Native>, width: u16, height: u16) -> String {
     let mut terminal =
         ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
     terminal
@@ -51,10 +51,10 @@ fn registered_owner_forms_have_fields_and_metadata() {
     for kind in OpKind::ALL.iter().filter(|kind| {
         operation_for(**kind).spec().route == crate::shared::operations::Route::Owner
     }) {
-        let form = Form::new(*kind, &context());
+        let form = Form::<Native>::new(*kind, &context());
         assert!(!form.fields.is_empty());
         for index in 0..form.fields.len() {
-            let mut selected = Form::new(*kind, &context());
+            let mut selected = Form::<Native>::new(*kind, &context());
             selected.selected = index;
             assert!(
                 selected.selected_metadata().is_some(),
@@ -67,14 +67,14 @@ fn registered_owner_forms_have_fields_and_metadata() {
 #[test]
 fn six_new_owner_forms_build_real_commands_and_preserve_optional_arguments() {
     let c = context();
-    let mut cancel = Form::new(OpKind::MessageCancel, &c);
+    let mut cancel = Form::<Native>::new(OpKind::MessageCancel, &c);
     set(&mut cancel, "messages", "first second");
     assert!(
         matches!(cancel.command(&c.cwd).unwrap(),Command::MessageCancel(args)if args.message_ids==["first","second"])
     );
     set(&mut cancel, "messages", "");
     assert!(cancel.command(&c.cwd).is_err());
-    let mut deferred = Form::new(OpKind::MessageSend, &c);
+    let mut deferred = Form::<Native>::new(OpKind::MessageSend, &c);
     set(&mut deferred, "text", "next instruction");
     set(&mut deferred, "deliver", "complete");
     set(&mut deferred, "resume_recovery", "false");
@@ -82,9 +82,9 @@ fn six_new_owner_forms_build_real_commands_and_preserve_optional_arguments() {
         matches!(deferred.command(&c.cwd).unwrap(),Command::MessageSend(args)if args.deliver==Deliver::Complete&&args.text=="next instruction")
     );
     assert!(
-        matches!(Form::new(OpKind::IndexPreview,&c).command(&c.cwd).unwrap(),Command::IndexPreview(args)if args.thread_ids==["thread"])
+        matches!(Form::<Native>::new(OpKind::IndexPreview,&c).command(&c.cwd).unwrap(),Command::IndexPreview(args)if args.thread_ids==["thread"])
     );
-    let mut probe = Form::new(OpKind::IndexProbe, &c);
+    let mut probe = Form::<Native>::new(OpKind::IndexProbe, &c);
     set(&mut probe, "dimensions", "256");
     assert!(
         matches!(probe.command(&c.cwd).unwrap(),Command::IndexProbe(args)if args.dimensions==Some(256))
@@ -95,7 +95,7 @@ fn six_new_owner_forms_build_real_commands_and_preserve_optional_arguments() {
 #[test]
 fn previously_missing_flags_have_typed_effects() {
     let c = context();
-    let mut send = Form::new(OpKind::MessageSend, &c);
+    let mut send = Form::<Native>::new(OpKind::MessageSend, &c);
     set(&mut send, "text", "hello");
     set(&mut send, "sender_label", "operator");
     set(&mut send, "deliver", "complete");
@@ -107,17 +107,17 @@ fn previously_missing_flags_have_typed_effects() {
     assert!(
         matches!(send.command(&c.cwd).unwrap(),Command::MessageSend(args)if args.resume_recovery&&args.deliver==Deliver::Complete&&args.sender_label.as_deref()==Some("operator"))
     );
-    let mut history = Form::new(OpKind::HistoryRead, &c);
+    let mut history = Form::<Native>::new(OpKind::HistoryRead, &c);
     set(&mut history, "end_message_only", "true");
     assert!(
         matches!(history.command(&c.cwd).unwrap(),Command::HistoryRead(args)if args.end_message_only)
     );
-    let mut rebuild = Form::new(OpKind::IndexRebuild, &c);
+    let mut rebuild = Form::<Native>::new(OpKind::IndexRebuild, &c);
     set(&mut rebuild, "dimensions", "512");
     assert!(
         matches!(rebuild.command(&c.cwd).unwrap(),Command::IndexRebuild(args)if args.dimensions==Some(512))
     );
-    let mut usage = Form::new(OpKind::UsageGet, &c);
+    let mut usage = Form::<Native>::new(OpKind::UsageGet, &c);
     set(&mut usage, "run", "other-run");
     assert!(usage.command(&c.cwd).is_err());
     set(&mut usage, "thread", "");
@@ -131,7 +131,7 @@ fn previously_missing_flags_have_typed_effects() {
 fn history_read_form_selects_one_display_position_like_the_cli() {
     let c = context();
     let position = |values: &[(&str, &str)]| {
-        let mut form = Form::new(OpKind::HistoryRead, &c);
+        let mut form = Form::<Native>::new(OpKind::HistoryRead, &c);
         for (name, value) in values {
             set(&mut form, name, value);
         }
@@ -174,7 +174,7 @@ fn all_compact_modes_use_existing_range_validation_and_effect_verbs() {
         ("omit", "a", "b"),
         ("restore", "a", ""),
     ] {
-        let mut form = Form::new(OpKind::Compact, &c);
+        let mut form = Form::<Native>::new(OpKind::Compact, &c);
         set(&mut form, "action", mode);
         set(&mut form, "from_node", from);
         set(&mut form, "to_node", to);
@@ -199,18 +199,18 @@ fn all_compact_modes_use_existing_range_validation_and_effect_verbs() {
         ("trim", "a", "b"),
         ("restore", "", "b"),
     ] {
-        let mut form = Form::new(OpKind::Compact, &c);
+        let mut form = Form::<Native>::new(OpKind::Compact, &c);
         set(&mut form, "action", mode);
         set(&mut form, "from_node", from);
         set(&mut form, "to_node", to);
         assert!(form.command(&c.cwd).is_err(), "{mode}");
     }
-    assert_eq!(Form::new(OpKind::RunGet, &c).verb(), "表示");
-    assert_eq!(Form::new(OpKind::MessageSend, &c).verb(), "送信");
+    assert_eq!(Form::<Native>::new(OpKind::RunGet, &c).verb(), "表示");
+    assert_eq!(Form::<Native>::new(OpKind::MessageSend, &c).verb(), "送信");
 }
 #[test]
 fn action_cache_survives_paints_navigation_and_same_group_activity_changes() {
-    let mut operations = Operations::new(context());
+    let mut operations = Operations::<Native>::new(context());
     let builds = operations.row_builds.get();
     for _ in 0..10 {
         let _ = screen(&operations);
@@ -238,7 +238,7 @@ fn action_cache_survives_paints_navigation_and_same_group_activity_changes() {
 }
 #[test]
 fn headers_never_become_actions_and_help_preserves_edits_and_references() {
-    let mut operations = Operations::new(context());
+    let mut operations = Operations::<Native>::new(context());
     let actions = operations.rows().to_vec();
     let rendered = screen(&operations);
     assert!(rendered.contains("その他の操作"));
@@ -290,7 +290,7 @@ fn list_discloses_saved_changes_and_runtime_control_before_opening_forms() {
         ("run stop", "[制御]", "[変更]"),
         ("run get", "", "[制御]"),
     ] {
-        let mut operations = Operations::new(context());
+        let mut operations = Operations::<Native>::new(context());
         operations.paste(filter);
         assert_eq!(operations.rows().len(), 1, "{filter}");
         let rendered = screen(&operations);
@@ -310,7 +310,7 @@ fn list_discloses_saved_changes_and_runtime_control_before_opening_forms() {
 #[test]
 fn compact_summary_limits_match_new_main_and_reject_other_modes() {
     let c = context();
-    let mut form = Form::new(OpKind::Compact, &c);
+    let mut form = Form::<Native>::new(OpKind::Compact, &c);
     set(&mut form, "action", "summary");
     set(&mut form, "from_node", "a");
     set(&mut form, "to_node", "b");
@@ -332,7 +332,7 @@ fn compact_summary_limits_match_new_main_and_reject_other_modes() {
 
 #[test]
 fn operation_effect_legend_survives_eighty_column_popup_clipping() {
-    let rendered = screen_at(&Operations::new(context()), 80, 24);
+    let rendered = screen_at(&Operations::<Native>::new(context()), 80, 24);
     assert!(rendered.contains("[変更]保存"));
     assert!(rendered.contains("[制御]処理"));
 }
@@ -340,7 +340,7 @@ fn operation_effect_legend_survives_eighty_column_popup_clipping() {
 #[test]
 fn readback_periods_memory_and_resumable_settlement_use_current_typed_args() {
     let c = context();
-    let mut shells = Form::new(OpKind::ShellList, &c);
+    let mut shells = Form::<Native>::new(OpKind::ShellList, &c);
     set(&mut shells, "exit_code", "-1");
     set(&mut shells, "command_contains", "printf");
     assert!(
@@ -348,14 +348,14 @@ fn readback_periods_memory_and_resumable_settlement_use_current_typed_args() {
         if args.exit_code == Some(-1) && args.command_contains.as_deref() == Some("printf"))
     );
     for kind in [OpKind::UsageGet, OpKind::CompactList] {
-        let mut form = Form::new(kind, &c);
+        let mut form = Form::<Native>::new(kind, &c);
         set(&mut form, "since", "2026-10-30T00:00:00Z");
         set(&mut form, "until", "2026-10-31T00:00:00Z");
         let value = serde_json::to_value(form.command(&c.cwd).unwrap()).unwrap();
         assert_eq!(value["args"]["since"], "2026-10-30T00:00:00Z");
         assert_eq!(value["args"]["until"], "2026-10-31T00:00:00Z");
     }
-    let mut memory = Form::new(OpKind::Status, &c);
+    let mut memory = Form::<Native>::new(OpKind::Status, &c);
     set(&mut memory, "memory", "true");
     assert!(
         memory.command(&c.cwd).is_err(),
@@ -363,7 +363,7 @@ fn readback_periods_memory_and_resumable_settlement_use_current_typed_args() {
     );
     set(&mut memory, "thread", "");
     assert!(matches!(memory.command(&c.cwd).unwrap(), Command::Status(args) if args.memory));
-    let mut wait = Form::new(OpKind::Wait, &c);
+    let mut wait = Form::<Native>::new(OpKind::Wait, &c);
     wait.selected = wait
         .fields
         .iter()
@@ -395,7 +395,7 @@ fn readback_periods_memory_and_resumable_settlement_use_current_typed_args() {
 #[test]
 fn grouped_usage_form_preserves_catalogue_fields_optional_defaults_and_typed_values() {
     let context = Context::default();
-    let mut form = Form::new(OpKind::UsageGet, &context);
+    let mut form = Form::<Native>::new(OpKind::UsageGet, &context);
     let Command::UsageGet(default) = form.command(std::path::Path::new(".")).unwrap() else {
         panic!("usage")
     };
