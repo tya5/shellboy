@@ -86,6 +86,8 @@ mod tui_saved_notice_tests;
 #[cfg(test)]
 mod tui_saved_recovery_tests;
 #[cfg(test)]
+mod tui_saved_tools_tests;
+#[cfg(test)]
 mod tui_saved_usage_tests;
 #[cfg(test)]
 mod tui_saved_window_fixture;
