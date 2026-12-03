@@ -261,7 +261,7 @@ pub(super) fn footer_lines(
         .as_ref()
         .and_then(|snapshot| snapshot.waiting_reason.as_ref())
     {
-        facts.push(super::activity::context_wait_label_localized(
+        facts.push(shellboy_tui::activity_wait::label_localized(
             reason,
             view.language,
         ));
@@ -293,7 +293,7 @@ pub(super) fn footer_lines(
             ));
         } else {
             facts.push(
-                super::activity::FooterText::EndedUnknown
+                shellboy_tui::activity_model::FooterText::EndedUnknown
                     .localized(view.language)
                     .into(),
             );
@@ -685,11 +685,7 @@ mod tests {
 
     #[test]
     fn index_pause_and_automatic_compaction_coexist_in_the_footer() {
-        use crate::{
-            index::PauseReason,
-            shared::startup::UiLanguage,
-            ui::{UiState, activity::AutomaticCompactionSnapshot},
-        };
+        use crate::{index::PauseReason, shared::startup::UiLanguage, ui::UiState};
         use shellboy_protocol::activity::ActivityPhase;
         use std::path::PathBuf;
         for (language, paused, compacting, reason) in [
@@ -711,7 +707,7 @@ mod tests {
                     false,
                     true,
                 );
-                let auto = AutomaticCompactionSnapshot {
+                let auto = shellboy_tui::activity_model::AutomaticCompactionSnapshot {
                     input_tokens: 190_000,
                     threshold: 200_000,
                     started_at: "2026-01-01T00:00:00Z".into(),

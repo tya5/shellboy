@@ -137,3 +137,6 @@ pub mod lineage_observer;
 
 #[path = "ui/activity/timing.rs"]
 pub mod activity_clock;
+
+#[path = "ui/activity/wait.rs"]
+pub mod activity_wait;

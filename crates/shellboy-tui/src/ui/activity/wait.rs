@@ -1,5 +1,5 @@
 //! Human label for the existing saved safe-boundary owner, not a new phase.
-pub(crate) fn label(reason: &shellboy_protocol::history_reply::RunWaitReason) -> String {
+pub fn label(reason: &shellboy_protocol::history_reply::RunWaitReason) -> String {
     let (_, text) = match reason.action.as_str() {
         "summary" => ("ui.activity.wait.summary", "会話要約の完了待ち"),
         "spill" => ("ui.activity.wait.spill", "出力退避の完了待ち"),
@@ -10,11 +10,11 @@ pub(crate) fn label(reason: &shellboy_protocol::history_reply::RunWaitReason) ->
     text.into()
 }
 
-pub(crate) fn label_localized(
+pub fn label_localized(
     reason: &shellboy_protocol::history_reply::RunWaitReason,
-    language: crate::shared::startup::UiLanguage,
+    language: shellboy_protocol::startup::UiLanguage,
 ) -> String {
-    if language == crate::shared::startup::UiLanguage::Ja {
+    if language == shellboy_protocol::startup::UiLanguage::Ja {
         return label(reason);
     }
     match reason.action.as_str() {
@@ -53,11 +53,11 @@ mod tests {
         ] {
             reason.action = action.into();
             assert_eq!(
-                label_localized(&reason, crate::shared::startup::UiLanguage::En),
+                label_localized(&reason, shellboy_protocol::startup::UiLanguage::En),
                 expected
             );
             assert_eq!(
-                label_localized(&reason, crate::shared::startup::UiLanguage::Ja),
+                label_localized(&reason, shellboy_protocol::startup::UiLanguage::Ja),
                 label(&reason)
             );
             assert_eq!(reason.action, action);
@@ -77,11 +77,11 @@ mod tests {
         };
         assert_eq!(label(&reason), "会話要約の完了待ち");
         assert_eq!(
-            label_localized(&reason, crate::shared::startup::UiLanguage::En),
+            label_localized(&reason, shellboy_protocol::startup::UiLanguage::En),
             "Waiting for conversation summary"
         );
         assert_eq!(
-            label_localized(&reason, crate::shared::startup::UiLanguage::Ja),
+            label_localized(&reason, shellboy_protocol::startup::UiLanguage::Ja),
             "会話要約の完了待ち"
         );
         reason.action = "compact".into();

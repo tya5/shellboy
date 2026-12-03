@@ -5495,7 +5495,8 @@ fn draw_status(frame: &mut Frame<'_>, area: Rect, state: &UiState) {
         .map(|r| {
             (
                 if r.usage_limit.is_some() {
-                    activity::FooterText::RecoveryActions.localized(state.config.ui.language)
+                    shellboy_tui::activity_model::FooterText::RecoveryActions
+                        .localized(state.config.ui.language)
                 } else {
                     r.message.as_str()
                 },
