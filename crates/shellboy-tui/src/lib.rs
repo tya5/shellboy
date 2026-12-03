@@ -140,3 +140,5 @@ pub mod activity_clock;
 
 #[path = "ui/activity/wait.rs"]
 pub mod activity_wait;
+
+pub mod setup_report;
