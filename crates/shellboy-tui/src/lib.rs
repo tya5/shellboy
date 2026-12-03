@@ -82,3 +82,6 @@ pub mod notice_projection;
 
 #[path = "ui/queue_model.rs"]
 pub mod queue_model;
+
+#[path = "frontend/received_projection.rs"]
+pub mod received_projection;

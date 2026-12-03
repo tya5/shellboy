@@ -6084,7 +6084,7 @@
     "reason": "Japanese branch of CommandNotice background rendering; Message::CommandNotice has the English Background request not recorded arm. Re-reviewed for #276: child Run count/notice branches removed; this remaining shell/source or explicit Japanese Watch arm retains its existing English typed projection.",
     "source_tokens_sha256": "12dd07a0b477d6848515403ba3c984d63e6ed11998e4efd4c133ebed4f705a7a"
   },
-  "crates/shellboy-tui/src/frontend/received.rs:4e7f9ba5488f7a1d:1": {
+  "crates/shellboy-tui/src/frontend/received_projection.rs:4e7f9ba5488f7a1d:1": {
     "category": "a",
     "reason": "Japanese saved-source field label; received::project selects the English label for En while preserving the JSON pointer and source-node value.",
     "source_tokens_sha256": "2618df00cfbb43d72dfa3d4e9bc832b3c88c8711ebdc358d9840dd386e9270c9"
