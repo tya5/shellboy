@@ -91,6 +91,10 @@ impl Host for Native {
         crate::cli::config_slash(argument)
     }
 
+    fn config_check() -> Self::ClientOperation {
+        Self::ClientOperation::Config(crate::config_setup::ConfigCommand::Check)
+    }
+
     fn slash_path(
         argument: &str,
         cwd: &Path,
@@ -142,6 +146,10 @@ pub(crate) async fn presentation_work<T: Send + 'static>(
 
 pub(crate) fn config_slash(argument: &str) -> Result<ConfigSlashAction, String> {
     Native::config_slash(argument)
+}
+
+pub(crate) fn config_check() -> crate::client_operation::ClientOperation {
+    Native::config_check()
 }
 
 pub(crate) fn slash_path(

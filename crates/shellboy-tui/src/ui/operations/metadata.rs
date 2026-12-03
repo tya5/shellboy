@@ -551,13 +551,6 @@ impl Form {
 }
 use super::super::i18n::local;
 
-pub(super) fn display_label(
-    id: OperationId,
-    language: crate::shared::startup::UiLanguage,
-) -> String {
-    text_for(id.label_text(), language).replace(" · ", crate::ui::text_width::glyphs::separator())
-}
-
 #[cfg(test)]
 mod paired_message_tests {
     use super::*;
@@ -568,7 +561,8 @@ mod paired_message_tests {
         for (observed, separator) in [(Some(1), " · "), (Some(2), " | "), (None, " | ")] {
             crate::ui::text_width::set_terminal_width(observed);
             for language in [UiLanguage::Ja, UiLanguage::En] {
-                let label = display_label(OperationId::ConfigInit, language);
+                let label =
+                    crate::tui_catalogue_text::catalogue_label(OperationId::ConfigInit, language);
                 assert!(
                     label.contains(separator),
                     "{observed:?} {language:?}: {label}"

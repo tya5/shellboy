@@ -7,7 +7,7 @@ pub(super) fn confirmation_lines_for(
 ) -> Vec<Line<'static>> {
     let id = operation.catalogue();
     let mut lines = vec![
-        Line::from(super::metadata::display_label(id, language)),
+        Line::from(crate::tui_catalogue_text::catalogue_label(id, language)),
         Line::from(crate::tui_catalogue_text::text_for(
             id.meaning_text(),
             language,
