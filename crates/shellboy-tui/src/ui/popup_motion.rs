@@ -136,7 +136,7 @@ mod tests {
         for (width, height) in [(80, 24), (140, 40), (24, 10)] {
             let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
             ui.insert("unsent draft", false);
-            ui.show_help(help::Page::info(
+            ui.show_help(shellboy_tui::help_page::Page::info(
                 "Fixture",
                 "reader",
                 (0..200).map(|n| format!("saved row {n}\n")).collect(),
@@ -269,7 +269,7 @@ mod tests {
     #[test]
     fn help_and_confirmation_remain_scrollable_across_repaints_and_resize() {
         let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
-        ui.show_help(help::Page::info(
+        ui.show_help(shellboy_tui::help_page::Page::info(
             "Fixture",
             "source",
             "saved source row\n".repeat(4000),

@@ -67,7 +67,6 @@ impl Page {
         language: UiLanguage,
         send_key: &str,
         newline_keys: &[String],
-        redraw_available: bool,
         details: &str,
         cache_bytes: [u64; 4],
     ) -> Self {
@@ -217,7 +216,14 @@ impl Page {
                 ),
             );
         }
-        if redraw_available {
+        if crate::key_matches::unbound(
+            crossterm::event::KeyEvent::new(
+                crossterm::event::KeyCode::Char('l'),
+                crossterm::event::KeyModifiers::CONTROL,
+            ),
+            send_key,
+            newline_keys,
+        ) {
             page.entry("Ctrl+L", local!(language, "画面全体を描き直す。下書き・選択・表示位置は保持", "Redraw the entire screen without changing draft, selection, or reading position"));
         } else {
             page.entry(
@@ -1242,5 +1248,24 @@ mod tests {
                 .any(|span| span.content.contains("補足:")),
             "notes are not keyboard bindings"
         );
+    }
+}
+
+pub const HELP: &str = "操作するときはEscで会話へ戻る | / でコマンド候補を表示";
+pub const HELP_EN: &str = "Press Esc to return to the conversation | / lists commands";
+
+pub fn help_for(language: UiLanguage) -> &'static str {
+    match language {
+        UiLanguage::Ja => HELP,
+        UiLanguage::En => HELP_EN,
+    }
+}
+#[cfg(test)]
+mod help_copy_tests {
+    #[test]
+    fn global_help_copy_follows_language() {
+        assert!(super::help_for(UiLanguage::Ja).contains("会話へ戻る"));
+        let english = super::help_for(UiLanguage::En);
+        assert!(english.contains("conversation") && english.is_ascii());
     }
 }
