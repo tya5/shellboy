@@ -3,7 +3,7 @@ use super::*;
 use shellboy_tui::watch::{WatchActionKind, WatchActionTarget};
 
 pub(super) async fn execute(
-    owner: &native_history::Owner<'_>,
+    owner: &crate::tui_host::SelectedOwner<'_>,
     target: WatchActionTarget,
 ) -> Result<Value, ApiError> {
     if target.kind == WatchActionKind::Output {

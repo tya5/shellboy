@@ -118,7 +118,7 @@ pub(super) async fn complete(
     }
 }
 pub(super) async fn read(
-    owner: &super::native_history::Owner<'_>,
+    owner: &crate::tui_host::SelectedOwner<'_>,
     tickets: &Tickets,
     language: crate::shared::startup::UiLanguage,
     progress_slots: std::sync::Arc<tokio::sync::Semaphore>,

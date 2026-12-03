@@ -5,8 +5,8 @@ use super::*;
 use crate::protocol::ApiError;
 #[cfg(test)]
 use crate::shared::content_filter::ContentFilterFacts;
+use crate::tui_host::SelectedOwner;
 use history_reader::{Anchor, Page};
-use native_history::Owner;
 use native_page::KnownSubmission;
 use shellboy_tui::ui_update::UiUpdate;
 use shellboy_tui::{context_bar::ContextUsage, selection::ToolObservation};
@@ -52,7 +52,7 @@ fn reported_context_usage(usage: Option<&Value>) -> ContextUsage {
 #[allow(clippy::too_many_arguments)]
 async fn read_current(
     ui: &crate::config::Ui,
-    owner: &Owner<'_>,
+    owner: &SelectedOwner<'_>,
     thread: &str,
     render_width: u16,
     known: &[KnownSubmission],
@@ -146,7 +146,7 @@ pub(super) async fn run(
         known,
     } = query;
     let _permit = permit;
-    let owner = Owner::new(&data_dir, &instance_id);
+    let owner = SelectedOwner::new(&data_dir, &instance_id);
     tokio::select! {biased;_=stop.cancelled()=>{},_=async {
         let receipts = native_page::receipts(&owner, &ids).await;
         if !visible || generation.is_none() {
@@ -657,7 +657,7 @@ mod tests {
         let server = crate::ipc::LocalServer::bind(&owner, rpc).await.unwrap();
         let dispatcher = tokio::spawn(control.clone().serve(dispatcher));
         control.start().await.unwrap();
-        let native = Owner::new(&owner.loaded.data_dir, &control.store.instance_id);
+        let native = SelectedOwner::new(&owner.loaded.data_dir, &control.store.instance_id);
         let cancelled = CancellationToken::new();
         cancelled.cancel();
         let error = activity::read_cancellable(&control.store.config.ui, &native, "t", cancelled)

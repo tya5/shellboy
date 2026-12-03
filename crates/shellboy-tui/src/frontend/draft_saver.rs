@@ -18,7 +18,7 @@ pub(super) struct DraftSaver {
 }
 impl DraftSaver {
     pub(super) fn new(
-        owner: native_history::Owner<'_>,
+        owner: crate::tui_host::SelectedOwner<'_>,
         language: UiLanguage,
         results: mpsc::Sender<BackgroundResult>,
         disconnected: Arc<std::sync::atomic::AtomicBool>,
@@ -28,7 +28,7 @@ impl DraftSaver {
         let instance = owner.instance.to_owned();
         let (sender, mut receiver) = mpsc::channel::<Snapshot>(32);
         let worker = tokio::spawn(async move {
-            let owner = native_history::Owner::new(&data_dir, &instance);
+            let owner = crate::tui_host::SelectedOwner::new(&data_dir, &instance);
             let mut failure = None;
             while let Some((thread, draft, anchor, follow)) = receiver.recv().await {
                 let stamp = (draft.draft_id.clone(), draft.revision, draft.cursor);

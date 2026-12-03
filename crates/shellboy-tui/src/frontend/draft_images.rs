@@ -1,5 +1,5 @@
 //! Local image identities; managed pins remain with the owner.
-use super::{ApiError, Command, UiAttachment, native_history};
+use super::{ApiError, Command, UiAttachment};
 use crate::protocol::{
     DRAFT_IMAGE_CHUNK_BYTES, DraftImageAction, DraftImageArgs, DraftImageResult, ErrorCode,
 };
@@ -132,7 +132,7 @@ impl DraftImages {
 }
 
 async fn call(
-    owner: &native_history::Owner<'_>,
+    owner: &crate::tui_host::SelectedOwner<'_>,
     draft: &str,
     action: DraftImageAction,
 ) -> Result<DraftImageResult, ApiError> {
@@ -149,7 +149,7 @@ async fn call(
 }
 
 pub(super) async fn upload(
-    owner: &native_history::Owner<'_>,
+    owner: &crate::tui_host::SelectedOwner<'_>,
     draft: &str,
     bytes: Vec<u8>,
 ) -> Result<UiAttachment, ApiError> {
@@ -202,7 +202,7 @@ pub(super) async fn upload(
 }
 
 pub(super) async fn release(
-    owner: &native_history::Owner<'_>,
+    owner: &crate::tui_host::SelectedOwner<'_>,
     draft: &str,
     attachment_id: String,
 ) -> Result<(), ApiError> {

@@ -619,7 +619,7 @@ pub(super) fn prepare(raw: RawObservation, read_sequence: u64, generation: u64) 
 }
 
 pub(super) async fn observe_native(
-    owner: &super::native_history::Owner<'_>,
+    owner: &crate::tui_host::SelectedOwner<'_>,
     ticket: &Ticket,
     language: crate::shared::startup::UiLanguage,
 ) -> Result<(Observation, u64), ApiError> {
@@ -707,7 +707,7 @@ pub(super) async fn observe_native(
 }
 
 pub(super) async fn observe_list(
-    owner: &super::native_history::Owner<'_>,
+    owner: &crate::tui_host::SelectedOwner<'_>,
     ticket: &Ticket,
 ) -> Result<Observation, ApiError> {
     let page = shellboy_tui::selected_browser::Browser::from_owner(*owner)

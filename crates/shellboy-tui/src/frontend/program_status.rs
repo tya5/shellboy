@@ -1,8 +1,8 @@
 //! Bounded terminal metadata on existing finite read admission.
-use super::native_history::Owner;
 use crate::program_status::thread_id;
 use crate::protocol::{ApiError, Command, ErrorCode, MAX_LIST_LIMIT, StatusArgs};
 use crate::status::{ActivityCounts, StatusSnapshot, WorkItem};
+use crate::tui_host::SelectedOwner;
 use shellboy_tui::program_status::{
     CHILD_LIMIT, Counts, MSG_BYTES, Record, Snapshot, State, TITLE_BYTES, clean,
 };
@@ -32,7 +32,7 @@ impl Session {
 }
 
 pub(super) async fn read(
-    owner: Owner<'_>,
+    owner: SelectedOwner<'_>,
     selected: Option<String>,
     started: chrono::DateTime<chrono::Utc>,
     seen: BTreeSet<(String, String)>,
@@ -44,7 +44,10 @@ pub(super) async fn read(
         }))
         .await?;
     let counts = active.activity_counts.ok_or_else(|| {
-        ApiError::new(ErrorCode::IoFailed, "Owner status omitted activity counts")
+        ApiError::new(
+            ErrorCode::IoFailed,
+            "SelectedOwner status omitted activity counts",
+        )
     })?;
     let cutoff = started.to_rfc3339();
     let mut ended = Vec::new();
