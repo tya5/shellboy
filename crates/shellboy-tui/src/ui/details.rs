@@ -78,7 +78,7 @@ pub(super) struct Details {
     pub node_id: String,
     pub(super) copy_choices: Option<super::code_copy::Choices>,
     source_node_ids: Vec<String>,
-    item_key: Option<super::ItemKey>,
+    item_key: Option<shellboy_tui::history_items::ItemKey>,
     item_history_revision: Option<u64>,
     item_scoped: bool,
     source_kind: PresentationKind,
@@ -636,7 +636,7 @@ impl Details {
         }
         self
     }
-    pub(super) fn with_item_key(mut self, key: super::ItemKey) -> Self {
+    pub(super) fn with_item_key(mut self, key: shellboy_tui::history_items::ItemKey) -> Self {
         self.item_key = Some(key);
         self.item_history_revision = None;
         self
@@ -647,7 +647,8 @@ impl Details {
             return false;
         }
         self.item_history_revision = Some(revision);
-        let Some(super::ItemKey::Tool { group_id, call_id }) = &self.item_key else {
+        let Some(shellboy_tui::history_items::ItemKey::Tool { group_id, call_id }) = &self.item_key
+        else {
             return false;
         };
         // The active projection is finite. Include the two pinned source nodes
@@ -1016,7 +1017,8 @@ impl Details {
                     })
             })
             .filter(|(node, index, _, tool)| {
-                let tool_key = super::ItemKey::tool(tool, &node.node_id, *index);
+                let tool_key =
+                    shellboy_tui::history_items::ItemKey::tool(tool, &node.node_id, *index);
                 let outcome = super::presentation::tool_outcome(tool);
                 tool_key == *key
                     && view
@@ -2595,7 +2597,7 @@ mod tests {
             tool: Some(tool),
             ..Default::default()
         }];
-        let key = super::super::ItemKey::Tool {
+        let key = shellboy_tui::history_items::ItemKey::Tool {
             group_id: "saved-group".into(),
             call_id: "saved-call".into(),
         };
@@ -3732,7 +3734,7 @@ mod description_context_tests {
             call_node_id: Some("source".into()),
             ..Default::default()
         };
-        let key = super::super::ItemKey::tool(&tool, "source", 0);
+        let key = shellboy_tui::history_items::ItemKey::tool(&tool, "source", 0);
         let outcome = super::super::presentation::tool_outcome(&tool);
         *view.nodes_mut_for_test() = vec![super::super::UiNode {
             node_id: "source".into(),
@@ -3794,7 +3796,7 @@ mod description_context_tests {
             },
             ..Default::default()
         }];
-        let key = super::super::ItemKey::Tool {
+        let key = shellboy_tui::history_items::ItemKey::Tool {
             group_id: "g".into(),
             call_id: "b".into(),
         };

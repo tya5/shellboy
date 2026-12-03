@@ -19,7 +19,7 @@ pub(super) async fn load(
 
 #[cfg(test)]
 mod cancelled_reader_tests {
-    use crate::ui::{ItemKey, PreviewItemState};
+    use shellboy_tui::history_items::{ItemKey, ItemState};
     use std::{
         sync::{
             Arc,
@@ -36,7 +36,7 @@ mod cancelled_reader_tests {
     {
         let slots = Arc::new(Semaphore::new(1));
         let mut workers = JoinSet::new();
-        let mut items = PreviewItemState::default();
+        let mut items = ItemState::default();
         let key = ItemKey::Node("one".into());
         let gate = Arc::new(Notify::new());
         let done = Arc::new(AtomicBool::new(false));

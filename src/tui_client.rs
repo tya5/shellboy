@@ -69,3 +69,36 @@ pub async fn run_attached(
     ))
     .await
 }
+
+async fn checked_storage<T>(
+    control: &crate::control::Control,
+    result: Result<T, ApiError>,
+) -> Result<T, ApiError> {
+    if result
+        .as_ref()
+        .err()
+        .is_some_and(|error| error.is_storage_failure())
+    {
+        control.fail_storage().await;
+    }
+    result
+}
+
+pub async fn copy_source(
+    control: &crate::control::Control,
+    node_id: String,
+    code_block: Option<usize>,
+) -> Result<String, ApiError> {
+    checked_storage(
+        control,
+        crate::frontend::copying::text(
+            control.store.config.ui.language,
+            &crate::tui_host::selected_owner(control),
+            node_id,
+            code_block,
+            None,
+        )
+        .await,
+    )
+    .await
+}
