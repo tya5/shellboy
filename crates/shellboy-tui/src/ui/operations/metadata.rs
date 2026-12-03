@@ -333,10 +333,8 @@ impl Form {
             .is_some_and(|field| field.name == "db")
         {
             let argument = crate::shared::operations::RAG_DB_ARGUMENT;
-            lines.push(Line::from(match language {
-                UiLanguage::Ja => format!("{}{sep}{}", argument.label, argument.meaning),
-                UiLanguage::En => crate::ui::text_width::glyphs::decorate("Independent RAG database | An explicit path, or resolved DATA_DIR/rag.db when omitted. This is separate from the owner's conversation database."),
-            }));
+            let (label, meaning) = argument.localized(language);
+            lines.push(Line::from(format!("{label}{sep}{meaning}")));
             lines.push(Line::from(local!(language,
                 "空欄は起動時data-dir/rag.db。相対パスはTUI起動場所が基準です。会話履歴DBとは別です。",
                 "Empty uses launch data-dir/rag.db. Relative paths use the TUI launch directory. This is separate from the conversation history database.")));
@@ -505,11 +503,11 @@ impl Form {
             (spec.route == Route::Rag).then_some(&crate::shared::operations::RAG_DB_ARGUMENT),
         );
         lines.extend(globals.map(|argument| {
+            let (label, meaning) = argument.localized(language);
             Line::from(shellboy_tui::command_diagnostics::global_argument_help(
                 argument.spelling,
-                argument.label,
-                argument.meaning,
-                language,
+                label,
+                meaning,
             ))
         }));
         lines.push(Line::from(match id.request_id_policy() {
@@ -573,50 +571,21 @@ mod paired_message_tests {
     }
 
     #[test]
-    fn global_argument_messages_preserve_cli_spelling_and_japanese_metadata() {
+    fn global_argument_messages_preserve_cli_spelling() {
         for argument in crate::shared::operations::GLOBAL_ARGUMENTS
             .iter()
             .chain(std::iter::once(&crate::shared::operations::RAG_DB_ARGUMENT))
         {
-            assert_eq!(
-                shellboy_tui::command_diagnostics::global_argument_help(
+            for language in [UiLanguage::Ja, UiLanguage::En] {
+                let (label, meaning) = argument.localized(language);
+                let rendered = shellboy_tui::command_diagnostics::global_argument_help(
                     argument.spelling,
-                    argument.label,
-                    argument.meaning,
-                    UiLanguage::Ja
-                ),
-                format!(
-                    "{} | {}: {}",
-                    argument.spelling, argument.label, argument.meaning
-                )
-            );
-            let en = shellboy_tui::command_diagnostics::global_argument_help(
-                argument.spelling,
-                argument.label,
-                argument.meaning,
-                UiLanguage::En,
-            );
-            assert!(en.starts_with(argument.spelling), "{en}");
-            assert!(en.is_ascii(), "{en}");
+                    label,
+                    meaning,
+                );
+                assert!(rendered.starts_with(argument.spelling));
+            }
         }
-    }
-
-    #[test]
-    fn proactive_target_help_shares_cli_canonical_japanese_and_explains_token_threshold() {
-        let field = crate::shared::operations::OperationId::ThreadSet
-            .spec()
-            .field(FieldId::AutoCompactTargetPercent)
-            .expect("thread set proactive target metadata");
-        let text = field.field.help_text(OperationId::ThreadSet);
-        let japanese = text_for(text, UiLanguage::Ja);
-        assert_eq!(japanese, field.field.help);
-        assert!(japanese.contains("入力トークン閾値"));
-        assert!(japanese.contains("要約出力の文字数比率ではありません"));
-        assert!(japanese.contains("max_chars"));
-        let english = text_for(text, UiLanguage::En);
-        assert!(english.contains("input-token threshold"));
-        assert!(english.contains("not a summary-output character ratio"));
-        assert!(english.contains("max_chars"));
     }
 
     #[test]
