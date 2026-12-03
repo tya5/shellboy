@@ -1,30 +1,18 @@
 #[path = "../../branch_panel/test_facts.rs"]
 mod test_facts;
-#[cfg(test)]
-use crate::client_operation::ClientOperation;
 use crate::ui_action::UiAction;
 use crate::ui_update::UiUpdate;
 use crossterm::event::KeyCode;
 use test_facts::{key, sample};
 
-use crate::protocol::Command;
 use crate::ui::UiState;
+use crate::ui::test_host::{Facts, TestHost};
+use shellboy_protocol::Command;
 
-fn state() -> UiState {
-    let mut config = crate::config::Config {
-        default_connection: Some("fixture".into()),
-        ..crate::config::Config::default()
-    };
-    config.connections.insert(
-        "fixture".into(),
-        crate::config::Connection {
-            base_url: "http://127.0.0.1:9/v1".into(),
-            ..Default::default()
-        },
-    );
-    UiState::new(&config, std::path::PathBuf::from("/"))
+fn state() -> UiState<TestHost> {
+    UiState::<TestHost>::new(&Facts::default(), std::path::PathBuf::from("/"))
 }
-fn open(ui: &mut UiState) -> u64 {
+fn open(ui: &mut UiState<TestHost>) -> u64 {
     let actions = ui.slash("/branches r");
     let request_id = match &actions[..] {
         [
@@ -60,7 +48,7 @@ fn slash_and_the_f8_operation_open_the_panel_with_one_bounded_read() {
     );
     let mut ui = state();
     let actions = ui.execute_operation(Command::ThreadBranches(
-        crate::protocol::ThreadBranchesArgs {
+        shellboy_protocol::command_args::ThreadBranchesArgs {
             thread_id: Some("r".into()),
             limit: 50,
             cursor: None,
@@ -74,7 +62,7 @@ fn slash_and_the_f8_operation_open_the_panel_with_one_bounded_read() {
 #[test]
 fn stale_pages_are_ignored_and_errors_are_shown() {
     let mut ui = state();
-    let render = |ui: &UiState| {
+    let render = |ui: &UiState<TestHost>| {
         let mut terminal =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 24)).unwrap();
         terminal
@@ -134,7 +122,7 @@ fn fork_sends_thread_fork_from_the_branch_tip() {
     ui.event(crossterm::event::Event::Key(key(KeyCode::Down)));
     let actions = ui.event(crossterm::event::Event::Key(key(KeyCode::Char('f'))));
     assert!(ui.branches.is_none());
-    fn command(action: &UiAction<ClientOperation>) -> Option<&Command> {
+    fn command(action: &UiAction<std::convert::Infallible>) -> Option<&Command> {
         match action {
             UiAction::ManagementIntent { action, .. }
             | UiAction::SubmittedCommand { action, .. } => command(action),

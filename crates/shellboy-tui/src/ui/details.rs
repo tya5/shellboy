@@ -3,8 +3,6 @@ use super::i18n::local;
 use super::popup::Item as ListItem;
 use super::theme;
 use super::{ThreadView, popup};
-#[cfg(test)]
-use crate::client_operation::ClientOperation;
 use crate::history_node::UiNode;
 use crate::key_vocabulary::Action;
 use crate::presentation::{PresentationField, PresentationKind};
@@ -350,7 +348,7 @@ fn source_revision<H: crate::host::Host>(view: &ThreadView<H>, node_id: &str) ->
 // Human field selection is a UI projection; raw/source metadata stays on the node.
 #[cfg(test)]
 fn conversation_fields(node: &UiNode) -> Vec<PresentationField> {
-    conversation_fields_for::<crate::tui_terminal::Native>(node, UiLanguage::Ja)
+    conversation_fields_for::<crate::ui::test_host::TestHost>(node, UiLanguage::Ja)
 }
 fn conversation_fields_for<H: crate::host::Host>(
     node: &UiNode,
@@ -1720,7 +1718,7 @@ mod tests {
             (UiLanguage::En, "manual rebuild required"),
             (UiLanguage::Ja, "手動再構築が必要"),
         ] {
-            let fields = conversation_fields_for::<crate::tui_terminal::Native>(&node, language);
+            let fields = conversation_fields_for::<crate::ui::test_host::TestHost>(&node, language);
             assert_eq!(fields[0].value, "index_manual_rebuild_required");
             assert!(fields[0].displayed().contains(expected));
         }
@@ -1794,13 +1792,16 @@ mod tests {
     }
 
     use crate::presentation::{NodePresentation, PresentationLink};
-    use crate::{config::Config, ui::UiState};
+    use crate::ui::{
+        UiState,
+        test_host::{Facts, TestHost},
+    };
     use crossterm::event::KeyModifiers;
     use ratatui::{Terminal, backend::TestBackend};
-    fn state() -> UiState {
-        let mut config = Config::default();
-        config.ui.language = UiLanguage::Ja;
-        let mut ui = UiState::new(&config, std::env::temp_dir());
+    fn state() -> UiState<TestHost> {
+        let mut config = Facts::default();
+        config.language = UiLanguage::Ja;
+        let mut ui = UiState::<TestHost>::new(&config, std::env::temp_dir());
         ui.select_thread("anonymous".into());
         *ui.view_mut().nodes_mut_for_test() = vec![UiNode {
             node_id: "source-node".into(),
@@ -1843,7 +1844,7 @@ mod tests {
     }
     #[test]
     fn field_group_headings_are_bilingual() {
-        fn configure(ui: &mut UiState) {
+        fn configure(ui: &mut UiState<TestHost>) {
             ui.select_thread("thread-fixture".into());
             *ui.view_mut().nodes_mut_for_test() = vec![UiNode {
                 node_id: "node-fixture".into(),
@@ -1886,7 +1887,7 @@ mod tests {
 
     #[test]
     fn numbered_answer_fields_are_bilingual_and_copy_original_values() {
-        fn configure(ui: &mut UiState) {
+        fn configure(ui: &mut UiState<TestHost>) {
             ui.select_thread("thread-fixture".into());
             let payload = serde_json::json!({"output":[
                 {"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"RAW-ANSWER-ONE"}]},
@@ -1927,7 +1928,7 @@ mod tests {
 
     #[test]
     fn single_detail_count_is_bilingual_at_standard_widths() {
-        fn configure(ui: &mut UiState) {
+        fn configure(ui: &mut UiState<TestHost>) {
             ui.select_thread("thread-fixture".into());
             *ui.view_mut().nodes_mut_for_test() = vec![UiNode {
                 node_id: "node-fixture".into(),
@@ -1953,7 +1954,7 @@ mod tests {
 
     #[test]
     fn empty_links_screen_is_bilingual_at_standard_widths() {
-        fn configure(ui: &mut UiState) {
+        fn configure(ui: &mut UiState<TestHost>) {
             ui.details = Some(Details::new(ui.view(), true));
         }
         fn expected(language: UiLanguage) -> &'static [&'static str] {
@@ -1967,7 +1968,7 @@ mod tests {
 
     #[test]
     fn localized_original_worker_output_renders_without_changing_raw_content() {
-        fn configure(ui: &mut UiState) {
+        fn configure(ui: &mut UiState<TestHost>) {
             let body = HistoryBody {
                 display: None,
                 fingerprint: None,
@@ -1988,7 +1989,7 @@ mod tests {
             ui.apply(UiUpdate::original_page_localized(
                 42,
                 body,
-                ui.config.ui.language,
+                ui.config.language,
             ));
             assert_eq!(
                 ui.details.as_ref().unwrap().original.as_ref().unwrap().text,
@@ -2016,7 +2017,7 @@ mod tests {
 
     #[test]
     fn detail_screen_is_bilingual_at_standard_widths() {
-        fn configure(ui: &mut UiState) {
+        fn configure(ui: &mut UiState<TestHost>) {
             ui.details = Some(Details::new(ui.view(), false));
         }
         fn expected(language: UiLanguage) -> &'static [&'static str] {
@@ -2102,7 +2103,7 @@ mod tests {
             (shellboy_protocol::startup::UiLanguage::Ja, "Esc 戻る"),
         ] {
             let mut ui = state();
-            ui.config.ui.language = language;
+            ui.config.language = language;
             ui.details = Some(Details::new(ui.view(), false));
             let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
             terminal
@@ -2115,9 +2116,9 @@ mod tests {
 
     #[test]
     fn rejected_link_action_exits_loading_with_an_actionable_error() {
-        let mut config = Config::default();
-        config.ui.language = UiLanguage::Ja;
-        let mut ui = UiState::new(&config, std::env::temp_dir());
+        let mut config = Facts::default();
+        config.language = UiLanguage::Ja;
+        let mut ui = UiState::<TestHost>::new(&config, std::env::temp_dir());
         ui.select_thread("t".into());
         let mut details = Details::for_node(ui.view(), "source".into(), true);
         let mut next = 0;
@@ -3729,7 +3730,7 @@ mod tests {
         let details = ui.details.as_ref().unwrap();
         assert_eq!(details.scroll.get(), 180);
         assert_eq!(details.original.as_ref().unwrap().text, before);
-        assert!(ui.layout_cache.storage.bytes() <= ui.config.cache.layout_bytes as usize);
+        assert!(ui.layout_cache.storage.bytes() <= ui.config.layout_cache_bytes as usize);
     }
 }
 
@@ -3742,8 +3743,10 @@ mod description_context_tests {
             BlockKind, NodePresentation, PresentationBlock, PresentationKind, ToolPresentation,
         };
 
-        let mut view =
-            crate::ui::new_thread_view(&crate::config::Config::default(), std::env::temp_dir());
+        let mut view = crate::ui::new_thread_view::<crate::ui::test_host::TestHost>(
+            &crate::ui::test_host::Facts::default(),
+            std::env::temp_dir(),
+        );
         view.describe_calls = true;
         let tool = ToolPresentation {
             group_id: Some("group".into()),
@@ -3791,8 +3794,10 @@ mod description_context_tests {
         use crate::presentation::{
             BlockKind, NodePresentation, PresentationBlock, PresentationKind, ToolPresentation,
         };
-        let mut view =
-            crate::ui::new_thread_view(&crate::config::Config::default(), std::env::temp_dir());
+        let mut view = crate::ui::new_thread_view::<crate::ui::test_host::TestHost>(
+            &crate::ui::test_host::Facts::default(),
+            std::env::temp_dir(),
+        );
         *view.nodes_mut_for_test() = vec![super::super::UiNode {
             node_id: "shared".into(),
             role: "assistant".into(),
