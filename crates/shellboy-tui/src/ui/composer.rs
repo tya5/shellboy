@@ -17,7 +17,7 @@ enum ComposerText {
     RetypeCommandHint,
 }
 impl ComposerText {
-    fn text(self, language: crate::shared::startup::UiLanguage) -> &'static str {
+    fn text(self, language: shellboy_protocol::startup::UiLanguage) -> &'static str {
         match self {
             Self::LiteralPasteWarning => local!(
                 language,
@@ -54,7 +54,7 @@ impl TypedCommandDraft for DraftSnapshot {
     }
 }
 
-fn recalled_input_status(language: crate::shared::startup::UiLanguage) -> &'static str {
+fn recalled_input_status(language: shellboy_protocol::startup::UiLanguage) -> &'static str {
     crate::ui::text_width::glyphs::select(
         local!(
             language,
@@ -69,7 +69,7 @@ fn recalled_input_status(language: crate::shared::startup::UiLanguage) -> &'stat
     )
 }
 
-fn completion_hint(language: crate::shared::startup::UiLanguage) -> &'static str {
+fn completion_hint(language: shellboy_protocol::startup::UiLanguage) -> &'static str {
     crate::ui::text_width::glyphs::select(
         local!(
             language,
@@ -84,10 +84,10 @@ fn completion_hint(language: crate::shared::startup::UiLanguage) -> &'static str
     )
 }
 
-fn input_history_error(language: crate::shared::startup::UiLanguage, error: &str) -> String {
+fn input_history_error(language: shellboy_protocol::startup::UiLanguage, error: &str) -> String {
     match language {
-        crate::shared::startup::UiLanguage::Ja => format!("入力履歴エラー: {error}"),
-        crate::shared::startup::UiLanguage::En => format!("Input history error: {error}"),
+        shellboy_protocol::startup::UiLanguage::Ja => format!("入力履歴エラー: {error}"),
+        shellboy_protocol::startup::UiLanguage::En => format!("Input history error: {error}"),
     }
 }
 
@@ -95,7 +95,7 @@ struct CommandHint {
     name: &'static str,
 }
 impl CommandHint {
-    fn help(&self, language: crate::shared::startup::UiLanguage) -> &'static str {
+    fn help(&self, language: shellboy_protocol::startup::UiLanguage) -> &'static str {
         match self.name {
             "/agents" => local!(
                 language,
@@ -794,8 +794,8 @@ mod contract_tests {
     #[test]
     fn command_hints_are_localized_without_changing_command_names() {
         for hint in COMMANDS {
-            let ja = hint.help(crate::shared::startup::UiLanguage::Ja);
-            let en = hint.help(crate::shared::startup::UiLanguage::En);
+            let ja = hint.help(shellboy_protocol::startup::UiLanguage::Ja);
+            let en = hint.help(shellboy_protocol::startup::UiLanguage::En);
             assert!(!ja.is_empty(), "{}", hint.name);
             assert!(!en.is_empty(), "{}", hint.name);
             assert!(en.is_ascii(), "{}: {}", hint.name, en);
@@ -809,14 +809,14 @@ mod contract_tests {
     #[test]
     fn recall_and_completion_hints_follow_language_without_changing_glyph_fallbacks() {
         for (language, expected) in [
-            (crate::shared::startup::UiLanguage::Ja, "入力履歴"),
-            (crate::shared::startup::UiLanguage::En, "Input history"),
+            (shellboy_protocol::startup::UiLanguage::Ja, "入力履歴"),
+            (shellboy_protocol::startup::UiLanguage::En, "Input history"),
         ] {
             assert!(recalled_input_status(language).contains(expected));
         }
         for (language, expected) in [
-            (crate::shared::startup::UiLanguage::Ja, "選択"),
-            (crate::shared::startup::UiLanguage::En, "Select"),
+            (shellboy_protocol::startup::UiLanguage::Ja, "選択"),
+            (shellboy_protocol::startup::UiLanguage::En, "Select"),
         ] {
             assert!(completion_hint(language).contains(expected));
         }
@@ -826,11 +826,11 @@ mod contract_tests {
     fn dynamic_input_history_error_is_complete_in_both_languages() {
         let error = "synthetic reason";
         assert_eq!(
-            input_history_error(crate::shared::startup::UiLanguage::Ja, error),
+            input_history_error(shellboy_protocol::startup::UiLanguage::Ja, error),
             "入力履歴エラー: synthetic reason"
         );
         assert_eq!(
-            input_history_error(crate::shared::startup::UiLanguage::En, error),
+            input_history_error(shellboy_protocol::startup::UiLanguage::En, error),
             "Input history error: synthetic reason"
         );
     }
@@ -841,8 +841,15 @@ mod contract_tests {
             ComposerText::LiteralPasteWarning,
             ComposerText::RetypeCommandHint,
         ] {
-            assert!(!text.text(crate::shared::startup::UiLanguage::Ja).is_empty());
-            assert!(text.text(crate::shared::startup::UiLanguage::En).is_ascii());
+            assert!(
+                !text
+                    .text(shellboy_protocol::startup::UiLanguage::Ja)
+                    .is_empty()
+            );
+            assert!(
+                text.text(shellboy_protocol::startup::UiLanguage::En)
+                    .is_ascii()
+            );
         }
     }
 

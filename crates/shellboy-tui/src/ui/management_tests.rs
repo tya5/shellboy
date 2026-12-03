@@ -787,7 +787,7 @@ fn open_index_confirmation_is_independent_of_other_thread_changes_and_executes()
 fn tiny_index_preview_renders_visible_omission_marker() {
     use ratatui::{Terminal, backend::TestBackend};
     let mut config = Config::default();
-    config.ui.language = crate::shared::startup::UiLanguage::Ja;
+    config.ui.language = shellboy_protocol::startup::UiLanguage::Ja;
     let mut ui = UiState::new(&config, fixture_cwd());
     ui.event(Event::Resize(20, 10));
     ui.insert("/index all", false);

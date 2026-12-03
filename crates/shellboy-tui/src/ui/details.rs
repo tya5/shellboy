@@ -4,7 +4,6 @@ use super::popup::Item as ListItem;
 use super::theme;
 use super::{ThreadView, popup};
 use crate::client_operation::ClientOperation;
-use crate::shared::startup::UiLanguage;
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::{
     Frame,
@@ -13,6 +12,7 @@ use ratatui::{
     text::{Line, Span},
 };
 use shellboy_protocol::history_reply::HistoryBody;
+use shellboy_protocol::startup::UiLanguage;
 use shellboy_tui::history_node::UiNode;
 use shellboy_tui::key_vocabulary::Action;
 use shellboy_tui::presentation::{PresentationField, PresentationKind};
@@ -1346,7 +1346,7 @@ impl Details {
         frame: &mut Frame<'_>,
         area: Rect,
         view: &ThreadView,
-        language: crate::shared::startup::UiLanguage,
+        language: shellboy_protocol::startup::UiLanguage,
         budget: usize,
     ) -> Vec<shellboy_tui::terminal_links::LinkRegion> {
         if !matches!(self.mode, Mode::Original) || self.copy_choices.is_some() {
@@ -2078,8 +2078,8 @@ mod tests {
     #[test]
     fn detail_footer_uses_configured_language_in_the_actual_ui() {
         for (language, expected) in [
-            (crate::shared::startup::UiLanguage::En, "Esc Back"),
-            (crate::shared::startup::UiLanguage::Ja, "Esc 戻る"),
+            (shellboy_protocol::startup::UiLanguage::En, "Esc Back"),
+            (shellboy_protocol::startup::UiLanguage::Ja, "Esc 戻る"),
         ] {
             let mut ui = state();
             ui.config.ui.language = language;
@@ -2735,7 +2735,7 @@ mod tests {
                     frame,
                     frame.area(),
                     ui.view(),
-                    crate::shared::startup::UiLanguage::Ja,
+                    shellboy_protocol::startup::UiLanguage::Ja,
                     0,
                 );
             })
@@ -2848,7 +2848,7 @@ mod tests {
                         frame,
                         frame.area(),
                         ui.view(),
-                        crate::shared::startup::UiLanguage::Ja,
+                        shellboy_protocol::startup::UiLanguage::Ja,
                         0,
                     );
                 })
@@ -2886,7 +2886,7 @@ mod tests {
                         frame,
                         frame.area(),
                         ui.view(),
-                        crate::shared::startup::UiLanguage::Ja,
+                        shellboy_protocol::startup::UiLanguage::Ja,
                         0,
                     );
                 })
@@ -2907,7 +2907,7 @@ mod tests {
                         frame,
                         frame.area(),
                         ui.view(),
-                        crate::shared::startup::UiLanguage::Ja,
+                        shellboy_protocol::startup::UiLanguage::Ja,
                         0,
                     );
                 })
@@ -2917,8 +2917,8 @@ mod tests {
     }
     #[test]
     fn details_draws_typed_deep_omission_under_language_and_glyph_policy() {
-        use crate::shared::startup::UiLanguage::{En, Ja};
         use crate::ui::text_width::{clear_terminal_width, set_terminal_width};
+        use shellboy_protocol::startup::UiLanguage::{En, Ja};
         let deep = (0..10).fold(
             serde_json::json!("hidden"),
             |value, _| serde_json::json!({"k": value}),
@@ -3007,7 +3007,7 @@ mod tests {
                     frame,
                     frame.area(),
                     ui.view(),
-                    crate::shared::startup::UiLanguage::Ja,
+                    shellboy_protocol::startup::UiLanguage::Ja,
                     0,
                 );
             })
@@ -3056,7 +3056,7 @@ mod tests {
                     frame,
                     frame.area(),
                     ui.view(),
-                    crate::shared::startup::UiLanguage::Ja,
+                    shellboy_protocol::startup::UiLanguage::Ja,
                     0,
                 );
             })
@@ -3112,7 +3112,7 @@ mod tests {
                     frame,
                     frame.area(),
                     ui.view(),
-                    crate::shared::startup::UiLanguage::Ja,
+                    shellboy_protocol::startup::UiLanguage::Ja,
                     0,
                 );
             })
@@ -3189,7 +3189,7 @@ mod tests {
                         frame,
                         frame.area(),
                         ui.view(),
-                        crate::shared::startup::UiLanguage::Ja,
+                        shellboy_protocol::startup::UiLanguage::Ja,
                         0,
                     )
                 })
@@ -3247,7 +3247,7 @@ mod tests {
                     frame,
                     frame.area(),
                     ui.view(),
-                    crate::shared::startup::UiLanguage::Ja,
+                    shellboy_protocol::startup::UiLanguage::Ja,
                     0,
                 );
             })
@@ -3305,7 +3305,7 @@ mod tests {
                     frame,
                     frame.area(),
                     ui.view(),
-                    crate::shared::startup::UiLanguage::Ja,
+                    shellboy_protocol::startup::UiLanguage::Ja,
                     0,
                 );
             })
@@ -3374,7 +3374,7 @@ mod tests {
                         frame,
                         frame.area(),
                         ui.view(),
-                        crate::shared::startup::UiLanguage::Ja,
+                        shellboy_protocol::startup::UiLanguage::Ja,
                         0,
                     );
                 })
@@ -3535,7 +3535,7 @@ mod tests {
                             frame,
                             frame.area(),
                             ui.view(),
-                            crate::shared::startup::UiLanguage::Ja,
+                            shellboy_protocol::startup::UiLanguage::Ja,
                             0,
                         );
                     })
@@ -3645,7 +3645,7 @@ mod tests {
                     frame,
                     frame.area(),
                     ui.view(),
-                    crate::shared::startup::UiLanguage::Ja,
+                    shellboy_protocol::startup::UiLanguage::Ja,
                     0,
                 );
             })

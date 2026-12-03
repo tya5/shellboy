@@ -7,7 +7,7 @@ use crate::tui_catalogue_text::text_for;
 
 #[cfg(test)]
 pub(super) fn text(value: Text) -> &'static str {
-    text_for(value, crate::shared::startup::UiLanguage::Ja)
+    text_for(value, shellboy_protocol::startup::UiLanguage::Ja)
 }
 
 impl Form {
@@ -256,7 +256,7 @@ impl Form {
         }
     }
     pub(super) fn field_hint(&self) -> String {
-        use crate::shared::startup::UiLanguage;
+        use shellboy_protocol::startup::UiLanguage;
         let language = self.language;
         let sep = crate::ui::text_width::glyphs::separator();
         let Some(field) = self.fields.get(self.selected) else {
@@ -316,7 +316,7 @@ impl Form {
 
     pub(super) fn help_lines(&self) -> Vec<Line<'static>> {
         use crate::shared::operations::{Confirmation, IdKind, RequestIdPolicy, Route};
-        use crate::shared::startup::UiLanguage;
+        use shellboy_protocol::startup::UiLanguage;
         let language = self.language;
         let sep = crate::ui::text_width::glyphs::separator();
         let id = self.operation.catalogue();
@@ -552,7 +552,7 @@ use super::super::i18n::local;
 #[cfg(test)]
 mod paired_message_tests {
     use super::*;
-    use crate::shared::startup::UiLanguage;
+    use shellboy_protocol::startup::UiLanguage;
 
     #[test]
     fn catalogue_display_preserves_separator_when_terminal_measures_one_cell() {

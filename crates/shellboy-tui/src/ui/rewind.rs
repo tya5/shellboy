@@ -36,8 +36,8 @@ impl RewindFacts {
         })
     }
 
-    pub(super) fn text(&self, language: crate::shared::startup::UiLanguage) -> String {
-        use crate::shared::startup::UiLanguage;
+    pub(super) fn text(&self, language: shellboy_protocol::startup::UiLanguage) -> String {
+        use shellboy_protocol::startup::UiLanguage;
         let none = |n: i64, unit: &str, zero: &str| {
             if n == 0 {
                 zero.to_owned()
@@ -260,10 +260,10 @@ impl UiState {
                     base_revision,
                 });
                 let mut status = match language {
-                    crate::shared::startup::UiLanguage::Ja => format!(
+                    shellboy_protocol::startup::UiLanguage::Ja => format!(
                         "依頼の手前まで戻しました。{UNDO_BINDING} で元に戻す（切り取った枝を開く）"
                     ),
-                    crate::shared::startup::UiLanguage::En => format!(
+                    shellboy_protocol::startup::UiLanguage::En => format!(
                         "Rewound to before the request. {UNDO_BINDING} undoes it (opens the removed branch)"
                     ),
                 };
@@ -273,11 +273,11 @@ impl UiState {
                         != (real.removed_nodes, real.removed_turns)
                 {
                     status.push_str(&match language {
-                        crate::shared::startup::UiLanguage::Ja => format!(
+                        shellboy_protocol::startup::UiLanguage::Ja => format!(
                             " · 確認時と範囲が異なります: {} Turn、{} ノード",
                             real.removed_turns, real.removed_nodes
                         ),
-                        crate::shared::startup::UiLanguage::En => format!(
+                        shellboy_protocol::startup::UiLanguage::En => format!(
                             " · The range differs from the preview: {} turns, {} nodes",
                             real.removed_turns, real.removed_nodes
                         ),
@@ -330,9 +330,9 @@ impl UiState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shared::startup::UiLanguage;
     use ratatui::{Terminal, backend::TestBackend};
     use serde_json::json;
+    use shellboy_protocol::startup::UiLanguage;
 
     fn facts_json(shells: i64, children: i64, replies: i64) -> Value {
         json!({

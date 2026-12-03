@@ -593,8 +593,8 @@ fn activity_fixture(
         > {
             stage: "request".into(),
             message: "Synthetic limit".into(),
-            usage_limit: Some(crate::shared::usage_limit::UsageLimit {
-                kind: crate::shared::usage_limit::LimitKind::UsageLimitReached,
+            usage_limit: Some(shellboy_protocol::usage_limit::UsageLimit {
+                kind: shellboy_protocol::usage_limit::LimitKind::UsageLimitReached,
                 resets_at: 1_800_000_000,
                 limit_window_minutes: Some(60),
                 locally_blocked: true,

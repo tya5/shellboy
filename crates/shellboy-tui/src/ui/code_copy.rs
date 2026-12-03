@@ -1,7 +1,7 @@
 //! A transient canonical-code chooser hosted by the existing Details overlay.
 use super::*;
 use crate::client_operation::ClientOperation;
-use crate::shared::startup::UiLanguage;
+use shellboy_protocol::startup::UiLanguage;
 use shellboy_tui::ui_action::UiAction;
 
 fn block_label(language: UiLanguage, block: &CopyBlock) -> String {

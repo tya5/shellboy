@@ -1,11 +1,11 @@
 //! Saved input presentation. Receipt admission, source loading and I/O stay outside.
 use super::*;
 use crate::client_operation::ClientOperation;
-use crate::shared::startup::UiLanguage;
 use crate::ui::text_width::{UnicodeWidthStr, glyphs};
 #[cfg(test)]
 use ratatui::style::Modifier;
 use shellboy_protocol::sender::SenderKind;
+use shellboy_protocol::startup::UiLanguage;
 use shellboy_tui::presentation::rows::RowKind;
 use shellboy_tui::queue_model::PendingMessage;
 use shellboy_tui::region::{RegionHit, RegionLayout};

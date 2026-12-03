@@ -2,8 +2,8 @@
 use super::i18n::local;
 use super::*;
 use crate::client_operation::ClientOperation;
-use crate::shared::startup::UiLanguage;
 use serde_json::Value;
+use shellboy_protocol::startup::UiLanguage;
 use shellboy_tui::ui_action::UiAction;
 use shellboy_tui::ui_update::ThreadDeletionReply;
 fn failure_text(error: &crate::protocol::ApiError, language: UiLanguage) -> String {
@@ -620,7 +620,7 @@ mod marker_entry_tests {
 #[cfg(test)]
 mod language_rendering_tests {
     use super::*;
-    use crate::shared::startup::UiLanguage;
+    use shellboy_protocol::startup::UiLanguage;
 
     fn show_ready(ui: &mut UiState) {
         let action = ui

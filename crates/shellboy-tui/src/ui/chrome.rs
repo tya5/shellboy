@@ -99,9 +99,9 @@ pub(super) fn header_line(
 fn frozen_header_label(
     width: u16,
     frozen_at: Option<&str>,
-    language: crate::shared::startup::UiLanguage,
+    language: shellboy_protocol::startup::UiLanguage,
 ) -> String {
-    use crate::shared::startup::UiLanguage::{En, Ja};
+    use shellboy_protocol::startup::UiLanguage::{En, Ja};
     let separator = glyphs::separator();
     let time = frozen_at
         .and_then(|stamp| stamp.get(11..19))
@@ -341,10 +341,10 @@ pub(super) fn footer_lines(
     }
     if view.pending_messages.total > 0 {
         facts.push(match view.language {
-            crate::shared::startup::UiLanguage::Ja => {
+            shellboy_protocol::startup::UiLanguage::Ja => {
                 format!("待ち {}", view.pending_messages.total)
             }
-            crate::shared::startup::UiLanguage::En => {
+            shellboy_protocol::startup::UiLanguage::En => {
                 format!("Pending {}", view.pending_messages.total)
             }
         });
@@ -423,10 +423,10 @@ pub(super) fn footer_lines(
         && view.navigation.request().is_some()
         && !error)
         .then(|| match view.language {
-            crate::shared::startup::UiLanguage::Ja => {
+            shellboy_protocol::startup::UiLanguage::Ja => {
                 format!("履歴読込中{}{hint}", glyphs::separator())
             }
-            crate::shared::startup::UiLanguage::En => {
+            shellboy_protocol::startup::UiLanguage::En => {
                 format!("Loading history{}{hint}", glyphs::separator())
             }
         });
@@ -720,8 +720,8 @@ mod tests {
     }
     #[test]
     fn localized_status_surfaces_preserve_width_policies_and_attachment_data() {
-        use crate::shared::startup::UiLanguage;
         use crate::{shared::draft::UiAttachment, ui::text_width};
+        use shellboy_protocol::startup::UiLanguage;
         for (language, image, cache) in [
             (UiLanguage::Ja, "画像を添付しました", "キャッシュ86%"),
             (UiLanguage::En, "Image attached", "Cache 86%"),
@@ -780,8 +780,8 @@ mod tests {
 
     #[test]
     fn localized_welcome_hints_cover_long_and_short_widths() {
-        use crate::shared::startup::UiLanguage;
         use crate::ui::text_width;
+        use shellboy_protocol::startup::UiLanguage;
         for language in [UiLanguage::Ja, UiLanguage::En] {
             for policy in [Some(1), Some(2), None] {
                 text_width::set_terminal_width(policy);
@@ -828,7 +828,7 @@ mod tests {
     }
 
     fn logo_welcome(
-        language: crate::shared::startup::UiLanguage,
+        language: shellboy_protocol::startup::UiLanguage,
         mode: shellboy_protocol::startup::PaletteMode,
         no_color: bool,
         width: u16,
@@ -964,25 +964,26 @@ mod tests {
     #[test]
     fn frozen_banner_identifies_entry_and_resume_without_inventing_a_time() {
         let at = "2026-10-30T12:34:56Z";
-        let wide = frozen_header_label(100, Some(at), crate::shared::startup::UiLanguage::Ja);
+        let wide = frozen_header_label(100, Some(at), shellboy_protocol::startup::UiLanguage::Ja);
         assert!(wide.contains(at) && wide.contains("F2/Esc解除") && wide.contains("Ctrl+L更新"));
-        let compact = frozen_header_label(40, Some(at), crate::shared::startup::UiLanguage::Ja);
+        let compact = frozen_header_label(40, Some(at), shellboy_protocol::startup::UiLanguage::Ja);
         assert!(compact.contains("12:34:56Z") && compact.contains("F2/Esc解除"));
         for width in [8, 16, 24, 40, 80, 120] {
             let label =
-                frozen_header_label(width, Some(at), crate::shared::startup::UiLanguage::Ja);
+                frozen_header_label(width, Some(at), shellboy_protocol::startup::UiLanguage::Ja);
             assert!(label.width() <= usize::from(width));
             assert!(label.contains("表示固定"));
         }
         assert!(
-            frozen_header_label(100, None, crate::shared::startup::UiLanguage::Ja)
+            frozen_header_label(100, None, shellboy_protocol::startup::UiLanguage::Ja)
                 .contains("時刻未記録")
         );
-        let english = frozen_header_label(100, Some(at), crate::shared::startup::UiLanguage::En);
+        let english =
+            frozen_header_label(100, Some(at), shellboy_protocol::startup::UiLanguage::En);
         assert!(english.contains("Pinned since") && english.contains("to unpin"));
         assert!(english.is_ascii(), "{english}");
         let english_no_time =
-            frozen_header_label(100, None, crate::shared::startup::UiLanguage::En);
+            frozen_header_label(100, None, shellboy_protocol::startup::UiLanguage::En);
         assert!(english_no_time.contains("time unavailable"));
         assert!(english_no_time.is_ascii(), "{english_no_time}");
     }
@@ -990,7 +991,7 @@ mod tests {
     fn empty_conversation_uses_measured_separators_without_changing_bindings() {
         use crate::ui::text_width;
         let mut config = Config::parse("default_connection='fixture'\ndefault_model='fixture'\n[connections.fixture]\nbase_url='http://127.0.0.1:1/v1'").unwrap();
-        config.ui.language = crate::shared::startup::UiLanguage::Ja;
+        config.ui.language = shellboy_protocol::startup::UiLanguage::Ja;
         config.ui.send_key = "Ctrl+Enter".into();
         config.ui.newline_keys = vec!["Enter".into()];
         for (policy, separator) in [(Some(1), " · "), (Some(2), " | "), (None, " | ")] {
@@ -1015,7 +1016,7 @@ mod tests {
     #[test]
     fn empty_conversation_explains_actual_bindings_cwd_and_unobserved_agents() {
         let mut config = Config::parse("default_connection='fixture'\ndefault_model='fixture'\n[connections.fixture]\nbase_url='http://127.0.0.1:1/v1'").unwrap();
-        config.ui.language = crate::shared::startup::UiLanguage::Ja;
+        config.ui.language = shellboy_protocol::startup::UiLanguage::Ja;
         config.ui.send_key = "Ctrl+Enter".into();
         config.ui.newline_keys = vec!["Enter".into()];
         let cwd = PathBuf::from("/synthetic/missing-workspace");
@@ -1038,13 +1039,13 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("chosen.toml");
         let mut config = Config::default();
-        config.ui.language = crate::shared::startup::UiLanguage::En;
+        config.ui.language = shellboy_protocol::startup::UiLanguage::En;
         let mut english_ui = UiState::new(&config, root.path().into());
         let english = frame_text(&mut english_ui, 150, 32);
         assert!(english.contains("Configuration required:"));
         assert!(!english.contains("設定が必要です:"));
         // This fixture also asserts the legacy Japanese first-run copy explicitly.
-        config.ui.language = crate::shared::startup::UiLanguage::Ja;
+        config.ui.language = shellboy_protocol::startup::UiLanguage::Ja;
         config.source = Some(crate::config::ConfigSource {
             path: path.clone(),
             present: false,
@@ -1211,7 +1212,7 @@ mod tests {
         use ratatui::text::Span;
         use shellboy_protocol::startup::PaletteMode;
         let mut config = Config::default();
-        config.ui.language = crate::shared::startup::UiLanguage::Ja;
+        config.ui.language = shellboy_protocol::startup::UiLanguage::Ja;
         let mut ui = UiState::new(&config, PathBuf::from("/long/synthetic/project"));
         ui.view_mut().title = "Important conversation".into();
         ui.view_mut().connection = Some("fixture-link".into());
@@ -1288,7 +1289,7 @@ mod tests {
     #[test]
     fn descendant_count_stays_visible_when_other_footer_facts_fill_the_row() {
         let mut config = Config::default();
-        config.ui.language = crate::shared::startup::UiLanguage::Ja;
+        config.ui.language = shellboy_protocol::startup::UiLanguage::Ja;
         let mut ui = UiState::new(&config, PathBuf::from("/synthetic"));
         ui.select_thread("t".into());
         ui.view_mut().navigation.set_loading(false);
@@ -1504,7 +1505,7 @@ mod context_wait_footer_tests {
     #[test]
     fn footer_shows_saved_boundary_owner_and_removes_it_on_fresh_empty_snapshot() {
         let mut config = crate::config::Config::default();
-        config.ui.language = crate::shared::startup::UiLanguage::Ja;
+        config.ui.language = shellboy_protocol::startup::UiLanguage::Ja;
         let mut view = crate::ui::view::ThreadView::new(&config, std::path::PathBuf::from("/"));
         let reason = shellboy_protocol::history_reply::RunWaitReason {
             kind: "context_edit_boundary".into(),

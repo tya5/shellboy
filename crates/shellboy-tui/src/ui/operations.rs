@@ -3,8 +3,8 @@ use super::i18n::local;
 use super::{popup, prev_grapheme, theme};
 use crate::protocol::*;
 use crate::shared::operations::{CompactMode, DefaultOrigin, Effect, FieldId, OperationId};
-use crate::shared::startup::UiLanguage;
 use shellboy_protocol::activity::ActivityPhase;
+use shellboy_protocol::startup::UiLanguage;
 mod client_forms;
 #[path = "../../../../src/tui_form_commands.rs"]
 mod command_builders;

@@ -1,12 +1,12 @@
 //! Display-only layout of worker-produced typed blocks and Markdown tokens.
 use super::theme;
 use super::{ThreadView, UiNode, rendered_node_text};
-use crate::shared::startup::UiLanguage;
 use ratatui::{
     layout::Rect,
     style::{Color, Modifier, Style},
     text::{Line, Span},
 };
+use shellboy_protocol::startup::UiLanguage;
 use shellboy_tui::history_items::{ItemKey, ItemRegion, RowSource};
 #[cfg(test)]
 use shellboy_tui::line_layout::borrowed;
@@ -1592,7 +1592,7 @@ pub(super) fn history_with_cache(
     (lines, links, sources)
 }
 fn input_kind(node: &UiNode) -> RowKind {
-    use crate::shared::input_source::InputSource;
+    use shellboy_protocol::input_source::InputSource;
     match node.presentation.input_source {
         InputSource::Human => RowKind::Human,
         InputSource::Unknown => RowKind::External,
@@ -1646,7 +1646,7 @@ fn input_metadata(
     node: &UiNode,
     palette: theme::Palette,
 ) -> Option<Span<'static>> {
-    use crate::shared::input_source::InputSource;
+    use shellboy_protocol::input_source::InputSource;
     let mut parts = Vec::new();
     if !matches!(
         node.presentation.input_source,
@@ -3023,7 +3023,8 @@ mod tests {
                     ..Default::default()
                 };
                 value.role = "user".into();
-                value.presentation.input_source = crate::shared::input_source::InputSource::Parent;
+                value.presentation.input_source =
+                    shellboy_protocol::input_source::InputSource::Parent;
                 let original_mark = input_marker(&value);
                 value.presentation.reply_state = Some(state);
                 value.presentation.reply_excerpt = Some("original request".into());
@@ -3856,7 +3857,7 @@ mod tests {
                 1,
                 "trailing blank follows the body source"
             );
-            view.navigation.anchor = crate::shared::draft::ViewAnchor {
+            view.navigation.anchor = shellboy_protocol::draft::ViewAnchor {
                 node_id: Some(actual.into()),
                 char_offset: expected,
             };
@@ -6043,7 +6044,7 @@ mod conversation_item_tests {
         assert!(region.source_node_ids.contains(&"notice".into()));
     }
     use super::*;
-    use crate::shared::input_source::InputSource;
+    use shellboy_protocol::input_source::InputSource;
     use shellboy_tui::presentation::{NodePresentation, PresentationBlock, ToolPresentation};
     fn tool(group: &str, status: &str) -> ToolPresentation {
         ToolPresentation {
