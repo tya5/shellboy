@@ -1201,10 +1201,11 @@ pub(super) fn explicit_index_targets(args: &IndexArgs) -> bool {
 #[cfg(test)]
 mod preview_notice_tests {
     use super::*;
+    use crate::ui::test_host::TestHost;
 
     #[test]
     fn single_management_field_count_is_bilingual_at_standard_widths() {
-        fn configure(ui: &mut UiState) {
+        fn configure(ui: &mut UiState<TestHost>) {
             ui.management.open_structured(
                 "Synthetic".into(),
                 1,
@@ -1229,7 +1230,7 @@ mod preview_notice_tests {
 
     #[test]
     fn index_loading_preview_is_bilingual_at_standard_widths() {
-        fn configure(ui: &mut UiState) {
+        fn configure(ui: &mut UiState<TestHost>) {
             let args = IndexArgs {
                 kinds: Vec::new(),
                 scope: Some(IndexScope::All),

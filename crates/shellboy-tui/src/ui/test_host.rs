@@ -23,6 +23,7 @@ pub(super) struct Facts {
     pub(super) layout_cache_bytes: u64,
     pub(super) live_work_rows: usize,
     pub(super) clean_redraw: bool,
+    pub(super) program_status: bool,
     pub(super) motion: MotionMode,
 }
 
@@ -36,6 +37,7 @@ impl Default for Facts {
             layout_cache_bytes: 1_048_576,
             live_work_rows: 3,
             clean_redraw: false,
+            program_status: false,
             motion: MotionMode::Off,
         }
     }
@@ -232,8 +234,7 @@ impl Host for TestHost {
     }
 
     fn program_status_enabled(config: &Self::Config) -> bool {
-        let _ = config;
-        false
+        config.program_status
     }
 
     fn program_status_forced(config: &Self::Config) -> bool {
