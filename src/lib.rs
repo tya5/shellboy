@@ -56,8 +56,12 @@ pub mod shell;
 pub mod startup;
 pub mod status;
 pub mod storage;
-#[path = "../crates/shellboy-tui/src/terminal_links.rs"]
-pub mod terminal_links;
+pub mod terminal_links {
+    pub use shellboy_tui::terminal_links::{
+        HyperlinkBackend, LinkRegion, LinkSnapshot, SharedLinkSnapshot, valid_link_target,
+    };
+    pub(crate) use shellboy_tui::terminal_links::{collect_regions, marker_color};
+}
 pub mod thread_export;
 pub mod thread_import;
 mod tui_host;

@@ -1,5 +1,5 @@
 //! OSC 8 transport around Crossterm's cell renderer. Escape sequences never enter a Cell.
-use crate::ui::text_width::UnicodeWidthStr;
+use crate::text_width::UnicodeWidthStr;
 use ratatui::{
     backend::{Backend, ClearType, CrosstermBackend, WindowSize},
     buffer::{Buffer, Cell, CellDiffOption},
@@ -61,7 +61,7 @@ impl<W: Write> HyperlinkBackend<W> {
         Rc::clone(&self.snapshot)
     }
 }
-pub(crate) fn marker_color(index: usize) -> Color {
+pub fn marker_color(index: usize) -> Color {
     let marker = (index + 1) as u32;
     Color::Rgb((marker >> 16) as u8, (marker >> 8) as u8, marker as u8)
 }
@@ -71,7 +71,7 @@ fn marker_index(color: Color) -> Option<usize> {
     };
     ((usize::from(r) << 16) | (usize::from(g) << 8) | usize::from(b)).checked_sub(1)
 }
-pub(crate) fn collect_regions(
+pub fn collect_regions(
     buffer: &Buffer,
     area: Rect,
     targets: &[Arc<str>],

@@ -18,6 +18,9 @@ pub mod selected_preview;
 pub mod terminal_guard;
 #[path = "ui/terminal_input.rs"]
 pub mod terminal_input;
+pub mod terminal_links;
+#[path = "ui/text_width.rs"]
+pub mod text_width;
 #[path = "ui/thread_patch.rs"]
 pub mod thread_patch;
 #[path = "presentation/time_text.rs"]
