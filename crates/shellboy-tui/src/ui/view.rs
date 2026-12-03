@@ -335,7 +335,7 @@ impl ThreadView {
         self.navigation.on_event(NavEvent::TailRequested);
     }
     pub(super) fn new(config: &Config, cwd: PathBuf) -> Self {
-        let config = &config.current();
+        let defaults = crate::tui_host::model_defaults(config);
         let mut live_work = super::live_work::LiveWorkView::default();
         live_work.set_language(config.ui.language);
         Self {
@@ -353,15 +353,11 @@ impl ThreadView {
             awaiting_human: Default::default(),
             thread_id: None,
             cwd,
-            connection: config.default_connection.clone(),
-            model: config.default_model.clone(),
+            connection: defaults.connection,
+            model: defaults.model,
             explicit_model: false,
             explicit_effort: false,
-            effort: config
-                .default_connection
-                .as_ref()
-                .and_then(|name| config.connections.get(name))
-                .and_then(|c| c.default_effort.clone()),
+            effort: defaults.effort,
             auto_compact_at: None,
             title: super::i18n::local!(config.ui.language, "新しい会話", "New conversation").into(),
             state: "idle".into(),

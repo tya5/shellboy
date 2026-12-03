@@ -4,7 +4,7 @@ use crate::{
     protocol::{ApiError, Command, ErrorCode},
 };
 use serde::de::DeserializeOwned;
-use shellboy_tui::host::Host;
+use shellboy_tui::host::{Host, ModelDefaults};
 use std::path::Path;
 
 pub(crate) struct Native;
@@ -44,7 +44,39 @@ pub(crate) fn operation_alias_help(
 }
 
 impl Host for Native {
+    type Config = crate::config::Config;
     type Error = ApiError;
+
+    fn model_defaults(config: &Self::Config) -> ModelDefaults {
+        let config = config.current();
+        let effort = config
+            .default_connection
+            .as_ref()
+            .and_then(|name| config.connections.get(name))
+            .and_then(|connection| connection.default_effort.clone());
+        ModelDefaults {
+            connection: config.default_connection,
+            model: config.default_model,
+            effort,
+        }
+    }
+
+    fn configured_connection(config: &Self::Config, name: Option<&str>) -> Option<String> {
+        let config = config.current();
+        let name = name.or(config.default_connection.as_deref())?;
+        config
+            .connections
+            .contains_key(name)
+            .then(|| name.to_owned())
+    }
+
+    fn context_threshold(config: &Self::Config, name: Option<&str>, thread: Option<u64>) -> u64 {
+        let config = config.current();
+        crate::config::auto_at_tokens_for(
+            thread,
+            name.and_then(|name| config.connections.get(name)),
+        )
+    }
     type OperationId = crate::shared::operations::OperationId;
 
     fn error(code: ErrorCode, message: &'static str) -> ApiError {
@@ -81,6 +113,25 @@ impl Host for Native {
     ) -> Result<T, ApiError> {
         crate::blocking_projection::work(work).await
     }
+}
+
+pub(crate) fn model_defaults(config: &crate::config::Config) -> ModelDefaults {
+    Native::model_defaults(config)
+}
+
+pub(crate) fn configured_connection(
+    config: &crate::config::Config,
+    name: Option<&str>,
+) -> Option<String> {
+    Native::configured_connection(config, name)
+}
+
+pub(crate) fn context_threshold(
+    config: &crate::config::Config,
+    name: Option<&str>,
+    thread: Option<u64>,
+) -> u64 {
+    Native::context_threshold(config, name, thread)
 }
 
 pub(crate) fn invalid_response() -> ApiError {
