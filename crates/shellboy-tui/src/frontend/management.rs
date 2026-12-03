@@ -1487,9 +1487,15 @@ mod content_filter_tests {
         let facts = crate::ui::test_host::FilterFacts::new(
             serde_json::json!("content_filter"),
             vec![
-                ("protected_material_code/filtered", serde_json::json!(true)),
-                ("protected_material_code/detected", serde_json::json!(true)),
-                ("protected_material_code/severity", serde_json::Value::Null),
+                (
+                    "protected_material_code/filtered",
+                    Some(serde_json::json!(true)),
+                ),
+                (
+                    "protected_material_code/detected",
+                    Some(serde_json::json!(true)),
+                ),
+                ("protected_material_code/severity", None),
             ],
         );
         for language in [UiLanguage::En, UiLanguage::Ja] {
