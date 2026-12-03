@@ -613,12 +613,13 @@ mod paired_message_tests {
             .spec()
             .field(FieldId::AutoCompactTargetPercent)
             .expect("thread set proactive target metadata");
-        let japanese = field_help_for(FieldId::AutoCompactTargetPercent, UiLanguage::Ja);
+        let text = field.field.help_text(OperationId::ThreadSet);
+        let japanese = text_for(text, UiLanguage::Ja);
         assert_eq!(japanese, field.field.help);
         assert!(japanese.contains("入力トークン閾値"));
         assert!(japanese.contains("要約出力の文字数比率ではありません"));
         assert!(japanese.contains("max_chars"));
-        let english = field_help_for(FieldId::AutoCompactTargetPercent, UiLanguage::En);
+        let english = text_for(text, UiLanguage::En);
         assert!(english.contains("input-token threshold"));
         assert!(english.contains("not a summary-output character ratio"));
         assert!(english.contains("max_chars"));
