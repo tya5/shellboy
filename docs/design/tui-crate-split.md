@@ -73,25 +73,32 @@ Additional approved sites (line anchors at `db85bea2ec`):
 Client shutdown returns a typed forced-drain result; composition creates the
 existing native error. No shutdown Host method is added.
 
-## First end-to-end proof
-
-After Unit 5, take just the production Thread List read vertically through the boundary: the selected profile's endpoint, native handshake, `thread.list`, typed `Page<ThreadSummary>`, and the existing browser state and row rendering. Start at `NativeBrowser::list` and `exact` in [frontend/browser.rs](../../src/frontend/browser.rs); discard the now-obsolete `embedded(&Control)` edge, not the browser's selected-ID behavior. Move the concrete native reader into the first `shellboy-tui` library slice and have the existing browser call it. Initially the in-tree browser can still own its state and renderer; those should not be promoted to public types just to extract this read. Move them with the UI once their internal dependency closure is ready. No parallel reader or public test entry point.
-
-Reuse the assertions from `independent_serve_browser_close_keeps_owner_until_explicit_shutdown` in [ui/threads.rs](../../src/ui/threads.rs). It currently starts two isolated `serve::run_prepared` tasks and draws through Ratatui. At the package integration boundary, launch the normal `serve` in a disposable profile, read and render synthetic rows through the production path, refresh exact IDs, and close the browser. A subsequent call must still reach that same owner instance. Preserve the separate-profile and wrong-profile assertions, without adding a mutation to the first read cut. The split is first proved when the reader compiles in a crate with only protocol and client as Shellboy dependencies, and this witness still passes together with the unchanged owner-side bounded-read tests. A hello-only crate, a mock transport, or a compile with no production caller does not prove the cut.
-
-## Target dependency graph
+## Cutover topology and proof
 
 ```text
-shellboy (binary + integration suites) -> shellboy-core, shellboy-tui, shellboy-client, shellboy-protocol
-shellboy-core (owner)                 -> shellboy-protocol, shellboy-client where needed
-shellboy-tui (ui/frontend/presentation) -> shellboy-protocol, shellboy-client
-shellboy-client (native IPC)          -> shellboy-protocol
-shellboy-protocol (wire contract)     -> no other Shellboy crate
+shellboy (one binary; Core and composition) -> shellboy-tui, shellboy-protocol
+shellboy-tui (UI, frontend, presentation)    -> shellboy-protocol
+shellboy-protocol (wire contract)           -> no workspace dependency
 ```
 
-The owner can also use the client library where [serve](../../src/serve.rs) or owner lifecycle helpers already call across IPC; that direction never imports TUI. The binary is the composition root, not a dependency of either library. `shellboy-tui` may use third-party terminal and runtime crates, but its only Shellboy dependencies are protocol and client. `shellboy-core` includes DB, execution, server, and owner lifecycle. This differs from treating the whole current `ipc` or `protocol` module as a leaf just because of its name.
+[`tui_client::run_attached`](../../src/tui_client.rs) composes the already
+handshaken endpoint, loaded configuration, clipboard, and command semaphore
+(32 permits) and calls the TUI's `run_client::<Native>`. The concrete
+[`tui_terminal::Native`](../../src/tui_terminal.rs) binding is Core's; the
+runner reads borrowed values at their original use sites. Core owns resource
+creation and the outer join; TUI owns scheduling, worker admission, receipt
+continuation, cancellation and update delivery. Core retains the existing
+`frontend::{ClipboardBackend, ClipboardFuture, activity, progress,
+wait_for_shutdown}` definitions. Quit is a client exit, not an owner stop.
 
-### Source inventory and edge owners
+Prove the split by compiling TUI tests with only its own dependencies and
+exercising real attached IPC from Core fixtures. Browser witnesses must cover
+selected-instance list and exact reads, rendered rows, browser close followed
+by a successful call to the same instance, then explicit owner shutdown.
+A mock transport, compile-only run, or test run with zero matching tests does
+not prove that behavior.
+
+### Historical source inventory and planned edge owners
 
 Inventory baseline: published `main` at `17374aee33b01edef86eb487804f74f166105f0e`. This snapshot has the Unit 4 archive slice but not the full cutover. Re-read this map at the Unit 5 tip; direct paths listed below are deletion gates or ownership decisions, not proof that they have already moved.
 
