@@ -143,9 +143,8 @@ pub(super) fn projected_provenance(
         }
     }
     if result.kind == "event" {
-        result.notification = super::notification::descriptor(connection, node_id)
-            .map_err(sql_error)?
-            .map(|value| value.into_descriptor());
+        result.notification =
+            super::notification::descriptor(connection, node_id).map_err(sql_error)?;
     }
     Ok(result)
 }

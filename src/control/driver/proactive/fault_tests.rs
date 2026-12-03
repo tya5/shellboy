@@ -1119,7 +1119,7 @@ async fn committed_selection_witness(control: &Control, thread: &str) -> StageWi
                 if let Some(semantic) = event.11.as_deref() {
                     let fact = crate::history::notification::decode(semantic)
                         .ok_or_else(||crate::storage::StorageError::Schema(format!("event {event_id} semantic fact is not accepted by the existing typed notification reader")))?;
-                    if event.4.as_deref()==Some("context_changed") && fact["kind"]=="turn_started"
+                    if event.4.as_deref()==Some("context_changed") && matches!(fact, crate::protocol::NotificationDescriptor::TurnStarted { .. })
                         && (!source["kind"].as_str().is_some_and(|kind|matches!(kind,"shellboy"|"human"))
                             || payload_ref["actor"]!=source
                             || payload_ref["change"]["run_id"].as_str().is_none()

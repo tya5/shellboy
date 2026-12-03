@@ -6,25 +6,6 @@ use crate::protocol::{
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::Value;
 
-/// This wrapper, not the public DTO's derive, is the strict admission boundary.
-#[allow(dead_code)]
-pub(super) struct ValidatedNotification(NotificationDescriptor);
-impl ValidatedNotification {
-    #[allow(dead_code)]
-    pub(super) fn into_descriptor(self) -> NotificationDescriptor {
-        self.0
-    }
-}
-#[allow(dead_code)]
-pub(super) fn descriptor(
-    db: &Connection,
-    node: &str,
-) -> rusqlite::Result<Option<ValidatedNotification>> {
-    Ok(snapshot(db, node)?
-        .and_then(|value| serde_json::from_value(value).ok())
-        .map(ValidatedNotification))
-}
-
 // Preserve duplicate-key evidence at every depth before building a JSON Value.
 struct UniqueJson(Value);
 impl<'de> serde::Deserialize<'de> for UniqueJson {
@@ -86,7 +67,10 @@ impl<'de> serde::Deserialize<'de> for UniqueJson {
     }
 }
 
-fn snapshot(db: &Connection, node: &str) -> rusqlite::Result<Option<Value>> {
+pub(super) fn descriptor(
+    db: &Connection,
+    node: &str,
+) -> rusqlite::Result<Option<NotificationDescriptor>> {
     let raw: Option<Option<String>> = db
         .query_row(
             "SELECT CASE WHEN octet_length(e.semantic_json)<=?2 THEN e.semantic_json
@@ -107,7 +91,7 @@ fn snapshot(db: &Connection, node: &str) -> rusqlite::Result<Option<Value>> {
     Ok(raw.flatten().as_deref().and_then(decode))
 }
 
-pub(crate) fn decode(raw: &str) -> Option<Value> {
+pub(crate) fn decode(raw: &str) -> Option<NotificationDescriptor> {
     if raw.len() > MAX_TURN_STARTED_SNAPSHOT_BYTES {
         return None;
     }
@@ -178,8 +162,7 @@ pub(crate) fn decode(raw: &str) -> Option<Value> {
         }
         _ => {}
     }
-    serde_json::from_value::<NotificationDescriptor>(value.clone()).ok()?;
-    Some(value)
+    serde_json::from_value(value).ok()
 }
 
 #[cfg(test)]
@@ -229,9 +212,9 @@ mod tests {
         };
         assert_eq!(objects(&fresh), objects(&upgraded));
         fresh.execute_batch("PRAGMA foreign_keys=ON; INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('creator','/synthetic','/synthetic','p','m','now'); INSERT INTO run(id,thread_id,state,created_at) VALUES('r','creator','completed','now'); INSERT INTO turn(id,thread_id,run_id,state,created_at) VALUES('t','creator','r','completed','now'); INSERT INTO event(id,kind,source_json,target_thread_id,payload_ref_json,semantic_json,created_at) VALUES('e','context_changed','{}','creator','{}','{\"kind\":\"turn_started\"}','now'); INSERT INTO node(id,turn_id,kind,created_at,payload_json,notification_event_id) VALUES('n','t','event','now','{}','e'); INSERT INTO delivery(event_id,recipient_id,state) VALUES('e','r','pending');").unwrap();
-        let original = snapshot(&fresh, "n").unwrap().unwrap();
+        let original = descriptor(&fresh, "n").unwrap().unwrap();
         fresh.execute("DELETE FROM delivery", []).unwrap();
-        assert_eq!(snapshot(&fresh, "n").unwrap(), Some(original));
+        assert_eq!(descriptor(&fresh, "n").unwrap(), Some(original));
         assert!(fresh.execute("DELETE FROM event WHERE id='e'", []).is_err());
         assert_eq!(
             fresh
@@ -277,12 +260,12 @@ mod tests {
     fn historical_snapshot_survives_delivery_absence_and_rejects_foreign_creator() {
         let db = Connection::open_in_memory().unwrap();
         db.execute_batch("CREATE TABLE node(id TEXT,kind TEXT,turn_id TEXT,notification_event_id TEXT); CREATE TABLE turn(id TEXT,thread_id TEXT); CREATE TABLE event(id TEXT,target_thread_id TEXT,semantic_json TEXT,kind TEXT); INSERT INTO turn VALUES('t','creator'); INSERT INTO event VALUES('e','creator','{\"kind\":\"turn_started\"}','context_changed'); INSERT INTO node VALUES('n','event','t','e');").unwrap();
-        assert!(snapshot(&db, "n").unwrap().is_some());
+        assert!(descriptor(&db, "n").unwrap().is_some());
         db.execute("UPDATE turn SET thread_id='foreign'", [])
             .unwrap();
-        assert!(snapshot(&db, "n").unwrap().is_none());
+        assert!(descriptor(&db, "n").unwrap().is_none());
         db.execute("UPDATE node SET notification_event_id=NULL", [])
             .unwrap();
-        assert!(snapshot(&db, "n").unwrap().is_none());
+        assert!(descriptor(&db, "n").unwrap().is_none());
     }
 }
