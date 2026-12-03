@@ -6,11 +6,7 @@ use crate::{
     protocol::{ApiError, ErrorCode},
     shared::{content_filter::ContentFilterFacts, startup::UiLanguage},
 };
-use shellboy_tui::{
-    action_channel::ActionStream,
-    pending_updates::{UpdateTarget, update},
-    ui_update::UiUpdate,
-};
+use shellboy_tui::{action_channel::ActionStream, pending_updates::update, ui_update::UiUpdate};
 use std::{future::Future, pin::Pin, sync::mpsc::SyncSender, time::Duration};
 use tokio_util::sync::CancellationToken;
 
@@ -54,26 +50,7 @@ pub async fn wait_for_shutdown<F: Future<Output = Result<(), ApiError>>>(
     grace: Duration,
     shutdown: F,
 ) -> Result<(), ApiError> {
-    wait_for_shutdown_updates(actions, updates, grace, shutdown).await
-}
-async fn wait_for_shutdown_updates<F: Future<Output = Result<(), ApiError>>>(
-    actions: &mut impl ActionStream<crate::client_operation::ClientOperation>,
-    updates: &(impl UpdateTarget<ApiError, ContentFilterFacts> + ?Sized),
-    grace: Duration,
-    shutdown: F,
-) -> Result<(), ApiError> {
-    wait_for_shutdown_updates_localized(actions, updates, grace, shutdown, UiLanguage::En).await
-}
-pub(crate) async fn wait_for_shutdown_updates_localized<
-    F: Future<Output = Result<(), ApiError>>,
->(
-    actions: &mut impl ActionStream<crate::client_operation::ClientOperation>,
-    updates: &(impl UpdateTarget<ApiError, ContentFilterFacts> + ?Sized),
-    grace: Duration,
-    shutdown: F,
-    language: UiLanguage,
-) -> Result<(), ApiError> {
-    shellboy_tui::lifecycle::wait_for_shutdown(actions, updates, grace, shutdown, language)
+    shellboy_tui::lifecycle::wait_for_shutdown(actions, updates, grace, shutdown, UiLanguage::En)
         .await
         .map_err(|message| {
             ApiError::new(ErrorCode::InvalidState, message)

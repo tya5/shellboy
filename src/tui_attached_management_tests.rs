@@ -104,7 +104,7 @@ fn admission_error(
 ) -> crate::protocol::ApiError {
     match admission {
         Err(error) => error,
-        Ok(admission) => admission.result.err().expect("admission failure").error,
+        Ok(admission) => admission.result.expect_err("admission failure").error,
     }
 }
 
@@ -1177,8 +1177,7 @@ mod deletion_policy_tests {
         let error = client
             .call::<serde_json::Value>(Command::ThreadDelete(args))
             .await
-            .err()
-            .expect("delete must fail");
+            .expect_err("delete must fail");
         assert_eq!(error.code, ErrorCode::SaveFailed);
         let refused = client
             .call::<crate::protocol::DraftState>(draft_get())

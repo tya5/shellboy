@@ -11,27 +11,30 @@
 
 The client scheduler owns timing, worker admission, cancellation, and update delivery. Core's `tui_terminal::Native` owns selected-instance IPC, command/receipt policy, native resources, and error construction. Its methods do not expose an owner, wire envelope, or a configuration type to the scheduler.
 
-| Method | Owner | Inputs | Outputs |
-| --- | --- | --- | --- |
-| `record_client_send` | Core diagnostics | Existing diagnostic resource, submission identity, milestone, optional Thread and result payload | Best-effort structural send event; does not imply durability. |
-| `record_client_drain` | Core diagnostics | Existing diagnostic resource, stage, end flag and elapsed milliseconds | Best-effort frontend shutdown observation. |
-| `record_client_lineage` | Core diagnostics | Existing diagnostic resource and typed lineage observation | Existing thresholded slow-query diagnostic; no lineage text. |
-| `file_prepare_timeout_ms` | Core configuration | Borrowed configuration at the existing worker admission site | Existing timeout in milliseconds. |
-| `copy_backend` | Core configuration | Borrowed configuration at the existing copy admission site | Existing backend choice, carried opaquely to the worker. |
-| `capture_clipboard_png` | Core clipboard and bounded presentation work | Borrowed composition-owned clipboard, timeout and cancellation token | Encoded PNG or native error; the scheduler retains its clipboard worker permit. |
-| `copy_clipboard` | Core clipboard | Borrowed composition-owned clipboard, text, backend choice, size bound, timeout and cancellation token | `None` for native copy, `Some(bytes)` for the existing terminal request, or native error. |
-| `save_draft` | Core draft persistence | Selected endpoint, Thread ID, owned draft, anchor and follow-tail bit | Accepted flag and optional typed anchor refusal, or native error; checks the restored-source fence. |
-| `draft_save_consumed` | Core draft receipt policy | Borrowed native save error | Whether a committed send consumed this exact draft revision, so autosave neither resurrects it nor replaces its refusal. |
-| `upload_draft_image` | Core pin transport | Selected endpoint, draft ID and encoded image bytes | Existing attachment on commit, or native error; preserves begin/append/commit. |
-| `release_draft_image` | Core pin transport | Selected endpoint, draft and attachment IDs | Release result, or native error. |
-| `copy_choices` | Core canonical copy reader | Selected endpoint, language and node ID | Existing bounded `CopyOffer` or native error. |
-| `copy_text` | Core canonical copy reader | Selected endpoint, language, node ID, optional block and expected hash | Canonical copy bytes as text, or native error. |
-| `submit_announced` | Core IPC and receipt admission | Selected directory and instance, typed command, operation-ID callback | Existing result payload or native error; callback runs before send and does not imply acceptance. |
-| `check_compose_connection` | Core selected-instance IPC | Selected endpoint | Whether the existing empty-reconciliation status request succeeded, or native error. |
-| `compose_receipt` | Core receipt policy | Selected endpoint and exact operation ID | Typed success (with the attachment ID when committed), typed failure, or an unavailable/unconfirmed error. No receipt payload or envelope leaves Core. |
-| `unknown_compose_operation` | Core error policy | Borrowed native error | Borrowed exact operation ID only when the error carries an uncertain result and a receipt lookup. |
-| `compose_transport_error` | Core error policy | Borrowed native error | Whether the compose path must stop using that connection. |
-| `read_program_status` | Core selected-owner status reader | Selected directory and instance, selected Thread, session cutoff, viewed Run identities | Existing typed `program_status::Snapshot`, or native error. No status envelope or change to page bounds. |
+Here `runner` refers to `crates/shellboy-tui/src/frontend/mod.rs` at Unit 4
+`3c0cae1f2c9fb0e0ffa491269639f1ce521047c4`.
+
+| Method | Owner | Inputs | Outputs  Replaces (Unit 4) | Production callers |
+| --- | --- | --- | --- | --- | --- |
+| `record_client_send` | Core diagnostics | Existing diagnostic resource, submission identity, milestone, optional Thread and result payload | Best-effort structural send event; does not imply durability. | runner:279 | `submit_announced` (three submission milestones) |
+| `record_client_drain` | Core diagnostics | Existing diagnostic resource, stage, end flag and elapsed milliseconds | Best-effort frontend shutdown observation. | runner:3350 | the client drain stage recorder |
+| `record_client_lineage` | Core diagnostics | Existing diagnostic resource and typed lineage observation | Existing thresholded slow-query diagnostic; no lineage text. | `frontend/view_read.rs:44` | `view_read` slow-lineage observation |
+| `file_prepare_timeout_ms` | Core configuration | Borrowed configuration at the existing worker admission site | Existing timeout in milliseconds. | runner:2404, :2626, :2678 | image paste and both clipboard-copy admissions |
+| `copy_backend` | Core configuration | Borrowed configuration at the existing copy admission site | Existing backend choice, carried opaquely to the worker. | runner:2625, :2677 | both clipboard-copy admissions |
+| `capture_clipboard_png` | Core clipboard and bounded presentation work | Borrowed composition-owned clipboard, timeout and cancellation token | Encoded PNG or native error; the scheduler retains its clipboard worker permit. | runner:2409 | clipboard image paste worker |
+| `copy_clipboard` | Core clipboard | Borrowed composition-owned clipboard, text, backend choice, size bound, timeout and cancellation token | `None` for native copy, `Some(bytes)` for the existing terminal request, or native error. | runner:2633, :2688 | direct text and canonical source copy workers |
+| `save_draft` | Core draft persistence | Selected endpoint, Thread ID, owned draft, anchor and follow-tail bit | Accepted flag and optional typed anchor refusal, or native error; checks the restored-source fence. | runner:3709; `frontend/draft_saver.rs:47` | autosave worker |
+| `draft_save_consumed` | Core draft receipt policy | Borrowed native save error | Whether a committed send consumed this exact draft revision, so autosave neither resurrects it nor replaces its refusal. | `frontend/draft_saver.rs:50` | autosave worker after native refusal |
+| `upload_draft_image` | Core pin transport | Selected endpoint, draft ID and encoded image bytes | Existing attachment on commit, or native error; preserves begin/append/commit. | runner:2411 | clipboard image paste worker |
+| `release_draft_image` | Core pin transport | Selected endpoint, draft and attachment IDs | Release result, or native error. | runner:828 | draft-image release dispatch |
+| `copy_choices` | Core canonical copy reader | Selected endpoint, language and node ID | Existing bounded `CopyOffer` or native error. | runner:2447 | copy offer worker |
+| `copy_text` | Core canonical copy reader | Selected endpoint, language, node ID, optional block and expected hash | Canonical copy bytes as text, or native error. | runner:2685 | canonical source copy worker |
+| `submit_announced` | Core IPC and receipt admission | Selected directory and instance, typed command, operation-ID callback | Existing result payload or native error; callback runs before send and does not imply acceptance. | runner:3626 | shared send submission worker |
+| `check_compose_connection` | Core selected-instance IPC | Selected endpoint | Whether the existing empty-reconciliation status request succeeded, or native error. | runner:3506 | `reconcile_compose` with no uncertain operations |
+| `compose_receipt` | Core receipt policy | Selected endpoint and exact operation ID | Typed success (with the attachment ID when committed), typed failure, or an unavailable/unconfirmed error. No receipt payload or envelope leaves Core. | runner:3551 | `reconcile_compose` after exact-submission lookup |
+| `unknown_compose_operation` | Core error policy | Borrowed native error | Borrowed exact operation ID only when the error carries an uncertain result and a receipt lookup. | runner:3463 | draft restore, autosave, paste, send receipt, edit receipt and disconnect notice |
+| `compose_transport_error` | Core error policy | Borrowed native error | Whether the compose path must stop using that connection. | runner:3473 | draft saver and autosave, send and edit completion |
+| `read_program_status` | Core selected-owner status reader | Selected directory and instance, selected Thread, session cutoff, viewed Run identities | Existing typed `program_status::Snapshot`, or native error. No status envelope or change to page bounds. | runner:946; `frontend/program_status.rs` | session program-status worker |
 
 ### Approved Unit 5 cutover call sites
 
@@ -72,6 +75,70 @@ Additional approved sites (line anchors at `db85bea2ec`):
 
 Client shutdown returns a typed forced-drain result; composition creates the
 existing native error. No shutdown Host method is added.
+
+### Existing Host methods retained from Unit 4
+
+These methods already existed at Unit 4. The line numbers refer to the Unit 4
+`crates/shellboy-tui/src/host.rs`; no second binding or call path is introduced.
+Caller paths are relative to `crates/shellboy-tui/src`.
+
+| Host method | Decision owner | Inputs | Outputs | Unit 4 declaration | Production callers |
+| --- | --- | --- | --- | --- | --- |
+| `ask_slash` | Core command parsing | Slash argument | Typed ask Command or parse diagnostic | `:117` | `ui/mod.rs` |
+| `attempt_input_bytes` | Core archive validation | Saved request text | Validated total and all 13 ordered category byte counts, or no measurement | `:99` | `ui/details.rs` |
+| `awaiting_human_rows` | Core config | Borrowed live config | Awaiting-human row limit | `:66` | `ui/held_input.rs`, `ui/mod.rs` |
+| `bell_enabled` | Core config | Borrowed live config | Bell enabled | `:77` | `frontend/mod.rs`, `ui/mod.rs` |
+| `body_cache_bytes` | Core config | Borrowed live config | Body-cache byte bound | `:72` | `frontend/mod.rs`, `ui/history_interaction.rs`, `ui/mod.rs` |
+| `build_form` | Core command builders | Builder and borrowed form input | Typed Command or client operation, or validation feedback | `:30` | `ui/operations.rs` |
+| `clean_redraw` | Core config | Borrowed live config | Clean redraw setting | `:74` | `ui/redraw.rs` |
+| `client_confirmation` | Core client operation policy | Operation and language | Optional confirmation facts | `:34` | `ui/mod.rs`, `ui/operations.rs` |
+| `config_check` | Core CLI builder | None | Typed config-check client operation | `:113` | `ui/mod.rs` |
+| `config_paths` | Core config | Borrowed live config | Borrowed explicit/resolved config paths | `:86` | `ui/chrome.rs` |
+| `config_slash` | Core config command policy | Slash argument | Typed action or parse diagnostic | `:112` | `ui/mod.rs` |
+| `configured_connection` | Core config | Borrowed config and optional connection name | Existing connection selection | `:88` | `ui/mod.rs`, `ui/models.rs` |
+| `context_threshold` | Core config | Borrowed config and optional connection name and Thread threshold | Resolved context threshold | `:89` | `ui/mod.rs` |
+| `decode_draft_text` | Core draft decoding | Text and owned attachment facts | Decoded draft text or diagnostic | `:58` | `ui/mod.rs` |
+| `deletion_error_bytes` | Core native error policy | Borrowed native error | Retained bytes for deletion error | `:108` | `ui/thread_deletion.rs` |
+| `deletion_uncertain` | Core native error policy | Borrowed native error | Uncertain deletion bit | `:105` | `ui/thread_deletion.rs` |
+| `describe_calls` | Core config | Borrowed live config | Call description enabled | `:63` | `ui/mod.rs` |
+| `detect_palette` | Core startup preferences | Configured palette mode | Detected terminal palette | `:57` | `ui/mod.rs`, `startup/terminal.rs` (Core) |
+| `draft_bytes` | Core config | Borrowed live config | Draft byte bound | `:71` | `frontend/mod.rs`, `ui/composer.rs`, `ui/mod.rs` |
+| `error` | Core native error policy | Code and static message | Native error | `:110` | `frontend/display_header.rs`, `frontend/draft_saver.rs`, `frontend/history_reader.rs`, `frontend/management.rs`, `frontend/message_queue.rs`, `frontend/mod.rs`, `frontend/received.rs`, `frontend/refresh.rs`, `frontend/view_read.rs`, `frontend/watch_action.rs`, `frontend/watch_page.rs`, `input_recall.rs`, `selected_browser.rs`, `selected_history.rs`, `selected_lineage.rs`, `selected_preview.rs`, `ui/mod.rs` |
+| `error_code` | Core native error policy | Borrowed native error | Typed error code | `:102` | `frontend/draft_saver.rs`, `frontend/history_reader.rs`, `frontend/management.rs`, `frontend/mod.rs`, `ui/mod.rs`, `ui/thread_deletion.rs` |
+| `error_details` | Core native error policy | Borrowed native error | Existing display details | `:100` | `ui/history_interaction.rs` |
+| `error_message` | Core native error policy | Borrowed native error | Borrowed error message | `:101` | `frontend/history_reader.rs`, `frontend/management.rs`, `frontend/mod.rs`, `frontend/watch_read.rs`, `ui/mod.rs`, `ui/thread_deletion.rs` |
+| `filter_reason` | Core saved filter facts | Borrowed filter facts | Borrowed optional reason | `:92` | `frontend/management.rs`, `ui/presentation.rs` |
+| `filter_retained_bytes` | Core saved filter facts | Borrowed filter facts | Retained bytes | `:91` | `ui/view.rs` |
+| `filter_verdicts` | Core saved filter facts | Borrowed filter facts | Ordered borrowed verdict labels and optional verdict values | `:93` | `frontend/management.rs`, `ui/presentation.rs` |
+| `form_condition` | Core catalogue | Borrowed typed Wait conditions | Typed condition metadata | `:43` | `ui/operations.rs` |
+| `form_definition` | Core catalogue | Operation kind | Static form definition and builder | `:26` | `ui/operations.rs` |
+| `form_metadata` | Core catalogue | Operation kind and borrowed selected-field input | Selected-field and operation metadata | `:38` | `ui/operations.rs` |
+| `held_input_rows` | Core config | Borrowed live config | Held-input row limit | `:65` | `ui/held_input.rs`, `ui/mod.rs` |
+| `help_cache_limits` | Core config | Borrowed live config | Four existing cache limits | `:69` | `ui/help.rs` |
+| `is_content_filter` | Core saved filter facts | Borrowed filter facts | Content filter verdict | `:96` | `frontend/management.rs`, `ui/presentation.rs` |
+| `json_retained_bytes` | Core native retained-value accounting | Borrowed JSON value | Retained bytes | `:106` | `ui/thread_deletion.rs`, `ui/threads.rs` |
+| `keyboard` | Core config | Borrowed live config | Borrowed keyboard protocol and bindings | `:54` | `ui/chrome.rs`, `ui/help.rs`, `ui/mod.rs` |
+| `language` | Core config | Borrowed live config | Typed language | `:56` | `frontend/mod.rs`, `frontend/refresh.rs`, `ui/awaiting_human.rs`, `ui/branches.rs`, `ui/chrome.rs`, `ui/code_copy.rs`, `ui/help.rs`, `ui/history_interaction.rs`, `ui/live_work.rs`, `ui/message_queue.rs`, `ui/mod.rs`, `ui/models.rs`, `ui/overlay.rs`, `ui/rewind.rs`, `ui/thread_deletion.rs` |
+| `layout_cache_bytes` | Core config | Borrowed live config | Layout-cache byte bound | `:73` | `ui/mod.rs` |
+| `live_work_rows` | Core config | Borrowed live config | Live-work row limit | `:64` | `ui/live_work.rs`, `ui/mod.rs` |
+| `max_fps` | Core config | Borrowed live config | Frame-rate limit | `:75` | `frontend/mod.rs`, `ui/mod.rs` |
+| `model_defaults` | Core config | Borrowed live config | Existing typed model defaults | `:87` | `ui/mod.rs` |
+| `motion_enabled` | Core config | Borrowed live config | Motion enabled | `:76` | `ui/mod.rs` |
+| `operation_notice_error_bytes` | Core native error policy | Borrowed native error | Retained bytes for operation notice error | `:107` | `ui/view.rs` |
+| `palette_mode` | Core config | Borrowed live config | Typed palette mode | `:62` | `ui/mod.rs` |
+| `paste_fold_chars` | Core config | Borrowed live config | Paste-fold character threshold | `:67` | `ui/composer.rs`, `ui/mod.rs` |
+| `paste_fold_lines` | Core config | Borrowed live config | Paste-fold line threshold | `:68` | `ui/composer.rs`, `ui/mod.rs` |
+| `program_status_enabled` | Core config | Borrowed live config | Ordinary program-status enabled | `:79` | `ui/mod.rs` |
+| `program_status_forced` | Core config | Borrowed live config | Forced program-status enabled | `:80` | `frontend/mod.rs`, `ui/mod.rs` |
+| `projection_work` | Core bounded executor | Owned projection closure | Existing bounded result or native error | `:126` | `frontend/browser.rs`, `frontend/display_header.rs`, `frontend/history_reader.rs`, `frontend/mod.rs`, `frontend/received/list.rs`, `frontend/refresh.rs`, `frontend/streaming.rs`, `frontend/streams.rs`, `selected_browser.rs` |
+| `record_terminal_width` | Core diagnostics | Diagnostics and optional width | Best-effort width observation | `:52` | `ui/mod.rs` |
+| `record_ui_history` | Core diagnostics | Diagnostics, typed trace and optional Thread ID | Best-effort History trace | `:47` | `ui/mod.rs` |
+| `scheduled_work_slash` | Core command parsing | Slash text | Typed scheduled-work Command or parse diagnostic | `:118` | `ui/mod.rs` |
+| `slash_path` | Core path parsing | Argument and cwd | Resolved path and command input or path diagnostic | `:114` | `ui/mod.rs` |
+| `stored_recovery_message` | Core saved recovery policy | Saved reason | Optional recovered reason | `:103` | `ui/view.rs` |
+| `thread_details_label` | Core catalogue | Language | Thread details operation label | `:70` | `ui/help.rs` |
+| `unknown_archive` | Core native error policy | Borrowed native error | Uncertain-archive fact and optional borrowed receipt ID | `:104` | `ui/threads.rs` |
+| `welcome_setup` | Core configuration/setup policy | Borrowed config, connection and model | Typed setup report and existing notice | `:81` | `ui/chrome.rs`, `ui/mod.rs` |
 
 ## Cutover topology and proof
 

@@ -90,10 +90,12 @@ async fn post_commit_projection<T, E>(
     }
 }
 
+type SavedProjection<E, F> = Option<Result<Box<UiUpdate<E, F>>, E>>;
+
 /// Install the saved projection, or fall back to the pending mark and report why.
 async fn saved_projection<H: Host>(
     updates: &(impl UpdateTarget<H::Error, H::ContentFilterFacts> + ?Sized),
-    projection: Option<Result<Box<UiUpdate<H::Error, H::ContentFilterFacts>>, H::Error>>,
+    projection: SavedProjection<H::Error, H::ContentFilterFacts>,
     thread: Option<String>,
     draft_id: String,
     revision: u64,
@@ -279,7 +281,7 @@ enum BackgroundResult<E, F> {
     },
     Sent {
         generation: u64,
-        projection: Option<Result<Box<UiUpdate<E, F>>, E>>,
+        projection: SavedProjection<E, F>,
         draft_id: String,
         revision: u64,
         attachments: HashSet<String>,
