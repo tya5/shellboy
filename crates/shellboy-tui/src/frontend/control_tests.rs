@@ -1929,8 +1929,6 @@ async fn changed_refreshes_a_pinned_tool_outside_the_latest_fifty_nodes_without_
     finish_bridge(bridge, &incoming).await;
 }
 
-mod thread_settings;
-
 struct UnusedClipboard;
 impl super::ClipboardBackend for UnusedClipboard {
     fn capture(
