@@ -1,42 +1,72 @@
 //! The installed executable carries its guide catalogue and needs no owner/config.
 use serde_json::Value;
+use std::path::Path;
 
-fn call(root: &std::path::Path, words: &[&str]) -> (bool, Value) {
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_shellboy"))
-        .current_dir(root)
+async fn run_docs_argv(
+    cwd: &Path,
+    argv: impl IntoIterator<Item = impl AsRef<std::ffi::OsStr>>,
+) -> (bool, Value) {
+    let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_shellboy"))
+        .kill_on_drop(true)
+        .current_dir(cwd)
         .env_clear()
-        .arg("--config")
-        .arg(root.join("missing.toml"))
-        .arg("--data-dir")
-        .arg(root.join("uncreated"))
-        .args(words)
+        .args(argv)
         .output()
+        .await
         .unwrap();
     assert!(
         output.stderr.is_empty(),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    (
-        output.status.success(),
-        serde_json::from_slice(&output.stdout).unwrap(),
-    )
+    let value = serde_json::from_slice(&output.stdout)
+        .unwrap_or_else(|error| panic!("{error}: {}", String::from_utf8_lossy(&output.stdout)));
+    (output.status.success(), value)
 }
 
-#[test]
-fn docs_search_ref_opens_the_matching_section() {
+pub(super) async fn docs(root: &Path, data: &Path, args: &[&str]) -> (bool, Value) {
+    docs_with_globals(root, data, &[], args).await
+}
+
+async fn docs_with_globals(
+    root: &Path,
+    data: &Path,
+    globals: &[&str],
+    args: &[&str],
+) -> (bool, Value) {
+    use std::ffi::OsStr;
+    let config = root.join("missing.toml");
+    let argv = [
+        OsStr::new("--config"),
+        config.as_os_str(),
+        OsStr::new("--data-dir"),
+        data.as_os_str(),
+    ]
+    .into_iter()
+    .chain(globals.iter().map(OsStr::new))
+    .chain([OsStr::new("docs")])
+    .chain(args.iter().map(OsStr::new));
+    run_docs_argv(root, argv).await
+}
+
+async fn offline_docs(root: &Path, args: &[&str]) -> (bool, Value) {
+    docs(root, &root.join("uncreated"), args).await
+}
+
+#[tokio::test]
+async fn docs_search_ref_opens_the_matching_section() {
     let root = tempfile::tempdir().unwrap();
-    let (ok, hits) = call(
+    let (ok, hits) = offline_docs(
         root.path(),
         &[
-            "docs",
             "search",
             "--parent",
             "shellboy/user-guide",
             "--query",
             r#""schedule add""#,
         ],
-    );
+    )
+    .await;
     assert!(ok, "{hits}");
     let hit = &hits["result"]["items"][0];
     assert!(
@@ -45,166 +75,157 @@ fn docs_search_ref_opens_the_matching_section() {
             .unwrap()
             .starts_with("docs:shellboy/user-guide#")
     );
-    assert_advertised_docs_read(root.path(), hit, "schedule add");
+    assert_advertised_docs_read(root.path(), hit, "schedule add").await;
 }
 
-#[test]
-fn registered_docs_hit_opens_with_the_selected_config() {
-    registered_docs_reader(std::path::Path::new("selected.toml"));
+#[tokio::test]
+async fn registered_docs_hit_opens_with_the_selected_owner() {
+    registered_docs_reader(Path::new("data")).await;
 }
 
 #[cfg(target_os = "linux")]
-#[test]
-fn native_config_path_preserves_the_docs_hit_when_argv_cannot_represent_it() {
+#[tokio::test]
+async fn native_data_path_preserves_the_docs_hit_when_argv_cannot_represent_it() {
     use std::os::unix::ffi::OsStrExt;
-    registered_docs_reader(std::path::Path::new(std::ffi::OsStr::from_bytes(
-        b"native-\xff.toml",
-    )));
+    registered_docs_reader(Path::new(std::ffi::OsStr::from_bytes(b"native-\xff"))).await;
 }
 
-fn registered_docs_reader(config: &std::path::Path) {
+async fn with_docs_owner(root: &Path, data: &Path, witness: impl Future<Output = ()>) {
+    use shellboy::{app::DataOwner, control::Control, ipc::LocalServer};
+    crate::test_watchdog::watchdog("Docs CLI with a registry owner", async {
+        let config = root.join("owner.toml");
+        std::fs::write(&config, "").unwrap();
+        let owner = DataOwner::start(Some(config), Some(data.into()), root.into())
+            .await
+            .unwrap();
+        let control = Control::new(&owner, root.into());
+        control.start().await.unwrap();
+        let (tx, rx) = tokio::sync::mpsc::channel(8);
+        let server = LocalServer::bind(&owner, tx).await.unwrap();
+        let serving = tokio::spawn(async move { control.serve(rx).await });
+        witness.await;
+        server.shutdown().await.unwrap();
+        serving.await.unwrap();
+        owner.shutdown().await.unwrap();
+    })
+    .await
+    .unwrap();
+}
+
+async fn register_guides(root: &Path, data: &Path) {
+    let (ok, value) = docs(
+        root,
+        data,
+        &["source", "add", "--name", "local", "--path", "guides"],
+    )
+    .await;
+    assert!(ok, "{value}");
+}
+
+async fn registered_docs_reader(data_name: &Path) {
     let root = tempfile::tempdir().unwrap();
-    let guides = root.path().join("guides");
+    let root = root.path();
+    let data = root.join(data_name);
+    let guides = root.join("guides");
     std::fs::create_dir(&guides).unwrap();
     std::fs::write(
         guides.join("guide.md"),
         "# Guide\n\n## Reading\n\nregistered-reader-witness\n",
     )
     .unwrap();
-    let elsewhere = root.path().join("elsewhere");
+    let elsewhere = root.join("elsewhere");
     std::fs::create_dir(&elsewhere).unwrap();
-    let run = |config: &std::path::Path, args: &[&str]| {
-        let output = std::process::Command::new(env!("CARGO_BIN_EXE_shellboy"))
-            .current_dir(root.path())
-            .env_clear()
-            .arg("--config")
-            .arg(config)
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-        serde_json::from_slice::<Value>(&output.stdout).unwrap()
-    };
-    let writable = std::path::Path::new("selected.toml");
-    run(
-        writable,
-        &[
-            "docs", "source", "add", "--name", "local", "--path", "guides",
-        ],
-    );
-    if config != writable {
-        std::fs::rename(root.path().join(writable), root.path().join(config)).unwrap();
-    }
-    let hits = run(
-        config,
-        &[
-            "docs",
-            "search",
-            "--source",
-            "local",
-            "--query",
-            "registered-reader-witness",
-        ],
-    );
-    let hit = &hits["result"]["items"][0];
-    assert_eq!(hit["id"], "local/guide.md");
-    if config.to_str().is_some() {
-        assert_advertised_docs_read(&elsewhere, hit, "registered-reader-witness");
-    } else {
-        assert_eq!(hit["owner_read"]["unavailable"], "config_path_not_unicode");
-        assert!(hit["owner_read"].get("args").is_none());
-        let got = run(
-            config,
+    with_docs_owner(root, &data, async {
+        register_guides(root, &data).await;
+        let (ok, hits) = docs(
+            root,
+            &data,
             &[
-                "docs",
-                "get",
-                "--id",
-                "local/guide.md",
-                "--section",
-                "reading",
+                "search",
+                "--source",
+                "local",
+                "--query",
+                "registered-reader-witness",
             ],
-        );
-        assert_eq!(got["result"]["fingerprint"], hit["indexed_fingerprint"]);
-        assert!(
-            got["result"]["text"]
-                .as_str()
-                .unwrap()
-                .contains("registered-reader-witness")
-        );
-    }
+        )
+        .await;
+        assert!(ok, "{hits}");
+        let hit = &hits["result"]["items"][0];
+        assert_eq!(hit["id"], "local/guide.md");
+        if data_name.to_str().is_some() {
+            assert_advertised_docs_read(&elsewhere, hit, "registered-reader-witness").await;
+        } else {
+            assert_eq!(hit["owner_read"]["unavailable"], "data_dir_not_unicode");
+            assert!(hit["owner_read"].get("args").is_none());
+            let (ok, got) = docs(
+                root,
+                &data,
+                &["get", "--id", "local/guide.md", "--section", "reading"],
+            )
+            .await;
+            assert!(ok, "{got}");
+            assert_eq!(got["result"]["fingerprint"], hit["indexed_fingerprint"]);
+            assert!(
+                got["result"]["text"]
+                    .as_str()
+                    .unwrap()
+                    .contains("registered-reader-witness")
+            );
+        }
+    })
+    .await;
 }
 
-fn assert_advertised_docs_read(cwd: &std::path::Path, hit: &Value, expected: &str) {
+async fn assert_advertised_docs_read(cwd: &Path, hit: &Value, expected: &str) {
     assert_eq!(hit["owner_read"]["program"], "shellboy");
     let args = hit["owner_read"]["args"].as_array().unwrap();
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_shellboy"))
-        .current_dir(cwd)
-        .env_clear()
-        .args(args.iter().map(|arg| arg.as_str().unwrap()))
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stdout)
-    );
-    assert!(
-        output.stderr.is_empty(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let body: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let (ok, body) = run_docs_argv(cwd, args.iter().map(|arg| arg.as_str().unwrap())).await;
+    assert!(ok, "{body}");
     assert_eq!(body["result"]["fingerprint"], hit["indexed_fingerprint"]);
     assert!(body["result"]["text"].as_str().unwrap().contains(expected));
 }
 
-#[test]
-fn binary_guides_are_offline_and_independent_of_configuration_and_cwd() {
+#[tokio::test]
+async fn binary_guides_are_offline_and_independent_of_configuration_and_cwd() {
     let root = tempfile::tempdir().unwrap();
     for args in [
-        vec!["docs", "list"],
-        vec!["docs", "get", "--id", "shellboy/shell"],
-        vec!["docs", "search", "--query", "background"],
+        vec!["list"],
+        vec!["get", "--id", "shellboy/shell"],
+        vec!["search", "--query", "background"],
     ] {
-        let (success, value) = call(root.path(), &args);
+        let (success, value) = offline_docs(root.path(), &args).await;
         assert!(success && value["ok"] == true, "{value}");
-        if args.get(1) == Some(&"search") {
+        if args.first() == Some(&"search") {
             assert!(!value["result"]["items"].as_array().unwrap().is_empty());
         }
     }
     assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 0);
 }
 
-#[test]
-fn local_docs_accepts_operation_ids_without_an_owner() {
+#[tokio::test]
+async fn local_docs_accepts_operation_ids_without_an_owner() {
     let root = tempfile::tempdir().unwrap();
-    let (success, value) = call(root.path(), &["--operation-id", "x:y", "docs", "list"]);
+    let (success, value) = docs_with_globals(
+        root.path(),
+        &root.path().join("uncreated"),
+        &["--operation-id", "x:y"],
+        &["list"],
+    )
+    .await;
     assert!(success && value["ok"] == true);
     assert!(value.get("operation_id").is_none());
-    let (success, value) = call(root.path(), &["docs", "get", "--id", "missing"]);
+    let (success, value) = offline_docs(root.path(), &["get", "--id", "missing"]).await;
     assert!(!success && value["ok"] == false);
     assert!(!root.path().join("uncreated").exists());
 }
 
-#[test]
-fn document_pages_omit_terminal_cursor_and_follow_real_continuations_offline() {
+#[tokio::test]
+async fn document_pages_omit_terminal_cursor_and_follow_real_continuations_offline() {
     let root = tempfile::tempdir().unwrap();
     for words in [
-        vec!["docs", "list", "--parent", "shellboy", "--limit", "2"],
-        vec![
-            "docs",
-            "get",
-            "--id",
-            "shellboy/shell",
-            "--limit-bytes",
-            "512",
-        ],
-        vec!["docs", "search", "--query", "subagent", "--limit", "2"],
+        vec!["list", "--parent", "shellboy", "--limit", "2"],
+        vec!["get", "--id", "shellboy/shell", "--limit-bytes", "512"],
+        vec!["search", "--query", "subagent", "--limit", "2"],
     ] {
         let mut cursor: Option<String> = None;
         let mut pages = 0;
@@ -214,7 +235,7 @@ fn document_pages_omit_terminal_cursor_and_follow_real_continuations_offline() {
             if let Some(value) = &cursor {
                 args.extend(["--cursor", value]);
             }
-            let (success, page) = call(root.path(), &args);
+            let (success, page) = offline_docs(root.path(), &args).await;
             assert!(success && page["ok"] == true, "{page}");
             let result = page["result"].as_object().unwrap();
             if let Some(items) = result.get("items").and_then(Value::as_array) {
@@ -232,23 +253,19 @@ fn document_pages_omit_terminal_cursor_and_follow_real_continuations_offline() {
         }
         assert!(pages > 1, "fixture must exercise a real continuation");
     }
-    let (success, empty) = call(
+    let (success, empty) = offline_docs(
         root.path(),
-        &[
-            "docs",
-            "search",
-            "--query",
-            "SHELLBOY_NO_SUCH_GUIDE_MATCH_87654321",
-        ],
-    );
+        &["search", "--query", "SHELLBOY_NO_SUCH_GUIDE_MATCH_87654321"],
+    )
+    .await;
     assert!(success);
     assert!(empty["result"]["items"].as_array().unwrap().is_empty());
     assert!(empty["result"].get("next_cursor").is_none());
     assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 0);
 }
 
-#[test]
-fn protocol_recovery_hint_finds_real_offline_shell_examples() {
+#[tokio::test]
+async fn protocol_recovery_hint_finds_real_offline_shell_examples() {
     let root = tempfile::tempdir().unwrap();
     // Owner RPC errors use Response::failure; standalone docs errors have a
     // separate envelope and are not expected to contain this recovery hint.
@@ -262,12 +279,9 @@ fn protocol_recovery_hint_finds_real_offline_shell_examples() {
     let value = serde_json::to_value(response).unwrap();
     let hint = value["error"]["hint"].as_str().unwrap();
     let command = hint.split_once("shellboy docs ").unwrap().1;
-    let words = ["docs"]
-        .into_iter()
-        .chain(command.split_ascii_whitespace())
-        .collect::<Vec<_>>();
+    let words = command.split_ascii_whitespace().collect::<Vec<_>>();
     std::fs::write(root.path().join("missing.toml"), "[broken\n").unwrap();
-    let (success, found) = call(root.path(), &words);
+    let (success, found) = offline_docs(root.path(), &words).await;
     assert!(success && found["ok"] == true, "{found}");
     assert_eq!(found["result"]["id"], "shellboy/shell");
     assert!(
@@ -287,28 +301,18 @@ async fn agent_semantic_search_guidance_is_bundled_and_examples_match_the_cli() 
         async {
             use clap::Parser;
             let root = tempfile::tempdir().unwrap();
-            let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_shellboy"))
-                .current_dir(root.path())
-                .env_clear()
-                .kill_on_drop(true)
-                .args([
-                    "--config",
-                    root.path().join("missing.toml").to_str().unwrap(),
-                    "--data-dir",
-                    root.path().join("uncreated").to_str().unwrap(),
-                    "docs",
+            let (ok, value) = offline_docs(
+                root.path(),
+                &[
                     "get",
                     "--id",
                     "shellboy/agent-guide",
                     "--section",
                     "when-semantic-history-search-helps",
-                ])
-                .output()
-                .await
-                .unwrap();
-            assert!(output.status.success(), "{:?}", output);
-            assert!(output.stderr.is_empty());
-            let value: Value = serde_json::from_slice(&output.stdout).unwrap();
+                ],
+            )
+            .await;
+            assert!(ok, "{value}");
             let text = value["result"]["text"].as_str().unwrap();
             for required in [
                 "omitted by automatic reduction",
@@ -359,28 +363,18 @@ async fn agent_semantic_search_guidance_is_bundled_and_examples_match_the_cli() 
 async fn bundled_agent_guide_explains_thread_wait_continuation_without_an_owner() {
     crate::test_watchdog::watchdog("bundled Thread wait guide", async {
         let root = tempfile::tempdir().unwrap();
-        let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_shellboy"))
-            .env_clear()
-            .current_dir(root.path())
-            .kill_on_drop(true)
-            .arg("--config")
-            .arg(root.path().join("missing.toml"))
-            .arg("--data-dir")
-            .arg(root.path().join("uncreated"))
-            .args([
-                "docs",
+        let (ok, reply) = offline_docs(
+            root.path(),
+            &[
                 "get",
                 "--id",
                 "shellboy/agent-guide",
                 "--section",
                 "explicit-inspection-of-thread-completion",
-            ])
-            .output()
-            .await
-            .unwrap();
-        assert!(output.status.success());
-        assert!(output.stderr.is_empty());
-        let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+            ],
+        )
+        .await;
+        assert!(ok, "{reply}");
         let text = reply["result"]["text"].as_str().unwrap();
         for required in [
             "thread_settled",
@@ -399,17 +393,17 @@ async fn bundled_agent_guide_explains_thread_wait_continuation_without_an_owner(
     .unwrap();
 }
 
-#[test]
-fn resource_usage_guide_is_bundled_searchable_and_offline() {
+#[tokio::test]
+async fn resource_usage_guide_is_bundled_searchable_and_offline() {
     let root = tempfile::tempdir().unwrap();
     let mut cursor: Option<String> = None;
     let mut text = String::new();
     for page_number in 0..100 {
-        let mut args = vec!["docs", "get", "--id", "shellboy/resource-usage"];
+        let mut args = vec!["get", "--id", "shellboy/resource-usage"];
         if let Some(value) = &cursor {
             args.extend(["--cursor", value]);
         }
-        let (success, page) = call(root.path(), &args);
+        let (success, page) = offline_docs(root.path(), &args).await;
         assert!(success && page["ok"] == true, "{page}");
         text.push_str(page["result"]["text"].as_str().unwrap());
         match page["result"].get("next_cursor") {
@@ -453,17 +447,17 @@ fn resource_usage_guide_is_bundled_searchable_and_offline() {
     ] {
         assert!(text.contains(required), "resource guide missing {required}");
     }
-    let (success, search) = call(
+    let (success, search) = offline_docs(
         root.path(),
         &[
-            "docs",
             "search",
             "--parent",
             "shellboy/reference",
             "--query",
             "JCODE_MEMORY_ENABLED",
         ],
-    );
+    )
+    .await;
     assert!(success && search["ok"] == true, "{search}");
     assert!(
         search["result"]["items"]
@@ -502,32 +496,71 @@ fn startup_stage_status_keeps_unavailable_exit_and_prints_last_stage() {
     assert!(status().is_null());
 }
 
-#[test]
-fn bundled_recovery_does_not_parse_broken_config() {
+#[tokio::test]
+async fn bundled_recovery_does_not_parse_broken_config() {
     let root = tempfile::tempdir().unwrap();
     std::fs::write(root.path().join("missing.toml"), "[broken\n").unwrap();
     for args in [
-        vec!["docs", "list", "--source", "shellboy"],
-        vec![
-            "docs",
-            "search",
-            "--source",
-            "shellboy",
-            "--query",
-            "configuration",
-        ],
-        vec!["docs", "get", "--id", "shellboy/configuration"],
+        vec!["list", "--source", "shellboy"],
+        vec!["search", "--source", "shellboy", "--query", "configuration"],
+        vec!["get", "--id", "shellboy/configuration"],
     ] {
-        let (success, value) = call(root.path(), &args);
+        let (success, value) = offline_docs(root.path(), &args).await;
         assert!(success, "{value}");
     }
-    let (success, value) = call(root.path(), &["docs", "list"]);
-    assert!(!success);
-    assert_eq!(value["error"]["code"], "config_invalid");
+    let (success, value) = offline_docs(root.path(), &["list"]).await;
+    assert!(success, "{value}");
+    assert_eq!(value["result"]["custom_sources"], "owner_unavailable");
+    assert!(
+        value["result"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["id"] == "shellboy")
+    );
 }
 
-#[test]
-fn configured_search_resumes_an_empty_work_page() {
+struct DocsWalk {
+    ids: Vec<String>,
+    first_cursor: Option<String>,
+    empty_continuation: bool,
+}
+
+async fn walk_registered_pages(root: &Path, data: &Path, args: &[&str]) -> DocsWalk {
+    let mut walk = DocsWalk {
+        ids: Vec::new(),
+        first_cursor: None,
+        empty_continuation: false,
+    };
+    let mut cursor = None;
+    let mut seen = std::collections::HashSet::new();
+    loop {
+        let mut argv = args.to_vec();
+        if let Some(cursor) = cursor.as_deref() {
+            argv.extend(["--cursor", cursor]);
+        }
+        let (ok, page) = docs(root, data, &argv).await;
+        assert!(ok, "{page}");
+        let items = page["result"]["items"].as_array().unwrap();
+        walk.ids.extend(
+            items
+                .iter()
+                .map(|item| item["id"].as_str().unwrap().to_owned()),
+        );
+        let Some(next) = page["result"].get("next_cursor") else {
+            break;
+        };
+        let next = next.as_str().expect("continuation cursor must be a string");
+        assert!(seen.insert(next.to_owned()), "Docs cursor repeated");
+        walk.first_cursor.get_or_insert_with(|| next.to_owned());
+        walk.empty_continuation |= items.is_empty();
+        cursor = Some(next.to_owned());
+    }
+    walk
+}
+
+#[tokio::test]
+async fn registered_search_resumes_an_empty_work_page() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let folder = root.join("guides");
@@ -540,47 +573,28 @@ fn configured_search_resumes_an_empty_work_page() {
         "# Last guide\nneedle-past-scan-boundary\n",
     )
     .unwrap();
-    let (ok, registered) = call(
-        root,
-        &[
-            "docs", "source", "add", "--name", "local", "--path", "guides",
-        ],
-    );
-    assert!(ok, "{registered}");
-    let args = [
-        "docs",
-        "search",
-        "--parent",
-        "local",
-        "--query",
-        "needle-past-scan-boundary",
-    ];
-    let (ok, first) = call(root, &args);
-    assert!(ok, "{first}");
-    let mut page = first;
-    let mut seen = std::collections::HashSet::new();
-    let mut found = false;
-    loop {
-        found |= page["result"]["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|v| v["id"] == "local/last.md");
-        let Some(cursor) = page["result"]["next_cursor"].as_str() else {
-            break;
-        };
-        assert!(seen.insert(cursor.to_owned()), "search cursor repeated");
-        let mut args = args.to_vec();
-        args.extend(["--cursor", cursor]);
-        let (ok, next) = call(root, &args);
-        assert!(ok, "{next}");
-        page = next;
-    }
-    assert!(found);
+    let data = root.join("data");
+    with_docs_owner(root, &data, async {
+        register_guides(root, &data).await;
+        let args = [
+            "search",
+            "--parent",
+            "local",
+            "--query",
+            "needle-past-scan-boundary",
+        ];
+        let walk = walk_registered_pages(root, &data, &args).await;
+        assert!(
+            walk.empty_continuation,
+            "search did not cross an empty work page"
+        );
+        assert!(walk.ids.iter().any(|id| id == "local/last.md"));
+    })
+    .await;
 }
 
-#[test]
-fn configured_list_resumes_after_examining_non_guides_in_a_wide_folder() {
+#[tokio::test]
+async fn registered_list_resumes_after_examining_non_guides_in_a_wide_folder() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let folder = root.join("guides");
@@ -589,50 +603,29 @@ fn configured_list_resumes_after_examining_non_guides_in_a_wide_folder() {
         std::fs::write(folder.join(format!("{n:03}.txt")), "not a guide").unwrap();
     }
     std::fs::write(folder.join("last.md"), "# Last guide\n").unwrap();
-    let (ok, registered) = call(
-        root,
-        &[
-            "docs", "source", "add", "--name", "local", "--path", "guides",
-        ],
-    );
-    assert!(ok, "{registered}");
-    std::fs::write(folder.join("z-last.md"), "# Final guide\n").unwrap();
-    let args = ["docs", "list", "--parent", "local", "--limit", "1"];
-    let (ok, mut page) = call(root, &args);
-    assert!(ok, "{page}");
-    let cursor = page["result"]["next_cursor"].as_str().unwrap().to_owned();
-    let mut ids = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    loop {
-        ids.extend(
-            page["result"]["items"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|item| item["id"].as_str().unwrap().to_owned()),
-        );
-        let Some(next) = page["result"]["next_cursor"].as_str() else {
-            break;
-        };
-        assert!(seen.insert(next.to_owned()), "list cursor repeated");
-        let mut args = args.to_vec();
-        args.extend(["--cursor", next]);
-        let (ok, next) = call(root, &args);
-        assert!(ok, "{next}");
-        page = next;
-    }
-    assert_eq!(ids, ["local/last.md", "local/z-last.md"]);
-    std::fs::write(folder.join("new.md"), "# New guide\n").unwrap();
-    let (ok, stale) = call(
-        root,
-        &["docs", "list", "--parent", "local", "--cursor", &cursor],
-    );
-    assert!(!ok, "{stale}");
-    assert_eq!(stale["error"]["code"], "cursor_expired");
+    let data = root.join("data");
+    with_docs_owner(root, &data, async {
+        register_guides(root, &data).await;
+        std::fs::write(folder.join("z-last.md"), "# Final guide\n").unwrap();
+        let args = ["list", "--parent", "local", "--limit", "1"];
+        let walk = walk_registered_pages(root, &data, &args).await;
+        assert_eq!(walk.ids, ["local/last.md", "local/z-last.md"]);
+        let cursor = walk.first_cursor.expect("List continuation cursor");
+        std::fs::write(folder.join("new.md"), "# New guide\n").unwrap();
+        let (ok, stale) = docs(
+            root,
+            &data,
+            &["list", "--parent", "local", "--cursor", &cursor],
+        )
+        .await;
+        assert!(!ok, "{stale}");
+        assert_eq!(stale["error"]["code"], "cursor_expired");
+    })
+    .await;
 }
 
-#[test]
-fn configured_docs_project_metadata_and_preview_from_the_folder() {
+#[tokio::test]
+async fn registered_docs_project_metadata_and_preview_from_the_folder() {
     let root = tempfile::tempdir().unwrap();
     let root = root.path();
     let folder = root.join("guides");
@@ -641,26 +634,23 @@ fn configured_docs_project_metadata_and_preview_from_the_folder() {
     let summary = "Reference ".repeat(120) + "summary marker";
     let text = format!("# {title}\n\n{summary}\n");
     std::fs::write(folder.join("guide.md"), &text).unwrap();
-    let (ok, registered) = call(
-        root,
-        &[
-            "docs", "source", "add", "--name", "local", "--path", "guides",
-        ],
-    );
-    assert!(ok, "{registered}");
-    let (ok, list) = call(root, &["docs", "list", "--parent", "local"]);
-    assert!(ok, "{list}");
-    assert_eq!(list["result"]["items"][0]["title"], title);
-    assert_eq!(list["result"]["items"][0]["summary"], summary);
-    // Include entries the projection ignores; the walker still has to pass them.
-    for i in 0..225 {
-        std::fs::write(folder.join(format!("{i:03}.txt")), "not a guide").unwrap();
-    }
-    let (ok, preview) = call(root, &["docs", "index", "--source", "local", "--dry-run"]);
-    assert!(ok, "{preview}");
-    let row = &preview["result"]["sources"][0];
-    assert_eq!(row["complete"], true);
-    assert_eq!(row["files"], 1);
-    assert_eq!(row["bytes"], text.len());
-    assert!(!root.join("uncreated").exists());
+    let data = root.join("data");
+    with_docs_owner(root, &data, async {
+        register_guides(root, &data).await;
+        let (ok, list) = docs(root, &data, &["list", "--parent", "local"]).await;
+        assert!(ok, "{list}");
+        assert_eq!(list["result"]["items"][0]["title"], title);
+        assert_eq!(list["result"]["items"][0]["summary"], summary);
+        // Include entries the projection ignores; the walker still has to pass them.
+        for i in 0..225 {
+            std::fs::write(folder.join(format!("{i:03}.txt")), "not a guide").unwrap();
+        }
+        let (ok, preview) = docs(root, &data, &["index", "--source", "local", "--dry-run"]).await;
+        assert!(ok, "{preview}");
+        let row = &preview["result"]["sources"][0];
+        assert_eq!(row["complete"], true);
+        assert_eq!(row["files"], 1);
+        assert_eq!(row["bytes"], text.len());
+    })
+    .await;
 }
