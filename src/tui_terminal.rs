@@ -56,7 +56,7 @@ impl TerminalSession {
         >,
         termination: Option<&dyn shellboy_tui::terminal_session::TerminationPort>,
     ) -> io::Result<shellboy_tui::terminal_session::UiExitReason> {
-        crate::ui::run_in_session(
+        crate::ui::run_in_session::<Native>(
             &mut self.inner,
             self.diagnostics.as_ref(),
             config,

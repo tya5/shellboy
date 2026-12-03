@@ -99,7 +99,7 @@ impl<H: shellboy_tui::host::Host> ThreadView<H> {
     }
 }
 
-impl UiState {
+impl<H: Host> UiState<H> {
     fn item_layout(&mut self) -> Arc<HistoryLayout> {
         let width = self.view().navigation.scroll.width;
         let height = self.view().navigation.scroll.height;
@@ -196,7 +196,7 @@ impl UiState {
     pub(super) fn history_focus_key(
         &mut self,
         key: KeyEvent,
-    ) -> Option<Vec<UiAction<ClientOperation>>> {
+    ) -> Option<Vec<UiAction<H::ClientOperation>>> {
         let key = shellboy_tui::key_vocabulary::readonly_key(key);
         if !self.composer_active() {
             return None;
@@ -333,7 +333,7 @@ impl UiState {
             _ => None,
         }
     }
-    fn follow_history_notice(&mut self) -> Option<Vec<UiAction<ClientOperation>>> {
+    fn follow_history_notice(&mut self) -> Option<Vec<UiAction<H::ClientOperation>>> {
         let item = self.selected_history_item()?;
         let notice = self
             .view()
@@ -362,18 +362,14 @@ impl UiState {
                             .ui_messages
                             .notice
                             .as_ref()
-                            .map(|message| message.render(crate::tui_host::language(&self.config)))
+                            .map(|message| message.render(H::language(&self.config)))
                             .unwrap_or(legacy)
                     }),
                     field("/ui_notice/source_error").map(|legacy| {
                         node.presentation
                             .ui_messages
                             .source_error
-                            .map(|message| {
-                                message
-                                    .render(crate::tui_host::language(&self.config))
-                                    .to_owned()
-                            })
+                            .map(|message| message.render(H::language(&self.config)).to_owned())
                             .unwrap_or(legacy)
                     }),
                 )
@@ -416,7 +412,7 @@ impl UiState {
                     self.dirty = true;
                     return Some(vec![action]);
                 }
-                let language = crate::tui_host::language(&self.config);
+                let language = H::language(&self.config);
                 self.active_view_mut().status = source_error.unwrap_or_else(|| {
                     shellboy_tui::presentation::messages::Text::SourceOutsideWindow
                         .render(language)
@@ -433,7 +429,7 @@ impl UiState {
         }
         None
     }
-    pub(super) fn toggle_history_item(&mut self) -> Vec<UiAction<ClientOperation>> {
+    pub(super) fn toggle_history_item(&mut self) -> Vec<UiAction<H::ClientOperation>> {
         let Some(item) = self.selected_history_item() else {
             return vec![];
         };
@@ -455,7 +451,7 @@ impl UiState {
         &mut self,
         item: &ItemRegion,
         explicit: bool,
-    ) -> Option<UiAction<ClientOperation>> {
+    ) -> Option<UiAction<H::ClientOperation>> {
         let needed = if explicit {
             self.view().items.needs_preview(&item.key, &item.outcome)
         } else {
@@ -561,12 +557,9 @@ impl UiState {
         else {
             return false;
         };
-        let language = crate::tui_host::language(&self.config);
-        let text = command_diagnostics::failed_operation(
-            language,
-            *restoration,
-            &crate::config_setup::tui_error_details(error),
-        );
+        let language = H::language(&self.config);
+        let text =
+            command_diagnostics::failed_operation(language, *restoration, &H::error_details(error));
         self.active_view_mut().clear_operation_notice();
         self.invalidate_management();
         self.management.open_text(ManagementView {
@@ -581,7 +574,7 @@ impl UiState {
         &mut self,
         links: bool,
         original: bool,
-    ) -> Vec<UiAction<ClientOperation>> {
+    ) -> Vec<UiAction<H::ClientOperation>> {
         let Some(item) = self.selected_history_item() else {
             self.details = Some(details::Details::new(self.view(), links));
             return vec![];
@@ -645,7 +638,7 @@ impl UiState {
         &mut self,
         column: u16,
         row: u16,
-    ) -> Vec<UiAction<ClientOperation>> {
+    ) -> Vec<UiAction<H::ClientOperation>> {
         let Some(area) = self.view().navigation.scroll.area else {
             return vec![];
         };
@@ -687,7 +680,7 @@ impl UiState {
         request_revision: u64,
         result: Result<Preview, String>,
     ) {
-        let budget = usize::try_from(crate::tui_host::body_cache_bytes(&self.config))
+        let budget = usize::try_from(H::body_cache_bytes(&self.config))
             .unwrap_or(usize::MAX)
             .max(64 * 1024);
         if let Some(view) = self.view_for(thread, generation) {
@@ -730,12 +723,12 @@ impl UiState {
     }
 }
 
-pub(super) fn highlight(
+pub(super) fn highlight<H: Host>(
     frame: &mut Frame<'_>,
     area: Rect,
     history: &HistoryLayout,
     scroll: usize,
-    view: &ThreadView,
+    view: &ThreadView<H>,
     palette: theme::Palette,
 ) {
     if !view.items.active {

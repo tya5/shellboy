@@ -1,6 +1,6 @@
 //! Current painted popup ownership and offset-only wheel dispatch.
 use super::*;
-impl UiState {
+impl<H: Host> UiState<H> {
     pub(super) fn invalidate_popup_paint(&mut self) {
         self.popup_epoch = self.popup_epoch.wrapping_add(1);
         self.popup_paint = None;

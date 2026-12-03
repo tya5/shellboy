@@ -6,6 +6,7 @@ use crate::shared::content_filter::ContentFilterFacts;
 use shellboy_tui::history_layout::{
     HistoryLayout, HistoryLayoutKey, LayoutKey, LayoutStorage, RenderUnitKey,
 };
+use shellboy_tui::host::Host;
 use shellboy_tui::ui_action::UiAction;
 use shellboy_tui::ui_update::ReceiptStatus;
 use shellboy_tui::ui_update::UiUpdate;
@@ -133,13 +134,13 @@ use shellboy_tui::ui_action::{
     ClipboardPastePin, CommandSubmission, DraftRecoveryTarget, ManagementFollow,
 };
 
-fn new_thread_view(config: &Config, cwd: PathBuf) -> ThreadView {
-    ThreadView::new(
+fn new_thread_view<H: Host>(config: &H::Config, cwd: PathBuf) -> ThreadView<H> {
+    ThreadView::<H>::new(
         cwd,
-        crate::tui_host::language(config),
-        theme::Palette::from_capabilities(crate::tui_host::palette_mode(config), false, true),
-        crate::tui_host::describe_calls(config),
-        crate::tui_host::model_defaults(config),
+        H::language(config),
+        theme::Palette::from_capabilities(H::palette_mode(config), false, true),
+        H::describe_calls(config),
+        H::model_defaults(config),
     )
 }
 
@@ -168,9 +169,9 @@ pub struct ManagementView {
 #[cfg(test)]
 use shellboy_tui::ui_update::ThreadDeletionReply;
 
-enum Confirmation {
+enum Confirmation<H: Host> {
     Watch(WatchActionTarget),
-    ThreadDeletion(thread_deletion::DeletionDialog<crate::tui_terminal::Native>),
+    ThreadDeletion(thread_deletion::DeletionDialog<H>),
     /// One-key rewind (#246): the owner's dry-run facts, executed on Y.
     Rewind {
         args: ThreadRewindArgs,
@@ -321,7 +322,7 @@ impl HistoryLayoutCache {
     }
 }
 
-impl Confirmation {
+impl<H: Host> Confirmation<H> {
     fn reader_body_bytes(&self) -> usize {
         match self {
             Self::Operation { detail, .. } | Self::Index { detail, .. } => detail.capacity(),
@@ -430,14 +431,14 @@ impl Confirmation {
         .max(1)
     }
 }
-pub struct UiState {
+pub struct UiState<H: Host = crate::tui_terminal::Native> {
     popup_epoch: u64,
     popup_paint: Option<(overlay::Overlay, u64, popup::PaintBounds)>,
     aux_popup_paint: std::cell::Cell<Option<popup::PaintBounds>>,
     help_cache: popup::Reader,
     confirmation_cache: popup::Reader,
     palette: theme::Palette,
-    diagnostics: Option<crate::diagnostics::Diagnostics>,
+    diagnostics: Option<H::Diagnostics>,
     bell: bell::Bell,
     autosave: shellboy_tui::draft_autosave::Autosave,
     batching_updates: bool,
@@ -446,7 +447,7 @@ pub struct UiState {
     retention_passes: usize,
     animation: shellboy_tui::animation::Animation,
     key_hints: key_hints::Cache,
-    pub views: BTreeMap<String, ThreadView>,
+    pub views: BTreeMap<String, ThreadView<H>>,
     pub active: String,
     thread_browser: threads::ThreadBrowser,
     descendants: watch::DescendantView,
@@ -471,14 +472,14 @@ pub struct UiState {
     // One static UI rejection, no pasted content; cleared by the next input gesture.
     input_notice: Option<&'static str>,
     pub management: management::ManagementPopup,
-    confirmation: Option<Confirmation>,
-    config: Config,
+    confirmation: Option<Confirmation<H>>,
+    config: H::Config,
     terminal_newline_keys: Option<Vec<String>>,
     startup_cwd: PathBuf,
     initialized: bool,
     generation: u64,
     next_fold: u64,
-    deferred_actions: Vec<UiAction<ClientOperation>>,
+    deferred_actions: Vec<UiAction<H::ClientOperation>>,
     terminal_requests: Vec<Vec<u8>>,
     program_status_pending: Option<shellboy_tui::program_status::Snapshot>,
     program_status_seen: Option<(String, String)>,
@@ -491,7 +492,7 @@ pub struct UiState {
     render_pending: BTreeSet<(String, u64, u64, String, u16, usize)>,
     omitted_render_retries: BTreeSet<OmittedRenderAttempt>,
     details: Option<details::Details>,
-    operations: Option<operations::Operations<crate::tui_terminal::Native>>,
+    operations: Option<operations::Operations<H>>,
     models: Option<models::ModelPicker>,
     branches: Option<branches::BranchPanel>,
     next_branches_request: u64,
@@ -540,7 +541,7 @@ struct RenderPreflight {
     initializing: bool,
 }
 impl RenderPreflight {
-    fn new(view: &ThreadView) -> Self {
+    fn new<H: Host>(view: &ThreadView<H>) -> Self {
         Self {
             anchor_changed: !view.navigation.scroll.initialized()
                 || view.navigation.scroll.anchor != view.navigation.anchor
@@ -550,8 +551,8 @@ impl RenderPreflight {
     }
 }
 
-impl UiState {
-    fn background_visible_shell(&self) -> Option<UiAction<ClientOperation>> {
+impl<H: Host> UiState<H> {
+    fn background_visible_shell(&self) -> Option<UiAction<H::ClientOperation>> {
         let thread_id = self.view().thread_id.clone()?;
         let motion::MotionTarget::Shell { execution_id } = motion::select(self.view())? else {
             return None;
@@ -564,7 +565,7 @@ impl UiState {
 
     fn no_foreground_shell(&self) -> &'static str {
         i18n::local!(
-            crate::tui_host::language(&self.config),
+            H::language(&self.config),
             "前景で実行中のシェルが確認できません",
             "No foreground shell is visible"
         )
@@ -588,23 +589,23 @@ impl UiState {
     pub fn list_generation(&self) -> u64 {
         self.thread_browser.generation()
     }
-    pub fn new(config: &Config, cwd: PathBuf) -> Self {
+    pub fn new(config: &H::Config, cwd: PathBuf) -> Self {
         Self::with_terminal_keys(config, cwd, None)
     }
     fn with_terminal_keys(
-        config: &Config,
+        config: &H::Config,
         cwd: PathBuf,
         terminal_newline_keys: Option<Vec<String>>,
     ) -> Self {
-        let palette = crate::tui_host::detect_palette(crate::tui_host::palette_mode(config));
-        let mut view = new_thread_view(config, cwd.clone());
+        let palette = H::detect_palette(H::palette_mode(config));
+        let mut view = new_thread_view::<H>(config, cwd.clone());
         view.palette = palette;
         let active = view.draft.draft_id.clone();
         let initialized = cwd.is_absolute();
         let mut thread_browser = threads::ThreadBrowser::default();
-        thread_browser.set_language(crate::tui_host::language(config));
+        thread_browser.set_language(H::language(config));
         let mut management = management::ManagementPopup::default();
-        management.set_language(crate::tui_host::language(config));
+        management.set_language(H::language(config));
         Self {
             popup_epoch: 0,
             popup_paint: None,
@@ -628,11 +629,11 @@ impl UiState {
             selection_frozen_at: None,
             help_visible: false,
             help_above_popups: false,
-            help_page: help::guide::<crate::tui_terminal::Native>(
+            help_page: help::guide::<H>(
                 config,
                 terminal_newline_keys
                     .as_deref()
-                    .unwrap_or_else(|| crate::tui_host::keyboard(config).1),
+                    .unwrap_or_else(|| H::keyboard(config).1),
             ),
             help_scroll: 0,
             viewport: Rect::default(),
@@ -687,31 +688,31 @@ impl UiState {
             thread_deletions_inflight: BTreeMap::new(),
         }
     }
-    pub fn set_diagnostics(&mut self, diagnostics: crate::diagnostics::Diagnostics) {
+    pub fn set_diagnostics(&mut self, diagnostics: H::Diagnostics) {
         self.diagnostics = Some(diagnostics);
     }
     fn send_key(&self) -> &str {
-        crate::tui_host::keyboard(&self.config).0
+        H::keyboard(&self.config).0
     }
     fn newline_keys(&self) -> &[String] {
         self.terminal_newline_keys
             .as_deref()
-            .unwrap_or_else(|| crate::tui_host::keyboard(&self.config).1)
+            .unwrap_or_else(|| H::keyboard(&self.config).1)
     }
     fn trace_history(&self, trace: shellboy_tui::ui_diagnostics::UiHistoryTrace) {
         if let Some(diagnostics) = &self.diagnostics {
-            crate::tui_host::record_ui_history(diagnostics, trace, self.view().thread_id.clone());
+            H::record_ui_history(diagnostics, trace, self.view().thread_id.clone());
         }
     }
-    pub fn view(&self) -> &ThreadView {
+    pub fn view(&self) -> &ThreadView<H> {
         &self.views[&self.active]
     }
     /// Draft, status and viewport edits leave source revisions intact.
     /// Retained history enters through matched updates on its owning view.
-    pub fn view_mut(&mut self) -> &mut ThreadView {
+    pub fn view_mut(&mut self) -> &mut ThreadView<H> {
         self.active_view_mut()
     }
-    fn view_for(&mut self, thread: &str, generation: u64) -> Option<&mut ThreadView> {
+    fn view_for(&mut self, thread: &str, generation: u64) -> Option<&mut ThreadView<H>> {
         let (key, view) = self
             .views
             .iter_mut()
@@ -719,7 +720,7 @@ impl UiState {
         self.autosave.touch(key);
         Some(view)
     }
-    fn active_view_mut(&mut self) -> &mut ThreadView {
+    fn active_view_mut(&mut self) -> &mut ThreadView<H> {
         self.autosave.touch(&self.active);
         self.views
             .get_mut(&self.active)
@@ -863,8 +864,7 @@ impl UiState {
         }
     }
     fn history_layout(&mut self, width: u16, height: u16) -> Arc<HistoryLayout> {
-        let budget = usize::try_from(crate::tui_host::layout_cache_bytes(&self.config))
-            .unwrap_or(usize::MAX);
+        let budget = usize::try_from(H::layout_cache_bytes(&self.config)).unwrap_or(usize::MAX);
         self.views
             .get_mut(&self.active)
             .expect("active view exists")
@@ -882,10 +882,10 @@ impl UiState {
             _ => None,
         }
     }
-    pub fn take_deferred_actions(&mut self) -> Vec<UiAction<ClientOperation>> {
+    pub fn take_deferred_actions(&mut self) -> Vec<UiAction<H::ClientOperation>> {
         self.take_deferred_actions_at(Instant::now())
     }
-    fn take_deferred_actions_at(&mut self, now: Instant) -> Vec<UiAction<ClientOperation>> {
+    fn take_deferred_actions_at(&mut self, now: Instant) -> Vec<UiAction<H::ClientOperation>> {
         let generation = self.thread_browser.generation();
         let browser_visible = self.top_overlay() == Some(overlay::Overlay::Threads);
         // Only the latest bounded visibility/filter observation is useful. A
@@ -954,10 +954,10 @@ impl UiState {
                 .descendant_root()
                 .and_then(|root| self.descendants.get(root))
                 .cloned();
-            let status = self.thread_browser.descendant_root().and_then(|root| {
-                self.descendants
-                    .label_in(root, crate::tui_host::language(&self.config))
-            });
+            let status = self
+                .thread_browser
+                .descendant_root()
+                .and_then(|root| self.descendants.label_in(root, H::language(&self.config)));
             self.thread_browser.set_descendant_count(count);
             self.thread_browser.set_descendant_status(status);
         }
@@ -966,7 +966,7 @@ impl UiState {
     pub fn take_terminal_requests(&mut self) -> Vec<Vec<u8>> {
         std::mem::take(&mut self.terminal_requests)
     }
-    pub fn apply(&mut self, update: UiUpdate<ApiError, ContentFilterFacts>) {
+    pub fn apply(&mut self, update: UiUpdate<H::Error, H::ContentFilterFacts>) {
         if let UiUpdate::CurrentView {
             generation,
             details,
@@ -1059,7 +1059,7 @@ impl UiState {
     }
     fn history_trace_before(
         &self,
-        update: &UiUpdate<ApiError, ContentFilterFacts>,
+        update: &UiUpdate<H::Error, H::ContentFilterFacts>,
     ) -> Option<(String, shellboy_tui::ui_diagnostics::UiHistoryTrace)> {
         let (thread, generation, read_revision) = match update {
             UiUpdate::History {
@@ -1110,15 +1110,15 @@ impl UiState {
         {
             trace.after_nodes = view.nodes().len() as u64;
             trace.follow_after = view.navigation.follow();
-            crate::tui_host::record_ui_history(diagnostics, trace, Some(thread));
+            H::record_ui_history(diagnostics, trace, Some(thread));
         }
     }
     fn apply_current_view(
         &mut self,
         generation: u64,
         (details, context_usage): (ThreadDetails, ContextUsage),
-        history: UiUpdate<ApiError, ContentFilterFacts>,
-        received: Option<Box<UiUpdate<ApiError, ContentFilterFacts>>>,
+        history: UiUpdate<H::Error, H::ContentFilterFacts>,
+        received: Option<Box<UiUpdate<H::Error, H::ContentFilterFacts>>>,
         tool_facts: Option<ToolObservation>,
         committed: Vec<(String, String)>,
     ) {
@@ -1210,18 +1210,18 @@ impl UiState {
         }
         self.dirty = true;
     }
-    fn apply_inner(&mut self, update: UiUpdate<ApiError, ContentFilterFacts>) {
+    fn apply_inner(&mut self, update: UiUpdate<H::Error, H::ContentFilterFacts>) {
         self.apply_inner_with_settlement(update, false);
     }
 
     fn apply_inner_with_settlement(
         &mut self,
-        update: UiUpdate<ApiError, ContentFilterFacts>,
+        update: UiUpdate<H::Error, H::ContentFilterFacts>,
         settled: bool,
     ) {
-        let language = crate::tui_host::language(&self.config);
+        let language = H::language(&self.config);
         if let UiUpdate::ProgramStatus(snapshot) = update {
-            if !crate::tui_host::program_status_enabled(&self.config) {
+            if !H::program_status_enabled(&self.config) {
                 return;
             }
             if snapshot.selected == self.view().thread_id {
@@ -1241,7 +1241,7 @@ impl UiState {
         }
         if matches!(update, UiUpdate::RecoveryBell) {
             self.bell
-                .request(crate::tui_host::bell_enabled(&self.config), Instant::now());
+                .request(H::bell_enabled(&self.config), Instant::now());
             return;
         }
         self.touch_save_update(&update);
@@ -1316,8 +1316,8 @@ impl UiState {
             observed_at,
         } = update
         {
-            let live_limit = crate::tui_host::live_work_rows(&self.config);
-            let language = crate::tui_host::language(&self.config);
+            let live_limit = H::live_work_rows(&self.config);
+            let language = H::language(&self.config);
             let view = self.active_view_mut();
             if view.thread_id.as_deref() != Some(&thread_id) || view.generation != generation {
                 return;
@@ -1742,7 +1742,7 @@ impl UiState {
                     } else if pause.is_some() {
                         view.activity.snapshot =
                             Some(shellboy_tui::activity_model::ActivitySnapshot::<
-                                crate::shared::content_filter::ContentFilterFacts,
+                                H::ContentFilterFacts,
                             > {
                                 index_pause: pause,
                                 ..Default::default()
@@ -1825,7 +1825,7 @@ impl UiState {
                 self.thread_browser.failed(generation, error)
             }
             UiUpdate::ThreadsArchived { archive, result } => {
-                self.thread_browser.archive_result(archive, result)
+                self.thread_browser.archive_result::<H>(archive, result)
             }
             UiUpdate::Threads {
                 generation,
@@ -1913,10 +1913,8 @@ impl UiState {
                         }
                     }
                     Err(error) => {
-                        view.status = command_diagnostics::agents_failure(
-                            language,
-                            crate::tui_host::error_message(&error),
-                        )
+                        view.status =
+                            command_diagnostics::agents_failure(language, H::error_message(&error))
                     }
                 }
             }
@@ -2266,7 +2264,7 @@ impl UiState {
                 view_revision,
                 message,
             } => {
-                let language = crate::tui_host::language(&self.config);
+                let language = H::language(&self.config);
                 let selected = self.view().matches(&thread_id, generation);
                 if let Some(view) = self.view_for(&thread_id, generation).filter(|v| {
                     view_revision.is_none_or(|revision| revision == v.navigation.view_revision)
@@ -2372,8 +2370,8 @@ impl UiState {
             UiUpdate::OwnerDisconnected(error) => {
                 let text = format!(
                     "{:?}: {}. /reconnect | /quit",
-                    crate::tui_host::error_code(&error),
-                    crate::tui_host::error_message(&error)
+                    H::error_code(&error),
+                    H::error_message(&error)
                 );
                 self.active_view_mut().status = text;
                 self.active_view_mut()
@@ -2406,7 +2404,7 @@ impl UiState {
                     return;
                 };
                 let attachment_id = attachment.id.clone();
-                let limit = crate::tui_host::draft_bytes(&self.config) as usize;
+                let limit = H::draft_bytes(&self.config) as usize;
                 let accepted =
                     if let Some(view) = self.views.values_mut().find(|view| {
                         view.draft.draft_id == draft_id && view.draft.revision == revision
@@ -2464,14 +2462,14 @@ impl UiState {
                 {
                     return;
                 }
-                if text.len() > crate::tui_host::draft_bytes(&self.config) as usize {
+                if text.len() > H::draft_bytes(&self.config) as usize {
                     self.active_view_mut().status =
                         i18n::local!(language, "原依頼が下書き上限を超えています。取得内容を切り詰めず編集を中止しました", "The original request exceeds the draft limit. Editing stopped without truncating it")
                             .into();
                     return;
                 }
                 let previous = self.view();
-                let mut view = new_thread_view(&self.config, previous.cwd.clone());
+                let mut view = new_thread_view::<H>(&self.config, previous.cwd.clone());
                 view.selection_revision = selection_revision;
                 view.palette = self.palette;
                 view.connection = previous.connection.clone();
@@ -2519,7 +2517,7 @@ impl UiState {
                     let label = if matches!(&command, Command::IndexRetry(args) if !management::explicit_index_targets(args))
                     {
                         i18n::local!(
-                            crate::tui_host::language(&self.config),
+                            H::language(&self.config),
                             "失敗した許可済み索引作業（全体）",
                             "Failed authorized index jobs (all)"
                         )
@@ -2530,7 +2528,7 @@ impl UiState {
                     self.set_confirmation(Confirmation::Index {
                         command,
                         attempt,
-                        detail: match crate::tui_host::language(&self.config) {
+                        detail: match H::language(&self.config) {
                             shellboy_protocol::startup::UiLanguage::En => format!("{label}\n{text}\nExternal embedding API charges apply. Y to execute / N to cancel"),
                             shellboy_protocol::startup::UiLanguage::Ja => format!("{label}\n{text}\n外部embedding APIの費用が発生します。Yで実行 / Nで取消"),
                         },
@@ -2556,8 +2554,7 @@ impl UiState {
             UiUpdate::Shutdown => self.lifecycle.stop(false),
         }
         if let Some(key) = window_reply {
-            let budget = usize::try_from(crate::tui_host::layout_cache_bytes(&self.config))
-                .unwrap_or(usize::MAX);
+            let budget = usize::try_from(H::layout_cache_bytes(&self.config)).unwrap_or(usize::MAX);
             let view = self.views.get_mut(&key).expect("matched navigation owner");
             view.navigation.set_loading(false);
             let amount = view.finish_navigation_reply();
@@ -2586,8 +2583,8 @@ impl UiState {
         // Navigation is consumed before the batch/individual retention boundary.
         self.dirty = true;
     }
-    fn command_outcome(&mut self, submission: CommandSubmission, result: Result<(), ApiError>) {
-        let language = crate::tui_host::language(&self.config);
+    fn command_outcome(&mut self, submission: CommandSubmission, result: Result<(), H::Error>) {
+        let language = H::language(&self.config);
         let Some((key, view)) = self
             .views
             .iter_mut()
@@ -2636,7 +2633,7 @@ impl UiState {
             }
             Err(error) => {
                 pending.status = ReceiptStatus::Failed;
-                let message = crate::tui_host::error_message(&error);
+                let message = H::error_message(&error);
                 pending.message = Some(message.to_owned());
                 let restoration = if &view.draft == cleared {
                     let next = view.draft.revision + 1;
@@ -2664,7 +2661,7 @@ impl UiState {
         }
         self.dirty = true;
     }
-    fn reject_agents_selection(&mut self, action: &UiAction<ClientOperation>) -> bool {
+    fn reject_agents_selection(&mut self, action: &UiAction<H::ClientOperation>) -> bool {
         match action {
             UiAction::SubmittedCommand { action, .. }
             | UiAction::ManagementIntent { action, .. } => self.reject_agents_selection(action),
@@ -2681,7 +2678,7 @@ impl UiState {
                 }) {
                     view.selecting_agents = None;
                     view.status = i18n::local!(
-                        crate::tui_host::language(&self.config),
+                        H::language(&self.config),
                         "AGENTS参照の選択は未受付です。本文を保持しています。再操作してください",
                         "AGENTS selection was not accepted. Text kept; try again"
                     )
@@ -2693,7 +2690,7 @@ impl UiState {
         }
     }
 
-    pub fn action_rejected(&mut self, action: &UiAction<ClientOperation>) {
+    pub fn action_rejected(&mut self, action: &UiAction<H::ClientOperation>) {
         if let UiAction::NativeMemoryObservation { action, .. } = action {
             self.action_rejected(action);
             return;
@@ -2728,7 +2725,7 @@ impl UiState {
                 view.navigation
                     .on_event(NavEvent::Read(ReadEvent::OwnerRejected));
                 view.status = i18n::local!(
-                    crate::tui_host::language(&self.config),
+                    H::language(&self.config),
                     "履歴の取得は未受付です。スクロールで再試行できます",
                     "History read was not accepted. Scroll to retry"
                 )
@@ -2762,7 +2759,7 @@ impl UiState {
                     *attempt,
                     args.clone(),
                     i18n::local!(
-                        crate::tui_host::language(&self.config),
+                        H::language(&self.config),
                         "索引previewは未受付です。P/Tで再操作してください",
                         "Index preview was not accepted. Retry with P/T"
                     )
@@ -2777,7 +2774,7 @@ impl UiState {
                 *attempt,
                 args.clone(),
                 i18n::local!(
-                    crate::tui_host::language(&self.config),
+                    H::language(&self.config),
                     "索引previewは未受付です。P/Tで再操作してください",
                     "Index preview was not accepted. Retry with P/T"
                 )
@@ -2794,10 +2791,10 @@ impl UiState {
         if let UiAction::SubmittedCommand { submission, action } = action {
             self.command_outcome(
                 submission.clone(),
-                Err(crate::tui_host::error(
+                Err(H::error(
                     shellboy_protocol::states::ErrorCode::IoFailed,
                     i18n::local!(
-                        crate::tui_host::language(&self.config),
+                        H::language(&self.config),
                         "受付キューが満杯または終了済みです。再操作してください",
                         "The request queue is full or closed. Try again"
                     ),
@@ -2818,7 +2815,7 @@ impl UiState {
             self.retry_save(
                 thread_id,
                 i18n::local!(
-                    crate::tui_host::language(&self.config),
+                    H::language(&self.config),
                     "下書き保存キューが満杯または終了済みです。本文を保持し再試行します",
                     "The draft-save queue is full or closed. Text kept; saving will retry"
                 ),
@@ -2844,7 +2841,7 @@ impl UiState {
                 key: key.clone(),
                 request_revision: *request_revision,
                 result: Err(i18n::local!(
-                    crate::tui_host::language(&self.config),
+                    H::language(&self.config),
                     "出力の取得キューが満杯です。閉じて開くと再試行できます",
                     "The output-read queue is full. Close and reopen to retry"
                 )
@@ -2864,7 +2861,7 @@ impl UiState {
                 generation: *generation,
                 request_id: *request_id,
                 result: Err(i18n::local!(
-                    crate::tui_host::language(&self.config),
+                    H::language(&self.config),
                     "リンクの取得キューが満杯です。閉じて開くと再試行できます",
                     "The link-read queue is full. Close and reopen to retry"
                 )
@@ -2907,7 +2904,7 @@ impl UiState {
                 generation: *generation,
                 view_revision: Some(*view_revision),
                 message: i18n::local!(
-                    crate::tui_host::language(&self.config),
+                    H::language(&self.config),
                     "履歴の再取得キューが満杯です。スクロールで再試行できます",
                     "The history-refresh queue is full. Scroll to retry"
                 )
@@ -2926,10 +2923,10 @@ impl UiState {
                 *request_id,
                 args.clone(),
                 *execute,
-                Err(crate::tui_host::error(
+                Err(H::error(
                     shellboy_protocol::states::ErrorCode::InvalidState,
                     i18n::local!(
-                        crate::tui_host::language(&self.config),
+                        H::language(&self.config),
                         "処理キューが満杯です。削除は未受付です。もう一度開いてください",
                         "The work queue is full. Delete not accepted; reopen to retry"
                     ),
@@ -2942,7 +2939,7 @@ impl UiState {
                 request_id: *request_id,
                 completed_at: chrono::Utc::now(),
                 result: Err(i18n::local!(
-                    crate::tui_host::language(&self.config),
+                    H::language(&self.config),
                     "取得キューが満杯です。Ctrl+Rで再取得してください",
                     "The read queue is full. Ctrl+R retries"
                 )
@@ -2962,7 +2959,7 @@ impl UiState {
                 generation: *generation,
                 request_id: *request_id,
                 result: Err(i18n::local!(
-                    crate::tui_host::language(&self.config),
+                    H::language(&self.config),
                     "処理キューが満杯です。もう一度上下キーで操作してください",
                     "The work queue is full. Use Up/Down again to retry"
                 )
@@ -2984,7 +2981,7 @@ impl UiState {
                 status: ReceiptStatus::Failed,
                 message: Some(
                     i18n::local!(
-                        crate::tui_host::language(&self.config),
+                        H::language(&self.config),
                         "受付キューが満杯です。本文を保持しました。再送してください",
                         "The request queue is full. Text kept; send again"
                     )
@@ -2993,7 +2990,7 @@ impl UiState {
             });
         } else {
             self.active_view_mut().status = i18n::local!(
-                crate::tui_host::language(&self.config),
+                H::language(&self.config),
                 "操作は未受付です。処理キューが空いてから再操作してください",
                 "Operation not accepted. Try again when the work queue has room"
             )
@@ -3002,7 +2999,7 @@ impl UiState {
         }
     }
     fn begin_edit(&mut self) {
-        let language = crate::tui_host::language(&self.config);
+        let language = H::language(&self.config);
         let view = self.active_view_mut();
         if view.composer.edited() {
             view.status = i18n::local!(language, "入力できます", "Ready for input").into();
@@ -3030,10 +3027,9 @@ impl UiState {
             text.to_owned()
         };
         let existing = self.view().draft.text.len();
-        if existing.saturating_add(text.len()) > crate::tui_host::draft_bytes(&self.config) as usize
-        {
+        if existing.saturating_add(text.len()) > H::draft_bytes(&self.config) as usize {
             self.active_view_mut().status = i18n::local!(
-                crate::tui_host::language(&self.config),
+                H::language(&self.config),
                 "下書きのbyte上限を超えます。貼付けを追加していません",
                 "The paste would exceed the draft byte limit. Nothing added"
             )
@@ -3043,8 +3039,8 @@ impl UiState {
         }
         self.begin_edit();
         let fold = pasted
-            && (text.chars().count() > crate::tui_host::paste_fold_chars(&self.config)
-                || text.lines().count() > crate::tui_host::paste_fold_lines(&self.config));
+            && (text.chars().count() > H::paste_fold_chars(&self.config)
+                || text.lines().count() > H::paste_fold_lines(&self.config));
         let fold_id = self.next_fold;
         if fold {
             self.next_fold += 1;
@@ -3079,7 +3075,7 @@ impl UiState {
         self.deferred_actions.push(action);
         self.dirty = true;
     }
-    fn persist_active(&self) -> Vec<UiAction<ClientOperation>> {
+    fn persist_active(&self) -> Vec<UiAction<H::ClientOperation>> {
         let view = self.view();
         if !autosave::saveable(view) {
             return vec![];
@@ -3127,20 +3123,11 @@ impl UiState {
                 latest_run_stop_reason: None,
                 revisit: None,
                 thread_id: format!("draft:{key}"),
-                title: i18n::local!(
-                    crate::tui_host::language(&self.config),
-                    "未送信の下書き",
-                    "Unsent draft"
-                )
-                .into(),
+                title: i18n::local!(H::language(&self.config), "未送信の下書き", "Unsent draft")
+                    .into(),
                 cwd: view.cwd.to_string_lossy().into(),
                 parent_thread_id: None,
-                state: i18n::local!(
-                    crate::tui_host::language(&self.config),
-                    "未保存",
-                    "Not saved"
-                )
-                .into(),
+                state: i18n::local!(H::language(&self.config), "未保存", "Not saved").into(),
                 updated_at: String::new(),
                 created_at: None,
                 archived_at: None,
@@ -3163,7 +3150,7 @@ impl UiState {
         self.active = key;
     }
 
-    pub fn select_thread(&mut self, thread_id: String) -> Vec<UiAction<ClientOperation>> {
+    pub fn select_thread(&mut self, thread_id: String) -> Vec<UiAction<H::ClientOperation>> {
         self.thread_browser.mark_opened(&thread_id);
         self.operations = None;
         self.invalidate_management();
@@ -3214,7 +3201,7 @@ impl UiState {
         {
             key.clone()
         } else {
-            let mut view = new_thread_view(&self.config, self.startup_cwd.clone());
+            let mut view = new_thread_view::<H>(&self.config, self.startup_cwd.clone());
             view.palette = self.palette;
             view.thread_id = Some(thread_id.clone());
             view.draft_restore_pending = true;
@@ -3244,7 +3231,7 @@ impl UiState {
         self.dirty = true;
         actions
     }
-    pub fn new_chat(&mut self) -> Vec<UiAction<ClientOperation>> {
+    pub fn new_chat(&mut self) -> Vec<UiAction<H::ClientOperation>> {
         self.operations = None;
         self.invalidate_management();
         self.models = None;
@@ -3261,7 +3248,7 @@ impl UiState {
         }
         self.active_view_mut().cancel_navigation();
         let mut actions = self.persist_active();
-        let mut view = new_thread_view(&self.config, self.startup_cwd.clone());
+        let mut view = new_thread_view::<H>(&self.config, self.startup_cwd.clone());
         view.palette = self.palette;
         let key = view.draft.draft_id.clone();
         self.views.insert(key.clone(), view);
@@ -3277,7 +3264,7 @@ impl UiState {
         actions
     }
     fn general_help(&self) -> shellboy_tui::help_page::Page {
-        help::guide::<crate::tui_terminal::Native>(&self.config, self.newline_keys())
+        help::guide::<H>(&self.config, self.newline_keys())
     }
 
     /// Animation deadlines only invalidate the visible footer; no worker action
@@ -3313,16 +3300,16 @@ impl UiState {
             now,
             demand,
             visible,
-            crate::tui_host::max_fps(&self.config),
-            crate::tui_host::motion_enabled(&self.config),
+            H::max_fps(&self.config),
+            H::motion_enabled(&self.config),
         ) {
             self.dirty = true;
         }
     }
-    fn submit(&mut self) -> Vec<UiAction<ClientOperation>> {
+    fn submit(&mut self) -> Vec<UiAction<H::ClientOperation>> {
         if !self.initialized {
             self.active_view_mut().status = i18n::local!(
-                crate::tui_host::language(&self.config),
+                H::language(&self.config),
                 "起動情報の読込み中です",
                 "Loading startup information"
             )
@@ -3330,13 +3317,13 @@ impl UiState {
             return vec![];
         }
         self.active_view_mut().composer.stop_recall();
-        let text = match crate::draft::decode(
+        let text = match H::decode_draft_text(
             &self.view().draft.text,
             self.view().draft.attachments.clone(),
         ) {
-            Ok((content, _)) => content.text,
+            Ok(text) => text,
             Err(error) => {
-                self.active_view_mut().status = error.to_string();
+                self.active_view_mut().status = error;
                 return vec![];
             }
         };
@@ -3412,8 +3399,8 @@ impl UiState {
         }
         self.send_current()
     }
-    fn submit_reply(&mut self) -> Vec<UiAction<ClientOperation>> {
-        let language = crate::tui_host::language(&self.config);
+    fn submit_reply(&mut self) -> Vec<UiAction<H::ClientOperation>> {
+        let language = H::language(&self.config);
         let view = self.active_view_mut();
         if view.composer.reply_submission.is_some() {
             return vec![];
@@ -3468,7 +3455,7 @@ impl UiState {
     /// An unsaved tab follows live defaults until the person explicitly picks a model.
     fn live_context_bar(&self) -> Option<chrome::ContextBar> {
         let view = self.view();
-        let auto_at = crate::tui_host::context_threshold(
+        let auto_at = H::context_threshold(
             &self.config,
             view.connection.as_deref(),
             view.auto_compact_at,
@@ -3482,7 +3469,7 @@ impl UiState {
         if self.view().thread_id.is_some() || self.view().explicit_model {
             return;
         }
-        let defaults = crate::tui_host::model_defaults(&self.config);
+        let defaults = H::model_defaults(&self.config);
         let view = self.active_view_mut();
         view.connection = defaults.connection;
         view.model = defaults.model;
@@ -3490,14 +3477,14 @@ impl UiState {
             view.effort = defaults.effort;
         }
     }
-    fn send_current(&mut self) -> Vec<UiAction<ClientOperation>> {
+    fn send_current(&mut self) -> Vec<UiAction<H::ClientOperation>> {
         self.refresh_connection_defaults();
         // The next submission ends the "right after the rewind" undo offer.
         self.rewind_undo = None;
         if self.view().composer.reply.is_some() {
             return self.submit_reply();
         }
-        let language = crate::tui_host::language(&self.config);
+        let language = H::language(&self.config);
         if self.view().selecting_agents.is_some() {
             self.active_view_mut().status = i18n::local!(
                 language,
@@ -3618,8 +3605,8 @@ impl UiState {
         }]
     }
     fn slash_path(&self, argument: &str) -> Result<(PathBuf, String), &'static str> {
-        let language = crate::tui_host::language(&self.config);
-        crate::tui_host::slash_path(argument, &self.view().cwd).map_err(|_| {
+        let language = H::language(&self.config);
+        H::slash_path(argument, &self.view().cwd).map_err(|_| {
             i18n::local!(
                 language,
                 "パスはUTF-8で表現できる必要があります。操作は送信していません",
@@ -3627,25 +3614,25 @@ impl UiState {
             )
         })
     }
-    fn slash(&mut self, text: &str) -> Vec<UiAction<ClientOperation>> {
+    fn slash(&mut self, text: &str) -> Vec<UiAction<H::ClientOperation>> {
         let mut words = text.splitn(2, char::is_whitespace);
         let command = words.next().unwrap_or("");
         let argument = words.next().unwrap_or("").trim();
         self.active_view_mut().operation_notice = None;
         let thread_id = self.view().thread_id.clone();
         match command {
-            "/ask" => match crate::tui_host::ask_slash(argument) {
+            "/ask" => match H::ask_slash(argument) {
                 Ok(command) => self.execute_operation(command),
                 Err(error) => self.command_error(error.trim()),
             },
-            "/config" => match crate::tui_host::config_slash(argument) {
+            "/config" => match H::config_slash(argument) {
                 Ok(shellboy_tui::host::ConfigSlashAction::Owner(command)) => self.execute_operation(*command),
                 Ok(shellboy_tui::host::ConfigSlashAction::Check) => self.execute_client_operation(
-                    crate::tui_host::config_check(),
+                    H::config_check(),
                 ),
                 Err(error) => self.command_error(error.trim()),
             },
-            "/schedule" | "/service" => match crate::tui_host::scheduled_work_slash(&text[1..]) {
+            "/schedule" | "/service" => match H::scheduled_work_slash(&text[1..]) {
                 Ok(command) => self.execute_operation(command),
                 Err(error) => self.command_error(error.trim()),
             },
@@ -3663,16 +3650,16 @@ impl UiState {
             }
             "/received" => {
                 let Some(thread_id) = thread_id else {
-                    return self.command_error(i18n::local!(crate::tui_host::language(&self.config), "保存済みの会話を選択してください", "Select a saved conversation"));
+                    return self.command_error(i18n::local!(H::language(&self.config), "保存済みの会話を選択してください", "Select a saved conversation"));
                 };
                 if !argument.is_empty() {
-                    return self.command_error(i18n::local!(crate::tui_host::language(&self.config),
+                    return self.command_error(i18n::local!(H::language(&self.config),
                         "/received を実行し、一覧の「続き」を選んでください", "Use /received, then select More in the list"));
                 }
                 self.invalidate_management();
                 self.management.open_text(ManagementView {
                     title: text_width::glyphs::localized!(
-                        crate::tui_host::language(&self.config),
+                        H::language(&self.config),
                         "受信記録 · 読込み中",
                         "受信記録 | 読込み中",
                         "Received records · Loading",
@@ -3687,15 +3674,15 @@ impl UiState {
             "/retry" => {
                 let Some(snapshot) = &self.view().activity.snapshot else {
                     return self
-                        .command_error(i18n::local!(crate::tui_host::language(&self.config), "現在の復旧対象を読込み中です。F8で状態を確認してください", "Loading the recovery target. F8 shows its state"));
+                        .command_error(i18n::local!(H::language(&self.config), "現在の復旧対象を読込み中です。F8で状態を確認してください", "Loading the recovery target. F8 shows its state"));
                 };
                 if snapshot.phase != shellboy_protocol::activity::ActivityPhase::Recovery {
                     return self.command_error(
-                        i18n::local!(crate::tui_host::language(&self.config), "現在の会話は復旧待ちではありません。F8で状態を確認してください", "This conversation is not awaiting recovery. F8 shows its state"),
+                        i18n::local!(H::language(&self.config), "現在の会話は復旧待ちではありません。F8で状態を確認してください", "This conversation is not awaiting recovery. F8 shows its state"),
                     );
                 }
                 let Some(run_id) = snapshot.run_id.clone() else {
-                    return self.command_error(i18n::local!(crate::tui_host::language(&self.config), "復旧対象が未取得です。F8で状態を確認してください", "The recovery target is not loaded. F8 shows its state"));
+                    return self.command_error(i18n::local!(H::language(&self.config), "復旧対象が未取得です。F8で状態を確認してください", "The recovery target is not loaded. F8 shows its state"));
                 };
                 vec![UiAction::Command(Command::RunRetry(
                     shellboy_protocol::execution::RunRetryArgs::exact(run_id),
@@ -3713,14 +3700,14 @@ impl UiState {
                         Some(thread_id) => (Some(thread_id), false),
                         None => {
                             return self.command_error(
-                                i18n::local!(crate::tui_host::language(&self.config), "現在の会話は未保存です。全体は /status で確認できます", "This conversation is not saved. Use /status for global status"),
+                                i18n::local!(H::language(&self.config), "現在の会話は未保存です。全体は /status で確認できます", "This conversation is not saved. Use /status for global status"),
                             );
                         }
                     },
                     "global" => (None, false),
                     _ => {
                         return self
-                            .command_error(i18n::local!(crate::tui_host::language(&self.config), "/status [all|thread]。条件の指定はF8の作業状態から", "/status [all|thread]. Use F8 Work status to set filters"));
+                            .command_error(i18n::local!(H::language(&self.config), "/status [all|thread]。条件の指定はF8の作業状態から", "/status [all|thread]. Use F8 Work status to set filters"));
                     }
                 };
                 self.execute_operation(Command::Status(StatusArgs {
@@ -3777,7 +3764,7 @@ impl UiState {
                         draft_revision: self.view().draft.revision,
                     }]
                 } else {
-                    self.command_error(i18n::local!(crate::tui_host::language(&self.config), "/edit [user-node-id] は保存済み依頼で使えます", "/edit [user-node-id] requires a saved request"))
+                    self.command_error(i18n::local!(H::language(&self.config), "/edit [user-node-id] は保存済み依頼で使えます", "/edit [user-node-id] requires a saved request"))
                 }
             }
             "/rewind" => {
@@ -3807,7 +3794,7 @@ impl UiState {
                     // Same confirmation as the history key (#246).
                     self.begin_rewind(thread_id, node_id)
                 } else {
-                    self.command_error(i18n::local!(crate::tui_host::language(&self.config), "/rewind [user-node-id] は保存済みの過去の依頼で使えます", "/rewind [user-node-id] requires an earlier saved request"))
+                    self.command_error(i18n::local!(H::language(&self.config), "/rewind [user-node-id] は保存済みの過去の依頼で使えます", "/rewind [user-node-id] requires an earlier saved request"))
                 }
             }
             "/branches" => self.open_branches((!argument.is_empty()).then(|| argument.to_owned())),
@@ -3841,22 +3828,22 @@ impl UiState {
                         cwd: None,
                     }))]
                 } else {
-                    self.command_error(i18n::local!(crate::tui_host::language(&self.config), "/fork [node-id] は保存済み履歴で使えます", "/fork [node-id] requires saved history"))
+                    self.command_error(i18n::local!(H::language(&self.config), "/fork [node-id] は保存済み履歴で使えます", "/fork [node-id] requires saved history"))
                 }
             }
             "/models" => self.open_models(argument),
             "/model" if argument.is_empty() => {
                 let view = self.view();
                 self.show_help(shellboy_tui::help_page::Page::info(
-                    i18n::local!(crate::tui_host::language(&self.config), "モデル設定", "Model settings"),
-                    i18n::local!(crate::tui_host::language(&self.config), "現在の会話の設定", "Settings for the current conversation"),
-                    command_diagnostics::model_settings(crate::tui_host::language(&self.config), view.connection.as_deref(), view.model.as_deref(), view.effort.as_deref()),
+                    i18n::local!(H::language(&self.config), "モデル設定", "Model settings"),
+                    i18n::local!(H::language(&self.config), "現在の会話の設定", "Settings for the current conversation"),
+                    command_diagnostics::model_settings(H::language(&self.config), view.connection.as_deref(), view.model.as_deref(), view.effort.as_deref()),
                 ))
             }
             "/model" => {
                 let parts: Vec<_> = argument.split_whitespace().collect();
-                if parts.len() != 2 || crate::tui_host::configured_connection(&self.config, Some(parts[0])).is_none() {
-                    return self.command_error(i18n::local!(crate::tui_host::language(&self.config), "/model <connection> <model> を指定してください", "Specify /model <connection> <model>"));
+                if parts.len() != 2 || H::configured_connection(&self.config, Some(parts[0])).is_none() {
+                    return self.command_error(i18n::local!(H::language(&self.config), "/model <connection> <model> を指定してください", "Specify /model <connection> <model>"));
                 }
                 self.change_model(parts[0].into(), parts[1].into())
             }
@@ -3879,9 +3866,9 @@ impl UiState {
                 }
             }
             "/agents" if argument.is_empty() => self.show_help(shellboy_tui::help_page::Page::info(
-                i18n::local!(crate::tui_host::language(&self.config), "AGENTS参照", "AGENTS reference"),
-                i18n::local!(crate::tui_host::language(&self.config), "次の新しいTurnで読む指示ファイル（現在Turnのsnapshotは不変）", "Instruction file for the next new Turn (the current Turn snapshot stays unchanged)"),
-                command_diagnostics::agents_path(crate::tui_host::language(&self.config), &self.view().agents_path),
+                i18n::local!(H::language(&self.config), "AGENTS参照", "AGENTS reference"),
+                i18n::local!(H::language(&self.config), "次の新しいTurnで読む指示ファイル（現在Turnのsnapshotは不変）", "Instruction file for the next new Turn (the current Turn snapshot stays unchanged)"),
+                command_diagnostics::agents_path(H::language(&self.config), &self.view().agents_path),
             )),
             "/agents" => {
                 if let Some(thread_id) = thread_id {
@@ -3895,10 +3882,10 @@ impl UiState {
                     let cwd = match shellboy_protocol::input_path::utf8(&view.cwd) {
                         Ok(cwd) => cwd.to_owned(),
                         Err(_) => {
-                            return self.command_error(i18n::local!(crate::tui_host::language(&self.config), "作業場所はUTF-8で表現できる必要があります", "The working directory must be representable in UTF-8"));
+                            return self.command_error(i18n::local!(H::language(&self.config), "作業場所はUTF-8で表現できる必要があります", "The working directory must be representable in UTF-8"));
                         }
                     };
-                    let defaults = crate::tui_host::model_defaults(&self.config);
+                    let defaults = H::model_defaults(&self.config);
                     let follow_defaults = !view.explicit_model;
                     let args = shellboy_protocol::command_args::ThreadCreateArgs {
                         agents: Some(argument.into()),
@@ -3914,9 +3901,9 @@ impl UiState {
                 }
             }
             "/cwd" if argument.is_empty() => self.show_help(shellboy_tui::help_page::Page::info(
-                i18n::local!(crate::tui_host::language(&self.config), "作業フォルダー", "Working directory"),
-                i18n::local!(crate::tui_host::language(&self.config), "現在の会話でコマンドを実行する場所", "Where commands run in the current conversation"),
-                command_diagnostics::cwd_path(crate::tui_host::language(&self.config), self.view().cwd.display()),
+                i18n::local!(H::language(&self.config), "作業フォルダー", "Working directory"),
+                i18n::local!(H::language(&self.config), "現在の会話でコマンドを実行する場所", "Where commands run in the current conversation"),
+                command_diagnostics::cwd_path(H::language(&self.config), self.view().cwd.display()),
             )),
             "/cwd" if !argument.is_empty() => {
                 let (path, wire_path) = match self.slash_path(argument) {
@@ -3956,7 +3943,7 @@ impl UiState {
                 vec![]
             }
             "/attachments" => {
-                let language = crate::tui_host::language(&self.config);
+                let language = H::language(&self.config);
                 let mut text = self
                     .view()
                     .draft
@@ -4009,7 +3996,7 @@ cursor: None,
             "/reload-attachments" => thread_id
                 .map(|thread_id| vec![UiAction::ReloadAttachments { thread_id }])
                 .unwrap_or_else(|| {
-                    self.command_error(i18n::local!(crate::tui_host::language(&self.config), "保存済み会話で /reload-attachments を実行してください", "Run /reload-attachments in a saved conversation"))
+                    self.command_error(i18n::local!(H::language(&self.config), "保存済み会話で /reload-attachments を実行してください", "Run /reload-attachments in a saved conversation"))
                 }),
             "/detach" if !argument.is_empty() => {
                 if self
@@ -4030,7 +4017,7 @@ cursor: None,
                         },
                     ))]
                 } else {
-                    self.command_error(i18n::local!(crate::tui_host::language(&self.config), "指定IDは下書きに存在しません", "The specified ID is not in the draft"))
+                    self.command_error(i18n::local!(H::language(&self.config), "指定IDは下書きに存在しません", "The specified ID is not in the draft"))
                 }
             }
             "/reasoning" => self.toggle_reasoning(argument),
@@ -4060,7 +4047,7 @@ cursor: None,
                                 code_block: None,
                             }]
                         })
-                        .unwrap_or_else(|| self.command_error(i18n::local!(crate::tui_host::language(&self.config), "コピー対象の回答がありません", "There is no response to copy"))),
+                        .unwrap_or_else(|| self.command_error(i18n::local!(H::language(&self.config), "コピー対象の回答がありません", "There is no response to copy"))),
                     [node] => vec![UiAction::Copy {
                         node_id: (*node).into(),
                         code_block: None,
@@ -4071,10 +4058,10 @@ cursor: None,
                             code_block: Some(index),
                         }],
                         Err(_) => self.command_error(
-                            i18n::local!(crate::tui_host::language(&self.config), "コード番号は0以上の整数です。/copy [all | node-id [番号]]", "Code index must be a non-negative integer. /copy [all | node-id [index]]"),
+                            i18n::local!(H::language(&self.config), "コード番号は0以上の整数です。/copy [all | node-id [番号]]", "Code index must be a non-negative integer. /copy [all | node-id [index]]"),
                         ),
                     },
-                    _ => self.command_error(i18n::local!(crate::tui_host::language(&self.config), "/copy [all | node-id [番号]]", "/copy [all | node-id [index]]")),
+                    _ => self.command_error(i18n::local!(H::language(&self.config), "/copy [all | node-id [番号]]", "/copy [all | node-id [index]]")),
                 }
             }
             "/select" => {
@@ -4112,7 +4099,7 @@ cursor: None,
             }],
             "/restore" if argument.is_empty() => {
                 let Some(thread_id) = thread_id else {
-                    return self.command_error(i18n::local!(crate::tui_host::language(&self.config), "入力範囲の復元は保存済み会話で /restore を実行してください。下書きの復元は /restore 番号です", "Use /restore in a saved conversation to restore the input range. Use /restore <number> for a draft"));
+                    return self.command_error(i18n::local!(H::language(&self.config), "入力範囲の復元は保存済み会話で /restore を実行してください。下書きの復元は /restore 番号です", "Use /restore in a saved conversation to restore the input range. Use /restore <number> for a draft"));
                 };
                 vec![UiAction::Command(Command::ContextEdit(ContextEditArgs {
                     max_chars: None,
@@ -4124,7 +4111,7 @@ cursor: None,
             }
             "/restore" => {
                 let Some(revision) = argument.parse::<u64>().ok() else {
-                    return self.command_error(i18n::local!(crate::tui_host::language(&self.config), "引数なしの /restore は入力範囲の復元、/restore 番号は失敗した下書きの復元です", "/restore restores the input range; /restore <number> restores a failed draft"));
+                    return self.command_error(i18n::local!(H::language(&self.config), "引数なしの /restore は入力範囲の復元、/restore 番号は失敗した下書きの復元です", "/restore restores the input range; /restore <number> restores a failed draft"));
                 };
                 if let Some(pending) = self.view().pending.get(&revision)
                     && let Some(node_id) = &pending.source_node_id
@@ -4149,7 +4136,7 @@ cursor: None,
                     self.active_view_mut().draft.revision = next;
                     vec![]
                 } else {
-                    self.command_error(i18n::local!(crate::tui_host::language(&self.config), "保存された失敗snapshotがありません", "No saved failure snapshot"))
+                    self.command_error(i18n::local!(H::language(&self.config), "保存された失敗snapshotがありません", "No saved failure snapshot"))
                 }
             }
             "/cancel" => thread_id
@@ -4168,14 +4155,14 @@ cursor: None,
                 actions.push(UiAction::Quit);
                 actions
             }
-            _ => self.command_error(i18n::local!(crate::tui_host::language(&self.config), "未知のコマンドです。/help を参照してください", "Unknown command. See /help")),
+            _ => self.command_error(i18n::local!(H::language(&self.config), "未知のコマンドです。/help を参照してください", "Unknown command. See /help")),
         }
     }
-    fn paste_command(&mut self, argument: &str) -> Vec<UiAction<ClientOperation>> {
+    fn paste_command(&mut self, argument: &str) -> Vec<UiAction<H::ClientOperation>> {
         let mut parts = argument.split_whitespace();
         let Some(id) = parts.next().and_then(|s| s.parse::<u64>().ok()) else {
             return self.command_error(i18n::local!(
-                crate::tui_host::language(&self.config),
+                H::language(&self.config),
                 "/paste <id> show|edit|remove を指定してください",
                 "Specify /paste <id> show|edit|remove"
             ));
@@ -4183,7 +4170,7 @@ cursor: None,
         let mode = parts.next().unwrap_or("show");
         let Some(fold) = self.view().draft.folds.iter().find(|f| f.id == id).cloned() else {
             return self.command_error(i18n::local!(
-                crate::tui_host::language(&self.config),
+                H::language(&self.config),
                 "貼付けブロックがありません",
                 "No paste block found"
             ));
@@ -4212,14 +4199,14 @@ cursor: None,
             draft.cursor = fold.start;
         } else {
             return self.command_error(i18n::local!(
-                crate::tui_host::language(&self.config),
+                H::language(&self.config),
                 "show|edit|remove を指定してください",
                 "Specify show|edit|remove"
             ));
         }
         vec![]
     }
-    fn toggle_reasoning(&mut self, argument: &str) -> Vec<UiAction<ClientOperation>> {
+    fn toggle_reasoning(&mut self, argument: &str) -> Vec<UiAction<H::ClientOperation>> {
         let node_id = if argument.is_empty() {
             self.view().navigation.anchor.node_id.clone().or_else(|| {
                 self.view()
@@ -4234,7 +4221,7 @@ cursor: None,
         };
         let Some(node_id) = node_id else {
             return self.command_error(i18n::local!(
-                crate::tui_host::language(&self.config),
+                H::language(&self.config),
                 "推論テキストを含むnodeがありません",
                 "No node contains reasoning text"
             ));
@@ -4246,7 +4233,7 @@ cursor: None,
             .find(|node| node.node_id == node_id && !node.reasoning_ranges.is_empty())
         else {
             return self.command_error(i18n::local!(
-                crate::tui_host::language(&self.config),
+                H::language(&self.config),
                 "指定nodeに表示可能な推論テキストがありません",
                 "The selected node has no displayable reasoning text"
             ));
@@ -4277,12 +4264,12 @@ cursor: None,
         }
         vec![]
     }
-    fn index_command(&mut self, argument: &str) -> Vec<UiAction<ClientOperation>> {
+    fn index_command(&mut self, argument: &str) -> Vec<UiAction<H::ClientOperation>> {
         let words: Vec<_> = argument.split_whitespace().collect();
         let (space, parts) = if words.first() == Some(&"space") {
             let Some(id) = words.get(1) else {
                 return self.command_error(i18n::local!(
-                    crate::tui_host::language(&self.config),
+                    H::language(&self.config),
                     "/index space SPACE-ID [all|thread|threads ID...] を指定してください",
                     "Specify /index space SPACE-ID [all|thread|threads ID...]."
                 ));
@@ -4317,7 +4304,7 @@ cursor: None,
             }),
             _ => {
                 return self.command_error(i18n::local!(
-                    crate::tui_host::language(&self.config),
+                    H::language(&self.config),
                     "/index [status|all|thread|threads THREAD-ID ...] [kinds KIND ...] を指定してください",
                     "Specify /index [status|all|thread|threads THREAD-ID ...] [kinds KIND ...]."
                 ));
@@ -4328,7 +4315,7 @@ cursor: None,
         }
         if parts == ["thread"] && selection.is_none() {
             return self.command_error(i18n::local!(
-                crate::tui_host::language(&self.config),
+                H::language(&self.config),
                 "未保存の下書きには索引対象会話がありません",
                 "An unsaved draft has no conversation to index"
             ));
@@ -4341,8 +4328,8 @@ cursor: None,
         self.management.scope = selection.clone();
         self.management.reset_preview();
         self.management.open_text(ManagementView {
-            title: i18n::local!(crate::tui_host::language(&self.config), "Index管理", "Index management").into(),
-            text: i18n::local!(crate::tui_host::language(&self.config),
+            title: i18n::local!(H::language(&self.config), "Index管理", "Index management").into(),
+            text: i18n::local!(H::language(&self.config),
                 "現在の索引状態を取得中。停止理由は過去の記録で、待機中の要求を示しません。\nTで失敗分を再試行（previewと確認）。B/Rは明示対象が必要です。\n/search QUERYで検索。会話は続けられます。外部APIの利用で費用が発生する場合があります。",
                 "Loading the current index status. A stop reason is a past record, not a waiting request.\nT retries failures after preview and confirmation. B/R require explicit targets.\nUse /search QUERY to search. You can continue the conversation. External API use may incur charges."
             ).into(),
@@ -4437,13 +4424,13 @@ cursor: None,
         let context = self.operation_context(selected.is_some());
         self.invalidate_management();
         let mut operations = operations::Operations::new(context);
-        operations.set_language(crate::tui_host::language(&self.config));
+        operations.set_language(H::language(&self.config));
         if let Some(selected) = selected {
             operations.select(selected);
         }
         self.operations = Some(operations);
     }
-    fn detail_key(&mut self, key: KeyEvent) -> Vec<UiAction<ClientOperation>> {
+    fn detail_key(&mut self, key: KeyEvent) -> Vec<UiAction<H::ClientOperation>> {
         let mut details = self.details.take().unwrap();
         let mut next = self.next_detail_request;
         let outcome = details.key(key, self.view(), &mut next);
@@ -4463,7 +4450,7 @@ cursor: None,
     fn select_agents(
         &mut self,
         args: shellboy_protocol::command_args::ThreadCreateArgs,
-    ) -> Vec<UiAction<ClientOperation>> {
+    ) -> Vec<UiAction<H::ClientOperation>> {
         let view = self.active_view_mut();
         if view.selecting_agents.is_some() {
             return vec![];
@@ -4480,10 +4467,10 @@ cursor: None,
 
     fn execute_client_operation(
         &mut self,
-        operation: crate::client_operation::ClientOperation,
-    ) -> Vec<UiAction<ClientOperation>> {
-        let language = crate::tui_host::language(&self.config);
-        let facts = crate::tui_host::client_confirmation(&operation, language);
+        operation: H::ClientOperation,
+    ) -> Vec<UiAction<H::ClientOperation>> {
+        let language = H::language(&self.config);
+        let facts = H::client_confirmation(&operation, language);
         let meaning = facts.meaning;
         self.details = None;
         self.management.mode = management::ManagementMode::General;
@@ -4502,7 +4489,7 @@ cursor: None,
         vec![UiAction::ClientOperation(Box::new(operation))]
     }
 
-    fn execute_operation(&mut self, command: Command) -> Vec<UiAction<ClientOperation>> {
+    fn execute_operation(&mut self, command: Command) -> Vec<UiAction<H::ClientOperation>> {
         if let Command::ThreadCreate(args) = &command
             && args.agents.is_some()
             && self.view().thread_id.is_none()
@@ -4522,7 +4509,7 @@ cursor: None,
                     && !management::explicit_index_targets(args)
                 {
                     return self.command_error(i18n::local!(
-                        crate::tui_host::language(&self.config),
+                        H::language(&self.config),
                         "索引の実行対象を明示してください",
                         "Specify an indexing target"
                     ));
@@ -4534,7 +4521,7 @@ cursor: None,
                 let attempt = self.management.begin_preview(args.clone());
                 self.management.open_text(ManagementView {
                     title: text_width::glyphs::localized!(
-                        crate::tui_host::language(&self.config),
+                        H::language(&self.config),
                         "索引 · 費用preview",
                         "索引 | 費用preview",
                         "Index · Cost preview",
@@ -4542,7 +4529,7 @@ cursor: None,
                     )
                     .into(),
                     text: i18n::local!(
-                        crate::tui_host::language(&self.config),
+                        H::language(&self.config),
                         "対象件数を確認しています。まだ実行していません",
                         "Checking the number of targets. Nothing has been executed yet."
                     )
@@ -4563,7 +4550,7 @@ cursor: None,
             Command::IndexRemove(args) if !args.dry_run => {
                 self.set_confirmation(Confirmation::Operation {
                     command: command.clone(),
-                    detail: match crate::tui_host::language(&self.config) {
+                    detail: match H::language(&self.config) {
                         shellboy_protocol::startup::UiLanguage::En => format!(
                             "Deleting index {} for good. Recreating it means paid embedding.",
                             args.space_id
@@ -4579,7 +4566,7 @@ cursor: None,
             Command::StorageCollect(args) => {
                 self.set_confirmation(Confirmation::Operation {
                     command: command.clone(),
-                    detail: match crate::tui_host::language(&self.config) {
+                    detail: match H::language(&self.config) {
                         shellboy_protocol::startup::UiLanguage::En => format!("Requesting collection of stored data. category={:?}. Review the collection results, including protected data.", args.category),
                         shellboy_protocol::startup::UiLanguage::Ja => format!("保存データの回収を要求します。category={:?}。保護されたデータを含む回収結果を確認してください", args.category),
                     },
@@ -4595,7 +4582,7 @@ cursor: None,
         };
         self.management.open_text(ManagementView {
             title: text_width::glyphs::localized!(
-                crate::tui_host::language(&self.config),
+                H::language(&self.config),
                 "操作 · 受付待ち",
                 "操作 | 受付待ち",
                 "Operation · Awaiting acceptance",
@@ -4603,7 +4590,7 @@ cursor: None,
             )
             .into(),
             text: i18n::local!(
-                crate::tui_host::language(&self.config),
+                H::language(&self.config),
                 "処理しています。Wは明示waitの観測だけを取消します",
                 "Processing. W cancels only observation of an explicit wait."
             )
@@ -4612,7 +4599,7 @@ cursor: None,
         });
         vec![UiAction::Manage(command)]
     }
-    fn management_key(&mut self, key: KeyEvent) -> Vec<UiAction<ClientOperation>> {
+    fn management_key(&mut self, key: KeyEvent) -> Vec<UiAction<H::ClientOperation>> {
         let page = self
             .management
             .page(popup::viewport(self.viewport), &self.view().status);
@@ -4651,14 +4638,14 @@ cursor: None,
         self.confirmation = None;
         self.confirmation_cache.clear();
     }
-    fn set_confirmation(&mut self, confirmation: Confirmation) {
+    fn set_confirmation(&mut self, confirmation: Confirmation<H>) {
         self.confirmation = Some(confirmation);
         self.confirmation_scroll = 0;
         self.confirmation_cache.clear();
         self.popup_paint = None;
         self.aux_popup_paint.set(None);
     }
-    fn confirmation_key(&mut self, key: KeyEvent) -> Vec<UiAction<ClientOperation>> {
+    fn confirmation_key(&mut self, key: KeyEvent) -> Vec<UiAction<H::ClientOperation>> {
         if matches!(self.confirmation, Some(Confirmation::ThreadDeletion(_))) {
             return self.thread_deletion_key(key);
         }
@@ -4667,10 +4654,7 @@ cursor: None,
             if visible > 0 {
                 visible.saturating_sub(1).max(1)
             } else {
-                confirmation.page(
-                    popup::viewport(self.viewport),
-                    crate::tui_host::language(&self.config),
-                )
+                confirmation.page(popup::viewport(self.viewport), H::language(&self.config))
             }
         });
         if let Some(scroll) = popup::reader_key(key.code, self.confirmation_scroll, page) {
@@ -4701,7 +4685,7 @@ cursor: None,
                 } else {
                     self.thread_browser.notice(
                         i18n::local!(
-                            crate::tui_host::language(&self.config),
+                            H::language(&self.config),
                             "対象が変わったため確認を取り消しました。選び直してください",
                             "The target changed, so confirmation was cancelled. Select it again"
                         )
@@ -4725,7 +4709,7 @@ cursor: None,
             None => vec![],
         }
     }
-    fn shutdown_key(&mut self, key: KeyEvent) -> Vec<UiAction<ClientOperation>> {
+    fn shutdown_key(&mut self, key: KeyEvent) -> Vec<UiAction<H::ClientOperation>> {
         if matches!(self.confirmation, Some(Confirmation::ForceQuit)) {
             return self.confirmation_key(key);
         }
@@ -4751,12 +4735,12 @@ cursor: None,
             area,
             self.help_page.title,
             self.help_page.context,
-            shellboy_tui::help_page::footer(crate::tui_host::language(&self.config)),
+            shellboy_tui::help_page::footer(H::language(&self.config)),
             &self.aux_popup_paint,
         );
 
         self.help_scroll = self.help_cache.render_lines(
-            crate::tui_host::layout_cache_bytes(&self.config) as usize,
+            H::layout_cache_bytes(&self.config) as usize,
             frame,
             body,
             self.help_scroll,
@@ -4765,8 +4749,8 @@ cursor: None,
     }
     fn with_native_memory_observation(
         &mut self,
-        action: UiAction<ClientOperation>,
-    ) -> UiAction<ClientOperation> {
+        action: UiAction<H::ClientOperation>,
+    ) -> UiAction<H::ClientOperation> {
         let mut inner = &action;
         loop {
             match inner {
@@ -4788,8 +4772,8 @@ cursor: None,
         UiAction::NativeMemoryObservation {
             action: Box::new(action),
             caches: serde_json::json!({
-                "body_bytes": { "retained": retained, "pinned": pinned, "limit": crate::tui_host::body_cache_bytes(&self.config) },
-                "layout_bytes": { "retained": layout_retained, "pinned": layout_pinned.saturating_add(self.popup_layout_bytes()), "limit": crate::tui_host::layout_cache_bytes(&self.config) },
+                "body_bytes": { "retained": retained, "pinned": pinned, "limit": H::body_cache_bytes(&self.config) },
+                "layout_bytes": { "retained": layout_retained, "pinned": layout_pinned.saturating_add(self.popup_layout_bytes()), "limit": H::layout_cache_bytes(&self.config) },
             }),
         }
     }
@@ -4818,7 +4802,7 @@ cursor: None,
                     .map_or(0, Confirmation::reader_body_bytes),
             )
     }
-    fn view_is_evictable(&self, key: &str, view: &ThreadView) -> bool {
+    fn view_is_evictable(&self, key: &str, view: &ThreadView<H>) -> bool {
         key != self.active
             && !view
                 .clipboard_pins
@@ -4870,7 +4854,7 @@ cursor: None,
     }
     fn trim_layouts(&mut self, frame_start: Instant) {
         self.layout_frame = Some(frame_start);
-        let budget = (crate::tui_host::layout_cache_bytes(&self.config) as usize)
+        let budget = (H::layout_cache_bytes(&self.config) as usize)
             .saturating_sub(self.popup_layout_bytes());
         while self.layout_cache.storage.bytes() > budget
             && self.layout_cache.storage.evict_oldest(frame_start)
@@ -4881,7 +4865,7 @@ cursor: None,
         frame: &mut Frame<'_>,
         area: Rect,
     ) -> Vec<shellboy_tui::terminal_links::LinkRegion> {
-        let budget = crate::tui_host::layout_cache_bytes(&self.config) as usize;
+        let budget = H::layout_cache_bytes(&self.config) as usize;
         let mut link_regions = Vec::new();
         if self.help_visible && !self.help_above_popups {
             self.draw_help(frame, area);
@@ -4890,19 +4874,14 @@ cursor: None,
             .views
             .get(&self.active)
             .map_or("", |view| view.status.as_str());
-        self.management.draw(
-            frame,
-            area,
-            status,
-            crate::tui_host::language(&self.config),
-            budget,
-        );
+        self.management
+            .draw(frame, area, status, H::language(&self.config), budget);
         if let Some(details) = &self.details {
             link_regions = details.draw(
                 frame,
                 area,
                 &self.views[&self.active],
-                crate::tui_host::language(&self.config),
+                H::language(&self.config),
                 budget,
             );
         }
@@ -4923,7 +4902,7 @@ cursor: None,
             link_regions.clear();
         }
         if self.is_quitting() {
-            let language = crate::tui_host::language(&self.config);
+            let language = H::language(&self.config);
             let text = if let Some((elapsed, detail, force)) = self.lifecycle.progress() {
                 overlay::shutdown_progress(language, *elapsed, detail, *force)
             } else {
@@ -4946,7 +4925,7 @@ cursor: None,
             popup::reader(frame, body, &lines, 0);
         }
         if let Some(confirmation) = &self.confirmation {
-            let language = crate::tui_host::language(&self.config);
+            let language = H::language(&self.config);
             let area = confirmation.sized_area(area, language);
             let context = confirmation.context(language);
             let footer = confirmation.footer(language);
@@ -4986,7 +4965,7 @@ cursor: None,
         }
         link_regions
     }
-    fn command_error(&mut self, message: &str) -> Vec<UiAction<ClientOperation>> {
+    fn command_error(&mut self, message: &str) -> Vec<UiAction<H::ClientOperation>> {
         self.command_rejected = true;
         self.show_command_error(message);
         vec![]
@@ -4994,19 +4973,15 @@ cursor: None,
     fn show_command_error(&mut self, message: &str) {
         self.active_view_mut().status = format!(
             "{}: {message}",
-            i18n::local!(
-                crate::tui_host::language(&self.config),
-                "コマンドエラー",
-                "Command error"
-            )
+            i18n::local!(H::language(&self.config), "コマンドエラー", "Command error")
         );
         self.active_view_mut()
             .promote_status_notice(history_interaction::NoticeKind::Failure);
     }
-    fn open_descendant_watch(&mut self) -> Vec<UiAction<ClientOperation>> {
+    fn open_descendant_watch(&mut self) -> Vec<UiAction<H::ClientOperation>> {
         let Some(root) = self.view().thread_id.clone() else {
             return self.command_error(i18n::local!(
-                crate::tui_host::language(&self.config),
+                H::language(&self.config),
                 "子孫の監視には保存済みの会話を選んでください",
                 "Select a saved conversation to watch descendants"
             ));
@@ -5016,7 +4991,7 @@ cursor: None,
                 .open_watch(String::new(), Some(root), None),
         ]
     }
-    fn thread_key(&mut self, key: KeyEvent) -> Vec<UiAction<ClientOperation>> {
+    fn thread_key(&mut self, key: KeyEvent) -> Vec<UiAction<H::ClientOperation>> {
         let outcome = self.thread_browser.key(key);
         self.trim_bodies();
         match outcome {
@@ -5037,13 +5012,9 @@ cursor: None,
             threads::ThreadOutcome::Open(thread) => self.select_thread(thread),
             threads::ThreadOutcome::Info(body) => {
                 self.show_help(shellboy_tui::help_page::Page::info(
+                    i18n::local!(H::language(&self.config), "会話の情報", "Conversation info"),
                     i18n::local!(
-                        crate::tui_host::language(&self.config),
-                        "会話の情報",
-                        "Conversation info"
-                    ),
-                    i18n::local!(
-                        crate::tui_host::language(&self.config),
+                        H::language(&self.config),
                         "会話一覧で選んだ対象",
                         "Selected from the conversation list"
                     ),
@@ -5057,9 +5028,8 @@ cursor: None,
         self.active_view_mut()
             .project_viewport(layout, width, height)
     }
-    fn scroll(&mut self, amount: isize) -> Vec<UiAction<ClientOperation>> {
-        let budget = usize::try_from(crate::tui_host::layout_cache_bytes(&self.config))
-            .unwrap_or(usize::MAX);
+    fn scroll(&mut self, amount: isize) -> Vec<UiAction<H::ClientOperation>> {
+        let budget = usize::try_from(H::layout_cache_bytes(&self.config)).unwrap_or(usize::MAX);
         self.views
             .get_mut(&self.active)
             .expect("active view exists")
@@ -5105,12 +5075,11 @@ cursor: None,
         {
             self.retention_passes += 1;
         }
-        let limit =
-            usize::try_from(crate::tui_host::body_cache_bytes(&self.config)).unwrap_or(usize::MAX);
+        let limit = usize::try_from(H::body_cache_bytes(&self.config)).unwrap_or(usize::MAX);
         let mut inactive = Vec::new();
         self.views
             .values_mut()
-            .for_each(ThreadView::retain_source_ids);
+            .for_each(ThreadView::<H>::retain_source_ids);
         let working = self.retained_working_node_ids();
         let (mut retained, pinned) = self.body_cache_bytes(&working, |touch, key, weight| {
             inactive.push((touch, key.to_owned(), weight));
@@ -5216,19 +5185,19 @@ fn viewport_node_index<H: shellboy_tui::host::Host>(view: &ThreadView<H>) -> usi
 fn projection_node_index<H: shellboy_tui::host::Host>(view: &ThreadView<H>) -> usize {
     view.projection_node_index()
 }
-fn working_node_ids(view: &ThreadView) -> Vec<String> {
+fn working_node_ids<H: Host>(view: &ThreadView<H>) -> Vec<String> {
     view.working_node_ids()
 }
 fn expanded_id_bytes(id: &String) -> usize {
     std::mem::size_of::<String>() + id.capacity() + 48
 }
-fn retained_body_bytes(view: &ThreadView, working: &[String]) -> usize {
+fn retained_body_bytes<H: Host>(view: &ThreadView<H>, working: &[String]) -> usize {
     view.retained_body_bytes(working)
 }
-fn valid_draft(draft: &DraftSnapshot) -> bool {
+fn valid_draft<H: Host>(draft: &DraftSnapshot) -> bool {
     draft.cursor <= draft.text.len()
         && draft.text.is_char_boundary(draft.cursor)
-        && crate::draft::decode(&draft.text, draft.attachments.clone()).is_ok()
+        && H::decode_draft_text(&draft.text, draft.attachments.clone()).is_ok()
         && draft.folds.iter().all(|f| {
             f.start <= f.end
                 && f.end <= draft.text.len()
@@ -5331,12 +5300,10 @@ fn rendered_node_text(
     }
     out
 }
-fn draw_recovery(
+fn draw_recovery<H: Host>(
     frame: &mut Frame<'_>,
     area: Rect,
-    snapshot: &shellboy_tui::activity_model::ActivitySnapshot<
-        crate::shared::content_filter::ContentFilterFacts,
-    >,
+    snapshot: &shellboy_tui::activity_model::ActivitySnapshot<H::ContentFilterFacts>,
     actions: &presentation::RecoveryActions,
     language: shellboy_protocol::startup::UiLanguage,
 ) {
@@ -5346,7 +5313,7 @@ fn draw_recovery(
     if area.height == 0 {
         return;
     }
-    let lines = presentation::recovery_lines(
+    let lines = presentation::recovery_lines::<H>(
         snapshot,
         actions,
         language,
@@ -5365,7 +5332,7 @@ fn draw_recovery(
     );
 }
 
-fn draw_header(frame: &mut Frame<'_>, area: Rect, state: &UiState) {
+fn draw_header<H: Host>(frame: &mut Frame<'_>, area: Rect, state: &UiState<H>) {
     frame.render_widget(Clear, area);
     frame.buffer_mut().set_style(area, state.palette.header());
     let content = theme::header_content(area);
@@ -5389,12 +5356,12 @@ fn draw_header(frame: &mut Frame<'_>, area: Rect, state: &UiState) {
             .unwrap_or(ratatui::style::Color::Reset)),
     );
 }
-fn draw_conversation(
+fn draw_conversation<H: Host>(
     frame: &mut Frame<'_>,
     area: Rect,
     history: &HistoryLayout,
     scroll: usize,
-    view: &ThreadView,
+    view: &ThreadView<H>,
     spinner: Option<&'static str>,
 ) {
     let content = theme::conversation_content(area);
@@ -5435,12 +5402,12 @@ fn draw_conversation(
         view,
     );
 }
-fn paint_conversation_edges(
+fn paint_conversation_edges<H: Host>(
     frame: &mut Frame<'_>,
     area: Rect,
     lines: &[Line<'static>],
     sources: &[shellboy_tui::history_items::RowSource],
-    view: &ThreadView,
+    view: &ThreadView<H>,
 ) {
     for (row, (line, source)) in lines
         .iter()
@@ -5483,10 +5450,10 @@ fn paint_conversation_edges(
         }
     }
 }
-fn draw_input(
+fn draw_input<H: Host>(
     frame: &mut Frame<'_>,
     input_area: Rect,
-    state: &UiState,
+    state: &UiState<H>,
     input: &shellboy_tui::composer::Display,
     metrics: &shellboy_tui::composer::Metrics,
 ) -> (u16, u16) {
@@ -5517,14 +5484,14 @@ fn draw_input(
                 .min(usize::from(input_body_height.saturating_sub(1))) as u16,
     )
 }
-fn draw_status(frame: &mut Frame<'_>, area: Rect, state: &UiState) {
+fn draw_status<H: Host>(frame: &mut Frame<'_>, area: Rect, state: &UiState<H>) {
     let view = state.view();
     let phase = view.footer_phase();
     let mut spans =
         if view.thread_id.is_some() && view.activity.snapshot.is_none() && view.sending().is_none()
         {
             vec![Span::styled(
-                match crate::tui_host::language(&state.config) {
+                match H::language(&state.config) {
                     shellboy_protocol::startup::UiLanguage::Ja => "状態を確認中",
                     shellboy_protocol::startup::UiLanguage::En => "Observing state",
                 },
@@ -5535,7 +5502,7 @@ fn draw_status(frame: &mut Frame<'_>, area: Rect, state: &UiState) {
                 phase,
                 Style::default().fg(state.palette.muted()),
                 Instant::now(),
-                crate::tui_host::language(&state.config),
+                H::language(&state.config),
             )
         };
     let recovery = view
@@ -5548,7 +5515,7 @@ fn draw_status(frame: &mut Frame<'_>, area: Rect, state: &UiState) {
             (
                 if r.usage_limit.is_some() {
                     shellboy_tui::activity_model::FooterText::RecoveryActions
-                        .localized(crate::tui_host::language(&state.config))
+                        .localized(H::language(&state.config))
                 } else {
                     r.message.as_str()
                 },
@@ -5567,11 +5534,11 @@ fn draw_status(frame: &mut Frame<'_>, area: Rect, state: &UiState) {
             })
         })
         .or(recovery);
-    if let Some(label) = view.thread_id.as_deref().and_then(|root| {
-        state
-            .descendants
-            .label_in(root, crate::tui_host::language(&state.config))
-    }) {
+    if let Some(label) = view
+        .thread_id
+        .as_deref()
+        .and_then(|root| state.descendants.label_in(root, H::language(&state.config)))
+    {
         spans.push(Span::raw(format!(
             "{}{label}",
             text_width::glyphs::separator()
@@ -5580,7 +5547,7 @@ fn draw_status(frame: &mut Frame<'_>, area: Rect, state: &UiState) {
     let hints = state.key_hints.text(
         state.hint_context(),
         area.width,
-        crate::tui_host::language(&state.config),
+        H::language(&state.config),
         state.send_key(),
         state.newline_keys(),
     );
@@ -5612,7 +5579,7 @@ fn visible_render_nodes(
         .collect()
 }
 
-pub fn draw(frame: &mut Frame<'_>, state: &mut UiState) {
+pub fn draw<H: Host>(frame: &mut Frame<'_>, state: &mut UiState<H>) {
     let layout_frame = Instant::now();
     state.refresh_connection_defaults();
     let area = frame.area();
@@ -5631,10 +5598,7 @@ pub fn draw(frame: &mut Frame<'_>, state: &mut UiState) {
         state.dirty = false;
         return;
     }
-    let input = shellboy_tui::composer::display(
-        &state.view().draft,
-        crate::tui_host::language(&state.config),
-    );
+    let input = shellboy_tui::composer::display(&state.view().draft, H::language(&state.config));
     let input_width = area.width.saturating_sub(2).max(1);
     let input_metrics = shellboy_tui::composer::measure(&input.text, input.cursor, input_width);
     let mut input_height = input_metrics
@@ -5666,7 +5630,7 @@ pub fn draw(frame: &mut Frame<'_>, state: &mut UiState) {
         presentation::RecoveryActions::new(
             snapshot.phase == shellboy_protocol::activity::ActivityPhase::Recovery,
             state.operation_context(false).has_recovery_target(),
-            crate::tui_host::language(&state.config),
+            H::language(&state.config),
         )
     });
     let recovery_height = recovery
@@ -5678,20 +5642,17 @@ pub fn draw(frame: &mut Frame<'_>, state: &mut UiState) {
     let human_height = awaiting_human::height(
         remaining,
         state.awaiting_human_collapsed,
-        crate::tui_host::awaiting_human_rows(&state.config),
+        H::awaiting_human_rows(&state.config),
         state.view().pending_messages.awaiting_replies.len(),
     );
     let held_height = held_input::height(
         state.view(),
         remaining.saturating_sub(human_height),
         state.held_input_collapsed,
-        crate::tui_host::held_input_rows(&state.config),
+        H::held_input_rows(&state.config),
     );
     {
-        let (collapsed, rows) = (
-            state.live_work_collapsed,
-            crate::tui_host::live_work_rows(&state.config),
-        );
+        let (collapsed, rows) = (state.live_work_collapsed, H::live_work_rows(&state.config));
         state.live_work_mut().configure(collapsed, rows);
     }
     let live_height = state.view().live_work.height(
@@ -5731,12 +5692,12 @@ pub fn draw(frame: &mut Frame<'_>, state: &mut UiState) {
     state.live_work_mut().set_area(live_area);
     let (human_fold, human_cap) = (
         state.awaiting_human_collapsed,
-        crate::tui_host::awaiting_human_rows(&state.config),
+        H::awaiting_human_rows(&state.config),
     );
     awaiting_human::configure(state.active_view_mut(), human_fold, human_cap, human_area);
     let (fold, cap) = (
         state.held_input_collapsed,
-        crate::tui_host::held_input_rows(&state.config),
+        H::held_input_rows(&state.config),
     );
     held_input::configure(state.active_view_mut(), fold, cap, held_area);
     let recovery_area = Rect {
@@ -5781,7 +5742,7 @@ pub fn draw(frame: &mut Frame<'_>, state: &mut UiState) {
                     pending.status,
                     ReceiptStatus::Failed | ReceiptStatus::Cancelled
                 )
-            }) && !crate::tui_host::welcome_setup(
+            }) && !H::welcome_setup(
                 &state.config,
                 view.connection.as_deref(),
                 view.model.as_deref(),
@@ -5828,26 +5789,16 @@ pub fn draw(frame: &mut Frame<'_>, state: &mut UiState) {
         .as_ref()
         .zip(recovery_actions.as_ref())
     {
-        draw_recovery(
+        draw_recovery::<H>(
             frame,
             recovery_area,
             snapshot,
             actions,
-            crate::tui_host::language(&state.config),
+            H::language(&state.config),
         );
     }
-    held_input::draw(
-        frame,
-        held_area,
-        view,
-        crate::tui_host::language(&state.config),
-    );
-    awaiting_human::draw(
-        frame,
-        human_area,
-        view,
-        crate::tui_host::language(&state.config),
-    );
+    held_input::draw(frame, held_area, view, H::language(&state.config));
+    awaiting_human::draw(frame, human_area, view, H::language(&state.config));
     live_work::draw(
         frame,
         live_area,
@@ -5859,7 +5810,7 @@ pub fn draw(frame: &mut Frame<'_>, state: &mut UiState) {
     let mut input_area = layout[2];
     if let Some(target) = &state.view().composer.reply {
         frame.render_widget(
-            Paragraph::new(target.caption(crate::tui_host::language(&state.config))),
+            Paragraph::new(target.caption(H::language(&state.config))),
             Rect {
                 height: 1,
                 ..input_area
@@ -5886,7 +5837,7 @@ pub fn draw(frame: &mut Frame<'_>, state: &mut UiState) {
         frame,
         popup_area,
         &state.view().pending_messages,
-        crate::tui_host::language(&state.config),
+        H::language(&state.config),
     );
     if state.thread_browser.visible() {
         let active = state.view().thread_id.as_deref();
@@ -5936,18 +5887,18 @@ pub fn draw(frame: &mut Frame<'_>, state: &mut UiState) {
 }
 /// Must run on the main OS thread. Updates should be sent through a bounded
 /// std::sync::mpsc::sync_channel; the UI only calls try_recv and try_send.
-pub(crate) fn run_in_session(
+pub(crate) fn run_in_session<H: Host>(
     session: &mut Session,
-    diagnostics: Option<&crate::diagnostics::Diagnostics>,
-    config: &Config,
-    actions: shellboy_tui::action_channel::ActionSender<crate::client_operation::ClientOperation>,
-    updates: Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
+    diagnostics: Option<&H::Diagnostics>,
+    config: &H::Config,
+    actions: shellboy_tui::action_channel::ActionSender<H::ClientOperation>,
+    updates: Receiver<UiUpdate<H::Error, H::ContentFilterFacts>>,
     termination: Option<&dyn TerminationPort>,
 ) -> io::Result<UiExitReason> {
-    let requested_newline_keys = crate::tui_host::keyboard(config).1;
+    let requested_newline_keys = H::keyboard(config).1;
     let terminal = &mut session.terminal;
     let link_snapshot = &session.link_snapshot;
-    let mut state = UiState::with_terminal_keys(
+    let mut state = UiState::<H>::with_terminal_keys(
         config,
         PathBuf::new(),
         Some(shellboy_tui::composer::available_newline_keys(
@@ -5959,14 +5910,13 @@ pub(crate) fn run_in_session(
         state.set_diagnostics(diagnostics.clone());
     }
     state.viewport = terminal.get_frame().area();
-    let frame_time = Duration::from_secs_f64(1.0 / crate::tui_host::max_fps(config).max(1) as f64);
+    let frame_time = Duration::from_secs_f64(1.0 / H::max_fps(config).max(1) as f64);
     let mut last_draw = Instant::now() - frame_time;
     let mut selecting = false;
     let mut last_save = Instant::now();
     let mut detached = false;
-    let mut program_status = shellboy_tui::program_status::Publisher::new(
-        crate::tui_host::program_status_forced(config),
-    );
+    let mut program_status =
+        shellboy_tui::program_status::Publisher::new(H::program_status_forced(config));
     loop {
         if termination.is_some_and(TerminationPort::forced) {
             return Ok(UiExitReason::Forced);
@@ -6031,7 +5981,7 @@ pub(crate) fn run_in_session(
                 .map_or(wait, |remaining| wait.min(remaining));
             let event = session.capabilities.poll(wait, &session._guard, |width| {
                 if let Some(diagnostics) = diagnostics {
-                    crate::tui_host::record_terminal_width(diagnostics, Some(width));
+                    H::record_terminal_width(diagnostics, Some(width));
                 }
             })?;
             if session.capabilities.take_changed() {
@@ -9521,7 +9471,7 @@ mod command_diagnostics_screen_tests {
     }
 }
 
-impl UiState {
+impl<H: Host> UiState<H> {
     pub(super) fn hint_context(&self) -> key_hints::Context {
         use key_hints::Context;
         use overlay::Overlay;

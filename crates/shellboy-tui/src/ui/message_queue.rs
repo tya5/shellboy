@@ -222,7 +222,7 @@ pub(super) fn accepting_excerpt(text: &str) -> String {
     }
     preview
 }
-impl UiState {
+impl<H: Host> UiState<H> {
     pub(super) fn bind_saved_history(
         &mut self,
         thread: &str,
@@ -267,16 +267,11 @@ impl UiState {
             thread_id: view.thread_id.clone(),
         }
     }
-    pub(super) fn open_pending_status(&mut self, id: String) -> Vec<UiAction<ClientOperation>> {
+    pub(super) fn open_pending_status(&mut self, id: String) -> Vec<UiAction<H::ClientOperation>> {
         self.management.mode = management::ManagementMode::General;
         self.management.open_text(ManagementView {
-            title: i18n::local!(
-                crate::tui_host::language(&self.config),
-                "依頼の状態",
-                "Request status"
-            )
-            .into(),
-            text: i18n::local!(crate::tui_host::language(&self.config), "取得中", "Loading").into(),
+            title: i18n::local!(H::language(&self.config), "依頼の状態", "Request status").into(),
+            text: i18n::local!(H::language(&self.config), "取得中", "Loading").into(),
             scroll: 0,
         });
         vec![UiAction::Manage(Command::MessageGet(
@@ -286,7 +281,7 @@ impl UiState {
             },
         ))]
     }
-    pub(super) fn open_pending_source(&mut self, id: String) -> Vec<UiAction<ClientOperation>> {
+    pub(super) fn open_pending_source(&mut self, id: String) -> Vec<UiAction<H::ClientOperation>> {
         let mut details = details::Details::new(self.view(), false);
         let action = details.open_source(id, &mut self.next_detail_request);
         self.details = Some(details);
@@ -298,7 +293,7 @@ impl UiState {
     pub(super) fn cancel_pending_messages(
         &mut self,
         message_ids: Vec<String>,
-    ) -> Vec<UiAction<ClientOperation>> {
+    ) -> Vec<UiAction<H::ClientOperation>> {
         if message_ids.is_empty() {
             return vec![];
         }
@@ -308,7 +303,7 @@ impl UiState {
             target: self.recovery_target(),
         }]
     }
-    pub(super) fn queue_key(&mut self, key: KeyEvent) -> Vec<UiAction<ClientOperation>> {
+    pub(super) fn queue_key(&mut self, key: KeyEvent) -> Vec<UiAction<H::ClientOperation>> {
         if self.queue_popup.replies {
             let count = self.view().pending_messages.awaiting_replies.len();
             match key.code {
@@ -334,7 +329,7 @@ impl UiState {
                             self.queue_popup.visible = false;
                         } else {
                             self.active_view_mut().status = i18n::local!(
-                                crate::tui_host::language(&self.config),
+                                H::language(&self.config),
                                 "反映後に返信できます",
                                 "Reply after the message is applied"
                             )

@@ -102,10 +102,10 @@ pub(super) struct Details {
     original_lines: Vec<Line<'static>>,
     revision: u64,
 }
-pub(super) enum Outcome {
+pub(super) enum Outcome<C> {
     None,
     Close,
-    Action(Box<UiAction<ClientOperation>>),
+    Action(Box<UiAction<C>>),
     Operation(shellboy_tui::operation_kind::OpKind),
 }
 fn safe(text: &str) -> String {
@@ -762,13 +762,13 @@ impl Details {
             })
         })
     }
-    pub(super) fn refresh_request(
+    pub(super) fn refresh_request<C>(
         &mut self,
         thread_id: String,
         generation: u64,
         next: &mut u64,
         now: Instant,
-    ) -> Option<UiAction<ClientOperation>> {
+    ) -> Option<UiAction<C>> {
         if self.copy_choices.is_some()
             || !self.sources_dirty
             || self.links_pending
@@ -780,21 +780,21 @@ impl Details {
         }
         Some(self.request_links_at(thread_id, generation, next, now))
     }
-    pub(super) fn request_links(
+    pub(super) fn request_links<C>(
         &mut self,
         thread_id: String,
         generation: u64,
         next: &mut u64,
-    ) -> UiAction<ClientOperation> {
+    ) -> UiAction<C> {
         self.request_links_at(thread_id, generation, next, Instant::now())
     }
-    fn request_links_at(
+    fn request_links_at<C>(
         &mut self,
         thread_id: String,
         generation: u64,
         next: &mut u64,
         now: Instant,
-    ) -> UiAction<ClientOperation> {
+    ) -> UiAction<C> {
         *next = next.wrapping_add(1);
         self.links_request_id = *next;
         self.links_pending = true;
@@ -1062,11 +1062,7 @@ impl Details {
             .map(|value| format!("共有assistant原文（隣接callを含む） | {value} | "))
             .unwrap_or_default()
     }
-    pub(super) fn open_source(
-        &mut self,
-        node_id: String,
-        next: &mut u64,
-    ) -> UiAction<ClientOperation> {
+    pub(super) fn open_source<C>(&mut self, node_id: String, next: &mut u64) -> UiAction<C> {
         self.change_source(node_id);
         self.original(None, next)
     }
@@ -1097,7 +1093,7 @@ impl Details {
         }
         self.node_id = node_id;
     }
-    pub(super) fn load_sender(&mut self, next: &mut u64) -> UiAction<ClientOperation> {
+    pub(super) fn load_sender<C>(&mut self, next: &mut u64) -> UiAction<C> {
         *next = next.wrapping_add(1);
         self.request_id = *next;
         UiAction::LoadOriginal {
@@ -1106,7 +1102,7 @@ impl Details {
             request_id: self.request_id,
         }
     }
-    fn original(&mut self, cursor: Option<String>, next: &mut u64) -> UiAction<ClientOperation> {
+    fn original<C>(&mut self, cursor: Option<String>, next: &mut u64) -> UiAction<C> {
         *next = next.wrapping_add(1);
         self.request_id = *next;
         self.mode = Mode::Original;
@@ -1165,7 +1161,7 @@ impl Details {
         key: KeyEvent,
         view: &ThreadView<H>,
         next: &mut u64,
-    ) -> Outcome {
+    ) -> Outcome<H::ClientOperation> {
         if let Some(choices) = &mut self.copy_choices {
             return if choices.matches(view) {
                 choices.key(key)

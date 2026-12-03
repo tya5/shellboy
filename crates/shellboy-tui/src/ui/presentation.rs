@@ -6649,10 +6649,8 @@ impl RecoveryActions {
     }
 }
 
-pub(super) fn recovery_height(
-    snapshot: &shellboy_tui::activity_model::ActivitySnapshot<
-        crate::shared::content_filter::ContentFilterFacts,
-    >,
+pub(super) fn recovery_height<F>(
+    snapshot: &shellboy_tui::activity_model::ActivitySnapshot<F>,
     actions: &RecoveryActions,
     area: Rect,
 ) -> u16 {
@@ -6668,10 +6666,8 @@ pub(super) fn recovery_height(
 }
 
 /// Shared ui.rs recovery banner bridge. Commands and provider text stay literal.
-pub(super) fn recovery_lines(
-    snapshot: &shellboy_tui::activity_model::ActivitySnapshot<
-        crate::shared::content_filter::ContentFilterFacts,
-    >,
+pub(super) fn recovery_lines<H: shellboy_tui::host::Host>(
+    snapshot: &shellboy_tui::activity_model::ActivitySnapshot<H::ContentFilterFacts>,
     actions: &RecoveryActions,
     language: UiLanguage,
     width: u16,
@@ -6724,12 +6720,12 @@ pub(super) fn recovery_lines(
     if let Some(facts) = &recovery.content_filter {
         lines.extend(wrap(Line::from(
             shellboy_tui::presentation::content_filter::summary(
-                crate::tui_host::filter_reason(facts),
-                crate::tui_host::filter_verdicts(facts),
+                H::filter_reason(facts),
+                H::filter_verdicts(facts),
                 language,
             ),
         )));
-        if current && crate::tui_host::is_content_filter(facts) {
+        if current && H::is_content_filter(facts) {
             filter_guidance = Some(shellboy_tui::presentation::content_filter::compact_actions(
                 language,
             ));

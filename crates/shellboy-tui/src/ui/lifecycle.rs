@@ -1,6 +1,7 @@
 use super::UiState;
+use shellboy_tui::host::Host;
 
-impl UiState {
+impl<H: Host> UiState<H> {
     pub fn is_quitting(&self) -> bool {
         self.lifecycle.is_quitting()
     }

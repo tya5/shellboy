@@ -16,8 +16,8 @@ pub(super) fn guide<H: Host>(config: &H::Config, newline_keys: &[String]) -> Pag
     )
 }
 
-impl super::UiState {
-    pub(super) fn show_help(&mut self, page: Page) -> Vec<UiAction<ClientOperation>> {
+impl<H: Host> super::UiState<H> {
+    pub(super) fn show_help(&mut self, page: Page) -> Vec<UiAction<H::ClientOperation>> {
         self.help_cache.clear();
         self.invalidate_popup_paint();
         self.help_above_popups = false;

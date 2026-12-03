@@ -98,9 +98,9 @@ impl Default for ManagementPopup {
         }
     }
 }
-pub(super) enum Outcome {
+pub(super) enum Outcome<C> {
     Original(String),
-    Actions(Vec<UiAction<ClientOperation>>),
+    Actions(Vec<UiAction<C>>),
     Close,
     Operations,
     Confirm {
@@ -656,7 +656,12 @@ impl ManagementPopup {
             .saturating_sub(1)
             .max(1)
     }
-    pub(super) fn key(&mut self, key: KeyEvent, page: u16, thread_id: Option<String>) -> Outcome {
+    pub(super) fn key<C>(
+        &mut self,
+        key: KeyEvent,
+        page: u16,
+        thread_id: Option<String>,
+    ) -> Outcome<C> {
         let key = shellboy_tui::key_vocabulary::readonly_key(key);
         if key.code == KeyCode::Char('n')
             && key.modifiers.is_empty()
@@ -775,12 +780,12 @@ impl ManagementPopup {
             Outcome::Actions(self.navigate(key, page, thread_id))
         }
     }
-    fn navigate(
+    fn navigate<C>(
         &mut self,
         key: KeyEvent,
         page: u16,
         thread_id: Option<String>,
-    ) -> Vec<UiAction<ClientOperation>> {
+    ) -> Vec<UiAction<C>> {
         let is_status = self.mode == ManagementMode::Status;
         let is_index = self.mode == ManagementMode::Index;
         let is_attachments = self.mode == ManagementMode::Attachments;

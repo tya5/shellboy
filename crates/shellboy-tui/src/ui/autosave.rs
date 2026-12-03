@@ -8,19 +8,19 @@ use shellboy_tui::ui_action::UiAction;
 use shellboy_tui::ui_update::UiUpdate;
 #[cfg(test)]
 use std::collections::HashSet;
-pub(super) struct Request {
+pub(super) struct Request<C> {
     key: String,
     signature: Signature,
-    pub action: UiAction<ClientOperation>,
+    pub action: UiAction<C>,
 }
-pub(super) fn signature(view: &ThreadView) -> Signature {
+pub(super) fn signature<H: Host>(view: &ThreadView<H>) -> Signature {
     Signature::of(
         &view.draft,
         &view.navigation.anchor,
         view.navigation.follow(),
     )
 }
-pub(super) fn saveable(view: &ThreadView) -> bool {
+pub(super) fn saveable<H: Host>(view: &ThreadView<H>) -> bool {
     // A newly selected empty placeholder is not an edited empty draft. Saving
     // it before the read completes would mask the existing persisted draft.
     !view.draft_restore_pending
@@ -29,8 +29,8 @@ pub(super) fn saveable(view: &ThreadView) -> bool {
         || !view.draft.attachments.is_empty()
         || !view.pending.is_empty()
 }
-impl UiState {
-    pub(super) fn save_requests(&mut self) -> Vec<Request> {
+impl<H: Host> UiState<H> {
+    pub(super) fn save_requests(&mut self) -> Vec<Request<H::ClientOperation>> {
         let mut requests = Vec::new();
         // Bound signature work as well as snapshot copies. Retained views own
         // their source; this queue owns only one ID per touched view.
@@ -75,9 +75,7 @@ impl UiState {
     }
     pub(super) fn submit_saves(
         &mut self,
-        actions: &shellboy_tui::action_channel::ActionSender<
-            crate::client_operation::ClientOperation,
-        >,
+        actions: &shellboy_tui::action_channel::ActionSender<H::ClientOperation>,
     ) {
         for Request {
             key,
@@ -103,7 +101,7 @@ impl UiState {
         }
         self.dirty = true;
     }
-    pub(super) fn persist_all(&self) -> Vec<UiAction<ClientOperation>> {
+    pub(super) fn persist_all(&self) -> Vec<UiAction<H::ClientOperation>> {
         self.views
             .iter()
             .filter(|(key, view)| {
@@ -120,7 +118,7 @@ impl UiState {
             })
             .collect()
     }
-    pub(super) fn touch_save_update(&mut self, update: &UiUpdate<ApiError, ContentFilterFacts>) {
+    pub(super) fn touch_save_update(&mut self, update: &UiUpdate<H::Error, H::ContentFilterFacts>) {
         // These mutate drafts outside active_view_mut/view_for. Queue an ID,
         // never a body, and use the current snapshot when the save becomes due.
         if let Some(draft) = shellboy_tui::draft_autosave::touched_draft(update)

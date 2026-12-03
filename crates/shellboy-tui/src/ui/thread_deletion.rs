@@ -161,12 +161,12 @@ impl<H: Host> DeletionDialog<H> {
         text
     }
 }
-impl UiState {
+impl<H: Host> UiState<H> {
     fn deletion_action(
         &self,
-        dialog: &DeletionDialog<crate::tui_terminal::Native>,
+        dialog: &DeletionDialog<H>,
         execute: bool,
-    ) -> UiAction<ClientOperation> {
+    ) -> UiAction<H::ClientOperation> {
         UiAction::ThreadDeletion {
             request_id: dialog.request_id,
             args: dialog.args.clone(),
@@ -176,17 +176,17 @@ impl UiState {
     pub(super) fn begin_thread_deletion(
         &mut self,
         thread: String,
-    ) -> Vec<UiAction<ClientOperation>> {
+    ) -> Vec<UiAction<H::ClientOperation>> {
         self.begin_thread_deletion_scope(thread, false)
     }
     pub(super) fn begin_thread_deletion_scope(
         &mut self,
         thread: String,
         descendants: bool,
-    ) -> Vec<UiAction<ClientOperation>> {
+    ) -> Vec<UiAction<H::ClientOperation>> {
         if thread.starts_with("draft:") {
             let message = local!(
-                crate::tui_host::language(&self.config),
+                H::language(&self.config),
                 "未保存の下書きは会話の削除対象ではありません",
                 "An unsaved draft is not a conversation to delete"
             );
@@ -195,7 +195,7 @@ impl UiState {
         }
         if !self.thread_deletions_inflight.is_empty() {
             let message = local!(
-                crate::tui_host::language(&self.config),
+                H::language(&self.config),
                 "削除を実行中です。結果を待ってから再操作してください",
                 "Deletion is in progress. Wait for its result before trying again"
             )
@@ -213,15 +213,10 @@ impl UiState {
             .map(|item| shellboy_tui::presentation::sanitize_plain(&item.title, 0).0)
             .filter(|title| !title.trim().is_empty())
             .unwrap_or_else(|| {
-                local!(
-                    crate::tui_host::language(&self.config),
-                    "タイトルなし",
-                    "Untitled"
-                )
-                .into()
+                local!(H::language(&self.config), "タイトルなし", "Untitled").into()
             });
         let dialog = DeletionDialog {
-            language: crate::tui_host::language(&self.config),
+            language: H::language(&self.config),
             title,
             captured_at: None,
             request_id: self.next_thread_deletion_request,
@@ -238,7 +233,10 @@ impl UiState {
         self.dirty = true;
         vec![action]
     }
-    pub(super) fn thread_deletion_key(&mut self, key: KeyEvent) -> Vec<UiAction<ClientOperation>> {
+    pub(super) fn thread_deletion_key(
+        &mut self,
+        key: KeyEvent,
+    ) -> Vec<UiAction<H::ClientOperation>> {
         if key.kind == KeyEventKind::Release {
             return vec![];
         }
@@ -253,10 +251,7 @@ impl UiState {
             return vec![];
         }
         let page = self.confirmation.as_ref().map_or(1, |dialog| {
-            dialog.page(
-                popup::viewport(self.viewport),
-                crate::tui_host::language(&self.config),
-            )
+            dialog.page(popup::viewport(self.viewport), H::language(&self.config))
         });
         if let Some(scroll) = popup::reader_key(key.code, self.confirmation_scroll, page) {
             self.confirmation_scroll = scroll;
@@ -306,7 +301,7 @@ impl UiState {
         request_id: u64,
         args: ThreadDeleteArgs,
         execute: bool,
-        result: Result<ThreadDeletionReply, crate::protocol::ApiError>,
+        result: Result<ThreadDeletionReply, H::Error>,
     ) {
         if execute && self.thread_deletions_inflight.get(&args.thread_id) == Some(&request_id) {
             self.thread_deletions_inflight.remove(&args.thread_id);
@@ -322,7 +317,7 @@ impl UiState {
                     self.confirmation_scroll = 0;
                 }
                 let message = super::i18n::Message::DeletedConversations { count: ids.len() }
-                    .render(crate::tui_host::language(&self.config));
+                    .render(H::language(&self.config));
                 self.thread_browser.notice(message);
             }
             Ok(ThreadDeletionReply::Preview(value, captured_at)) if !execute && matches => {
@@ -348,8 +343,7 @@ impl UiState {
             Err(error) => {
                 if execute
                     && matches
-                    && crate::tui_host::error_code(&error)
-                        == shellboy_protocol::states::ErrorCode::PreviewStale
+                    && H::error_code(&error) == shellboy_protocol::states::ErrorCode::PreviewStale
                 {
                     // A stale compare never retries the mutation: get a new
                     // snapshot/request fence, then require a fresh confirmation.
@@ -366,7 +360,7 @@ impl UiState {
                         self.set_confirmation(Confirmation::ThreadDeletion(dialog));
                     }
                     let message = local!(
-                        crate::tui_host::language(&self.config),
+                        H::language(&self.config),
                         "削除対象が変わりました。再確認してください",
                         "The deletion target changed. Review it again"
                     );
@@ -375,10 +369,7 @@ impl UiState {
                     return;
                 }
                 if execute {
-                    let message = failure_text::<crate::tui_terminal::Native>(
-                        &error,
-                        crate::tui_host::language(&self.config),
-                    );
+                    let message = failure_text::<H>(&error, H::language(&self.config));
                     self.thread_browser.notice(message.clone());
                     self.active_view_mut().status = message;
                 }
@@ -422,7 +413,7 @@ impl UiState {
         if keys.contains(&self.active) {
             // Do not call new_chat: it persists the old active draft. Activate
             // a fresh view before removing anything the view accessor needs.
-            let fresh = crate::ui::new_thread_view(&self.config, self.startup_cwd.clone());
+            let fresh = crate::ui::new_thread_view::<H>(&self.config, self.startup_cwd.clone());
             let key = fresh.draft.draft_id.clone();
             self.views.insert(key.clone(), fresh);
             self.active = key;
@@ -454,8 +445,8 @@ impl UiState {
         }
     }
 }
-fn targets_deleted(
-    action: &UiAction<ClientOperation>,
+fn targets_deleted<C>(
+    action: &UiAction<C>,
     threads: &BTreeSet<String>,
     drafts: &BTreeSet<String>,
 ) -> bool {

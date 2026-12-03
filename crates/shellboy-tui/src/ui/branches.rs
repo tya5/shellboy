@@ -1,23 +1,23 @@
-use crate::client_operation::ClientOperation;
 use crossterm::event::KeyEvent;
 use serde_json::Value;
 pub(super) use shellboy_tui::branch_panel::BranchPanel;
 use shellboy_tui::branch_panel::Outcome;
+use shellboy_tui::host::Host;
 use shellboy_tui::i18n::local;
 use shellboy_tui::ui_action::UiAction;
 
 #[cfg(test)]
 mod tests;
 
-impl super::UiState {
+impl<H: Host> super::UiState<H> {
     /// Open the panel and ask for the first page (a read on the DB worker).
     pub(super) fn open_branches(
         &mut self,
         thread: Option<String>,
-    ) -> Vec<UiAction<ClientOperation>> {
+    ) -> Vec<UiAction<H::ClientOperation>> {
         let Some(thread_id) = thread.or_else(|| self.view().thread_id.clone()) else {
             return self.command_error(local!(
-                crate::tui_host::language(&self.config),
+                H::language(&self.config),
                 "/branches は保存済みの会話で使えます",
                 "/branches needs a saved conversation"
             ));
@@ -25,7 +25,7 @@ impl super::UiState {
         self.next_branches_request += 1;
         let request_id = self.next_branches_request;
         self.branches = Some(BranchPanel::new(
-            crate::tui_host::language(&self.config),
+            H::language(&self.config),
             thread_id.clone(),
             request_id,
         ));
@@ -52,11 +52,11 @@ impl super::UiState {
             Err(message) => panel.fail(message),
         }
     }
-    pub(super) fn branches_key(&mut self, key: KeyEvent) -> Vec<UiAction<ClientOperation>> {
+    pub(super) fn branches_key(&mut self, key: KeyEvent) -> Vec<UiAction<H::ClientOperation>> {
         let Some(panel) = self.branches.as_mut() else {
             return vec![];
         };
-        panel.set_language(crate::tui_host::language(&self.config));
+        panel.set_language(H::language(&self.config));
         match panel.key(key) {
             Outcome::None => vec![],
             Outcome::Close => {
@@ -101,7 +101,7 @@ impl super::UiState {
                 context.thread = thread_id;
                 context.node = node_id;
                 let mut operations = super::operations::Operations::new(context);
-                operations.set_language(crate::tui_host::language(&self.config));
+                operations.set_language(H::language(&self.config));
                 operations.select(shellboy_tui::operation_kind::OpKind::ThreadPrune);
                 self.invalidate_management();
                 self.operations = Some(operations);
