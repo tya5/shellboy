@@ -4,11 +4,11 @@ pub(super) use crate::history::window_facts::tools::*;
 #[cfg(test)]
 use crate::protocol::ErrorCode;
 #[cfg(test)]
-use crate::ui::UiNode;
-#[cfg(test)]
 use crate::{control::Control, protocol::ApiError};
 #[cfg(test)]
 use rusqlite::Connection;
+#[cfg(test)]
+use shellboy_tui::history_node::UiNode;
 pub(super) use shellboy_tui::history_observation::tools::{apply_window, reset_observations};
 
 /// Resolve a saved source relation, never an execution borrowed by call ID alone.

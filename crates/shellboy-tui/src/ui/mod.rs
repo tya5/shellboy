@@ -133,12 +133,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub use shellboy_tui::history_node::{StreamRebase, UiNode};
+use shellboy_tui::history_node::{StreamRebase, UiNode};
 
 use shellboy_tui::context_bar::ContextUsage;
-pub use shellboy_tui::management_state::ManagementContext;
+use shellboy_tui::management_state::ManagementContext;
 use shellboy_tui::selection::ToolObservation;
-pub use shellboy_tui::ui_action::{
+use shellboy_tui::ui_action::{
     ClipboardPastePin, CommandSubmission, DraftRecoveryTarget, ManagementFollow,
 };
 

@@ -1,5 +1,6 @@
 //! Owner-backed tests for saved recovery observations.
-use crate::{history::window_facts::recovery::*, protocol::ErrorCode, ui::UiNode};
+use crate::{history::window_facts::recovery::*, protocol::ErrorCode};
+use shellboy_tui::history_node::UiNode;
 pub(super) use shellboy_tui::history_observation::recovery::apply_window;
 
 #[cfg(test)]

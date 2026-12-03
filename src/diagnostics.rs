@@ -1485,6 +1485,7 @@ mod writer_lock_tests {
 #[cfg(test)]
 mod ui_history_tests {
     use super::*;
+    use shellboy_tui::history_node::UiNode;
 
     #[tokio::test]
     async fn history_observations_are_fixed_bounded_and_nonblocking() {
@@ -1568,11 +1569,7 @@ mod ui_history_tests {
 
     #[tokio::test]
     async fn ordinary_ui_refreshes_are_silent_but_history_transitions_are_logged() {
-        use crate::{
-            config::Config,
-            shared::draft::ViewAnchor,
-            ui::{UiNode, UiState},
-        };
+        use crate::{config::Config, shared::draft::ViewAnchor, ui::UiState};
         use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
         let root = tempfile::tempdir().unwrap();
         let diagnostics = Diagnostics::start(root.path().join("logs"), Logging::default());

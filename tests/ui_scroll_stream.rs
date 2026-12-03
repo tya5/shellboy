@@ -4,8 +4,9 @@ use ratatui::{Terminal, backend::TestBackend};
 use serde_json::json;
 use shellboy::{
     config::Config,
-    ui::{UiNode, UiState, draw},
+    ui::{UiState, draw},
 };
+use shellboy_tui::history_node::UiNode;
 use shellboy_tui::presentation;
 use shellboy_tui::ui_action::UiAction;
 use shellboy_tui::ui_update::UiUpdate;

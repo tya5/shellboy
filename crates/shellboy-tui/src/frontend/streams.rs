@@ -5,7 +5,8 @@ use crate::control::{
     Control,
     output::preview::{PreviewLimits, preview_tail},
 };
-use crate::{protocol::*, ui::UiNode};
+use crate::protocol::*;
+use shellboy_tui::history_node::UiNode;
 #[cfg(test)]
 use shellboy_tui::presentation::{BlockKind, OutputStream, PresentationBlock, PresentationField};
 
