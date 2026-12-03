@@ -35,6 +35,8 @@ pub(crate) async fn wait_scoped_events(
 impl Host for Native {
     type ClientOperation = crate::client_operation::ClientOperation;
     type ContentFilterFacts = crate::shared::content_filter::ContentFilterFacts;
+    type Clipboard = dyn crate::frontend::ClipboardBackend;
+    type CopyBackend = crate::config::CopyBackend;
     type Config = crate::config::Config;
     type Diagnostics = crate::diagnostics::Diagnostics;
     type Error = ApiError;
@@ -420,6 +422,41 @@ impl Host for Native {
                 error.code,
                 ErrorCode::AppNotRunning | ErrorCode::ProtocolMismatch
             )
+    }
+
+    fn file_prepare_timeout_ms(config: &Self::Config) -> u64 {
+        config.io.file_prepare_timeout_ms
+    }
+
+    fn copy_backend(config: &Self::Config) -> Self::CopyBackend {
+        config.ui.copy_backend
+    }
+
+    async fn capture_clipboard_png(
+        clipboard: &Self::Clipboard,
+        timeout_ms: u64,
+        cancel: tokio_util::sync::CancellationToken,
+    ) -> Result<Vec<u8>, Self::Error> {
+        let pixels = clipboard.capture(timeout_ms, cancel).await?;
+        presentation_work(move || pixels.encode_png()).await?
+    }
+
+    async fn copy_clipboard(
+        clipboard: &Self::Clipboard,
+        text: String,
+        backend: Self::CopyBackend,
+        max_bytes: usize,
+        timeout_ms: u64,
+        cancel: tokio_util::sync::CancellationToken,
+    ) -> Result<Option<Vec<u8>>, Self::Error> {
+        use crate::attachments::clipboard::CopyOutcome;
+        clipboard
+            .copy(text, backend, max_bytes, timeout_ms, cancel)
+            .await
+            .map(|result| match result {
+                CopyOutcome::OsCopied => None,
+                CopyOutcome::TerminalRequest(bytes) => Some(bytes),
+            })
     }
 
     async fn save_draft(

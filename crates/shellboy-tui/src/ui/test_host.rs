@@ -128,6 +128,8 @@ impl FixtureClient for std::convert::Infallible {
 impl<C: FixtureClient> Host for TestHost<C> {
     type ClientOperation = C;
     type ContentFilterFacts = FilterFacts;
+    type Clipboard = ();
+    type CopyBackend = ();
     type Config = Facts;
     type Diagnostics = TraceLog;
     type Error = TestError;
@@ -609,6 +611,37 @@ impl<C: FixtureClient> Host for TestHost<C> {
 
     fn scheduled_work_slash(text: &str) -> Result<Command, String> {
         Err(format!("scheduled_work_slash fixture: {text}"))
+    }
+
+    fn file_prepare_timeout_ms(_: &Self::Config) -> u64 {
+        0
+    }
+
+    fn copy_backend(_: &Self::Config) {}
+
+    async fn capture_clipboard_png(
+        _: &Self::Clipboard,
+        _: u64,
+        _: tokio_util::sync::CancellationToken,
+    ) -> Result<Vec<u8>, Self::Error> {
+        Err(TestError::new(
+            ErrorCode::AppNotRunning,
+            "No native clipboard in UI fixture",
+        ))
+    }
+
+    async fn copy_clipboard(
+        _: &Self::Clipboard,
+        _: String,
+        _: Self::CopyBackend,
+        _: usize,
+        _: u64,
+        _: tokio_util::sync::CancellationToken,
+    ) -> Result<Option<Vec<u8>>, Self::Error> {
+        Err(TestError::new(
+            ErrorCode::AppNotRunning,
+            "No native clipboard in UI fixture",
+        ))
     }
 
     async fn save_draft(

@@ -378,7 +378,7 @@ enum BackgroundResult {
     },
     Copied {
         scope: CopyScope,
-        result: Result<(CopyOutcome, usize), ApiError>,
+        result: Result<(Option<Vec<u8>>, usize), ApiError>,
     },
     Command {
         external: Option<inspection_external::ExternalReply>,
@@ -2389,13 +2389,12 @@ pub(crate) async fn run_client(
                         let clipboard = clipboard.clone();
                         let data_dir = event_directory.clone();
                         let instance = event_instance.clone();
-                        let timeout = config.io.file_prepare_timeout_ms;
+                        let timeout = Native::file_prepare_timeout_ms(&config);
                         let cancel = cancel.child_token();
                         let sender = background_tx.clone();
                         spawn_work(&mut workers, permit, async move {
                             let result = async {
-                                let pixels = clipboard.capture(timeout, cancel).await?;
-                                let png = presentation_work(move || pixels.encode_png()).await??;
+                                let png = Native::capture_clipboard_png(clipboard.as_ref(), timeout, cancel).await?;
                                 Native::upload_draft_image(crate::tui_host::SelectedOwner::new(&data_dir, &instance), &draft_id, png).await
                             }
                             .await.map_err(|error| image_acquisition_error(error, language));
@@ -2610,15 +2609,15 @@ pub(crate) async fn run_client(
                                 .await;
                             continue;
                         };
-                        let copy_backend = config.ui.copy_backend;
-                        let prepare_timeout = config.io.file_prepare_timeout_ms;
+                        let copy_backend = Native::copy_backend(&config);
+                        let prepare_timeout = Native::file_prepare_timeout_ms(&config);
                         let clipboard = clipboard.clone();
                         let sender = background_tx.clone();
                         let cancel = cancel.child_token();
                         spawn_work(&mut workers, permit, async move {
                             let characters = text.chars().count();
-                            let result = clipboard
-                                .copy(
+                            let result = Native::copy_clipboard(
+                                    clipboard.as_ref(),
                                     text,
                                     copy_backend,
                                     MAX_BODY_BYTES as usize,
@@ -2662,8 +2661,8 @@ pub(crate) async fn run_client(
                         };
                         let data_dir = event_directory.clone();
                         let instance = event_instance.clone();
-                        let copy_backend = config.ui.copy_backend;
-                        let prepare_timeout = config.io.file_prepare_timeout_ms;
+                        let copy_backend = Native::copy_backend(&config);
+                        let prepare_timeout = Native::file_prepare_timeout_ms(&config);
                         let clipboard = clipboard.clone();
                         let sender = background_tx.clone();
                         let outcomes = updates.worker();
@@ -2672,8 +2671,8 @@ pub(crate) async fn run_client(
                             let result = async {
                                 let text = Native::copy_text(crate::tui_host::SelectedOwner::new(&data_dir, &instance), language, node_id, code_block, expected_copy_hash).await?;
                                 let characters = text.chars().count();
-                                clipboard
-                                    .copy(
+                                Native::copy_clipboard(
+                                        clipboard.as_ref(),
                                         text,
                                         copy_backend,
                                         MAX_BODY_BYTES as usize,
@@ -2982,11 +2981,11 @@ pub(crate) async fn run_client(
                 },
                 Some(BackgroundResult::Copied {
                     scope,
-                    result: Ok((CopyOutcome::OsCopied, characters)),
+                    result: Ok((None, characters)),
                 }) => status(&updates, None, ui_diagnostics::copied(language, scope, characters, false)).await,
                 Some(BackgroundResult::Copied {
                     scope,
-                    result: Ok((CopyOutcome::TerminalRequest(bytes), characters)),
+                    result: Ok((Some(bytes), characters)),
                 }) => {
                     update(&updates, UiUpdate::TerminalRequest { bytes }).await;
                     status(
