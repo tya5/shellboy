@@ -452,7 +452,7 @@ impl UiState {
                         return None;
                     }
                     let completed = format!("{name} ");
-                    if completed.len() as u64 > self.config.limits.draft_bytes {
+                    if completed.len() as u64 > crate::tui_host::draft_bytes(&self.config) {
                         let language = self.view().language;
                         self.active_view_mut().status = local!(
                             language,
@@ -615,7 +615,7 @@ impl UiState {
                 node_id,
                 text,
             })) => {
-                if text.len() as u64 > self.config.limits.draft_bytes {
+                if text.len() as u64 > crate::tui_host::draft_bytes(&self.config) {
                     let language = self.view().language;
                     self.active_view_mut().status = local!(
                         language,

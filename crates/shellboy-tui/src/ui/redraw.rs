@@ -78,8 +78,8 @@ pub(super) fn draw_terminal<B: Backend>(
 ) -> Result<(), B::Error> {
     let overlays = state.overlay_presence();
     let overlay_closed = state.painted_overlays & !overlays != 0;
-    let full_redraw =
-        state.full_redraw_requested || (state.config.ui.clean_redraw && overlay_closed);
+    let full_redraw = state.full_redraw_requested
+        || (crate::tui_host::clean_redraw(&state.config) && overlay_closed);
     if full_redraw {
         // Ratatui's clear() queries the physical cursor and can wait for a DSR
         // reply. Its fullscreen resize path performs the same screen/buffer
@@ -92,7 +92,7 @@ pub(super) fn draw_terminal<B: Backend>(
     terminal.draw(|frame| {
         draw(frame, state);
         history = history_paint(state);
-        let repaint_rows = if state.config.ui.clean_redraw && !full_redraw {
+        let repaint_rows = if crate::tui_host::clean_redraw(&state.config) && !full_redraw {
             match (&state.painted_history, &history) {
                 (Some(previous), Some(current)) if previous != current => {
                     let area = current.area.intersection(frame.area());

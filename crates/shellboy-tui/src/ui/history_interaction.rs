@@ -683,7 +683,7 @@ impl UiState {
         request_revision: u64,
         result: Result<Preview, String>,
     ) {
-        let budget = usize::try_from(self.config.cache.body_bytes)
+        let budget = usize::try_from(crate::tui_host::body_cache_bytes(&self.config))
             .unwrap_or(usize::MAX)
             .max(64 * 1024);
         if let Some(view) = self.view_for(thread, generation) {
