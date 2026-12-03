@@ -211,9 +211,9 @@ Reproduce through the sandbox's Rust slot:
   last content columns. These buffer writes do not force an unchanged cell diff.
 - `src/ui/popup.rs:444`: popup scrollbar (track and thumb), absent from normal
   history. Physical history edges remain equal blank cells and can be skipped.
-- `src/ui/redraw.rs:99` and `src/terminal_links.rs:168`: movement plan and row
-  expansion; `src/terminal_links.rs:207`: physical EL before ordered full-row
-  output. Ratatui's normal cursor restoration follows backend draw.
+- `src/ui/redraw.rs:99` and the [terminal link backend](../../../crates/shellboy-tui/src/terminal_links.rs):
+  movement plan, row expansion, and physical EL before ordered full-row output.
+  Ratatui's normal cursor restoration follows backend draw.
 - Pinned dependency `ratatui-core-0.1.2/src/buffer/diff.rs:143` and `:158` handles
   known wide/VS16 trailing cells; `:178` handles revealed prior wide-cell style.
   This is not a general repair for one-cell glyph pixel overhang.

@@ -1585,7 +1585,7 @@ impl Details {
                                     ": "
                                 },
                                 safe(&shellboy_tui::presentation::localized_value(
-                                    &field, language
+                                    field, language
                                 ))
                             ),
                             body.width,

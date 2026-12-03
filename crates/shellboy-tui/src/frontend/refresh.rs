@@ -219,15 +219,17 @@ mod tests {
             .collect()
     }
 
+    type ObservedView = (
+        ThreadDetails,
+        ContextUsage,
+        Box<UiUpdate<ApiError, ContentFilterFacts>>,
+        Option<ToolObservation>,
+    );
+
     struct Observed {
         receipts: Result<Vec<(String, ReceiptStatus)>, ApiError>,
         progress: Option<Result<activity::Projection, ApiError>>,
-        view: Option<(
-            ThreadDetails,
-            ContextUsage,
-            Box<UiUpdate<ApiError, ContentFilterFacts>>,
-            Option<ToolObservation>,
-        )>,
+        view: Option<ObservedView>,
     }
 
     /// One native current-view refresh, collected from its outputs.

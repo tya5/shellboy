@@ -302,7 +302,7 @@ fn trace_send(
 }
 enum ThreadPageResult {
     List(Page<ThreadSummary>, Vec<ThreadDisplayTime>, u64),
-    Watch(watch_page::PreparedPage),
+    Watch(Box<watch_page::PreparedPage>),
 }
 enum UnknownCompose {
     Save,
@@ -1919,7 +1919,7 @@ pub(crate) async fn run_client(
                             let result=tokio::select! { biased;_=page_stop.cancelled()=>return,
                                 value=async {
                                     if mode==BrowserMode::Watch {
-                                        watch_page::read(&crate::tui_host::SelectedOwner::new(&data_dir, &instance),ThreadListArgs {limit:DEFAULT_LIST_LIMIT,cursor,query:(!filter.is_empty()).then_some(filter),archived,root:descendant_root,..Default::default()},page_stop.clone(),progress_slots).await.map(ThreadPageResult::Watch)
+                                        watch_page::read(&crate::tui_host::SelectedOwner::new(&data_dir, &instance),ThreadListArgs {limit:DEFAULT_LIST_LIMIT,cursor,query:(!filter.is_empty()).then_some(filter),archived,root:descendant_root,..Default::default()},page_stop.clone(),progress_slots).await.map(|page|ThreadPageResult::Watch(Box::new(page)))
                                     } else {
                                         shellboy_tui::selected_browser::Browser::from_owner(crate::tui_host::SelectedOwner::new(&data_dir, &instance)).page(ThreadListArgs {limit:DEFAULT_LIST_LIMIT,cursor,query:(!filter.is_empty()).then_some(filter),archived,..Default::default()},page_stop.clone(),progress_slots).await.map(|(page,times)|ThreadPageResult::List(Page { items: page.items, next_cursor: page.next_cursor },times,page.read_sequence))
                                     }

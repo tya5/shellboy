@@ -1113,7 +1113,7 @@ impl ManagementPopup {
                             selected_row = items.len();
                         }
                         let displayed =
-                            shellboy_tui::presentation::localized_value(&field, self.language);
+                            shellboy_tui::presentation::localized_value(field, self.language);
                         let value = shellboy_tui::presentation::sanitize_plain(&displayed, 0).0;
                         let label = shellboy_tui::presentation::sanitize_plain(
                             &shellboy_tui::presentation::fields::display_label(

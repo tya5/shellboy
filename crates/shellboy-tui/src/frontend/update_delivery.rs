@@ -174,10 +174,10 @@ impl UpdateTarget<ApiError, ContentFilterFacts> for BufferedUpdates {
 }
 
 #[cfg(test)]
-pub(crate) fn test_outbox() -> (
-    impl Fn(UiUpdate<ApiError, ContentFilterFacts>),
-    impl Fn() -> UiUpdate<ApiError, ContentFilterFacts>,
-) {
+type TestUpdate = UiUpdate<ApiError, ContentFilterFacts>;
+
+#[cfg(test)]
+pub(crate) fn test_outbox() -> (impl Fn(TestUpdate), impl Fn() -> TestUpdate) {
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
     let outbox = BufferedUpdates::new(tx);
     let worker = outbox.worker();
