@@ -62,7 +62,9 @@ The normal CI quality job also runs the generator against the locked graph;
 there is no checked-in report to go stale.
 
 `sh scripts/generate-third-party-notices.sh OUTPUT.html` uses cargo-about
-0.9.3 with its own locked build, outside Core's runtime dependencies. It
+0.9.3 with its own locked build, outside Core's runtime dependencies. A small
+patch to the checksum-pinned tool records each package's complete SPDX
+requirement and source path before identical texts are grouped. It
 collects license texts for the release dependency graph, including build
 and transitive dependencies but not dev-only dependencies. After fetching
 locked sources, generation runs offline and fails on an unaccepted license.

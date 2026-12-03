@@ -4,49 +4,44 @@ from collections import defaultdict
 from html import escape
 import json
 from pathlib import Path
-import re
 import sys
 
 
-# Pinned cargo-about 0.9.3 emits this before it coalesces identical texts;
-# source_path on the resulting group describes only its first contributor.
-FALLBACK = re.compile(
-    r"unable to find text for license '([^']+)' for crate '([^']+)', falling back to canonical text"
-)
 SOURCES = Path(__file__).with_name('notice-sources')
 
 
-def collect(report, log, sources):
+def collect(report, sources):
     packages = {row['package']['id']: row['package'] for row in report['crates']}
     third_party = {key for key, pkg in packages.items() if pkg['source'] is not None}
     names = {key: f"{pkg['name']} {pkg['version']}" for key, pkg in packages.items()}
-    coverage = defaultdict(set)
+    coverage = set()
+    missing = defaultdict(set)
     sections = []
     for row in report['licenses']:
-        used_by = {item['crate']['id'] for item in row['used_by']} & third_party
-        if not used_by:
-            continue
-        for key in used_by:
-            if row['id'] == 'CC0-1.0' and names[key] != 'dunce 1.0.5':
+        used_by = set()
+        for item in row['used_by']:
+            key = item['crate']['id']
+            if key not in third_party:
+                continue
+            requirement = item['requirement']
+            if not requirement:
+                raise ValueError(f"Missing license requirement for {names[key]}")
+            if requirement == 'CC0-1.0' and names[key] != 'dunce 1.0.5':
                 raise ValueError(f"Unreviewed CC0-1.0 selection for {names[key]}")
-            coverage[key].add(row['id'])
-        if not row['text'].strip():
-            raise ValueError(f"Empty license text: {row['id']}")
-        sections.append((row['name'], tuple(sorted(names[key] for key in used_by)), row['text']))
-    if third_party != coverage.keys():
-        raise ValueError(f"Packages without license text: {sorted(third_party - coverage.keys())}")
-
-    missing = set(FALLBACK.findall(log))
-    for row in report['licenses']:
-        if row['source_path'] is None:
-            for item in row['used_by']:
-                identity = names[item['crate']['id']]
-                if (row['id'], identity) not in missing:
-                    raise ValueError(f"Missing fallback diagnostic: {identity} ({row['id']})")
+            if item['path'] is None:
+                missing[key].add(requirement)
+            coverage.add(key)
+            used_by.add(names[key])
+        if used_by:
+            if not row['text'].strip():
+                raise ValueError(f"Empty license text: {row['id']}")
+            sections.append((row['name'], tuple(sorted(used_by)), row['text']))
+    if third_party != coverage:
+        raise ValueError(f"Packages without license text: {sorted(third_party - coverage)}")
 
     for key in sorted(third_party, key=names.__getitem__):
         pkg, identity = packages[key], names[key]
-        needed = {license_id for license_id in coverage[key] if (license_id, identity) in missing}
+        needed = missing[key]
         # The combined AWS-LC notice is required even when the scanner finds
         # constituent SPDX texts. New versions require a new source review.
         if not needed and pkg['name'] != 'aws-lc-sys':
@@ -67,10 +62,10 @@ def collect(report, log, sources):
     return sections
 
 
-def main(report_file, log_file, output):
+def main(report_file, output):
     report = json.loads(report_file.read_text(encoding='utf-8'))
     sources = json.loads((SOURCES / 'sources.json').read_text(encoding='utf-8'))
-    sections = collect(report, log_file.read_text(encoding='utf-8'), sources)
+    sections = collect(report, sources)
     html = ['<!doctype html>\n<html lang="en">\n<meta charset="utf-8">',
             '<title>Shellboy third-party notices</title>', '<h1>Shellboy third-party notices</h1>',
             '<p>The SQLite engine bundled by libsqlite3-sys is in the public domain.</p>']
