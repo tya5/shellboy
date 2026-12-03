@@ -433,3 +433,123 @@ async fn canonical_code_choices_read_past_a_page_but_never_copy_a_prefix_or_chan
     control.shutdown().await.unwrap();
     owner.shutdown().await.unwrap();
 }
+
+#[cfg(test)]
+mod worker_tests {
+    use crate::tui_attached_fixture::{finish_bridge, fixture_with_language, run_injected_fixture};
+    use shellboy_tui::{ui_action::UiAction, ui_update::UiUpdate};
+
+    #[derive(Default)]
+    struct ScopeClipboard {
+        calls: std::sync::Mutex<Vec<(String, usize)>>,
+    }
+    impl crate::frontend::ClipboardBackend for ScopeClipboard {
+        fn capture(
+            &self,
+            _: u64,
+            _: tokio_util::sync::CancellationToken,
+        ) -> crate::frontend::ClipboardFuture<'_, crate::attachments::clipboard::ClipboardPixels>
+        {
+            panic!("copy scope fixture must not capture the host clipboard")
+        }
+        fn copy(
+            &self,
+            text: String,
+            _: crate::config::CopyBackend,
+            budget: usize,
+            _: u64,
+            _: tokio_util::sync::CancellationToken,
+        ) -> crate::frontend::ClipboardFuture<'_, crate::attachments::clipboard::CopyOutcome>
+        {
+            let mut calls = self.calls.lock().unwrap();
+            let outcome = calls.len() % 3;
+            calls.push((text, budget));
+            Box::pin(async move {
+                match outcome {
+                    0 => Ok(crate::attachments::clipboard::CopyOutcome::OsCopied),
+                    1 => Ok(crate::attachments::clipboard::CopyOutcome::TerminalRequest(
+                        b"fixture OSC52 request".to_vec(),
+                    )),
+                    _ => Err(crate::protocol::ApiError::new(
+                        crate::protocol::ErrorCode::IoFailed,
+                        "fixture copy failure",
+                    )),
+                }
+            })
+        }
+    }
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn copy_worker_preserves_raw_scope_budget_and_distinguishes_os_completion_from_terminal_request()
+     {
+        use shellboy_tui::ui_diagnostics::CopyScope;
+        let (root, owner, control, server) = fixture_with_language("ja").await;
+        let clipboard = std::sync::Arc::new(ScopeClipboard::default());
+        let (sender, receiver) =
+            shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(16);
+        let (updates, incoming) = std::sync::mpsc::sync_channel(128);
+        let bridge = tokio::spawn(run_injected_fixture(
+            control,
+            receiver,
+            updates,
+            root.path().into(),
+            owner,
+            server,
+            clipboard.clone(),
+            std::sync::Arc::new(tokio::sync::Semaphore::new(2)),
+        ));
+        let raw = "raw\u{1b}[31m 日本語\n";
+        for scope in [
+            CopyScope::OriginalPage { has_more: true },
+            CopyScope::OriginalPage { has_more: false },
+            CopyScope::ManagementPage { has_more: true },
+            CopyScope::ManagementPage { has_more: false },
+            CopyScope::Value,
+            CopyScope::Body,
+            CopyScope::CodeBlock { index: 0 },
+        ] {
+            for outcome in 0..3 {
+                sender
+                    .try_send(UiAction::CopyText {
+                        text: raw.into(),
+                        scope,
+                    })
+                    .unwrap();
+                let (mut terminal, mut result) = (Vec::new(), None);
+                crate::test_watchdog::watchdog("copy worker preserves raw scope budget and distinguishes os completion from terminal request", async {
+                while result.is_none() {
+                    while let Ok(update) = incoming.try_recv() {
+                        match update {
+                            UiUpdate::TerminalRequest { bytes } => terminal.push(bytes),
+                            UiUpdate::Status { text, .. } => result = Some(text),
+                            _ => {}
+                        }
+                    }
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+                let text = result.unwrap();
+                match outcome {
+                    0 => assert!(terminal.is_empty()),
+                    1 => assert_eq!(terminal, [b"fixture OSC52 request".to_vec()]),
+                    _ => {
+                        assert!(text.contains("fixture copy failure"));
+                        assert!(terminal.is_empty());
+                    }
+                }
+            }
+        }
+        {
+            let calls = clipboard.calls.lock().unwrap();
+            assert_eq!(calls.len(), 21);
+            assert!(
+                calls
+                    .iter()
+                    .all(|(text, budget)| text == raw && *budget == 65536)
+            );
+        }
+        sender.try_send(UiAction::Quit).unwrap();
+        finish_bridge(bridge, &incoming).await;
+    }
+}
