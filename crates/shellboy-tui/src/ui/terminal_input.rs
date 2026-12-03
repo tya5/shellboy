@@ -204,12 +204,12 @@ impl SessionInput {
     pub fn poll(
         &mut self,
         timeout: Duration,
-        enable_keyboard: impl FnOnce() -> io::Result<()>,
+        guard: &crate::terminal_guard::TerminalGuard,
         record_width: impl FnOnce(u8),
     ) -> io::Result<Option<Event>> {
         let event = self.input.poll(timeout)?;
         if self.input.decoder.keyboard == Capability::Measured(true) && !self.keyboard_enabled {
-            match enable_keyboard() {
+            match guard.push_keyboard_enhancement() {
                 Ok(()) => {
                     self.keyboard_enabled = true;
                     self.changed = true;
@@ -224,6 +224,7 @@ impl SessionInput {
             self.measured_width = Some(width);
             self.changed |= self.width_observation != Some(width);
             self.width_observation = Some(width);
+            crate::text_width::set_process_terminal_width(Some(width));
             record_width(width);
             if let Some(observer) = &mut self.observer {
                 observer(width);
