@@ -56,7 +56,7 @@ pub mod presentation {
         rows, safe_detail_value, safe_detail_value_for_language, sanitize_plain,
     };
     pub(crate) use shellboy_tui::presentation::{
-        CONTEXT_TRIM_TITLE, MAX_FIELDS, expand_tabs, localized_value, markdown_code_blocks,
+        CONTEXT_TRIM_TITLE, expand_tabs, localized_value, markdown_code_blocks,
         project_stream_window,
     };
     pub(crate) mod fields {

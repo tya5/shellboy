@@ -434,7 +434,7 @@ fn entry_for(node: &super::UiNode, width: usize, language: UiLanguage) -> (Strin
     } else {
         context
     };
-    let mut preview = super::threads::plain_preview(&bounded, width.min(80));
+    let mut preview = shellboy_tui::markdown::plain_preview(&bounded, width.min(80));
     if source.is_none()
         && matches!(node.role.as_str(), "tool" | "developer" | "system")
         && bounded.trim_start().starts_with('{')

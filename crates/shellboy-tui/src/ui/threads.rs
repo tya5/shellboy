@@ -9,7 +9,6 @@ use super::{UiAction, popup};
 use crate::protocol::{ArchivedFilter, ThreadSummary};
 use crate::ui::text_width::UnicodeWidthStr;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
-use pulldown_cmark::{Event, Options, Parser, TagEnd};
 use ratatui::{
     Frame,
     layout::{Constraint, Rect},
@@ -17,6 +16,7 @@ use ratatui::{
     text::{Line, Span},
     widgets::{Block, Borders, Cell, Paragraph, Row, Table, TableState},
 };
+use shellboy_tui::markdown::plain_preview;
 use std::{
     cell::{OnceCell, RefCell},
     collections::{BTreeMap, BTreeSet, VecDeque},
@@ -3325,52 +3325,6 @@ fn state_style(value: &str) -> Style {
         // selected row keeps its contrasting foreground on light terminals.
         _ => return Style::default(),
     })
-}
-
-/// One line of visible Markdown text, bounded by graphemes and terminal cells.
-/// The ellipsis is included in both limits. Never split a combining sequence.
-pub(super) fn plain_preview(text: &str, width: usize) -> String {
-    if width == 0 {
-        return String::new();
-    }
-    // Preserve standalone CR as a word boundary before removing terminal escapes.
-    let safe = crate::presentation::sanitize_plain(&text.replace('\r', "\n"), 0).0;
-    let options =
-        Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
-    let mut plain = String::new();
-    for event in Parser::new_ext(&safe, options) {
-        match event {
-            Event::Text(text) | Event::Code(text) => plain.push_str(&text),
-            Event::SoftBreak | Event::HardBreak | Event::Rule => plain.push(' '),
-            Event::End(
-                TagEnd::Paragraph
-                | TagEnd::Heading(_)
-                | TagEnd::CodeBlock
-                | TagEnd::Item
-                | TagEnd::BlockQuote(_)
-                | TagEnd::TableCell
-                | TagEnd::TableRow,
-            ) => plain.push(' '),
-            _ => {}
-        }
-    }
-    let plain = plain.split_whitespace().collect::<Vec<_>>().join(" ");
-    let graphemes: Vec<_> = plain.graphemes(true).collect();
-    if graphemes.len() <= 80 && plain.width() <= width {
-        return plain;
-    }
-    let mut preview = String::new();
-    let mut cells = 0;
-    for grapheme in graphemes.into_iter().take(79) {
-        let next = grapheme.width();
-        if cells + next + 1 > width {
-            break;
-        }
-        preview.push_str(grapheme);
-        cells += next;
-    }
-    preview.push_str(crate::ui::text_width::glyphs::ellipsis());
-    preview
 }
 
 #[cfg(test)]
