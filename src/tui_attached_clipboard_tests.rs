@@ -355,3 +355,119 @@ async fn next_clipboard_update<T>(
         }
     }
 }
+
+use crate::{
+    attachments::clipboard::{ClipboardPixels, CopyOutcome},
+    config::CopyBackend,
+    frontend::{ClipboardBackend, ClipboardFuture},
+    protocol::ErrorCode,
+};
+use shellboy_tui::ui_action::CommandSubmission;
+use std::{sync::Arc, time::Duration};
+use tokio::sync::Semaphore;
+use tokio_util::sync::CancellationToken;
+struct FailedClipboard;
+impl ClipboardBackend for FailedClipboard {
+    fn capture(&self, _: u64, _: CancellationToken) -> ClipboardFuture<'_, ClipboardPixels> {
+        Box::pin(async {
+            Err(ApiError::new(
+                ErrorCode::IoFailed,
+                "fixture capture failure",
+            ))
+        })
+    }
+    fn copy(
+        &self,
+        _: String,
+        _: CopyBackend,
+        _: usize,
+        _: u64,
+        _: CancellationToken,
+    ) -> ClipboardFuture<'_, CopyOutcome> {
+        Box::pin(async { unreachable!("copy not requested") })
+    }
+}
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn submitted_image_failure_is_reported_once_while_unsubmitted_failure_keeps_draft_notice() {
+    let (root, owner, control, server) = crate::tui_attached_fixture::fixture().await;
+    let (sender, receiver) =
+        shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(16);
+    let (updates, incoming) = std::sync::mpsc::sync_channel(128);
+    let bridge = tokio::spawn(crate::tui_attached_fixture::run_injected_fixture(
+        control,
+        receiver,
+        updates,
+        root.path().into(),
+        owner,
+        server,
+        Arc::new(FailedClipboard),
+        Arc::new(Semaphore::new(2)),
+    ));
+    sender
+        .try_send(UiAction::SubmittedCommand {
+            submission: CommandSubmission {
+                draft_id: "slash".into(),
+                revision: 1,
+            },
+            action: Box::new(UiAction::PasteImage {
+                pin: Default::default(),
+                draft_id: "slash".into(),
+                revision: 1,
+                position: 0,
+                thread_id: None,
+            }),
+        })
+        .unwrap();
+    sender
+        .try_send(UiAction::PasteImage {
+            pin: Default::default(),
+            draft_id: "bare".into(),
+            revision: 1,
+            position: 0,
+            thread_id: None,
+        })
+        .unwrap();
+    let mut command_errors = 0;
+    let mut bare_errors = 0;
+    let mut duplicate_errors = 0;
+    crate::test_watchdog::watchdog("src/tui_attached_clipboard_tests.rs: submitted_image_failure_is_reported_once_while_unsubmitted_failure_keeps_draft_notice", async {
+        while command_errors == 0 || bare_errors == 0 {
+            while let Ok(update) = incoming.try_recv() {
+                match update {
+                    UiUpdate::CommandOutcome {
+                        submission,
+                        result: Err(error),
+                    } if submission.draft_id == "slash" => {
+                        assert!(error.message.contains("fixture capture failure"));
+                        command_errors += 1;
+                    }
+                    UiUpdate::DraftStatus { draft_id, text }
+                        if text.contains("fixture capture failure") =>
+                    {
+                        if draft_id == "bare" {
+                            bare_errors += 1;
+                        } else {
+                            duplicate_errors += 1;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    // Both captures completed; no duplicated slash DraftStatus was delivered.
+    while let Ok(update) = incoming.try_recv() {
+        if matches!(update,UiUpdate::DraftStatus{draft_id,text} if draft_id=="slash"&&text.contains("fixture capture failure"))
+        {
+            duplicate_errors += 1;
+        }
+    }
+    assert_eq!(command_errors, 1);
+    assert_eq!(bare_errors, 1);
+    assert_eq!(duplicate_errors, 0);
+    sender.try_send(UiAction::Quit).unwrap();
+    crate::tui_attached_fixture::finish_bridge(bridge, &incoming).await;
+}

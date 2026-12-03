@@ -1070,39 +1070,6 @@ fn drain(updates: &std::sync::mpsc::Receiver<UiUpdate<ApiError, ContentFilterFac
 // These tests assert eventual cleanup, not the UI's shutdown grace. Await the
 // task directly while draining its bounded update channel, instead of keeping
 // a test runtime busy with yield_now polling during filesystem/IPC shutdown.
-pub(super) async fn finish_bridge(
-    mut bridge: tokio::task::JoinHandle<Result<(), crate::protocol::ApiError>>,
-    incoming: &std::sync::mpsc::Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
-) {
-    let mut last_progress = None;
-    let completed = crate::test_watchdog::watchdog("finish bridge", async {
-        let mut tick = tokio::time::interval(std::time::Duration::from_millis(5));
-        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        loop {
-            while let Ok(update) = incoming.try_recv() {
-                if let UiUpdate::ShutdownProgress {
-                    elapsed_ms,
-                    detail,
-                    force_available,
-                } = update
-                {
-                    last_progress = Some((elapsed_ms, detail, force_available));
-                }
-            }
-            tokio::select! {
-                result = &mut bridge => return result,
-                _ = tick.tick() => {},
-            }
-        }
-    })
-    .await;
-    let joined = completed.unwrap_or_else(|_| {
-        panic!("frontend cleanup watchdog expired; last progress: {last_progress:?}")
-    });
-    joined
-        .expect("frontend task panicked during cleanup")
-        .expect("frontend graceful cleanup failed");
-}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn cancel_stops_its_thread_while_all_ordinary_command_slots_are_waiting() {
@@ -2070,8 +2037,6 @@ async fn changed_refreshes_a_pinned_tool_outside_the_latest_fifty_nodes_without_
     sender.try_send(UiAction::Quit).unwrap();
     finish_bridge(bridge, &incoming).await;
 }
-
-mod management_scope;
 
 mod thread_settings;
 
@@ -3155,8 +3120,6 @@ async fn external_refresh_failure_keeps_exact_accepted_result_and_reports_failur
     let other = inspection_external::request_identity("thread:b", &"same request", 3).unwrap();
     assert!(inspection_external::retained_result(&slot, &other, kind).is_none());
 }
-
-mod db_stall;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn recovery_enter_with_new_instructions_resumes_the_same_turn() {
