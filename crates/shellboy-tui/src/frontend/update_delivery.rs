@@ -234,11 +234,11 @@ mod tests {
     fn receipt_startup() -> receipt_delivery::Startup {
         let mut pending = HashMap::new();
         let mut receipts = Vec::new();
-        for revision in 0..receipt_delivery::BATCH_LIMIT as u64 {
+        for revision in 0..shellboy_tui::queue_model::BATCH_LIMIT as u64 {
             let message = format!("message-{revision}");
             pending.insert(
                 message.clone(),
-                receipt_delivery::PendingReceipt {
+                shellboy_tui::queue_model::PendingReceipt {
                     thread: "thread".into(),
                     draft: "draft".into(),
                     revision,
@@ -720,7 +720,10 @@ mod tests {
         for _ in 0..10 {
             batch.drain(&mut pending, &out);
         }
-        assert_eq!(pending.len(), receipt_delivery::BATCH_LIMIT - MAIN_RESERVE);
+        assert_eq!(
+            pending.len(),
+            shellboy_tui::queue_model::BATCH_LIMIT - MAIN_RESERVE
+        );
         rx.try_recv().unwrap();
         let mut older = 0;
         let mut revisions = Vec::new();
@@ -761,7 +764,7 @@ mod tests {
         assert!(pending.is_empty());
         assert_eq!(
             revisions,
-            (0..receipt_delivery::BATCH_LIMIT as u64).collect::<Vec<_>>()
+            (0..shellboy_tui::queue_model::BATCH_LIMIT as u64).collect::<Vec<_>>()
         );
     }
     #[test]

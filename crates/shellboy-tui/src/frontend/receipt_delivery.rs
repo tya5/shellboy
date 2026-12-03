@@ -4,73 +4,8 @@ use super::*;
 use shellboy_tui::ui_action::UiAction;
 use shellboy_tui::ui_update::UiUpdate;
 
-/// A terminal Turn is not evidence that its original input was cancelled or
-/// answered. Shared recovery owns that distinction in the saved receipt.
-pub(super) fn project_state(receipt: &str, turn: Option<&str>) -> Option<ReceiptStatus> {
-    match (receipt, turn) {
-        ("cancelled", _) => Some(ReceiptStatus::Cancelled),
-        ("applied", Some("completed")) => Some(ReceiptStatus::Completed),
-        ("applied", _) => Some(ReceiptStatus::Applied),
-        ("held", _) => Some(ReceiptStatus::Held),
-        _ => None,
-    }
-}
-pub(super) const BATCH_LIMIT: usize = 128;
+use shellboy_tui::queue_model::{BATCH_LIMIT, PendingReceipt};
 const TURN_LIMIT: usize = 32;
-pub(super) struct PendingReceipt {
-    pub thread: String,
-    pub draft: String,
-    pub revision: u64,
-    // One bit per existing pending receipt; no per-thread cursor cache.
-    pub checked: bool,
-    pub repeat: bool,
-}
-pub(super) fn next_ids(pending: &mut HashMap<String, PendingReceipt>, thread: &str) -> Vec<String> {
-    let any_checked = pending
-        .values()
-        .any(|receipt| receipt.thread == thread && receipt.checked);
-    let any_unchecked = pending
-        .values()
-        .any(|receipt| receipt.thread == thread && !receipt.checked);
-    if !any_checked || !any_unchecked {
-        // A fresh query observes all changes so far. Only a mixed partial pass
-        // must retain a request to revisit already checked IDs.
-        for receipt in pending
-            .values_mut()
-            .filter(|receipt| receipt.thread == thread)
-        {
-            receipt.checked = false;
-            receipt.repeat = false;
-        }
-    }
-    pending
-        .iter_mut()
-        .filter(|(_, receipt)| receipt.thread == thread && !receipt.checked)
-        .take(BATCH_LIMIT)
-        .map(|(id, receipt)| {
-            receipt.checked = true;
-            id.clone()
-        })
-        .collect()
-}
-
-// Do not restart a partial scan: that would starve IDs past its first page.
-pub(super) fn changed(pending: &mut HashMap<String, PendingReceipt>, thread: &str) {
-    for receipt in pending.values_mut().filter(|r| r.thread == thread) {
-        receipt.repeat = true;
-    }
-}
-pub(super) fn continue_scan(pending: &mut HashMap<String, PendingReceipt>, thread: &str) -> bool {
-    if pending.values().any(|r| r.thread == thread && !r.checked) {
-        return true;
-    }
-    let repeat = pending.values().any(|r| r.thread == thread && r.repeat);
-    for receipt in pending.values_mut().filter(|r| r.thread == thread) {
-        receipt.checked = false;
-        receipt.repeat = false;
-    }
-    repeat
-}
 
 #[derive(Default)]
 pub(super) struct Batch {
@@ -157,6 +92,7 @@ pub(super) struct Startup {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use shellboy_tui::queue_model::{changed, continue_scan, next_ids, project_state};
     #[test]
     fn saved_delivery_fact_precedes_terminal_turn_labels() {
         for turn in [
