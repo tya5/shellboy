@@ -188,6 +188,8 @@ pub trait Host: Sized {
         Output = Result<(bool, Option<shellboy_protocol::draft::DraftAnchorRefusal>), Self::Error>,
     > + Send;
 
+    fn draft_save_consumed(error: &Self::Error) -> bool;
+
     fn upload_draft_image(
         owner: crate::selected_history::Owner<'_, Self>,
         draft: &str,

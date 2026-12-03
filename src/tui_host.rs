@@ -585,6 +585,15 @@ impl Host for Native {
         .map(|result| (result.accepted, result.anchor_refusal))
     }
 
+    fn draft_save_consumed(error: &Self::Error) -> bool {
+        error.code == ErrorCode::OperationConflict
+            && error
+                .details
+                .as_ref()
+                .and_then(|details| details["reason"].as_str())
+                == Some("draft_revision_submitted")
+    }
+
     async fn upload_draft_image(
         owner: SelectedOwner<'_>,
         draft: &str,

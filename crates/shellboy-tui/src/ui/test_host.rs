@@ -668,6 +668,10 @@ impl<C: FixtureClient> Host for TestHost<C> {
         ))
     }
 
+    fn draft_save_consumed(_: &Self::Error) -> bool {
+        false
+    }
+
     async fn upload_draft_image(
         _: crate::selected_history::Owner<'_, Self>,
         _: &str,
