@@ -7902,10 +7902,11 @@ mod layout_cache_tests {
 
 #[cfg(test)]
 mod recovery_context_tests {
+    use super::test_host::{Facts, TestHost};
     use super::*;
     #[test]
     fn past_management_reference_does_not_change_current_recovery_or_normal_operation_context() {
-        let mut ui = UiState::new(&Config::default(), PathBuf::from("/tmp"));
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), PathBuf::from("/tmp"));
         ui.select_thread("current-thread".into());
         ui.view_mut().run_id = Some("stale-view-run".into());
         ui.apply(UiUpdate::Activity {
@@ -7913,9 +7914,7 @@ mod recovery_context_tests {
             generation: ui.view().generation,
             epoch: 1,
             observed_at: Instant::now(),
-            snapshot: crate::activity_model::ActivitySnapshot::<
-                crate::shared::content_filter::ContentFilterFacts,
-            > {
+            snapshot: crate::activity_model::ActivitySnapshot::<()> {
                 run_id: Some("current-run".into()),
                 turn_id: Some("current-turn".into()),
                 phase: shellboy_protocol::activity::ActivityPhase::Recovery,
@@ -7947,9 +7946,7 @@ mod recovery_context_tests {
             generation: ui.view().generation,
             epoch: 2,
             observed_at: Instant::now(),
-            snapshot: crate::activity_model::ActivitySnapshot::<
-                crate::shared::content_filter::ContentFilterFacts,
-            >::default(),
+            snapshot: crate::activity_model::ActivitySnapshot::<()>::default(),
         });
         assert!(ui.operation_context(false).current_run.is_empty());
         assert!(ui.operation_context(true).current_run.is_empty());
@@ -9065,7 +9062,6 @@ mod stale_rebase_retry_tests {
 
 #[cfg(test)]
 mod paused_tool_preview_tests {
-    use super::test_host::{Facts, TestHost};
     use super::*;
     use crate::presentation::{BlockKind, OutputStream, PresentationBlock, ToolPresentation};
     #[test]
@@ -9416,12 +9412,13 @@ mod initial_management_language_tests {
 
 #[cfg(test)]
 mod command_diagnostics_screen_tests {
+    use super::test_host::TestHost;
     use super::*;
     use shellboy_protocol::startup::UiLanguage;
 
     #[test]
     fn unknown_command_uses_configured_language() {
-        fn configure(ui: &mut UiState) {
+        fn configure(ui: &mut UiState<TestHost>) {
             ui.slash("/unknown-command");
         }
         fn expected(language: UiLanguage) -> &'static [&'static str] {
@@ -9435,7 +9432,7 @@ mod command_diagnostics_screen_tests {
 
     #[test]
     fn model_settings_preserves_raw_names() {
-        fn configure(ui: &mut UiState) {
+        fn configure(ui: &mut UiState<TestHost>) {
             let view = ui.active_view_mut();
             view.connection = Some("RAW-CONNECTION".into());
             view.model = Some("RAW-MODEL".into());

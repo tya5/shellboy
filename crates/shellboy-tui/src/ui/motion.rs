@@ -110,6 +110,7 @@ mod tests {
     use crate::presentation::{
         BlockKind, NodePresentation, PresentationBlock, PresentationKind, ToolPresentation,
     };
+    use crate::ui::test_host::{Facts, TestHost};
     use crate::ui::text_width::UnicodeWidthStr;
 
     fn shell(id: &str, state: &str, background: bool) -> UiNode {
@@ -162,9 +163,8 @@ mod tests {
     fn activity(
         phase: ActivityPhase,
         in_progress: bool,
-    ) -> crate::activity_model::ActivitySnapshot<crate::shared::content_filter::ContentFilterFacts>
-    {
-        crate::activity_model::ActivitySnapshot::<crate::shared::content_filter::ContentFilterFacts> {
+    ) -> crate::activity_model::ActivitySnapshot<()> {
+        crate::activity_model::ActivitySnapshot::<()> {
             run_id: Some("run".into()),
             turn_id: Some("turn".into()),
             attempt_id: Some("attempt".into()),
@@ -175,11 +175,10 @@ mod tests {
     }
     fn view(
         nodes: Vec<UiNode>,
-        snapshot: crate::activity_model::ActivitySnapshot<
-            crate::shared::content_filter::ContentFilterFacts,
-        >,
-    ) -> ThreadView {
-        let mut view = crate::ui::new_thread_view(&Config::default(), std::env::temp_dir());
+        snapshot: crate::activity_model::ActivitySnapshot<()>,
+    ) -> ThreadView<TestHost> {
+        let mut view =
+            crate::ui::new_thread_view::<TestHost>(&Facts::default(), std::env::temp_dir());
         *view.nodes_mut_for_test() = nodes;
         view.activity.accept(1, snapshot);
         view
@@ -194,7 +193,7 @@ mod tests {
     fn background_shortcut_and_command_target_only_the_current_foreground_execution() {
         use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 
-        let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         *ui.view_mut() = view(
             vec![
                 shell("old", "running_current", false),
@@ -204,11 +203,12 @@ mod tests {
             activity(ActivityPhase::Tools, true),
         );
         ui.view_mut().thread_id = Some("thread".into());
-        let press = |ui: &mut UiState, code, modifiers| {
+        let press = |ui: &mut UiState<TestHost>, code, modifiers| {
             ui.event(Event::Key(KeyEvent::new(code, modifiers)))
         };
-        let ctrl_b = |ui: &mut UiState| press(ui, KeyCode::Char('b'), KeyModifiers::CONTROL);
-        let background = |ui: &mut UiState| {
+        let ctrl_b =
+            |ui: &mut UiState<TestHost>| press(ui, KeyCode::Char('b'), KeyModifiers::CONTROL);
+        let background = |ui: &mut UiState<TestHost>| {
             let draft = &mut ui.view_mut().draft;
             draft.text = "/background".into();
             draft.typed_prefix = draft.text.len();
@@ -220,7 +220,7 @@ mod tests {
         else {
             panic!("expected shell target");
         };
-        let assert_target = |action: &UiAction<ClientOperation>| {
+        let assert_target = |action: &UiAction<std::convert::Infallible>| {
             assert!(
                 matches!(action, UiAction::Background { thread_id, execution_id }
                 if thread_id == "thread" && execution_id == &expected)
@@ -383,8 +383,8 @@ mod tests {
         );
     }
 
-    fn running_ui(config: &Config, background: bool) -> UiState {
-        let mut ui = UiState::new(config, std::env::temp_dir());
+    fn running_ui(config: &Facts, background: bool) -> UiState<TestHost> {
+        let mut ui = UiState::<TestHost>::new(config, std::env::temp_dir());
         ui.select_thread("t".into());
         *ui.view_mut().nodes_mut_for_test() = vec![shell("new", "running_current", background)];
         let generation = ui.view().generation;
@@ -400,7 +400,7 @@ mod tests {
 
     #[test]
     fn spinner_shares_the_footer_clock_and_adds_no_frames() {
-        let config = Config::default();
+        let config = Facts::default();
         let now = Instant::now();
         let mut counts = Vec::new();
         for background in [false, true] {
@@ -432,8 +432,8 @@ mod tests {
 
     #[test]
     fn motion_off_freezes_every_region_on_static_marks() {
-        let mut config = Config::default();
-        config.ui.motion = shellboy_protocol::startup::MotionMode::Off;
+        let mut config = Facts::default();
+        config.motion = shellboy_protocol::startup::MotionMode::Off;
         let mut ui = running_ui(&config, false);
         let now = Instant::now();
         for tick in 0..=100u64 {
@@ -451,11 +451,5 @@ mod tests {
             shellboy_protocol::startup::UiLanguage::Ja,
         );
         assert_eq!(spans.len(), 1, "footer shows its static mark and label");
-        assert!(crate::config::Config::parse("[ui]\nmotion='off'").is_ok());
-        assert!(crate::config::Config::parse("[ui]\nmotion='slow'").is_err());
-        assert_eq!(
-            Config::default().ui.motion,
-            shellboy_protocol::startup::MotionMode::On
-        );
     }
 }
