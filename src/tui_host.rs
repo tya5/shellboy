@@ -10,6 +10,12 @@ use std::path::Path;
 pub(crate) struct Native;
 pub(crate) type SelectedOwner<'a> = shellboy_tui::selected_history::Owner<'a, Native>;
 
+pub(crate) type SelectedBrowser<'a> = shellboy_tui::selected_browser::Browser<'a, Native>;
+
+pub(crate) fn browser_observation_closed() -> ApiError {
+    shellboy_tui::selected_browser::observation_closed::<Native>()
+}
+
 impl Host for Native {
     type Error = ApiError;
     type OperationId = crate::shared::operations::OperationId;

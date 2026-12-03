@@ -618,51 +618,7 @@ pub(super) fn prepare(raw: RawObservation, read_sequence: u64, generation: u64) 
     }
 }
 
-fn observation_closed() -> ApiError {
-    ApiError::new(ErrorCode::InvalidState, "Browser observation closed")
-}
-
-/// The same native adapter serves the embedded UI and an independent owner.
-pub(crate) struct NativeBrowser<'a> {
-    owner: super::native_history::Owner<'a>,
-}
-impl<'a> NativeBrowser<'a> {
-    pub(crate) fn new(data_dir: &'a std::path::Path, instance: &'a str) -> Self {
-        Self {
-            owner: super::native_history::Owner::new(data_dir, instance),
-        }
-    }
-    pub(crate) async fn list(
-        &self,
-        args: ThreadListArgs,
-        stop: &CancellationToken,
-    ) -> Result<crate::protocol::ThreadListPage, ApiError> {
-        tokio::select! { biased;
-            _ = stop.cancelled() => Err(observation_closed()),
-            reply = self.owner.call(Command::ThreadList(args)) => reply,
-        }
-    }
-
-    pub(crate) async fn set_archived(
-        &self,
-        thread_id: String,
-        archived: bool,
-    ) -> Result<usize, ApiError> {
-        let args = ThreadArchiveArgs {
-            thread_ids: vec![thread_id],
-            descendants: true,
-        };
-        if archived {
-            let result: crate::protocol::ThreadArchiveResult =
-                self.owner.call(Command::ThreadArchive(args)).await?;
-            Ok(result.archived.len())
-        } else {
-            let result: crate::protocol::ThreadUnarchiveResult =
-                self.owner.call(Command::ThreadUnarchive(args)).await?;
-            Ok(result.unarchived.len())
-        }
-    }
-}
+pub(crate) use crate::tui_host::SelectedBrowser as NativeBrowser;
 
 pub(super) async fn observe_native(
     owner: &super::native_history::Owner<'_>,
@@ -806,8 +762,8 @@ pub(super) async fn page(
     progress_slots: Arc<Semaphore>,
 ) -> Result<(Page<ThreadSummary>, Vec<ThreadDisplayTime>, u64), ApiError> {
     let _permit = tokio::select! {biased;
-        _=stop.cancelled()=>return Err(observation_closed()),
-        permit=progress_slots.acquire_owned()=>permit.map_err(|_|observation_closed())?,
+        _=stop.cancelled()=>return Err(crate::tui_host::browser_observation_closed()),
+        permit=progress_slots.acquire_owned()=>permit.map_err(|_|crate::tui_host::browser_observation_closed())?,
     };
     let page = NativeBrowser::new(owner.data_dir, owner.instance)
         .list(args, &stop)
