@@ -347,7 +347,7 @@ mod tests {
                 .await
                 .unwrap()
                 .into_ui_node(id.into(), 80, language)];
-            super::super::tools::apply_window(&mut native, &no_tools());
+            crate::history_observation::tools::apply_window(&mut native, &no_tools());
             let (native, expected) = (comparable(&native[0]), comparable(&expected[0]));
             if native != expected {
                 mismatches.push(format!(
