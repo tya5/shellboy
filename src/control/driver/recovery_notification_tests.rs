@@ -207,14 +207,13 @@ async fn preparation_recovery_also_publishes_only_the_new_transition() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn frontend_delivers_background_and_child_recovery_without_selecting_them() {
-    use crate::ui::actions;
     let (root, owner, control, accepted) =
         preparation_tests::fixture("http://127.0.0.1:9/v1").await;
     let snapshot = preparation_tests::ready(&control, &accepted).await;
     let (rpc, requests) = tokio::sync::mpsc::channel(16);
     let server = crate::ipc::LocalServer::bind(&owner, rpc).await.unwrap();
     let serving = tokio::spawn(control.clone().serve(requests));
-    let (sender, receiver) = actions::channel(16);
+    let (sender, receiver) = shellboy_tui::action_channel::channel(16);
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
     let (observation, mut observed) = tokio::sync::mpsc::channel(4);
     let bridge = tokio::spawn(crate::frontend::observe_saved_event_run(

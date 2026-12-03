@@ -205,7 +205,9 @@ async fn recovery_retry_new_instruction_and_stop_keep_current_targets_and_saved_
         let (rpc, receive) = mpsc::channel(16);
         let server = LocalServer::bind(&owner, rpc).await.unwrap();
         tokio::spawn(control.clone().serve(receive));
-        let (sender, receiver) = ui::actions::channel(64);
+        let (sender, receiver) = shellboy_tui::action_channel::channel::<
+            shellboy::client_operation::ClientOperation,
+        >(64);
         let (updates, incoming) = std::sync::mpsc::sync_channel(128);
         let (attached, bridge) = crate::attached_frontend::AttachedOwner::attach(
             owner,
@@ -458,7 +460,8 @@ async fn multiple_calls_keep_source_order_numbers_commands_background_and_cancel
     let (rpc, receive) = mpsc::channel(16);
     let server = LocalServer::bind(&owner, rpc).await.unwrap();
     tokio::spawn(control.clone().serve(receive));
-    let (sender, receiver) = ui::actions::channel(64);
+    let (sender, receiver) =
+        shellboy_tui::action_channel::channel::<shellboy::client_operation::ClientOperation>(64);
     let (updates, incoming) = std::sync::mpsc::sync_channel(256);
     let (attached, bridge) = crate::attached_frontend::AttachedOwner::attach(
         owner,

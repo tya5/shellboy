@@ -112,7 +112,8 @@ mod tests {
             }
         }
         let (root, owner, control, server) = fixture().await;
-        let (send, receive) = crate::ui::actions::channel(16);
+        let (send, receive) =
+            shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(16);
         let (updates, incoming) = std::sync::mpsc::sync_channel(128);
         let bridge = tokio::spawn(crate::frontend::control_tests::run_injected_fixture(
             control,

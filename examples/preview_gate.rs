@@ -63,7 +63,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let server = LocalServer::bind(&owner, rpc).await?;
     let (dispatch, requests) = mpsc::channel(16);
     let dispatcher = tokio::spawn(control.clone().serve(requests));
-    let (input, actions) = ui::actions::channel(32);
+    let (input, actions) = shellboy_tui::action_channel::channel(32);
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
     let (release, mut released) = oneshot::channel();
     let listener = TcpListener::bind("127.0.0.1:0")?;

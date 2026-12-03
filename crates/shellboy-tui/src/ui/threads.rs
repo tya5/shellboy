@@ -4835,11 +4835,12 @@ mod filter_tests {
     }
     #[test]
     fn full_action_queue_retries_one_latest_filter_and_discards_superseded_requests() {
-        use super::super::{UiState, actions};
+        use super::super::UiState;
         let now = Instant::now();
         let mut ui = UiState::new(&japanese_config(), std::path::PathBuf::new());
         let initial = ui.thread_browser.open(String::new(), vec![], None);
-        let (sender, _receiver) = actions::channel(1);
+        let (sender, _receiver) =
+            shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(1);
         sender.try_send(initial).unwrap();
         ui.thread_browser.key_at(key(KeyCode::Char('a')), now);
         let requests = ui.take_deferred_actions_at(now + FILTER_DELAY);
