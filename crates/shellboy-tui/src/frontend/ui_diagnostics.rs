@@ -311,6 +311,44 @@ mod review_tests {
     use super::*;
 
     #[test]
+    fn japanese_copy_scope_distinguishes_os_success_from_unconfirmed_terminal_request() {
+        let raw = "raw\u{1b}[31m 日本語\n";
+        let characters = raw.chars().count();
+        for (scope, scope_label) in [
+            (
+                CopyScope::OriginalPage { has_more: true },
+                "原文の現在ページ（続きあり）",
+            ),
+            (
+                CopyScope::OriginalPage { has_more: false },
+                "原文の現在ページ（このページのみ）",
+            ),
+            (
+                CopyScope::ManagementPage { has_more: true },
+                "管理詳細の現在ページ（続きあり）",
+            ),
+            (
+                CopyScope::ManagementPage { has_more: false },
+                "管理詳細の現在ページ（このページのみ）",
+            ),
+            (CopyScope::Value, "項目の完全な値"),
+            (CopyScope::Body, "本文全体"),
+            (CopyScope::CodeBlock { index: 0 }, "コードの塊 1"),
+        ] {
+            assert_eq!(
+                copied(UiLanguage::Ja, scope, characters, false),
+                format!("{scope_label}をコピーしました（{characters}文字）")
+            );
+            assert_eq!(
+                copied(UiLanguage::Ja, scope, characters, true),
+                format!(
+                    "OSC52: {scope_label}のコピー要求を端末へ送りました（{characters}文字・完了未確認）"
+                )
+            );
+        }
+    }
+
+    #[test]
     fn copy_notifications_use_ascii_english_complete_sentences_and_exact_japanese() {
         for scope in [
             CopyScope::OriginalPage { has_more: true },
