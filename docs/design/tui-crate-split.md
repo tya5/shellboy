@@ -7,6 +7,17 @@
 - No new owner, launcher, supervisor, fallback, retry, persistent state, or migration. Keep the same installed `shellboy` executable and its CLI, `serve`, and protocol schema entry points. Do not split storage, compaction, indexing, or model execution here.
 - Do not make every `pub(crate)` item public or turn Core utilities into a miscellaneous shared crate. Keep tests with the contract they prove; do not give a TUI unit test a dependency on the owner to regain access to private fixtures.
 
+## Step 4b Unit 5 Host contract
+
+The client scheduler owns timing, worker admission, cancellation, and update delivery. Core's `tui_terminal::Native` owns selected-instance IPC, command/receipt policy, native resources, and error construction. Its methods do not expose an owner, wire envelope, or a configuration type to the scheduler.
+
+| Method | Owner | Inputs | Outputs |
+| --- | --- | --- | --- |
+| `submit_announced` | Core IPC and receipt admission | Selected directory and instance, typed command, operation-ID callback | Existing result payload or native error; callback runs before send and does not imply acceptance. |
+| `unknown_compose_operation` | Core error policy | Borrowed native error | Borrowed exact operation ID only when the error carries an uncertain result and a receipt lookup. |
+| `compose_transport_error` | Core error policy | Borrowed native error | Whether the compose path must stop using that connection. |
+| `read_program_status` | Core selected-owner status reader | Selected directory and instance, selected Thread, session cutoff, viewed Run identities | Existing typed `program_status::Snapshot`, or native error. No status envelope or change to page bounds. |
+
 ## First end-to-end proof
 
 After Unit 5, take just the production Thread List read vertically through the boundary: the selected profile's endpoint, native handshake, `thread.list`, typed `Page<ThreadSummary>`, and the existing browser state and row rendering. Start at `NativeBrowser::list` and `exact` in [frontend/browser.rs](../../src/frontend/browser.rs); discard the now-obsolete `embedded(&Control)` edge, not the browser's selected-ID behavior. Move the concrete native reader into the first `shellboy-tui` library slice and have the existing browser call it. Initially the in-tree browser can still own its state and renderer; those should not be promoted to public types just to extract this read. Move them with the UI once their internal dependency closure is ready. No parallel reader or public test entry point.

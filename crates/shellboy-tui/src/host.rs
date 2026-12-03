@@ -117,6 +117,24 @@ pub trait Host {
     fn ask_slash(argument: &str) -> Result<Command, String>;
     fn scheduled_work_slash(text: &str) -> Result<Command, String>;
 
+    fn submit_announced(
+        data_dir: &Path,
+        instance: &str,
+        command: Command,
+        announce: &mut (dyn FnMut(&str) + Send),
+    ) -> impl Future<Output = Result<serde_json::Value, Self::Error>> + Send;
+
+    fn unknown_compose_operation(error: &Self::Error) -> Option<&str>;
+    fn compose_transport_error(error: &Self::Error) -> bool;
+
+    fn read_program_status(
+        data_dir: &Path,
+        instance: &str,
+        selected: Option<String>,
+        started: chrono::DateTime<chrono::Utc>,
+        seen: std::collections::BTreeSet<(String, String)>,
+    ) -> impl Future<Output = Result<crate::program_status::Snapshot, Self::Error>> + Send;
+
     fn selected_call<T: DeserializeOwned>(
         data_dir: &Path,
         instance: &str,

@@ -611,6 +611,43 @@ impl<C: FixtureClient> Host for TestHost<C> {
         Err(format!("scheduled_work_slash fixture: {text}"))
     }
 
+    async fn submit_announced(
+        _: &Path,
+        _: &str,
+        _: Command,
+        _: &mut (dyn FnMut(&str) + Send),
+    ) -> Result<serde_json::Value, Self::Error> {
+        Err(TestError::new(
+            ErrorCode::AppNotRunning,
+            "No owner in UI fixture",
+        ))
+    }
+
+    fn unknown_compose_operation(error: &Self::Error) -> Option<&str> {
+        error.unknown_receipt.as_deref()
+    }
+
+    fn compose_transport_error(error: &Self::Error) -> bool {
+        error.unknown_receipt.is_some()
+            || matches!(
+                error.code,
+                ErrorCode::AppNotRunning | ErrorCode::ProtocolMismatch
+            )
+    }
+
+    async fn read_program_status(
+        _: &Path,
+        _: &str,
+        _: Option<String>,
+        _: chrono::DateTime<chrono::Utc>,
+        _: std::collections::BTreeSet<(String, String)>,
+    ) -> Result<crate::program_status::Snapshot, Self::Error> {
+        Err(TestError::new(
+            ErrorCode::AppNotRunning,
+            "No owner in UI fixture",
+        ))
+    }
+
     fn selected_call<T: DeserializeOwned>(
         data_dir: &Path,
         instance: &str,

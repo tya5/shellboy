@@ -64,6 +64,7 @@ mod tui_copying;
 mod tui_draft_image_transport;
 mod tui_form_commands;
 mod tui_host;
+mod tui_program_status;
 mod tui_standalone_forms;
 pub mod tui_terminal;
 pub mod tui_termination;
