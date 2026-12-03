@@ -1544,7 +1544,10 @@ mod opaque_filter_string_tests {
         let raw = r#"{"provider":"still opaque"}"#;
         let facts = crate::ui::test_host::FilterFacts::new(
             serde_json::json!("content_filter"),
-            vec![("protected_material_code/diagnostic", serde_json::json!(raw))],
+            vec![(
+                "protected_material_code/diagnostic",
+                Some(serde_json::json!(raw)),
+            )],
         );
         let source = serde_json::json!({"recovery_hint": raw});
         let expected = format!("/diagnostic={}", serde_json::json!(raw));
