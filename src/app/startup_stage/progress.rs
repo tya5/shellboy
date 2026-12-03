@@ -591,8 +591,14 @@ mod tests {
         record.migration = None;
         record.previous_migration_ms = None;
         let other_bytes = serde_json::to_vec(&record).unwrap().len() + fraction_bytes;
-        assert!(migration_bytes <= MAX_BYTES, "migration: {migration_bytes} bytes exceeds {MAX_BYTES}");
-        assert!(other_bytes <= MAX_BYTES, "other stages: {other_bytes} bytes exceeds {MAX_BYTES}");
+        assert!(
+            migration_bytes <= MAX_BYTES,
+            "migration: {migration_bytes} bytes exceeds {MAX_BYTES}"
+        );
+        assert!(
+            other_bytes <= MAX_BYTES,
+            "other stages: {other_bytes} bytes exceeds {MAX_BYTES}"
+        );
     }
 
     #[tokio::test]
