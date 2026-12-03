@@ -1,7 +1,5 @@
 //! Ephemeral conversation focus and bounded explicit tool previews. No I/O.
 use super::*;
-#[cfg(test)]
-use crate::client_operation::ClientOperation;
 use crate::ui_action::UiAction;
 #[cfg(test)]
 use crate::ui_update::UiUpdate;
@@ -762,11 +760,12 @@ pub(super) fn highlight<H: Host>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::test_host::{Facts, TestHost};
     use ratatui::{Terminal, backend::TestBackend};
-    fn fixture() -> UiState {
-        let mut config = Config::default();
-        config.ui.language = shellboy_protocol::startup::UiLanguage::Ja;
-        let mut ui = UiState::new(&config, std::env::temp_dir());
+    fn fixture() -> UiState<TestHost> {
+        let mut config = Facts::default();
+        config.language = shellboy_protocol::startup::UiLanguage::Ja;
+        let mut ui = UiState::<TestHost>::new(&config, std::env::temp_dir());
         ui.select_thread("thread".into());
         ui.apply(UiUpdate::History {
             thread_id: "thread".into(),
@@ -792,7 +791,7 @@ mod tests {
             .unwrap();
         ui
     }
-    fn key(ui: &mut UiState, code: KeyCode) -> Vec<UiAction<ClientOperation>> {
+    fn key(ui: &mut UiState<TestHost>, code: KeyCode) -> Vec<UiAction<std::convert::Infallible>> {
         ui.event(Event::Key(KeyEvent::new(code, KeyModifiers::NONE)))
     }
     fn screen_text(terminal: &Terminal<TestBackend>) -> String {
@@ -875,7 +874,7 @@ mod tests {
             },
             notice.clone(),
         ];
-        let apply = |ui: &mut UiState, nodes: Vec<UiNode>, revision| {
+        let apply = |ui: &mut UiState<TestHost>, nodes: Vec<UiNode>, revision| {
             let count = nodes.len();
             ui.apply(UiUpdate::History {
                 thread_id: "thread".into(),
@@ -934,7 +933,7 @@ mod tests {
             shellboy_protocol::startup::UiLanguage::En,
         ] {
             let mut ui = fixture();
-            ui.config.ui.language = language;
+            ui.config.language = language;
             ui.view_mut().language = language;
             let mut fields = crate::presentation::fields_of_value(
                 &serde_json::json!({"kind":"shell_ended", "payload":{"execution_id":"missing"}}),
@@ -1063,11 +1062,11 @@ mod tests {
         );
     }
 
-    fn branch_ui(language: shellboy_protocol::startup::UiLanguage) -> UiState {
+    fn branch_ui(language: shellboy_protocol::startup::UiLanguage) -> UiState<TestHost> {
         use crate::presentation::branch_marker::{Alt, BranchMarker};
-        let mut config = Config::default();
-        config.ui.language = language;
-        let mut ui = UiState::new(&config, std::env::temp_dir());
+        let mut config = Facts::default();
+        config.language = language;
+        let mut ui = UiState::<TestHost>::new(&config, std::env::temp_dir());
         ui.select_thread("thread".into());
         let alt = |id: &str, text: &str| Alt {
             thread_id: id.into(),
@@ -1110,7 +1109,7 @@ mod tests {
         });
         ui
     }
-    fn screen_at(ui: &mut UiState, width: u16) -> String {
+    fn screen_at(ui: &mut UiState<TestHost>, width: u16) -> String {
         let mut terminal = Terminal::new(TestBackend::new(width, 20)).unwrap();
         terminal.draw(|frame| draw(frame, ui)).unwrap();
         screen_text(&terminal)
@@ -1249,7 +1248,7 @@ mod tests {
             total_nodes: 20,
         });
         let mut terminal = Terminal::new(TestBackend::new(80, 28)).unwrap();
-        let mut top = |ui: &mut UiState| {
+        let mut top = |ui: &mut UiState<TestHost>| {
             terminal.draw(|frame| draw(frame, ui)).unwrap();
             let buffer = terminal.backend().buffer();
             (1..79)
@@ -1297,13 +1296,9 @@ mod tests {
     #[test]
     fn independent_operation_failure_remains_visible_during_recovery() {
         let mut ui = fixture();
-        ui.view_mut().activity.snapshot = Some(crate::activity_model::ActivitySnapshot::<
-            crate::shared::content_filter::ContentFilterFacts,
-        > {
+        ui.view_mut().activity.snapshot = Some(crate::activity_model::ActivitySnapshot::<()> {
             phase: shellboy_protocol::activity::ActivityPhase::Recovery,
-            recovery: Some(crate::activity_model::RecoverySnapshot::<
-                crate::shared::content_filter::ContentFilterFacts,
-            > {
+            recovery: Some(crate::activity_model::RecoverySnapshot::<()> {
                 message: "Saved recovery fact".into(),
                 ..Default::default()
             }),
@@ -1419,7 +1414,7 @@ mod tests {
         assert!(ui.view().items.active);
         assert_eq!(ui.view().items.focus, Some(ItemKey::Node("source".into())));
     }
-    fn click_item_row(ui: &mut UiState, key: &ItemKey) {
+    fn click_item_row(ui: &mut UiState<TestHost>, key: &ItemKey) {
         let layout = ui.item_layout();
         let source_row = layout
             .sources
@@ -1683,6 +1678,7 @@ mod tests {
 #[cfg(test)]
 mod heading_focus_tests {
     use super::*;
+    use crate::ui::test_host::{Facts, TestHost};
     use ratatui::{Terminal, backend::TestBackend, style::Modifier};
     use shellboy_protocol::startup::PaletteMode;
     #[test]
@@ -1711,7 +1707,8 @@ mod heading_focus_tests {
                 })
                 .collect(),
         };
-        let mut view = crate::ui::new_thread_view(&Config::default(), std::env::temp_dir());
+        let mut view =
+            crate::ui::new_thread_view::<TestHost>(&Facts::default(), std::env::temp_dir());
         view.items.active = true;
         view.items.focus = Some(key);
         for mode in [PaletteMode::Dark, PaletteMode::Light] {
@@ -1781,9 +1778,10 @@ mod description_original_identity_tests {
     use crate::presentation::{
         BlockKind, NodePresentation, PresentationBlock, PresentationKind, ToolPresentation,
     };
+    use crate::ui::test_host::{Facts, TestHost};
     #[test]
     fn described_original_targets_exact_call_source_not_adjacent_result() {
-        let mut ui = UiState::new(&crate::config::Config::default(), std::env::temp_dir());
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         ui.active_view_mut().navigation.scroll.width = 80;
         ui.active_view_mut().navigation.scroll.height = 24;
         let tools = ["a", "b"].map(|call| ToolPresentation {
