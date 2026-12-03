@@ -569,3 +569,22 @@ fn rag(
         owned_stdin,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bounded_validation_selects_paired_labels_without_changing_bounds() {
+        assert_eq!(
+            bounded(0, 1, 200, "件数", "Count", UiLanguage::Ja).unwrap_err(),
+            "件数は1〜200です"
+        );
+        assert_eq!(
+            bounded(0, 1, 200, "件数", "Count", UiLanguage::En).unwrap_err(),
+            "Count must be 1 through 200"
+        );
+        assert!(bounded(1, 1, 200, "件数", "Count", UiLanguage::En).is_ok());
+        assert!(bounded(200, 1, 200, "件数", "Count", UiLanguage::Ja).is_ok());
+    }
+}
