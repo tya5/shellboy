@@ -1,7 +1,7 @@
 //! The database owns registration order and the one-time TOML copy receipt.
 use super::Registration;
 use crate::{
-    config::retired::{MoveReceipt, digest},
+    config::retired::{MoveReceipt, PreparedMove, digest},
     storage::StorageError,
 };
 use rusqlite::{Connection, OptionalExtension, params};
@@ -60,23 +60,13 @@ pub struct RetiredDocs {
     pub(crate) sources: Option<toml::Value>,
 }
 
-pub(crate) fn startup(
-    db: &mut Connection,
+pub(crate) fn prepare_move(
+    transaction: &rusqlite::Transaction<'_>,
     path: &std::path::Path,
     retired: RetiredDocs,
-) -> Result<MoveReceipt, StorageError> {
-    startup_transaction(db, path, retired, || Ok(()))
-}
-
-fn startup_transaction(
-    db: &mut Connection,
-    path: &std::path::Path,
-    retired: RetiredDocs,
-    before_commit: impl FnOnce() -> Result<(), StorageError>,
-) -> Result<MoveReceipt, StorageError> {
-    let transaction = db.transaction()?;
-    if let Some((path, hash)) = receipt(&transaction)? {
-        return Ok(MoveReceipt::committed(path, hash));
+) -> Result<PreparedMove<Vec<Registration>>, StorageError> {
+    if let Some((path, hash)) = receipt(transaction)? {
+        return Ok(PreparedMove::Settled(MoveReceipt::committed(path, hash)));
     }
     let hash = retired
         .sources
@@ -84,38 +74,59 @@ fn startup_transaction(
         .map_or_else(|| crate::digest::sha256_hex(b""), digest);
     let entries: Vec<Registration> = match retired.sources.map(toml::Value::try_into).transpose() {
         Ok(entries) => entries.unwrap_or_default(),
-        Err(_) => return Ok(MoveReceipt::invalid_legacy()),
+        Err(_) => return Ok(PreparedMove::Settled(MoveReceipt::invalid_legacy())),
     };
     if super::sources::validate_registrations(&entries).is_err() {
-        return Ok(MoveReceipt::invalid_legacy());
+        return Ok(PreparedMove::Settled(MoveReceipt::invalid_legacy()));
     }
     let path = path.to_string_lossy().into_owned();
-    let mut total = used(&transaction)?;
+    // Refusal must leave this registry untouched without aborting the other move.
+    let mut total = used(transaction)?;
+    let mut admitted = Vec::new();
+    let mut exists =
+        transaction.prepare_cached("SELECT EXISTS(SELECT 1 FROM docs_source WHERE name=?1)")?;
     for entry in entries {
         let path = entry.path.to_str().expect("validated path");
         let row_bytes = charge(&entry.name, path);
         if row_bytes > REGISTRY_BUDGET {
-            return Ok(MoveReceipt::over_budget(REGISTRY_BUDGET));
+            return Ok(PreparedMove::Settled(MoveReceipt::over_budget(
+                REGISTRY_BUDGET,
+            )));
         }
-        if transaction.execute(
-            "INSERT INTO docs_source(name,path) VALUES (?1,?2) ON CONFLICT(name) DO NOTHING",
-            params![entry.name, path],
-        )? != 0
-        {
+        if !exists.query_row([&entry.name], |row| row.get::<_, bool>(0))? {
             total += row_bytes;
             if total > REGISTRY_BUDGET {
-                // Roll back the whole import and leave no receipt for the next startup.
-                return Ok(MoveReceipt::over_budget(REGISTRY_BUDGET));
+                return Ok(PreparedMove::Settled(MoveReceipt::over_budget(
+                    REGISTRY_BUDGET,
+                )));
             }
+            admitted.push(entry);
         }
     }
-    transaction.execute(
-        "INSERT INTO docs_source_move(singleton,config_path,content_hash) VALUES (1,?1,?2)",
-        params![path, hash],
-    )?;
-    before_commit()?;
-    transaction.commit()?;
-    Ok(MoveReceipt::committed(path, hash))
+    Ok(PreparedMove::Pending {
+        path,
+        hash,
+        rows: admitted,
+    })
+}
+
+pub(crate) fn contribute_move(
+    transaction: &rusqlite::Transaction<'_>,
+    prepared: PreparedMove<Vec<Registration>>,
+) -> Result<MoveReceipt, StorageError> {
+    prepared.contribute(|path, hash, rows| {
+        for entry in rows {
+            transaction.execute(
+                "INSERT INTO docs_source(name,path) VALUES (?1,?2)",
+                params![entry.name, entry.path.to_str().expect("validated path")],
+            )?;
+        }
+        transaction.execute(
+            "INSERT INTO docs_source_move(singleton,config_path,content_hash) VALUES (1,?1,?2)",
+            params![path, hash],
+        )?;
+        Ok(())
+    })
 }
 
 pub(crate) fn prepare_path(path: PathBuf) -> Result<PathBuf, crate::protocol::ApiError> {
@@ -233,53 +244,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn interrupted_copy_rolls_back_rows_and_receipt_and_committed_copy_is_not_replayed() {
-        let root = tempfile::tempdir().unwrap();
-        let file = root.path().join("owner.db");
-        let open = || Connection::open(&file).unwrap();
-        let mut database = open();
-        database
-            .execute_batch(include_str!("../storage/current.sql"))
-            .unwrap();
-        let entries = [Registration {
-            name: "guide".into(),
-            path: root.path().into(),
-        }];
-        let retired = || RetiredDocs {
-            sources: Some(toml::Value::try_from(entries.as_slice()).unwrap()),
-        };
-        let config = root.path().join("config.toml");
-        let failure = startup_transaction(&mut database, &config, retired(), || {
-            Err(StorageError::Closed)
-        });
-        assert!(matches!(failure, Err(StorageError::Closed)));
-        drop(database);
-        let mut database = open();
-        assert!(list(&database).unwrap().is_empty());
-        assert!(receipt(&database).unwrap().is_none());
-        startup(&mut database, &config, retired()).unwrap();
-        assert_eq!(list(&database).unwrap(), entries);
-        command(
-            &database,
-            super::super::SourceCommand::Remove {
-                name: "guide".into(),
-            },
-        )
-        .unwrap();
-        drop(database);
-        let mut database = open();
-        startup_transaction(
-            &mut database,
-            &root.path().join("different.toml"),
-            retired(),
-            || panic!("reimported"),
-        )
-        .unwrap();
-        assert!(list(&database).unwrap().is_empty());
-        assert!(receipt(&database).unwrap().is_some());
-    }
-
-    #[test]
     fn registry_budget_refuses_add_and_update_without_hiding_exact_reads() {
         use super::super::SourceCommand::{Add, Get, Update};
         let db = Connection::open_in_memory().unwrap();
@@ -341,14 +305,21 @@ mod tests {
         let legacy = |rows: &[Registration]| RetiredDocs {
             sources: Some(toml::Value::try_from(rows).unwrap()),
         };
-        let result = startup(&mut db, &config, legacy(&[small.clone(), large])).unwrap();
+        let import = |db: &mut Connection, rows: &[Registration]| {
+            let tx = db.transaction().unwrap();
+            let prepared = prepare_move(&tx, &config, legacy(rows)).unwrap();
+            let receipt = contribute_move(&tx, prepared).unwrap();
+            tx.commit().unwrap();
+            receipt
+        };
+        let result = import(&mut db, &[small.clone(), large]);
         assert_eq!(
             serde_json::to_value(result.not_applied_notice("docs.sources", &config)).unwrap()["state"],
             "not_applied_over_budget"
         );
         assert!(list(&db).unwrap().is_empty());
         assert!(receipt(&db).unwrap().is_none());
-        startup(&mut db, &config, legacy(std::slice::from_ref(&small))).unwrap();
+        import(&mut db, std::slice::from_ref(&small));
         assert_eq!(list(&db).unwrap(), [small]);
     }
 }

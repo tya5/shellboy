@@ -440,61 +440,62 @@ pub(crate) fn parse_file(bytes: &[u8], path: &Path) -> Result<Config, String> {
     Ok(config)
 }
 
-pub(crate) fn move_notices(startup: &Config) -> [Option<crate::config::retired::MoveNotice>; 2] {
-    let Some(source) = &startup.source else {
-        return [None, None];
-    };
-    match read_state(&source.path) {
-        Ok(state) => move_notices_from_snapshot(startup, &source.path, &state.bytes),
-        Err(error) if error.code == ErrorCode::InputLimit => unapplied_moves(startup, &source.path),
-        Err(_) => [None, None],
+type MoveNotice = crate::config::retired::MoveNotice;
+pub(crate) type MoveNotices = [(&'static str, Option<MoveNotice>); RETIRED_KEYS.len()];
+
+struct RetiredKey {
+    key: &'static str,
+    field: &'static str,
+    receipt: fn(&Config) -> Option<&crate::config::retired::MoveReceipt>,
+    value: fn(&toml::Table) -> Option<&toml::Value>,
+}
+
+const RETIRED_KEYS: [RetiredKey; 2] = [
+    RetiredKey {
+        key: "docs.sources",
+        field: "docs_source_move",
+        receipt: |config| config.docs_move.as_ref(),
+        value: |snapshot| snapshot.get("docs")?.get("sources"),
+    },
+    RetiredKey {
+        key: "extra_instructions",
+        field: "extra_instructions_move",
+        receipt: |config| config.instructions_move.as_ref(),
+        value: |snapshot| snapshot.get("extra_instructions"),
+    },
+];
+
+pub(crate) fn move_notices(startup: &Config) -> Option<MoveNotices> {
+    let path = &startup.source.as_ref()?.path;
+    match read_state(path) {
+        Ok(state) => Some(move_notices_from_snapshot(startup, path, &state.bytes)),
+        Err(error) if error.code == ErrorCode::InputLimit => Some(unapplied_moves(startup, path)),
+        Err(_) => None,
     }
 }
 
-pub(crate) const MOVE_FIELDS: [&str; 2] = ["docs_source_move", "extra_instructions_move"];
-
-fn unapplied_moves(
-    startup: &Config,
-    path: &Path,
-) -> [Option<crate::config::retired::MoveNotice>; 2] {
-    [
-        startup
-            .docs_move
-            .as_ref()
-            .and_then(|receipt| receipt.not_applied_notice("docs.sources", path)),
-        startup
-            .instructions_move
-            .as_ref()
-            .and_then(|receipt| receipt.not_applied_notice("extra_instructions", path)),
-    ]
+fn unapplied_moves(startup: &Config, path: &Path) -> MoveNotices {
+    RETIRED_KEYS.map(|descriptor| {
+        let notice = (descriptor.receipt)(startup)
+            .and_then(|receipt| receipt.not_applied_notice(descriptor.key, path));
+        (descriptor.field, notice)
+    })
 }
 
-fn move_notices_from_snapshot(
-    startup: &Config,
-    path: &Path,
-    bytes: &[u8],
-) -> [Option<crate::config::retired::MoveNotice>; 2] {
-    let Some(snapshot) = std::str::from_utf8(bytes)
+fn move_notices_from_snapshot(startup: &Config, path: &Path, bytes: &[u8]) -> MoveNotices {
+    let snapshot = std::str::from_utf8(bytes)
         .ok()
-        .and_then(|text| toml::from_str::<toml::Table>(text).ok())
-    else {
-        return [None, None];
-    };
-    let docs = || {
-        startup.docs_move.as_ref()?.notice(
-            "docs.sources",
-            path,
-            snapshot.get("docs")?.get("sources")?,
-        )
-    };
-    let instructions = || {
-        startup.instructions_move.as_ref()?.notice(
-            "extra_instructions",
-            path,
-            snapshot.get("extra_instructions")?,
-        )
-    };
-    [docs(), instructions()]
+        .and_then(|text| toml::from_str::<toml::Table>(text).ok());
+    RETIRED_KEYS.map(|descriptor| {
+        let notice = || {
+            (descriptor.receipt)(startup)?.notice(
+                descriptor.key,
+                path,
+                (descriptor.value)(snapshot.as_ref()?)?,
+            )
+        };
+        (descriptor.field, notice())
+    })
 }
 
 /// The `config.get` result. Blocking; `loaded` is what the owner parsed at startup.
@@ -505,10 +506,7 @@ pub fn read(startup: &Config) -> Result<Value, ApiError> {
         if error.code == ErrorCode::InputLimit
             && let Some(details) = &mut error.details
         {
-            for (field, notice) in MOVE_FIELDS
-                .into_iter()
-                .zip(unapplied_moves(startup, &source.path))
-            {
+            for (field, notice) in unapplied_moves(startup, &source.path) {
                 if let Some(notice) = notice {
                     details[field] = json!(notice);
                 }
@@ -591,12 +589,8 @@ pub fn read(startup: &Config) -> Result<Value, ApiError> {
         Err(message) => (Value::Null, Vec::new(), json!(message)),
     };
     let file_sources = parsed.as_ref().map_or(Value::Null, key_sources);
-    let [docs_move, instructions_move] =
-        move_notices_from_snapshot(startup, &source.path, &state.bytes);
-    Ok(json!({
+    let mut result = json!({
         "config_path": source.path,
-        "docs_source_move": docs_move,
-        "extra_instructions_move": instructions_move,
         "loaded": {
             "present": source.present,
             "content_hash": loaded_hash,
@@ -630,7 +624,11 @@ pub fn read(startup: &Config) -> Result<Value, ApiError> {
         "embedding_connection": embedding_connection,
         "has_unadopted_changes": has_unadopted_changes,
         "restart": {"all_fields_require_restart": false},
-    }))
+    });
+    for (field, notice) in move_notices_from_snapshot(startup, &source.path, &state.bytes) {
+        result[field] = json!(notice);
+    }
+    Ok(result)
 }
 /// The connection as the configuration file holds it now, and whether the file parses.
 /// Blocking.

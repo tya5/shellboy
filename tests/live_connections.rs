@@ -465,7 +465,7 @@ async fn live_connections_run_pins_proactive_threshold_and_summary_endpoint() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn moved_and_dynamic_global_layers_apply_in_order() {
-    crate::test_watchdog::watchdog("static and dynamic global instructions", async {
+    crate::test_watchdog::watchdog("moved and existing global instructions", async {
         let root = tempfile::tempdir().unwrap();
         let (url, mut receive, server) = proxy().await;
         let common = root.path().join("common.md");
@@ -476,13 +476,13 @@ async fn moved_and_dynamic_global_layers_apply_in_order() {
         std::fs::write(&common, static_text).unwrap();
         std::fs::write(root.path().join("AGENTS.md"), "project marker").unwrap();
         let config = root.path().join("config.toml");
-        let legacy = format!("extra_instructions = {}\ndefault_connection = 'fixture'\ndefault_model = 'fixture'\n[connections.fixture]\nbase_url = {url:?}\n", toml::Value::try_from([&common, &second_file]).unwrap());
-        std::fs::write(&config, &legacy).unwrap();
+        let existing_file = root.path().join("existing.md");
+        let existing_marker = "existing user file marker";
+        std::fs::write(&existing_file, existing_marker).unwrap();
+        let legacy = |paths: &toml::Value| format!("extra_instructions = {paths}\ndefault_connection = 'fixture'\ndefault_model = 'fixture'\n[connections.fixture]\nbase_url = {url:?}\n");
+        std::fs::write(&config, legacy(&toml::Value::Boolean(false))).unwrap();
         let owner = shellboy::app::DataOwner::start(Some(config.clone()), Some(root.path().join("data")), root.path().into()).await.unwrap();
         let control = Control::new(&owner, root.path().into());
-        let readback = request(&control, Command::ConfigGet(ConfigGetArgs {})).await;
-        assert_eq!(readback["extra_instructions_move"]["state"], "moved_remove_from_config");
-        assert_eq!(std::fs::read_to_string(&config).unwrap(), legacy);
         request(
             &control,
             Command::LayerAdd(LayerArgs {
@@ -496,15 +496,23 @@ async fn moved_and_dynamic_global_layers_apply_in_order() {
             }),
         )
         .await;
-        let target = thread(&control).await;
-        send(&control, &target, "before restart").await;
-        let first = incoming(&control, &mut receive).await;
-        assert!(first.body.to_string().contains(global_text));
-        assert!(first.body.to_string().contains(static_text));
-        first.reply.send((200, answer("done"))).unwrap();
-        completed_run(&control, &target).await;
+        let args = LayerArgs {
+            thread_id: None,
+            owner: None,
+            id: Some("existing-file".into()),
+            text: None,
+            file: None,
+            order: None,
+            registration_id: None,
+        };
+        let original = request(&control, Command::LayerAdd(LayerArgs {
+            file: Some(existing_file.to_str().unwrap().into()),
+            ..args.clone()
+        })).await;
         control.shutdown().await.unwrap();
         owner.shutdown().await.unwrap();
+        let legacy = legacy(&toml::Value::try_from([&existing_file, &common, &second_file]).unwrap());
+        std::fs::write(&config, &legacy).unwrap();
         let reopened = shellboy::app::DataOwner::start(
             Some(root.path().join("config.toml")),
             Some(root.path().join("data")),
@@ -513,6 +521,12 @@ async fn moved_and_dynamic_global_layers_apply_in_order() {
         .await
         .unwrap();
         let control = Control::new(&reopened, root.path().into());
+        let readback = request(&control, Command::ConfigGet(ConfigGetArgs {})).await;
+        assert_eq!(readback["extra_instructions_move"]["state"], "moved_remove_from_config");
+        assert_eq!(std::fs::read_to_string(&config).unwrap(), legacy);
+        let existing = request(&control, Command::LayerGet(args)).await;
+        assert_eq!(existing["layer"]["registration_id"], original["layer"]["registration_id"]);
+        let target = thread(&control).await;
         send(&control, &target, "after restart").await;
         let second = incoming(&control, &mut receive).await;
         let input = second.body["input"].as_array().unwrap();
@@ -529,7 +543,9 @@ async fn moved_and_dynamic_global_layers_apply_in_order() {
         };
         assert!(position(static_text) < position("second moved marker"));
         assert!(position("second moved marker") < position(global_text));
-        assert!(position(global_text) < position("project marker"));
+        assert!(position(global_text) < position(existing_marker));
+        assert!(position(existing_marker) < position("project marker"));
+        assert_eq!(input.iter().filter(|item| item["role"] == "developer" && item["content"][0]["text"].as_str().is_some_and(|text| text.contains(existing_marker))).count(), 1);
         second.reply.send((200, answer("done again"))).unwrap();
         completed_run(&control, &target).await;
         control.shutdown().await.unwrap();

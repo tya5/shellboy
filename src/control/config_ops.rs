@@ -23,10 +23,10 @@ impl Control {
     pub(super) async fn config_move_notices(
         &self,
         disconnected: CancellationToken,
-    ) -> [Option<crate::config::retired::MoveNotice>; 2] {
+    ) -> Option<crate::config_edit::MoveNotices> {
         let config = self.store.config.clone();
         if config.docs_move.is_none() && config.instructions_move.is_none() {
-            return [None, None];
+            return None;
         }
         self.attachments
             .control_files()
@@ -34,7 +34,8 @@ impl Control {
                 Ok(crate::config_edit::move_notices(&config))
             })
             .await
-            .unwrap_or_default()
+            .ok()
+            .flatten()
     }
 
     pub(super) async fn config_get(

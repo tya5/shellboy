@@ -1,6 +1,7 @@
 //! Data-directory ownership and asynchronous startup/shutdown.
 mod boot_identity;
 pub(crate) mod lock_holder;
+mod retired_config;
 #[cfg(test)]
 pub(crate) mod startup_crash_tests;
 pub mod startup_stage;
@@ -569,10 +570,7 @@ impl DataOwner {
         let instructions = loaded.config.extra_instructions.take();
         let moved = db
             .call(move |conn| {
-                let docs = crate::docs::registry::startup(conn, &selected, retired)?;
-                let instructions =
-                    crate::instructions::move_legacy::startup(conn, &selected, instructions)?;
-                Ok((docs, instructions))
+                retired_config::copy(conn, &selected, retired, instructions, || Ok(()))
             })
             .await;
         match moved {

@@ -60,38 +60,30 @@ Its path follows the captured Turn snapshot, including after thread.set changes
 the configured reference. The prefix is not part of the saved body/hash. It does
 not change explicit selection, missing/empty-file behavior or instruction roles.
 
-## Configured common instructions (#270)
+## Global instruction files
 
-`extra_instructions = ["/absolute/path/to/common.md"]` is an ordered, opt-in owner-wide list. No directory is
-searched, linked file expanded, or conventional global filename implicitly loaded. Paths must be absolute UTF-8,
-at most 4096 bytes each; at most eight entries are accepted. Each file must be regular, UTF-8 and at most 8192 bytes
-of captured content, including an empty file. This bounds extra content to 64 KiB. Symlinks to regular files follow
-the ordinary file-read rules. These files are trusted user configuration, not a sandbox or a secret store.
+Register owner-wide guidance with `shellboy layer add --global`. The owner
+copies eligible legacy `extra_instructions` paths at startup; existing
+user-owned global file registrations keep their identity and order. The old
+key is diagnostic-only after the move. No directory is searched and no
+conventional global filename is loaded implicitly.
 
-At new-Turn preparation, the existing bounded control-file lane reads the current adopted list. Each missing,
-unreadable, nonregular, invalid-UTF-8 or oversized common file is omitted, while other common files still apply
-in order. Its typed path and reason are saved on the Run in the snapshot transaction. `status` reads the warnings
-on Run items; `thread get` reads the latest Run's warnings. A successful later preparation in the same Run replaces
-the previous observation, including clearing it when no files are skipped. This does not relax per-Thread AGENTS
-handling, invalid cwd handling, or the shared control-file worker deadline. There is no watcher or path removal.
-
-Built-in instructions remain first, then each common file in configured order as a separate developer item, then
-Thread AGENTS if present. Headers identify the source path; body text does not gain timestamps or changing metadata.
-This preserves the common prompt prefix across Thread-role changes. Instructions are not merged into a user's
-AGENTS file, and files should be short guides pointing to capabilities rather than copied tool manuals.
+Fresh Turns capture the Core preamble, then moved global files, other global
+layers, project AGENTS.md, and exact-Thread layers. The bounded file lane skips
+unreadable, nonregular, oversized or invalid-UTF-8 files and saves typed
+warnings on the Run. Retries and continuations keep the prepared snapshot.
 
 The existing immutable instruction snapshot stores the composed bodies and source hashes/sizes. Same-Turn tool
 continuations, retries and recovered/resumed attempts reuse it, including after restart. New Turns read again;
-file edits and configuration changes never enter an already prepared Turn. A new Turn whose observation matches
+file and layer edits never enter an already prepared Turn. A new Turn whose observation matches
 the Thread's previous Turn (same source path, content hash and size) references that Turn's snapshot row instead
 of copying the body again (#450); history GC removes a snapshot no Turn references ([GC](gc.md#shared-instruction-snapshots-450)). An unprepared failed Turn can retry
-preparation after the cause is fixed. `config.set` adopts this list without restart; direct disk edits remain
-restart-only. This per-Turn rule deliberately differs from per-Run connection-generation pinning.
+preparation after the cause is fixed. This per-Turn rule deliberately differs from per-Run connection-generation pinning.
 
 `thread get.instruction_sources` reports extra paths, content hashes and captured byte sizes for the latest prepared
 Turn, not a prediction of the next one. `thread request` reports saved source metadata and separate instruction
 items (characters/hashes); `--body` can show the saved content. Existing instruction-change context events include
-the composite hash. No new worker, database table, queue or filesystem watcher is added.
+the composite hash. No worker, queue or filesystem watcher is added.
 
 Snapshot representation is determined by the persisted digest-kind namespace, never by parsing a user's AGENTS
 text for a JSON marker. Raw/legacy SHA-256 snapshots are escaped as literal local text on replay. Generated common
