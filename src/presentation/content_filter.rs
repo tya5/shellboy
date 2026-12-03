@@ -1,110 +1,39 @@
-//! Complete localized recovery messages; provider facts are never translated.
-use crate::{shared::content_filter::ContentFilterFacts, shared::startup::UiLanguage, ui::i18n};
+//! Core adapters for localized content-filter presentation.
+use crate::{shared::content_filter::ContentFilterFacts, shared::startup::UiLanguage};
+pub use render::compact_actions;
+#[cfg(test)]
+use render::unknown;
+use serde_json::Value;
+use shellboy_tui::presentation::content_filter as render;
 
-fn unknown(language: UiLanguage) -> &'static str {
-    i18n::local!(language, "不明", "Unknown")
+fn reason(facts: &ContentFilterFacts) -> Option<&Value> {
+    facts
+        .reason_recorded
+        .then(|| facts.reason.as_ref().unwrap_or(&Value::Null))
 }
 
-fn fact_value(fact: &crate::shared::content_filter::FilterFact, language: UiLanguage) -> String {
-    if fact.recorded {
-        fact.value
-            .as_ref()
-            .unwrap_or(&serde_json::Value::Null)
-            .to_string()
-    } else {
-        unknown(language).into()
-    }
+fn verdicts(facts: &ContentFilterFacts) -> impl Iterator<Item = (&str, Option<&Value>)> + Clone {
+    facts.facts.iter().map(|fact| {
+        (
+            fact.path.as_str(),
+            fact.recorded
+                .then(|| fact.value.as_ref().unwrap_or(&Value::Null)),
+        )
+    })
 }
 
 pub fn summary(facts: &ContentFilterFacts, language: UiLanguage) -> String {
-    let reason = if facts.reason_recorded {
-        facts
-            .reason
-            .as_ref()
-            .unwrap_or(&serde_json::Value::Null)
-            .to_string()
-    } else {
-        unknown(language).into()
-    };
-    let verdicts = if facts.facts.is_empty() {
-        unknown(language).to_owned()
-    } else {
-        let filtered: Vec<_> = facts
-            .facts
-            .iter()
-            .filter(|fact| {
-                fact.recorded
-                    && fact.path.ends_with("/filtered")
-                    && fact.value.as_ref().and_then(serde_json::Value::as_bool) == Some(true)
-            })
-            .collect();
-        let selected: Vec<_> = if filtered.is_empty() {
-            facts.facts.iter().take(2).collect()
-        } else {
-            filtered.into_iter().take(2).collect()
-        };
-        selected
-            .into_iter()
-            .map(|fact| {
-                // A shortened path here is display-only; full paths remain in details.
-                let path = fact.path.rsplitn(3, '/').take(2).collect::<Vec<_>>();
-                let name = path.into_iter().rev().collect::<Vec<_>>().join("/");
-                format!("{name}={}", fact_value(fact, language))
-            })
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
-    let text = match language {
-        UiLanguage::Ja => format!("incomplete_details.reason={reason} | 判定: {verdicts}"),
-        UiLanguage::En => format!("incomplete_details.reason={reason} | Verdicts: {verdicts}"),
-    };
-    crate::presentation::sanitize_plain(&text, 0).0
-}
-
-pub fn compact_actions(language: UiLanguage) -> &'static str {
-    i18n::local!(
-        language,
-        "判定は変わる可能性 | /detach | 既存ファイル: shell cp / curl",
-        "Verdict may differ | /detach | Existing files: shell cp / curl"
-    )
+    render::summary(reason(facts), verdicts(facts), language)
 }
 
 pub fn details(facts: &ContentFilterFacts, language: UiLanguage) -> Vec<String> {
-    let mut lines = vec![summary(facts, language)];
-    if facts.facts.is_empty() {
-        lines.push(format!("content_filter_results: {}", unknown(language)));
-    }
-    lines.extend(
-        facts
-            .facts
-            .iter()
-            .map(|fact| format!("{}={}", fact.path, fact_value(fact, language))),
-    );
-    if facts.limited {
-        lines.push(
-            i18n::local!(
-                language,
-                "表示上限により判定の一部を省略しています。保存原文を確認してください。",
-                "Some verdict facts are limited. Inspect the saved original response."
-            )
-            .into(),
-        );
-    }
-    if facts.is_content_filter() {
-        lines.push(i18n::local!(language,
-            "providerのフィルターで応答が止まりました。/retryで再試行できます（判定は毎回同じとは限りません）。",
-            "The provider filter stopped the response. Use /retry to try again (verdicts may differ).").into());
-        lines.push(i18n::local!(language,
-            "指示を言い換えて再開するか、関連するツール出力や添付を外してください（添付は/detach）。",
-            "Rephrase instructions and resume, or remove relevant tool output or attachments (/detach for attachments).").into());
-        lines.push(i18n::local!(language,
-            "既存ファイルの複写が目的なら、モデルに本文を出力させず、shellのcpやcurlで複写する方法もあります。",
-            "When copying existing files, shell cp or curl can copy them without having the model emit their body.").into());
-    }
-    lines
-        .into_iter()
-        .map(|line| crate::presentation::sanitize_plain(&line, 0).0)
-        .collect()
+    render::details(
+        reason(facts),
+        verdicts(facts),
+        facts.limited,
+        facts.is_content_filter(),
+        language,
+    )
 }
 
 #[cfg(test)]
@@ -160,17 +89,7 @@ pub(crate) fn append_fields(
     else {
         return;
     };
-    fields.push(super::PresentationField {
-        key: String::new(),
-        label: i18n::local!(
-            language,
-            "providerの判定と次の手",
-            "Provider verdicts and next steps"
-        )
-        .into(),
-        value: details(&facts, language).join("\n"),
-        ..Default::default()
-    });
+    fields.push(render::field(details(&facts, language), language));
 }
 
 #[cfg(test)]
