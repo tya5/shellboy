@@ -1,13 +1,14 @@
-//! Private bounded projection foundation; not yet published on history responses.
+//! Bounded projection of a History notification through its canonical event link.
+use crate::protocol::{MAX_OPAQUE_TOKEN_BYTES, NotificationDescriptor};
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::Value;
 
 /// This wrapper, not the public DTO's derive, is the strict admission boundary.
 #[allow(dead_code)]
-pub(super) struct ValidatedNotification(crate::protocol::NotificationDescriptor);
+pub(super) struct ValidatedNotification(NotificationDescriptor);
 impl ValidatedNotification {
     #[allow(dead_code)]
-    pub(super) fn into_descriptor(self) -> crate::protocol::NotificationDescriptor {
+    pub(super) fn into_descriptor(self) -> NotificationDescriptor {
         self.0
     }
 }
@@ -16,9 +17,19 @@ pub(super) fn descriptor(
     db: &Connection,
     node: &str,
 ) -> rusqlite::Result<Option<ValidatedNotification>> {
-    Ok(snapshot(db, node)?
-        .and_then(|value| serde_json::from_value(value).ok())
-        .map(ValidatedNotification))
+    let Some((facts, input_operation_id)) = snapshot(db, node)? else {
+        return Ok(None);
+    };
+    let Some(mut descriptor) = serde_json::from_value::<NotificationDescriptor>(facts).ok() else {
+        return Ok(None);
+    };
+    if let NotificationDescriptor::TurnStarted {
+        input_operation_id: projected,
+    } = &mut descriptor
+    {
+        *projected = input_operation_id;
+    }
+    Ok(Some(ValidatedNotification(descriptor)))
 }
 
 // Preserve duplicate-key evidence at every depth before building a JSON Value.
@@ -82,23 +93,41 @@ impl<'de> serde::Deserialize<'de> for UniqueJson {
     }
 }
 
-#[allow(dead_code)]
-pub(super) fn snapshot(db: &Connection, node: &str) -> rusqlite::Result<Option<Value>> {
-    let raw: Option<Option<String>> = db.query_row(
-        "SELECT CASE WHEN length(CAST(e.semantic_json AS BLOB))<=2048 THEN e.semantic_json END FROM node n JOIN turn t ON t.id=n.turn_id JOIN event e ON e.id=n.notification_event_id WHERE n.id=?1 AND n.kind='event' AND t.thread_id=e.target_thread_id",
-        [node],|r|r.get(0)
+const SNAPSHOT_BYTES: usize = 2048;
+// Retain the exact ID even when every byte needs a six-byte JSON escape.
+const TURN_STARTED_BYTES: usize =
+    6 * MAX_OPAQUE_TOKEN_BYTES + r#"{"kind":"turn_started","input_operation_id":""}"#.len();
+
+fn snapshot(db: &Connection, node: &str) -> rusqlite::Result<Option<(Value, Option<String>)>> {
+    let row: Option<(Option<String>, Option<String>)> = db.query_row(
+        "SELECT CASE WHEN octet_length(e.semantic_json)<=?2 THEN e.semantic_json END,
+                CASE WHEN e.kind='context_changed' AND json_valid(e.payload_ref_json)
+                     THEN CASE WHEN json_extract(e.payload_ref_json,'$.kind')='turn_started'
+                               AND json_type(e.payload_ref_json,'$.change.input_operation_id')='text'
+                               AND octet_length(json_extract(e.payload_ref_json,'$.change.input_operation_id')) BETWEEN 1 AND ?3
+                               THEN json_extract(e.payload_ref_json,'$.change.input_operation_id') END END
+         FROM node n JOIN turn t ON t.id=n.turn_id JOIN event e ON e.id=n.notification_event_id
+         WHERE n.id=?1 AND n.kind='event' AND t.thread_id=e.target_thread_id",
+        rusqlite::params![node, SNAPSHOT_BYTES as i64, MAX_OPAQUE_TOKEN_BYTES as i64],
+        |r| Ok((r.get(0)?, r.get(1)?)),
     ).optional()?;
-    Ok(raw.flatten().and_then(|raw| decode(&raw)))
+    Ok(row.and_then(|(raw, input)| Some((decode(raw.as_deref()?)?, input))))
 }
+
 pub(crate) fn decode(raw: &str) -> Option<Value> {
-    if raw.len() > 2048 {
+    if raw.len() > TURN_STARTED_BYTES {
         return None;
     }
     let value = serde_json::from_str::<UniqueJson>(raw).ok()?.0;
     let fields = value.as_object()?;
     let kind = fields.get("kind")?.as_str()?;
+    let projected_turn_start = kind == "turn_started" && fields.contains_key("input_operation_id");
+    if raw.len() > SNAPSHOT_BYTES && !projected_turn_start {
+        return None;
+    }
     let allowed: &[&str] = match kind {
-        "turn_started" | "recovery_resumed" => &["kind"],
+        "turn_started" => &["kind", "input_operation_id"],
+        "recovery_resumed" => &["kind"],
         "instructions_observed" => &["kind", "observation"],
         "thread_settings_changed" => &["kind", "changed_fields"],
         "shell_ended" => &["kind", "execution_id", "state", "exit_code"],
@@ -110,6 +139,12 @@ pub(crate) fn decode(raw: &str) -> Option<Value> {
         return None;
     }
     match kind {
+        "turn_started" if projected_turn_start => {
+            let id = fields.get("input_operation_id")?.as_str()?;
+            if id.is_empty() || id.len() > MAX_OPAQUE_TOKEN_BYTES {
+                return None;
+            }
+        }
         "instructions_observed" => {
             if !matches!(
                 fields.get("observation")?.as_str()?,
@@ -150,7 +185,7 @@ pub(crate) fn decode(raw: &str) -> Option<Value> {
         }
         _ => {}
     }
-    serde_json::from_value::<crate::protocol::NotificationDescriptor>(value.clone()).ok()?;
+    serde_json::from_value::<NotificationDescriptor>(value.clone()).ok()?;
     Some(value)
 }
 
@@ -248,7 +283,7 @@ mod tests {
     #[test]
     fn historical_snapshot_survives_delivery_absence_and_rejects_foreign_creator() {
         let db = Connection::open_in_memory().unwrap();
-        db.execute_batch("CREATE TABLE node(id TEXT,kind TEXT,turn_id TEXT,notification_event_id TEXT); CREATE TABLE turn(id TEXT,thread_id TEXT); CREATE TABLE event(id TEXT,target_thread_id TEXT,semantic_json TEXT); INSERT INTO turn VALUES('t','creator'); INSERT INTO event VALUES('e','creator','{\"kind\":\"turn_started\"}'); INSERT INTO node VALUES('n','event','t','e');").unwrap();
+        db.execute_batch("CREATE TABLE node(id TEXT,kind TEXT,turn_id TEXT,notification_event_id TEXT); CREATE TABLE turn(id TEXT,thread_id TEXT); CREATE TABLE event(id TEXT,target_thread_id TEXT,semantic_json TEXT,kind TEXT,payload_ref_json TEXT); INSERT INTO turn VALUES('t','creator'); INSERT INTO event VALUES('e','creator','{\"kind\":\"turn_started\"}','context_changed','{}'); INSERT INTO node VALUES('n','event','t','e');").unwrap();
         assert!(snapshot(&db, "n").unwrap().is_some());
         db.execute("UPDATE turn SET thread_id='foreign'", [])
             .unwrap();

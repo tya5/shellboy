@@ -4,7 +4,8 @@
 
 For a Turn started by a client send, `turn_started.change` and
 `events.wait` live-text entries for the Turn's attempts carry the exact
-client `input_operation_id`. Draft and first sends use their submission
+client `input_operation_id`. The saved notification's typed History
+`provenance.notification` also carries this field. Draft and first sends use their submission
 operation ID. If held sends are released together at Run completion, the
 first receipt in delivery order supplies the ID. This is independent of
 `input_through_node_id`, which still describes the selected prompt boundary.

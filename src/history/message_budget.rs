@@ -54,13 +54,10 @@ pub(crate) fn fit(response: &mut Response<Value>, slots: Slots) -> Result<(), se
             "message" => serde_json::from_value::<MessageProvenance>(value.clone())
                 .ok()
                 .is_some_and(|relation| bytes.len() <= 4096 && valid(&value, &relation)),
-            "notification" => {
-                bytes.len() <= 2048
-                    && std::str::from_utf8(&bytes)
-                        .ok()
-                        .and_then(super::notification::decode)
-                        .is_some()
-            }
+            "notification" => std::str::from_utf8(&bytes)
+                .ok()
+                .and_then(super::notification::decode)
+                .is_some(),
             _ => false,
         };
         if !valid {
