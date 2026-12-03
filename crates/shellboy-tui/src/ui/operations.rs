@@ -969,7 +969,7 @@ impl Form {
         })
     }
     fn new(operation: OpKind, context: &Context) -> Self {
-        let (fields, build) = tui_form_commands::definition(operation, context);
+        let (fields, build, follows_current) = crate::tui_host::form_definition(operation, context);
         Self {
             language: UiLanguage::Ja,
             operation,
@@ -978,7 +978,7 @@ impl Form {
             selected: 0,
             conditions: Vec::new(),
             error: None,
-            follows_current: matches!(build, FormBuilder::Owner(_)) && context.follows_current,
+            follows_current,
             help: false,
             help_scroll: std::cell::Cell::new(0),
             help_page: std::cell::Cell::new(1),

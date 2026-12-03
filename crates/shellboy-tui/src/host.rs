@@ -1,5 +1,5 @@
 //! Static capabilities supplied by the binary composition root.
-use crate::operation_kind::{FormInput, FormSubmission};
+use crate::operation_kind::{Context, FieldSeed, FormInput, FormSubmission, OpKind};
 use serde::de::DeserializeOwned;
 use shellboy_protocol::{Command, states::ErrorCode};
 use std::{future::Future, path::Path};
@@ -23,6 +23,10 @@ pub trait Host {
     type Error;
     type FormBuilder: Copy;
 
+    fn form_definition(
+        operation: OpKind,
+        context: &Context,
+    ) -> (Vec<FieldSeed>, Self::FormBuilder, bool);
     fn build_form(
         builder: Self::FormBuilder,
         input: FormInput<'_>,

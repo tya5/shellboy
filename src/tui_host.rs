@@ -5,6 +5,7 @@ use crate::{
 };
 use serde::de::DeserializeOwned;
 use shellboy_tui::host::{ConfigSlashAction, Host, ModelDefaults};
+use shellboy_tui::operation_kind::{Context, FieldSeed, OpKind};
 use std::path::Path;
 
 pub(crate) struct Native;
@@ -30,6 +31,13 @@ pub(crate) async fn wait_scoped_events(
         .await
 }
 
+pub(crate) fn form_definition(
+    operation: OpKind,
+    context: &Context,
+) -> (Vec<FieldSeed>, <Native as Host>::FormBuilder, bool) {
+    Native::form_definition(operation, context)
+}
+
 pub(crate) fn build_form(
     builder: <Native as Host>::FormBuilder,
     input: shellboy_tui::operation_kind::FormInput<'_>,
@@ -50,6 +58,16 @@ impl Host for Native {
     type Diagnostics = crate::diagnostics::Diagnostics;
     type Error = ApiError;
     type FormBuilder = crate::tui_form_commands::FormBuilder;
+
+    fn form_definition(
+        operation: OpKind,
+        context: &Context,
+    ) -> (Vec<FieldSeed>, Self::FormBuilder, bool) {
+        let (fields, builder) = crate::tui_form_commands::definition(operation, context);
+        let follows_current = matches!(builder, crate::tui_form_commands::FormBuilder::Owner(_))
+            && context.follows_current;
+        (fields, builder, follows_current)
+    }
 
     fn build_form(
         builder: Self::FormBuilder,
