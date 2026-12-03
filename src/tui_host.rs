@@ -36,6 +36,13 @@ pub(crate) async fn wait_scoped_events(
         .await
 }
 
+pub(crate) fn operation_alias_help(
+    id: crate::shared::operations::OperationId,
+    language: crate::shared::startup::UiLanguage,
+) -> impl Iterator<Item = ratatui::text::Line<'static>> {
+    shellboy_tui::command_diagnostics::operation_alias_help::<Native>(id, language)
+}
+
 impl Host for Native {
     type Error = ApiError;
     type OperationId = crate::shared::operations::OperationId;
