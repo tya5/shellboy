@@ -38,7 +38,7 @@ To unregister only the path you observed, run
 `shellboy docs source remove --name team --expected-path /absolute/saved/path`.
 Pass the exact `source.path` returned by `docs source get`; Core compares the
 stored string in the same transaction as the removal, without resolving the
-expected path. On a mismatch the result is `state: "changed"`, `removed: false`,
+expected path. See the [saved removal transaction](https://github.com/tya5/shellboy/blob/65d6489244d0d6fe6733005e94db74dfca98a820/src/docs/registry.rs#L233-L254). On a mismatch the result is `state: "changed"`, `removed: false`,
 and `written: false`; `source` describes the registration that was kept. Without
 an expected path, remove still unregisters by name alone.
 

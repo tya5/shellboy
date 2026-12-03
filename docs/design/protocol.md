@@ -138,6 +138,13 @@ change. A client matches this ID only against its own plain-send pending records
 the field names the creating send/draft-edit/reply-delivery operation in Core
 general, not a claim about which verb the client invoked.
 
+The Turn trigger is a distinct fact. `turn_started.change.input_operation_id`,
+the live-text `input_operation_id`, and a saved Turn-start notification's typed
+`provenance.notification.input_operation_id` are projections of the same closed
+producer snapshot. The ID names the triggering send, not a History node or the
+selected input frontier. See the [producer contract](notification-producer-predicates.md)
+and the [snapshot writer](https://github.com/tya5/shellboy/blob/3d4c7f984b6773016b716d2b495d5cf1bd0047e6/src/control/context.rs#L39-L81).
+
 
 `HistoryRelationsArgs` はnode_id、必須relation（previous/next/sources/replacements）、limit既定50・最大200、任意cursor。`Page<RelationItem>` の各要素はnode_id/provenanceと、置換関係に限るreplacement_id/source_revision/source_hashを持つ。previous/nextは会話辺、sourcesはcompleted置換出力→出典、replacementsは出典→completed置換出力である。relation item直下のsource_revision/hashは置換記録時の出典witness、provenance.source_revisionは返却nodeの現在版であり区別する。cursorは対象node・relation・revisionとwatermarkに束縛し、追加関係を途中pageへ混入させない。履歴変更・無制限の祖先/子孫探索は含めない。採用経路は既存history.listで取得する。
 
@@ -1248,14 +1255,18 @@ The actual decision never calls these COUNT queries, even before its short write
 legacy `extra_instructions` list is copied at startup; a matching user-owned
 global file registration keeps its identity and takes its first legacy position. `config.set` refuses the old key.
 `config.get` and owner-wide `status` report `extra_instructions_move` while
-the key remains. Do not treat a move notice as evidence that a file is readable.
+the key remains. Do not treat a move notice as evidence that a file is readable. Fresh Turns
+insert launch instructions after the moved prefix and before other global
+layers. [Capture and list stages](https://github.com/tya5/shellboy/blob/c0b388251a2c58095d9312ee1925d99566c65fc6/src/control/layers.rs#L121-L144)
 
 An unreadable or invalid common file is skipped. Every Run item in Status
 reports the saved `instruction_warning_count`, including zero. `thread.get`
 reports `instruction_warnings: [{path,reason,hint}]` for the latest Run when
 nonempty. Warnings contain no captured content. `reason` is one of
 `not_found`, `permission_denied`, `io_failed`, `not_regular_file`, `input_limit`,
-or `invalid_utf8`. At most eight common files can be registered.
+or `invalid_utf8`. The legacy move keeps its eight-file bound; launch
+instructions are separate owner-memory declarations with per-file validation.
+[Launch input validation](https://github.com/tya5/shellboy/blob/c0b388251a2c58095d9312ee1925d99566c65fc6/src/app/launch.rs#L10-L36)
 
 `thread.get` optionally returns `instruction_sources: {extra: [{path,hash,bytes}],snapshot:"latest_prepared_turn"}`
 after preparing common instructions. It omits bodies and is historical, not live file/config state. `thread request`
