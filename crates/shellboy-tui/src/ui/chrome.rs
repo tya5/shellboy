@@ -468,7 +468,7 @@ pub(super) fn welcome(
     );
     if !setup.missing.is_empty() {
         return setup
-            .render(view.language, true)
+            .render(view.language, Some(crate::config_setup::MINIMAL))
             .lines()
             .map(|line| Line::from(shellboy_tui::presentation::sanitize_plain(line, 0).0))
             .collect();

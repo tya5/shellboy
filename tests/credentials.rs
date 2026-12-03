@@ -1286,7 +1286,7 @@ async fn a_header_only_connection_without_a_key_is_reported_missing() {
         assert!(missing[0].contains("api_key_header"));
         assert!(
             report(&config)
-                .render(shellboy::shared::startup::UiLanguage::En, false)
+                .render(shellboy::shared::startup::UiLanguage::En, None)
                 .contains("api_key_header")
         );
         call(&control, set("proxy", KEY)).await.unwrap();

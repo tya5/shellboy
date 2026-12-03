@@ -348,7 +348,7 @@ fn setup_report_is_pure_and_minimal_template_matches_bundled_defaults() {
     assert_eq!(missing.credential_set, Some(false));
     assert!(
         missing
-            .render(UiLanguage::Ja, true)
+            .render(UiLanguage::Ja, Some(MINIMAL))
             .contains("SHELLBOY_API_KEY")
     );
     assert!(
