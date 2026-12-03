@@ -1008,7 +1008,12 @@ mod contract_tests {
             };
             let status = &ui.view().status;
             if let Some(expected) = expected {
-                assert_eq!(status, &expected, "{}", hint.name);
+                assert_eq!(
+                    status,
+                    &format!("Command error: {expected}"),
+                    "{}",
+                    hint.name
+                );
             } else {
                 assert!(
                     !status.contains("Unknown command"),
