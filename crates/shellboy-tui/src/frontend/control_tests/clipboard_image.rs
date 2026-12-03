@@ -169,7 +169,7 @@ async fn clipboard_image_is_leased_then_sent_atomically_and_copy_uses_original_b
         .await
         .unwrap();
     assert_eq!(
-        frontend::copy_source(&observer, node.clone(), Some(0))
+        crate::tui_client::copy_source(&observer, node.clone(), Some(0))
             .await
             .unwrap(),
         "copy me\n"
@@ -274,7 +274,7 @@ async fn clipboard_image_is_leased_then_sent_atomically_and_copy_uses_original_b
         .await
         .unwrap();
     assert_eq!(
-        frontend::copy_source(&observer, rows, None)
+        crate::tui_client::copy_source(&observer, rows, None)
             .await
             .unwrap_err()
             .code,
