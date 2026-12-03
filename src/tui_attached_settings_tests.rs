@@ -1,12 +1,35 @@
 use crate::protocol::{Command, ThreadGetArgs, ThreadSetArgs};
-use crate::ui::UiState;
-use crate::ui_action::UiAction;
-use crate::ui_update::UiUpdate;
+use crate::tui_attached_fixture::{finish_bridge, fixture, run_attached_fixture, unbound_fixture};
 use shellboy_protocol::thread_reply::ThreadDetails;
+use shellboy_tui::ui::UiState;
+use shellboy_tui::ui_action::UiAction;
+use shellboy_tui::ui_update::UiUpdate;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn external_settings_notify_after_commit_and_refresh_metadata_without_resuming_recovery() {
-    let (root, owner, control, server) = super::fixture().await;
+    let (root, owner, control) = unbound_fixture("en").await;
+    let (rpc, mut incoming_rpc) = tokio::sync::mpsc::channel::<crate::ipc::Invocation>(16);
+    let server = crate::ipc::LocalServer::bind(&owner, rpc).await.unwrap();
+    let (dispatch, requests) = tokio::sync::mpsc::channel(16);
+    tokio::spawn(control.clone().serve(requests));
+    let (watching, baseline_consumed) = tokio::sync::oneshot::channel();
+    let relay = tokio::spawn(async move {
+        let mut watching = Some(watching);
+        while let Some(invocation) = incoming_rpc.recv().await {
+            // A cursor-bearing continuation fences the saved-event baseline.
+            if matches!(&invocation.request.command, Command::EventsWait(args)
+                if args.change_cursor.is_some() && args.thread_ids.is_empty())
+                && let Some(watching) = watching.take()
+            {
+                watching
+                    .send(())
+                    .expect("fixture awaits the saved-event baseline");
+            }
+            if dispatch.send(invocation).await.is_err() {
+                break;
+            }
+        }
+    });
     let cwd = root.path().join("next");
     std::fs::create_dir(&cwd).unwrap();
     let mut ui =
@@ -15,20 +38,15 @@ async fn external_settings_notify_after_commit_and_refresh_metadata_without_resu
     let instance = control.store.instance_id.clone();
     let native = crate::tui_host::SelectedOwner::new(&data_dir, &instance);
     let (sender, receiver) =
-        crate::action_channel::channel::<crate::client_operation::ClientOperation>(32);
+        shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(32);
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
-    use crate::tui_runner::saved_events::tests::{Observed, observe_run};
-    let (observe, mut observed) = tokio::sync::mpsc::channel(4);
-    let bridge = tokio::spawn(observe_run(
-        observe,
-        super::run_attached_fixture(
-            control.clone(),
-            receiver,
-            updates,
-            root.path().into(),
-            owner,
-            server,
-        ),
+    let bridge = tokio::spawn(run_attached_fixture(
+        control.clone(),
+        receiver,
+        updates,
+        root.path().into(),
+        owner,
+        server,
     ));
     crate::test_watchdog::receive_until(
         "attached settings client initialized",
@@ -41,12 +59,10 @@ async fn external_settings_notify_after_commit_and_refresh_metadata_without_resu
         },
     )
     .await;
-    assert!(matches!(
-        crate::test_watchdog::watchdog("attached settings event baseline", observed.recv())
-            .await
-            .unwrap(),
-        Some(Observed::Baseline)
-    ));
+    crate::test_watchdog::watchdog("attached settings event baseline", baseline_consumed)
+        .await
+        .unwrap()
+        .unwrap();
     for action in ui.select_thread("thread".into()) {
         sender.try_send(action).unwrap();
     }
@@ -125,21 +141,25 @@ async fn external_settings_notify_after_commit_and_refresh_metadata_without_resu
         assert_eq!(ui.view().draft.revision, draft_revision);
     }
     sender.try_send(UiAction::Quit).unwrap();
-    super::finish_bridge(bridge, &incoming).await;
+    finish_bridge(bridge, &incoming).await;
+    crate::test_watchdog::watchdog("settings IPC relay closed", relay)
+        .await
+        .unwrap()
+        .unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn unsaved_agents_round_trip_adopts_origin_draft_and_next_send_uses_same_thread() {
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
     for switch_away in [false, true] {
-        let (root, owner, control, server) = super::fixture().await;
+        let (root, owner, control, server) = fixture().await;
         std::fs::write(root.path().join("role.md"), "SELECTED_DRAFT_ROLE").unwrap();
         let mut ui =
             UiState::<crate::tui_terminal::Native>::new(&control.store.config, root.path().into());
         let (sender, receiver) =
-            crate::action_channel::channel::<crate::client_operation::ClientOperation>(32);
+            shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(32);
         let (updates, incoming) = std::sync::mpsc::sync_channel(128);
-        let bridge = tokio::spawn(crate::tui_runner::control_tests::run_attached_fixture(
+        let bridge = tokio::spawn(run_attached_fixture(
             control.clone(),
             receiver,
             updates,
@@ -272,6 +292,6 @@ async fn unsaved_agents_round_trip_adopts_origin_draft_and_next_send_uses_same_t
             "first send must reuse the selected Thread, not create a default one"
         );
         sender.try_send(UiAction::Quit).unwrap();
-        super::finish_bridge(bridge, &incoming).await;
+        finish_bridge(bridge, &incoming).await;
     }
 }
