@@ -3609,7 +3609,8 @@ fn slash_rejection_restores_the_complete_input_without_relying_on_status_text() 
         let mut retained = original.attachments.clone();
         retained[0].position = Some(0);
         assert_eq!(ui.view().draft.attachments, retained);
-        let (sender, _receiver) = actions::channel(1);
+        let (sender, _receiver) =
+            shellboy_tui::action_channel::channel::<shellboy::client_operation::ClientOperation>(1);
         sender
             .try_send(UiAction::RenderWidth { width: 80 })
             .unwrap();

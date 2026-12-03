@@ -1103,7 +1103,9 @@ mod contract_tests {
                 )))
                 .remove(0);
             assert!(ui.view().selecting_agents.is_some());
-            let (sender, receiver) = actions::channel(1);
+            let (sender, receiver) = shellboy_tui::action_channel::channel::<
+                crate::client_operation::ClientOperation,
+            >(1);
             let rejected = if closed {
                 drop(receiver);
                 sender.try_send(action).unwrap_err().into_inner()

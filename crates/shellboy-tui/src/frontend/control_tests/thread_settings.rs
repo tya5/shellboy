@@ -1,6 +1,6 @@
 use crate::{
     protocol::{Command, ThreadGetArgs, ThreadSetArgs},
-    ui::{UiState, actions},
+    ui::UiState,
 };
 use shellboy_protocol::thread_reply::ThreadDetails;
 use shellboy_tui::ui_action::UiAction;
@@ -15,7 +15,8 @@ async fn external_settings_notify_after_commit_and_refresh_metadata_without_resu
     let data_dir = owner.loaded.data_dir.clone();
     let instance = control.store.instance_id.clone();
     let native = crate::tui_host::SelectedOwner::new(&data_dir, &instance);
-    let (sender, receiver) = actions::channel(32);
+    let (sender, receiver) =
+        shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(32);
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
     use crate::frontend::saved_events::tests::{Observed, observe_run};
     let (observe, mut observed) = tokio::sync::mpsc::channel(4);
@@ -135,7 +136,8 @@ async fn unsaved_agents_round_trip_adopts_origin_draft_and_next_send_uses_same_t
         let (root, owner, control, server) = super::fixture().await;
         std::fs::write(root.path().join("role.md"), "SELECTED_DRAFT_ROLE").unwrap();
         let mut ui = UiState::new(&control.store.config, root.path().into());
-        let (sender, receiver) = actions::channel(32);
+        let (sender, receiver) =
+            shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(32);
         let (updates, incoming) = std::sync::mpsc::sync_channel(128);
         let bridge = tokio::spawn(crate::frontend::control_tests::run_attached_fixture(
             control.clone(),

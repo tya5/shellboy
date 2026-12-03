@@ -308,7 +308,8 @@ mod tests {
         ui.insert("first", false);
         ui.select_thread("second".into());
         ui.insert("second", false);
-        let (sender, mut receiver) = actions::channel(1);
+        let (sender, mut receiver) =
+            shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(1);
         sender
             .try_send(UiAction::RenderWidth { width: 80 })
             .unwrap();

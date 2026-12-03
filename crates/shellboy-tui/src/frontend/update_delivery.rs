@@ -412,7 +412,8 @@ mod tests {
         for n in WORKER_LIMIT..CRITICAL_LIMIT {
             assert!(out.defer(critical(n as u64)).is_none());
         }
-        let (sender, receiver) = crate::ui::actions::channel(64);
+        let (sender, receiver) =
+            shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(64);
         sender
             .try_send(UiAction::RenderWidth { width: 120 })
             .unwrap();
@@ -612,7 +613,9 @@ mod tests {
             for n in 0..CRITICAL_LIMIT {
                 assert!(out.defer(critical(n as u64)).is_none());
             }
-            let (sender, mut actions) = crate::ui::actions::channel(1);
+            let (sender, mut actions) = shellboy_tui::action_channel::channel::<
+                crate::client_operation::ClientOperation,
+            >(1);
             sender.try_send(UiAction::ForceQuit).unwrap();
             let result = if failed {
                 Err(ApiError::new(
@@ -648,7 +651,8 @@ mod tests {
         for n in 0..CRITICAL_LIMIT {
             assert!(out.defer(critical(n as u64)).is_none());
         }
-        let (_sender, mut actions) = crate::ui::actions::channel(1);
+        let (_sender, mut actions) =
+            shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(1);
         let producer = out.clone();
         let task = tokio::spawn(async move {
             wait_for_shutdown_delivery(&mut actions, &producer, Duration::from_secs(60), async {
@@ -962,7 +966,8 @@ mod tests {
         tx.send(UiUpdate::RecoveryBell).unwrap();
         let out = BufferedUpdates::new(tx);
         out.defer(UiUpdate::Shutdown);
-        let (actions, mut receiver) = crate::ui::actions::channel(1);
+        let (actions, mut receiver) =
+            shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(1);
         actions.try_send(UiAction::ForceQuit).unwrap();
         assert!(
             crate::test_watchdog::watchdog(
@@ -994,7 +999,8 @@ mod tests {
                 .is_none()
             );
         }
-        let (actions, mut receiver) = crate::ui::actions::channel(1);
+        let (actions, mut receiver) =
+            shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(1);
         let worker = out.worker();
         let task = tokio::spawn(async move {
             let result = wait_for_shutdown_updates(
@@ -1090,7 +1096,8 @@ mod tests {
         }
         let out = BufferedUpdates::new(tx);
         let worker = out.worker();
-        let (sender, mut actions) = crate::ui::actions::channel(1);
+        let (sender, mut actions) =
+            shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(1);
         let task = tokio::spawn(async move {
             wait_for_shutdown_delivery(
                 &mut actions,

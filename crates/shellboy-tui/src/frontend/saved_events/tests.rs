@@ -1,8 +1,4 @@
-use crate::{
-    frontend::control_tests,
-    protocol::DEFAULT_LIST_LIMIT,
-    ui::{UiState, actions},
-};
+use crate::{frontend::control_tests, protocol::DEFAULT_LIST_LIMIT, ui::UiState};
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use shellboy_tui::ui_action::UiAction;
 use shellboy_tui::ui_update::UiUpdate;
@@ -39,7 +35,8 @@ async fn native_gap_retires_the_old_browser_page_and_reloads_one_bounded_page() 
     let (root, owner, control, server) = control_tests::fixture().await;
     let data = owner.db.clone();
     let mut ui = UiState::new(&control.store.config, root.path().into());
-    let (send, receive) = actions::channel(32);
+    let (send, receive) =
+        shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(32);
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
     let (observe_send, mut observed) = mpsc::channel(4);
     let bridge = tokio::spawn(OBSERVE.scope(
@@ -140,7 +137,8 @@ async fn shown_config_result_is_read_again_when_a_saved_credential_change_wakes_
         Command, ConfigGetArgs, CredentialsClearArgs, CredentialsSetArgs, Request,
     };
     let (root, owner, control, server) = control_tests::fixture().await;
-    let (send, receive) = actions::channel(32);
+    let (send, receive) =
+        shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(32);
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
     let slots = std::sync::Arc::new(tokio::sync::Semaphore::new(1));
     let (observe_send, mut observed) = mpsc::channel(4);
@@ -303,7 +301,8 @@ async fn preview_gap(still_live: bool) {
     install_preview_attempt(&control).await;
     let live = control.fixture_live_text("thread");
     let mut ui = UiState::new(&control.store.config, root.path().into());
-    let (send, receive) = actions::channel(32);
+    let (send, receive) =
+        shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(32);
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
     let bridge = tokio::spawn(crate::frontend::control_tests::run_attached_fixture(
         control.clone(),
