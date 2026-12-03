@@ -18,7 +18,7 @@ impl ItemKey {
                 Self::LocalTool { node_id, .. } => node_id.capacity(),
             }
     }
-    pub(crate) fn tool(tool: &ToolPresentation, node: &str, block_index: usize) -> Self {
+    pub fn tool(tool: &ToolPresentation, node: &str, block_index: usize) -> Self {
         match tool.group_id.as_ref().filter(|group| !group.is_empty()) {
             Some(group) if !tool.call_id.is_empty() => Self::Tool {
                 group_id: group.clone(),

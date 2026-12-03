@@ -1,0 +1,24 @@
+use super::{Config, UiState, UiUpdate};
+use std::time::Instant;
+
+#[test]
+fn disabled_bell_is_silent_and_global_notification_keeps_ui_state() {
+    for enabled in [false, true] {
+        let mut config = Config::default();
+        config.ui.bell = enabled;
+        let mut ui = UiState::new(&config, std::env::temp_dir());
+        ui.insert("keep draft", false);
+        ui.selection_mode = true;
+        ui.help_visible = true;
+        ui.dirty = false;
+        let active = ui.active.clone();
+        ui.apply(UiUpdate::RecoveryBell);
+        let mut bytes = Vec::new();
+        ui.bell.flush(&mut bytes, Instant::now()).unwrap();
+        assert_eq!(bytes, if enabled { vec![7] } else { vec![] });
+        assert_eq!(ui.active, active);
+        assert_eq!(ui.view().draft.text, "keep draft");
+        assert!(ui.selection_mode && ui.help_visible);
+        assert!(!ui.dirty, "notification must not require a redraw");
+    }
+}

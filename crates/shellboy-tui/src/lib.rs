@@ -44,8 +44,12 @@ pub mod rows;
 #[path = "ui/theme.rs"]
 pub mod theme;
 
+#[path = "ui/bell.rs"]
+pub mod bell;
 #[path = "ui/command_diagnostics.rs"]
 pub mod command_diagnostics;
+#[path = "ui/history_items.rs"]
+pub mod history_items;
 #[path = "ui/observation_notice.rs"]
 pub mod observation_notice;
 pub mod presentation;
