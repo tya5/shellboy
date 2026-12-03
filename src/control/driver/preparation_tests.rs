@@ -3300,10 +3300,10 @@ async fn received_attempt_fence(truncated: bool) {
             .unwrap();
         model::ModelResponse::truncated(
             model::http::AttemptFailure::from(model::ModelError::new("output_limit", "fixture")),
-            crate::protocol::AttemptOutputLimit {
+            shellboy_protocol::history_reply::AttemptOutputLimit {
                 stop: true,
                 sent_max_tokens: Some(1234),
-                source: Some(crate::protocol::OutputLimitSource::ThreadOverride),
+                source: Some(shellboy_protocol::history_reply::OutputLimitSource::ThreadOverride),
                 connection: "fixture".into(),
             },
         )
@@ -3392,7 +3392,8 @@ async fn received_attempt_fence(truncated: bool) {
 
 #[tokio::test]
 async fn extra_instruction_warning_survives_snapshot_replay() {
-    use crate::protocol::{InstructionWarningReason, LayerArgs, StatusArgs};
+    use crate::protocol::{LayerArgs, StatusArgs};
+    use shellboy_protocol::thread_reply::InstructionWarningReason;
     let (root, owner, control, accepted) = fixture("http://127.0.0.1:1").await;
     let missing = root.path().join("missing.md");
     let good = root.path().join("good.md");

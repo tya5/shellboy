@@ -159,7 +159,7 @@ pub(super) struct Page {
     pub(super) nodes: Vec<UiNode>,
     pub(super) info: HistoryInfo,
     pub(super) anchor: Option<ViewAnchor>,
-    pub(super) observation: crate::protocol::HistoryWindowObservation,
+    pub(super) observation: shellboy_protocol::history_reply::HistoryWindowObservation,
 }
 
 fn display_position(position: NodePosition) -> HistoryDisplayPosition {
@@ -183,8 +183,8 @@ pub(super) async fn read_page(
     known: &[KnownSubmission],
     args: HistoryWindowArgs,
     expected_revision: Option<u64>,
-    keep: impl FnOnce(&[crate::protocol::HistorySnippet]) -> std::ops::Range<usize>,
-    wanted: impl Fn(&crate::protocol::HistorySnippet) -> Option<NodePosition>,
+    keep: impl FnOnce(&[shellboy_protocol::history_reply::HistorySnippet]) -> std::ops::Range<usize>,
+    wanted: impl Fn(&shellboy_protocol::history_reply::HistorySnippet) -> Option<NodePosition>,
 ) -> Result<Page, ApiError> {
     let thread = args.thread_id.clone();
     let window = owner
@@ -203,7 +203,7 @@ async fn project_page(
     known: &[KnownSubmission],
     thread: &str,
     window: SelectedWindow,
-    wanted: impl Fn(&crate::protocol::HistorySnippet) -> Option<NodePosition>,
+    wanted: impl Fn(&shellboy_protocol::history_reply::HistorySnippet) -> Option<NodePosition>,
 ) -> Result<Page, ApiError> {
     let SelectedWindow {
         revision,
@@ -340,7 +340,7 @@ impl<'a> HistoryReader<'a> {
         &self,
         args: HistoryWindowArgs,
         expected_revision: Option<u64>,
-        wanted: impl Fn(&crate::protocol::HistorySnippet) -> Option<NodePosition>,
+        wanted: impl Fn(&shellboy_protocol::history_reply::HistorySnippet) -> Option<NodePosition>,
     ) -> Result<Page, ApiError> {
         read_page(
             self.language,
@@ -671,7 +671,7 @@ impl<'a> HistoryReader<'a> {
             let owner = self.owner;
             let mut displays = Vec::with_capacity(node_ids.len());
             for id in &node_ids {
-                use crate::protocol::HistoryDisplayNode as Node;
+                use shellboy_protocol::history_display::HistoryDisplayNode as Node;
                 let display = match owner
                     .display(id, None, HistoryDisplayPosition::Absolute { offset: 0 })
                     .await

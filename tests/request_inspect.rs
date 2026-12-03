@@ -10,6 +10,8 @@ use shellboy::{
     protocol::*,
     request_inspect::{RequestOptions, inspect},
 };
+use shellboy_protocol::history_reply::HistoryBody;
+use shellboy_protocol::history_reply::HistoryWindow;
 use std::sync::Arc;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},

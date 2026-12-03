@@ -1,5 +1,8 @@
 //! Runtime operation deduplication, durable intent, and shell reply ownership.
 use super::*;
+use shellboy_protocol::event_reply::EventChange;
+use shellboy_protocol::event_reply::EventsWaitResult;
+use shellboy_protocol::event_reply::EventsWaitStatus;
 
 pub(super) fn encode_result<T: serde::Serialize>(
     result: T,
@@ -829,12 +832,12 @@ impl Control {
             changes: Vec<(String, u64)>,
             more: bool,
             marks: [bool; 3],
-            text: Vec<crate::protocol::EventLiveText>,
-            reasoning_activity: Vec<crate::protocol::EventReasoningActivity>,
-            attempt_ends: Vec<crate::protocol::EventAttemptEnd>,
-            recovery_transitions: Vec<crate::protocol::EventRecoveryTransition>,
-            shell_placement_changes: Vec<crate::protocol::EventShellPlacementChange>,
-            output: Vec<crate::protocol::EventOutput>,
+            text: Vec<shellboy_protocol::event_reply::EventLiveText>,
+            reasoning_activity: Vec<shellboy_protocol::event_reply::EventReasoningActivity>,
+            attempt_ends: Vec<shellboy_protocol::event_reply::EventAttemptEnd>,
+            recovery_transitions: Vec<shellboy_protocol::event_reply::EventRecoveryTransition>,
+            shell_placement_changes: Vec<shellboy_protocol::event_reply::EventShellPlacementChange>,
+            output: Vec<shellboy_protocol::event_reply::EventOutput>,
         }
         let result = |page: Page| {
             let cursor = EventCursor {

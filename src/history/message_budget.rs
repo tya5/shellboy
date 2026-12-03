@@ -1,6 +1,7 @@
 //! Whole optional message fields are charged against the exact response envelope.
-use crate::protocol::{MAX_FRAME_BYTES, MessageProvenance, Response};
+use crate::protocol::{MAX_FRAME_BYTES, Response};
 use serde_json::Value;
+use shellboy_protocol::history_reply::MessageProvenance;
 
 // Only official optional message/notification slots may be omitted; text stays intact.
 pub(crate) enum Slots {

@@ -467,7 +467,7 @@ mod tests {
         );
         assert_eq!(
             crate::protocol::sender::from_saved(Some("null")).kind,
-            crate::protocol::SenderKind::Unknown,
+            shellboy_protocol::sender::SenderKind::Unknown,
             "explicit sender inspection remains unknown for legacy null"
         );
         assert_eq!(

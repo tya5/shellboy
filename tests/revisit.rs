@@ -1,6 +1,7 @@
 //! Revisit (`message send --deliver complete`) through real Control and a local HTTP mock.
 use serde_json::{Value, json};
 use shellboy::{app::DataOwner, control::Control, protocol::*};
+use shellboy_protocol::history_reply::RevisitSummary;
 use std::{sync::Arc, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},

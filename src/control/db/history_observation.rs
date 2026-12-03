@@ -1,6 +1,13 @@
 //! Optional selected-window facts read on the existing owner inspection lane.
 use super::*;
 use crate::control::message_delivery::MessageHolds;
+use shellboy_protocol::history_reply::HistoryWindowActivity;
+use shellboy_protocol::history_reply::HistoryWindowBranch;
+use shellboy_protocol::history_reply::HistoryWindowBranchAlternative;
+use shellboy_protocol::history_reply::HistoryWindowCommittedAttempt;
+use shellboy_protocol::history_reply::HistoryWindowObservation;
+use shellboy_protocol::history_reply::HistoryWindowPending;
+use shellboy_protocol::history_reply::HistoryWindowPendingMessage;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static READ_SEQUENCE: AtomicU64 = AtomicU64::new(1);
@@ -164,7 +171,7 @@ fn observe(
            AND n.deleted_reason IS NULL AND json_valid(n.payload_json)
          ORDER BY n.rowid DESC LIMIT 2",
     ).map_err(sql_error)?.query_map([&window.thread_id], |row| {
-        Ok((crate::protocol::HistoryWindowReceived {
+        Ok((shellboy_protocol::history_reply::HistoryWindowReceived {
             node_id: row.get(0)?, kind: row.get(1)?, after_node_id: row.get(2)?, recovery_wait: row.get(3)?, source_revision: row.get(4)?,
         }, row.get::<_, Option<String>>(5)?))
     }).map_err(sql_error)?.collect::<rusqlite::Result<Vec<_>>>().map_err(sql_error)?;
@@ -448,7 +455,7 @@ mod queue_tests {
     }
     #[test]
     fn held_region_projects_saved_sender_and_completion_facts_without_null_guessing() {
-        use crate::protocol::SenderKind;
+        use shellboy_protocol::sender::SenderKind;
         let db = fixture();
         for (id, sender, expected) in [
             (

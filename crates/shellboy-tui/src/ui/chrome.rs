@@ -1681,7 +1681,7 @@ mod context_wait_footer_tests {
         let mut config = crate::config::Config::default();
         config.ui.language = crate::shared::startup::UiLanguage::Ja;
         let mut view = crate::ui::view::ThreadView::new(&config, std::path::PathBuf::from("/"));
-        let reason = crate::protocol::RunWaitReason {
+        let reason = shellboy_protocol::history_reply::RunWaitReason {
             kind: "context_edit_boundary".into(),
             operation_id: "fixture".into(),
             action: "summary".into(),

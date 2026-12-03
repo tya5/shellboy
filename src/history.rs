@@ -60,12 +60,15 @@ pub(crate) use search_bodies::search_bodies;
 
 use crate::{
     protocol::{
-        ApiError, ErrorCode, HistoryBody, HistoryExecutionLink, HistoryListArgs,
-        HistoryListFilters, HistoryListPage, HistoryReadArgs, HistorySelection, HistorySnippet,
+        ApiError, ErrorCode, HistoryListArgs, HistoryListFilters, HistoryListPage, HistoryReadArgs,
         MAX_LIST_LIMIT, PageCursor, RecordPage, ThreadForkArgs,
     },
     storage::{DbWorker, StorageError},
 };
+use shellboy_protocol::history_reply::HistoryBody;
+use shellboy_protocol::history_reply::HistoryExecutionLink;
+use shellboy_protocol::history_reply::HistorySelection;
+use shellboy_protocol::history_reply::HistorySnippet;
 
 /// Persisted facts for a History-level fork. Effective settings require the
 /// owner Config snapshot and are projected by Control, not guessed here.

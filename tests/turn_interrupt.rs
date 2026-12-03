@@ -6,6 +6,7 @@ use shellboy::{
     control::{Control, EngineEvent},
     protocol::*,
 };
+use shellboy_protocol::event_reply::EventsWaitResult;
 use std::sync::Arc;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},

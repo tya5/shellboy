@@ -21,7 +21,7 @@ impl Output {
         }
     }
     /// Threads whose shown execution committed output; each re-reads its detail.
-    pub fn changed(&self, output: &[crate::protocol::EventOutput]) -> Vec<String> {
+    pub fn changed(&self, output: &[shellboy_protocol::event_reply::EventOutput]) -> Vec<String> {
         self.shells
             .iter()
             .filter(|(_, execution)| output.iter().any(|entry| &entry.execution_id == *execution))
@@ -32,8 +32,8 @@ impl Output {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn entry(execution: &str) -> crate::protocol::EventOutput {
-        crate::protocol::EventOutput {
+    fn entry(execution: &str) -> shellboy_protocol::event_reply::EventOutput {
+        shellboy_protocol::event_reply::EventOutput {
             thread_id: "owner".into(),
             execution_id: execution.into(),
             output_at: "2026-11-27T00:00:00Z".into(),

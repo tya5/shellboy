@@ -3,12 +3,12 @@
 //! locally tracked receipts. No private database reader is used.
 use super::native_history::Owner;
 use crate::protocol::{
-    ApiError, Command, DeliveryStatus, ErrorCode, HistoryWindowPending, MessageDetails,
-    MessageListArgs, MessageTarget, OperationReceiptDetails, OperationTarget, TurnDetails,
-    TurnState, TurnTarget,
+    ApiError, Command, DeliveryStatus, ErrorCode, MessageDetails, MessageListArgs, MessageTarget,
+    OperationReceiptDetails, OperationTarget, TurnDetails, TurnState, TurnTarget,
 };
 use crate::ui::{PendingMessage, PendingMessages, ReceiptStatus, ReplyTarget, SubmittedMessage};
 use serde_json::Value;
+use shellboy_protocol::history_reply::HistoryWindowPending;
 
 /// A draft operation this client submitted to a Thread whose saved outcome
 /// it has not received. The frontend loop keeps at most this many per Thread.
@@ -64,7 +64,9 @@ pub(super) async fn queue(
     })
 }
 
-fn pending_message(row: &crate::protocol::HistoryWindowPendingMessage) -> PendingMessage {
+fn pending_message(
+    row: &shellboy_protocol::history_reply::HistoryWindowPendingMessage,
+) -> PendingMessage {
     PendingMessage {
         held_by: row.held_by.clone(),
         message_id: row.message_id.clone(),
@@ -301,7 +303,7 @@ mod tests {
         assert!(row.held && row.uncertain && row.expect_reply && row.completion_scheduled);
         assert_eq!(
             row.held_by,
-            Some(crate::protocol::MessageHeldBy::UncertainPathAdmission)
+            Some(shellboy_protocol::history_reply::MessageHeldBy::UncertainPathAdmission)
         );
         assert_eq!(queue.awaiting_replies.len(), 1);
         let duty = &queue.awaiting_replies[0];

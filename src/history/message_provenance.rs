@@ -1,7 +1,8 @@
 //! Fail-closed saved-fact validation; emission additionally requires response budgeting.
-use crate::protocol::{MessageAccepted, MessageProvenance};
+use crate::protocol::MessageAccepted;
 use serde::Deserialize;
 use serde_json::Value;
+use shellboy_protocol::history_reply::MessageProvenance;
 
 // Match the existing saved outcome ceiling, before allocating/parsing receipt JSON.
 const MAX_RECEIPT_BYTES: usize = 8 * 1024 * 1024;
@@ -152,7 +153,9 @@ pub(super) fn project(
     let valid_sender = value
         .get("reply")
         .and_then(|r| r.get("by"))
-        .and_then(|by| serde_json::from_value::<crate::protocol::MessageSender>(by.clone()).ok())
+        .and_then(|by| {
+            serde_json::from_value::<shellboy_protocol::sender::MessageSender>(by.clone()).ok()
+        })
         .is_some();
     if !valid_sender {
         return Ok(None);

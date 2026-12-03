@@ -38,8 +38,10 @@ pub(crate) fn is_open(state: Option<&str>) -> bool {
     matches!(state, Some("pending" | "awaiting_own_ask"))
 }
 
-pub(crate) fn model_thread_identity(sender: &crate::protocol::MessageSender) -> Option<&str> {
-    (sender.kind == crate::protocol::SenderKind::Model)
+pub(crate) fn model_thread_identity(
+    sender: &shellboy_protocol::sender::MessageSender,
+) -> Option<&str> {
+    (sender.kind == shellboy_protocol::sender::SenderKind::Model)
         .then_some(sender.thread_id.as_deref())
         .flatten()
         .filter(|id| !id.is_empty())
@@ -106,13 +108,13 @@ const AWAITING_OWED: &str = concat!(
 pub(super) fn pending_counts(
     db: &Connection,
     thread: &str,
-) -> rusqlite::Result<crate::protocol::PendingReplyCounts> {
+) -> rusqlite::Result<shellboy_protocol::thread_reply::PendingReplyCounts> {
     let count = |owed_by, asked_by| {
         let (index, predicate, key) = pending_direction(owed_by, asked_by, None);
         let sql = count_sql(index, predicate);
         let cap = crate::protocol::MAX_PENDING_REPLY_DUTIES as i64;
         let count = db.query_row(&sql, params![key, cap + 1], |row| row.get::<_, i64>(0))?;
-        Ok::<_, rusqlite::Error>(crate::protocol::PendingReplyCount {
+        Ok::<_, rusqlite::Error>(shellboy_protocol::thread_reply::PendingReplyCount {
             count: count as u64,
             exact: count <= cap,
         })
@@ -122,14 +124,14 @@ pub(super) fn pending_counts(
         .query_map(
             params![thread, crate::protocol::MAX_PENDING_REPLY_DUTIES as i64],
             |row| {
-                Ok(crate::protocol::AwaitingOwnAsk {
+                Ok(shellboy_protocol::thread_reply::AwaitingOwnAsk {
                     message_id: row.get(0)?,
                     blocking_message_id: row.get(1)?,
                 })
             },
         )?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(crate::protocol::PendingReplyCounts {
+    Ok(shellboy_protocol::thread_reply::PendingReplyCounts {
         owed_by: count(Some(thread), None)?,
         asked_by: count(None, Some(thread))?,
         awaiting_own_ask: waiting_on_own_ask,
@@ -140,9 +142,8 @@ pub(super) fn named_recipients(
     db: &Connection,
     args: &crate::protocol::MessageRecipientsArgs,
 ) -> Result<crate::protocol::MessageRecipientsPage, crate::protocol::ApiError> {
-    use crate::protocol::{
-        NamedRecipient, NoListFilters, PageCursor, PendingReplyCount, RecordPage,
-    };
+    use crate::protocol::{NamedRecipient, NoListFilters, PageCursor, RecordPage};
+    use shellboy_protocol::thread_reply::PendingReplyCount;
     const SCOPE: &str = "message.recipients";
     const NEXT: &str = concat!(
         "SELECT json_extract(r.result_json,'$.ask_name') FROM receipt r INDEXED BY receipt_pending_to WHERE ",
@@ -890,7 +891,7 @@ fn outcome_tx(
     at: &str,
 ) -> rusqlite::Result<Option<String>> {
     let sender = crate::protocol::sender::from_saved(Some(raw_sender));
-    if sender.kind != crate::protocol::SenderKind::Model {
+    if sender.kind != shellboy_protocol::sender::SenderKind::Model {
         return Ok(None);
     }
     let Some(thread) = sender.thread_id else {

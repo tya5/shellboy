@@ -2,6 +2,7 @@
 use super::*;
 #[cfg(test)]
 use crate::history::display_source::received_body as body;
+use shellboy_protocol::history_reply::HistoryWindowObservation;
 #[cfg(test)]
 use shellboy_tui::ui_update::UiUpdate;
 mod list;

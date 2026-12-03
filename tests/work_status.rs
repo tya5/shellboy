@@ -3,6 +3,7 @@ use serde_json::{Value, json};
 use shellboy::{
     config::Config, control::db::Store, protocol::*, status::StatusSnapshot, storage::DbWorker,
 };
+use shellboy_protocol::thread_reply::ThreadDetails;
 use std::sync::Arc;
 
 struct Fixture {

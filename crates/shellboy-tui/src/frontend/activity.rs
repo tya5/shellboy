@@ -2,9 +2,10 @@
 //! running shells' waits and the index pause; no new core state.
 use crate::shared::content_filter::ContentFilterFacts;
 use crate::{
-    protocol::{ApiError, ThreadActivity, ThreadActivityErrorKind},
+    protocol::{ApiError, ThreadActivityErrorKind},
     ui::activity::{AutomaticRetrySnapshot, RecoveryStage, RecoveryStageDetails},
 };
+use shellboy_protocol::thread_reply::ThreadActivity;
 use shellboy_tui::ui_update::UiUpdate;
 
 #[derive(Clone, Debug)]

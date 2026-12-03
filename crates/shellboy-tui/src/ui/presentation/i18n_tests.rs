@@ -579,7 +579,7 @@ fn activity_fixture(
         });
     }
     if waiting {
-        snapshot.waiting_reason = Some(crate::protocol::RunWaitReason {
+        snapshot.waiting_reason = Some(shellboy_protocol::history_reply::RunWaitReason {
             kind: "context_edit_boundary".into(),
             operation_id: "fixture-operation".into(),
             action: "summary".into(),

@@ -597,7 +597,7 @@ mod tests {
         .await
         .unwrap();
         assert!(
-            matches!(refused, Some(BackgroundResult::DraftSaved { result: Ok(saved), .. }) if saved.accepted && saved.anchor_refusal == Some(crate::protocol::DraftAnchorRefusal::CursorExpired))
+            matches!(refused, Some(BackgroundResult::DraftSaved { result: Ok(saved), .. }) if saved.accepted && saved.anchor_refusal == Some(shellboy_protocol::draft::DraftAnchorRefusal::CursorExpired))
         );
         draft.revision += 1;
         assert!(saver.enqueue("thread".into(), draft, ViewAnchor::default(), true, true));

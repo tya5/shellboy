@@ -14,11 +14,15 @@
 //! for a reader: the lock is held only for memory updates and copies, never across
 //! `.await` or I/O, and a reader that stops reading holds nothing here.
 use super::wait::wakes::{Key, Wakes};
-use crate::protocol::{
-    EventAttemptEnd, EventAttemptOutcome, EventLiveText, EventOutput, EventReasoningActivity,
-    EventRecoveryTransition, EventShellPlacementChange, EventTextDelta, MAX_EVENT_CHANGES,
-    MAX_FRAME_BYTES,
-};
+use crate::protocol::{MAX_EVENT_CHANGES, MAX_FRAME_BYTES};
+use shellboy_protocol::event_reply::EventAttemptEnd;
+use shellboy_protocol::event_reply::EventAttemptOutcome;
+use shellboy_protocol::event_reply::EventLiveText;
+use shellboy_protocol::event_reply::EventOutput;
+use shellboy_protocol::event_reply::EventReasoningActivity;
+use shellboy_protocol::event_reply::EventRecoveryTransition;
+use shellboy_protocol::event_reply::EventShellPlacementChange;
+use shellboy_protocol::event_reply::EventTextDelta;
 use std::{
     collections::{BTreeMap, HashMap, VecDeque},
     sync::Mutex,
@@ -378,7 +382,7 @@ impl ChangeClock {
         thread: &str,
         attempt: &str,
         outcome: EventAttemptOutcome,
-        output_limit: Option<crate::protocol::AttemptOutputLimit>,
+        output_limit: Option<shellboy_protocol::history_reply::AttemptOutputLimit>,
     ) {
         let mut inner = self.lock();
         inner.seq += 1;
@@ -1585,12 +1589,17 @@ mod tests {
         let Some(Poll::Ready { changes, text, .. }) = clock.poll(0, &[], true, true, false) else {
             panic!("expected ready")
         };
-        let reply = serde_json::to_vec(&crate::protocol::EventsWaitResult {
-            status: crate::protocol::EventsWaitStatus::Changed,
+        let reply = serde_json::to_vec(&shellboy_protocol::event_reply::EventsWaitResult {
+            status: shellboy_protocol::event_reply::EventsWaitStatus::Changed,
             change_cursor: "c".repeat(1024),
             changes: changes
                 .into_iter()
-                .map(|(thread_id, seq)| crate::protocol::EventChange { thread_id, seq })
+                .map(
+                    |(thread_id, seq)| shellboy_protocol::event_reply::EventChange {
+                        thread_id,
+                        seq,
+                    },
+                )
                 .collect(),
             more: false,
             config_changed: false,

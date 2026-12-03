@@ -1,5 +1,6 @@
 use serde_json::{Value, json};
 use shellboy::{config::Config, control::db::Store, protocol::*, storage::DbWorker};
+use shellboy_protocol::thread_reply::ThreadDetails;
 use std::sync::Arc;
 
 async fn fixture() -> (tempfile::TempDir, Store, String) {

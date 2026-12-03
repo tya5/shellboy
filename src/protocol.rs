@@ -9,32 +9,16 @@ mod schema;
 pub use schema::schema_json;
 pub(crate) mod sender;
 pub use sender::validate_sender_label;
-pub use shellboy_protocol::event_reply::{
-    EventAttemptEnd, EventAttemptOutcome, EventChange, EventLiveText, EventOutput,
-    EventReasoningActivity, EventRecoveryTransition, EventShellPlacementChange, EventTextDelta,
-    EventsWaitResult, EventsWaitStatus,
+use shellboy_protocol::event_reply::EventsWaitResult;
+use shellboy_protocol::history_reply::{
+    AttemptOutputLimit, HistoryBody, HistoryRecallResult, HistorySnippet, HistoryWindow,
+    HistoryWindowNotice, HistoryWindowToolCall, MessageHeldBy, NodeProvenance, RevisitSummary,
+    RunWaitReason,
 };
-pub use shellboy_protocol::history_reply::{
-    AttemptOutputLimit, HistoryBody, HistoryExecutionLink, HistoryItem, HistoryNodeItems,
-    HistoryRecallResult, HistoryRecalledInput, HistorySelection, HistorySnippet, HistoryWindow,
-    HistoryWindowActivity, HistoryWindowBranch, HistoryWindowBranchAlternative,
-    HistoryWindowCommittedAttempt, HistoryWindowCompaction, HistoryWindowInputBytes,
-    HistoryWindowNotice, HistoryWindowObservation, HistoryWindowPending,
-    HistoryWindowPendingMessage, HistoryWindowReceived, HistoryWindowRecovery,
-    HistoryWindowRecoveryReason, HistoryWindowSource, HistoryWindowToolCall, HistoryWindowTools,
-    HistoryWindowUsage, HistoryWindowUsageSource, MessageHeldBy, MessageProvenance, NodeProvenance,
-    OutputLimitSource, RevisitSummary, RunWaitReason, SpillToolSource, SpillToolSources,
-    ToolDescriptor, ToolDetailAvailability, ToolFieldAvailability,
-};
-pub use shellboy_protocol::sender::{MessageSender, SenderKind};
-pub use shellboy_protocol::thread_reply::{
-    AwaitingOwnAsk, InstructionWarning, InstructionWarningReason, ParentChange, PendingReplyCount,
-    PendingReplyCounts, ThreadActivity, ThreadActivityAttempt, ThreadActivityCompaction,
-    ThreadActivityRecoveryCounts, ThreadActivityReduction, ThreadActivityRetry,
-    ThreadActivityRetryExhausted, ThreadActivityRun, ThreadActivityTools, ThreadActivityTurn,
-    ThreadArchiveResult, ThreadAvailability, ThreadAvailabilityEntry, ThreadCompletion,
-    ThreadDescendants, ThreadDetails, ThreadDisplayCoverage, ThreadListFilters, ThreadListPage,
-    ThreadSummary, ThreadTitleFallback, ThreadUnarchiveResult,
+use shellboy_protocol::sender::{MessageSender, SenderKind};
+use shellboy_protocol::thread_reply::{
+    PendingReplyCount, ThreadActivity, ThreadArchiveResult, ThreadDetails, ThreadListPage,
+    ThreadSummary, ThreadUnarchiveResult,
 };
 use shellboy_protocol::{record, states};
 
@@ -632,7 +616,7 @@ record!(DraftView {
     anchor: crate::shared::draft::ViewAnchor,
     follow_tail: bool
 });
-pub use shellboy_protocol::draft::DraftAnchorRefusal;
+use shellboy_protocol::draft::DraftAnchorRefusal;
 record!(DraftSaveResult {
     accepted: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -937,7 +921,7 @@ record!(TurnSummary {
     recovery_limited: bool
 });
 record!(TurnDetails { #[serde(default, skip_serializing_if = "Option::is_none")] usage_totals: Option<Value>, context: crate::context::ExecutionContext, turn_id: String, run_id: String, thread_id: String, state: TurnState, #[serde(default, skip_serializing_if = "Option::is_none")] end_message_node_id: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] recovery_hint: Option<String> });
-pub use shellboy_protocol::shell_reply::{ShellDetails, ShellSettlementDetail, ShellWait};
+use shellboy_protocol::shell_reply::{ShellDetails, ShellWait};
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
 pub enum ShellStopResult {
@@ -993,7 +977,7 @@ record!(CredentialsClearResult {
     #[schemars(schema_with = "nullable_origin_identity")]
     changed_by: Option<OriginIdentity>,
 });
-pub use shellboy_protocol::shell_reply::{ShellOutput, ShellOutputSegment};
+use shellboy_protocol::shell_reply::ShellOutput;
 record!(ShellWriteResult {
     bytes_written: u64,
     status: ShellWriteStatus,
@@ -1001,11 +985,6 @@ record!(ShellWriteResult {
     reason: Option<String>,
     #[serde(default, flatten)] additional_properties: std::collections::BTreeMap<String, Value>
 });
-pub use shellboy_protocol::history_display::{
-    HistoryDisplayBlock, HistoryDisplayField, HistoryDisplayLink, HistoryDisplayNode,
-    HistoryDisplayOutline, HistoryDisplayPage, HistoryDisplayPathSegment, HistoryDisplayRange,
-    HistoryDisplayRole, HistoryDisplayText, HistoryDisplayTool,
-};
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
 pub enum HistoryReadResult {

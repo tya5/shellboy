@@ -16,7 +16,7 @@ async fn enrich(control: &Control, nodes: &mut [UiNode]) -> Result<(), ApiError>
 fn apply(nodes: &mut [UiNode], facts: &ToolFacts) {
     apply_window(
         nodes,
-        &crate::protocol::HistoryWindowTools {
+        &shellboy_protocol::history_reply::HistoryWindowTools {
             calls: facts.sources.clone(),
             limited_node_ids: facts.truncated_nodes.clone(),
             notices: facts.notices.clone(),

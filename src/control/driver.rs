@@ -388,7 +388,7 @@ async fn drive_inner(
                         control.record_attempt_end(
                             &snapshot.thread,
                             &attempt,
-                            crate::protocol::EventAttemptOutcome::NotAdopted,
+                            shellboy_protocol::event_reply::EventAttemptOutcome::NotAdopted,
                             output_limit.clone(),
                         );
                     }
@@ -509,7 +509,7 @@ struct ConversationCaller<'a, 'b> {
     client: &'a HttpModelClient,
     snapshot: Snapshot,
     instruction: Option<&'a crate::instructions::CapturedHead>,
-    output_limit: Option<crate::protocol::AttemptOutputLimit>,
+    output_limit: Option<shellboy_protocol::history_reply::AttemptOutputLimit>,
     context_tail: Option<Option<Value>>,
     context_start_gate: Arc<Mutex<bool>>,
     boundary: crate::compaction::boundary::Boundary<'b>,
@@ -592,7 +592,7 @@ impl RequestCaller for ConversationCaller<'_, '_> {
     fn unsuccessful_attempt_committed(
         &mut self,
         attempt: &str,
-        output_limit: Option<crate::protocol::AttemptOutputLimit>,
+        output_limit: Option<shellboy_protocol::history_reply::AttemptOutputLimit>,
     ) {
         if let Some(limit) = output_limit {
             self.output_limit = Some(limit);
@@ -600,7 +600,7 @@ impl RequestCaller for ConversationCaller<'_, '_> {
             self.control.record_attempt_end(
                 &self.snapshot.thread,
                 attempt,
-                crate::protocol::EventAttemptOutcome::NotAdopted,
+                shellboy_protocol::event_reply::EventAttemptOutcome::NotAdopted,
                 None,
             );
         }

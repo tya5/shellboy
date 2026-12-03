@@ -92,8 +92,9 @@ impl Evidence {
     pub(crate) fn into_window(
         self,
         items: &[(String, String)],
-    ) -> crate::protocol::HistoryWindowRecovery {
-        use crate::protocol::{HistoryWindowRecovery, HistoryWindowRecoveryReason};
+    ) -> shellboy_protocol::history_reply::HistoryWindowRecovery {
+        use shellboy_protocol::history_reply::HistoryWindowRecovery;
+        use shellboy_protocol::history_reply::HistoryWindowRecoveryReason;
         let reason = self.model_error().map(|error| HistoryWindowRecoveryReason {
             kind: error.kind.chars().take(64).collect(),
             excerpt: crate::plain_text::sanitize_plain(

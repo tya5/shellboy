@@ -5,12 +5,13 @@ use crate::{
     control::submission_retention,
     history::{self, ThreadScope},
     protocol::{
-        DraftAnchorRefusal, DraftGetArgs, DraftListArgs, DraftListFilters, DraftListKind,
-        DraftListPage, DraftRecord, DraftSaveArgs, ErrorCode, PageCursor, RecordPage,
+        DraftGetArgs, DraftListArgs, DraftListFilters, DraftListKind, DraftListPage, DraftRecord,
+        DraftSaveArgs, ErrorCode, PageCursor, RecordPage,
     },
 };
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::Value;
+use shellboy_protocol::draft::DraftAnchorRefusal;
 use std::path::PathBuf;
 
 pub(super) fn save(

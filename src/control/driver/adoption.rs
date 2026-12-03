@@ -30,7 +30,7 @@ pub(super) async fn adopt_response(
     let attempt_id = attempt.to_owned();
     let index = control.index.clone();
     let successful_attachments = prepared;
-    use crate::protocol::EventAttemptOutcome;
+    use shellboy_protocol::event_reply::EventAttemptOutcome;
     let wait_wakes = control.waits.keyed.clone();
     let adoption=control.store.database.call(move|db|{
             let tx=db.transaction()?;

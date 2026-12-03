@@ -1,6 +1,7 @@
 use super::UiState;
 use crate::{cli::Cli, config::Config, protocol::*};
 use clap::Parser;
+use shellboy_protocol::thread_reply::ThreadDetails;
 use shellboy_tui::ui_action::UiAction;
 
 #[tokio::test]

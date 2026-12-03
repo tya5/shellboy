@@ -10,6 +10,8 @@ use crate::{cli::ThreadCreateOptions, exec_client::ResultMode, ipc, protocol::*}
 use clap::Args;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
+use shellboy_protocol::event_reply::EventsWaitResult;
+use shellboy_protocol::history_reply::HistoryBody;
 use std::{
     collections::HashMap,
     io::Write,

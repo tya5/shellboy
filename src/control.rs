@@ -545,7 +545,7 @@ impl Control {
         self.change_clock.record_attempt_end(
             thread,
             "fixture-attempt",
-            crate::protocol::EventAttemptOutcome::NotAdopted,
+            shellboy_protocol::event_reply::EventAttemptOutcome::NotAdopted,
             None,
         );
     }

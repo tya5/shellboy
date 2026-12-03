@@ -1,9 +1,10 @@
 //! Bounded source metadata read in the selected owner's observation transaction.
 use crate::{
-    protocol::{ApiError, ErrorCode, HistoryWindowSource},
+    protocol::{ApiError, ErrorCode},
     storage::StorageError,
 };
 use rusqlite::{Connection, OptionalExtension, params};
+use shellboy_protocol::history_reply::HistoryWindowSource;
 use std::collections::{BTreeMap, HashMap};
 
 pub(crate) const MAX_NODES: usize = 128;

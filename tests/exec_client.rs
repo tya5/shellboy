@@ -6,6 +6,8 @@ use shellboy::{
     ipc::LocalServer,
     protocol::*,
 };
+use shellboy_protocol::event_reply::EventsWaitResult;
+use shellboy_protocol::event_reply::EventsWaitStatus;
 use std::{
     path::Path,
     process::{Output, Stdio},
@@ -458,7 +460,9 @@ impl Fixture {
                     .call(move |db| {
                         Ok(receipt_senders(db, Some(&id))
                             .iter()
-                            .filter(|s| s.kind == shellboy::protocol::SenderKind::ExternalCli)
+                            .filter(|s| {
+                                s.kind == shellboy_protocol::sender::SenderKind::ExternalCli
+                            })
                             .count())
                     })
                     .await
@@ -591,7 +595,10 @@ async fn native_stdout_is_only_validated_utf8_final_json_and_sender_is_recorded(
         .call(move |db| {
             let senders = receipt_senders(db, Some(&thread));
             assert_eq!(senders.len(), 1);
-            assert_eq!(senders[0].kind, shellboy::protocol::SenderKind::ExternalCli);
+            assert_eq!(
+                senders[0].kind,
+                shellboy_protocol::sender::SenderKind::ExternalCli
+            );
             assert_eq!(senders[0].label.as_deref(), Some("shellboy exec"));
             Ok(())
         })
@@ -1802,7 +1809,7 @@ fn receipt_ids(db: &rusqlite::Connection, thread: Option<&str>) -> Vec<String> {
 fn receipt_senders(
     db: &rusqlite::Connection,
     thread: Option<&str>,
-) -> Vec<shellboy::protocol::MessageSender> {
+) -> Vec<shellboy_protocol::sender::MessageSender> {
     receipt_ids(db, thread)
         .iter()
         .map(|id| {

@@ -30,7 +30,7 @@ LEFT JOIN tool_result r ON r.group_id=c.group_id AND r.call_id=c.call_id
 LEFT JOIN node original ON original.id=r.node_id
 ";
 
-pub(crate) use crate::protocol::HistoryWindowNotice as Fact;
+pub(crate) use shellboy_protocol::history_reply::HistoryWindowNotice as Fact;
 
 pub(crate) fn read_tx(db: &Connection, ids: &[String]) -> Result<Vec<Fact>, StorageError> {
     if ids.len() > 128 || ids.iter().any(|id| id.is_empty() || id.len() > 256) {

@@ -101,14 +101,16 @@ impl LayerSource {
     pub(crate) fn observe_with_project_limit(
         &self,
         project: bool,
-    ) -> Result<String, crate::protocol::InstructionWarningReason> {
+    ) -> Result<String, shellboy_protocol::thread_reply::InstructionWarningReason> {
         match self {
             Self::File { path } if project => read_bounded(path, MAX_INSTRUCTION_BYTES),
             _ => self.observe(),
         }
     }
 
-    pub(crate) fn observe(&self) -> Result<String, crate::protocol::InstructionWarningReason> {
+    pub(crate) fn observe(
+        &self,
+    ) -> Result<String, shellboy_protocol::thread_reply::InstructionWarningReason> {
         match self {
             Self::File { path } => read_bounded(path, 8192),
             Self::Text { text } => Ok(text.clone()),
@@ -231,7 +233,13 @@ impl InstructionLoader {
         extra: Vec<Layer>,
         components: Vec<Layer>,
         preamble: &str,
-    ) -> Result<(CapturedHead, Vec<crate::protocol::InstructionWarning>), ApiError> {
+    ) -> Result<
+        (
+            CapturedHead,
+            Vec<shellboy_protocol::thread_reply::InstructionWarning>,
+        ),
+        ApiError,
+    > {
         let local = self.prepare(cwd, source_path).await?;
         let mut head = CapturedHead {
             preamble: Some(preamble.into()),
@@ -255,7 +263,7 @@ impl InstructionLoader {
 
 fn capture_layers(
     layers: Vec<Layer>,
-    warnings: &mut Vec<crate::protocol::InstructionWarning>,
+    warnings: &mut Vec<shellboy_protocol::thread_reply::InstructionWarning>,
 ) -> Vec<CapturedLayer> {
     layers
         .into_iter()
@@ -277,7 +285,7 @@ fn capture_layers(
                     body,
                 }),
                 Err(reason) => {
-                    warnings.push(crate::protocol::InstructionWarning {
+                    warnings.push(shellboy_protocol::thread_reply::InstructionWarning {
                         path: path.expect("file read warning"),
                         reason,
                         hint: None,
@@ -289,8 +297,10 @@ fn capture_layers(
         .collect()
 }
 
-pub(crate) fn decode_warnings(value: Option<&str>) -> Vec<crate::protocol::InstructionWarning> {
-    let mut warnings: Vec<crate::protocol::InstructionWarning> = value
+pub(crate) fn decode_warnings(
+    value: Option<&str>,
+) -> Vec<shellboy_protocol::thread_reply::InstructionWarning> {
+    let mut warnings: Vec<shellboy_protocol::thread_reply::InstructionWarning> = value
         .and_then(|json| serde_json::from_str(json).ok())
         .unwrap_or_default();
     for warning in &mut warnings {
@@ -299,8 +309,10 @@ pub(crate) fn decode_warnings(value: Option<&str>) -> Vec<crate::protocol::Instr
     warnings
 }
 
-fn instruction_hint(reason: crate::protocol::InstructionWarningReason) -> &'static str {
-    use crate::protocol::InstructionWarningReason::*;
+fn instruction_hint(
+    reason: shellboy_protocol::thread_reply::InstructionWarningReason,
+) -> &'static str {
+    use shellboy_protocol::thread_reply::InstructionWarningReason::*;
     match reason {
         NotFound => "Check the configured instruction file path.",
         PermissionDenied => "Check that the owner can read the instruction file.",
@@ -344,8 +356,8 @@ fn saved_instruction_warnings_get_one_action_for_each_reason() {
 fn read_bounded(
     path: &std::path::Path,
     limit: u64,
-) -> Result<String, crate::protocol::InstructionWarningReason> {
-    use crate::protocol::InstructionWarningReason as Reason;
+) -> Result<String, shellboy_protocol::thread_reply::InstructionWarningReason> {
+    use shellboy_protocol::thread_reply::InstructionWarningReason as Reason;
     let io_reason = |error: std::io::Error| match error.kind() {
         std::io::ErrorKind::NotFound => Reason::NotFound,
         std::io::ErrorKind::PermissionDenied => Reason::PermissionDenied,
@@ -898,7 +910,7 @@ mod extra_tests {
 
     #[tokio::test]
     async fn extra_instructions_skip_bad_files_and_keep_good_files_in_order() {
-        use crate::protocol::InstructionWarningReason::*;
+        use shellboy_protocol::thread_reply::InstructionWarningReason::*;
         let root = tempfile::tempdir().unwrap();
         let path = |name: &str| root.path().join(name);
         std::fs::write(path("one"), "first").unwrap();
