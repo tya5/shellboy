@@ -1,24 +1,17 @@
 //! Bounded saved source facts for presentation, never inferred from rendered roles.
-#[cfg(test)]
-use crate::history_node::UiNode;
-pub(super) use crate::source_projection::apply_pinned;
-#[cfg(test)]
-use crate::source_projection::apply_reply;
-#[cfg(test)]
 use crate::{
     history::window_facts::message_sources::{RawSource, SourceFacts, read_tx},
     storage::StorageError,
 };
-#[cfg(test)]
 use rusqlite::{Connection, params};
+use shellboy_tui::history_node::UiNode;
+use shellboy_tui::source_projection::apply_reply;
 
-#[cfg(test)]
 struct Metadata {
     created_at: Option<String>,
     source: crate::shared::input_source::InputSource,
     sender_label: Option<String>,
 }
-#[cfg(test)]
 fn apply(nodes: &mut [UiNode], facts: &SourceFacts) {
     let keyed = facts
         .rows
@@ -41,7 +34,6 @@ fn apply(nodes: &mut [UiNode], facts: &SourceFacts) {
     }
 }
 
-#[cfg(test)]
 fn project(raw: &RawSource, viewed: Option<&str>, parent: Option<&str>) -> Metadata {
     let source = crate::history::window_facts::message_sources::relationship(raw, viewed, parent);
     Metadata {
@@ -53,7 +45,6 @@ fn project(raw: &RawSource, viewed: Option<&str>, parent: Option<&str>) -> Metad
     }
 }
 
-#[cfg(test)]
 fn read(
     db: &Connection,
     id: &str,
@@ -64,7 +55,6 @@ fn read(
     Ok(project(&facts.rows[0], viewed, parent))
 }
 
-#[cfg(test)]
 mod tests {
     use super::*;
     use crate::history::window_facts::message_sources::{RECEIPTS_AT_STAMP, STAMP_CANDIDATES};
@@ -113,7 +103,7 @@ mod tests {
         apply(&mut nodes, &facts);
         assert_eq!(
             nodes[0].presentation.reply_state,
-            Some(crate::presentation::ReplyState::Pending)
+            Some(shellboy_tui::presentation::ReplyState::Pending)
         );
         assert_eq!(
             nodes[1].presentation.reply_excerpt.as_deref(),
@@ -125,7 +115,7 @@ mod tests {
         apply(&mut nodes, &facts);
         assert_eq!(
             nodes[0].presentation.reply_state,
-            Some(crate::presentation::ReplyState::Replied)
+            Some(shellboy_tui::presentation::ReplyState::Replied)
         );
     }
     #[test]
@@ -446,7 +436,7 @@ mod tests {
             .into_iter()
             .map(|id| UiNode {
                 node_id: id.into(),
-                presentation: crate::presentation::NodePresentation {
+                presentation: shellboy_tui::presentation::NodePresentation {
                     read_revision: 77,
                     body_evicted: true,
                     ..Default::default()

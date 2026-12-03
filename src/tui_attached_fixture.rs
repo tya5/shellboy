@@ -154,3 +154,37 @@ pub(crate) async fn run_injected_fixture(
     let cleanup = crate::owner_session::close(owner, Some(control), Some(server)).await;
     result.and(cleanup)
 }
+
+pub(crate) async fn finish_bridge(
+    mut bridge: tokio::task::JoinHandle<Result<(), crate::protocol::ApiError>>,
+    incoming: &std::sync::mpsc::Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
+) {
+    let mut last_progress = None;
+    let completed = crate::test_watchdog::watchdog("finish bridge", async {
+        let mut tick = tokio::time::interval(std::time::Duration::from_millis(5));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            while let Ok(update) = incoming.try_recv() {
+                if let UiUpdate::ShutdownProgress {
+                    elapsed_ms,
+                    detail,
+                    force_available,
+                } = update
+                {
+                    last_progress = Some((elapsed_ms, detail, force_available));
+                }
+            }
+            tokio::select! {
+                result = &mut bridge => return result,
+                _ = tick.tick() => {},
+            }
+        }
+    })
+    .await;
+    let joined = completed.unwrap_or_else(|_| {
+        panic!("frontend cleanup watchdog expired; last progress: {last_progress:?}")
+    });
+    joined
+        .expect("frontend task panicked during cleanup")
+        .expect("frontend graceful cleanup failed");
+}

@@ -102,7 +102,7 @@ async fn read_current<H: Host>(
         let sources = page.observation.pinned_sources.clone();
         let mut nodes = std::mem::take(&mut scope.nodes);
         nodes = H::projection_work(move || {
-            message_metadata::apply_pinned(&mut nodes, &sources);
+            crate::source_projection::apply_pinned(&mut nodes, &sources);
             tools::reset_observations(&mut nodes);
             tools::apply_window(&mut nodes, &tools);
             for node in &mut nodes {

@@ -58,7 +58,11 @@ pub mod thread_import;
 #[cfg(test)]
 mod tui_attached_clipboard_tests;
 #[cfg(test)]
+mod tui_attached_db_stall_tests;
+#[cfg(test)]
 mod tui_attached_fixture;
+#[cfg(test)]
+mod tui_attached_management_tests;
 #[cfg(test)]
 mod tui_attached_recall_tests;
 mod tui_catalogue_text;
@@ -71,6 +75,8 @@ mod tui_host;
 mod tui_live_work;
 mod tui_native_page;
 mod tui_program_status;
+#[cfg(test)]
+mod tui_saved_message_metadata_tests;
 #[cfg(test)]
 mod tui_saved_notice_tests;
 mod tui_standalone_forms;

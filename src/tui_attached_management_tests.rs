@@ -1,17 +1,17 @@
-use crate::ui::UiState;
-use crate::ui_action::UiAction;
-use crate::ui_update::UiUpdate;
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+use shellboy_tui::ui::UiState;
+use shellboy_tui::ui_action::UiAction;
+use shellboy_tui::ui_update::UiUpdate;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_already_queued_management_result_stays_durable_but_cannot_reopen_a_closed_other_view() {
-    let (root, owner, control, server) = super::fixture().await;
+    let (root, owner, control, server) = crate::tui_attached_fixture::fixture().await;
     let mut ui =
         UiState::<crate::tui_terminal::Native>::new(&control.store.config, root.path().into());
     let (sender, receiver) =
-        crate::action_channel::channel::<crate::client_operation::ClientOperation>(32);
+        shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(32);
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
-    let bridge = tokio::spawn(crate::tui_runner::control_tests::run_attached_fixture(
+    let bridge = tokio::spawn(crate::tui_attached_fixture::run_attached_fixture(
         control.clone(),
         receiver,
         updates,
@@ -35,7 +35,7 @@ async fn an_already_queued_management_result_stays_durable_but_cannot_reopen_a_c
     for action in actions {
         sender.try_send(action).unwrap();
     }
-    let queued=crate::test_watchdog::watchdog("src/frontend/control_tests/management_scope.rs: an_already_queued_management_result_stays_durable_but_cannot_reopen_a_closed_other_view",async {
+    let queued=crate::test_watchdog::watchdog("src/tui_attached_management_tests.rs: an_already_queued_management_result_stays_durable_but_cannot_reopen_a_closed_other_view",async {
         loop {
             while let Ok(update)=incoming.try_recv(){
                 if matches!(&update,UiUpdate::ScopedManagement{update,..} if matches!(update.as_ref(),UiUpdate::StructuredManagement{..})) {return update;}
@@ -89,5 +89,5 @@ async fn an_already_queued_management_result_stays_durable_but_cannot_reopen_a_c
         "closing the view does not cancel or repeat a committed mutation"
     );
     sender.try_send(UiAction::Quit).unwrap();
-    super::finish_bridge(bridge, &incoming).await;
+    crate::tui_attached_fixture::finish_bridge(bridge, &incoming).await;
 }
