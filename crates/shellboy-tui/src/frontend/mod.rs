@@ -1095,7 +1095,7 @@ async fn run_client(
                 updates.flush();
                 delivery_next=tokio::time::Instant::now()+Duration::from_millis(5);
             },
-            action=actions.recv_with_admission(!updates.backpressured())=> {
+            action=shellboy_tui::action_channel::recv_with_admission(&mut actions, !updates.backpressured())=> {
                 let Some(action) = action else {
                     break;
                 };
