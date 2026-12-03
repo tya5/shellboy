@@ -1,6 +1,7 @@
 use super::*;
-use crate::{app::DataOwner, ui::UiNode};
+use crate::app::DataOwner;
 use serde_json::json;
+use shellboy_tui::history_node::UiNode;
 use shellboy_tui::presentation;
 use shellboy_tui::presentation::BlockKind;
 

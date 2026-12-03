@@ -668,13 +668,13 @@ pub(super) async fn rebase(
     owner: crate::tui_host::SelectedOwner<'_>,
     language: crate::shared::startup::UiLanguage,
     updates: &dyn super::UpdateTarget,
-    request: crate::ui::StreamRebase,
+    request: shellboy_tui::history_node::StreamRebase,
     width: u16,
 ) -> Result<(), ApiError> {
     let canonical = super::HistoryReader::new(owner, language, updates, width)
         .node(request.node_id.clone(), 0, &request.thread_id)
         .await?;
-    let crate::ui::StreamRebase {
+    let shellboy_tui::history_node::StreamRebase {
         thread_id,
         generation,
         view_revision,

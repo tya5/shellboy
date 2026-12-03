@@ -21,8 +21,8 @@ mod tests {
             position: Option<super::super::NodePosition>,
             width: u16,
             language: crate::shared::startup::UiLanguage,
-        ) -> crate::ui::UiNode {
-            use crate::ui::UiNode;
+        ) -> shellboy_tui::history_node::UiNode {
+            use shellboy_tui::history_node::UiNode;
             if crate::history::is_legacy_admission_node(&self.id, &self.kind) {
                 return UiNode {
                     node_id: self.id,
@@ -497,7 +497,7 @@ mod tests {
 
     /// Wall-clock elapsed observations differ between two reads by design;
     /// every other projected fact, field labels included, must match.
-    fn comparable(node: &crate::ui::UiNode) -> crate::ui::UiNode {
+    fn comparable(node: &shellboy_tui::history_node::UiNode) -> shellboy_tui::history_node::UiNode {
         let mut node = node.clone();
         for tool in node
             .presentation
@@ -511,7 +511,10 @@ mod tests {
     }
 
     /// Name the differing parts so a parity failure reports every gap at once.
-    fn difference(native: &crate::ui::UiNode, expected: &crate::ui::UiNode) -> String {
+    fn difference(
+        native: &shellboy_tui::history_node::UiNode,
+        expected: &shellboy_tui::history_node::UiNode,
+    ) -> String {
         let (n, e) = (&native.presentation, &expected.presentation);
         let mut parts = Vec::new();
         let mut check = |name: &str, same: bool| {

@@ -5,6 +5,7 @@ use crate::{
     shared::draft::{DraftSnapshot, ViewAnchor},
     ui::actions,
 };
+use shellboy_tui::management_state::ManagementContext;
 use shellboy_tui::ui_action::UiAction;
 use shellboy_tui::ui_update::ReceiptStatus;
 use shellboy_tui::ui_update::UiUpdate;
@@ -2150,10 +2151,7 @@ impl super::ClipboardBackend for UnusedClipboard {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn stale_mutation_report_retains_authoritative_outcome_on_its_ui_owner() {
-    use crate::{
-        protocol::*,
-        ui::{ManagementContext, UiState},
-    };
+    use crate::{protocol::*, ui::UiState};
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
     fn request(ui: &mut UiState) -> (ManagementContext, UiAction<ClientOperation>) {
         fn context(action: &UiAction<ClientOperation>) -> ManagementContext {
@@ -2592,10 +2590,7 @@ async fn quit_before_initial_draft_restore_cannot_mask_an_existing_saved_draft()
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn f8_usage_shows_the_wire_result_once_and_a_resubmission_reads_again() {
-    use crate::{
-        protocol::{Command, UsageGetArgs},
-        ui::ManagementContext,
-    };
+    use crate::protocol::{Command, UsageGetArgs};
     let (root, owner, control, server) = fixture().await;
     owner.db.call(|db|{
         db.execute("INSERT INTO model_attempt(kind,thread_id,id,turn_id,generation,selection_revision,profile_id,model_id,reasoning_epoch,state,input_manifest_json,usage_json,started_at,ended_at)VALUES('conversation',(SELECT thread_id FROM turn WHERE id='target-run'),'usage-ui','target-run',0,0,'fixture','fixture-model',0,'completed','{}','{\"input_tokens\":10}','2026-10-30T00:00:00Z','2026-10-30T00:00:00.010Z')",[])?;Ok(())

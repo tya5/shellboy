@@ -4,8 +4,9 @@ use ratatui::{Terminal, backend::TestBackend};
 use shellboy::{
     config::Config,
     shared::draft::ViewAnchor,
-    ui::{UiNode, UiState, draw},
+    ui::{UiState, draw},
 };
+use shellboy_tui::history_node::UiNode;
 use shellboy_tui::presentation::{
     BlockKind, NodePresentation, OutputStream, PresentationBlock, PresentationField,
     PresentationKind,

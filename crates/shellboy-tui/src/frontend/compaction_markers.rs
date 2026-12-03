@@ -1,5 +1,5 @@
 //! Owner-backed tests for saved compaction markers.
-use crate::ui::UiNode;
+use shellboy_tui::history_node::UiNode;
 use shellboy_tui::history_observation::compaction::apply;
 use shellboy_tui::presentation::messages::Message;
 

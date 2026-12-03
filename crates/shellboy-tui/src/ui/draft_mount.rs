@@ -152,7 +152,7 @@ mod tests {
                 }
             }
             send.try_send(UiAction::SubmittedCommand {
-                submission: crate::ui::CommandSubmission {
+                submission: shellboy_tui::ui_action::CommandSubmission {
                     draft_id: draft_id.clone(),
                     revision,
                 },

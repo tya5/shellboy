@@ -6,6 +6,7 @@ use shellboy::{
 };
 use shellboy_protocol::activity::ActivityPhase;
 use shellboy_protocol::thread_reply::ThreadDetails;
+use shellboy_tui::history_node::UiNode;
 use shellboy_tui::ui_action::UiAction;
 use shellboy_tui::ui_update::UiUpdate;
 
@@ -377,7 +378,7 @@ async fn wall_clock_changes_do_not_change_ui_observation_time_or_saved_shell_mea
     use shellboy::{
         config::Config,
         history::text_of_payload,
-        ui::{self, UiNode, UiState},
+        ui::{self, UiState},
     };
     use shellboy_tui::presentation;
     use std::time::{Duration, Instant};

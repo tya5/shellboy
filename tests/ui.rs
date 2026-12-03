@@ -7,6 +7,8 @@ use shellboy::{
     protocol::{ApiError, ErrorCode},
     ui::*,
 };
+use shellboy_tui::history_node::UiNode;
+use shellboy_tui::ui_action::ManagementFollow;
 use shellboy_tui::ui_action::UiAction;
 use shellboy_tui::ui_update::{ReceiptStatus, UiUpdate};
 use std::path::PathBuf;

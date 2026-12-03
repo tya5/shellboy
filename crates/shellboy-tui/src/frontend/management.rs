@@ -15,8 +15,8 @@ pub(super) enum NoticeOwner {
 }
 impl NoticeOwner {
     pub(super) fn capture(
-        context: Option<&crate::ui::ManagementContext>,
-        submission: Option<&crate::ui::CommandSubmission>,
+        context: Option<&shellboy_tui::management_state::ManagementContext>,
+        submission: Option<&shellboy_tui::ui_action::CommandSubmission>,
         thread: Option<&str>,
         draft: Option<&str>,
     ) -> Option<Self> {
@@ -454,7 +454,7 @@ fn work_report(language: UiLanguage, safe: Value, budget: usize) -> Report {
 pub(super) fn follow_target(
     value: &Value,
     pointer: &str,
-    mode: crate::ui::ManagementFollow,
+    mode: shellboy_tui::ui_action::ManagementFollow,
 ) -> Result<Command, ApiError> {
     follow_target_in(value, pointer, mode, UiLanguage::Ja)
 }
@@ -462,10 +462,10 @@ pub(super) fn follow_target(
 pub(super) fn follow_target_in(
     value: &Value,
     pointer: &str,
-    mode: crate::ui::ManagementFollow,
+    mode: shellboy_tui::ui_action::ManagementFollow,
     language: UiLanguage,
 ) -> Result<Command, ApiError> {
-    use crate::ui::ManagementFollow;
+    use shellboy_tui::ui_action::ManagementFollow;
     if matches!(mode, ManagementFollow::Inspect | ManagementFollow::Read)
         && let Some((parent, "attachment_id")) = pointer.rsplit_once('/')
     {
@@ -517,7 +517,7 @@ pub(super) fn follow_target_in(
 pub(super) fn follow(
     value: &Value,
     pointer: &str,
-    mode: crate::ui::ManagementFollow,
+    mode: shellboy_tui::ui_action::ManagementFollow,
 ) -> Result<Command, ApiError> {
     follow_in(value, pointer, mode, UiLanguage::Ja)
 }
@@ -525,10 +525,10 @@ pub(super) fn follow(
 fn follow_in(
     value: &Value,
     pointer: &str,
-    mode: crate::ui::ManagementFollow,
+    mode: shellboy_tui::ui_action::ManagementFollow,
     language: UiLanguage,
 ) -> Result<Command, ApiError> {
-    use crate::ui::ManagementFollow;
+    use shellboy_tui::ui_action::ManagementFollow;
     let unavailable = || {
         ApiError::new(
             ErrorCode::InvalidArgument,
@@ -1079,25 +1079,42 @@ mod tests {
         assert!(report.fields[0].value.contains("調査"));
         assert_eq!(report.detail, Some(value.clone()));
         assert_eq!(
-            follow(&value, "/items/0", crate::ui::ManagementFollow::Inspect).unwrap(),
+            follow(
+                &value,
+                "/items/0",
+                shellboy_tui::ui_action::ManagementFollow::Inspect
+            )
+            .unwrap(),
             get
         );
         assert_eq!(
-            follow(&value, "/items/0", crate::ui::ManagementFollow::Read).unwrap(),
+            follow(
+                &value,
+                "/items/0",
+                shellboy_tui::ui_action::ManagementFollow::Read
+            )
+            .unwrap(),
             raw
         );
         assert!(
-            matches!(follow(&value,"",crate::ui::ManagementFollow::Next).unwrap(),Command::Status(a) if a.cursor.as_deref()==Some("page-2") && a.run_id.as_deref()==Some("owner"))
+            matches!(follow(&value,"",shellboy_tui::ui_action::ManagementFollow::Next).unwrap(),Command::Status(a) if a.cursor.as_deref()==Some("page-2") && a.run_id.as_deref()==Some("owner"))
         );
         assert!(
-            matches!(follow(&value,"",crate::ui::ManagementFollow::Refresh).unwrap(),Command::Status(a) if a.cursor.is_none())
+            matches!(follow(&value,"",shellboy_tui::ui_action::ManagementFollow::Refresh).unwrap(),Command::Status(a) if a.cursor.is_none())
         );
         let dangerous = serde_json::json!({"targets":[Command::RunStop(crate::protocol::RunStopTarget::exact("owner".into()))]});
-        assert!(follow(&dangerous, "", crate::ui::ManagementFollow::Inspect).is_err());
+        assert!(
+            follow(
+                &dangerous,
+                "",
+                shellboy_tui::ui_action::ManagementFollow::Inspect
+            )
+            .is_err()
+        );
         let english = follow_in(
             &json!({"other":true}),
             "/missing",
-            crate::ui::ManagementFollow::Inspect,
+            shellboy_tui::ui_action::ManagementFollow::Inspect,
             crate::shared::startup::UiLanguage::En,
         )
         .unwrap_err();
@@ -1219,7 +1236,7 @@ mod recovery_hint_tests {
 #[cfg(test)]
 mod attachment_reference_tests {
     use super::*;
-    use crate::ui::ManagementFollow;
+    use shellboy_tui::ui_action::ManagementFollow;
     #[test]
     fn next_coverage_window_repeats_the_echoed_selection_with_its_cursor() {
         let value = serde_json::json!({"spaces":[],"coverage_window":{
@@ -1447,7 +1464,7 @@ mod completion_review_tests {
                 serde_json::json!({"operation_id":id,"request_may_have_been_applied":true}),
             ));
         assert!(
-            matches!(follow(&result, "/request_operation_id", crate::ui::ManagementFollow::Inspect).unwrap(), Command::OperationGet(args) if args.operation_id == id)
+            matches!(follow(&result, "/request_operation_id", shellboy_tui::ui_action::ManagementFollow::Inspect).unwrap(), Command::OperationGet(args) if args.operation_id == id)
         );
         let response = Ok(result);
         let english = completion_text(UiLanguage::En, "Archive", false, &response);
