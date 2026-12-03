@@ -973,6 +973,25 @@ fn comma_list(form: &command_builders::Input<'_>, name: &str) -> Result<Vec<Stri
 }
 
 impl Form {
+    fn new(operation: OpKind, context: &Context) -> Self {
+        let (fields, build) = command_builders::definition(operation, context);
+        Self {
+            language: UiLanguage::Ja,
+            operation,
+            fields,
+            build,
+            selected: 0,
+            conditions: Vec::new(),
+            error: None,
+            follows_current: matches!(build, FormBuilder::Owner(_)) && context.follows_current,
+            help: false,
+            help_scroll: std::cell::Cell::new(0),
+            help_page: std::cell::Cell::new(1),
+            client_confirmation: None,
+            reader: std::cell::RefCell::new(popup::Reader::default()),
+        }
+    }
+
     fn field_label_for<'a>(&self, field: &'a Field) -> &'a str {
         if self.language == UiLanguage::Ja {
             return field.label;
