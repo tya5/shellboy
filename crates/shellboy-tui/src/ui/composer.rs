@@ -1010,7 +1010,7 @@ mod contract_tests {
             if let Some(expected) = expected {
                 assert_eq!(
                     status,
-                    &format!("Command error: {expected}"),
+                    &format!("Command error: {}", expected.trim()),
                     "{}",
                     hint.name
                 );
