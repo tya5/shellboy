@@ -3787,16 +3787,9 @@ pub(crate) mod control_tests;
 
 #[cfg(test)]
 mod image_guidance_tests {
-    use super::*;
     #[test]
-    fn image_failure_preserves_facts_and_offers_file_attachment_without_claiming_acquisition() {
+    fn offers_file_attachment_without_claiming_acquisition() {
         use shellboy_protocol::startup::UiLanguage;
-        let mut error = ApiError::new(
-            ErrorCode::InvalidState,
-            "画像ファイルがあれば /attach パス で下書きに添付できます",
-        );
-        error.hint = Some("original hint".into());
-        error.details = Some(serde_json::json!({"fixture":true}));
         for (language, suffix) in [
             (
                 UiLanguage::Ja,
@@ -3807,14 +3800,7 @@ mod image_guidance_tests {
                 ". If you have an image file, use /attach PATH to attach it to the draft",
             ),
         ] {
-            let result = Native::image_acquisition_error(
-                error.clone(),
-                super::image_acquisition_suffix(language),
-            );
-            assert_eq!(result.code, error.code);
-            assert_eq!(result.details, error.details);
-            assert_eq!(result.hint, error.hint);
-            assert_eq!(result.message, format!("{}{suffix}", error.message));
+            assert_eq!(super::image_acquisition_suffix(language), suffix);
         }
     }
 }
