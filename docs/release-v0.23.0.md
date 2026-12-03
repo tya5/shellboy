@@ -104,10 +104,10 @@ move receipt.
 
 ## Verification
 
-[Hosted CI](https://github.com/tya5/shellboy/actions/runs/47129742996) passed at
-`b2faab6` on Linux, Windows, and both macOS shards. This verifies the source cut
-only. Release candidate CI is pending; release archives, installation, upgrade,
-rollback, and physical-host checks have not been verified.
+[Hosted CI run 47129742996](https://github.com/tya5/shellboy/actions/runs/47129742996)
+verifies only the source at `b2faab6` (Linux, Windows, and both macOS shards).
+It does not verify release archives, installation, upgrade or rollback, or
+physical-host checks.
 
 ## 日本語
 
@@ -202,9 +202,9 @@ Core の配布ワークフローは、各アーカイブに実行ファイルと
 
 ### 検証
 
-`b2faab6` は [ホスト CI](https://github.com/tya5/shellboy/actions/runs/47129742996)（Linux、Windows、
-macOS の両シャード）を通過しました。確認したのはこのソースの基準点です。最終ソース、配布アーカイブ、実機での
-アップグレードや旧版への復元の項目は検証していません。
+[ホスト CI の実行 47129742996](https://github.com/tya5/shellboy/actions/runs/47129742996) が
+検証したのは `b2faab6` のソースのみです（Linux、Windows、macOS の両シャード）。この実行では、
+配布アーカイブ、インストール、アップグレードや旧版への復元、実機での動作は検証していません。
 
 [docs]: https://github.com/tya5/shellboy/blob/b2faab622ca5154f5e2bc08d1bc023b260a8718f/docs/guides/docs.md#L23-L47
 [layers]: https://github.com/tya5/shellboy/blob/b2faab622ca5154f5e2bc08d1bc023b260a8718f/docs/guides/configuration.md#L980-L997
