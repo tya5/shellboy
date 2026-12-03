@@ -655,18 +655,18 @@ async fn turn_instructions(
         return CapturedHead::decode(body, &hash, size.is_some()).map(Some);
     }
     let thread = snapshot.thread.clone();
-    let (mut global, components) = control
+    let launch = control.launch.clone();
+    let (global, components) = control
         .store
         .database
         .call(move |db| {
             Ok((
-                super::layers::scoped_layers(db, None)?,
+                super::layers::capture_globals(db, &launch.layers)?,
                 super::layers::scoped_layers(db, Some(&thread))?,
             ))
         })
         .await
         .map_err(storage_error)?;
-    global.extend(control.launch.layers.iter().cloned());
     let (head, warnings) = control
         .store
         .instructions

@@ -388,7 +388,7 @@ removing a later replacement.
 | Command | Purpose |
 |---|---|
 | `layer add SCOPE --id LAYER [--owner OWNER] (--file PATH \| --text TEXT) [--order N]` | Add a declaration and return its registration ID. |
-| `layer list SCOPE [--limit N] [--cursor TOKEN]` | Page through the effective order (moved global layers, other global layers, launch instruction files, and for a Thread, read-only AGENTS.md and exact-Thread layers), with current source byte counts and fingerprints, not the last request's captured data. Pass `next_cursor` as `--cursor` in the same scope to continue. |
+| `layer list SCOPE [--limit N] [--cursor TOKEN]` | Page through the effective order (moved global layers, launch instruction files, other global layers, and for a Thread, read-only AGENTS.md and exact-Thread layers), with current source byte counts and fingerprints, not the last request's captured data. Pass `next_cursor` as `--cursor` in the same scope to continue. |
 | `layer get SCOPE --id LAYER [--owner OWNER]` | Read one declaration and its current source observation. |
 | `layer update SCOPE --id LAYER [--owner OWNER] (--file PATH \| --text TEXT) [--order N]` | Replace the source and optionally the order. Returns a new registration ID. |
 | `layer remove SCOPE --id LAYER [--owner OWNER] [--registration R]` | Remove that declaration. If supplied, the registration must still match. |
@@ -1334,8 +1334,8 @@ lookup is the same as TUI startup. The process stays part of its caller's shell;
 it does not daemonize and stdin EOF does not stop it.
 
 - Repeat `--instructions FILE` for up to eight absolute UTF-8 paths. Fresh
-  Turns read these files in flag order, after persisted global layers and
-  before project `AGENTS.md`. File limits and warnings match global File layers.
+  Turns read these files in flag order, after the moved legacy prefix and
+  before ordinary global layers. File limits and warnings match global File layers.
 - Repeat `--docs-source NAME=PATH` for named folders. Relative folder paths
   resolve from the startup working directory. Names must be distinct from
   bundled and persisted names and other launch names. Conflicts refuse startup;

@@ -2781,9 +2781,15 @@ async fn launch_inputs_are_read_only_and_disappear_on_restart() {
         let root = root.path();
         let data = root.join("data");
         let config = root.join("config.toml");
+        let moved = root.join("moved.md");
+        let ordinary = root.join("ordinary.md");
+        std::fs::write(&moved, "moved layer witness").unwrap();
+        std::fs::write(&ordinary, "ordinary layer witness").unwrap();
+        let (url, mut provider, proxy) = crate::runtime_features::proxy().await;
         let saved = format!(
-            "# preserved\n[[docs.sources]]\nname = 'saved'\npath = {}\n",
-            toml::Value::String(root.to_str().unwrap().into())
+            "# preserved\ndefault_connection='fixture'\ndefault_model='fixture'\nextra_instructions=[{}]\n[[docs.sources]]\nname='saved'\npath={}\n[connections.fixture]\nbase_url={url:?}\n",
+            toml::Value::String(moved.to_str().unwrap().into()),
+            toml::Value::String(root.to_str().unwrap().into()),
         );
         std::fs::write(&config, &saved).unwrap();
         let file = root.join("instruction.md");
@@ -2829,25 +2835,43 @@ async fn launch_inputs_are_read_only_and_disappear_on_restart() {
             json!(file)
         );
         assert_eq!(status["launch_inputs"]["docs_sources"][0]["name"], "temp");
-        let first = ok(root, &data, &["layer", "list", "--global", "--limit", "1"]).await;
-        let entry = &first["items"][0];
-        assert_eq!(entry["source"]["path"], json!(file));
-        assert_eq!(entry["launch_provided"], true);
-        assert_eq!(entry["read_only"], true);
-        let second = ok(
-            root,
-            &data,
-            &[
-                "layer",
-                "list",
-                "--global",
-                "--cursor",
-                first["next_cursor"].as_str().unwrap(),
-            ],
-        )
-        .await;
-        assert_eq!(second["items"][0]["source"]["path"], json!(missing));
-        assert_eq!(second["items"][0]["skip_reason"], "not_found");
+        ok(root, &data, &[
+            "layer", "add", "--global", "--id", "ordinary", "--owner", "launch",
+            "--file", ordinary.to_str().unwrap(),
+        ]).await;
+        let mut cursor = None;
+        for (path, launched) in [(&moved, false), (&file, true), (&missing, true), (&ordinary, false)] {
+            let mut args = vec!["layer", "list", "--global", "--limit", "1"];
+            if let Some(cursor) = cursor.as_deref() { args.extend(["--cursor", cursor]); }
+            let page = ok(root, &data, &args).await;
+            let entry = &page["items"][0];
+            assert_eq!(entry["source"]["path"], json!(path));
+            assert_eq!(entry["launch_provided"] == true, launched);
+            assert_eq!(entry["read_only"], launched);
+            cursor = page["next_cursor"].as_str().map(str::to_owned);
+        }
+        assert!(cursor.is_none());
+        let created = ok(root, &data, &["thread", "create"]).await;
+        let thread = created["thread_id"].as_str().unwrap();
+        ok(root, &data, &["message", "send", "--thread", thread, "--text", "launch order witness"]).await;
+        let call = provider.recv().await.unwrap();
+        let developer = call.body["input"].as_array().unwrap().iter()
+            .filter(|item| item["role"] == "developer")
+            .filter_map(|item| item["content"][0]["text"].as_str())
+            .collect::<Vec<_>>().join("\n");
+        let positions = ["moved layer witness", "launch instructions", "ordinary layer witness"]
+            .map(|marker| developer.find(marker).unwrap_or_else(|| panic!("missing {marker}: {developer}")));
+        assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
+        call.reply.send((200, crate::runtime_features::answer("done"))).unwrap();
+        let details = ok(root, &data, &["thread", "get", "--thread", thread]).await;
+        let extra = &details["instruction_sources"]["extra"];
+        assert_eq!(extra[1]["path"], json!(file));
+        assert_eq!(extra[1]["launch_provided"], true);
+        assert_eq!(extra[2]["owner"], "launch");
+        assert!(extra[2].get("launch_provided").is_none());
+        assert_eq!(details["instruction_warnings"][0]["path"], json!(missing));
+        assert_eq!(details["instruction_warnings"][0]["reason"], "not_found");
+        assert_eq!(details["instruction_warnings"][0]["launch_provided"], true);
         let (success, docs) = crate::docs_cli::docs(root, &data, &["source", "list"]).await;
         assert!(success, "{docs}");
         assert_eq!(docs["result"]["items"][0]["name"], "saved");
@@ -2880,10 +2904,14 @@ async fn launch_inputs_are_read_only_and_disappear_on_restart() {
         assert!(success, "{docs}");
         assert_eq!(docs["result"]["items"].as_array().unwrap().len(), 1);
         assert_eq!(docs["result"]["items"][0]["name"], "saved");
-        assert_eq!(
-            ok(root, &data, &["layer", "list", "--global"]).await["items"],
-            json!([])
-        );
+        let listed = ok(root, &data, &["layer", "list", "--global"]).await;
+        let retained = listed["items"].as_array().unwrap().iter()
+            .map(|entry| entry["source"]["path"].clone()).collect::<Vec<_>>();
+        assert_eq!(retained, [json!(moved), json!(ordinary)]);
+        let historical = ok(root, &data, &["thread", "get", "--thread", thread]).await;
+        assert_eq!(historical["instruction_sources"], details["instruction_sources"]);
+        assert_eq!(historical["instruction_warnings"], details["instruction_warnings"]);
+        proxy.abort();
         ok(root, &data, &["shutdown"]).await;
         assert!(child.wait().await.unwrap().success());
         assert_eq!(std::fs::read_to_string(config).unwrap(), saved);
