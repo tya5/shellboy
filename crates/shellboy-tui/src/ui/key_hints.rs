@@ -67,7 +67,7 @@ impl Action {
             Self::FollowNotice => "Enter",
             Self::Original => "o",
             Self::Copy => "c",
-            Self::Code => "b",
+            Self::Code => shellboy_tui::markdown::CHOOSE_CODE_KEY,
             Self::CopyBody => "0",
             Self::SelectionBack => "F2/Esc",
             Self::LongCopy => local!(language, "会話の履歴で c", "History c"),

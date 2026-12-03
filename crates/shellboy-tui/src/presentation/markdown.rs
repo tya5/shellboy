@@ -72,6 +72,24 @@ fn source_code_block(text: &str, index: usize, source_complete: bool) -> Option<
         .map(|block| block.text)
 }
 
+use shellboy_protocol::startup::UiLanguage;
+
+pub const CHOOSE_CODE_KEY: &str = "b";
+
+pub fn caption(index: usize, syntax: &str) -> String {
+    caption_in(index, syntax, UiLanguage::En)
+}
+pub fn caption_in(index: usize, syntax: &str, language: UiLanguage) -> String {
+    let sep = crate::text_width::glyphs::separator();
+    let key = CHOOSE_CODE_KEY;
+    let number = index + 1;
+    match (language, syntax.is_empty()) {
+        (UiLanguage::Ja, true) => format!("[{number}] コピー{sep}{key}で番号を選ぶ"),
+        (UiLanguage::Ja, false) => format!("[{number}] コピー{sep}{key}で番号を選ぶ{sep}{syntax}"),
+        (UiLanguage::En, true) => format!("[{number}] Copy{sep}{key} Choose number"),
+        (UiLanguage::En, false) => format!("[{number}] Copy{sep}{key} Choose number{sep}{syntax}"),
+    }
+}
 #[cfg(test)]
 mod code_copy_tests {
     use super::source_code_block;

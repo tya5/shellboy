@@ -22,7 +22,6 @@ mod bell;
 #[cfg_attr(windows, allow(dead_code))]
 pub(crate) mod chrome;
 mod code_copy;
-pub(crate) use code_copy::caption as code_copy_caption;
 pub use code_copy::{CopyBlock, CopyOffer};
 #[cfg_attr(windows, allow(dead_code))]
 use shellboy_tui::terminal_input;
