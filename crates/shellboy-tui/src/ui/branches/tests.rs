@@ -165,7 +165,7 @@ fn prune_opens_the_existing_form_with_the_dry_run_and_the_branch_tip() {
     let (kind, values) = operations
         .open_form_values(&["thread", "before", "dry_run"])
         .expect("form is open");
-    assert_eq!(kind, crate::ui::operations::OpKind::ThreadPrune);
+    assert_eq!(kind, shellboy_tui::operation_kind::OpKind::ThreadPrune);
     assert_eq!(values, ["a", "tip-a", "true"]);
 }
 

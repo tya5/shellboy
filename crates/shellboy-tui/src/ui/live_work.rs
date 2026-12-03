@@ -941,11 +941,11 @@ impl UiState {
                 let operation = match target {
                     LiveWorkTarget::Shell { execution_id, .. } => {
                         context.set_reference(operations::TargetKind::Execution, execution_id);
-                        operations::OpKind::ShellGet
+                        shellboy_tui::operation_kind::OpKind::ShellGet
                     }
                     LiveWorkTarget::Wait { operation_id, .. } => {
                         context.set_reference(operations::TargetKind::Operation, operation_id);
-                        operations::OpKind::OperationGet
+                        shellboy_tui::operation_kind::OpKind::OperationGet
                     }
                 };
                 self.invalidate_management();

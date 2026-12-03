@@ -3,8 +3,10 @@ use super::i18n::local;
 use super::{popup, prev_grapheme, theme};
 use crate::protocol::*;
 use crate::shared::operations::{DefaultOrigin, Effect, FieldId, OperationId};
+use crate::tui_catalogue_text::operation_for;
 use shellboy_protocol::activity::ActivityPhase;
 use shellboy_protocol::startup::UiLanguage;
+use shellboy_tui::operation_kind::OpKind;
 mod client_forms;
 #[path = "../../../../src/tui_form_commands.rs"]
 mod command_builders;
@@ -33,70 +35,6 @@ const STORAGE_CHOICES: &[&str] = &[
     StorageCategory::Index.as_str(),
 ];
 
-// One Rust variant declaration supplies both the enum and its complete list.
-// Form fields/builders remain ordinary typed Rust; this is not a form DSL.
-macro_rules! operation_kinds {
-    ($($name:ident),+ ; $($client:ident),+ $(,)?)=> {
-        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-        pub(super) enum OpKind {$($name),+,$($client),+}
-        impl OpKind {fn catalogue(self)->OperationId {match self {$(Self::$name=>OperationId::$name),+,$(Self::$client=>OperationId::$client),+}} #[cfg(test)] pub const OWNER:&'static [Self]=&[$(Self::$name),+];pub const ALL:&'static [Self]=&[$(Self::$name),+,$(Self::$client),+];}
-    };
-}
-operation_kinds! {
-ThreadList,
-    ThreadGet,
-    ThreadBranches,
-    UsageGet,
-    ThreadCreate,
-    ThreadFork,
-    ThreadDelete,
-    ThreadPrune,
-    ThreadRewind,
-    ThreadArchive,
-    ThreadUnarchive,
-    ThreadTag,
-    ThreadTags,
-    ThreadCwds,
-    ThreadSet,
-    MessageSend,
-    MessageReply,
-    MessageGet,
-    OperationGet,
-    RunGet,
-    RunRetry,
-    RunStop,
-    TurnGet,
-    Wait,
-    HistoryList,
-    HistoryRead,
-    HistorySearch,
-    ShellList,
-    ShellGet,
-    ShellRead,
-    ShellStop,
-    AttachmentAdd,
-    AttachmentList,
-    AttachmentRemove,
-    CompactList,
-    Compact,
-    IndexStatus,
-    IndexBackfill,
-    IndexRetry,
-    IndexRebuild,
-    StorageStatus,
-    StorageCollect,
-    ModelList,
-    HistoryRelations,
-    HistoryWindow,
-    ThreadDeletePreview,
-    Status,
-    MessageCancel,
-    IndexPreview,
-    IndexProbe,
-    IndexShrink,
-    IndexRemove;
-    Exec,ConfigInit,ConfigCheck,DocsList,DocsGet,DocsSearch,RagInit,RagSourceAdd,RagSourceList,RagSourceRemove,RagIndex,RagIngest,RagStatus,RagInspect,RagSearch,RagGet,
-}
 /// Display-field references; not command routing or a public protocol target.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum TargetKind {
@@ -149,18 +87,18 @@ impl Context {
 impl OpKind {
     #[cfg(test)]
     pub fn label(self) -> String {
-        crate::tui_catalogue_text::catalogue_label(self.catalogue(), UiLanguage::Ja)
+        crate::tui_catalogue_text::catalogue_label(operation_for(self), UiLanguage::Ja)
     }
     #[cfg(test)]
     fn wire_name(self) -> String {
-        self.catalogue()
+        operation_for(self)
             .primary_cli()
             .path
             .join(".")
             .replace('-', "_")
     }
     fn label_for(self, language: UiLanguage) -> String {
-        crate::tui_catalogue_text::catalogue_label(self.catalogue(), language)
+        crate::tui_catalogue_text::catalogue_label(operation_for(self), language)
     }
     fn shortcut_for(self, language: UiLanguage) -> Option<&'static str> {
         if self == Self::AttachmentAdd {
@@ -181,7 +119,10 @@ impl OpKind {
         })
     }
     fn cli(self) -> String {
-        format!("shellboy {}", self.catalogue().primary_cli().path.join(" "))
+        format!(
+            "shellboy {}",
+            operation_for(self).primary_cli().path.join(" ")
+        )
     }
     fn shortcut(self) -> Option<&'static str> {
         match self {
@@ -453,7 +394,7 @@ impl Operations {
                         kind.cli(),
                         kind.shortcut_for(self.language).unwrap_or(""),
                         crate::tui_catalogue_text::text_for(
-                            kind.catalogue().meaning_text(),
+                            operation_for(kind).meaning_text(),
                             self.language
                         )
                     )
@@ -520,7 +461,7 @@ impl Operations {
         match &self.form {
             Some(form) if form.client_confirmation.is_some() => Context::Confirmation,
             Some(form) if form.help => Context::Help,
-            Some(form) => Context::Form(form.operation.catalogue().enter_verb(form.effect())),
+            Some(form) => Context::Form(operation_for(form.operation).enter_verb(form.effect())),
             None => Context::Popup,
         }
     }
@@ -769,7 +710,7 @@ impl Operations {
             };
             let verb = crate::tui_catalogue_text::text_for(
                 crate::shared::operations::enter_text(
-                    form.operation.catalogue().enter_verb(form.effect()),
+                    operation_for(form.operation).enter_verb(form.effect()),
                 ),
                 form.language,
             );
@@ -810,7 +751,7 @@ impl Operations {
                 let info_height = body.height.saturating_sub(2).min(3);
                 let info = vec![
                     Line::from(crate::tui_catalogue_text::text_for(
-                        form.operation.catalogue().meaning_text(),
+                        operation_for(form.operation).meaning_text(),
                         form.language,
                     )),
                     Line::from(form.field_hint()),
@@ -945,7 +886,7 @@ impl Operations {
                     let label = format!(
                         "{}{}{}",
                         crate::tui_catalogue_text::text_for(
-                            kind.catalogue().spec().effect.list_marker(),
+                            operation_for(kind).spec().effect.list_marker(),
                             self.language
                         ),
                         kind.label_for(self.language),
@@ -1085,10 +1026,10 @@ impl Form {
             return "Text input source";
         }
         self.metadata_id(field.name)
-            .and_then(|id| self.operation.catalogue().spec().field(id))
+            .and_then(|id| operation_for(self.operation).spec().field(id))
             .map(|field| {
                 crate::tui_catalogue_text::text_for(
-                    field.field.label_text(self.operation.catalogue()),
+                    field.field.label_text(operation_for(self.operation)),
                     self.language,
                 )
             })
@@ -1278,7 +1219,7 @@ mod tests {
         }
         crate::ui::text_width::clear_terminal_width();
         assert_eq!(OpKind::ThreadGet.label(), "会話 | 詳細");
-        assert_eq!(OpKind::ThreadGet.catalogue().label(), "会話 · 詳細");
+        assert_eq!(operation_for(OpKind::ThreadGet).label(), "会話 · 詳細");
     }
 
     #[test]
@@ -1590,7 +1531,7 @@ mod tests {
             assert_eq!(command.name(), name);
             assert_eq!(
                 OperationId::from_owner_command(&command),
-                Some(operation.catalogue()),
+                Some(operation_for(operation)),
                 "form and result must use the same typed operation identity"
             );
             use crate::protocol::CommandRoute;

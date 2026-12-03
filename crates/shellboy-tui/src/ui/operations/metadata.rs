@@ -14,7 +14,7 @@ impl Form {
     #[cfg(test)]
     pub(super) fn verb(&self) -> &'static str {
         text(crate::shared::operations::enter_text(
-            self.operation.catalogue().enter_verb(self.effect()),
+            operation_for(self.operation).enter_verb(self.effect()),
         ))
     }
     fn origin(&self, origin: DefaultOrigin) -> &'static str {
@@ -171,7 +171,7 @@ impl Form {
         use shellboy_protocol::startup::UiLanguage;
         let language = self.language;
         let sep = crate::ui::text_width::glyphs::separator();
-        let id = self.operation.catalogue();
+        let id = operation_for(self.operation);
         let spec = id.spec();
         let mut lines = vec![
             Line::from(text_for(id.meaning_text(), language)),

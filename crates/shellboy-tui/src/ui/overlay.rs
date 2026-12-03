@@ -1060,7 +1060,7 @@ mod tests {
             }),
             Overlay::Details => ui.details = Some(details::Details::new(ui.view(), false)),
             Overlay::Operations => {
-                ui.open_operations(Some(operations::OpKind::ThreadGet));
+                ui.open_operations(Some(shellboy_tui::operation_kind::OpKind::ThreadGet));
             }
             Overlay::Models => {
                 let request = ui.open_models("");
