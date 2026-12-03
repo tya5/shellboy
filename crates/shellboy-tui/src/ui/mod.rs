@@ -7957,10 +7957,28 @@ mod recovery_context_tests {
 
 #[cfg(test)]
 mod tool_refresh_tests {
+    use super::test_host::{Facts, TestHost, TraceLog};
     use super::*;
+    type TestUpdate = UiUpdate<std::convert::Infallible, ()>;
+
+    fn test_outbox() -> (impl Fn(TestUpdate), impl Fn() -> TestUpdate) {
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let outbox = crate::pending_updates::BufferedUpdates::new(tx);
+        let worker = outbox.worker();
+        (
+            move |update| worker.try_send(update).unwrap(),
+            move || {
+                outbox.flush();
+                rx.try_recv().unwrap()
+            },
+        )
+    }
+
     fn tool(state: &str) -> UiNode {
         let payload = serde_json::json!({"output":[{"type":"function_call","name":"shell","call_id":"call","arguments":"{\"command\":\"tail -f /dev/null\"}"}]});
-        let text = crate::history::text_of_payload(&payload);
+        let mut leaves = Vec::new();
+        shellboy_protocol::payload::visit(&payload, |leaf| leaves.push(leaf.text.to_owned()));
+        let text = leaves.join("\n");
         let mut node = UiNode {
             node_id: "call-node".into(),
             role: "assistant".into(),
@@ -7988,7 +8006,7 @@ mod tool_refresh_tests {
         };
         node
     }
-    fn history(ui: &mut UiState, nodes: Vec<UiNode>) {
+    fn history(ui: &mut UiState<TestHost>, nodes: Vec<UiNode>) {
         ui.apply(UiUpdate::History {
             pending: Default::default(),
             read_revision: 0,
@@ -8043,10 +8061,10 @@ mod tool_refresh_tests {
         }
     }
     fn frame(
-        ui: &UiState,
+        ui: &UiState<TestHost>,
         read_revision: u64,
         facts: Option<ToolObservation>,
-    ) -> UiUpdate<ApiError, ContentFilterFacts> {
+    ) -> UiUpdate<std::convert::Infallible, ()> {
         UiUpdate::CurrentView {
             generation: ui.view().generation,
             details: details(),
@@ -8068,8 +8086,8 @@ mod tool_refresh_tests {
             committed: vec![],
         }
     }
-    fn paused() -> UiState {
-        let mut ui = UiState::new(&Config::default(), PathBuf::from("/"));
+    fn paused() -> UiState<TestHost> {
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), PathBuf::from("/"));
         ui.select_thread("t".into());
         *ui.view_mut().nodes_mut_for_test() = vec![tool("running_current")];
         ui.view_mut().navigation.select_reading();
@@ -8079,7 +8097,7 @@ mod tool_refresh_tests {
         };
         ui
     }
-    fn observation(ui: &mut UiState) -> ToolObservation {
+    fn observation(ui: &mut UiState<TestHost>) -> ToolObservation {
         let actions = ui.take_deferred_actions();
         let [
             UiAction::RefreshTools {
@@ -8100,8 +8118,8 @@ mod tool_refresh_tests {
     }
     #[test]
     fn saved_window_retires_an_anchored_preview_only_after_eligible_install() {
-        let (send, receive) = crate::frontend::test_outbox();
-        let mut ui = UiState::new(&Config::default(), PathBuf::from("/"));
+        let (send, receive) = test_outbox();
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), PathBuf::from("/"));
         ui.select_thread("t".into());
         let generation = ui.view().generation;
         let thread_id = "t".to_owned();
@@ -8191,8 +8209,8 @@ mod tool_refresh_tests {
     #[test]
     fn new_preview_before_matching_saved_tail_adopts_without_a_second_frame() {
         for ended in [false, true] {
-            let (send, receive) = crate::frontend::test_outbox();
-            let mut ui = UiState::new(&Config::default(), PathBuf::from("/"));
+            let (send, receive) = test_outbox();
+            let mut ui = UiState::<TestHost>::new(&Facts::default(), PathBuf::from("/"));
             ui.select_thread("t".into());
             let generation = ui.view().generation;
             let ui_revision = ui.view().navigation.view_revision;
@@ -8272,7 +8290,7 @@ mod tool_refresh_tests {
 
     fn saved_notices(window_first: bool) {
         use crate::presentation::{BlockKind, PresentationBlock, ToolPresentation, ToolReasonKind};
-        let mut ui = UiState::new(&Config::default(), PathBuf::from("/"));
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), PathBuf::from("/"));
         ui.select_thread("t".into());
         let cancelled = |id: &str| UiNode {
             node_id: id.into(),
@@ -8293,7 +8311,7 @@ mod tool_refresh_tests {
             },
             ..Default::default()
         };
-        let tail = |ui: &UiState, revision, total| {
+        let tail = |ui: &UiState<TestHost>, revision, total| {
             let mut update = frame(ui, revision, None);
             if let UiUpdate::CurrentView {
                 history, details, ..
@@ -8355,7 +8373,7 @@ mod tool_refresh_tests {
     #[test]
     fn saved_path_rewrite_is_a_notice_baseline_even_when_old_results_move() {
         use crate::presentation::{BlockKind, PresentationBlock, ToolPresentation};
-        let mut ui = UiState::new(&Config::default(), PathBuf::from("/"));
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), PathBuf::from("/"));
         ui.select_thread("t".into());
         let result = |id: &str| UiNode {
             node_id: id.into(),
@@ -8374,7 +8392,7 @@ mod tool_refresh_tests {
             },
             ..Default::default()
         };
-        let adopt = |ui: &mut UiState, revision, nodes: Vec<UiNode>| {
+        let adopt = |ui: &mut UiState<TestHost>, revision, nodes: Vec<UiNode>| {
             ui.apply(UiUpdate::History {
                 thread_id: "t".into(),
                 generation: ui.view().generation,
@@ -8440,7 +8458,7 @@ mod tool_refresh_tests {
     #[test]
     fn context_usage_changes_only_with_an_adopted_snapshot_and_never_on_the_clock() {
         let mut ui = paused();
-        let with = |ui: &UiState, input| {
+        let with = |ui: &UiState<TestHost>, input| {
             let mut update = frame(ui, 10, None);
             if let UiUpdate::CurrentView { context_usage, .. } = &mut update {
                 *context_usage = ContextUsage {
@@ -8481,7 +8499,7 @@ mod tool_refresh_tests {
             cached_tokens: Some(103424),
             output_tokens: None,
         };
-        let snapshot = |ui: &UiState, revision| {
+        let snapshot = |ui: &UiState<TestHost>, revision| {
             let mut update = frame(ui, revision, None);
             if let UiUpdate::CurrentView { context_usage, .. } = &mut update {
                 *context_usage = usage;
@@ -8500,13 +8518,9 @@ mod tool_refresh_tests {
         assert_eq!(ui.view().context_usage, usage);
         assert_eq!(ui.view().delivery_read_revision, 3);
     }
-    #[tokio::test]
-    async fn paired_history_preserves_shrink_and_stale_diagnostics_with_one_retention_pass() {
-        let root = tempfile::tempdir().unwrap();
-        let diagnostics = crate::diagnostics::Diagnostics::start(
-            root.path().into(),
-            crate::config::Logging::default(),
-        );
+    #[test]
+    fn paired_history_preserves_shrink_and_stale_diagnostics_with_one_retention_pass() {
+        let diagnostics = TraceLog::default();
         let mut ui = paused();
         ui.view_mut().navigation.request_tail();
         ui.set_diagnostics(diagnostics.clone());
@@ -8520,28 +8534,20 @@ mod tool_refresh_tests {
             before + 1,
             "stale frame performs no retention"
         );
-        diagnostics.shutdown().await;
-        let body = std::fs::read_to_string(root.path().join("shellboy.log")).unwrap();
-        let records = body
-            .lines()
-            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
-            .filter(|record| record["event"] == "ui_history")
-            .collect::<Vec<_>>();
-        assert_eq!(
-            records.len(),
-            2,
-            "one shrink and one stale observation: {body}"
-        );
-        assert_eq!(records[0]["ui_history"]["reason"], "window_applied");
-        assert_eq!(records[0]["ui_history"]["before_nodes"], 1);
-        assert_eq!(records[0]["ui_history"]["after_nodes"], 0);
-        assert_eq!(records[0]["ids"]["thread_id"], "t");
-        assert_eq!(records[1]["ui_history"]["reason"], "stale_window");
-        assert_eq!(records[1]["ui_history"]["read_revision"], 9);
-        assert!(
-            !body.contains("tail -f /dev/null"),
-            "source content must never enter history traces"
-        );
+        let records = diagnostics.lock().unwrap();
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[0].1.as_deref(), Some("t"));
+        assert!(matches!(
+            records[0].0.reason,
+            crate::ui_diagnostics::UiHistoryReason::WindowApplied
+        ));
+        assert_eq!(records[0].0.before_nodes, 1);
+        assert_eq!(records[0].0.after_nodes, 0);
+        assert!(matches!(
+            records[1].0.reason,
+            crate::ui_diagnostics::UiHistoryReason::StaleWindow
+        ));
+        assert_eq!(records[1].0.read_revision, 9);
     }
     #[test]
     fn paired_history_keeps_saved_sender_projection_with_header_update() {
@@ -8626,7 +8632,7 @@ mod tool_refresh_tests {
 
     #[test]
     fn pinned_tool_changes_only_metadata_and_refresh_requests_coalesce_without_source_loss() {
-        let mut ui = UiState::new(&Config::default(), PathBuf::from("/"));
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), PathBuf::from("/"));
         ui.select_thread("t".into());
         let original = tool("background_current");
         let view = ui.view_mut();

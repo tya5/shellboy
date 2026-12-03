@@ -55,8 +55,6 @@ pub(crate) use saved_events::tests::{
 mod snapshot;
 mod thread_deletion;
 mod update_delivery;
-#[cfg(test)]
-pub(crate) use update_delivery::test_outbox;
 mod view_read;
 use history_reader::{HistoryReader, Reply, WindowReply, WindowRequest};
 use shellboy_tui::pending_updates::{UpdateTarget, update};

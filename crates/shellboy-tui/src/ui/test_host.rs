@@ -11,6 +11,9 @@ use std::{convert::Infallible, future::Future, path::Path};
 
 pub(super) struct TestHost;
 
+pub(super) type TraceLog =
+    std::sync::Arc<std::sync::Mutex<Vec<(crate::ui_diagnostics::UiHistoryTrace, Option<String>)>>>;
+
 #[derive(Clone)]
 pub(super) struct Facts {
     pub(super) language: UiLanguage,
@@ -42,7 +45,7 @@ impl Host for TestHost {
     type ClientOperation = Infallible;
     type ContentFilterFacts = ();
     type Config = Facts;
-    type Diagnostics = ();
+    type Diagnostics = TraceLog;
     type Error = Infallible;
     type FormBuilder = ();
     fn form_definition(
@@ -90,8 +93,7 @@ impl Host for TestHost {
         trace: crate::ui_diagnostics::UiHistoryTrace,
         thread_id: Option<String>,
     ) {
-        let _ = (diagnostics, trace, thread_id);
-        panic!("record_ui_history is not part of these UI-only fixtures")
+        diagnostics.lock().unwrap().push((trace, thread_id));
     }
 
     fn record_terminal_width(diagnostics: &Self::Diagnostics, width: Option<u8>) {
