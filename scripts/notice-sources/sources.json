@@ -30,45 +30,51 @@
     "licenses": [
       "MIT"
     ],
-    "upstream_file": "objc-LICENSE.md",
+    "standard_mit": true,
     "upstream_url": "https://github.com/madsmtm/objc2/blob/d7d2fa23ceaa5e6096c923b081040e5d81b3b9df/LICENSE.md"
   },
   "objc2-app-kit 0.3.2": {
     "licenses": [
       "MIT"
     ],
-    "upstream_file": "objc-LICENSE.md",
+    "repository_owner": "Mads Marquart",
+    "standard_mit": true,
     "upstream_url": "https://github.com/madsmtm/objc2/blob/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md"
   },
   "objc2-core-foundation 0.3.2": {
     "licenses": [
       "MIT"
     ],
-    "upstream_file": "objc-LICENSE.md",
+    "repository_owner": "Mads Marquart",
+    "standard_mit": true,
     "upstream_url": "https://github.com/madsmtm/objc2/blob/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md"
   },
   "objc2-core-graphics 0.3.2": {
     "licenses": [
       "MIT"
     ],
-    "upstream_file": "objc-LICENSE.md",
+    "repository_owner": "Mads Marquart",
+    "standard_mit": true,
     "upstream_url": "https://github.com/madsmtm/objc2/blob/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md"
   },
   "objc2-encode 4.1.0": {
     "licenses": [
       "MIT"
     ],
-    "upstream_file": "objc-LICENSE.md",
+    "standard_mit": true,
     "upstream_url": "https://github.com/madsmtm/objc2/blob/8d214f5477365ffcbcbb7de058c86ed9a518efb7/LICENSE.md"
   },
   "objc2-foundation 0.3.2": {
     "licenses": [
       "MIT"
     ],
-    "upstream_file": "objc-LICENSE.md",
+    "repository_owner": "Mads Marquart",
+    "standard_mit": true,
     "upstream_url": "https://github.com/madsmtm/objc2/blob/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md"
   },
   "ryu 1.0.23": {
+    "copyright_file": "src/f2s.rs",
+    "copyright_line": "Copyright 2018 Ulf Adams",
     "licenses": [
       "Apache-2.0"
     ],
@@ -82,6 +88,8 @@
     "upstream_url": "https://github.com/asg017/sqlite-vec/blob/e9f598abfa0c06b328d8fe5da9c3760cce74be10/LICENSE-MIT"
   },
   "sync_wrapper 1.0.2": {
+    "copyright_file": "src/lib.rs",
+    "copyright_line": "Copyright 2020 Actyx AG",
     "licenses": [
       "Apache-2.0"
     ],

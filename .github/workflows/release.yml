@@ -274,20 +274,18 @@ jobs:
         run: |
           [[ -n "$SELECTED_SHA" && "$(git rev-parse HEAD)" == "$SELECTED_SHA" ]]
           python - <<'PY'
-          import hashlib, os
+          import hashlib, os, sys
           from pathlib import Path
+          sys.path.insert(0, 'scripts')
+          from release_candidate import expected_files
+
           tag = os.environ['RELEASE_TAG']
-          expected = {
-              f'shellboy-{tag}-x86_64-pc-windows-msvc.zip',
-              f'shellboy-{tag}-aarch64-apple-darwin.tar.gz',
-              f'shellboy-{tag}-x86_64-unknown-linux-gnu.tar.gz',
-          }
+          expected = expected_files(tag)
           # Bind each installer to the archives from this exact release.
           for name in ('install.sh', 'install.ps1'):
               source = Path(name).read_text(encoding='utf-8')
               assert source.count('__SHELLBOY_RELEASE_VERSION__') == 1
               Path('dist', name).write_text(source.replace('__SHELLBOY_RELEASE_VERSION__', tag), encoding='utf-8')
-              expected.add(name)
           files = sorted(Path('dist').iterdir())
           assert {path.name for path in files} == expected, 'Incomplete or unexpected release assets'
           lines = [f'{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n' for path in files]
