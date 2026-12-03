@@ -1,12 +1,12 @@
 //! Terminal resources shared by startup and the interactive screen.
 use crate::{terminal_guard::TerminalGuard, terminal_input, terminal_links, text_width};
 use crossterm::{
-    event::{EnableBracketedPaste, EnableMouseCapture},
+    event::{DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture},
     execute,
     terminal::{self, EnterAlternateScreen},
 };
 use ratatui::Terminal;
-use std::io;
+use std::io::{self, Write};
 
 pub struct Session {
     pub terminal: Terminal<terminal_links::HyperlinkBackend<io::Stdout>>,
@@ -51,4 +51,36 @@ impl Session {
             capabilities,
         })
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UiExitReason {
+    Normal,
+    Forced,
+}
+
+pub fn write_requests(
+    output: &mut impl Write,
+    requests: impl IntoIterator<Item = Vec<u8>>,
+) -> io::Result<()> {
+    for bytes in requests {
+        output.write_all(&bytes)?;
+        output.flush()?;
+    }
+    Ok(())
+}
+
+pub fn set_mouse_capture(output: &mut impl Write, enabled: bool) -> io::Result<()> {
+    if enabled {
+        execute!(output, EnableMouseCapture)
+    } else {
+        execute!(output, DisableMouseCapture)
+    }
+}
+
+pub fn output_closed(error: &io::Error) -> bool {
+    let closed = error.kind() == io::ErrorKind::BrokenPipe;
+    #[cfg(unix)]
+    let closed = closed || error.raw_os_error() == Some(libc::EIO);
+    closed
 }
