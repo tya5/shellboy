@@ -39,6 +39,7 @@ pub mod text_width;
 pub mod thread_patch;
 #[path = "presentation/time_text.rs"]
 pub mod time_text;
+pub mod ui_action;
 #[path = "frontend/ui_diagnostics.rs"]
 pub mod ui_diagnostics;
 
