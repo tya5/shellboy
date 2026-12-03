@@ -446,28 +446,56 @@ pub(crate) struct GlobalArgument {
     pub spelling: &'static str,
     pub label: &'static str,
     pub meaning: &'static str,
+    english: (&'static str, &'static str),
+}
+impl GlobalArgument {
+    pub(crate) fn localized(
+        self,
+        language: crate::shared::startup::UiLanguage,
+    ) -> (&'static str, &'static str) {
+        match language {
+            crate::shared::startup::UiLanguage::Ja => (self.label, self.meaning),
+            crate::shared::startup::UiLanguage::En => self.english,
+        }
+    }
 }
 pub(crate) const GLOBAL_ARGUMENTS: &[GlobalArgument] = &[
     GlobalArgument {
         spelling: "--data-dir",
         label: "所有者のデータパス",
         meaning: "CLI指定、環境変数、TOML、OS既定の優先順です。TUIの所有者操作は現在の所有者へ固定されます。",
+        english: (
+            "Owner data path",
+            "CLI, environment, TOML, then OS default. TUI owner operations use the running owner.",
+        ),
     },
     GlobalArgument {
         spelling: "--config",
         label: "設定ファイル",
         meaning: "CLI指定がOS既定より優先されます。config checkはそのファイルの既定接続を確認し、実行中の所有者設定は再起動時に反映します。",
+        english: (
+            "Configuration file",
+            "CLI takes precedence over the OS default. config check inspects that file's default connection; owner settings change on restart.",
+        ),
     },
     GlobalArgument {
         spelling: "--operation-id",
         label: "この要求のoperation ID",
         meaning: "所有者操作の再送または照会要求の識別子です。execと独立config/docs/RAGでは使用できません。operation getの照会対象は--operationです。",
+        english: (
+            "This request's operation ID",
+            "Identifies an owner-operation resend or lookup. Not available for exec or standalone config/docs/RAG; operation get uses --operation for its target.",
+        ),
     },
 ];
 pub(crate) const RAG_DB_ARGUMENT: GlobalArgument = GlobalArgument {
     spelling: "--db",
     label: "独立RAGデータベース",
     meaning: "明示パス、未指定は解決済みDATA_DIR/rag.dbです。所有者の会話DBとは別です。",
+    english: (
+        "Independent RAG database",
+        "An explicit path, or resolved DATA_DIR/rag.db when omitted. This is separate from the owner's conversation database.",
+    ),
 };
 
 pub(crate) const DEFAULT_SETTLEMENT_STATES: &str = "completed recovery_wait failed stopped";
