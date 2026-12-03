@@ -629,7 +629,7 @@ fn run_tui(cli: Cli, runtime: tokio::runtime::Runtime) -> ExitCode {
         .await;
         let _ = send.try_send(result);
     });
-    let ready = shellboy::ui::startup::wait_with_termination(
+    let ready = shellboy::startup::terminal::wait_with_termination(
         &mut session,
         &stages,
         &pending,
@@ -655,7 +655,7 @@ fn run_tui(cli: Cli, runtime: tokio::runtime::Runtime) -> ExitCode {
             drop(session);
             cancel.cancel();
             let _ = runtime.block_on(initializer);
-            eprintln!("{}", shellboy::ui::startup::terminal_error(error));
+            eprintln!("{}", shellboy::startup::terminal::terminal_error(error));
             runtime.shutdown_background();
             return ExitCode::FAILURE;
         }
@@ -683,7 +683,7 @@ fn run_tui(cli: Cli, runtime: tokio::runtime::Runtime) -> ExitCode {
         &terminal_result,
         Ok(shellboy_tui::terminal_session::UiExitReason::Forced)
     ) {
-        eprintln!("{}", shellboy::ui::startup::forced_exit_notice());
+        eprintln!("{}", shellboy::startup::terminal::forced_exit_notice());
         std::process::exit(1);
     }
     if terminal_result.is_err() {
@@ -693,18 +693,18 @@ fn run_tui(cli: Cli, runtime: tokio::runtime::Runtime) -> ExitCode {
     let result = runtime.block_on(bridge);
     termination.complete();
     if let Err(error) = terminal_result {
-        eprintln!("{}", shellboy::ui::startup::terminal_error(error));
+        eprintln!("{}", shellboy::startup::terminal::terminal_error(error));
         runtime.shutdown_background();
         return ExitCode::FAILURE;
     }
     let exit_code = match result {
         Ok(Ok(())) => ExitCode::SUCCESS,
         Ok(Err(error)) => {
-            eprintln!("{}", shellboy::ui::startup::shutdown_error(error));
+            eprintln!("{}", shellboy::startup::terminal::shutdown_error(error));
             ExitCode::FAILURE
         }
         Err(_) => {
-            eprintln!("{}", shellboy::ui::startup::runtime_adapter_failed());
+            eprintln!("{}", shellboy::startup::terminal::runtime_adapter_failed());
             ExitCode::FAILURE
         }
     };
