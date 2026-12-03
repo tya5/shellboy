@@ -422,7 +422,8 @@ mod tests {
         let expected = DraftSnapshot {
             cursor: 2,
             literal_paste: true,
-            ..part.clone()
+            text: part.text.clone(),
+            ..combined.clone()
         };
         assert!(expecting_draft_validation(
             expected,
@@ -455,7 +456,10 @@ mod tests {
         };
         let expected = DraftSnapshot {
             literal_paste: true,
-            ..first.clone()
+            text: first.text.clone(),
+            cursor: first.cursor,
+            folds: first.folds.clone(),
+            ..combined.clone()
         };
         assert!(expecting_draft_validation(
             expected,
