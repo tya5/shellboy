@@ -10,19 +10,22 @@ struct PendingSave {
     follow: bool,
     notified: bool,
 }
-pub(super) struct DraftSaver {
+pub(super) struct DraftSaver<H: Host> {
     backlog: HashMap<String, PendingSave>,
     sender: mpsc::Sender<Snapshot>,
-    worker: tokio::task::JoinHandle<Result<(), ApiError>>,
+    worker: tokio::task::JoinHandle<Result<(), H::Error>>,
     language: UiLanguage,
     // Stop pumping a dead worker; each retained Thread is warned once.
     closed: bool,
 }
-impl DraftSaver {
+impl<H: Host + 'static> DraftSaver<H>
+where
+    H::Error: Clone + Send + 'static,
+{
     pub(super) fn new(
-        owner: crate::tui_host::SelectedOwner<'_>,
+        owner: shellboy_tui::selected_history::Owner<'_, H>,
         language: UiLanguage,
-        results: mpsc::Sender<BackgroundResult>,
+        results: mpsc::Sender<BackgroundResult<H::Error>>,
         disconnected: Arc<std::sync::atomic::AtomicBool>,
     ) -> Self {
         use std::sync::atomic::Ordering;
@@ -30,7 +33,7 @@ impl DraftSaver {
         let instance = owner.instance.to_owned();
         let (sender, mut receiver) = mpsc::channel::<Snapshot>(32);
         let worker = tokio::spawn(async move {
-            let owner = crate::tui_host::SelectedOwner::new(&data_dir, &instance);
+            let owner = shellboy_tui::selected_history::Owner::<H>::new(&data_dir, &instance);
             let mut failure = None;
             while let Some((thread, draft, anchor, follow)) = receiver.recv().await {
                 let stamp = (draft.draft_id.clone(), draft.revision, draft.cursor);
@@ -39,32 +42,23 @@ impl DraftSaver {
                     .clone()
                     .map(|source| (draft.draft_id.clone(), source));
                 let result = if disconnected.load(Ordering::Acquire) {
-                    Err(ApiError::new(
+                    Err(H::error(
                         ErrorCode::AppNotRunning,
                         "Composer is disconnected; draft kept",
                     ))
                 } else {
-                    Native::save_draft(owner, thread.clone(), draft, anchor.clone(), follow).await
+                    H::save_draft(owner, thread.clone(), draft, anchor.clone(), follow).await
                 };
                 match &result {
                     Ok(_) => {}
                     // A committed send already consumed this snapshot. Do not
                     // resurrect it, report a save failure, or clear anchor refusals.
-                    Err(error)
-                        if error.code == ErrorCode::OperationConflict
-                            && error
-                                .details
-                                .as_ref()
-                                .and_then(|details| details["reason"].as_str())
-                                == Some("draft_revision_submitted") =>
-                    {
-                        continue;
-                    }
+                    Err(error) if H::draft_save_consumed(error) => continue,
                     // A non-live Thread cannot own a saved draft. Its typed
                     // refusal still reaches the interactive client.
-                    Err(error) if error.code == ErrorCode::TargetUnavailable => {}
+                    Err(error) if H::error_code(error) == ErrorCode::TargetUnavailable => {}
                     Err(error) => {
-                        if Native::compose_transport_error(error) {
+                        if H::compose_transport_error(error) {
                             disconnected.store(true, Ordering::Release);
                         }
                         failure = Some(error.clone());
@@ -183,10 +177,10 @@ impl DraftSaver {
     }
     // Pump persistence on every frontend turn; only its failure projection waits
     // for the main producer's reserved UI capacity.
-    pub(super) fn pump_delivery(
+    pub(super) fn pump_delivery<F: Send>(
         &mut self,
         failure: &mut Option<String>,
-        updates: &BufferedUpdates<ApiError, ContentFilterFacts>,
+        updates: &BufferedUpdates<H::Error, F>,
     ) {
         if failure.is_none() {
             *failure = self.pump();
@@ -211,7 +205,7 @@ impl DraftSaver {
     pub(super) fn forget_threads(&mut self, deleted: &HashSet<String>) {
         self.backlog.retain(|thread, _| !deleted.contains(thread));
     }
-    pub(super) async fn finish(self) -> tokio::task::JoinHandle<Result<(), ApiError>> {
+    pub(super) async fn finish(self) -> tokio::task::JoinHandle<Result<(), H::Error>> {
         for (
             thread,
             PendingSave {
@@ -319,7 +313,8 @@ mod tests {
                     ));
                 }
                 let (tx, rx) = std::sync::mpsc::sync_channel(1);
-                tx.send(UiUpdate::RecoveryBell).unwrap();
+                tx.send(UiUpdate::<ApiError, ContentFilterFacts>::RecoveryBell)
+                    .unwrap();
                 let updates = BufferedUpdates::new(tx);
                 for revision in 0..512 {
                     assert!(
@@ -637,7 +632,8 @@ mod tests {
         let (_root, owner, control, server) = crate::tui_runner::control_tests::fixture().await;
         let (results, _incoming) = mpsc::channel(1);
         let (tx, _rx) = std::sync::mpsc::sync_channel(1);
-        tx.send(UiUpdate::RecoveryBell).unwrap();
+        tx.send(UiUpdate::<ApiError, ContentFilterFacts>::RecoveryBell)
+            .unwrap();
         let updates = BufferedUpdates::new(tx);
         // Receipt is deliberately critical; no raw UI or outbox capacity is freed.
         for revision in 0..512 {
@@ -719,7 +715,8 @@ mod tests {
             .await
             .unwrap();
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
-        tx.send(UiUpdate::RecoveryBell).unwrap();
+        tx.send(UiUpdate::<ApiError, ContentFilterFacts>::RecoveryBell)
+            .unwrap();
         let updates = BufferedUpdates::new(tx);
         assert!(saver.enqueue(
             "thread".into(),

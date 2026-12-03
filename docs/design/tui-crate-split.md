@@ -21,6 +21,7 @@ The client scheduler owns timing, worker admission, cancellation, and update del
 | `capture_clipboard_png` | Core clipboard and bounded presentation work | Borrowed composition-owned clipboard, timeout and cancellation token | Encoded PNG or native error; the scheduler retains its clipboard worker permit. |
 | `copy_clipboard` | Core clipboard | Borrowed composition-owned clipboard, text, backend choice, size bound, timeout and cancellation token | `None` for native copy, `Some(bytes)` for the existing terminal request, or native error. |
 | `save_draft` | Core draft persistence | Selected endpoint, Thread ID, owned draft, anchor and follow-tail bit | Accepted flag and optional typed anchor refusal, or native error; checks the restored-source fence. |
+| `draft_save_consumed` | Core draft receipt policy | Borrowed native save error | Whether a committed send consumed this exact draft revision, so autosave neither resurrects it nor replaces its refusal. |
 | `upload_draft_image` | Core pin transport | Selected endpoint, draft ID and encoded image bytes | Existing attachment on commit, or native error; preserves begin/append/commit. |
 | `release_draft_image` | Core pin transport | Selected endpoint, draft and attachment IDs | Release result, or native error. |
 | `copy_choices` | Core canonical copy reader | Selected endpoint, language and node ID | Existing bounded `CopyOffer` or native error. |

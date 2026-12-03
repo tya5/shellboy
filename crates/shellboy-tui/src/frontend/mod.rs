@@ -258,7 +258,7 @@ enum UnknownCompose {
     },
 }
 
-enum BackgroundResult {
+enum BackgroundResult<E = ApiError> {
     DraftIndexPause(Result<Option<crate::index::PauseReason>, ApiError>),
     ProgramStatus {
         epoch: u64,
@@ -294,7 +294,7 @@ enum BackgroundResult {
         stamp: (String, u64, usize),
         anchor: ViewAnchor,
         follow: bool,
-        result: Result<(bool, Option<shellboy_protocol::draft::DraftAnchorRefusal>), ApiError>,
+        result: Result<(bool, Option<shellboy_protocol::draft::DraftAnchorRefusal>), E>,
     },
     Refreshed {
         thread_id: String,
