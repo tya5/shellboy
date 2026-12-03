@@ -96,9 +96,9 @@ impl Browser {
             }
             let shell = facts.work.as_ref().and_then(|work| {
                 work.rows.iter().find_map(|row| match &row.target {
-                    crate::ui::live_work::LiveWorkTarget::Shell { execution_id, .. } => {
-                        Some(execution_id.clone())
-                    }
+                    shellboy_tui::live_work_model::LiveWorkTarget::Shell {
+                        execution_id, ..
+                    } => Some(execution_id.clone()),
                     _ => None,
                 })
             });
@@ -1186,7 +1186,7 @@ mod watch_tests {
         execution: &str,
         at: std::time::Instant,
     ) -> shellboy_tui::watch::PreparedWatchDetail {
-        use crate::ui::live_work::{LiveWorkRow, LiveWorkSnapshot, LiveWorkTarget};
+        use shellboy_tui::live_work_model::{LiveWorkRow, LiveWorkSnapshot, LiveWorkTarget};
         use shellboy_tui::watch::WatchDetail;
         WatchDetail {
             thread_id: thread.into(),

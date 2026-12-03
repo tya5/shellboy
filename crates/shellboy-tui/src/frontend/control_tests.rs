@@ -538,7 +538,7 @@ async fn running_composes_typed_wait_targets_without_the_shell_bundle() {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     use crate::shared::startup::UiLanguage::Ja;
-    use crate::ui::live_work::{LiveWorkTarget, WaitTarget};
+    use shellboy_tui::live_work_model::{LiveWorkTarget, WaitTarget};
 
     let (_root, owner, control) = unbound_fixture("ja").await;
     owner.db.call(|db| {

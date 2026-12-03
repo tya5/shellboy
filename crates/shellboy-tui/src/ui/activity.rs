@@ -74,9 +74,10 @@ impl ActivityView {
                 .into_iter()
                 .map(opt_string_bytes)
                 .sum::<usize>()
-                    + s.live_work
-                        .as_ref()
-                        .map_or(0, super::live_work::LiveWorkSnapshot::retained_bytes)
+                    + s.live_work.as_ref().map_or(
+                        0,
+                        shellboy_tui::live_work_model::LiveWorkSnapshot::retained_bytes,
+                    )
                     + s.automatic_compaction
                         .as_ref()
                         .map_or(0, |c| c.started_at.capacity())

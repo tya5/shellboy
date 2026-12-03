@@ -278,7 +278,7 @@ mod tests {
                         generation: 1,
                         revision,
                         execution_id: "e".into(),
-                        result: Ok(crate::ui::live_work::LiveOutputPreview {
+                        result: Ok(shellboy_tui::selected_preview::LiveOutputPreview {
                             stdout: revision.to_string(),
                             stderr: String::new(),
                             decode_uncertain: false,

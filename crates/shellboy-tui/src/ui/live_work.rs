@@ -171,9 +171,7 @@ impl<'a> WorkMessage<'a> {
     }
 }
 
-pub use shellboy_tui::live_work_model::{
-    LiveWorkRow, LiveWorkSnapshot, LiveWorkTarget, WaitInfo, WaitTarget,
-};
+use shellboy_tui::live_work_model::{LiveWorkRow, LiveWorkSnapshot, LiveWorkTarget, WaitTarget};
 
 fn counts_text(snapshot: &LiveWorkSnapshot, language: UiLanguage) -> String {
     if !snapshot.counts_capped {
@@ -207,7 +205,7 @@ fn more_text(count: u64, capped: bool, language: UiLanguage) -> String {
         UiLanguage::Ja => format!("他{count}件以上"),
     }
 }
-pub use shellboy_tui::selected_preview::LiveOutputPreview;
+use shellboy_tui::selected_preview::LiveOutputPreview;
 #[derive(Debug, Default)]
 pub(super) struct LiveWorkView {
     language: UiLanguage,
@@ -992,6 +990,7 @@ impl UiState {
 
 #[cfg(test)]
 mod tests {
+    use shellboy_tui::live_work_model::WaitInfo;
     fn japanese_view() -> LiveWorkView {
         let mut view = LiveWorkView::default();
         view.set_language(UiLanguage::Ja);

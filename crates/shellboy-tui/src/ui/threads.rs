@@ -6759,8 +6759,8 @@ mod watch_integration_tests {
     }
     #[test]
     fn narrow_watch_keeps_state_and_age_when_title_or_command_is_long() {
-        use super::super::live_work::{LiveWorkRow, LiveWorkSnapshot, LiveWorkTarget};
         use shellboy_protocol::activity::ActivityPhase;
+        use shellboy_tui::live_work_model::{LiveWorkRow, LiveWorkSnapshot, LiveWorkTarget};
         use shellboy_tui::watch::{WatchAge, WatchAgeOrigin};
         for width in [80, 140] {
             for phase in [ActivityPhase::Recovery, ActivityPhase::Background] {
