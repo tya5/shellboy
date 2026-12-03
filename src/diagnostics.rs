@@ -4,6 +4,7 @@
 //! parameter names are bounded and sanitized before admission.
 use crate::config::Logging;
 use serde::Serialize;
+use shellboy_tui::ui_diagnostics::{UiHistoryReason, UiHistoryTrace};
 #[cfg(test)]
 use shellboy_tui::ui_update::UiUpdate;
 use std::{
@@ -61,29 +62,6 @@ pub enum DiagnosticEvent {
     UiTerminalWidthMismatch,
 }
 
-/// Fixed frontend observations; never accepts history or shell content.
-#[derive(Debug, Default, Clone, Copy, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum UiHistoryReason {
-    #[default]
-    WindowApplied,
-    StaleWindow,
-    UserFollow,
-    BodyEviction,
-}
-/// Ephemeral presentation identities and counts on the existing bounded queue.
-#[derive(Debug, Default, Clone, Copy, Serialize)]
-pub struct UiHistoryTrace {
-    pub reason: UiHistoryReason,
-    pub generation: u64,
-    pub view_revision: u64,
-    pub read_revision: u64,
-    pub before_nodes: u64,
-    pub after_nodes: u64,
-    pub evicted_bodies: u64,
-    pub follow_before: bool,
-    pub follow_after: bool,
-}
 pub(crate) const USAGE_SLOW_THRESHOLD: std::time::Duration = std::time::Duration::from_millis(100);
 #[derive(Debug, Default, Clone, Copy, Serialize)]
 #[serde(rename_all = "snake_case")]

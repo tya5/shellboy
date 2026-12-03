@@ -107,8 +107,8 @@ impl UiState {
         }
         if self.active == input_owner && self.view().navigation.follow() != follow_before {
             let view = self.view();
-            self.trace_history(crate::diagnostics::UiHistoryTrace {
-                reason: crate::diagnostics::UiHistoryReason::UserFollow,
+            self.trace_history(shellboy_tui::ui_diagnostics::UiHistoryTrace {
+                reason: shellboy_tui::ui_diagnostics::UiHistoryReason::UserFollow,
                 generation: view.generation,
                 view_revision: view.navigation.view_revision,
                 read_revision: view.delivery_read_revision,

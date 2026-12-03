@@ -670,7 +670,7 @@ impl UiState {
     pub fn set_diagnostics(&mut self, diagnostics: crate::diagnostics::Diagnostics) {
         self.diagnostics = Some(diagnostics);
     }
-    fn trace_history(&self, trace: crate::diagnostics::UiHistoryTrace) {
+    fn trace_history(&self, trace: shellboy_tui::ui_diagnostics::UiHistoryTrace) {
         if let Some(diagnostics) = &self.diagnostics {
             diagnostics.record_ui_history(
                 trace,
@@ -1037,7 +1037,7 @@ impl UiState {
     fn history_trace_before(
         &self,
         update: &UiUpdate<ApiError, ContentFilterFacts>,
-    ) -> Option<(String, crate::diagnostics::UiHistoryTrace)> {
+    ) -> Option<(String, shellboy_tui::ui_diagnostics::UiHistoryTrace)> {
         let (thread, generation, read_revision) = match update {
             UiUpdate::History {
                 thread_id,
@@ -1059,11 +1059,11 @@ impl UiState {
             .find(|view| view.matches(thread, generation))?;
         Some((
             thread.clone(),
-            crate::diagnostics::UiHistoryTrace {
+            shellboy_tui::ui_diagnostics::UiHistoryTrace {
                 reason: if read_revision < view.delivery_read_revision {
-                    crate::diagnostics::UiHistoryReason::StaleWindow
+                    shellboy_tui::ui_diagnostics::UiHistoryReason::StaleWindow
                 } else {
-                    crate::diagnostics::UiHistoryReason::WindowApplied
+                    shellboy_tui::ui_diagnostics::UiHistoryReason::WindowApplied
                 },
                 generation,
                 view_revision: view.navigation.view_revision,
@@ -1074,7 +1074,10 @@ impl UiState {
             },
         ))
     }
-    fn record_history_trace(&self, trace: Option<(String, crate::diagnostics::UiHistoryTrace)>) {
+    fn record_history_trace(
+        &self,
+        trace: Option<(String, shellboy_tui::ui_diagnostics::UiHistoryTrace)>,
+    ) {
         if let Some((thread, mut trace)) = trace
             && let Some(view) = self
                 .views
@@ -5131,8 +5134,8 @@ cursor: None,
         view.trim_page_edges(&working, &mut retained, budget);
         if evicted_bodies > 0 {
             let view = self.view();
-            self.trace_history(crate::diagnostics::UiHistoryTrace {
-                reason: crate::diagnostics::UiHistoryReason::BodyEviction,
+            self.trace_history(shellboy_tui::ui_diagnostics::UiHistoryTrace {
+                reason: shellboy_tui::ui_diagnostics::UiHistoryReason::BodyEviction,
                 generation: view.generation,
                 view_revision: view.navigation.view_revision,
                 read_revision: view.delivery_read_revision,
