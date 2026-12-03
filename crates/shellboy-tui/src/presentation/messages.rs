@@ -1,6 +1,6 @@
 //! Typed, display-only sentences. None of this provenance is serialized.
 use super::rows::RowKind;
-use crate::shared::startup::UiLanguage;
+use shellboy_protocol::startup::UiLanguage;
 
 // Language-independent provenance tokens; copy uses the one shared UI macro.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,93 +63,93 @@ impl Text {
     pub fn render(self, language: UiLanguage) -> &'static str {
         match self {
             Self::ReasoningExpanded => {
-                crate::ui::i18n::local!(language, "▸ 推論（展開中）", "▸ Reasoning (expanded)")
+                crate::i18n::local!(language, "▸ 推論（展開中）", "▸ Reasoning (expanded)")
             }
-            Self::ContextTrim => crate::ui::i18n::local!(
+            Self::ContextTrim => crate::i18n::local!(
                 language,
                 "入力範囲を縮小（原文は保持）",
                 "Input scope reduced (original retained)"
             ),
-            Self::MetadataLimited => crate::ui::text_width::glyphs::localized!(
+            Self::MetadataLimited => crate::text_width::glyphs::localized!(
                 language,
                 "表示情報を制限 · 完全な情報はF6 原文",
                 "表示情報を制限 | 完全な情報はF6 原文",
                 "Display details limited · F6 Original for complete facts",
                 "Display details limited | F6 Original for complete facts"
             ),
-            Self::NoticeSourceUnavailable => crate::ui::i18n::local!(
+            Self::NoticeSourceUnavailable => crate::i18n::local!(
                 language,
                 "元の結果を参照できません",
                 "Source result is unavailable"
             ),
-            Self::NoticeCallUnavailable => crate::ui::i18n::local!(
+            Self::NoticeCallUnavailable => crate::i18n::local!(
                 language,
                 "呼出し情報を参照できません",
                 "Call information is unavailable"
             ),
             Self::NoticeCommandUnrecorded => {
-                crate::ui::i18n::local!(language, "コマンド未記録", "Command not recorded")
+                crate::i18n::local!(language, "コマンド未記録", "Command not recorded")
             }
-            Self::NoticeDeletedThread => crate::ui::i18n::local!(
+            Self::NoticeDeletedThread => crate::i18n::local!(
                 language,
                 "参照先の会話は削除済み",
                 "Referenced conversation was deleted"
             ),
-            Self::NoticeThreadUnavailable => crate::ui::i18n::local!(
+            Self::NoticeThreadUnavailable => crate::i18n::local!(
                 language,
                 "参照先の会話を取得できません",
                 "Referenced conversation is unavailable"
             ),
-            Self::NoticeUntitled => crate::ui::i18n::local!(language, "無題", "Untitled"),
-            Self::User => crate::ui::i18n::local!(language, "あなた", "You"),
-            Self::Reasoning => crate::ui::i18n::local!(language, "推論", "Reasoning"),
-            Self::ToolResult => crate::ui::i18n::local!(language, "実行結果", "Execution result"),
-            Self::Event => crate::ui::i18n::local!(language, "状態変更", "State change"),
+            Self::NoticeUntitled => crate::i18n::local!(language, "無題", "Untitled"),
+            Self::User => crate::i18n::local!(language, "あなた", "You"),
+            Self::Reasoning => crate::i18n::local!(language, "推論", "Reasoning"),
+            Self::ToolResult => crate::i18n::local!(language, "実行結果", "Execution result"),
+            Self::Event => crate::i18n::local!(language, "状態変更", "State change"),
             Self::ReviewChange => {
-                crate::ui::i18n::local!(language, "変更内容を確認", "Review the change")
+                crate::i18n::local!(language, "変更内容を確認", "Review the change")
             }
-            Self::History => crate::ui::i18n::local!(language, "履歴", "History"),
-            Self::Summary => crate::ui::i18n::local!(language, "要約", "Summary"),
-            Self::Spill => crate::ui::i18n::local!(language, "原文参照", "Original reference"),
-            Self::Interrupted => crate::ui::i18n::local!(
+            Self::History => crate::i18n::local!(language, "履歴", "History"),
+            Self::Summary => crate::i18n::local!(language, "要約", "Summary"),
+            Self::Spill => crate::i18n::local!(language, "原文参照", "Original reference"),
+            Self::Interrupted => crate::i18n::local!(
                 language,
                 "前回処理の中断情報",
                 "Previous work was interrupted"
             ),
-            Self::Uncached => crate::ui::text_width::glyphs::localized!(
+            Self::Uncached => crate::text_width::glyphs::localized!(
                 language,
                 "本文未キャッシュ · 詳細から原文を取得",
                 "本文未キャッシュ | 詳細から原文を取得",
                 "Body not cached · Open details to load the original",
                 "Body not cached | Open details to load the original"
             ),
-            Self::Details => crate::ui::i18n::local!(
+            Self::Details => crate::i18n::local!(
                 language,
                 "詳細で内容・参照を確認",
                 "Review content and references in details"
             ),
-            Self::Collapsed => crate::ui::text_width::glyphs::localized!(
+            Self::Collapsed => crate::text_width::glyphs::localized!(
                 language,
                 "… 本文を折りたたみ · Enterで開く",
                 ". 本文を折りたたみ | Enterで開く",
                 "… Body collapsed · Enter to open",
                 ". Body collapsed | Enter to open"
             ),
-            Self::StreamGap => crate::ui::text_width::glyphs::localized!(
+            Self::StreamGap => crate::text_width::glyphs::localized!(
                 language,
                 "途中表示の更新欠落を検出。確定本文の保存後に再取得 · F6 詳細",
                 "途中表示の更新欠落を検出。確定本文の保存後に再取得 | F6 詳細",
                 "Live updates were missed. Reload after the final body is saved · F6 Details",
                 "Live updates were missed. Reload after the final body is saved | F6 Details"
             ),
-            Self::UnknownExtent => crate::ui::text_width::glyphs::localized!(
+            Self::UnknownExtent => crate::text_width::glyphs::localized!(
                 language,
                 "出力の表示範囲・省略量は未確認 · F6 詳細",
                 "出力の表示範囲・省略量は未確認 | F6 詳細",
                 "Output extent and omitted amount are unknown · F6 Details",
                 "Output extent and omitted amount are unknown | F6 Details"
             ),
-            Self::CommandPreview => crate::ui::text_width::glyphs::localized!(
+            Self::CommandPreview => crate::text_width::glyphs::localized!(
                 language,
                 "コマンド（プレビュー） · o コマンド原文（ページ表示）",
                 "コマンド（プレビュー） | o コマンド原文（ページ表示）",
@@ -157,58 +157,58 @@ impl Text {
                 "Command preview | o Original command (paged)"
             ),
             Self::OutputFailed => {
-                crate::ui::i18n::local!(language, "出力取得に失敗", "Output retrieval failed")
+                crate::i18n::local!(language, "出力取得に失敗", "Output retrieval failed")
             }
-            Self::RefreshFailed => crate::ui::text_width::glyphs::localized!(
+            Self::RefreshFailed => crate::text_width::glyphs::localized!(
                 language,
                 "更新失敗 · 前回の取得内容を表示",
                 "更新失敗 | 前回の取得内容を表示",
                 "Refresh failed · Showing the previous result",
                 "Refresh failed | Showing the previous result"
             ),
-            Self::Refreshing => crate::ui::text_width::glyphs::localized!(
+            Self::Refreshing => crate::text_width::glyphs::localized!(
                 language,
                 "再取得中 · 前回の取得内容を表示",
                 "再取得中 | 前回の取得内容を表示",
                 "Refreshing · Showing the previous result",
                 "Refreshing | Showing the previous result"
             ),
-            Self::OutputRetry => crate::ui::text_width::glyphs::localized!(
+            Self::OutputRetry => crate::text_width::glyphs::localized!(
                 language,
                 "出力取得に失敗 · 閉じて開くと再試行 · F6 原文",
                 "出力取得に失敗 | 閉じて開くと再試行 | F6 原文",
                 "Output retrieval failed · Close and reopen to retry · F6 Original",
                 "Output retrieval failed | Close and reopen to retry | F6 Original"
             ),
-            Self::OutputLoading => crate::ui::text_width::glyphs::localized!(
+            Self::OutputLoading => crate::text_width::glyphs::localized!(
                 language,
                 "出力を取得中 · F6 原文",
                 "出力を取得中 | F6 原文",
                 "Loading output · F6 Original",
                 "Loading output | F6 Original"
             ),
-            Self::OutputUnavailable => crate::ui::text_width::glyphs::localized!(
+            Self::OutputUnavailable => crate::text_width::glyphs::localized!(
                 language,
                 "出力を取得できませんでした · F6 原文",
                 "出力を取得できませんでした | F6 原文",
                 "Could not retrieve output · F6 Original",
                 "Could not retrieve output | F6 Original"
             ),
-            Self::OutputEvicted => crate::ui::text_width::glyphs::localized!(
+            Self::OutputEvicted => crate::text_width::glyphs::localized!(
                 language,
                 "出力未保持 · 閉じて開くと再取得 · F6 原文",
                 "出力未保持 | 閉じて開くと再取得 | F6 原文",
                 "Output not retained · Close and reopen to reload · F6 Original",
                 "Output not retained | Close and reopen to reload | F6 Original"
             ),
-            Self::OutputOriginal => crate::ui::text_width::glyphs::localized!(
+            Self::OutputOriginal => crate::text_width::glyphs::localized!(
                 language,
                 "出力は原文で確認 · F6 詳細",
                 "出力は原文で確認 | F6 詳細",
                 "Review output in the original · F6 Details",
                 "Review output in the original | F6 Details"
             ),
-            Self::SourceOutsideWindow => crate::ui::text_width::glyphs::localized!(
+            Self::SourceOutsideWindow => crate::text_width::glyphs::localized!(
                 language,
                 "元のtool行は表示範囲外です · F6で保存済み参照を確認",
                 "元のtool行は表示範囲外です | F6で保存済み参照を確認",
@@ -216,24 +216,24 @@ impl Text {
                 "Source tool row is outside this window | F6 Saved reference"
             ),
             Self::ElapsedUnavailable => {
-                crate::ui::i18n::local!(language, "経過未取得", "Elapsed time unavailable")
+                crate::i18n::local!(language, "経過未取得", "Elapsed time unavailable")
             }
-            Self::Background => crate::ui::i18n::local!(language, "背景", "Background"),
+            Self::Background => crate::i18n::local!(language, "背景", "Background"),
             Self::HumanBackground => {
-                crate::ui::i18n::local!(language, "背景（利用者）", "Background (user)")
+                crate::i18n::local!(language, "背景（利用者）", "Background (user)")
             }
-            Self::InputBackground => crate::ui::i18n::local!(
+            Self::InputBackground => crate::i18n::local!(
                 language,
                 "背景（追加入力）",
                 "Background (additional input)"
             ),
             Self::OutputIncomplete => {
-                crate::ui::i18n::local!(language, "出力不完全", "Output incomplete")
+                crate::i18n::local!(language, "出力不完全", "Output incomplete")
             }
             Self::AwaitingRecovery => {
-                crate::ui::i18n::local!(language, "復旧待ち", "Awaiting recovery")
+                crate::i18n::local!(language, "復旧待ち", "Awaiting recovery")
             }
-            Self::Delivered => crate::ui::text_width::glyphs::localized!(
+            Self::Delivered => crate::text_width::glyphs::localized!(
                 language,
                 "モデルに渡した · Enter 参照先",
                 "モデルに渡した | Enter 参照先",
@@ -241,64 +241,64 @@ impl Text {
                 "Delivered to model | Enter Referenced target"
             ),
             Self::ResultUnknown => {
-                crate::ui::i18n::local!(language, "結果未記録", "Result not recorded")
+                crate::i18n::local!(language, "結果未記録", "Result not recorded")
             }
-            Self::IndexPaused => crate::ui::text_width::glyphs::localized!(
+            Self::IndexPaused => crate::text_width::glyphs::localized!(
                 language,
                 "索引更新の停止記録です。現在の状態確認と再試行: /index → T。会話は続行できます。",
                 "索引更新の停止記録です。現在の状態確認と再試行: /index > T。会話は続行できます。",
                 "Index update pause recorded | /index → T to inspect and retry. Conversation can continue.",
                 "Index update pause recorded | /index > T to inspect and retry. Conversation can continue."
             ),
-            Self::ResultUncertain => crate::ui::text_width::glyphs::localized!(
+            Self::ResultUncertain => crate::text_width::glyphs::localized!(
                 language,
                 "外部での実行結果は未確認 · F6で保存済みの対象を確認",
                 "外部での実行結果は未確認 | F6で保存済みの対象を確認",
                 "External execution results are unconfirmed · F6 Saved targets",
                 "External execution results are unconfirmed | F6 Saved targets"
             ),
-            Self::NoReplay => crate::ui::i18n::local!(
+            Self::NoReplay => crate::i18n::local!(
                 language,
                 "自動での再実行はしません",
                 "Commands will not be replayed automatically"
             ),
-            Self::SavedTargets => crate::ui::i18n::local!(
+            Self::SavedTargets => crate::i18n::local!(
                 language,
                 "保存した対象はF6 詳細・原文で確認",
                 "Review saved targets in F6 Details / Original"
             ),
-            Self::WaitInterrupted => crate::ui::i18n::local!(
+            Self::WaitInterrupted => crate::i18n::local!(
                 language,
                 "前回の待機観測は中断済み",
                 "Previous wait observation was interrupted"
             ),
-            Self::SavedObservation => crate::ui::text_width::glyphs::localized!(
+            Self::SavedObservation => crate::text_width::glyphs::localized!(
                 language,
                 "観測の記録を保持 · F6 原文",
                 "観測の記録を保持 | F6 原文",
                 "Observation saved · F6 Original",
                 "Observation saved | F6 Original"
             ),
-            Self::UnknownCount => crate::ui::i18n::local!(
+            Self::UnknownCount => crate::i18n::local!(
                 language,
                 "件数は原文で確認",
                 "Review the count in the original"
             ),
             Self::PreviousShutdown => {
-                crate::ui::i18n::local!(language, "前回の終了時の記録", "Previous shutdown record")
+                crate::i18n::local!(language, "前回の終了時の記録", "Previous shutdown record")
             }
             Self::PreviousInterruption => {
-                crate::ui::i18n::local!(language, "前回の中断記録", "Previous interruption record")
+                crate::i18n::local!(language, "前回の中断記録", "Previous interruption record")
             }
             Self::PreviousRecord => {
-                crate::ui::i18n::local!(language, "前回処理の保存記録", "Previous work record")
+                crate::i18n::local!(language, "前回処理の保存記録", "Previous work record")
             }
-            Self::ReceivedResponse => crate::ui::i18n::local!(
+            Self::ReceivedResponse => crate::i18n::local!(
                 language,
                 "途中で切れた応答（保存済み・会話には含めない）",
                 "Interrupted response (saved; not part of conversation) | /received list"
             ),
-            Self::StreamDifference => crate::ui::i18n::local!(
+            Self::StreamDifference => crate::i18n::local!(
                 language,
                 "ストリーム差分 | 最終応答は確定済み",
                 "Stream difference | Final response is complete | /received list"
@@ -332,7 +332,7 @@ pub enum Message {
         replaced: bool,
     },
     /// One-row compaction marker (#230), rendered from saved facts.
-    CompactionMarker(crate::shared::compaction_marker::MarkerFacts),
+    CompactionMarker(shellboy_protocol::compaction_marker::MarkerFacts),
     SourceCount {
         count: usize,
     },
@@ -421,12 +421,12 @@ impl Message {
                     "理由不明"
                 });
                 if en {
-                    crate::ui::text_width::glyphs::formatted!(
+                    crate::text_width::glyphs::formatted!(
                         "/index → T · Pause recorded at {at} · {reason}",
                         "/index > T | Pause recorded at {at} | {reason}"
                     )
                 } else {
-                    crate::ui::text_width::glyphs::formatted!(
+                    crate::text_width::glyphs::formatted!(
                         "/index → T · 索引更新の停止記録 · {at} · {reason}",
                         "/index > T | 索引更新の停止記録 | {at} | {reason}"
                     )
@@ -442,27 +442,27 @@ impl Message {
                     .map(|s| display_value(s, 120))
                     .unwrap_or_else(|| Text::NoticeCommandUnrecorded.render(language).into());
                 match (en, background) {
-                    (true, Some(true)) => crate::ui::text_width::glyphs::formatted!(
+                    (true, Some(true)) => crate::text_width::glyphs::formatted!(
                         "{command} · Background requested",
                         "{command} | Background requested"
                     ),
-                    (true, Some(false)) => crate::ui::text_width::glyphs::formatted!(
+                    (true, Some(false)) => crate::text_width::glyphs::formatted!(
                         "{command} · Background not requested",
                         "{command} | Background not requested"
                     ),
-                    (true, None) => crate::ui::text_width::glyphs::formatted!(
+                    (true, None) => crate::text_width::glyphs::formatted!(
                         "{command} · Background request not recorded",
                         "{command} | Background request not recorded"
                     ),
-                    (false, Some(true)) => crate::ui::text_width::glyphs::formatted!(
+                    (false, Some(true)) => crate::text_width::glyphs::formatted!(
                         "{command} · 背景指定あり",
                         "{command} | 背景指定あり"
                     ),
-                    (false, Some(false)) => crate::ui::text_width::glyphs::formatted!(
+                    (false, Some(false)) => crate::text_width::glyphs::formatted!(
                         "{command} · 背景指定なし",
                         "{command} | 背景指定なし"
                     ),
-                    (false, None) => crate::ui::text_width::glyphs::formatted!(
+                    (false, None) => crate::text_width::glyphs::formatted!(
                         "{command} · 背景指定未記録",
                         "{command} | 背景指定未記録"
                     ),
@@ -490,43 +490,43 @@ impl Message {
             }
             Self::Reclaimed { reason } => {
                 if en {
-                    crate::ui::text_width::glyphs::formatted!(
+                    crate::text_width::glyphs::formatted!(
                         "Original reclaimed · {reason}",
                         "Original reclaimed | {reason}"
                     )
                 } else {
-                    crate::ui::text_width::glyphs::formatted!(
+                    crate::text_width::glyphs::formatted!(
                         "原文回収済み · {reason}",
                         "原文回収済み | {reason}"
                     )
                 }
             }
             Self::Summary { count, replaced } => match (en, replaced) {
-                (true, true) if *count == 1 => crate::ui::text_width::glyphs::select(
+                (true, true) if *count == 1 => crate::text_width::glyphs::select(
                     "Summary · 1 replaced · 1 source · F6→O Original",
                     "Summary | 1 replaced | 1 source | F6>O Original",
                 )
                 .into(),
-                (true, false) if *count == 1 => crate::ui::text_width::glyphs::select(
+                (true, false) if *count == 1 => crate::text_width::glyphs::select(
                     "Summary · 1 source · F6→O Original",
                     "Summary | 1 source | F6>O Original",
                 )
                 .into(),
                 (true, true) => {
-                    crate::ui::text_width::glyphs::formatted!(
+                    crate::text_width::glyphs::formatted!(
                         "Summary · {count} replaced · {count} sources · F6→O Original",
                         "Summary | {count} replaced | {count} sources | F6>O Original"
                     )
                 }
-                (true, false) => crate::ui::text_width::glyphs::formatted!(
+                (true, false) => crate::text_width::glyphs::formatted!(
                     "Summary · {count} sources · F6→O Original",
                     "Summary | {count} sources | F6>O Original"
                 ),
-                (false, true) => crate::ui::text_width::glyphs::formatted!(
+                (false, true) => crate::text_width::glyphs::formatted!(
                     "要約 · 置換{count}件 · 出典{count}件 · F6→O 原文",
                     "要約 | 置換{count}件 | 出典{count}件 | F6>O 原文"
                 ),
-                (false, false) => crate::ui::text_width::glyphs::formatted!(
+                (false, false) => crate::text_width::glyphs::formatted!(
                     "要約 · 出典{count}件 · F6→O 原文",
                     "要約 | 出典{count}件 | F6>O 原文"
                 ),
@@ -535,33 +535,33 @@ impl Message {
                 crate::presentation::compaction_marker::render(facts, language)
             }
             Self::SourceCount { count } => match (en, count) {
-                (true, 1) => crate::ui::text_width::glyphs::select(
+                (true, 1) => crate::text_width::glyphs::select(
                     "  1 original · F6 Details",
                     "  1 original | F6 Details",
                 )
                 .into(),
-                (true, _) => crate::ui::text_width::glyphs::formatted!(
+                (true, _) => crate::text_width::glyphs::formatted!(
                     "  {count} originals · F6 Details",
                     "  {count} originals | F6 Details"
                 ),
-                (false, _) => crate::ui::text_width::glyphs::formatted!(
+                (false, _) => crate::text_width::glyphs::formatted!(
                     "  原文{count}件 · F6 詳細",
                     "  原文{count}件 | F6 詳細"
                 ),
             },
             Self::Excerpt { rows, omitted } => {
                 if en && *rows == 1 {
-                    crate::ui::text_width::glyphs::formatted!(
+                    crate::text_width::glyphs::formatted!(
                         "… Output excerpt ({omitted} of 1 row omitted) · F6 Details",
                         ". Output excerpt ({omitted} of 1 row omitted) | F6 Details"
                     )
                 } else if en {
-                    crate::ui::text_width::glyphs::formatted!(
+                    crate::text_width::glyphs::formatted!(
                         "… Output excerpt ({omitted} of {rows} rows omitted) · F6 Details",
                         ". Output excerpt ({omitted} of {rows} rows omitted) | F6 Details"
                     )
                 } else {
-                    crate::ui::text_width::glyphs::formatted!(
+                    crate::text_width::glyphs::formatted!(
                         "… 出力抜粋（表示{rows}行中{omitted}行省略）· F6 詳細",
                         ". 出力抜粋（表示{rows}行中{omitted}行省略）| F6 詳細"
                     )
@@ -574,52 +574,52 @@ impl Message {
                 live,
             } => match (en, live) {
                 (true, true) if *total == 1 => {
-                    crate::ui::text_width::glyphs::formatted!(
+                    crate::text_width::glyphs::formatted!(
                         "Live display window {start}–{end}/1 character · F6 Details",
                         "Live display window {start}-{end}/1 character | F6 Details"
                     )
                 }
                 (true, false) if *total == 1 => {
-                    crate::ui::text_width::glyphs::formatted!(
+                    crate::text_width::glyphs::formatted!(
                         "Original window {start}–{end}/1 character · F6 Details",
                         "Original window {start}-{end}/1 character | F6 Details"
                     )
                 }
                 (true, true) => {
-                    crate::ui::text_width::glyphs::formatted!(
+                    crate::text_width::glyphs::formatted!(
                         "Live display window {start}–{end}/{total} characters · F6 Details",
                         "Live display window {start}-{end}/{total} characters | F6 Details"
                     )
                 }
                 (true, false) => {
-                    crate::ui::text_width::glyphs::formatted!(
+                    crate::text_width::glyphs::formatted!(
                         "Original window {start}–{end}/{total} characters · F6 Details",
                         "Original window {start}-{end}/{total} characters | F6 Details"
                     )
                 }
-                (false, true) => crate::ui::text_width::glyphs::formatted!(
+                (false, true) => crate::text_width::glyphs::formatted!(
                     "生成中の表示範囲 {start}–{end}/{total}文字 · F6 詳細",
                     "生成中の表示範囲 {start}-{end}/{total}文字 | F6 詳細"
                 ),
-                (false, false) => crate::ui::text_width::glyphs::formatted!(
+                (false, false) => crate::text_width::glyphs::formatted!(
                     "原文の取得範囲 {start}–{end}/{total}文字 · F6 詳細",
                     "原文の取得範囲 {start}-{end}/{total}文字 | F6 詳細"
                 ),
             },
             Self::BodyOmitted { count } => {
                 if en && *count == 1 {
-                    crate::ui::text_width::glyphs::select(
+                    crate::text_width::glyphs::select(
                         "1 body/output character omitted · F6 Details",
                         "1 body/output character omitted | F6 Details",
                     )
                     .into()
                 } else if en {
-                    crate::ui::text_width::glyphs::formatted!(
+                    crate::text_width::glyphs::formatted!(
                         "{count} body/output characters omitted · F6 Details",
                         "{count} body/output characters omitted | F6 Details"
                     )
                 } else {
-                    crate::ui::text_width::glyphs::formatted!(
+                    crate::text_width::glyphs::formatted!(
                         "本文・出力{count}文字省略 · F6 詳細",
                         "本文・出力{count}文字省略 | F6 詳細"
                     )
@@ -627,18 +627,18 @@ impl Message {
             }
             Self::Reasoning { count } => {
                 if en && *count == 1 {
-                    crate::ui::text_width::glyphs::select(
+                    crate::text_width::glyphs::select(
                         "▸ Reasoning 1 character · Collapsed /reasoning",
                         "▸ Reasoning 1 character | Collapsed /reasoning",
                     )
                     .into()
                 } else if en {
-                    crate::ui::text_width::glyphs::formatted!(
+                    crate::text_width::glyphs::formatted!(
                         "▸ Reasoning {count} characters · Collapsed /reasoning",
                         "▸ Reasoning {count} characters | Collapsed /reasoning"
                     )
                 } else {
-                    crate::ui::text_width::glyphs::formatted!(
+                    crate::text_width::glyphs::formatted!(
                         "▸ 推論 {count}文字 · 折りたたみ /reasoning",
                         "▸ 推論 {count}文字 | 折りたたみ /reasoning"
                     )
@@ -666,16 +666,16 @@ impl Message {
             Self::EventSummary { title, facts } => std::iter::once(title.render(language))
                 .chain(facts.iter().map(|fact| fact.render(language)))
                 .collect::<Vec<_>>()
-                .join(crate::ui::text_width::glyphs::separator()),
+                .join(crate::text_width::glyphs::separator()),
             Self::SectionTitle { section } => {
                 if en {
-                    crate::ui::text_width::glyphs::formatted!(
+                    crate::text_width::glyphs::formatted!(
                         "Previous saved record · {}",
                         "Previous saved record | {}",
                         section_label(section, language)
                     )
                 } else {
-                    crate::ui::text_width::glyphs::formatted!(
+                    crate::text_width::glyphs::formatted!(
                         "前回の保存記録 · {}",
                         "前回の保存記録 | {}",
                         section_label(section, language)
@@ -691,18 +691,18 @@ impl Message {
             }
             Self::DetailCount { count } => {
                 if en && *count == 1 {
-                    crate::ui::text_width::glyphs::select(
+                    crate::text_width::glyphs::select(
                         "1 item in this original · F6 Target details",
                         "1 item in this original | F6 Target details",
                     )
                     .into()
                 } else if en {
-                    crate::ui::text_width::glyphs::formatted!(
+                    crate::text_width::glyphs::formatted!(
                         "{count} items in this original · F6 Target details",
                         "{count} items in this original | F6 Target details"
                     )
                 } else {
-                    crate::ui::text_width::glyphs::formatted!(
+                    crate::text_width::glyphs::formatted!(
                         "この原文に{count}件 · 個別の対象はF6 詳細",
                         "この原文に{count}件 | 個別の対象はF6 詳細"
                     )
@@ -710,41 +710,41 @@ impl Message {
             }
             Self::WaitCount { count } => {
                 if en && *count == 1 {
-                    crate::ui::text_width::glyphs::select(
+                    crate::text_width::glyphs::select(
                         "1 wait condition · F6 Referenced targets for current state",
                         "1 wait condition | F6 Referenced targets for current state",
                     )
                     .into()
                 } else if en {
-                    crate::ui::text_width::glyphs::formatted!(
+                    crate::text_width::glyphs::formatted!(
                         "{count} wait conditions · F6 Referenced targets for current state",
                         "{count} wait conditions | F6 Referenced targets for current state"
                     )
                 } else {
-                    crate::ui::text_width::glyphs::formatted!(
+                    crate::text_width::glyphs::formatted!(
                         "待機条件{count}件 · 対象の現在状態はF6の参照先で確認",
                         "待機条件{count}件 | 対象の現在状態はF6の参照先で確認"
                     )
                 }
             }
             Self::RetryError { refresh, error } => match (en, refresh) {
-                (true, true) => crate::ui::text_width::glyphs::formatted!(
+                (true, true) => crate::text_width::glyphs::formatted!(
                     "Refresh failed · Showing the previous result: {error} · Close and reopen to retry",
                     "Refresh failed | Showing the previous result: {error} | Close and reopen to retry"
                 ),
                 (true, false) => {
-                    crate::ui::text_width::glyphs::formatted!(
+                    crate::text_width::glyphs::formatted!(
                         "Output retrieval failed: {error} · Close and reopen to retry",
                         "Output retrieval failed: {error} | Close and reopen to retry"
                     )
                 }
                 (false, true) => {
-                    crate::ui::text_width::glyphs::formatted!(
+                    crate::text_width::glyphs::formatted!(
                         "更新失敗 · 前回の取得内容を表示: {error} · 閉じて開くと再試行",
                         "更新失敗 | 前回の取得内容を表示: {error} | 閉じて開くと再試行"
                     )
                 }
-                (false, false) => crate::ui::text_width::glyphs::formatted!(
+                (false, false) => crate::text_width::glyphs::formatted!(
                     "出力取得に失敗: {error} · 閉じて開くと再試行",
                     "出力取得に失敗: {error} | 閉じて開くと再試行"
                 ),
@@ -783,7 +783,7 @@ impl Message {
                     .into_iter()
                     .filter(|s| !s.is_empty())
                     .collect::<Vec<_>>()
-                    .join(crate::ui::text_width::glyphs::separator())
+                    .join(crate::text_width::glyphs::separator())
             }
             Self::Change {
                 field,
@@ -791,10 +791,10 @@ impl Message {
                 after,
             } => {
                 // An empty side is an unset value (a cleared parent, effort or title).
-                let unset = crate::ui::i18n::local!(language, "未設定", "Not set");
+                let unset = crate::i18n::local!(language, "未設定", "Not set");
                 let before = if before.is_empty() { unset } else { before };
                 let after = if after.is_empty() { unset } else { after };
-                crate::ui::text_width::glyphs::formatted!(
+                crate::text_width::glyphs::formatted!(
                     "{}: {before} → {after}",
                     "{}: {before} > {after}",
                     field_label(field, language)
@@ -1386,8 +1386,11 @@ pub fn tool_reason(tool: &super::ToolPresentation, language: UiLanguage) -> Stri
     .into()
 }
 
-pub fn phase_label(phase: crate::activity::ActivityPhase, language: UiLanguage) -> &'static str {
-    use crate::activity::ActivityPhase as P;
+pub fn phase_label(
+    phase: shellboy_protocol::activity::ActivityPhase,
+    language: UiLanguage,
+) -> &'static str {
+    use shellboy_protocol::activity::ActivityPhase as P;
     if language == UiLanguage::Ja {
         return phase.label();
     }
@@ -1414,7 +1417,7 @@ pub fn phase_label(phase: crate::activity::ActivityPhase, language: UiLanguage) 
 
 /// Display-only clipping is grapheme-aligned and uses the measured cell policy.
 pub fn display_value(text: &str, width: usize) -> String {
-    use crate::ui::text_width::UnicodeWidthStr;
+    use crate::text_width::UnicodeWidthStr;
     use unicode_segmentation::UnicodeSegmentation;
     if text.width() <= width {
         return text.into();
@@ -1430,7 +1433,7 @@ pub fn display_value(text: &str, width: usize) -> String {
         used += cells;
     }
     if width > 0 {
-        result.push_str(crate::ui::text_width::glyphs::ellipsis());
+        result.push_str(crate::text_width::glyphs::ellipsis());
     }
     result
 }
@@ -1471,11 +1474,11 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            super::tool_reason(&tool, crate::shared::startup::UiLanguage::En),
+            super::tool_reason(&tool, shellboy_protocol::startup::UiLanguage::En),
             "Provider code | F6 details"
         );
         assert_eq!(
-            super::tool_reason(&tool, crate::shared::startup::UiLanguage::Ja),
+            super::tool_reason(&tool, shellboy_protocol::startup::UiLanguage::Ja),
             "Provider code | 詳細はF6"
         );
     }
@@ -1503,7 +1506,7 @@ mod tests {
 
     #[test]
     fn display_clipping_uses_measured_ellipsis_without_changing_source() {
-        use crate::ui::text_width::{self, UnicodeWidthStr};
+        use crate::text_width::{self, UnicodeWidthStr};
         let raw = "user | · → │ e\u{301} data";
         for policy in [Some(1), Some(2), None] {
             text_width::set_terminal_width(policy);
@@ -1525,7 +1528,7 @@ mod tests {
 
     #[test]
     fn generated_glyphs_follow_policy_without_rewriting_user_values() {
-        use crate::ui::text_width::{self, UnicodeWidthStr};
+        use crate::text_width::{self, UnicodeWidthStr};
         let raw = "user | · > → │ content";
         for (observed, separator, arrow, ellipsis) in [
             (Some(1), " · ", " → ", "…"),

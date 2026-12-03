@@ -1,17 +1,18 @@
 use super::rows::*;
-use crate::ui::text_width::UnicodeWidthStr;
-use crate::ui::theme;
+use crate::text_width::UnicodeWidthStr;
+use crate::theme;
 #[test]
 fn outside_window_notice_has_language_specific_copy() {
     assert!(
-        notice_source_outside_window(crate::shared::startup::UiLanguage::Ja).contains("元のtool行")
+        notice_source_outside_window(shellboy_protocol::startup::UiLanguage::Ja)
+            .contains("元のtool行")
     );
-    let english = notice_source_outside_window(crate::shared::startup::UiLanguage::En);
+    let english = notice_source_outside_window(shellboy_protocol::startup::UiLanguage::En);
     assert!(english.contains("Original tool row") && english.is_ascii());
 }
 #[test]
 fn row_kind_labels_follow_ui_language_without_changing_marks_or_order() {
-    use crate::shared::startup::UiLanguage;
+    use shellboy_protocol::startup::UiLanguage;
     for kind in RowKind::ALL {
         let (mark, ja, _) = kind.spec();
         let english = crate::presentation::messages::row_label(kind, UiLanguage::En);
@@ -32,7 +33,7 @@ fn marks_are_one_column_even_with_cjk_width_rules() {
             mark.chars()
                 .all(|value| !matches!(value, '\u{fe0f}' | '\u{200d}')
                     && !('\u{1f000}'..='\u{1faff}').contains(&value)
-                    && !crate::ui::text_width::is_emoji_variation_base(value))
+                    && !crate::text_width::is_emoji_variation_base(value))
         );
         assert!(!label.is_empty());
     }
@@ -57,7 +58,7 @@ fn marks_are_one_column_even_with_cjk_width_rules() {
 }
 #[test]
 fn metadata_is_muted_except_attention_and_unchanged_without_color() {
-    use crate::config::PaletteMode;
+    use shellboy_protocol::startup::PaletteMode;
     for mode in [PaletteMode::Dark, PaletteMode::Light] {
         let palette = theme::Palette::from_capabilities(mode, false, true);
         for kind in RowKind::ALL {

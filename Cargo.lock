@@ -3125,7 +3125,9 @@ dependencies = [
  "tokio-util",
  "tui-markdown",
  "unicode-properties",
+ "unicode-segmentation",
  "unicode-width",
+ "uuid",
 ]
 
 [[package]]

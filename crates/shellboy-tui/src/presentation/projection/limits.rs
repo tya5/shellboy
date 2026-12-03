@@ -33,7 +33,10 @@ pub(super) fn finish(p: &mut NodePresentation, payload: &Value) {
 /// Finish a native extent: field labels follow the owner's saved path shapes.
 pub(super) fn finish_shaped(
     p: &mut NodePresentation,
-    shapes: &std::collections::HashMap<&str, &[crate::protocol::HistoryDisplayPathSegment]>,
+    shapes: &std::collections::HashMap<
+        &str,
+        &[shellboy_protocol::history_display::HistoryDisplayPathSegment],
+    >,
 ) {
     finish_labeled(p, &Value::Null, Some(shapes));
 }
@@ -41,7 +44,12 @@ pub(super) fn finish_shaped(
 fn finish_labeled(
     p: &mut NodePresentation,
     payload: &Value,
-    shapes: Option<&std::collections::HashMap<&str, &[crate::protocol::HistoryDisplayPathSegment]>>,
+    shapes: Option<
+        &std::collections::HashMap<
+            &str,
+            &[shellboy_protocol::history_display::HistoryDisplayPathSegment],
+        >,
+    >,
 ) {
     let mut total = 0;
     let before = p.fields.len();
@@ -65,7 +73,8 @@ fn finish_labeled(
     if let Some(shapes) = shapes {
         for field in &mut p.fields {
             if let Some(shape) = shapes.get(field.key.as_str()) {
-                field.label = fields::shape_label(shape, crate::shared::startup::UiLanguage::Ja);
+                field.label =
+                    fields::shape_label(shape, shellboy_protocol::startup::UiLanguage::Ja);
             }
         }
     }
