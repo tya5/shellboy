@@ -57,7 +57,6 @@ pub mod status;
 pub mod storage;
 pub mod thread_export;
 pub mod thread_import;
-mod tui_attempt_fields;
 mod tui_catalogue_text;
 pub mod tui_client;
 mod tui_client_operations;

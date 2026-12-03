@@ -1640,7 +1640,7 @@ impl<H: Host> UiState<H> {
                 if self.view().matches(&thread_id, generation)
                     && let Some(details) = &mut self.details
                 {
-                    details.accept_links(request_id, result);
+                    details.accept_links::<H>(request_id, result);
                 }
             }
             UiUpdate::CopyChoices {
