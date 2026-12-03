@@ -136,7 +136,7 @@ fn confirmation_measures_the_actual_wide_popup_and_keeps_footer_fixed_when_small
 #[test]
 fn confirmation_line_measurement_includes_the_reserved_scrollbar_column() {
     let source = "a".repeat(321); // Fits exactly three 107-cell rows.
-    let confirmation = Confirmation::Operation {
+    let confirmation = Confirmation::<TestHost>::Operation {
         command: Command::Status(StatusArgs::default()),
         detail: source,
     };

@@ -6063,7 +6063,7 @@ mod layout_cache_tests {
                 shellboy_protocol::startup::UiLanguage::En,
                 shellboy_protocol::startup::UiLanguage::Ja,
             ] {
-                let confirmation = Confirmation::Operation {
+                let confirmation = Confirmation::<TestHost>::Operation {
                     command: Command::ThreadGet(shellboy_protocol::command_args::ThreadGetArgs {
                         thread_id: Some("fixture".into()),
                         display: false,

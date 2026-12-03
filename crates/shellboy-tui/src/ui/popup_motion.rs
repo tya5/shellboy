@@ -205,7 +205,8 @@ mod tests {
         assert!(ui.dirty);
         assert_eq!(ui.management.as_ref().unwrap().scroll, 3);
         ui.management.close();
-        ui.thread_browser.open(String::new(), vec![], None);
+        ui.thread_browser
+            .open::<std::convert::Infallible>(String::new(), vec![], None);
         paint(&mut ui, 100, 30);
         let (x, y) = inside(&ui);
         wheel(&mut ui, MouseEventKind::ScrollDown, x, y);
