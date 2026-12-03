@@ -1,26 +1,24 @@
 //! Bounded, immutable display projection. Canonical history and raw bytes stay untouched.
-pub use shellboy_tui::time_text::{
+use crate::events;
+use crate::render_text::{render_outline_text, short};
+pub use crate::time_text::{
     TIME_TEXT, elapsed_text, elapsed_text_localized, ended_text, ended_text_localized,
 };
-pub mod content_filter;
-use shellboy_tui::events;
-use shellboy_tui::render_text::{render_outline_text, short};
-pub(crate) mod fields;
-use shellboy_tui::markdown_links;
+pub mod fields;
+use crate::markdown_links;
 pub mod messages;
 mod projection;
-pub use shellboy_tui::rows;
+pub use crate::rows;
 #[cfg(test)]
 mod row_tests;
+pub use crate::markdown::markdown_code_blocks;
+use crate::markdown::markdown_options;
+pub use crate::{branch_marker, compaction_marker};
 use events::{attention, event_description};
 pub use projection::project;
-pub(crate) use projection::project_display;
+pub use projection::project_display;
 use shellboy_protocol::valid_link_target as http;
-pub(crate) use shellboy_tui::markdown::markdown_code_blocks;
-use shellboy_tui::markdown::markdown_options;
-pub use shellboy_tui::{branch_marker, compaction_marker};
 
-use crate::shared::input_source::InputSource;
 use pulldown_cmark::{CodeBlockKind, Event, Parser, Tag};
 use ratatui::{
     style::{Modifier, Style},
@@ -28,20 +26,21 @@ use ratatui::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use shellboy_protocol::input_source::InputSource;
 use std::borrow::Cow;
 use std::mem::size_of;
 
-fn outline_text(value: &crate::protocol::HistoryDisplayText) -> String {
+fn outline_text(value: &shellboy_protocol::history_display::HistoryDisplayText) -> String {
     render_outline_text(value.text.clone(), value.truncated)
 }
 
-pub(crate) fn localized_value(
+pub fn localized_value(
     field: &PresentationField,
-    language: crate::shared::startup::UiLanguage,
+    language: shellboy_protocol::startup::UiLanguage,
 ) -> String {
-    use crate::protocol::HistoryDisplayOmission::DeepStructure;
+    use shellboy_protocol::states::HistoryDisplayOmission::DeepStructure;
     match field.omission {
-        Some(DeepStructure) => crate::ui::text_width::glyphs::localized!(
+        Some(DeepStructure) => crate::text_width::glyphs::localized!(
             language,
             "[深い構造 · 詳細は原文参照]",
             "[深い構造 | 詳細は原文参照]",
@@ -72,7 +71,7 @@ pub fn fields_of_value(value: &Value) -> Vec<PresentationField> {
 }
 
 /// Human-readable recorded Revisit facts shared by existing displays.
-pub fn revisit_label(summary: &crate::protocol::RevisitSummary) -> Option<String> {
+pub fn revisit_label(summary: &shellboy_protocol::history_reply::RevisitSummary) -> Option<String> {
     if summary.consumed_count == 0 && !summary.pending {
         return None;
     }
@@ -83,15 +82,15 @@ pub fn revisit_label(summary: &crate::protocol::RevisitSummary) -> Option<String
     ))
 }
 
-use crate::plain_text::add_link;
-pub use crate::plain_text::{MAX_METADATA_BYTES, PresentationLink, sanitize_plain};
-pub(crate) use shellboy_protocol::history_display::fields::MAX_FIELDS;
+pub use shellboy_protocol::history_display::fields::MAX_FIELDS;
 pub use shellboy_protocol::history_display::fields::PresentationField;
 use shellboy_protocol::history_display::fields::{
     MAX_BLOCKS, parse_container_detail, parse_envelope, secret,
 };
 use shellboy_protocol::history_display::summary;
-pub(crate) const CONTEXT_TRIM_TITLE: &str = "Input scope reduced (original retained)";
+use shellboy_protocol::plain_text::add_link;
+pub use shellboy_protocol::plain_text::{MAX_METADATA_BYTES, PresentationLink, sanitize_plain};
+pub const CONTEXT_TRIM_TITLE: &str = "Input scope reduced (original retained)";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PresentationKind {
@@ -245,10 +244,10 @@ impl ToolPresentation {
         crate::presentation::messages::tool_heading(
             self,
             false,
-            crate::shared::startup::UiLanguage::En,
+            shellboy_protocol::startup::UiLanguage::En,
         )
     }
-    pub(crate) fn heading_ja(&self) -> String {
+    pub fn heading_ja(&self) -> String {
         let current = self
             .current_state
             .as_deref()
@@ -272,7 +271,7 @@ impl ToolPresentation {
         } else {
             ""
         };
-        let mut heading = crate::ui::text_width::glyphs::formatted!(
+        let mut heading = crate::text_width::glyphs::formatted!(
             "{mark} {identity_command} · {observed}{state_text}",
             "{mark} {identity_command} | {observed}{state_text}"
         );
@@ -287,20 +286,20 @@ impl ToolPresentation {
                 && !(same_state && self.current_exit_code == self.exit_code)
             {
                 let returned = tool_state_text(&self.status, self.exit_code);
-                heading.push_str(&crate::ui::text_width::glyphs::formatted!(
+                heading.push_str(&crate::text_width::glyphs::formatted!(
                     " · 返却時 {}",
                     " | 返却時 {}",
                     returned.strip_suffix("（返却時）").unwrap_or(&returned)
                 ));
             }
         } else if self.current_state.as_deref() == Some("observation_unavailable") {
-            heading.push_str(crate::ui::text_width::glyphs::select(
+            heading.push_str(crate::text_width::glyphs::select(
                 " · 現在状態は未確認",
                 " | 現在状態は未確認",
             ));
         }
         if let Some(ms) = self.elapsed_ms {
-            heading.push_str(&crate::ui::text_width::glyphs::formatted!(
+            heading.push_str(&crate::text_width::glyphs::formatted!(
                 " · {}.{:01}秒",
                 " | {}.{:01}秒",
                 ms / 1000,
@@ -308,7 +307,7 @@ impl ToolPresentation {
             ));
         }
         if let Some(id) = &self.execution_id {
-            heading.push_str(&crate::ui::text_width::glyphs::formatted!(
+            heading.push_str(&crate::text_width::glyphs::formatted!(
                 " · 実行 {} · F6",
                 " | 実行 {} | F6",
                 compact_tool_label(id, 8)
@@ -340,10 +339,10 @@ impl ToolPresentation {
         crate::presentation::messages::tool_heading(
             self,
             true,
-            crate::shared::startup::UiLanguage::En,
+            shellboy_protocol::startup::UiLanguage::En,
         )
     }
-    pub(crate) fn call_heading_ja(&self) -> String {
+    pub fn call_heading_ja(&self) -> String {
         let live = self.current_state.as_deref().filter(|state| {
             matches!(
                 *state,
@@ -352,7 +351,7 @@ impl ToolPresentation {
         });
         let state = live
             .map(|state| {
-                crate::ui::text_width::glyphs::formatted!(
+                crate::text_width::glyphs::formatted!(
                     " · {}",
                     " | {}",
                     tool_state_text(state, None)
@@ -406,7 +405,7 @@ impl ToolPresentation {
 fn compact_tool_label(text: &str, limit: usize) -> String {
     let mut value: String = text.chars().take(limit).collect();
     if text.chars().count() > limit {
-        value.push_str(crate::ui::text_width::glyphs::ellipsis());
+        value.push_str(crate::text_width::glyphs::ellipsis());
     }
     value
 }
@@ -537,23 +536,23 @@ struct ShellboyMarkdownStyle {
 impl tui_markdown::StyleSheet for ShellboyMarkdownStyle {
     fn heading(&self, _level: u8) -> Style {
         Style::default()
-            .fg(crate::ui::theme::EMPHASIS)
+            .fg(crate::theme::EMPHASIS)
             .add_modifier(Modifier::BOLD)
     }
     fn blockquote(&self) -> Style {
-        Style::default().fg(crate::ui::theme::TEXT)
+        Style::default().fg(crate::theme::TEXT)
     }
     fn alert_icon(&self, kind: tui_markdown::AlertKind) -> &str {
-        crate::ui::text_width::glyphs::alert_icon(kind)
+        crate::text_width::glyphs::alert_icon(kind)
     }
     fn table_header(&self) -> Style {
         Style::default()
-            .fg(crate::ui::theme::EMPHASIS)
+            .fg(crate::theme::EMPHASIS)
             .add_modifier(Modifier::BOLD)
     }
     fn table_border(&self) -> Style {
         Style::default()
-            .fg(crate::ui::theme::MUTED)
+            .fg(crate::theme::MUTED)
             .underline_color(TABLE_BORDER_MARKER)
     }
     fn heading_marker(&self, _level: u8) -> &str {
@@ -561,8 +560,8 @@ impl tui_markdown::StyleSheet for ShellboyMarkdownStyle {
     }
     fn code(&self) -> Style {
         let mut style = Style::default()
-            .fg(crate::ui::theme::CODE_TEXT)
-            .bg(crate::ui::theme::CODE_BACKGROUND);
+            .fg(crate::theme::CODE_TEXT)
+            .bg(crate::theme::CODE_BACKGROUND);
         style.underline_color = self.links.next_code();
         style
     }
@@ -571,14 +570,14 @@ impl tui_markdown::StyleSheet for ShellboyMarkdownStyle {
     }
     fn link(&self) -> Style {
         Style::default()
-            .fg(crate::ui::theme::MARKDOWN_LINK)
+            .fg(crate::theme::MARKDOWN_LINK)
             .add_modifier(Modifier::UNDERLINED)
             .underline_color(self.links.next())
     }
 }
 /// Display-only tab stops. Keep immutable source, copy values, and span styles.
-pub(crate) fn expand_tabs(line: &mut Line<'_>) {
-    use crate::ui::text_width::UnicodeWidthStr;
+pub fn expand_tabs(line: &mut Line<'_>) {
+    use crate::text_width::UnicodeWidthStr;
     if !line.spans.iter().any(|span| span.content.contains('\t')) {
         return;
     }
@@ -627,7 +626,7 @@ fn style_code_regions(
         .enumerate();
     let mut output = Vec::new();
     let mut code: Option<(String, Vec<Line<'static>>)> = None;
-    let background = crate::ui::theme::CODE_BACKGROUND;
+    let background = crate::theme::CODE_BACKGROUND;
     for line in lines {
         let content = contents(&line);
         if let Some(at) = content.find(marker) {
@@ -651,7 +650,7 @@ fn style_code_regions(
                         .map(|text| {
                             Line::from(Span::styled(
                                 text,
-                                Style::default().fg(crate::ui::theme::CODE_TEXT),
+                                Style::default().fg(crate::theme::CODE_TEXT),
                             ))
                         })
                         .collect();
@@ -661,17 +660,17 @@ fn style_code_regions(
                 {
                     let label = copy_offset.map_or_else(
                         || language.clone(),
-                        |offset| shellboy_tui::markdown::caption(offset + index, &language),
+                        |offset| crate::markdown::caption(offset + index, &language),
                     );
                     let mut caption = Line::from(Span::styled(
                         label,
-                        Style::default().fg(crate::ui::theme::CODE_CAPTION),
+                        Style::default().fg(crate::theme::CODE_CAPTION),
                     ));
                     let padding = usize::from(width).saturating_sub(caption.width());
                     caption.spans.insert(0, Span::raw(" ".repeat(padding)));
                     if copy_offset.is_some() {
                         for span in &mut caption.spans {
-                            span.style.underline_color = Some(crate::ui::theme::COPY_DECORATION);
+                            span.style.underline_color = Some(crate::theme::COPY_DECORATION);
                         }
                     }
                     output.push(caption.style(Style::default().bg(background)));
@@ -685,14 +684,14 @@ fn style_code_regions(
                     // Plain/unknown-language spans may inherit the terminal foreground,
                     // which can be dark on a light theme. Keep the code surface paired,
                     // while preserving explicit colors produced by the OSS highlighter.
-                    line.style = line.style.fg(crate::ui::theme::CODE_TEXT).bg(background);
+                    line.style = line.style.fg(crate::theme::CODE_TEXT).bg(background);
                     for span in &mut line.spans {
                         if span
                             .style
                             .fg
                             .is_none_or(|color| color == ratatui::style::Color::Reset)
                         {
-                            span.style = span.style.fg(crate::ui::theme::CODE_TEXT);
+                            span.style = span.style.fg(crate::theme::CODE_TEXT);
                         }
                     }
                     output.push(line);
@@ -772,7 +771,7 @@ pub fn render_markdown(presentation: &mut NodePresentation, width: u16) {
                             // marker; model/user text and links are untouched.
                             text = text
                                 .chars()
-                                .map(crate::ui::text_width::glyphs::table_border)
+                                .map(crate::text_width::glyphs::table_border)
                                 .collect();
                             style.underline_color = None;
                         }
@@ -827,8 +826,8 @@ pub enum ReplyState {
     RecipientDeleted,
 }
 impl ReplyState {
-    pub fn label(self, language: crate::shared::startup::UiLanguage) -> &'static str {
-        use crate::ui::i18n::local;
+    pub fn label(self, language: shellboy_protocol::startup::UiLanguage) -> &'static str {
+        use crate::i18n::local;
         match self {
             Self::Pending => local!(language, "返事待ち", "awaiting reply"),
             Self::AwaitingOwnAsk => {
@@ -882,7 +881,7 @@ pub struct NodePresentation {
     /// Skipped, failed or spill-only automatic attempt triggered after this
     /// response (#230); drawn as one note row, never part of the saved body.
     #[serde(skip)]
-    pub compaction_note: Option<crate::shared::compaction_marker::MarkerFacts>,
+    pub compaction_note: Option<shellboy_protocol::compaction_marker::MarkerFacts>,
     /// Branch divergence at this node (#237); drawn as one row after the node.
     #[serde(skip)]
     pub branch_marker: Option<branch_marker::BranchMarker>,
@@ -926,7 +925,7 @@ impl NodePresentation {
         self.retained_bytes()
             .saturating_sub(self.blocks.iter().map(|b| b.text.capacity()).sum::<usize>())
     }
-    pub(crate) fn bound_metadata(&mut self) {
+    pub fn bound_metadata(&mut self) {
         if self.metadata_bytes() > MAX_METADATA_BYTES {
             self.ui_messages.clear();
         }
@@ -1019,17 +1018,17 @@ impl NodePresentation {
 
 /// Remove opaque/credential fields for explicit diagnostic pages as well as summaries.
 pub fn safe_detail_value(value: Value) -> Value {
-    safe_detail_value_for_language(value, crate::shared::startup::UiLanguage::En)
+    safe_detail_value_for_language(value, shellboy_protocol::startup::UiLanguage::En)
 }
 
 pub fn safe_detail_value_for_language(
     value: Value,
-    language: crate::shared::startup::UiLanguage,
+    language: shellboy_protocol::startup::UiLanguage,
 ) -> Value {
-    fn safe(value: Value, depth: usize, language: crate::shared::startup::UiLanguage) -> Value {
+    fn safe(value: Value, depth: usize, language: shellboy_protocol::startup::UiLanguage) -> Value {
         if depth > 32 {
             return Value::String(
-                crate::ui::i18n::local!(
+                crate::i18n::local!(
                     language,
                     "[深い構造 · 詳細は元の参照先で確認]",
                     "[Deep structure omitted; see original]"
@@ -1147,7 +1146,7 @@ fn excerpt(text: &str, limit: usize, tail: bool) -> (String, usize) {
 }
 /// A transient attempt's contiguous text window. Positions belong to the stream,
 /// not to the eventual canonical response, whose item ordering/text may differ.
-pub(crate) fn project_stream_window(
+pub fn project_stream_window(
     text: &str,
     base: usize,
     reasoning: &[(usize, usize)],
@@ -1243,7 +1242,7 @@ mod stream_projection_tests {
         };
         let original = serde_json::to_value(&value).unwrap();
         for (policy, separator) in [(Some(1), " · "), (Some(2), " | "), (None, " | ")] {
-            crate::ui::text_width::set_terminal_width(policy);
+            crate::text_width::set_terminal_width(policy);
             let shown = value.heading_ja();
             assert!(
                 shown.contains(&format!("#8 {raw}{separator}")),
@@ -1255,12 +1254,12 @@ mod stream_projection_tests {
             assert_eq!(value.command, raw);
             assert_eq!(serde_json::to_value(&value).unwrap(), original);
         }
-        crate::ui::text_width::clear_terminal_width();
+        crate::text_width::clear_terminal_width();
     }
 
     #[test]
     fn markdown_alert_icons_use_measured_policy_without_touching_body() {
-        use crate::ui::text_width::{self, UnicodeWidthStr};
+        use crate::text_width::{self, UnicodeWidthStr};
         let cases = [
             ("NOTE", "\u{2139}\u{fe0f}"),
             ("TIP", "\u{1f4a1}"),
@@ -1308,7 +1307,7 @@ mod stream_projection_tests {
 
     #[test]
     fn markdown_table_border_policy_preserves_user_text() {
-        use crate::ui::text_width::{self, UnicodeWidthStr};
+        use crate::text_width::{self, UnicodeWidthStr};
         let raw = "| value | text |\n| --- | --- |\n| │ | A·B ┌─ |";
         for observed in [Some(1), Some(2), None] {
             text_width::set_terminal_width(observed);

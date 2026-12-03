@@ -104,11 +104,11 @@ fn event(
             .filter(|state| !p.title.contains(state))
             .collect::<Vec<_>>();
         if !states.is_empty() {
-            p.title = crate::ui::text_width::glyphs::formatted!(
+            p.title = crate::text_width::glyphs::formatted!(
                 "{} · {}",
                 "{} | {}",
                 p.title,
-                states.join(crate::ui::text_width::glyphs::separator())
+                states.join(crate::text_width::glyphs::separator())
             );
         }
         b.text = if body.is_empty() {
@@ -195,9 +195,14 @@ fn call(
     value: &Value,
     base_char_offset: usize,
 ) {
-    let command = value.get("command").and_then(Value::as_str).unwrap_or(
-        crate::ui::text_width::glyphs::select("shell呼出し · 詳細", "shell呼出し | 詳細"),
-    );
+    let command =
+        value
+            .get("command")
+            .and_then(Value::as_str)
+            .unwrap_or(crate::text_width::glyphs::select(
+                "shell呼出し · 詳細",
+                "shell呼出し | 詳細",
+            ));
     let (text, omitted) = excerpt(
         &sanitize_plain(command, 0).0,
         b.text.len().max(128),
@@ -205,8 +210,9 @@ fn call(
     );
     if let Some(tool) = &mut b.tool {
         tool.command = short(&text, 512);
-        tool.description =
-            crate::tool_description::label(value.get("description").and_then(Value::as_str));
+        tool.description = shellboy_protocol::tool_description::label(
+            value.get("description").and_then(Value::as_str),
+        );
     }
     b.text = text;
     p.body_omitted_chars = p.body_omitted_chars.saturating_add(omitted);
@@ -224,14 +230,14 @@ fn display_reason(value: &Value) -> String {
         .and_then(Value::as_str)
         .or_else(|| value.pointer("/error/code").and_then(Value::as_str));
     match (message, code) {
-        (Some(message), Some(code)) => crate::ui::text_width::glyphs::formatted!(
+        (Some(message), Some(code)) => crate::text_width::glyphs::formatted!(
             "{} · {}",
             "{} | {}",
             tool_reason(message),
             tool_reason(code)
         ),
         (Some(message), None) => tool_reason(message),
-        (None, Some(code)) => crate::ui::text_width::glyphs::formatted!(
+        (None, Some(code)) => crate::text_width::glyphs::formatted!(
             "{} · 詳細はF6",
             "{} | 詳細はF6",
             tool_reason(code)
@@ -249,8 +255,9 @@ fn result(
     trailing: &mut Vec<PresentationBlock>,
 ) {
     if let Some(tool) = &mut b.tool {
-        tool.description =
-            crate::tool_description::label(value.get("description").and_then(Value::as_str));
+        tool.description = shellboy_protocol::tool_description::label(
+            value.get("description").and_then(Value::as_str),
+        );
         tool.status = value
             .get("status")
             .and_then(Value::as_str)
@@ -306,12 +313,10 @@ fn result(
                 ));
             }
             if !facts.is_empty() {
-                tool.reason.push_str(crate::ui::text_width::glyphs::select(
-                    " · 前提: ",
-                    " | 前提: ",
-                ));
                 tool.reason
-                    .push_str(&facts.join(crate::ui::text_width::glyphs::separator()));
+                    .push_str(crate::text_width::glyphs::select(" · 前提: ", " | 前提: "));
+                tool.reason
+                    .push_str(&facts.join(crate::text_width::glyphs::separator()));
             }
         }
         tool.elapsed_ms = value.get("elapsed_ms").and_then(Value::as_u64);
@@ -325,15 +330,15 @@ fn result(
         }
     }
     if let Some(state) = value.get("status").and_then(Value::as_str) {
-        p.title = crate::ui::text_width::glyphs::formatted!("shell · {state}", "shell | {state}");
+        p.title = crate::text_width::glyphs::formatted!("shell · {state}", "shell | {state}");
     }
     let notes = attention(fields);
     if !notes.is_empty() {
-        p.title = crate::ui::text_width::glyphs::formatted!(
+        p.title = crate::text_width::glyphs::formatted!(
             "{} · {}",
             "{} | {}",
             p.title,
-            notes.join(crate::ui::text_width::glyphs::separator())
+            notes.join(crate::text_width::glyphs::separator())
         );
     }
     let mut streams = Vec::new();
@@ -375,7 +380,7 @@ fn result(
             match value.get("status").and_then(Value::as_str) {
             Some("not_started") => "前回の終了時点では未開始でした。自動再実行はしていません。",
             Some("interrupted") => "前回の終了により結果は不確かです。再実行前に保存済みの出力と副作用を確認してください。",
-            _ => crate::ui::text_width::glyphs::select("実行結果 · 詳細", "実行結果 | 詳細"),
+            _ => crate::text_width::glyphs::select("実行結果 · 詳細", "実行結果 | 詳細"),
         }.into()
         };
         b.stream = None;
