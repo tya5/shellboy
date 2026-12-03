@@ -1130,7 +1130,7 @@ mod error_policy_tests {
             ApiError::new(ErrorCode::IoFailed, "lost reply").details(details.clone()),
         );
         assert_eq!(admission.receipt_id.as_deref(), Some(id));
-        let failure = admission.result.err().expect("native failure");
+        let failure = admission.result.expect_err("native failure");
         assert!(failure.uncertain);
         assert_eq!(failure.error.code, ErrorCode::IoFailed);
         assert_eq!(failure.error.message, "lost reply");

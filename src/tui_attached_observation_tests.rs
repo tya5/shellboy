@@ -957,8 +957,10 @@ async fn watch_detail_composes_saved_owner_facts_over_ipc() {
                             _ => {}
                         }
                     }
-                    if patch.is_some() && (!need_details || detail.is_some()) {
-                        return (patch.unwrap(), detail);
+                    if (!need_details || detail.is_some())
+                        && let Some(patch) = patch
+                    {
+                        return (patch, detail);
                     }
                     tokio::task::yield_now().await;
                 }

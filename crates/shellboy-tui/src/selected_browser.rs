@@ -89,9 +89,9 @@ mod tests {
                 Arc::new(Semaphore::new(1)),
             )
             .await;
-        let error = result
-            .err()
-            .expect("closed page must not start a selected call");
+        let Err(error) = result else {
+            panic!("closed page must not start a selected call");
+        };
         assert_eq!(
             <TestHost as Host>::error_code(&error),
             ErrorCode::InvalidState
