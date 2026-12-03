@@ -2730,7 +2730,7 @@ mod launch_inputs {
     use super::Value;
     use serde_json::json;
     use std::{path::Path, process::Stdio};
-    use tokio::io::{AsyncBufReadExt, BufReader};
+    use tokio::io::BufReader;
 
     async fn start(
         mut command: tokio::process::Command,
@@ -2738,7 +2738,7 @@ mod launch_inputs {
         tokio::process::Child,
         (
             Value,
-            tokio::io::Lines<BufReader<tokio::process::ChildStdout>>,
+            BufReader<tokio::process::ChildStdout>,
         ),
     ) {
         let mut child = command
@@ -2746,12 +2746,10 @@ mod launch_inputs {
             .stdout(Stdio::piped())
             .spawn()
             .unwrap();
-        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
-        let ready: Value =
-            serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
-        assert_eq!(ready["event"], "ready");
+        let mut stdout = BufReader::new(child.stdout.take().unwrap());
+        let ready = crate::serve_stdout::wait_for_serve_ready(&mut stdout).await;
         // Keep the reader open until shutdown: serve emits a final row.
-        (child, (ready, lines))
+        (child, (ready, stdout))
     }
 
     fn command(root: &Path, data: &Path, args: &[&str]) -> tokio::process::Command {
@@ -2811,7 +2809,10 @@ mod launch_inputs {
                     .await
                     .unwrap();
                 assert!(!out.status.success());
-                assert!(out.stdout.is_empty());
+                for line in std::str::from_utf8(&out.stdout).unwrap().lines() {
+                    let event: Value = serde_json::from_str(line).unwrap();
+                    assert_eq!(event["event"], "starting", "no readiness after refusal");
+                }
                 let error: Value = serde_json::from_slice(&out.stderr).unwrap();
                 assert_eq!(error["error"]["code"], "operation_conflict");
                 assert_eq!(error["error"]["details"]["reason"], reason);

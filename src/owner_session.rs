@@ -115,6 +115,7 @@ pub(crate) async fn initialize_headless(
 ) -> Result<Option<Prepared>, ApiError> {
     initialize_localized_reporting(config, Some(data), cancel, None, options, starting, |_, _, _| {}).await
 }
+
 async fn initialize_localized_reporting(
     config: Option<PathBuf>,
     data: Option<PathBuf>,
