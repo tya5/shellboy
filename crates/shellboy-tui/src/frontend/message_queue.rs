@@ -485,7 +485,7 @@ mod tests {
         };
         assert!(append_restored(&mut combined, first, 4096));
         let part = DraftSnapshot {
-            text: format!("前{}後", crate::ui::draft::MARKER),
+            text: format!("前{}後", shellboy_tui::draft_editor::MARKER),
             cursor: 9,
             attachments: vec![UiAttachment {
                 id: "attachment".into(),
@@ -608,7 +608,10 @@ mod tests {
         };
         assert_eq!(
             snapshot.text,
-            format!("before{}after\n\nsecond", crate::ui::draft::MARKER)
+            format!(
+                "before{}after\n\nsecond",
+                shellboy_tui::draft_editor::MARKER
+            )
         );
         assert_eq!(snapshot.attachments.len(), 1);
         assert_eq!(snapshot.attachments[0].path, path);
@@ -616,7 +619,10 @@ mod tests {
         ui.apply(result);
         assert_eq!(
             ui.view().draft.text,
-            format!("before{}after\n\nsecond", crate::ui::draft::MARKER)
+            format!(
+                "before{}after\n\nsecond",
+                shellboy_tui::draft_editor::MARKER
+            )
         );
         let listed = archives(
             &selected_owner(&control),
@@ -687,7 +693,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             restored.text,
-            format!("before{}after", crate::ui::draft::MARKER)
+            format!("before{}after", shellboy_tui::draft_editor::MARKER)
         );
         assert_eq!(restored.attachments[0].position, Some(6));
         assert_eq!(
@@ -968,7 +974,7 @@ mod retention_tests {
             .unwrap();
         assert_eq!(
             snapshot.text,
-            format!("before{}after", crate::ui::draft::MARKER)
+            format!("before{}after", shellboy_tui::draft_editor::MARKER)
         );
         assert_eq!(snapshot.attachments.len(), 1);
         assert_eq!(snapshot.attachments[0].position, Some("before".len()));

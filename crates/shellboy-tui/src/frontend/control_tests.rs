@@ -1725,7 +1725,7 @@ async fn send_preparation_failure_keeps_newer_input_and_the_original_snapshot() 
     ui.select_thread("thread".into());
     ui.insert("original", false);
     let attachment_position = ui.view().draft.text.len();
-    ui.insert(crate::ui::draft::MARKER, false);
+    ui.insert(shellboy_tui::draft_editor::MARKER, false);
     ui.view_mut().draft.attachments.push(UiAttachment {
         id: "invalid-kind".into(),
         path: root.path().join("not-opened"),
@@ -1757,7 +1757,7 @@ async fn send_preparation_failure_keeps_newer_input_and_the_original_snapshot() 
     assert_eq!(ui.view().draft, newer);
     assert_eq!(
         ui.view().pending[&revision].snapshot.text,
-        format!("original{}", crate::ui::draft::MARKER)
+        format!("original{}", shellboy_tui::draft_editor::MARKER)
     );
     assert!(ui.view().status.contains(&format!("/restore {revision}")));
     sender.try_send(UiAction::Quit).unwrap();
