@@ -1429,7 +1429,7 @@ fn config_get_and_set_refuse_a_config_path_and_the_others_stay_standalone() {
 
 #[tokio::test]
 async fn the_cli_reads_and_changes_a_headless_owner_end_to_end() {
-    use tokio::io::{AsyncBufReadExt, BufReader};
+    use tokio::io::BufReader;
     crate::test_watchdog::watchdog("config cli through serve", async {
         let root = tempfile::tempdir().unwrap();
         let data = root.path().join("data");
@@ -1446,8 +1446,7 @@ async fn the_cli_reads_and_changes_a_headless_owner_end_to_end() {
             .spawn()
             .unwrap();
         let mut stdout = BufReader::new(child.stdout.take().unwrap());
-        let mut ready = String::new();
-        stdout.read_line(&mut ready).await.unwrap();
+        crate::serve_stdout::wait_for_serve_ready(&mut stdout).await;
         let run = |args: Vec<String>| {
             let mut command = cli(root.path());
             command.arg("--data-dir").arg(&data).args(args);

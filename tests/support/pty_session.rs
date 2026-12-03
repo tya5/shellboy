@@ -50,26 +50,23 @@ impl ServeFixture {
                 .expect("start disposable owner"),
         );
         let mut lines = BufReader::new(owner.0.stdout.take().unwrap()).lines();
-        let ready = crate::test_watchdog::watchdog(
+        crate::test_watchdog::watchdog(
             "disposable PTY owner readiness",
             tokio::task::spawn_blocking(move || {
-                let starting = lines.next().expect("owner exited before starting").unwrap();
-                assert_eq!(
-                    serde_json::from_str::<serde_json::Value>(&starting).unwrap()["event"],
-                    "starting"
-                );
-                lines.next()
+                for line in &mut lines {
+                    let value: serde_json::Value = serde_json::from_str(&line.unwrap()).unwrap();
+                    match value["event"].as_str() {
+                        Some("ready") => return,
+                        Some("starting") => {}
+                        _ => panic!("serve did not become ready: {value}"),
+                    }
+                }
+                panic!("owner exited before readiness");
             }),
         )
         .await
         .unwrap()
-        .unwrap()
-        .expect("owner exited before readiness")
         .unwrap();
-        assert_eq!(
-            serde_json::from_str::<serde_json::Value>(&ready).unwrap()["event"],
-            "ready"
-        );
         owner
     }
 }

@@ -210,6 +210,9 @@ mod index_space_gc;
 #[path = "../exec_client.rs"]
 mod exec_client;
 
+#[path = "../support/serve_stdout.rs"]
+pub(crate) mod serve_stdout;
+
 #[path = "../support/watchdog.rs"]
 pub(crate) mod test_watchdog;
 

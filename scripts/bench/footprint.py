@@ -281,12 +281,14 @@ def measure_case(binary, sessions, observe_io=False):
             owner = subprocess.Popen([str(binary), 'serve', '--config', str(config),
                                       '--data-dir', str(root / 'data')], cwd=root, env=env,
                                      stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                     start_new_session=True)
-            event = read_json_line(owner).get('event')
-            if event == 'starting':
-                event = read_json_line(owner).get('event')
-            if event != 'ready':
-                raise RuntimeError('Owner not ready')
+                                     bufsize=0, start_new_session=True)
+            # select() must see unread pipe bytes, not miss a buffered Ready line.
+            while True:
+                row = read_json_line(owner)
+                if row.get('event') == 'ready':
+                    break
+                if row.get('event') != 'starting':
+                    raise RuntimeError(f'Owner not ready: {row}')
             threads = []
             for index in range(sessions):
                 cwd = root / f'workspace-{index}'
