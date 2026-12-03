@@ -16,24 +16,11 @@ use ratatui::{
     style::{Color, Style},
     text::{Line, Span},
 };
+pub use shellboy_tui::ui_update::{DetailSourceFacts, DetailSourceSnapshot};
 use std::{
     cell::Cell,
     time::{Duration, Instant},
 };
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct DetailSourceFacts {
-    pub node_id: String,
-    pub kind: PresentationKind,
-    pub fields: Vec<PresentationField>,
-    pub links: Vec<crate::presentation::PresentationLink>,
-    pub unavailable_reason: Option<String>,
-}
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct DetailSourceSnapshot {
-    pub read_revision: u64,
-    pub observed_at: String,
-    pub sources: Vec<DetailSourceFacts>,
-}
 #[derive(Clone, Debug)]
 enum DetailNotice {
     CheckingSource,
@@ -123,13 +110,12 @@ fn safe(text: &str) -> String {
 }
 #[cfg(test)]
 thread_local! { static ORIGINAL_PREPARATIONS: Cell<usize> = const { Cell::new(0) }; }
-pub(super) fn original_page_lines(body: &HistoryBody) -> Vec<Line<'static>> {
+#[cfg(test)]
+fn original_page_lines(body: &HistoryBody) -> Vec<Line<'static>> {
     original_page_lines_for(body, UiLanguage::Ja)
 }
-pub(super) fn original_page_lines_for(
-    body: &HistoryBody,
-    language: UiLanguage,
-) -> Vec<Line<'static>> {
+#[cfg(test)]
+fn original_page_lines_for(body: &HistoryBody, language: UiLanguage) -> Vec<Line<'static>> {
     #[cfg(test)]
     ORIGINAL_PREPARATIONS.with(|count| count.set(count.get() + 1));
     shellboy_tui::original_page::original_page_lines_for(body, language)
