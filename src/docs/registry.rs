@@ -362,7 +362,7 @@ pub(crate) fn command(
     command: super::SourceCommand,
 ) -> Result<serde_json::Value, StorageError> {
     match resolve(&[], command) {
-        Resolution::Immediate(reply) => Ok(reply?),
+        Resolution::Immediate(reply) => reply.map_err(Into::into),
         Resolution::Database(request) => execute(db, &[], request),
     }
 }
