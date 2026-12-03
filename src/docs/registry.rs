@@ -262,7 +262,10 @@ pub(crate) fn resolve(launch: &[Registration], command: super::SourceCommand) ->
     let (name, action) = match command {
         List => return Resolution::Database(DatabaseRequest::List),
         Get { name } => (name, SavedAction::Get),
-        Remove { name, expected_path } => (name, SavedAction::Remove { expected_path }),
+        Remove {
+            name,
+            expected_path,
+        } => (name, SavedAction::Remove { expected_path }),
         Add { name, path } => (name, SavedAction::Write { path, add: true }),
         Update { name, path } => (name, SavedAction::Write { path, add: false }),
     };
