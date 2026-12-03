@@ -113,7 +113,16 @@ pub(crate) async fn initialize_headless(
     options: crate::cli::ServeArgs,
     starting: impl FnOnce(&Path, uuid::Uuid) -> Result<(), ApiError> + Send + 'static,
 ) -> Result<Option<Prepared>, ApiError> {
-    initialize_localized_reporting(config, Some(data), cancel, None, options, starting, |_, _, _| {}).await
+    initialize_localized_reporting(
+        config,
+        Some(data),
+        cancel,
+        None,
+        options,
+        starting,
+        |_, _, _| {},
+    )
+    .await
 }
 
 async fn initialize_localized_reporting(

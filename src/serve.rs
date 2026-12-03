@@ -60,8 +60,12 @@ pub async fn run(
     #[cfg(not(any(unix, windows)))]
     let mut signals = ();
     let cancel = CancellationToken::new();
-    let startup =
-        owner_session::initialize_headless(config, data, cancel.clone(), options, |data, instance| {
+    let startup = owner_session::initialize_headless(
+        config,
+        data,
+        cancel.clone(),
+        options,
+        |data, instance| {
             let data = data.to_str().ok_or_else(|| {
                 ApiError::new(
                     ErrorCode::InvalidArgument,
@@ -79,7 +83,8 @@ pub async fn run(
                     "Cannot write owner starting line",
                 ))
             }
-        });
+        },
+    );
     tokio::pin!(startup);
     let prepared = tokio::select! { biased;
         _ = signal(&mut signals) => { cancel.cancel(); startup.await },
