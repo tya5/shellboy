@@ -38,10 +38,10 @@ class NoticeTests(unittest.TestCase):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.output = self.root / 'notice.html'
 
-    def render(self, data, sources):
+    def render(self, data, sources, templates=None):
         report_file, sources_file = self.root / 'report.json', self.root / 'sources.json'
         report_file.write_text(json.dumps(data), encoding='utf-8')
-        sources_file.write_text(json.dumps(sources), encoding='utf-8')
+        sources_file.write_text(json.dumps({'packages': sources, 'templates': templates or {}}), encoding='utf-8')
         return subprocess.run(
             [sys.executable, str(SCRIPT), str(report_file), str(self.output), str(sources_file)],
             capture_output=True, text=True,
@@ -101,12 +101,10 @@ class NoticeTests(unittest.TestCase):
         data = report(pkg)
         data['licenses'][0]['used_by'][0]['path'] = None
         template = (SCRIPT.parent / 'notice-sources/standard-MIT.txt').read_bytes()
-        sources = {'unpackaged-mit 1.0.0': {'licenses': ['MIT'], 'standard_mit': True,
-                                           'sha256': sha256(template).hexdigest()}}
-        result = self.render(data, sources)
+        sources = {'unpackaged-mit 1.0.0': {'licenses': ['MIT'], 'template': 'standard-MIT.txt'}}
+        templates = json.loads((SCRIPT.parent / 'notice-sources/sources.json').read_text())['templates']
+        result = self.render(data, sources, templates)
         self.assertEqual(result.returncode, 0, result.stderr)
-        notice = ('standard MIT text; the crate ships no license text\n\n'
-                  + template.decode())
-        self.assert_attributed('unpackaged-mit 1.0.0', notice)
+        self.assert_attributed('unpackaged-mit 1.0.0', template.decode())
         output = self.output.read_text(encoding='utf-8')
         self.assertNotIn('Fixture Author', output)

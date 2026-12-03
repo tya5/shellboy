@@ -18,20 +18,24 @@ def reviewed_text(path, digest):
     return data.decode('utf-8')
 
 
-def supplement(pkg, identity, source):
+def supplement(pkg, identity, source, templates):
     root = Path(pkg['manifest_path']).parent
-    if source.get('standard_mit'):
-        if source['licenses'] != ['MIT']:
-            raise ValueError(f'Standard MIT source is only valid for MIT: {identity}')
-        text = reviewed_text(SOURCES / 'standard-MIT.txt', source['sha256'])
-        text = 'standard MIT text; the crate ships no license text\n\n' + text
+    if 'template' in source:
+        name = source['template']
+        template = templates[name]
+        if source['licenses'] != template['licenses']:
+            raise ValueError(f'Notice template does not match the reviewed requirements: {identity}')
+        text = reviewed_text(SOURCES / name, template['sha256'])
     elif 'package_file' in source:
         text = reviewed_text(root / source['package_file'], source['sha256'])
     else:
         text = reviewed_text(SOURCES / source['upstream_file'], source['sha256'])
     if 'copyright_file' in source:
-        line = source['copyright_line']
-        reviewed_text(root / source['copyright_file'], source['copyright_sha256'])
+        lines = reviewed_text(root / source['copyright_file'], source['copyright_sha256']).splitlines()
+        number = source['copyright_line']
+        if not 1 <= number <= len(lines):
+            raise ValueError(f'Invalid reviewed copyright line: {identity}')
+        line = lines[number - 1].strip().removeprefix('// ').removeprefix('* ')
         text = f"{line} (source: {source['copyright_file']})\n\n{text}"
     if 'upstream_url' in source:
         text = f"Source: {source['upstream_url']}\n\n{text}"
@@ -39,6 +43,7 @@ def supplement(pkg, identity, source):
 
 
 def collect(report, sources):
+    templates = sources['templates']
     packages = {row['package']['id']: row['package'] for row in report['crates']}
     third_party = {key for key, pkg in packages.items() if pkg['source'] is not None}
     names = {key: f"{pkg['name']} {pkg['version']}" for key, pkg in packages.items()}
@@ -74,10 +79,10 @@ def collect(report, sources):
         # constituent SPDX texts. New versions require a new source review.
         if not needed and pkg['name'] != 'aws-lc-sys':
             continue
-        source = sources.get(identity)
+        source = sources['packages'].get(identity)
         if pkg['source'] != 'registry+https://github.com/rust-lang/crates.io-index' or not source or not needed <= set(source['licenses']):
             raise ValueError(f"No reviewed notice source for {identity}: {sorted(needed)}")
-        text = supplement(pkg, identity, source)
+        text = supplement(pkg, identity, source, templates)
         sections.append(('Upstream notice', (identity,), text))
     return sections
 

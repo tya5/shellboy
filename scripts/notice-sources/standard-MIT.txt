@@ -1,3 +1,5 @@
+standard MIT text; the crate ships no license text
+
 MIT License
 
 Copyright notice: not provided by the crate (declared license: MIT)
