@@ -32,7 +32,15 @@ Registrations are global to one owner and store a name and an absolute path. A f
 
 ### Edit the running owner's registry over IPC
 
-The CLI and IPC both use the running owner's registry for the selected `--data-dir`. `docs.source.list` returns `items`; `docs.source.get` takes a `name`. Add and update take a name and absolute path over IPC; remove takes a name. Mutations have operation receipts. If the write reply is lost, look up its receipt on the same owner before issuing another edit.
+The CLI and IPC both use the running owner's registry for the selected `--data-dir`. `docs.source.list` returns `items`; `docs.source.get` takes a `name`. Add and update take a name and absolute path over IPC; remove takes a name and optionally `expected_path`. Mutations have operation receipts. If the write reply is lost, look up its receipt on the same owner before issuing another edit.
+
+To unregister only the path you observed, run
+`shellboy docs source remove --name team --expected-path /absolute/saved/path`.
+Pass the exact `source.path` returned by `docs source get`; Core compares the
+stored string in the same transaction as the removal, without resolving the
+expected path. On a mismatch the result is `state: "changed"`, `removed: false`,
+and `written: false`; `source` describes the registration that was kept. Without
+an expected path, remove still unregisters by name alone.
 
 The registry limit is 1 MiB in total, measured as UTF-8 name and path bytes plus four bytes per registration. An over-budget add or update is refused without changing the registry. Unfiltered and multi-source lookups use one snapshot in registry order. A single custom source is read by name.
 
