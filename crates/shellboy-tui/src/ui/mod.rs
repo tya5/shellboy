@@ -82,8 +82,7 @@ mod operations;
 mod overlay;
 use crate::popup;
 #[cfg(all(test, unix))]
-#[path = "../../../../tests/support/deadline.rs"]
-mod deadline;
+use crate::test_deadline as deadline;
 mod popup_motion;
 mod presentation;
 #[cfg(test)]
