@@ -464,7 +464,7 @@ impl UiState {
             }
             Outcome::Copy(text) => vec![UiAction::CopyText {
                 text,
-                scope: super::CopyScope::Value,
+                scope: shellboy_tui::ui_diagnostics::CopyScope::Value,
             }],
             Outcome::Select { connection, model } => {
                 self.models = None;

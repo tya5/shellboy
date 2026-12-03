@@ -1675,7 +1675,7 @@ fn typed_conversation_has_inline_markers_and_details_copy_full_urls_without_chan
     ui.apply(UiUpdate::original_page(request_id, body.clone()));
 
     assert!(
-        matches!(&ui.event(key(KeyCode::Char('c')))[..], [UiAction::CopyText{text,scope:shellboy::ui::CopyScope::OriginalPage{has_more:true}}] if text == "current-page")
+        matches!(&ui.event(key(KeyCode::Char('c')))[..], [UiAction::CopyText{text,scope:shellboy_tui::ui_diagnostics::CopyScope::OriginalPage{has_more:true}}] if text == "current-page")
     );
     let next = ui.event(key(KeyCode::Char('n')));
     let actions = command_actions(&next);
@@ -1694,7 +1694,7 @@ fn typed_conversation_has_inline_markers_and_details_copy_full_urls_without_chan
     last.next_cursor = None;
     ui.apply(UiUpdate::original_page(next_id, last));
     assert!(
-        matches!(&ui.event(key(KeyCode::Char('c')))[..], [UiAction::CopyText { text, scope: shellboy::ui::CopyScope::OriginalPage { has_more: false } }] if text == "last-page")
+        matches!(&ui.event(key(KeyCode::Char('c')))[..], [UiAction::CopyText { text, scope: shellboy_tui::ui_diagnostics::CopyScope::OriginalPage { has_more: false } }] if text == "last-page")
     );
     ui.event(key(KeyCode::Esc));
     assert_eq!(ui.view().draft, draft);
@@ -1745,7 +1745,7 @@ fn structured_management_focus_pages_and_wait_cancel_use_typed_worker_actions() 
         next_cursor: Some("next".into()),
     });
     assert!(
-        matches!(&ui.event(key(KeyCode::Char('c')))[..], [UiAction::CopyText{text,scope:shellboy::ui::CopyScope::ManagementPage{has_more:true}}] if text == "complete value")
+        matches!(&ui.event(key(KeyCode::Char('c')))[..], [UiAction::CopyText{text,scope:shellboy_tui::ui_diagnostics::CopyScope::ManagementPage{has_more:true}}] if text == "complete value")
     );
     let next = ui.event(key(KeyCode::Char('n')));
     assert!(
@@ -1767,7 +1767,7 @@ fn structured_management_focus_pages_and_wait_cancel_use_typed_worker_actions() 
         next_cursor: None,
     });
     assert!(
-        matches!(&ui.event(key(KeyCode::Char('c')))[..], [UiAction::CopyText { text, scope: shellboy::ui::CopyScope::ManagementPage { has_more: false } }] if text == "last detail page")
+        matches!(&ui.event(key(KeyCode::Char('c')))[..], [UiAction::CopyText { text, scope: shellboy_tui::ui_diagnostics::CopyScope::ManagementPage { has_more: false } }] if text == "last detail page")
     );
     assert!(matches!(
         &ui.event(key(KeyCode::Char('w')))[..],
@@ -3992,7 +3992,7 @@ fn a_literal_omission_marker_is_copied_as_complete_metadata() {
         omitted: false,
     });
     assert!(
-        matches!(&ui.event(key(KeyCode::Char('c')))[..], [UiAction::CopyText { text, scope: shellboy::ui::CopyScope::Value }] if text == literal),
+        matches!(&ui.event(key(KeyCode::Char('c')))[..], [UiAction::CopyText { text, scope: shellboy_tui::ui_diagnostics::CopyScope::Value }] if text == literal),
         "a literal marker must not start a full-value request"
     );
 }
@@ -4036,7 +4036,7 @@ fn omitted_long_and_deep_metadata_use_the_complete_value_reader_for_copy() {
             next_cursor: None,
         });
         assert!(matches!(&ui.event(key(KeyCode::Char('c')))[..],
-            [UiAction::CopyText { text, scope: shellboy::ui::CopyScope::ManagementPage { has_more: false } }] if text == "完全な原文の値"));
+            [UiAction::CopyText { text, scope: shellboy_tui::ui_diagnostics::CopyScope::ManagementPage { has_more: false } }] if text == "完全な原文の値"));
     }
 }
 

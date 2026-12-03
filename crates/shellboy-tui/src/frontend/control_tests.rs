@@ -2362,7 +2362,7 @@ impl super::ClipboardBackend for ScopeClipboard {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn copy_worker_preserves_raw_scope_budget_and_distinguishes_os_completion_from_terminal_request()
  {
-    use crate::ui::CopyScope;
+    use shellboy_tui::ui_diagnostics::CopyScope;
     let (root, owner, control, server) = fixture_with_language("ja").await;
     let clipboard = std::sync::Arc::new(ScopeClipboard::default());
     let (sender, receiver) = actions::channel(16);

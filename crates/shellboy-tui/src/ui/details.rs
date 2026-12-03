@@ -1237,14 +1237,14 @@ impl Details {
                 };
                 if let Some(text) = text {
                     let scope = if matches!(self.mode, Mode::Original) {
-                        super::CopyScope::OriginalPage {
+                        shellboy_tui::ui_diagnostics::CopyScope::OriginalPage {
                             has_more: self
                                 .original
                                 .as_ref()
                                 .is_some_and(|body| body.next_cursor.is_some()),
                         }
                     } else {
-                        super::CopyScope::Value
+                        shellboy_tui::ui_diagnostics::CopyScope::Value
                     };
                     return Outcome::Action(Box::new(UiAction::CopyText { text, scope }));
                 }
