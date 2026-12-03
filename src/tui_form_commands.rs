@@ -1,6 +1,154 @@
 use super::*;
 
 impl Form {
+    pub(super) fn effect(&self) -> Effect {
+        if self.operation == OpKind::RagIndex {
+            return crate::shared::operations::rag_index_effect(
+                self.boolean("dry_run").unwrap_or(false),
+            );
+        }
+        if self.operation != OpKind::Compact {
+            return self.operation.catalogue().spec().effect;
+        }
+        let mode = match self.value("action").unwrap_or("deferred") {
+            "maximal" => CompactMode::Maximal,
+            "spill" => CompactMode::Spill,
+            "summary" => CompactMode::Summary,
+            "trim" => CompactMode::Trim,
+            "omit" => CompactMode::Omit,
+            "restore" => CompactMode::Restore,
+            _ => CompactMode::Deferred,
+        };
+        crate::shared::operations::compact_effect(mode)
+    }
+    pub(super) fn metadata_id(&self, name: &str) -> Option<FieldId> {
+        Some(match name {
+            "thread" => FieldId::Thread,
+            "run" if self.operation == OpKind::ThreadRewind => FieldId::RecoveryRun,
+            "run" => FieldId::Run,
+            "turn" => FieldId::Turn,
+            "attempt" => FieldId::Attempt,
+            "node" => FieldId::Node,
+            "before" => FieldId::Before,
+            "ordinal" => FieldId::Ordinal,
+            "expect_node" => FieldId::ExpectNode,
+            "items_before" => FieldId::ItemsBefore,
+            "items_after" => FieldId::ItemsAfter,
+            "parent" => FieldId::Parent,
+            "message" => FieldId::Message,
+            "messages" => FieldId::Messages,
+            "operation" => FieldId::Operation,
+            "execution" => FieldId::Execution,
+            "query" => FieldId::Query,
+            "group_by" => FieldId::GroupBy,
+            "timezone" => FieldId::Timezone,
+            "limit" if self.operation == OpKind::UsageGet => FieldId::GroupLimit,
+            "cursor" => FieldId::Cursor,
+            "limit"
+                if matches!(
+                    self.operation,
+                    OpKind::HistoryRead | OpKind::ShellRead | OpKind::DocsGet | OpKind::RagGet
+                ) =>
+            {
+                FieldId::LimitBytes
+            }
+            "limit" => FieldId::Limit,
+            "since" => FieldId::Since,
+            "until" => FieldId::Until,
+            "settlement_cursor" => FieldId::SettlementCursor,
+            "memory" => FieldId::Memory,
+            "command_contains" => FieldId::CommandContains,
+            "exit_code" => FieldId::ExitCode,
+            "state" if self.operation == OpKind::Status => FieldId::States,
+            "state" => FieldId::State,
+            "all" => FieldId::All,
+            "children" => FieldId::IncludeChildren,
+            "agents" => FieldId::Agents,
+            "cwd" => FieldId::Cwd,
+            "connection" => FieldId::Connection,
+            "model" => FieldId::Model,
+            "effort" => FieldId::Effort,
+            "auto_compact_at" => FieldId::AutoCompactAt,
+            "auto_compact_target_percent" => FieldId::AutoCompactTargetPercent,
+            "summary_max_chars" => FieldId::SummaryMaxChars,
+            "spill" => FieldId::SpillPolicy,
+            "max_tokens" => FieldId::MaxTokens,
+            "title" | "title_mode" => FieldId::Title,
+            "descendants" => FieldId::Descendants,
+            "archived" => FieldId::Archived,
+            "order" => FieldId::ThreadListOrder,
+            "awaiting" => FieldId::Awaiting,
+            "tags" => FieldId::Tags,
+            "add_tags" => FieldId::AddTags,
+            "remove_tags" => FieldId::RemoveTags,
+            "sender_label" => FieldId::SenderLabel,
+            "deliver" => FieldId::Deliver,
+            "resume_recovery" => FieldId::ResumeRecovery,
+            "max_model_requests" => FieldId::MaxModelRequests,
+            "text" => FieldId::Text,
+            "condition" | "target" => FieldId::Conditions,
+            "settled_states" => FieldId::SettlementStates,
+            "timeout" => FieldId::Timeout,
+            "excerpt_chars" => FieldId::ExcerptChars,
+            "end_message_only" => FieldId::EndMessageOnly,
+            "parts" => FieldId::Parts,
+            "display" => FieldId::Display,
+            "offset" => FieldId::DisplayOffset,
+            "from_end" => FieldId::DisplayFromEnd,
+            "encoding" => FieldId::Encoding,
+            "relation" => FieldId::Relation,
+            "kinds" => FieldId::Kinds,
+            "exclude_kinds" => FieldId::ExcludeKinds,
+            "from" => FieldId::From,
+            "to" => FieldId::To,
+            "path" => FieldId::Path,
+            "kind" => FieldId::AttachmentKind,
+            "attachment" => FieldId::Attachment,
+            "action" => FieldId::CompactAction,
+            "from_node" => FieldId::FromNode,
+            "to_node" => FieldId::ToNode,
+            "max_chars" => FieldId::SummaryMaxChars,
+            "scope" => FieldId::IndexScope,
+            "space" => FieldId::Space,
+            "threads" => FieldId::Threads,
+            "sources" => FieldId::Sources,
+            "index_kinds" => FieldId::IndexKinds,
+            "dimensions" => FieldId::Dimensions,
+            "category" => FieldId::Category,
+            "schema" => FieldId::Schema,
+            "max_repairs" => FieldId::MaxRepairs,
+            "exec_result" => FieldId::ExecResult,
+            "doc_parent" => FieldId::DocParent,
+            "doc_sources" => FieldId::DocSources,
+            "document" => FieldId::Document,
+            "section" => FieldId::Section,
+            "source" => FieldId::Source,
+            "source_name" => FieldId::SourceName,
+            "excludes" => FieldId::Excludes,
+            "clear_excludes" => FieldId::ClearExcludes,
+            "portable" => FieldId::RagPortable,
+            "dry_run" => FieldId::DryRun,
+            "cancel" => FieldId::ShrinkCancel,
+            "revert" => FieldId::ShrinkRevert,
+            "exclude_node" => FieldId::ExcludeNode,
+            "search_mode" => FieldId::SearchMode,
+            "ingest_kind" => FieldId::IngestKind,
+            "source_file" => FieldId::SourceFile,
+            "text_file" | "input_mode" => FieldId::TextFile,
+            "metadata_file" => FieldId::MetadataFile,
+            "rag_scopes" => FieldId::RagScopes,
+            "rag_shared" => FieldId::RagShared,
+            "reference" => FieldId::Reference,
+            _ => return None,
+        })
+    }
+    pub(super) fn selected_metadata(&self) -> Option<crate::shared::operations::OperationField> {
+        let field = self.fields.get(self.selected)?;
+        self.operation
+            .catalogue()
+            .spec()
+            .field(self.metadata_id(field.name)?)
+    }
     pub(super) fn new(operation: OpKind, c: &Context) -> Self {
         use Kind::*;
         let f = |name, label, value, kind| Field::new(name, label, value, kind);
