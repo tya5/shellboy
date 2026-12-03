@@ -118,3 +118,5 @@ pub mod context_bar;
 
 #[path = "ui/startup_paint.rs"]
 pub mod startup_paint;
+
+pub mod ui_update;
