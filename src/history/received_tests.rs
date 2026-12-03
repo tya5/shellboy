@@ -1,3 +1,4 @@
+use super::display_source::{received_body as body, received_preview_visible as preview_visible};
 use serde_json::{Value, json};
 use shellboy_protocol::{command_args::HistoryReceivedArgs, history_reply::HistoryReceivedPage};
 
@@ -246,4 +247,105 @@ fn empty_coverage_has_a_continuation_before_the_first_match() {
     assert_eq!(second.items[0].node_id, "received");
     assert_eq!(second.items[0].excerpt.as_deref(), Some("saved"));
     assert!(second.next_cursor.is_none());
+}
+
+#[test]
+fn paid_channels_choose_one_source_and_never_show_tool_or_encrypted_metadata() {
+    let payload = json!({"partial_reasoning":"考え","partial_text":"回答","raw_response":{"output":[{"type":"message","content":[{"type":"output_text","text":"回答"}]},{"type":"function_call","arguments":"PRIVATE_TOOL"},{"type":"reasoning","encrypted_content":"PRIVATE_OPAQUE","summary":[{"type":"summary_text","text":"考え"}]}]}});
+    assert_eq!(body(&payload), ("考え\n回答".into(), vec![(0, 2)]));
+    let mut fallback = payload;
+    fallback
+        .as_object_mut()
+        .unwrap()
+        .remove("partial_reasoning");
+    fallback.as_object_mut().unwrap().remove("partial_text");
+    assert_eq!(body(&fallback), ("考え\n回答".into(), vec![(0, 2)]));
+    let mut differing = json!({"raw_response":{"output":[{"type":"message","content":[{"type":"output_text","text":"最終"}]}]},"completed_items":{"0":{"type":"message","content":[{"type":"output_text","text":"途中"}]}}});
+    assert_eq!(body(&differing).0, "最終");
+    differing["classification"] = json!("stream_difference");
+    assert_eq!(body(&differing).0, "途中");
+    assert!(!preview_visible(
+        "model_stream_observation",
+        &json!({"differences":[{"field":"metadata"}]}),
+        "same final answer"
+    ));
+    assert!(!preview_visible(
+        "model_stream_observation",
+        &json!({"differences":[{"field":"arguments"}]}),
+        ""
+    ));
+    assert!(preview_visible(
+        "model_stream_observation",
+        &json!({"partial_text":"paid differing text","raw_response":{"output":[]}}),
+        "paid differing text"
+    ));
+    assert!(!preview_visible("incomplete_response", &json!({}), ""));
+    assert!(preview_visible(
+        "model_stream_observation",
+        &json!({"partial_text":"paid delta","raw_response":{"output":[]},"differences":[{"field":"metadata"}],"delta_differences":["text"]}),
+        "paid delta"
+    ));
+
+    assert_eq!(body(&json!({"completed_items":{"10":{"type":"message","content":[{"type":"refusal","refusal":"後"}]},"2":{"type":"message","content":[{"type":"output_text","text":"先"}]}}})).0,"先\n後");
+}
+#[test]
+fn empty_receipts_and_structural_differences_do_not_invent_or_duplicate_body() {
+    let message = json!({"type":"message","content":[{"type":"output_text","text":"same answer"}]});
+    let mut payload = json!({"partial_text":"same answer","completed_items":{"0":message},"raw_response":{"output":[message]},"differences":[{"field":"content"},{"field":"call_id"},{"field":"arguments"}],"delta_differences":[]});
+    assert!(!preview_visible(
+        "model_stream_observation",
+        &payload,
+        &body(&payload).0
+    ));
+    payload["partial_text"] = json!("different paid answer");
+    assert!(preview_visible(
+        "model_stream_observation",
+        &payload,
+        &body(&payload).0
+    ));
+    payload["partial_text"] = json!("");
+    assert!(!preview_visible(
+        "model_stream_observation",
+        &payload,
+        &body(&payload).0
+    ));
+    let empty = json!({"partial_text":"","partial_reasoning":"","completed_items":{},"classification":"http_500"});
+    assert!(body(&empty).0.is_empty());
+    assert!(!preview_visible(
+        "incomplete_response",
+        &empty,
+        &body(&empty).0
+    ));
+    let reason = json!({"partial_reasoning":"paid reasoning","partial_text":"same answer","raw_response":{"output":[message,{"type":"reasoning","summary":[{"type":"summary_text","text":"final reasoning"}]}]}});
+    assert!(preview_visible(
+        "model_stream_observation",
+        &reason,
+        &body(&reason).0
+    ));
+}
+#[test]
+fn done_only_prose_and_reasoning_are_compared_to_final_channels() {
+    let message = |text| json!({"type":"message","content":[{"type":"output_text","text":text}]});
+    let reasoning =
+        |text| json!({"type":"reasoning","summary":[{"type":"summary_text","text":text}]});
+    let mut payload = json!({"classification":"stream_difference","partial_text":"","partial_reasoning":"","completed_items":{"0":message("done answer"),"1":reasoning("done reasoning")},"raw_response":{"output":[message("final answer"),reasoning("final reasoning")]}});
+    assert_eq!(body(&payload).0, "done reasoning\ndone answer");
+    assert!(preview_visible(
+        "model_stream_observation",
+        &payload,
+        &body(&payload).0
+    ));
+    payload["raw_response"]["output"] =
+        json!([message("done answer"), reasoning("final reasoning")]);
+    assert!(
+        preview_visible("model_stream_observation", &payload, &body(&payload).0),
+        "reasoning-only difference remains visible"
+    );
+    payload["raw_response"]["output"] =
+        json!([message("done answer"), reasoning("done reasoning")]);
+    assert!(!preview_visible(
+        "model_stream_observation",
+        &payload,
+        &body(&payload).0
+    ));
 }
