@@ -70,3 +70,39 @@ impl<'a, H: Host> Browser<'a, H> {
         .await
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::test_host::TestHost;
+
+    #[tokio::test]
+    async fn retired_browser_page_never_polls_selected_transport() {
+        let owner = Owner::<TestHost>::new(std::path::Path::new("unused"), "unused");
+        let browser = Browser::from_owner(owner);
+        let stop = CancellationToken::new();
+        stop.cancel();
+        let result = browser
+            .page(
+                ThreadListArgs::default(),
+                stop.clone(),
+                Arc::new(Semaphore::new(1)),
+            )
+            .await;
+        let error = result
+            .err()
+            .expect("closed page must not start a selected call");
+        assert_eq!(
+            <TestHost as Host>::error_code(&error),
+            ErrorCode::InvalidState
+        );
+        let error = browser
+            .list(ThreadListArgs::default(), &stop)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            <TestHost as Host>::error_message(&error),
+            "Browser observation closed"
+        );
+    }
+}
