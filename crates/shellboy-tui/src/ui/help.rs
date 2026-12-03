@@ -3,13 +3,13 @@ use crate::config::Config;
 use shellboy_tui::help_page::Page;
 use shellboy_tui::ui_action::UiAction;
 
-pub(super) fn guide(config: &Config) -> Page {
+pub(super) fn guide(config: &Config, newline_keys: &[String]) -> Page {
     let ui = &config.ui;
     let cache = &config.cache;
     Page::guide(
         ui.language,
         &ui.send_key,
-        &ui.newline_keys,
+        newline_keys,
         &crate::tui_catalogue_text::catalogue_label(
             crate::shared::operations::OperationId::ThreadGet,
             ui.language,
@@ -83,7 +83,7 @@ mod tests {
                 let mut config = Config::default();
                 config.ui.language = language;
                 for width in [80, 120] {
-                    let page = guide(&config);
+                    let page = guide(&config, &config.ui.newline_keys);
                     let lines = page.lines(width);
                     let text = lines
                         .iter()
@@ -129,7 +129,7 @@ mod tests {
     fn help_renders_in_both_languages_at_standard_widths() {
         fn show(ui: &mut UiState) {
             let config = ui.config.clone();
-            ui.show_help(guide(&config));
+            ui.show_help(guide(&config, &config.ui.newline_keys));
         }
         fn expected(language: UiLanguage) -> &'static [&'static str] {
             match language {
