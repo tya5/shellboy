@@ -457,6 +457,7 @@ pub struct UiState {
     pub management: management::ManagementPopup,
     confirmation: Option<Confirmation>,
     config: Config,
+    terminal_newline_keys: Option<Vec<String>>,
     startup_cwd: PathBuf,
     initialized: bool,
     generation: u64,
@@ -572,6 +573,13 @@ impl UiState {
         self.thread_browser.generation()
     }
     pub fn new(config: &Config, cwd: PathBuf) -> Self {
+        Self::with_terminal_keys(config, cwd, None)
+    }
+    fn with_terminal_keys(
+        config: &Config,
+        cwd: PathBuf,
+        terminal_newline_keys: Option<Vec<String>>,
+    ) -> Self {
         let palette = crate::tui_host::detect_palette(config.ui.palette);
         let mut view = ThreadView::new(config, cwd.clone());
         view.palette = palette;
@@ -604,7 +612,12 @@ impl UiState {
             selection_frozen_at: None,
             help_visible: false,
             help_above_popups: false,
-            help_page: help::guide(config),
+            help_page: help::guide(
+                config,
+                terminal_newline_keys
+                    .as_deref()
+                    .unwrap_or(&config.ui.newline_keys),
+            ),
             help_scroll: 0,
             viewport: Rect::default(),
             confirmation_scroll: 0,
@@ -617,6 +630,7 @@ impl UiState {
             management,
             confirmation: None,
             config: config.clone(),
+            terminal_newline_keys,
             startup_cwd: cwd,
             initialized,
             command_rejected: false,
@@ -659,6 +673,11 @@ impl UiState {
     }
     pub fn set_diagnostics(&mut self, diagnostics: crate::diagnostics::Diagnostics) {
         self.diagnostics = Some(diagnostics);
+    }
+    fn newline_keys(&self) -> &[String] {
+        self.terminal_newline_keys
+            .as_deref()
+            .unwrap_or(&self.config.ui.newline_keys)
     }
     fn trace_history(&self, trace: shellboy_tui::ui_diagnostics::UiHistoryTrace) {
         if let Some(diagnostics) = &self.diagnostics {
@@ -3229,7 +3248,7 @@ impl UiState {
         actions
     }
     fn general_help(&self) -> shellboy_tui::help_page::Page {
-        help::guide(&self.config)
+        help::guide(&self.config, self.newline_keys())
     }
 
     /// Animation deadlines only invalidate the visible footer; no worker action
@@ -5513,7 +5532,10 @@ fn draw_status(frame: &mut Frame<'_>, area: Rect, state: &UiState) {
         area.width,
         config.language,
         &config.send_key,
-        &config.newline_keys,
+        state
+            .terminal_newline_keys
+            .as_deref()
+            .unwrap_or(&config.newline_keys),
     );
     let context = state.live_context_bar();
     let lines = chrome::footer_lines(
@@ -5717,6 +5739,7 @@ pub fn draw(frame: &mut Frame<'_>, state: &mut UiState) {
             Paragraph::new(chrome::welcome(
                 view,
                 &state.config,
+                state.newline_keys(),
                 state.palette,
                 body_area.width.saturating_sub(2),
                 body_area.height.saturating_sub(2),
@@ -5886,16 +5909,17 @@ fn run_session(
     updates: Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
     termination: Option<&dyn TerminationPort>,
 ) -> io::Result<UiExitReason> {
-    let requested_newline_keys = config.ui.newline_keys.clone();
-    let mut runtime_config = config.clone();
-    runtime_config.ui.newline_keys = shellboy_tui::composer::available_newline_keys(
-        &requested_newline_keys,
-        session.inner.capabilities.keyboard_enabled,
-    );
-    let config = &runtime_config;
+    let requested_newline_keys = &config.ui.newline_keys;
     let terminal = &mut session.inner.terminal;
     let link_snapshot = &session.inner.link_snapshot;
-    let mut state = UiState::new(config, PathBuf::new());
+    let mut state = UiState::with_terminal_keys(
+        config,
+        PathBuf::new(),
+        Some(shellboy_tui::composer::available_newline_keys(
+            requested_newline_keys,
+            session.inner.capabilities.keyboard_enabled,
+        )),
+    );
     if let Some(diagnostics) = &session.diagnostics {
         state.set_diagnostics(diagnostics.clone());
     }
@@ -5977,10 +6001,10 @@ fn run_session(
                 wait,
             )?;
             if session.inner.capabilities.take_changed() {
-                state.config.ui.newline_keys = shellboy_tui::composer::available_newline_keys(
-                    &requested_newline_keys,
+                state.terminal_newline_keys = Some(shellboy_tui::composer::available_newline_keys(
+                    requested_newline_keys,
                     session.inner.capabilities.keyboard_enabled,
-                );
+                ));
                 state.full_redraw_requested = true;
                 state.dirty = true;
             }

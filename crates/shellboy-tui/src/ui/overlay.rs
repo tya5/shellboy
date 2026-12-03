@@ -322,14 +322,14 @@ impl UiState {
         if self.composer_active()
             && key.code == KeyCode::Char('d')
             && key.modifiers == KeyModifiers::ALT
-            && unbound(key, &self.config.ui.send_key, &self.config.ui.newline_keys)
+            && unbound(key, &self.config.ui.send_key, self.newline_keys())
         {
             return self.open_descendant_watch();
         }
         if self.composer_active()
             && key.code == KeyCode::Char('w')
             && key.modifiers == KeyModifiers::ALT
-            && unbound(key, &self.config.ui.send_key, &self.config.ui.newline_keys)
+            && unbound(key, &self.config.ui.send_key, self.newline_keys())
         {
             self.toggle_focused_region();
             return vec![];
@@ -339,7 +339,7 @@ impl UiState {
             && key.modifiers == KeyModifiers::ALT
             && self.view().draft.text.is_empty()
             && self.rewind_undo_available()
-            && unbound(key, &self.config.ui.send_key, &self.config.ui.newline_keys)
+            && unbound(key, &self.config.ui.send_key, self.newline_keys())
         {
             return self.undo_rewind();
         }
@@ -453,9 +453,7 @@ impl UiState {
             return self.submit();
         }
         if self
-            .config
-            .ui
-            .newline_keys
+            .newline_keys()
             .iter()
             .any(|binding| key_matches(binding, key))
         {
@@ -1298,7 +1296,7 @@ mod tests {
     fn rejected_paste_notice_is_bilingual_and_does_not_insert_text() {
         fn configure(ui: &mut UiState) {
             let config = ui.config.clone();
-            ui.show_help(help::guide(&config));
+            ui.show_help(help::guide(&config, &config.ui.newline_keys));
             ui.event(Event::Paste("PRIVATE-PASTE".into()));
             assert!(!ui.view().draft.text.contains("PRIVATE-PASTE"));
         }
@@ -1315,7 +1313,7 @@ mod tests {
         use ratatui::{Terminal, backend::TestBackend};
         let mut ui = state();
         ui.config.ui.language = crate::shared::startup::UiLanguage::En;
-        ui.show_help(help::guide(&ui.config.clone()));
+        ui.show_help(help::guide(&ui.config, ui.newline_keys()));
         let draft = ui.view().draft.clone();
         ui.event(Event::Resize(8, 5));
         ui.event(Event::Paste("PRIVATE-PASTE".into()));

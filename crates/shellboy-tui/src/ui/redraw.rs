@@ -54,7 +54,7 @@ impl UiState {
             || !shellboy_tui::key_matches::unbound(
                 key,
                 &self.config.ui.send_key,
-                &self.config.ui.newline_keys,
+                self.newline_keys(),
             )
         {
             return false;
@@ -312,7 +312,7 @@ mod tests {
             } else {
                 config.ui.newline_keys = vec!["Ctrl+L".into()];
             }
-            let help = help::guide(&config)
+            let help = help::guide(&config, &config.ui.newline_keys)
                 .lines(160)
                 .iter()
                 .map(ToString::to_string)
