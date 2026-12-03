@@ -820,7 +820,7 @@ impl UiState {
             selection_frozen_at: None,
             help_visible: false,
             help_above_popups: false,
-            help_page: help::Page::guide(config),
+            help_page: help::guide(config),
             help_scroll: 0,
             viewport: Rect::default(),
             confirmation_scroll: 0,
@@ -3435,7 +3435,7 @@ impl UiState {
         actions
     }
     fn general_help(&self) -> help::Page {
-        help::Page::guide(&self.config)
+        help::guide(&self.config)
     }
 
     /// Animation deadlines only invalidate the visible footer; no worker action

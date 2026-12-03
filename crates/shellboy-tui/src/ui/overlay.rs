@@ -1299,7 +1299,7 @@ mod tests {
     fn rejected_paste_notice_is_bilingual_and_does_not_insert_text() {
         fn configure(ui: &mut UiState) {
             let config = ui.config.clone();
-            ui.show_help(help::Page::guide(&config));
+            ui.show_help(help::guide(&config));
             ui.event(Event::Paste("PRIVATE-PASTE".into()));
             assert!(!ui.view().draft.text.contains("PRIVATE-PASTE"));
         }
@@ -1316,7 +1316,7 @@ mod tests {
         use ratatui::{Terminal, backend::TestBackend};
         let mut ui = state();
         ui.config.ui.language = crate::shared::startup::UiLanguage::En;
-        ui.show_help(help::Page::guide(&ui.config.clone()));
+        ui.show_help(help::guide(&ui.config.clone()));
         let draft = ui.view().draft.clone();
         ui.event(Event::Resize(8, 5));
         ui.event(Event::Paste("PRIVATE-PASTE".into()));
