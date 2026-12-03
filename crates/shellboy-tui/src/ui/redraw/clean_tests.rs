@@ -21,7 +21,7 @@ impl io::Write for Bytes {
 }
 struct Output {
     bytes: Bytes,
-    inner: crate::terminal_links::HyperlinkBackend<Bytes>,
+    inner: shellboy_tui::terminal_links::HyperlinkBackend<Bytes>,
     size: Size,
 }
 impl Output {
@@ -71,7 +71,7 @@ impl Backend for Output {
 fn terminal(width: u16) -> Terminal<Output> {
     let bytes = Bytes::default();
     Terminal::new(Output {
-        inner: crate::terminal_links::HyperlinkBackend::new(bytes.clone(), links()),
+        inner: shellboy_tui::terminal_links::HyperlinkBackend::new(bytes.clone(), links()),
         bytes,
         size: Size::new(width, 30),
     })

@@ -1346,7 +1346,7 @@ impl Details {
         view: &ThreadView,
         language: crate::shared::startup::UiLanguage,
         budget: usize,
-    ) -> Vec<crate::terminal_links::LinkRegion> {
+    ) -> Vec<shellboy_tui::terminal_links::LinkRegion> {
         if !matches!(self.mode, Mode::Original) || self.copy_choices.is_some() {
             self.reader_cache.borrow_mut().clear();
         }
@@ -1606,7 +1606,7 @@ impl Details {
                     }
                     let style = Style::default()
                         .fg(theme::LINK)
-                        .underline_color(crate::terminal_links::marker_color(index));
+                        .underline_color(shellboy_tui::terminal_links::marker_color(index));
                     lines.push(Line::from(Span::styled(safe(&link.url), style)));
                     ListItem::new(shellboy_tui::line_layout::hanging_wrap(
                         lines,
@@ -1656,7 +1656,7 @@ impl Details {
         // Read actual List cells so variable-height items, its offset, and
         // partial visibility share exactly the same URL hit-test geometry.
         let buffer = frame.buffer_mut();
-        let regions = crate::terminal_links::collect_regions(
+        let regions = shellboy_tui::terminal_links::collect_regions(
             buffer,
             Rect::new(
                 body.x.saturating_add(2).min(body.right()),
