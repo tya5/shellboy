@@ -191,8 +191,13 @@ pub(super) fn vacuum_directory(
         return Ok(result);
     }
     // Temp files go next to the DB so the space check above covers them.
-    let temp = data_dir.join("tmp");
-    std::fs::create_dir_all(&temp)
+    let temp = temp_dir.join(format!(
+        "vacuum-pid-{}-{}",
+        std::process::id(),
+        uuid::Uuid::new_v4()
+    ));
+    std::fs::create_dir_all(&temp_dir)
+        .and_then(|()| std::fs::create_dir(&temp))
         .map_err(|error| ApiError::new(ErrorCode::IoFailed, error.to_string()))?;
     connection
         .pragma_update(
@@ -311,6 +316,12 @@ mod tests {
         );
         assert_eq!(out["db_file_bytes"], size);
         assert_eq!(out["dry_run"], true);
+        assert!(
+            std::fs::read_dir(root.path().join("tmp"))
+                .unwrap()
+                .next()
+                .is_none()
+        );
         assert!(out.get("db_file_bytes_after").is_none());
         assert_eq!(file_len(&root.path().join("shellboy.db")), size);
     }
@@ -327,6 +338,14 @@ mod tests {
         let reclaim = before["reclaimable_bytes"].as_u64().unwrap();
         assert_eq!(out["db_file_bytes_before"], before["db_file_bytes"]);
         assert_eq!(out["bytes_freed"].as_u64().unwrap(), reclaim);
+        let mut scratch = std::fs::read_dir(root.path().join("tmp")).unwrap();
+        let entry = scratch.next().unwrap().unwrap();
+        assert!(entry.file_type().unwrap().is_dir());
+        let name = entry.file_name();
+        let prefix = format!("vacuum-pid-{}-", std::process::id());
+        let unique = name.to_str().unwrap().strip_prefix(&prefix).unwrap();
+        uuid::Uuid::parse_str(unique).unwrap();
+        assert!(scratch.next().is_none());
         assert_eq!(out["freelist_pages_after"], 0);
         assert_eq!(out["wal_bytes_after"], 0);
         assert_eq!(

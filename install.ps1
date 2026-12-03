@@ -14,7 +14,7 @@
     if ($version -cnotmatch '\Av[0-9]+\.[0-9]+\.[0-9]+\z') { throw 'Use a release installer asset or set SHELLBOY_VERSION to a stable version such as v0.3.0.' }
     $archive = "shellboy-$version-x86_64-pc-windows-msvc.zip"
     $base = "https://github.com/tya5/shellboy/releases/download/$version"
-    $tmp = Join-Path ([IO.Path]::GetTempPath()) ([IO.Path]::GetRandomFileName())
+    $tmp = Join-Path ([IO.Path]::GetTempPath()) "shellboy-download-pid-$PID.$([IO.Path]::GetRandomFileName())"
     $staged = $null
     New-Item -ItemType Directory -Path $tmp | Out-Null
     try {
@@ -38,11 +38,11 @@
         if (-not $dir) { $dir = Join-Path $env:LOCALAPPDATA 'Programs/shellboy' }
         New-Item -ItemType Directory -Force -Path $dir | Out-Null
         $destination = Join-Path $dir 'shellboy.exe'
-        $staged = Join-Path $dir ([IO.Path]::GetRandomFileName())
+        $staged = Join-Path $dir ".shellboy-install-pid-$PID.$([IO.Path]::GetRandomFileName())"
         Copy-Item -LiteralPath $binary -Destination $staged
         $backup = $null
         if (Test-Path -LiteralPath $destination) {
-            $backup = "$destination.backup-$([DateTime]::UtcNow.ToString('yyyyMMddTHHmmssZ'))-$([Guid]::NewGuid().ToString('N'))"
+            $backup = "$destination.backup-$([DateTime]::UtcNow.ToString('yyyyMMddTHHmmssZ'))-pid-$PID-$([Guid]::NewGuid().ToString('N'))"
             # Windows permits renaming a running image, but not overwriting it.
             [IO.File]::Move($destination, $backup)
             Write-Output "Previous binary saved to $backup"

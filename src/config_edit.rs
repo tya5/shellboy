@@ -1693,7 +1693,11 @@ pub(crate) fn replace_atomically(
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let temporary = parent.join(format!(".{name}.{}.tmp", uuid::Uuid::new_v4()));
+    let temporary = parent.join(format!(
+        ".{name}.pid-{}.{}.tmp",
+        std::process::id(),
+        uuid::Uuid::new_v4()
+    ));
     let prepared = write_temporary(&temporary, state, bytes)
         .and_then(|()| before_replace(&temporary))
         .map_err(|_| {

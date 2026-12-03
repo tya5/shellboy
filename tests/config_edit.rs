@@ -467,6 +467,14 @@ fn failure_before_the_replace_leaves_the_file_and_no_temporary() {
                 temporary.parent(),
                 std::fs::canonicalize(&path).unwrap().parent()
             );
+            let name = temporary.file_name().unwrap().to_str().unwrap();
+            let prefix = format!(".config.toml.pid-{}.", std::process::id());
+            let unique = name
+                .strip_prefix(&prefix)
+                .unwrap()
+                .strip_suffix(".tmp")
+                .unwrap();
+            uuid::Uuid::parse_str(unique).unwrap();
             Err(std::io::Error::other("synthetic write failure"))
         },
     )

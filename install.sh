@@ -16,7 +16,7 @@ case "$version" in *[!v0-9.]*) fail 'Use a release installer asset or set SHELLB
 printf '%s\n' "$version" | LC_ALL=C grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || fail 'Use a release installer asset or set SHELLBOY_VERSION to a stable version such as v0.3.0.'
 archive=shellboy-$version-$target.tar.gz
 base=https://github.com/tya5/shellboy/releases/download/$version
-tmp=$(mktemp -d)
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/shellboy-download-pid-$$.XXXXXX")
 trap 'rm -rf "$tmp"' 0
 trap 'exit 1' HUP INT TERM
 curl -fsSL "$base/$archive" -o "$tmp/$archive"
@@ -41,7 +41,7 @@ installed_version=$("$binary" --version)
 dir=${SHELLBOY_INSTALL_DIR:-$HOME/.local/bin}
 mkdir -p "$dir"
 # Stage on the destination filesystem, then rename so readers never see a partial copy.
-staged=$(mktemp "$dir/.shellboy-install.XXXXXX")
+staged=$(mktemp "$dir/.shellboy-install-pid-$$.XXXXXX")
 trap 'rm -rf "$tmp"; rm -f "$staged"' 0
 cp "$binary" "$staged"
 chmod 755 "$staged"
