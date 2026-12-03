@@ -1,4 +1,7 @@
 //! Closed producer snapshots; never reconstruct facts from private event JSON.
+use crate::protocol::{
+    MAX_NOTIFICATION_SNAPSHOT_BYTES, MAX_OPAQUE_TOKEN_BYTES, MAX_TURN_STARTED_SNAPSHOT_BYTES,
+};
 use serde::Serialize;
 #[derive(Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -18,7 +21,10 @@ pub(super) enum Observation {
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(super) enum Fact {
-    TurnStarted,
+    TurnStarted {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        input_operation_id: Option<String>,
+    },
     RecoveryResumed,
     ThreadSettingsChanged {
         changed_fields: Vec<Setting>,
@@ -41,6 +47,14 @@ pub(super) enum Terminal {
     Stopped,
 }
 impl Fact {
+    pub(super) fn turn_started(input_operation_id: Option<&str>) -> Self {
+        Self::TurnStarted {
+            input_operation_id: input_operation_id
+                .filter(|id| !id.is_empty() && id.len() <= MAX_OPAQUE_TOKEN_BYTES)
+                .map(str::to_owned),
+        }
+    }
+
     pub(super) fn encoded(&self) -> Option<String> {
         match self {
             Self::ShellEnded { execution_id, .. }
@@ -71,7 +85,18 @@ impl Fact {
             _ => {}
         }
         let encoded = serde_json::to_string(self).expect("closed notification fact");
-        (encoded.len() <= 2048).then_some(encoded)
+        let limit = match self {
+            Self::TurnStarted {
+                input_operation_id: Some(id),
+            } => {
+                if id.is_empty() || id.len() > MAX_OPAQUE_TOKEN_BYTES {
+                    return None;
+                }
+                MAX_TURN_STARTED_SNAPSHOT_BYTES
+            }
+            _ => MAX_NOTIFICATION_SNAPSHOT_BYTES,
+        };
+        (encoded.len() <= limit).then_some(encoded)
     }
 }
 
@@ -124,7 +149,7 @@ mod tests {
         assert!(!observation.contains("path"));
         assert!(!observation.contains("hash"));
         assert_eq!(
-            Fact::TurnStarted.encoded().unwrap(),
+            Fact::turn_started(None).encoded().unwrap(),
             "{\"kind\":\"turn_started\"}"
         );
         assert_eq!(

@@ -41,10 +41,16 @@ fn insert_fact(
     thread: &str,
     kind: &str,
     actor: Value,
-    change: Value,
+    mut change: Value,
     at: &str,
     fact: super::notification::Fact,
 ) -> rusqlite::Result<()> {
+    if let super::notification::Fact::TurnStarted {
+        input_operation_id: Some(id),
+    } = &fact
+    {
+        change["input_operation_id"] = json!(id);
+    }
     tx.execute("INSERT INTO event(id,kind,source_json,target_thread_id,payload_ref_json,semantic_json,created_at) VALUES(?1,'context_changed',?2,?3,?4,?5,?6)",params![event_id,actor.to_string(),thread,json!({"kind":kind,"actor":actor,"change":change,"observed_at":at,"timezone":chrono::Local::now().offset().to_string()}).to_string(),fact.encoded(),at])?;
     Ok(())
 }
@@ -62,10 +68,6 @@ pub(super) fn turn_started(
         params![thread, turn],
         |row| row.get(0),
     )?;
-    let mut change = json!({"run_id":run,"turn_id":turn,"previous_turn_ended_at":previous});
-    if let Some(operation_id) = input_operation_id {
-        change["input_operation_id"] = json!(operation_id);
-    }
     // The start event shares its Turn's random key so live admission can find it by primary key.
     insert_fact(
         tx,
@@ -73,8 +75,8 @@ pub(super) fn turn_started(
         thread,
         "turn_started",
         json!({"kind":"shellboy"}),
-        change,
+        json!({"run_id":run,"turn_id":turn,"previous_turn_ended_at":previous}),
         at,
-        super::notification::Fact::TurnStarted,
+        super::notification::Fact::turn_started(input_operation_id),
     )
 }
