@@ -3234,6 +3234,16 @@
             }
           ]
         },
+        "extra_instructions_move": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/MoveNotice"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "field_state": {
           "additionalProperties": {
             "$ref": "#/definitions/ConfigFieldState"
@@ -16031,6 +16041,16 @@
             }
           ]
         },
+        "extra_instructions_move": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/MoveNotice"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "filters": {
           "$ref": "#/definitions/StatusFilters"
         },
@@ -19828,6 +19848,16 @@
           "anyOf": [
             {
               "$ref": "#/definitions/StartupEmbeddingConnection"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "extra_instructions_move": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/MoveNotice"
             },
             {
               "type": "null"
