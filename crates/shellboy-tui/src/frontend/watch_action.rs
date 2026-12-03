@@ -1,21 +1,31 @@
 //! Human Watch actions retain exact saved target identities through dispatch.
-use super::*;
-use shellboy_tui::watch::{WatchActionKind, WatchActionTarget};
+use crate::{
+    host::Host,
+    selected_history::Owner,
+    watch::{WatchActionKind, WatchActionTarget},
+};
+use serde_json::Value;
+use shellboy_protocol::{
+    Command,
+    command_args::{ShellReadArgs, ShellReadOwner},
+    execution::{ExpectedRunSelection, ExpectedTurn, RunRetryArgs, RunStopTarget},
+    states::ErrorCode,
+};
 
-pub(super) async fn execute(
-    owner: &crate::tui_host::SelectedOwner<'_>,
+pub async fn execute<H: Host>(
+    owner: &Owner<'_, H>,
     target: WatchActionTarget,
-) -> Result<Value, ApiError> {
+) -> Result<Value, H::Error> {
     if target.kind == WatchActionKind::Output {
         let execution = target.execution_id.ok_or_else(|| {
-            ApiError::new(
+            H::error(
                 ErrorCode::InvalidArgument,
                 "Watch output target has no execution",
             )
         })?;
         return owner
             .call(Command::ShellRead(ShellReadArgs {
-                expected_owner: Some(crate::protocol::ShellReadOwner {
+                expected_owner: Some(ShellReadOwner {
                     thread_id: target.thread_id,
                     run_id: target.run_id,
                 }),
@@ -35,7 +45,7 @@ pub(super) async fn execute(
         }),
         (None, None) if target.kind == WatchActionKind::Stop => None,
         _ => {
-            return Err(ApiError::new(
+            return Err(H::error(
                 ErrorCode::InvalidArgument,
                 "Invalid Watch Turn identity",
             ));
