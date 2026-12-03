@@ -237,6 +237,18 @@ impl<C: FixtureClient> Host for TestHost<C> {
         ))
     }
 
+    async fn execute_client_operation(
+        _: Self::ClientOperation,
+        _: Option<&std::path::Path>,
+        _: &std::path::Path,
+        _: &std::path::Path,
+    ) -> Result<crate::host::ClientCompletion, Self::Error> {
+        Err(TestError::new(
+            ErrorCode::AppNotRunning,
+            "No standalone execution in UI fixture",
+        ))
+    }
+
     fn client_operation_facts(
         _: &Self::ClientOperation,
         _: UiLanguage,

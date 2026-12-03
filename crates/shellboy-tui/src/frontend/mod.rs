@@ -1425,7 +1425,12 @@ pub(crate) async fn run_client(
                         let sender = background_tx.clone();
                         let outcomes = updates.worker();
                         spawn_work(&mut workers, permit, async move {
-                            let response = client_operations::execute(*operation, client_context).await.map(|mut value| {
+                            let completion = Native::execute_client_operation(*operation, client_context.config_path.as_deref(), &client_context.data_dir, &client_context.cwd).await;
+                            let success = completion.as_ref().is_ok_and(|completion| completion.success);
+                            let response = completion.map(|completion| {
+                                let mut value = Value::Object(completion.fields);
+                                if let Some(code) = completion.exit_code { value["exit_code"] = code.into(); }
+                                value["ok"] = completion.success.into();
                                 value["client_observation"] = serde_json::json!({
                                     "completed_at": chrono::Utc::now().to_rfc3339(),
                                     "scope": "standalone client result",
@@ -1434,10 +1439,6 @@ pub(crate) async fn run_client(
                                 value
                             });
                             if mutation && let Some(owner) = notice_owner {
-                                let success = response.as_ref().is_ok_and(|value| {
-                                    value.get("ok").and_then(Value::as_bool) != Some(false)
-                                        && value.get("exit_code").and_then(Value::as_u64).is_none_or(|code| code == 0)
-                                });
                                 update(&outcomes, owner.update(format!("{title}{}{}", shellboy_tui::text_width::glyphs::separator(), if success {i18n::local!(language, "処理結果を受信", "Result received")} else {shellboy_tui::text_width::glyphs::select(i18n::local!(language, "失敗 · 詳細を確認してください", "Failed · Check details"), i18n::local!(language, "失敗 | 詳細を確認してください", "Failed | Check details"))}))).await;
                             }
                             let (external, result) = prepare_external(language,response, body_bytes, external).await;
