@@ -126,6 +126,113 @@ pub fn operation_alias_help(
     })
 }
 
+use ratatui::text::Line;
+
+fn safe(value: &str) -> String {
+    crate::presentation::sanitize_plain(&value.chars().take(256).collect::<String>(), 0).0
+}
+
+pub fn config_confirmation(language: UiLanguage) -> [Line<'static>; 2] {
+    [
+        Line::from(i18n::local!(
+            language,
+            "起動時に選択した設定ファイルへ保存します。既存ファイルは上書きしません。",
+            "Write to the configuration file selected at launch. Existing files are not overwritten."
+        )),
+        Line::from(i18n::local!(
+            language,
+            "現在の所有者の設定は変えません。編集した設定の反映は再起動時です。",
+            "The running owner's settings do not change. Edited configuration takes effect on restart."
+        )),
+    ]
+}
+
+pub fn exec_confirmation(
+    language: UiLanguage,
+    thread_id: Option<&str>,
+    repairs: u32,
+    timeout: u64,
+) -> [Line<'static>; 4] {
+    let thread = match (language, thread_id) {
+        (UiLanguage::Ja, Some(id)) => format!("既存Thread: {}", safe(id)),
+        (UiLanguage::En, Some(id)) => format!("Existing Thread: {}", safe(id)),
+        (_, None) => i18n::local!(
+            language,
+            "既存Thread: なし（新規作成）",
+            "Existing Thread: none; create a new Thread"
+        )
+        .into(),
+    };
+    let sep = crate::text_width::glyphs::separator();
+    let limits = match language {
+        UiLanguage::Ja => format!("追加修復: 最大{repairs}回{sep}全体期限{timeout}ms"),
+        UiLanguage::En => {
+            format!("Additional repairs: at most {repairs}; total deadline: {timeout} ms")
+        }
+    };
+    [
+        Line::from(thread),
+        Line::from(limits),
+        Line::from(i18n::local!(
+            language,
+            "モデルAPIとtoolの費用・副作用が発生する場合があります。修復は完了済み作用を巻き戻しません。",
+            "Model API calls and tools may incur costs or side effects. Repairs do not undo completed effects."
+        )),
+        Line::from(i18n::local!(
+            language,
+            "期限や表示を閉じる操作だけでは対象Runを停止しません。受付IDは結果に個別に示します。",
+            "The deadline or closing this screen does not stop the target Run. Its receipt ID is shown separately in the result."
+        )),
+    ]
+}
+
+pub fn rag_confirmation(
+    lines: &mut Vec<Line<'static>>,
+    language: UiLanguage,
+    database_path: Option<&std::path::Path>,
+    semantic: bool,
+) {
+    let database = match (language, database_path) {
+        (UiLanguage::Ja, Some(path)) => format!("独立RAG DB: {}", safe(&path.to_string_lossy())),
+        (UiLanguage::En, Some(path)) => {
+            format!("Independent RAG DB: {}", safe(&path.to_string_lossy()))
+        }
+        (_, None) => i18n::local!(
+            language,
+            "独立RAG DB: 起動時data-dir/rag.db",
+            "Independent RAG DB: launch data-dir/rag.db"
+        )
+        .into(),
+    };
+    lines.push(Line::from(database));
+    if semantic {
+        lines.push(Line::from(i18n::local!(
+            language,
+            "semantic索引は埋め込みAPIを使用し、費用が発生する場合があります。",
+            "Semantic indexing uses the embedding API and may incur costs."
+        )));
+    }
+    lines.push(Line::from(i18n::local!(language,
+                "資料ファイル自体は削除しません。登録・索引の変更は独立RAG DBへ保存します。",
+                "Source documents are not deleted. Registration and index changes are saved in the independent RAG database.")));
+}
+
+pub fn confirmation_footer(language: UiLanguage) -> [Line<'static>; 3] {
+    [
+        Line::from(""),
+        Line::from(i18n::local!(
+            language,
+            "相対パスはTUI起動場所を基準とします。設定・data-dirは起動時の選択を使います。",
+            "Relative paths use the TUI launch directory. Configuration and data-dir are the selections made at launch."
+        )),
+        Line::from(i18n::local!(
+            language,
+            "Yで要求します。N/Escで入力内容を保ったまま戻ります。受付済みの処理は画面を閉じても取り消しません。",
+            "Y submits the request. N/Esc returns with inputs intact. Closing the screen does not cancel accepted work."
+        )),
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
