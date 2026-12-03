@@ -2726,10 +2726,9 @@ async fn schedule_and_service_add_report_a_missing_parent_thread() {
     owner.shutdown().await.unwrap();
 }
 
-#[tokio::test]
-async fn launch_inputs_are_read_only_and_disappear_on_restart() {
+mod launch_inputs {
+    use super::Value;
     use serde_json::json;
-
     use std::{path::Path, process::Stdio};
     use tokio::io::{AsyncBufReadExt, BufReader};
 
@@ -2742,7 +2741,7 @@ async fn launch_inputs_are_read_only_and_disappear_on_restart() {
             tokio::io::Lines<BufReader<tokio::process::ChildStdout>>,
         ),
     ) {
-        let mut child = command.stdout(Stdio::piped()).spawn().unwrap();
+        let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).spawn().unwrap();
         let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
         let ready: Value =
             serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
@@ -2766,6 +2765,7 @@ async fn launch_inputs_are_read_only_and_disappear_on_restart() {
     }
 
     async fn ok(root: &Path, data: &Path, args: &[&str]) -> Value {
+        eprintln!("launch witness: {args:?}");
         let out = command(root, data, args).output().await.unwrap();
         assert!(
             out.status.success(),
@@ -2776,151 +2776,194 @@ async fn launch_inputs_are_read_only_and_disappear_on_restart() {
         serde_json::from_slice::<Value>(&out.stdout).unwrap()["result"].clone()
     }
 
-    crate::test_watchdog::watchdog("launch declarations across real owner starts", async {
-        let root = tempfile::tempdir().unwrap();
-        let root = root.path();
-        let data = root.join("data");
-        let config = root.join("config.toml");
-        let moved = root.join("moved.md");
-        let ordinary = root.join("ordinary.md");
-        std::fs::write(&moved, "moved layer witness").unwrap();
-        std::fs::write(&ordinary, "ordinary layer witness").unwrap();
-        let (url, mut provider, proxy) = crate::runtime_features::proxy().await;
-        let saved = format!(
-            "# preserved\ndefault_connection='fixture'\ndefault_model='fixture'\nextra_instructions=[{}]\n[[docs.sources]]\nname='saved'\npath={}\n[connections.fixture]\nbase_url={url:?}\n",
-            toml::Value::String(moved.to_str().unwrap().into()),
-            toml::Value::String(root.to_str().unwrap().into()),
-        );
-        std::fs::write(&config, &saved).unwrap();
-        let file = root.join("instruction.md");
-        std::fs::write(&file, "launch instructions\n").unwrap();
-        let missing = root.join("missing.md");
-        for (flags, reason) in [
-            (vec!["--docs-source", "shellboy=."], "bundled_docs_source"),
-            (
-                vec!["--docs-source", "temp=.", "--docs-source", "temp=."],
-                "duplicate_launch_docs_source",
-            ),
-            (vec!["--docs-source", "saved=."], "persisted_docs_source"),
-        ] {
-            let out = command(root, &data, &["serve"])
-                .args(flags)
-                .output()
-                .await
-                .unwrap();
-            assert!(!out.status.success());
-            assert!(out.stdout.is_empty());
-            let error: Value = serde_json::from_slice(&out.stderr).unwrap();
-            assert_eq!(error["error"]["code"], "operation_conflict");
-            assert_eq!(error["error"]["details"]["reason"], reason);
-        }
-        let (mut child, (ready, _stdout)) = start(command(
-            root,
-            &data,
-            &[
-                "serve",
-                "--instructions",
-                file.to_str().unwrap(),
-                "--instructions",
-                missing.to_str().unwrap(),
-                "--docs-source",
-                "temp=.",
-            ],
-        ))
-        .await;
-        let status = ok(root, &data, &["status"]).await;
-        assert_eq!(status["instance_id"], ready["instance_id"]);
-        assert_eq!(status["launch_inputs"]["instruction_count"], 2);
-        assert!(status["launch_inputs"].get("instructions").is_none());
-        assert_eq!(status["launch_inputs"]["docs_sources"][0]["name"], "temp");
-        ok(root, &data, &[
-            "layer", "add", "--global", "--id", "ordinary", "--owner", "launch",
-            "--file", ordinary.to_str().unwrap(),
-        ]).await;
-        let mut cursor = None;
-        for (path, launched) in [(&moved, false), (&file, true), (&missing, true), (&ordinary, false)] {
-            let mut args = vec!["layer", "list", "--global", "--limit", "1"];
-            if let Some(cursor) = cursor.as_deref() { args.extend(["--cursor", cursor]); }
-            let page = ok(root, &data, &args).await;
-            let entry = &page["items"][0];
-            assert_eq!(entry["source"]["path"], json!(path));
-            assert_eq!(entry["launch_provided"] == true, launched);
-            assert_eq!(entry["read_only"], launched);
-            cursor = page["next_cursor"].as_str().map(str::to_owned);
-        }
-        assert!(cursor.is_none());
-        let created = ok(root, &data, &["thread", "create"]).await;
-        let thread = created["thread_id"].as_str().unwrap();
-        ok(root, &data, &["message", "send", "--thread", thread, "--text", "launch order witness"]).await;
-        let call = provider.recv().await.unwrap();
-        let developer = call.body["input"].as_array().unwrap().iter()
-            .filter(|item| item["role"] == "developer")
-            .filter_map(|item| item["content"][0]["text"].as_str())
-            .collect::<Vec<_>>().join("\n");
-        let positions = ["moved layer witness", "launch instructions", "ordinary layer witness"]
-            .map(|marker| developer.find(marker).unwrap_or_else(|| panic!("missing {marker}: {developer}")));
-        assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
-        call.reply.send((200, crate::runtime_features::answer("done"))).unwrap();
-        let details = ok(root, &data, &["thread", "get", "--thread", thread]).await;
-        let extra = details["instruction_sources"]["extra"].as_array().unwrap();
-        let launch_file = extra.iter().find(|entry| entry["path"] == json!(file)).unwrap();
-        assert_eq!(launch_file["launch_provided"], true);
-        let ordinary_file = extra.iter().find(|entry| entry["path"] == json!(ordinary)).unwrap();
-        assert_eq!(ordinary_file["owner"], "launch");
-        assert!(ordinary_file.get("launch_provided").is_none());
-        let warning = details["instruction_warnings"].as_array().unwrap().iter()
-            .find(|warning| warning["path"] == json!(missing)).unwrap();
-        assert_eq!(warning["reason"], "not_found");
-        assert_eq!(warning["launch_provided"], true);
-        let status = ok(root, &data, &["status", "--all"]).await;
-        let run = status["items"].as_array().unwrap().iter()
-            .find(|item| item["kind"] == "run" && item["thread_id"] == thread).unwrap();
-        assert_eq!(run["instruction_warning_count"], 1);
-        assert!(run.get("instruction_warnings").is_none());
-        let (success, docs) = crate::docs_cli::docs(root, &data, &["source", "list"]).await;
-        assert!(success, "{docs}");
-        assert_eq!(docs["result"]["items"][0]["name"], "saved");
-        assert_eq!(docs["result"]["items"][1]["name"], "temp");
-        assert_eq!(docs["result"]["items"][1]["read_only"], true);
-        let (success, hit) =
-            crate::docs_cli::docs(root, &data, &["get", "--id", "temp/instruction.md"]).await;
-        assert!(success, "{hit}");
-        let (success, refused) = crate::docs_cli::docs(
-            root,
-            &data,
-            &["source", "add", "--name", "temp", "--path", "."],
-        )
-        .await;
-        assert!(!success, "{refused}");
-        assert_eq!(
-            refused["error"]["details"]["reason"],
-            "active_launch_docs_source"
-        );
-        ok(root, &data, &["shutdown"]).await;
-        assert!(child.wait().await.unwrap().success());
-        let (mut child, (_ready, _stdout)) = start(command(root, &data, &["serve"])).await;
-        assert!(
-            ok(root, &data, &["status"])
-                .await
-                .get("launch_inputs")
-                .is_none()
-        );
-        let (success, docs) = crate::docs_cli::docs(root, &data, &["source", "list"]).await;
-        assert!(success, "{docs}");
-        assert_eq!(docs["result"]["items"].as_array().unwrap().len(), 1);
-        assert_eq!(docs["result"]["items"][0]["name"], "saved");
-        let listed = ok(root, &data, &["layer", "list", "--global"]).await;
-        let retained = listed["items"].as_array().unwrap().iter()
-            .map(|entry| entry["source"]["path"].clone()).collect::<Vec<_>>();
-        assert_eq!(retained, [json!(moved), json!(ordinary)]);
-        let historical = ok(root, &data, &["thread", "get", "--thread", thread]).await;
-        assert_eq!(historical["instruction_sources"], details["instruction_sources"]);
-        assert_eq!(historical["instruction_warnings"], details["instruction_warnings"]);
-        proxy.abort();
-        ok(root, &data, &["shutdown"]).await;
-        assert!(child.wait().await.unwrap().success());
-        assert_eq!(std::fs::read_to_string(config).unwrap(), saved);
-    })
-    .await
-    .unwrap();
+    #[tokio::test]
+    async fn launch_docs_source_collisions_refuse_startup() {
+        crate::test_watchdog::watchdog("launch Docs collision refusals", async {
+            let root = tempfile::tempdir().unwrap();
+            let root = root.path();
+            let data = root.join("data");
+            let config = root.join("config.toml");
+            let saved = "# preserved\n[[docs.sources]]\nname='saved'\npath='.'\n";
+            std::fs::write(&config, saved).unwrap();
+            for (flags, reason) in [
+                (vec!["--docs-source", "shellboy=."], "bundled_docs_source"),
+                (
+                    vec!["--docs-source", "temp=.", "--docs-source", "temp=."],
+                    "duplicate_launch_docs_source",
+                ),
+                (vec!["--docs-source", "saved=."], "persisted_docs_source"),
+            ] {
+                let out = command(root, &data, &["serve"])
+                    .args(flags)
+                    .output()
+                    .await
+                    .unwrap();
+                assert!(!out.status.success());
+                assert!(out.stdout.is_empty());
+                let error: Value = serde_json::from_slice(&out.stderr).unwrap();
+                assert_eq!(error["error"]["code"], "operation_conflict");
+                assert_eq!(error["error"]["details"]["reason"], reason);
+            }
+        }).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn launch_inputs_are_read_only_and_disappear_on_restart() {
+        crate::test_watchdog::watchdog("launch declaration lifecycle", async {
+            let root = tempfile::tempdir().unwrap();
+            let root = root.path();
+            let data = root.join("data");
+            let config = root.join("config.toml");
+            let file = root.join("instruction.md");
+            std::fs::write(&file, "launch instruction\n").unwrap();
+            let saved = "# preserved\n[[docs.sources]]\nname='saved'\npath='.'\n";
+            std::fs::write(&config, saved).unwrap();
+            let (mut child, (ready, _stdout)) = start(command(
+                root,
+                &data,
+                &[
+                    "serve",
+                    "--instructions",
+                    file.to_str().unwrap(),
+                    "--docs-source",
+                    "temp=.",
+                ],
+            ))
+            .await;
+            let status = ok(root, &data, &["status"]).await;
+            assert_eq!(status["instance_id"], ready["instance_id"]);
+            assert_eq!(status["launch_inputs"]["instruction_count"], 1);
+            assert!(status["launch_inputs"].get("instructions").is_none());
+            assert_eq!(status["launch_inputs"]["docs_sources"][0]["name"], "temp");
+            let (success, docs) = crate::docs_cli::docs(root, &data, &["source", "list"]).await;
+            assert!(success, "{docs}");
+            assert_eq!(docs["result"]["items"][0]["name"], "saved");
+            assert_eq!(docs["result"]["items"][1]["name"], "temp");
+            assert_eq!(docs["result"]["items"][1]["read_only"], true);
+            let (success, hit) =
+                crate::docs_cli::docs(root, &data, &["get", "--id", "temp/instruction.md"]).await;
+            assert!(success, "{hit}");
+            let (success, refused) = crate::docs_cli::docs(
+                root,
+                &data,
+                &["source", "add", "--name", "temp", "--path", "."],
+            )
+            .await;
+            assert!(!success, "{refused}");
+            assert_eq!(
+                refused["error"]["details"]["reason"],
+                "active_launch_docs_source"
+            );
+            ok(root, &data, &["shutdown"]).await;
+            assert!(child.wait().await.unwrap().success());
+            let (mut child, (_ready, _stdout)) = start(command(root, &data, &["serve"])).await;
+            assert!(
+                ok(root, &data, &["status"])
+                    .await
+                    .get("launch_inputs")
+                    .is_none()
+            );
+            let (success, docs) = crate::docs_cli::docs(root, &data, &["source", "list"]).await;
+            assert!(success, "{docs}");
+            assert_eq!(docs["result"]["items"].as_array().unwrap().len(), 1);
+            assert_eq!(docs["result"]["items"][0]["name"], "saved");
+            ok(root, &data, &["shutdown"]).await;
+            assert!(child.wait().await.unwrap().success());
+            assert_eq!(std::fs::read_to_string(config).unwrap(), saved);
+        }).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn launch_instruction_order_and_saved_provenance_survive_restart() {
+        crate::test_watchdog::watchdog("launch instruction capture and replay", async {
+            let root = tempfile::tempdir().unwrap();
+            let root = root.path();
+            let data = root.join("data");
+            let config = root.join("config.toml");
+            let moved = root.join("moved.md");
+            let ordinary = root.join("ordinary.md");
+            std::fs::write(&moved, "moved layer witness").unwrap();
+            std::fs::write(&ordinary, "ordinary layer witness").unwrap();
+            let (url, mut provider, proxy) = crate::runtime_features::proxy().await;
+            let saved = format!(
+                "# preserved\ndefault_connection='fixture'\ndefault_model='fixture'\nextra_instructions=[{}]\n[connections.fixture]\nbase_url={url:?}\n",
+                toml::Value::String(moved.to_str().unwrap().into()),
+            );
+            std::fs::write(&config, &saved).unwrap();
+            let file = root.join("instruction.md");
+            std::fs::write(&file, "launch instructions\n").unwrap();
+            let missing = root.join("missing.md");
+            let (mut child, (_ready, _stdout)) = start(command(
+                root,
+                &data,
+                &[
+                    "serve",
+                    "--instructions",
+                    file.to_str().unwrap(),
+                    "--instructions",
+                    missing.to_str().unwrap(),
+                ],
+            ))
+            .await;
+            ok(root, &data, &[
+                "layer", "add", "--global", "--id", "ordinary", "--owner", "launch",
+                "--file", ordinary.to_str().unwrap(),
+            ]).await;
+            let mut cursor = None;
+            for (path, launched) in [(&moved, false), (&file, true), (&missing, true), (&ordinary, false)] {
+                let mut args = vec!["layer", "list", "--global", "--limit", "1"];
+                if let Some(cursor) = cursor.as_deref() { args.extend(["--cursor", cursor]); }
+                let page = ok(root, &data, &args).await;
+                let entry = &page["items"][0];
+                assert_eq!(entry["source"]["path"], json!(path));
+                assert_eq!(entry["launch_provided"] == true, launched);
+                assert_eq!(entry["read_only"], launched);
+                cursor = page["next_cursor"].as_str().map(str::to_owned);
+            }
+            assert!(cursor.is_none());
+            let created = ok(root, &data, &["thread", "create"]).await;
+            let thread = created["thread_id"].as_str().unwrap();
+            ok(root, &data, &["message", "send", "--thread", thread, "--text", "launch order witness"]).await;
+            eprintln!("launch witness: waiting for the provider request");
+            let call = provider.recv().await.unwrap();
+            let developer = call.body["input"].as_array().unwrap().iter()
+                .filter(|item| item["role"] == "developer")
+                .filter_map(|item| item["content"][0]["text"].as_str())
+                .collect::<Vec<_>>().join("\n");
+            let positions = ["moved layer witness", "launch instructions", "ordinary layer witness"]
+                .map(|marker| developer.find(marker).unwrap_or_else(|| panic!("missing {marker}: {developer}")));
+            assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
+            call.reply.send((200, crate::runtime_features::answer("done"))).unwrap();
+            let details = ok(root, &data, &["thread", "get", "--thread", thread]).await;
+            let extra = details["instruction_sources"]["extra"].as_array().unwrap();
+            let launch_file = extra.iter().find(|entry| entry["path"] == json!(file)).unwrap();
+            assert_eq!(launch_file["launch_provided"], true);
+            let ordinary_file = extra.iter().find(|entry| entry["path"] == json!(ordinary)).unwrap();
+            assert_eq!(ordinary_file["owner"], "launch");
+            assert!(ordinary_file.get("launch_provided").is_none());
+            let warning = details["instruction_warnings"].as_array().unwrap().iter()
+                .find(|warning| warning["path"] == json!(missing)).unwrap();
+            assert_eq!(warning["reason"], "not_found");
+            assert_eq!(warning["launch_provided"], true);
+            let status = ok(root, &data, &["status", "--all"]).await;
+            let run = status["items"].as_array().unwrap().iter()
+                .find(|item| item["kind"] == "run" && item["thread_id"] == thread).unwrap();
+            assert_eq!(run["instruction_warning_count"], 1);
+            assert!(run.get("instruction_warnings").is_none());
+            ok(root, &data, &["shutdown"]).await;
+            assert!(child.wait().await.unwrap().success());
+            let (mut child, (_ready, _stdout)) = start(command(root, &data, &["serve"])).await;
+            let listed = ok(root, &data, &["layer", "list", "--global"]).await;
+            let retained = listed["items"].as_array().unwrap().iter()
+                .map(|entry| entry["source"]["path"].clone()).collect::<Vec<_>>();
+            assert_eq!(retained, [json!(moved), json!(ordinary)]);
+            let historical = ok(root, &data, &["thread", "get", "--thread", thread]).await;
+            assert_eq!(historical["instruction_sources"], details["instruction_sources"]);
+            assert_eq!(historical["instruction_warnings"], details["instruction_warnings"]);
+            proxy.abort();
+            ok(root, &data, &["shutdown"]).await;
+            assert!(child.wait().await.unwrap().success());
+            assert_eq!(std::fs::read_to_string(config).unwrap(), saved);
+        }).await.unwrap();
+    }
 }
