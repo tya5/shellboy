@@ -27,7 +27,6 @@ pub(crate) mod browser;
 mod browser_read;
 #[cfg(test)]
 mod compaction_markers;
-pub(crate) mod copying;
 #[cfg(test)]
 use crate::thread_header as header;
 mod draft_saver;
@@ -2414,7 +2413,7 @@ pub(crate) async fn run_client(
                         if cancel.is_cancelled() { continue; }
                         if !spawn_read(&mut read_workers, &read_slots, &read_cancel, async move {
                             tokio::select! { biased; _=cancel.cancelled()=>{}, _=async {
-                                let result = copying::choices(language, &crate::tui_host::SelectedOwner::new(&data_dir, &instance), read_node.clone()).await
+                                let result = crate::tui_copying::choices(language, &crate::tui_host::SelectedOwner::new(&data_dir, &instance), read_node.clone()).await
                                     .map_err(|error| error.to_string());
                                 update(&sender, UiUpdate::CopyChoices { node_id: read_node, request_id, result }).await;
                             } => {} }
@@ -2652,7 +2651,7 @@ pub(crate) async fn run_client(
                         let cancel = cancel.child_token();
                         spawn_work(&mut workers, permit, async move {
                             let result = async {
-                                let text = copying::text(language, &crate::tui_host::SelectedOwner::new(&data_dir, &instance), node_id, code_block, expected_copy_hash).await?;
+                                let text = crate::tui_copying::text(language, &crate::tui_host::SelectedOwner::new(&data_dir, &instance), node_id, code_block, expected_copy_hash).await?;
                                 let characters = text.chars().count();
                                 clipboard
                                     .copy(
@@ -3944,3 +3943,34 @@ mod stream_tests {
 
 #[cfg(test)]
 pub(crate) mod control_tests;
+
+#[cfg(test)]
+mod image_guidance_tests {
+    use super::*;
+    #[test]
+    fn image_failure_preserves_facts_and_offers_file_attachment_without_claiming_acquisition() {
+        use crate::shared::startup::UiLanguage;
+        let mut error = ApiError::new(
+            ErrorCode::InvalidState,
+            "画像ファイルがあれば /attach パス で下書きに添付できます",
+        );
+        error.hint = Some("original hint".into());
+        error.details = Some(serde_json::json!({"fixture":true}));
+        for (language, suffix) in [
+            (
+                UiLanguage::Ja,
+                "。画像ファイルがあれば /attach パス で下書きに添付できます",
+            ),
+            (
+                UiLanguage::En,
+                ". If you have an image file, use /attach PATH to attach it to the draft",
+            ),
+        ] {
+            let result = super::image_acquisition_error(error.clone(), language);
+            assert_eq!(result.code, error.code);
+            assert_eq!(result.details, error.details);
+            assert_eq!(result.hint, error.hint);
+            assert_eq!(result.message, format!("{}{suffix}", error.message));
+        }
+    }
+}
