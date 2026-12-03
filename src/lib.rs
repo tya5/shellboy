@@ -78,6 +78,8 @@ mod tui_live_work;
 mod tui_native_page;
 mod tui_program_status;
 #[cfg(test)]
+mod tui_saved_compaction_tests;
+#[cfg(test)]
 mod tui_saved_message_metadata_tests;
 #[cfg(test)]
 mod tui_saved_notice_tests;

@@ -644,3 +644,41 @@ mod tests {
         assert_ne!(before, node.presentation.projection_stamp);
     }
 }
+
+#[cfg(test)]
+mod compaction_stamp_tests {
+    use super::UiNode;
+    use serde_json::json;
+
+    #[test]
+    fn a_refresh_that_changes_only_the_note_or_marker_changes_the_render_stamp() {
+        let mut node = UiNode {
+            node_id: "resp2".into(),
+            presentation: crate::presentation::project(
+                "assistant_response",
+                &json!({"output":[]}),
+                "",
+                0,
+            ),
+            ..Default::default()
+        };
+        super::seal_node(&mut node);
+        let plain = node.presentation.projection_stamp;
+        assert!(plain.is_some());
+        let facts = shellboy_protocol::compaction_marker::MarkerFacts::from_event(
+            &json!({"kind":"automatic_reduction","state":"no_target","metrics":{}}),
+        )
+        .unwrap();
+        node.presentation.compaction_note = Some(facts.clone());
+        super::seal_node(&mut node);
+        let noted = node.presentation.projection_stamp;
+        assert_ne!(plain, noted);
+        node.presentation.compaction_note = None;
+        node.presentation.ui_messages.title = Some(
+            crate::presentation::messages::Message::CompactionMarker(facts),
+        );
+        super::seal_node(&mut node);
+        assert_ne!(plain, node.presentation.projection_stamp);
+        assert_ne!(noted, node.presentation.projection_stamp);
+    }
+}

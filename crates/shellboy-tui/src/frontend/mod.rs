@@ -23,8 +23,6 @@ pub(crate) mod browser;
 #[cfg(test)]
 mod browser_read;
 #[cfg(test)]
-mod compaction_markers;
-#[cfg(test)]
 use crate::thread_header as header;
 mod draft_saver;
 pub(crate) mod history_reader;
