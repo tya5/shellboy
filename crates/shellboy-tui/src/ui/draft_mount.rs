@@ -1,6 +1,6 @@
 #[cfg(test)]
 use shellboy_protocol::draft::{DraftSnapshot, UiAttachment};
-use shellboy_tui::draft_editor::MARKER;
+use shellboy_tui::draft_editor::{DraftEditing, MARKER};
 #[cfg(test)]
 use shellboy_tui::ui_action::UiAction;
 #[cfg(test)]
