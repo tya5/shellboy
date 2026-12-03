@@ -62,7 +62,9 @@ mod tui_catalogue_text;
 pub mod tui_client;
 mod tui_client_operations;
 mod tui_draft_image_transport;
+mod tui_form_commands;
 mod tui_host;
+mod tui_standalone_forms;
 pub mod tui_terminal;
 pub mod tui_termination;
 

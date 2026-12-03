@@ -940,11 +940,19 @@ impl UiState {
                 let mut context = self.operation_context(false);
                 let operation = match target {
                     LiveWorkTarget::Shell { execution_id, .. } => {
-                        context.set_reference(operations::TargetKind::Execution, execution_id);
+                        operations::set_reference(
+                            &mut context,
+                            operations::TargetKind::Execution,
+                            execution_id,
+                        );
                         shellboy_tui::operation_kind::OpKind::ShellGet
                     }
                     LiveWorkTarget::Wait { operation_id, .. } => {
-                        context.set_reference(operations::TargetKind::Operation, operation_id);
+                        operations::set_reference(
+                            &mut context,
+                            operations::TargetKind::Operation,
+                            operation_id,
+                        );
                         shellboy_tui::operation_kind::OpKind::OperationGet
                     }
                 };

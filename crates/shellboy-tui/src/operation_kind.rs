@@ -175,3 +175,31 @@ impl FieldSeed {
         }
     }
 }
+
+#[derive(Default)]
+pub struct Context {
+    pub phase: shellboy_protocol::activity::ActivityPhase,
+    pub follows_current: bool,
+    pub thread: String,
+    pub node: String,
+    pub message: String,
+    pub operation: String,
+    pub run: String,
+    pub current_run: String,
+    pub turn: String,
+    pub execution: String,
+    pub cwd: std::path::PathBuf,
+}
+impl Context {
+    pub fn has_recovery_target(&self) -> bool {
+        self.phase == shellboy_protocol::activity::ActivityPhase::Recovery
+            && !self.thread.is_empty()
+            && !self.current_run.is_empty()
+    }
+}
+
+/// The existing typed operations produced on form submission.
+pub enum FormSubmission<C> {
+    Owner(shellboy_protocol::Command),
+    Client(C),
+}

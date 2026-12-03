@@ -1,6 +1,4 @@
 //! Typed standalone forms. No terminal stdin, subprocess, file or DB access.
-use super::super::i18n::local;
-use super::*;
 use crate::{
     cli::ThreadCreateOptions,
     config_setup::ConfigCommand,
@@ -8,8 +6,18 @@ use crate::{
     exec_client::ExecOptions,
     rag::{IndexMode, IngestKind, RagCommand, RagOptions, SearchMode, SourceCommand},
 };
+use crate::{
+    client_operation::ClientOperation,
+    tui_form_commands::{self, FormBuilder, Input},
+};
+use shellboy_protocol::startup::UiLanguage;
+use shellboy_tui::{
+    i18n::local,
+    operation_kind::{Context, FieldKind, FieldSeed, OpKind},
+};
+use std::path::{Path, PathBuf};
 
-type ClientBuilder = fn(&command_builders::Input<'_>, &Path) -> Result<ClientOperation, String>;
+type ClientBuilder = fn(&Input<'_>, &Path) -> Result<ClientOperation, String>;
 
 pub(super) fn definition(operation: OpKind, c: &Context) -> (Vec<FieldSeed>, FormBuilder) {
     use FieldKind::*;
@@ -499,12 +507,12 @@ pub(super) fn definition(operation: OpKind, c: &Context) -> (Vec<FieldSeed>, For
         ),
         // This branch builds the actual owner form; it never returns a client
         // stub or attempts a terminal/subprocess fallback.
-        _ => return command_builders::definition(operation, c),
+        _ => return tui_form_commands::definition(operation, c),
     };
     (fields, FormBuilder::Client(build))
 }
 
-fn required(form: &command_builders::Input<'_>, name: &str) -> Result<String, String> {
+fn required(form: &Input<'_>, name: &str) -> Result<String, String> {
     let value = form.value(name)?;
     if value.is_empty() {
         Err(match form.language {
@@ -515,10 +523,10 @@ fn required(form: &command_builders::Input<'_>, name: &str) -> Result<String, St
         Ok(value.into())
     }
 }
-fn raw_path(form: &command_builders::Input<'_>, name: &str) -> Result<Option<PathBuf>, String> {
+fn raw_path(form: &Input<'_>, name: &str) -> Result<Option<PathBuf>, String> {
     Ok(form.optional(name)?.map(PathBuf::from))
 }
-fn lines(form: &command_builders::Input<'_>, name: &str) -> Result<Vec<String>, String> {
+fn lines(form: &Input<'_>, name: &str) -> Result<Vec<String>, String> {
     Ok(form
         .value(name)?
         .lines()
@@ -544,7 +552,7 @@ fn bounded(
     }
 }
 fn rag(
-    form: &command_builders::Input<'_>,
+    form: &Input<'_>,
     command: RagCommand,
     owned_stdin: Option<String>,
 ) -> Result<ClientOperation, String> {
