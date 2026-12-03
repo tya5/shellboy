@@ -1,4 +1,4 @@
-use crate::shared::startup::UiLanguage;
+use shellboy_protocol::startup::UiLanguage;
 
 /// Register a synthetic UI-only screen and its essential translated phrases.
 /// Stage B screens reuse the same sizes, terminal policies and border checks.

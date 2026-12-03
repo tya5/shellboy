@@ -7,9 +7,9 @@ use shellboy_tui::ui_update::ReceiptStatus;
 use shellboy_tui::ui_update::UiUpdate;
 
 fn ui() -> UiState {
-    ui_in(crate::shared::startup::UiLanguage::En)
+    ui_in(shellboy_protocol::startup::UiLanguage::En)
 }
-fn ui_in(language: crate::shared::startup::UiLanguage) -> UiState {
+fn ui_in(language: shellboy_protocol::startup::UiLanguage) -> UiState {
     let mut config = Config::default();
     config.ui.language = language;
     let mut ui = UiState::new(&config, std::env::temp_dir());
@@ -172,7 +172,7 @@ fn preparing(ui: &mut UiState) {
 
 #[test]
 fn capacity_wait_keeps_the_existing_accepting_status() {
-    let mut ui = ui_in(crate::shared::startup::UiLanguage::Ja);
+    let mut ui = ui_in(shellboy_protocol::startup::UiLanguage::Ja);
     let (_, revision, _) = send(&mut ui, "waiting for receipt capacity");
     let start = Instant::now();
     for seconds in [0, 5, 30] {
@@ -187,7 +187,7 @@ fn capacity_wait_keeps_the_existing_accepting_status() {
 
 #[test]
 fn enter_draws_and_animates_before_frontend_then_hands_off_only_after_matching_history() {
-    let mut ui = ui_in(crate::shared::startup::UiLanguage::Ja);
+    let mut ui = ui_in(shellboy_protocol::startup::UiLanguage::Ja);
     let (id, rev, _) = send(&mut ui, "first request");
     assert!(ui.dirty);
     assert!(footer(&ui).contains("送信受付中"));
@@ -323,7 +323,7 @@ fn completed_send_with_a_bound_source_outside_the_history_window_is_no_longer_bu
 
 #[test]
 fn recovery_stays_static_when_a_new_send_is_pending() {
-    let mut ui = ui_in(crate::shared::startup::UiLanguage::Ja);
+    let mut ui = ui_in(shellboy_protocol::startup::UiLanguage::Ja);
     let _ = send(&mut ui, "resume request");
     ui.active_view_mut().activity.snapshot =
         Some(shellboy_tui::activity_model::ActivitySnapshot::<
@@ -363,7 +363,7 @@ fn terminal_admission_is_not_answered_or_cancelled_and_keeps_late_source_binding
 
 #[test]
 fn send_progress_does_not_become_a_stale_operation_notice() {
-    let mut ui = ui_in(crate::shared::startup::UiLanguage::Ja);
+    let mut ui = ui_in(shellboy_protocol::startup::UiLanguage::Ja);
     ui.insert("synthetic request", false);
     let id = ui.view().draft.draft_id.clone();
     let revision = ui.view().draft.revision;
@@ -426,7 +426,7 @@ fn history_failure_remains_visible_in_quiet_footer() {
 }
 #[test]
 fn unknown_activity_is_not_displayed_as_known_idle() {
-    let mut ui = ui_in(crate::shared::startup::UiLanguage::Ja);
+    let mut ui = ui_in(shellboy_protocol::startup::UiLanguage::Ja);
     ui.select_thread("t".into());
     assert!(footer(&ui).contains("状態を確認中"));
     assert!(!footer(&ui).contains("入力できます"));
@@ -483,8 +483,8 @@ fn effective_delete_during_send_preserves_user_edit_after_commit() {
 #[test]
 fn submitting_owns_a_frozen_copy_and_composer_accepts_only_the_next_input() {
     for language in [
-        crate::shared::startup::UiLanguage::En,
-        crate::shared::startup::UiLanguage::Ja,
+        shellboy_protocol::startup::UiLanguage::En,
+        shellboy_protocol::startup::UiLanguage::Ja,
     ] {
         let mut ui = ui_in(language);
         let (id, revision, _) = send(&mut ui, "submitted copy");
@@ -794,8 +794,8 @@ fn reply_mode_is_per_view_and_escape_preserves_draft() {
 #[test]
 fn replies_popup_selects_only_applied_requests_and_draws_both_languages() {
     for language in [
-        crate::shared::startup::UiLanguage::Ja,
-        crate::shared::startup::UiLanguage::En,
+        shellboy_protocol::startup::UiLanguage::Ja,
+        shellboy_protocol::startup::UiLanguage::En,
     ] {
         let mut ui = ui_in(language);
         let mut target = reply_target("original");
@@ -834,7 +834,7 @@ fn replies_popup_selects_only_applied_requests_and_draws_both_languages() {
         assert!(!ui.queue_popup.visible);
         let caption = ui.view().composer.reply.as_ref().unwrap().caption(language);
         assert!(
-            caption.contains(if language == crate::shared::startup::UiLanguage::Ja {
+            caption.contains(if language == shellboy_protocol::startup::UiLanguage::Ja {
                 "返信先"
             } else {
                 "Replying to"
@@ -846,8 +846,8 @@ fn replies_popup_selects_only_applied_requests_and_draws_both_languages() {
 #[test]
 fn reply_local_handoff_keeps_new_input_without_a_db_ack_for_success_or_failure() {
     for language in [
-        crate::shared::startup::UiLanguage::En,
-        crate::shared::startup::UiLanguage::Ja,
+        shellboy_protocol::startup::UiLanguage::En,
+        shellboy_protocol::startup::UiLanguage::Ja,
     ] {
         for success in [false, true] {
             let mut ui = ui_in(language);

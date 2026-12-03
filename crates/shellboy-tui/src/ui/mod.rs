@@ -41,7 +41,9 @@ pub mod live_work;
 use shellboy_tui::watch;
 #[path = "draft_mount.rs"]
 pub(crate) mod draft;
-use crate::shared::draft::{DraftSnapshot, EditRequestTarget, PasteFold, UiAttachment, ViewAnchor};
+use shellboy_protocol::draft::{
+    DraftSnapshot, EditRequestTarget, PasteFold, UiAttachment, ViewAnchor,
+};
 mod help;
 mod history_interaction;
 use shellboy_tui::history_items;
@@ -328,7 +330,7 @@ impl Confirmation {
             Self::ForceQuit => 0,
         }
     }
-    fn sized_area(&self, area: Rect, language: crate::shared::startup::UiLanguage) -> Rect {
+    fn sized_area(&self, area: Rect, language: shellboy_protocol::startup::UiLanguage) -> Rect {
         if matches!(self, Self::ForceQuit) {
             popup::text_viewport(
                 area,
@@ -343,7 +345,7 @@ impl Confirmation {
             area
         }
     }
-    fn footer(&self, language: crate::shared::startup::UiLanguage) -> String {
+    fn footer(&self, language: shellboy_protocol::startup::UiLanguage) -> String {
         if let Some(footer) = overlay::confirmation_footer(self, language) {
             return text_width::glyphs::decorate(footer);
         }
@@ -355,23 +357,23 @@ impl Confirmation {
             _ => unreachable!("confirmation footer is localized by overlay"),
         }
     }
-    fn context(&self, language: crate::shared::startup::UiLanguage) -> String {
+    fn context(&self, language: shellboy_protocol::startup::UiLanguage) -> String {
         overlay::confirmation_context(self, language)
             .map(str::to_owned)
             .unwrap_or_else(|| i18n::Message::ForceQuitContext.render(language))
     }
-    fn title(&self, language: crate::shared::startup::UiLanguage) -> String {
+    fn title(&self, language: shellboy_protocol::startup::UiLanguage) -> String {
         overlay::confirmation_title(self, language)
             .map(str::to_owned)
             .unwrap_or_else(|| i18n::Message::ForceQuitTitle.render(language))
     }
-    fn lines(&self, language: crate::shared::startup::UiLanguage) -> Vec<Line<'static>> {
+    fn lines(&self, language: shellboy_protocol::startup::UiLanguage) -> Vec<Line<'static>> {
         self.text(language)
             .lines()
             .map(|line| Line::from(line.to_owned()))
             .collect()
     }
-    fn text(&self, language: crate::shared::startup::UiLanguage) -> String {
+    fn text(&self, language: shellboy_protocol::startup::UiLanguage) -> String {
         if let Some(text) = overlay::confirmation_text(self, language) {
             return text;
         }
@@ -382,7 +384,11 @@ impl Confirmation {
             _ => unreachable!("confirmation text is localized by overlay"),
         }
     }
-    fn layout(&self, area: Rect, language: crate::shared::startup::UiLanguage) -> (String, u16) {
+    fn layout(
+        &self,
+        area: Rect,
+        language: shellboy_protocol::startup::UiLanguage,
+    ) -> (String, u16) {
         let area = self.sized_area(area, language);
         let text = self.text(language);
         let width = popup::reader_width(popup::body_area(
@@ -400,7 +406,7 @@ impl Confirmation {
         let height = rows.saturating_add(overhead).clamp(8, u16::MAX as usize) as u16;
         (text, height)
     }
-    fn page(&self, area: Rect, language: crate::shared::startup::UiLanguage) -> u16 {
+    fn page(&self, area: Rect, language: shellboy_protocol::startup::UiLanguage) -> u16 {
         let (_, height) = self.layout(area, language);
         let area = self.sized_area(area, language);
         popup::body_area(
@@ -2514,8 +2520,8 @@ impl UiState {
                         command,
                         attempt,
                         detail: match self.config.ui.language {
-                            crate::shared::startup::UiLanguage::En => format!("{label}\n{text}\nExternal embedding API charges apply. Y to execute / N to cancel"),
-                            crate::shared::startup::UiLanguage::Ja => format!("{label}\n{text}\n外部embedding APIの費用が発生します。Yで実行 / Nで取消"),
+                            shellboy_protocol::startup::UiLanguage::En => format!("{label}\n{text}\nExternal embedding API charges apply. Y to execute / N to cancel"),
+                            shellboy_protocol::startup::UiLanguage::Ja => format!("{label}\n{text}\n外部embedding APIの費用が発生します。Yで実行 / Nで取消"),
                         },
                     });
                 }
@@ -3285,7 +3291,7 @@ impl UiState {
             demand,
             visible,
             self.config.ui.max_fps,
-            self.config.ui.motion == crate::shared::startup::MotionMode::On,
+            self.config.ui.motion == shellboy_protocol::startup::MotionMode::On,
         ) {
             self.dirty = true;
         }
@@ -3934,7 +3940,7 @@ impl UiState {
                     .attachments
                     .iter()
                     .map(|a| match language {
-                        crate::shared::startup::UiLanguage::Ja => text_width::glyphs::formatted!(
+                        shellboy_protocol::startup::UiLanguage::Ja => text_width::glyphs::formatted!(
                             "下書き: {} · {} · {}\n{}",
                             "下書き: {} | {} | {}\n{}",
                             a.id,
@@ -3942,7 +3948,7 @@ impl UiState {
                             a.state,
                             a.path.display()
                         ),
-                        crate::shared::startup::UiLanguage::En => text_width::glyphs::formatted!(
+                        shellboy_protocol::startup::UiLanguage::En => text_width::glyphs::formatted!(
                             "Draft: {} · {} · {}\n{}",
                             "Draft: {} | {} | {}\n{}",
                             a.id,
@@ -4461,10 +4467,10 @@ cursor: None,
         self.management.open_text(ManagementView {
             title: crate::tui_catalogue_text::catalogue_label(id, language),
             text: match language {
-                crate::shared::startup::UiLanguage::Ja => {
+                shellboy_protocol::startup::UiLanguage::Ja => {
                     format!("{meaning}\n処理しています。閉じても受付済みの処理は続行します。")
                 }
-                crate::shared::startup::UiLanguage::En => format!(
+                shellboy_protocol::startup::UiLanguage::En => format!(
                     "{meaning}\nProcessing. Accepted work continues even if this screen is closed."
                 ),
             },
@@ -4535,11 +4541,11 @@ cursor: None,
                 self.set_confirmation(Confirmation::Operation {
                     command: command.clone(),
                     detail: match self.config.ui.language {
-                        crate::shared::startup::UiLanguage::En => format!(
+                        shellboy_protocol::startup::UiLanguage::En => format!(
                             "Deleting index {} for good. Recreating it means paid embedding.",
                             args.space_id
                         ),
-                        crate::shared::startup::UiLanguage::Ja => format!(
+                        shellboy_protocol::startup::UiLanguage::Ja => format!(
                             "索引 {} を完全に削除します。作り直すには埋め込みの費用がかかります。",
                             args.space_id
                         ),
@@ -4551,8 +4557,8 @@ cursor: None,
                 self.set_confirmation(Confirmation::Operation {
                     command: command.clone(),
                     detail: match self.config.ui.language {
-                        crate::shared::startup::UiLanguage::En => format!("Requesting collection of stored data. category={:?}. Review the collection results, including protected data.", args.category),
-                        crate::shared::startup::UiLanguage::Ja => format!("保存データの回収を要求します。category={:?}。保護されたデータを含む回収結果を確認してください", args.category),
+                        shellboy_protocol::startup::UiLanguage::En => format!("Requesting collection of stored data. category={:?}. Review the collection results, including protected data.", args.category),
+                        shellboy_protocol::startup::UiLanguage::Ja => format!("保存データの回収を要求します。category={:?}。保護されたデータを含む回収結果を確認してください", args.category),
                     },
                 });
                 return vec![];
@@ -5213,16 +5219,16 @@ fn rendered_node_text(
     expanded: bool,
     start: usize,
     limit: usize,
-    language: crate::shared::startup::UiLanguage,
+    language: shellboy_protocol::startup::UiLanguage,
 ) -> String {
     if node.presentation.body_evicted || (node.text.is_empty() && node.total_chars > 0) {
         return match language {
-            crate::shared::startup::UiLanguage::Ja => text_width::glyphs::select(
+            shellboy_protocol::startup::UiLanguage::Ja => text_width::glyphs::select(
                 "[本文未キャッシュ · スクロールで原文を再取得]",
                 "[本文未キャッシュ | スクロールで原文を再取得]",
             )
             .into(),
-            crate::shared::startup::UiLanguage::En => {
+            shellboy_protocol::startup::UiLanguage::En => {
                 "[Body not cached; scroll to reload the original]".into()
             }
         };
@@ -5257,12 +5263,12 @@ fn rendered_node_text(
             && global < end
         {
             let label = match language {
-                crate::shared::startup::UiLanguage::Ja => text_width::glyphs::formatted!(
+                shellboy_protocol::startup::UiLanguage::Ja => text_width::glyphs::formatted!(
                     "[推論 {}文字 · 折りたたみ /reasoning]\n",
                     "[推論 {}文字 | 折りたたみ /reasoning]\n",
                     end.saturating_sub(begin)
                 ),
-                crate::shared::startup::UiLanguage::En => {
+                shellboy_protocol::startup::UiLanguage::En => {
                     crate::ui::text_width::glyphs::formatted!(
                         "[Reasoning · {} chars · collapsed /reasoning]\n",
                         "[Reasoning | {} chars | collapsed /reasoning]\n",
@@ -5287,7 +5293,7 @@ fn draw_recovery(
         crate::shared::content_filter::ContentFilterFacts,
     >,
     actions: &presentation::RecoveryActions,
-    language: crate::shared::startup::UiLanguage,
+    language: shellboy_protocol::startup::UiLanguage,
 ) {
     if snapshot.recovery.is_none() {
         return;
@@ -5474,8 +5480,8 @@ fn draw_status(frame: &mut Frame<'_>, area: Rect, state: &UiState) {
         {
             vec![Span::styled(
                 match state.config.ui.language {
-                    crate::shared::startup::UiLanguage::Ja => "状態を確認中",
-                    crate::shared::startup::UiLanguage::En => "Observing state",
+                    shellboy_protocol::startup::UiLanguage::Ja => "状態を確認中",
+                    shellboy_protocol::startup::UiLanguage::En => "Observing state",
                 },
                 Style::default().fg(state.palette.muted()),
             )]
@@ -6053,14 +6059,14 @@ mod layout_cache_tests {
         let reason = "provider: 更新失敗 | opaque error";
         assert_eq!(
             shellboy_tui::command_diagnostics::refresh_failure(
-                crate::shared::startup::UiLanguage::En,
+                shellboy_protocol::startup::UiLanguage::En,
                 reason
             ),
             format!("Refresh failed | Previous observation: {reason}")
         );
         assert_eq!(
             shellboy_tui::command_diagnostics::refresh_failure(
-                crate::shared::startup::UiLanguage::Ja,
+                shellboy_protocol::startup::UiLanguage::Ja,
                 reason
             ),
             format!("更新失敗 | 前回の観測値: {reason}")
@@ -6075,8 +6081,8 @@ mod layout_cache_tests {
         for policy in [Some(1), Some(2), None] {
             text_width::set_terminal_width(policy);
             for language in [
-                crate::shared::startup::UiLanguage::En,
-                crate::shared::startup::UiLanguage::Ja,
+                shellboy_protocol::startup::UiLanguage::En,
+                shellboy_protocol::startup::UiLanguage::Ja,
             ] {
                 let confirmation = Confirmation::Operation {
                     command: Command::ThreadGet(crate::protocol::ThreadGetArgs {
@@ -6117,7 +6123,7 @@ mod layout_cache_tests {
                         true,
                         0,
                         256,
-                        crate::shared::startup::UiLanguage::Ja
+                        shellboy_protocol::startup::UiLanguage::Ja
                     ),
                     raw
                 );
@@ -6126,7 +6132,7 @@ mod layout_cache_tests {
                     false,
                     0,
                     256,
-                    crate::shared::startup::UiLanguage::Ja,
+                    shellboy_protocol::startup::UiLanguage::Ja,
                 );
                 assert!(
                     hidden.contains(text_width::glyphs::separator()),
@@ -6137,7 +6143,7 @@ mod layout_cache_tests {
                     false,
                     0,
                     256,
-                    crate::shared::startup::UiLanguage::En,
+                    shellboy_protocol::startup::UiLanguage::En,
                 );
                 assert!(hidden_en.contains("Reasoning") && hidden_en.contains("chars"));
                 assert!(!hidden_en.contains("推論"), "{hidden_en}");
@@ -6151,14 +6157,14 @@ mod layout_cache_tests {
             true,
             0,
             256,
-            crate::shared::startup::UiLanguage::Ja,
+            shellboy_protocol::startup::UiLanguage::Ja,
         );
         let en = rendered_node_text(
             &evicted,
             true,
             0,
             256,
-            crate::shared::startup::UiLanguage::En,
+            shellboy_protocol::startup::UiLanguage::En,
         );
         assert!(ja.contains("本文未キャッシュ"));
         assert_eq!(en, "[Body not cached; scroll to reload the original]");
@@ -6257,12 +6263,12 @@ mod layout_cache_tests {
                 detail: "INDEX-ID".into(),
             });
         }
-        fn expected(language: crate::shared::startup::UiLanguage) -> &'static [&'static str] {
+        fn expected(language: shellboy_protocol::startup::UiLanguage) -> &'static [&'static str] {
             match language {
-                crate::shared::startup::UiLanguage::En => {
+                shellboy_protocol::startup::UiLanguage::En => {
                     &["Confirm action", "INDEX-ID", "Y Execute"]
                 }
-                crate::shared::startup::UiLanguage::Ja => &["実行の確認", "INDEX-ID", "Y 実行"],
+                shellboy_protocol::startup::UiLanguage::Ja => &["実行の確認", "INDEX-ID", "Y 実行"],
             }
         }
         i18n::verify_screen(configure, expected);
@@ -6272,7 +6278,7 @@ mod layout_cache_tests {
     fn long_confirmation_can_be_read_without_accepting_it() {
         use ratatui::{Terminal, backend::TestBackend};
         let mut config = Config::default();
-        config.ui.language = crate::shared::startup::UiLanguage::Ja;
+        config.ui.language = shellboy_protocol::startup::UiLanguage::Ja;
         let mut ui = UiState::new(&config, std::env::temp_dir());
         ui.set_confirmation(Confirmation::Operation {
             command: Command::ThreadGet(crate::protocol::ThreadGetArgs {
@@ -6658,9 +6664,9 @@ mod layout_cache_tests {
     #[test]
     fn attachment_unavailable_notice_is_localized_and_not_repeated_for_same_attempt() {
         for (language, expected) in [
-            (crate::shared::startup::UiLanguage::Ja, "形式未対応"),
+            (shellboy_protocol::startup::UiLanguage::Ja, "形式未対応"),
             (
-                crate::shared::startup::UiLanguage::En,
+                shellboy_protocol::startup::UiLanguage::En,
                 "format is unsupported",
             ),
         ] {
@@ -6705,7 +6711,7 @@ mod layout_cache_tests {
                 .iter()
                 .map(|cell| cell.symbol())
                 .collect::<String>();
-            let visible = if language == crate::shared::startup::UiLanguage::Ja {
+            let visible = if language == shellboy_protocol::startup::UiLanguage::Ja {
                 screen.replace(' ', "")
             } else {
                 screen.clone()
@@ -6806,7 +6812,7 @@ mod layout_cache_tests {
         use crate::ui::text_width::UnicodeWidthStr;
         use ratatui::{Terminal, backend::TestBackend};
         let mut config = Config::default();
-        config.ui.language = crate::shared::startup::UiLanguage::Ja;
+        config.ui.language = shellboy_protocol::startup::UiLanguage::Ja;
         let mut ui = UiState::new(&config, std::env::temp_dir());
         ui.select_thread("t".into());
         let generation = ui.view().generation;
@@ -7101,7 +7107,7 @@ mod layout_cache_tests {
     #[test]
     fn draft_and_status_reuse_layout_but_same_length_source_and_reload_invalidate() {
         let mut config = Config::default();
-        config.ui.language = crate::shared::startup::UiLanguage::Ja;
+        config.ui.language = shellboy_protocol::startup::UiLanguage::Ja;
         let mut ui = UiState::new(&config, std::env::temp_dir());
         ui.select_thread("t".into());
         history(&mut ui, "t", "aaaa 日本語");
@@ -7482,7 +7488,7 @@ mod layout_cache_tests {
     fn evicted_empty_tool_and_event_windows_reload_without_prose_blocks() {
         use shellboy_tui::presentation::{BlockKind, PresentationBlock, PresentationKind};
         let mut config = Config::default();
-        config.ui.language = crate::shared::startup::UiLanguage::Ja;
+        config.ui.language = shellboy_protocol::startup::UiLanguage::Ja;
         let mut ui = UiState::new(&config, std::env::temp_dir());
         ui.select_thread("t".into());
         let generation = ui.view().generation;
@@ -8591,7 +8597,7 @@ mod tool_refresh_tests {
             ..Default::default()
         };
         user.presentation.kind = shellboy_tui::presentation::PresentationKind::User;
-        user.presentation.input_source = crate::shared::input_source::InputSource::OtherModel;
+        user.presentation.input_source = shellboy_protocol::input_source::InputSource::OtherModel;
         user.presentation.created_at = Some("2026-10-31T00:00:00Z".into());
         user.presentation.read_revision = 12;
         ui.view_mut().navigation.request_tail();
@@ -8606,7 +8612,7 @@ mod tool_refresh_tests {
         let saved = &ui.view().nodes()[0];
         assert_eq!(
             saved.presentation.input_source,
-            crate::shared::input_source::InputSource::OtherModel
+            shellboy_protocol::input_source::InputSource::OtherModel
         );
         assert_eq!(
             saved.presentation.created_at.as_deref(),
@@ -9363,7 +9369,7 @@ mod band_extent_tests {
 #[cfg(test)]
 mod initial_management_language_tests {
     use super::*;
-    use crate::shared::startup::UiLanguage;
+    use shellboy_protocol::startup::UiLanguage;
 
     #[test]
     fn initial_pages_preserve_raw_attachment_fields_and_localize_copy() {
@@ -9453,7 +9459,7 @@ mod initial_management_language_tests {
 #[cfg(test)]
 mod command_diagnostics_screen_tests {
     use super::*;
-    use crate::shared::startup::UiLanguage;
+    use shellboy_protocol::startup::UiLanguage;
 
     #[test]
     fn unknown_command_uses_configured_language() {

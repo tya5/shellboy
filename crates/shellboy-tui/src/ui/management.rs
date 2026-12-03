@@ -2,7 +2,7 @@
 use super::i18n::local;
 use super::*;
 use crate::client_operation::ClientOperation;
-use crate::shared::startup::UiLanguage;
+use shellboy_protocol::startup::UiLanguage;
 use shellboy_tui::ui_action::UiAction;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ManagementMode {
@@ -982,7 +982,7 @@ impl ManagementPopup {
         frame: &mut Frame<'_>,
         area: Rect,
         status: &str,
-        language: crate::shared::startup::UiLanguage,
+        language: shellboy_protocol::startup::UiLanguage,
         budget: usize,
     ) {
         self.set_language(language);
@@ -1332,10 +1332,10 @@ mod preview_notice_tests {
         super::super::text_width::set_terminal_width(Some(2));
         for (language, expected) in [
             (
-                crate::shared::startup::UiLanguage::En,
+                shellboy_protocol::startup::UiLanguage::En,
                 "differs from Ratatui",
             ),
-            (crate::shared::startup::UiLanguage::Ja, "Ratatui既定値"),
+            (shellboy_protocol::startup::UiLanguage::Ja, "Ratatui既定値"),
         ] {
             let mut popup = ManagementPopup::default();
             popup.open_structured(
@@ -1384,7 +1384,7 @@ mod preview_notice_tests {
 #[cfg(test)]
 mod initial_management_screen_tests {
     use super::*;
-    use crate::shared::startup::UiLanguage;
+    use shellboy_protocol::startup::UiLanguage;
     use std::path::PathBuf;
 
     #[test]

@@ -2,8 +2,8 @@
 //! Saved elapsed bases are independent of the UI-observed Turn clock.
 use super::*;
 use crate::client_operation::ClientOperation;
-use crate::shared::startup::UiLanguage;
 use crate::ui::text_width::glyphs;
+use shellboy_protocol::startup::UiLanguage;
 #[cfg(test)]
 use shellboy_tui::region::fit;
 use shellboy_tui::region::{RegionHit, RegionState};

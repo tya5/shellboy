@@ -3,7 +3,7 @@ use super::i18n::local;
 use super::*;
 use crate::client_operation::ClientOperation;
 use crate::protocol::ThreadSetArgs;
-use crate::shared::startup::UiLanguage;
+use shellboy_protocol::startup::UiLanguage;
 use shellboy_tui::ui_action::UiAction;
 
 pub(super) struct ModelPicker {
@@ -611,7 +611,7 @@ mod wheel_tests {
 #[cfg(test)]
 mod language_rendering_tests {
     use super::*;
-    use crate::shared::startup::UiLanguage;
+    use shellboy_protocol::startup::UiLanguage;
 
     #[tokio::test]
     async fn live_connections_tui_reads_the_registry_without_recreating_its_state() {

@@ -2,7 +2,7 @@
 #[cfg(test)]
 #[path = "activity/timing_mount.rs"]
 mod timing_mount;
-use crate::shared::startup::UiLanguage;
+use shellboy_protocol::startup::UiLanguage;
 use shellboy_tui::activity_clock::PhaseClock;
 use shellboy_tui::animation::phase_label;
 use shellboy_tui::presentation::messages::Message;

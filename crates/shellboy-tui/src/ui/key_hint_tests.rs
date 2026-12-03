@@ -10,8 +10,8 @@ mod tests {
     use shellboy_tui::text_width::UnicodeWidthStr;
     #[test]
     fn hint_glyphs_follow_width_without_changing_bindings() {
-        use crate::shared::startup::UiLanguage;
         use crate::ui::text_width::{self, UnicodeWidthStr};
+        use shellboy_protocol::startup::UiLanguage;
         let cache = Cache::default();
         let mut config = Config::default();
         let raw = "custom | · →";
@@ -115,7 +115,7 @@ mod tests {
             ),
             "History c"
         );
-        config.ui.language = crate::shared::startup::UiLanguage::Ja;
+        config.ui.language = shellboy_protocol::startup::UiLanguage::Ja;
         assert_eq!(
             Action::LongCopy.binding(
                 config.ui.language,
@@ -174,7 +174,7 @@ mod tests {
                 )
                 .contains("Send")
         );
-        config.ui.language = crate::shared::startup::UiLanguage::Ja;
+        config.ui.language = shellboy_protocol::startup::UiLanguage::Ja;
         assert!(
             cache
                 .text(
@@ -187,7 +187,7 @@ mod tests {
                 .contains("送信")
         );
         assert!(
-            detail_footer_for(Context::Details, crate::shared::startup::UiLanguage::En)
+            detail_footer_for(Context::Details, shellboy_protocol::startup::UiLanguage::En)
                 .contains("Back")
         );
     }
@@ -195,7 +195,7 @@ mod tests {
     fn binding_changes_invalidate_but_clock_repaints_reuse_the_string() {
         let cache = Cache::default();
         let mut config = Config::default();
-        config.ui.language = crate::shared::startup::UiLanguage::Ja;
+        config.ui.language = shellboy_protocol::startup::UiLanguage::Ja;
         let pointer = cache
             .text(
                 Context::Typing,
@@ -234,7 +234,7 @@ mod tests {
         use shellboy_tui::key_hints::EnterVerb;
         let cache = Cache::default();
         let mut config = Config::default();
-        config.ui.language = crate::shared::startup::UiLanguage::Ja;
+        config.ui.language = shellboy_protocol::startup::UiLanguage::Ja;
         config.ui.send_key = "Ctrl+Enter".into();
         for (verb, expected) in [
             (EnterVerb::Display, "Enter 表示"),
@@ -318,7 +318,7 @@ mod owner_tests {
             Context::Original { next: false },
             Context::OriginalPending,
         ] {
-            let footer = detail_footer_for(context, crate::shared::startup::UiLanguage::En);
+            let footer = detail_footer_for(context, shellboy_protocol::startup::UiLanguage::En);
             assert!(footer.contains("Back"), "{footer}");
             assert!(
                 !footer
@@ -333,25 +333,25 @@ mod owner_tests {
         assert!(
             !detail_footer_for(
                 Context::Original { next: false },
-                crate::shared::startup::UiLanguage::Ja
+                shellboy_protocol::startup::UiLanguage::Ja
             )
             .contains("n 次page")
         );
         assert!(
             detail_footer_for(
                 Context::Original { next: true },
-                crate::shared::startup::UiLanguage::Ja
+                shellboy_protocol::startup::UiLanguage::Ja
             )
             .contains("n 次page")
         );
         assert!(
-            detail_footer_for(Context::Fields, crate::shared::startup::UiLanguage::Ja)
+            detail_footer_for(Context::Fields, shellboy_protocol::startup::UiLanguage::Ja)
                 .contains("v 要点/内部項目")
         );
         assert!(
             !detail_footer_for(
                 Context::OriginalPending,
-                crate::shared::startup::UiLanguage::Ja
+                shellboy_protocol::startup::UiLanguage::Ja
             )
             .contains("c コピー")
         );
@@ -384,7 +384,7 @@ mod selection_tests {
     fn selection_tip_does_not_toggle_an_existing_history_focus_back_to_composer() {
         let cache = Cache::default();
         let mut config = Config::default();
-        config.ui.language = crate::shared::startup::UiLanguage::Ja;
+        config.ui.language = shellboy_protocol::startup::UiLanguage::Ja;
         let text = cache.text(
             Context::Selection,
             100,
