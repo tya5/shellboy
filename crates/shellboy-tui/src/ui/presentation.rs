@@ -1,5 +1,4 @@
 //! Display-only layout of worker-produced typed blocks and Markdown tokens.
-use super::history_items::{ItemKey, ItemRegion};
 use super::theme;
 use super::{ThreadView, UiNode, rendered_node_text};
 use crate::presentation::messages::{Message, Text, row_label};
@@ -11,7 +10,10 @@ use ratatui::{
     style::{Color, Modifier, Style},
     text::{Line, Span},
 };
-pub(super) use shellboy_tui::line_layout::{borrowed, hanging_wrap, indented_wrap};
+use shellboy_tui::history_items::{ItemKey, ItemRegion, RowSource};
+#[cfg(test)]
+use shellboy_tui::line_layout::borrowed;
+use shellboy_tui::line_layout::{hanging_wrap, indented_wrap};
 #[cfg(test)]
 use shellboy_tui::ui_action::UiAction;
 use std::{
@@ -1213,17 +1215,6 @@ fn interruption_group(nodes: &[UiNode]) -> Option<usize> {
                 })
         })
         .then_some(details)
-}
-/// One physical wrapped row and its nearest original Unicode position. Decoration
-/// rows intentionally share an anchor; the viewport keeps their row displacement.
-#[derive(Clone, Debug)]
-pub(super) struct RowSource {
-    pub node: usize,
-    /// Exclusive end of the source nodes represented by this physical row.
-    /// Event groups retain their first-node anchor while covering every member.
-    pub covered_end: usize,
-    pub offset: usize,
-    pub item: Option<Arc<ItemRegion>>,
 }
 #[cfg(test)]
 pub(super) fn history(
@@ -2833,7 +2824,6 @@ pub(super) fn plain(lines: &[Line<'_>]) -> String {
         .collect::<Vec<_>>()
         .join("\n")
 }
-pub(super) use shellboy_tui::presentation::line_storage_bytes as bytes;
 
 /// Paint live seconds over cached rows; no source/layout revision or DB read.
 pub(super) fn paint_live_times(

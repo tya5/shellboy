@@ -518,8 +518,8 @@ impl ManagementPopup {
         } else {
             body.extend(safe.lines().map(|line| Line::from(line.to_owned())));
         }
-        let mut lines = presentation::hanging_wrap(vec![heading], width.max(1));
-        lines.extend(presentation::indented_wrap(body, width));
+        let mut lines = shellboy_tui::line_layout::hanging_wrap(vec![heading], width.max(1));
+        lines.extend(shellboy_tui::line_layout::indented_wrap(body, width));
         lines
     }
     fn preview_height(&self, area: Rect) -> u16 {
@@ -1133,8 +1133,10 @@ impl ManagementPopup {
                             ),
                             Span::raw(first_value),
                         ])];
-                        lines =
-                            presentation::hanging_wrap(lines, body.width.saturating_sub(3).max(1));
+                        lines = shellboy_tui::line_layout::hanging_wrap(
+                            lines,
+                            body.width.saturating_sub(3).max(1),
+                        );
                         items.push(popup::Item::new(lines));
                     }
                     if items.is_empty() {

@@ -824,7 +824,7 @@ impl Operations {
                 body.height -= info_height;
             }
             if let Some(error) = &form.error {
-                let lines = super::presentation::hanging_wrap(
+                let lines = shellboy_tui::line_layout::hanging_wrap(
                     vec![Line::from(crate::presentation::sanitize_plain(error, 0).0)],
                     body.width.saturating_sub(1).max(1),
                 );

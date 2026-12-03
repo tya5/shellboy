@@ -843,7 +843,7 @@ pub(super) fn draw(
                 .collect();
             let available = usize::from(area.height).saturating_sub(lines.len());
             lines.extend(
-                presentation::indented_wrap(rows, area.width)
+                shellboy_tui::line_layout::indented_wrap(rows, area.width)
                     .into_iter()
                     .take(available),
             );
@@ -864,7 +864,7 @@ pub(super) fn draw(
                     );
                     let available = usize::from(area.height).saturating_sub(lines.len());
                     lines.extend(
-                        presentation::indented_wrap(vec![row], area.width)
+                        shellboy_tui::line_layout::indented_wrap(vec![row], area.width)
                             .into_iter()
                             .take(available),
                     );
@@ -875,7 +875,7 @@ pub(super) fn draw(
                 let text = text.strip_prefix("  ").unwrap_or(&text).to_owned();
                 let available = usize::from(area.height).saturating_sub(lines.len());
                 lines.extend(
-                    presentation::indented_wrap(
+                    shellboy_tui::line_layout::indented_wrap(
                         vec![Line::styled(text, Style::default().fg(palette.muted()))],
                         area.width,
                     )
@@ -888,7 +888,7 @@ pub(super) fn draw(
             let text = text.strip_prefix("  ").unwrap_or(&text).to_owned();
             let available = usize::from(area.height).saturating_sub(lines.len());
             lines.extend(
-                presentation::indented_wrap(
+                shellboy_tui::line_layout::indented_wrap(
                     vec![Line::styled(text, Style::default().fg(palette.muted()))],
                     area.width,
                 )
