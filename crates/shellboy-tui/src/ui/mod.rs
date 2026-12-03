@@ -125,14 +125,14 @@ pub use watch::{
 
 use crossterm::{
     event::{
-        self, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture, Event, KeyCode,
-        KeyEvent, KeyEventKind, KeyModifiers, MouseEventKind,
+        self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEvent, KeyEventKind,
+        KeyModifiers, MouseEventKind,
     },
     execute,
-    terminal::{self, EnterAlternateScreen},
 };
+use ratatui::Terminal;
 use ratatui::{
-    Frame, Terminal,
+    Frame,
     layout::{Constraint, Direction, Layout, Rect},
     style::Style,
     text::{Line, Span},
@@ -6914,10 +6914,7 @@ pub fn run(
 
 /// Reuse one terminal session across initialization and the normal UI.
 pub struct TerminalSession {
-    terminal: Terminal<crate::terminal_links::HyperlinkBackend<io::Stdout>>,
-    link_snapshot: std::rc::Rc<std::cell::RefCell<crate::terminal_links::LinkSnapshot>>,
-    _guard: TerminalGuard,
-    capabilities: terminal_input::SessionInput,
+    inner: shellboy_tui::terminal_session::Session,
     diagnostics: Option<crate::diagnostics::Diagnostics>,
 }
 fn poll_session_input(
@@ -6941,8 +6938,8 @@ fn poll_session_input(
 impl TerminalSession {
     fn poll_input(&mut self, wait: Duration) -> std::io::Result<Option<Event>> {
         poll_session_input(
-            &mut self.capabilities,
-            &self._guard,
+            &mut self.inner.capabilities,
+            &self.inner._guard,
             self.diagnostics.as_ref(),
             wait,
         )
@@ -6962,12 +6959,12 @@ impl TerminalSession {
     }
 
     pub fn width_observation(&self) -> Option<u8> {
-        self.capabilities.width_observation
+        self.inner.capabilities.width_observation
     }
 
     /// Called only for a successful new measurement, never for the cache baseline.
     pub fn on_width_observation(&mut self, observer: impl FnMut(u8) + 'static) {
-        self.capabilities.set_observer(Box::new(observer));
+        self.inner.capabilities.set_observer(Box::new(observer));
     }
 
     #[cfg(all(test, unix))]
@@ -6978,38 +6975,8 @@ impl TerminalSession {
     }
 
     fn enter_inner(support_override: Option<bool>, width: Option<u8>) -> io::Result<Self> {
-        let guard = TerminalGuard::new(text_width::clear_process_terminal_width);
-        terminal::enable_raw_mode()?;
-        execute!(
-            io::stdout(),
-            EnterAlternateScreen,
-            EnableBracketedPaste,
-            EnableMouseCapture
-        )?;
-        let supported = support_override.unwrap_or(false);
-        let keyboard_enhancement_enabled = if supported {
-            match guard.push_keyboard_enhancement() {
-                Ok(()) => true,
-                Err(error) if error.kind() == io::ErrorKind::Unsupported => false,
-                Err(error) => return Err(error),
-            }
-        } else {
-            false
-        };
-        let link_snapshot = std::rc::Rc::new(std::cell::RefCell::new(
-            crate::terminal_links::LinkSnapshot::default(),
-        ));
-        let terminal = Terminal::new(crate::terminal_links::HyperlinkBackend::new(
-            io::stdout(),
-            std::rc::Rc::clone(&link_snapshot),
-        ))?;
-        let capabilities = terminal_input::SessionInput::new(width, keyboard_enhancement_enabled)?;
-        text_width::set_process_terminal_width(width);
         Ok(Self {
-            terminal,
-            link_snapshot,
-            _guard: guard,
-            capabilities,
+            inner: shellboy_tui::terminal_session::Session::enter(support_override, width)?,
             diagnostics: None,
         })
     }
@@ -7059,11 +7026,11 @@ fn run_session(
     let mut runtime_config = config.clone();
     runtime_config.ui.newline_keys = input::available_newline_keys(
         &requested_newline_keys,
-        session.capabilities.keyboard_enabled,
+        session.inner.capabilities.keyboard_enabled,
     );
     let config = &runtime_config;
-    let terminal = &mut session.terminal;
-    let link_snapshot = &session.link_snapshot;
+    let terminal = &mut session.inner.terminal;
+    let link_snapshot = &session.inner.link_snapshot;
     let mut state = UiState::new(config, PathBuf::new());
     if let Some(diagnostics) = &session.diagnostics {
         state.set_diagnostics(diagnostics.clone());
@@ -7146,15 +7113,15 @@ fn run_session(
                 .deferred_action_wait(Instant::now())
                 .map_or(wait, |remaining| wait.min(remaining));
             let event = poll_session_input(
-                &mut session.capabilities,
-                &session._guard,
+                &mut session.inner.capabilities,
+                &session.inner._guard,
                 session.diagnostics.as_ref(),
                 wait,
             )?;
-            if session.capabilities.take_changed() {
+            if session.inner.capabilities.take_changed() {
                 state.config.ui.newline_keys = input::available_newline_keys(
                     &requested_newline_keys,
-                    session.capabilities.keyboard_enabled,
+                    session.inner.capabilities.keyboard_enabled,
                 );
                 state.full_redraw_requested = true;
                 state.dirty = true;

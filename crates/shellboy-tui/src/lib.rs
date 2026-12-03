@@ -88,3 +88,5 @@ pub mod received_projection;
 
 #[path = "frontend/history_observation/mod.rs"]
 pub mod history_observation;
+
+pub mod terminal_session;
