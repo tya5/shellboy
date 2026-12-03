@@ -6,7 +6,7 @@ use crate::shared::operations::{DefaultOrigin, Effect, FieldId, OperationId};
 use crate::tui_catalogue_text::operation_for;
 use shellboy_protocol::activity::ActivityPhase;
 use shellboy_protocol::startup::UiLanguage;
-use shellboy_tui::operation_kind::{FormInput, OpKind};
+use shellboy_tui::operation_kind::{FieldKind, FieldSeed, FormInput, OpKind};
 mod client_forms;
 #[path = "../../../../src/tui_form_commands.rs"]
 mod command_builders;
@@ -127,34 +127,25 @@ impl Context {
             && !self.current_run.is_empty()
     }
 }
-#[derive(Clone, Copy)]
-enum Kind {
-    Text,
-    Number,
-    Boolean,
-    Choice(&'static [&'static str]),
-    Multiline,
-}
 struct Field {
     name: &'static str,
     label: &'static str,
     value: String,
     initial_value: String,
-    kind: Kind,
+    kind: FieldKind,
 }
 impl Field {
-    fn new(name: &'static str, label: &'static str, value: impl Into<String>, kind: Kind) -> Self {
-        let value = value.into();
+    fn from_seed(seed: FieldSeed) -> Self {
         Self {
-            name,
-            label,
-            initial_value: value.clone(),
-            value,
-            kind,
+            name: seed.name,
+            label: seed.label,
+            initial_value: seed.value.clone(),
+            value: seed.value,
+            kind: seed.kind,
         }
     }
     fn displayed_for(&self, language: UiLanguage) -> &str {
-        if !matches!(self.kind, Kind::Boolean | Kind::Choice(_)) {
+        if !matches!(self.kind, FieldKind::Boolean | FieldKind::Choice(_)) {
             return &self.value;
         }
         match self.value.as_str() {
@@ -978,7 +969,7 @@ impl Form {
         Self {
             language: UiLanguage::Ja,
             operation,
-            fields,
+            fields: fields.into_iter().map(Field::from_seed).collect(),
             build,
             selected: 0,
             conditions: Vec::new(),
@@ -1031,7 +1022,10 @@ impl Form {
         let Some(field) = self.fields.get_mut(self.selected) else {
             return;
         };
-        if matches!(field.kind, Kind::Text | Kind::Multiline | Kind::Number) {
+        if matches!(
+            field.kind,
+            FieldKind::Text | FieldKind::Multiline | FieldKind::Number
+        ) {
             field.value.push_str(text);
             self.error = None;
         }
@@ -1076,13 +1070,13 @@ impl Form {
             KeyCode::Left | KeyCode::Right | KeyCode::Char(' ')
                 if matches!(
                     self.fields[self.selected].kind,
-                    Kind::Boolean | Kind::Choice(_)
+                    FieldKind::Boolean | FieldKind::Choice(_)
                 ) =>
             {
                 let field = &mut self.fields[self.selected];
                 let options = match field.kind {
-                    Kind::Boolean => &["false", "true"][..],
-                    Kind::Choice(values) => values,
+                    FieldKind::Boolean => &["false", "true"][..],
+                    FieldKind::Choice(values) => values,
                     _ => unreachable!(),
                 };
                 let old = options.iter().position(|s| *s == field.value).unwrap_or(0);
@@ -1095,7 +1089,7 @@ impl Form {
             }
             KeyCode::Backspace => {
                 let field = &mut self.fields[self.selected];
-                if !matches!(field.kind, Kind::Boolean | Kind::Choice(_)) {
+                if !matches!(field.kind, FieldKind::Boolean | FieldKind::Choice(_)) {
                     let start = prev_grapheme(&field.value, field.value.len());
                     field.value.truncate(start);
                 }
@@ -1105,7 +1099,7 @@ impl Form {
             }
             KeyCode::Char('j')
                 if key.modifiers.contains(KeyModifiers::CONTROL)
-                    && matches!(self.fields[self.selected].kind, Kind::Multiline) =>
+                    && matches!(self.fields[self.selected].kind, FieldKind::Multiline) =>
             {
                 self.insert("\n")
             }
