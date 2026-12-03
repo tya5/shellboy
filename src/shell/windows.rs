@@ -624,16 +624,19 @@ impl ShellSupervisor {
             let mut stopped_before_exit = false;
             let status = tokio::select! {
                 biased;
-                value=native.wait()=>value,
+                value=native.wait()=>value.map_err(|error| (ShellProcessExitFailure::ProcessWaitError, error.message)),
                 _=io.stop.cancelled()=>{
                     stopped_before_exit=true;
                     forced=true;
                     if let Err(error)=native.terminate(){record_failure(&io.failure,FailureKind::Terminate,error.message);}
-                    match timeout(drain,native.wait()).await {Ok(value)=>value,Err(_)=>Err(ApiError::new(ErrorCode::IoFailed,"shell process exit after Job termination is unconfirmed"))}
+                    match timeout(drain,native.wait()).await {
+                        Ok(value) => value.map_err(|error| (ShellProcessExitFailure::ProcessWaitError, error.message)),
+                        Err(_) => Err((ShellProcessExitFailure::ExitUnconfirmedAfterCancellation, "shell process exit after Job termination is unconfirmed".into())),
+                    }
                 }
             };
-            if let Err(error) = &status {
-                record_failure(&io.failure, FailureKind::ProcessWait, error.message.clone());
+            if let Err((_, message)) = &status {
+                record_failure(&io.failure, FailureKind::ProcessWait, message.clone());
             }
             match native.active() {
                 Ok(0) => {}
@@ -660,6 +663,7 @@ impl ShellSupervisor {
             let completion = ShellCompletion {
                 execution_id,
                 state,
+                process_exit_failure: status.as_ref().err().map(|(kind, _)| *kind),
                 exit_code: status.ok().map(|v| v as i32),
                 exit_signal: None,
                 reason,
