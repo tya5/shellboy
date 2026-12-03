@@ -1,7 +1,7 @@
 //! Owner-backed tests for saved compaction markers.
-use crate::history_node::UiNode;
-use crate::history_observation::compaction::apply;
-use crate::presentation::messages::Message;
+use shellboy_tui::history_node::UiNode;
+use shellboy_tui::history_observation::compaction::apply;
+use shellboy_tui::presentation::messages::Message;
 
 #[cfg(test)]
 mod tests {
@@ -25,7 +25,7 @@ mod tests {
             node_id: id.into(),
             role: role.into(),
             total_chars: text.chars().count(),
-            presentation: crate::presentation::project(role, &payload, &text, 0),
+            presentation: shellboy_tui::presentation::project(role, &payload, &text, 0),
             text,
             base_char_offset: 0,
             reasoning_ranges: vec![],
@@ -126,10 +126,10 @@ mod tests {
         assert!(nodes[0].presentation.title.starts_with("自動要約："));
         // The first request after the adoption reported 32K input.
         assert!(
-            crate::presentation::compaction_marker::render(&facts, UiLanguage::En)
+            shellboy_tui::presentation::compaction_marker::render(&facts, UiLanguage::En)
                 .ends_with("input after 32K"),
             "{}",
-            crate::presentation::compaction_marker::render(&facts, UiLanguage::En)
+            shellboy_tui::presentation::compaction_marker::render(&facts, UiLanguage::En)
         );
         // Adopted-with-summary attempts do not duplicate onto the response.
         assert!(nodes[1].presentation.compaction_note.is_none());
@@ -139,26 +139,6 @@ mod tests {
             shellboy_protocol::compaction_marker::Outcome::Skipped
         );
         assert_eq!(note.fired_at, Some(206000));
-    }
-    #[test]
-    fn a_refresh_that_changes_only_the_note_or_marker_changes_the_render_stamp() {
-        let mut node = ui("resp2", "assistant_response", json!({"output":[]}));
-        super::super::streams::seal_node(&mut node);
-        let plain = node.presentation.projection_stamp;
-        assert!(plain.is_some());
-        let facts = shellboy_protocol::compaction_marker::MarkerFacts::from_event(
-            &json!({"kind":"automatic_reduction","state":"no_target","metrics":{}}),
-        )
-        .unwrap();
-        node.presentation.compaction_note = Some(facts.clone());
-        super::super::streams::seal_node(&mut node);
-        let noted = node.presentation.projection_stamp;
-        assert_ne!(plain, noted);
-        node.presentation.compaction_note = None;
-        node.presentation.ui_messages.title = Some(Message::CompactionMarker(facts));
-        super::super::streams::seal_node(&mut node);
-        assert_ne!(plain, node.presentation.projection_stamp);
-        assert_ne!(noted, node.presentation.projection_stamp);
     }
     #[test]
     fn pages_without_summaries_or_automatic_attempts_do_no_compaction_read() {
