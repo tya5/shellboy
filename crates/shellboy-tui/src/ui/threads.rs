@@ -895,7 +895,7 @@ impl ThreadBrowser {
                             .last_input
                             .iter()
                             .chain(row.last_end_message.iter())
-                            .map(crate::memory::json_retained_bytes)
+                            .map(crate::tui_host::json_retained_bytes)
                             .sum::<usize>()
                 })
                 .sum::<usize>();

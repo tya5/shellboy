@@ -94,6 +94,8 @@ pub trait Host {
     fn stored_recovery_message(reason: &str) -> Option<String>;
     fn unknown_archive(error: &Self::Error) -> Option<Option<&str>>;
     fn deletion_uncertain(error: &Self::Error) -> bool;
+    fn json_retained_bytes(value: &serde_json::Value) -> usize;
+    fn operation_notice_error_bytes(error: &Self::Error) -> usize;
     fn deletion_error_bytes(error: &Self::Error) -> usize;
 
     fn error(code: ErrorCode, message: &'static str) -> Self::Error;
