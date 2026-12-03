@@ -34,7 +34,7 @@
   {
     "file": "crates/shellboy-tui/src/ui/threads.rs",
     "rule": "wall-deadline",
-    "fingerprint": "d4bbc0fb798caa4d875a012c01dab35c178f864a34c34a4d1d828ac1249dd996",
+    "fingerprint": "12b5b2c2bb68a76835b8f2e61c456220750317647d8a8f6b59bfc4017f2d878d",
     "function": "covered_pagination_retries_same_cursor_once_unless_success_was_already_accepted",
     "count": 1,
     "reason": "Pure supplied UI clock sample passed to take_filter_request/take_deferred_actions_at; fixed future offsets exercise debounce/coverage semantics without sleep, elapsed comparison or a real-time success deadline."
@@ -72,7 +72,7 @@
     "reason": "Product deadline input on a controlled Tokio clock after the real blocking worker signals entry; advance/resume explicitly, no wall-time success criterion."
   },
   {
-    "file": "tests/support/watchdog.rs",
+    "file": "tests/support/deadline.rs",
     "rule": "raw-timeout",
     "fingerprint": "462c12cf8b8a62f1c5c842d34984f85b5710ebeb5c2a90e42fb5c012b92ddd9c",
     "function": "receive",
