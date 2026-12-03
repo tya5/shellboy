@@ -17,10 +17,10 @@ use shellboy_tui::ui_update::UiUpdate;
 #[cfg(test)]
 pub(super) fn hints(
     config: &crate::config::Ui,
-    phase: Option<super::activity::ActivityPhase>,
+    phase: Option<shellboy_protocol::activity::ActivityPhase>,
     folded: bool,
 ) -> (String, String) {
-    use super::activity::ActivityPhase;
+    use shellboy_protocol::activity::ActivityPhase;
     let action = match phase {
         Some(ActivityPhase::Recovery) => "新しい指示で再開",
         Some(ActivityPhase::Stopping) => "保留送信",
@@ -37,7 +37,7 @@ pub(super) fn hints(
         ));
     }
     let mut secondary = Vec::new();
-    if phase.is_some_and(crate::activity::ActivityPhase::is_active) {
+    if phase.is_some_and(shellboy_protocol::activity::ActivityPhase::is_active) {
         secondary.push("Ctrl+C 中断");
         if phase == Some(ActivityPhase::Tools) {
             secondary.push("Ctrl+B 背景化");
@@ -66,10 +66,11 @@ mod tests {
     use crate::{
         config::Config,
         shared::draft::{EditRequestTarget, UiAttachment},
-        ui::{ReceiptStatus, UiState, activity::ActivityPhase},
+        ui::{ReceiptStatus, UiState},
     };
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
     use ratatui::{Terminal, backend::TestBackend, style::Color};
+    use shellboy_protocol::activity::ActivityPhase;
     fn key(code: KeyCode, modifiers: KeyModifiers) -> Event {
         Event::Key(KeyEvent::new(code, modifiers))
     }

@@ -1,11 +1,11 @@
 //! The conversation's single motion slot (#90). Pure selection over the
 //! already-projected view plus a one-cell overlay on visible cached rows: no
 //! I/O, no layout, cache, source or selection change.
-use super::activity::ActivityPhase;
 use super::presentation::RowSource;
 use super::view::ThreadView;
 use crate::presentation::rows::RowKind;
 use ratatui::text::Line;
+use shellboy_protocol::activity::ActivityPhase;
 #[cfg(test)]
 use shellboy_tui::rows::{SPINNER_FRAMES, spinner_frame};
 

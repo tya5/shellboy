@@ -138,7 +138,7 @@ async fn frontend_first_send_is_saved_and_later_draft_survives_shutdown() {
             snapshot,
             ..
         } if thread_id == thread
-            && snapshot.phase == shellboy::ui::activity::ActivityPhase::Stopped =>
+            && snapshot.phase == shellboy_protocol::activity::ActivityPhase::Stopped =>
         {
             Some(())
         }

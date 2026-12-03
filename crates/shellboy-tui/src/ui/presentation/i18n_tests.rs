@@ -197,7 +197,7 @@ fn recovery_keeps_unique_saved_guidance_after_typed_facts() {
         let snapshot = shellboy_tui::activity_model::ActivitySnapshot::<
             crate::shared::content_filter::ContentFilterFacts,
         > {
-            phase: crate::activity::ActivityPhase::Recovery,
+            phase: shellboy_protocol::activity::ActivityPhase::Recovery,
             recovery: Some(shellboy_tui::activity_model::RecoverySnapshot::<
                 crate::shared::content_filter::ContentFilterFacts,
             > {
@@ -231,7 +231,7 @@ fn recovery_detail_localizes_only_generated_facts() {
     let snapshot = shellboy_tui::activity_model::ActivitySnapshot::<
         crate::shared::content_filter::ContentFilterFacts,
     > {
-        phase: crate::activity::ActivityPhase::Recovery,
+        phase: shellboy_protocol::activity::ActivityPhase::Recovery,
         recovery: Some(shellboy_tui::activity_model::RecoverySnapshot::<
             crate::shared::content_filter::ContentFilterFacts,
         > {
@@ -265,7 +265,7 @@ fn recovery_detail_localizes_only_generated_facts() {
     let fallback_only = shellboy_tui::activity_model::ActivitySnapshot::<
         crate::shared::content_filter::ContentFilterFacts,
     > {
-        phase: crate::activity::ActivityPhase::Recovery,
+        phase: shellboy_protocol::activity::ActivityPhase::Recovery,
         recovery: Some(fallback_recovery),
         ..Default::default()
     };
@@ -292,7 +292,7 @@ fn recovery_detail_localizes_only_generated_facts() {
     let source = shellboy_tui::activity_model::ActivitySnapshot::<
         crate::shared::content_filter::ContentFilterFacts,
     > {
-        phase: crate::activity::ActivityPhase::Recovery,
+        phase: shellboy_protocol::activity::ActivityPhase::Recovery,
         recovery: Some(shellboy_tui::activity_model::RecoverySnapshot::<
             crate::shared::content_filter::ContentFilterFacts,
         > {
@@ -337,7 +337,7 @@ fn recovery_banner(ui: &mut UiState) {
         snapshot: shellboy_tui::activity_model::ActivitySnapshot::<
             crate::shared::content_filter::ContentFilterFacts,
         > {
-            phase: crate::activity::ActivityPhase::Recovery,
+            phase: shellboy_protocol::activity::ActivityPhase::Recovery,
             run_id: Some("fixture-run".into()),
             context_reduction: Some(super::super::activity::ContextReductionSummary {
                 before_characters: 90_000,
@@ -555,7 +555,7 @@ fn typed_source_error_after_enter_is_visible_on_the_actual_bilingual_screen() {
 
 fn activity_fixture(
     ui: &mut UiState,
-    phase: crate::activity::ActivityPhase,
+    phase: shellboy_protocol::activity::ActivityPhase,
     retry: bool,
     waiting: bool,
     quota: bool,
@@ -571,7 +571,7 @@ fn activity_fixture(
         ..Default::default()
     };
     if retry {
-        snapshot.automatic_retry = Some(super::super::activity::AutomaticRetrySnapshot {
+        snapshot.automatic_retry = Some(shellboy_protocol::activity::AutomaticRetrySnapshot {
             number: 1,
             limit: 3,
             delay_ms: 1501,
@@ -613,7 +613,7 @@ fn activity_fixture(
 fn preparing(ui: &mut UiState) {
     activity_fixture(
         ui,
-        crate::activity::ActivityPhase::Preparing,
+        shellboy_protocol::activity::ActivityPhase::Preparing,
         false,
         false,
         false,
@@ -622,7 +622,7 @@ fn preparing(ui: &mut UiState) {
 fn automatic_retry(ui: &mut UiState) {
     activity_fixture(
         ui,
-        crate::activity::ActivityPhase::Retrying,
+        shellboy_protocol::activity::ActivityPhase::Retrying,
         true,
         false,
         false,
@@ -631,7 +631,7 @@ fn automatic_retry(ui: &mut UiState) {
 fn context_wait(ui: &mut UiState) {
     activity_fixture(
         ui,
-        crate::activity::ActivityPhase::Waiting,
+        shellboy_protocol::activity::ActivityPhase::Waiting,
         false,
         true,
         false,
@@ -640,7 +640,7 @@ fn context_wait(ui: &mut UiState) {
 fn quota_wait(ui: &mut UiState) {
     activity_fixture(
         ui,
-        crate::activity::ActivityPhase::Recovery,
+        shellboy_protocol::activity::ActivityPhase::Recovery,
         false,
         false,
         true,
@@ -649,7 +649,7 @@ fn quota_wait(ui: &mut UiState) {
 fn receiving(ui: &mut UiState) {
     activity_fixture(
         ui,
-        crate::activity::ActivityPhase::Receiving,
+        shellboy_protocol::activity::ActivityPhase::Receiving,
         false,
         false,
         false,
@@ -694,7 +694,7 @@ fn receiving_run_footer_screen_bilingual() {
 fn quota_and_retry(ui: &mut UiState) {
     activity_fixture(
         ui,
-        crate::activity::ActivityPhase::Recovery,
+        shellboy_protocol::activity::ActivityPhase::Recovery,
         true,
         false,
         true,
@@ -772,7 +772,7 @@ fn content_filter_banner_keeps_provider_category_and_recovery_actions_in_both_la
             let snapshot = shellboy_tui::activity_model::ActivitySnapshot::<
                 crate::shared::content_filter::ContentFilterFacts,
             > {
-                phase: crate::activity::ActivityPhase::Recovery,
+                phase: shellboy_protocol::activity::ActivityPhase::Recovery,
                 recovery: Some(shellboy_tui::activity_model::RecoverySnapshot::<
                     crate::shared::content_filter::ContentFilterFacts,
                 > {

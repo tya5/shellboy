@@ -6628,7 +6628,7 @@ pub(super) fn recovery_height(
         return 0;
     }
     let regular = 6.min(area.height.saturating_sub(3));
-    if snapshot.phase != crate::activity::ActivityPhase::Recovery {
+    if snapshot.phase != shellboy_protocol::activity::ActivityPhase::Recovery {
         return regular;
     }
     let required = 1 + actions.lines(area.width.saturating_sub(1), true).len() as u16;
@@ -6648,7 +6648,7 @@ pub(super) fn recovery_lines(
     let Some(recovery) = &snapshot.recovery else {
         return Vec::new();
     };
-    let current = snapshot.phase == crate::activity::ActivityPhase::Recovery;
+    let current = snapshot.phase == shellboy_protocol::activity::ActivityPhase::Recovery;
     let en = language == UiLanguage::En;
     let title = match (en, current) {
         (true, true) => "! Awaiting recovery".into(),

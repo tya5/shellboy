@@ -3,8 +3,9 @@
 use crate::shared::content_filter::ContentFilterFacts;
 use crate::{
     protocol::{ApiError, ThreadActivityErrorKind},
-    ui::activity::{AutomaticRetrySnapshot, RecoveryStage, RecoveryStageDetails},
+    ui::activity::{RecoveryStage, RecoveryStageDetails},
 };
+use shellboy_protocol::activity::AutomaticRetrySnapshot;
 use shellboy_protocol::thread_reply::ThreadActivity;
 use shellboy_tui::ui_update::UiUpdate;
 

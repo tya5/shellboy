@@ -4264,7 +4264,7 @@ mod thread_list_plan_tests {
 #[cfg(test)]
 mod activity_list_tests {
     use super::*;
-    use crate::activity::ActivityPhase;
+    use shellboy_protocol::activity::ActivityPhase;
     #[test]
     fn many_threads_keep_activity_paged_and_indexed() {
         let db = Connection::open_in_memory().unwrap();

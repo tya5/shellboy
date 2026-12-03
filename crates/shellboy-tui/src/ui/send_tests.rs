@@ -158,7 +158,7 @@ fn preparing(ui: &mut UiState) {
         snapshot: shellboy_tui::activity_model::ActivitySnapshot::<
             crate::shared::content_filter::ContentFilterFacts,
         > {
-            phase: activity::ActivityPhase::Preparing,
+            phase: shellboy_protocol::activity::ActivityPhase::Preparing,
             run_id: Some("r".into()),
             turn_id: Some("u".into()),
             turn_in_progress: true,
@@ -327,7 +327,7 @@ fn recovery_stays_static_when_a_new_send_is_pending() {
         Some(shellboy_tui::activity_model::ActivitySnapshot::<
             crate::shared::content_filter::ContentFilterFacts,
         > {
-            phase: activity::ActivityPhase::Recovery,
+            phase: shellboy_protocol::activity::ActivityPhase::Recovery,
             ..Default::default()
         });
     assert!(footer(&ui).contains("復旧待ち"));
@@ -389,7 +389,7 @@ fn send_progress_does_not_become_a_stale_operation_notice() {
         snapshot: shellboy_tui::activity_model::ActivitySnapshot::<
             crate::shared::content_filter::ContentFilterFacts,
         > {
-            phase: activity::ActivityPhase::Completed,
+            phase: shellboy_protocol::activity::ActivityPhase::Completed,
             ..Default::default()
         },
     });
@@ -437,7 +437,7 @@ fn unknown_activity_is_not_displayed_as_known_idle() {
         snapshot: shellboy_tui::activity_model::ActivitySnapshot::<
             crate::shared::content_filter::ContentFilterFacts,
         > {
-            phase: activity::ActivityPhase::Idle,
+            phase: shellboy_protocol::activity::ActivityPhase::Idle,
             ..Default::default()
         },
     });

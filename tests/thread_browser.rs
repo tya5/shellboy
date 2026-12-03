@@ -26,7 +26,7 @@ fn item(id: &str, parent: Option<&str>) -> ThreadSummary {
         tags: Vec::new(),
         last_end_message: None,
         last_input: None,
-        activity: shellboy::activity::ActivityPhase::Idle,
+        activity: shellboy_protocol::activity::ActivityPhase::Idle,
         latest_run_stop_reason: None,
         revisit: None,
         thread_id: id.into(),

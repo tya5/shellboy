@@ -9,7 +9,9 @@ use timing::PhaseClock;
 pub use timing::SavedTiming;
 
 mod wait;
-pub use crate::activity::{ActivityPhase, AutomaticRetrySnapshot};
+use shellboy_protocol::activity::ActivityPhase;
+#[cfg(test)]
+use shellboy_protocol::activity::AutomaticRetrySnapshot;
 #[cfg(test)]
 use shellboy_tui::activity_model::retry_label;
 pub(crate) use shellboy_tui::activity_model::saved_recovery_reason_unavailable;

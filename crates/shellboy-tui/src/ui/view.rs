@@ -176,25 +176,27 @@ impl ThreadView {
             ) && pending.source_node_id.is_some())
         });
     }
-    pub(super) fn sending(&self) -> Option<(activity::ActivityPhase, usize, Instant)> {
+    pub(super) fn sending(
+        &self,
+    ) -> Option<(shellboy_protocol::activity::ActivityPhase, usize, Instant)> {
         let mut stage = None;
         let mut count = 0;
         let mut started = None;
         for pending in self.pending.values() {
             let Some(send) = &pending.send else { continue };
             let phase = match pending.status {
-                ReceiptStatus::Accepting => activity::ActivityPhase::Sending,
+                ReceiptStatus::Accepting => shellboy_protocol::activity::ActivityPhase::Sending,
                 ReceiptStatus::Accepted | ReceiptStatus::Preparing | ReceiptStatus::Completed
                     if !send.reflected =>
                 {
-                    activity::ActivityPhase::Reflecting
+                    shellboy_protocol::activity::ActivityPhase::Reflecting
                 }
                 _ => continue,
             };
             count += 1;
             if stage.is_none()
-                || (stage != Some(activity::ActivityPhase::Sending)
-                    && phase == activity::ActivityPhase::Sending)
+                || (stage != Some(shellboy_protocol::activity::ActivityPhase::Sending)
+                    && phase == shellboy_protocol::activity::ActivityPhase::Sending)
             {
                 stage = Some(phase);
                 started = Some(send.started_at);
@@ -205,18 +207,20 @@ impl ThreadView {
         }
         stage.map(|phase| (phase, count, started.expect("a pending send has a clock")))
     }
-    pub(super) fn footer_phase(&self) -> activity::ActivityPhase {
+    pub(super) fn footer_phase(&self) -> shellboy_protocol::activity::ActivityPhase {
         let phase = self.activity.phase();
         if matches!(
             phase,
-            activity::ActivityPhase::Stopping
-                | activity::ActivityPhase::Recovery
-                | activity::ActivityPhase::Failed
+            shellboy_protocol::activity::ActivityPhase::Stopping
+                | shellboy_protocol::activity::ActivityPhase::Recovery
+                | shellboy_protocol::activity::ActivityPhase::Failed
         ) {
             return phase;
         }
         self.sending().map_or(phase, |(sending, _, _)| {
-            if sending == activity::ActivityPhase::Reflecting && phase.is_active() {
+            if sending == shellboy_protocol::activity::ActivityPhase::Reflecting
+                && phase.is_active()
+            {
                 phase
             } else {
                 sending
@@ -4343,7 +4347,11 @@ mod footer85_tests {
         }
         assert_eq!(
             ui.view().sending(),
-            Some((activity::ActivityPhase::Sending, 2, recent))
+            Some((
+                shellboy_protocol::activity::ActivityPhase::Sending,
+                2,
+                recent
+            ))
         );
         let view = ui.active_view_mut();
         view.on_receipt(
@@ -4365,7 +4373,11 @@ mod footer85_tests {
         assert_eq!(view.pending[&2].send.as_ref().unwrap().started_at, observed);
         assert_eq!(
             view.sending(),
-            Some((activity::ActivityPhase::Reflecting, 2, old))
+            Some((
+                shellboy_protocol::activity::ActivityPhase::Reflecting,
+                2,
+                old
+            ))
         );
     }
 }
