@@ -14,12 +14,6 @@ pub(crate) struct LaunchInputs {
 
 impl LaunchInputs {
     pub(super) fn prepare(options: crate::cli::ServeArgs, cwd: &Path) -> Result<Self, ApiError> {
-        if options.instructions.len() > 8 {
-            return Err(ApiError::new(
-                ErrorCode::InputLimit,
-                "At most eight launch instruction files are allowed",
-            ));
-        }
         let layers = options
             .instructions
             .into_iter()

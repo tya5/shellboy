@@ -1333,7 +1333,7 @@ an already-owned directory is an error, not an attach request. Configuration
 lookup is the same as TUI startup. The process stays part of its caller's shell;
 it does not daemonize and stdin EOF does not stop it.
 
-- Repeat `--instructions FILE` for up to eight absolute UTF-8 paths. Fresh
+- Repeat `--instructions FILE` with absolute UTF-8 paths. Fresh
   Turns read these files in flag order, after the moved legacy prefix and
   before ordinary global layers. File limits and warnings match global File layers.
 - Repeat `--docs-source NAME=PATH` for named folders. Relative folder paths
