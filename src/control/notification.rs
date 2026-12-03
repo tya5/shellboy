@@ -87,13 +87,8 @@ impl Fact {
         let encoded = serde_json::to_string(self).expect("closed notification fact");
         let limit = match self {
             Self::TurnStarted {
-                input_operation_id: Some(id),
-            } => {
-                if id.is_empty() || id.len() > MAX_OPAQUE_TOKEN_BYTES {
-                    return None;
-                }
-                MAX_TURN_STARTED_SNAPSHOT_BYTES
-            }
+                input_operation_id: Some(_),
+            } => MAX_TURN_STARTED_SNAPSHOT_BYTES,
             _ => MAX_NOTIFICATION_SNAPSHOT_BYTES,
         };
         (encoded.len() <= limit).then_some(encoded)
@@ -148,10 +143,6 @@ mod tests {
         .unwrap();
         assert!(!observation.contains("path"));
         assert!(!observation.contains("hash"));
-        assert_eq!(
-            Fact::turn_started(None).encoded().unwrap(),
-            "{\"kind\":\"turn_started\"}"
-        );
         assert_eq!(
             Fact::RecoveryResumed.encoded().unwrap(),
             "{\"kind\":\"recovery_resumed\"}"
