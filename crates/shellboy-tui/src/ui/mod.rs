@@ -38,6 +38,7 @@ pub mod thread_patch {
 #[path = "watch_mount.rs"]
 pub mod watch;
 pub use details::{DetailSourceFacts, DetailSourceSnapshot};
+#[path = "draft_mount.rs"]
 pub(crate) mod draft;
 use crate::shared::draft::{DraftSnapshot, EditRequestTarget, PasteFold, UiAttachment, ViewAnchor};
 mod help;

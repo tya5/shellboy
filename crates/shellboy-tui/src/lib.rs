@@ -102,3 +102,6 @@ pub mod watch;
 
 #[path = "frontend/copy_presentation.rs"]
 pub mod copy_presentation;
+
+#[path = "ui/draft.rs"]
+pub mod draft_editor;

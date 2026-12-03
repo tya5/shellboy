@@ -9,7 +9,7 @@ use crate::{
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
-pub(crate) const MARKER: &str = "\u{fffc}";
+pub(crate) use shellboy_protocol::draft::MARKER;
 fn invalid() -> ApiError {
     ApiError::new(
         ErrorCode::InvalidArgument,
