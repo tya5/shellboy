@@ -142,7 +142,7 @@ fn copy_viewport(frame: &mut Frame<'_>, area: Rect, raster: &Buffer) {
 }
 pub fn prepared_owned(mut lines: Vec<Line<'_>>) -> Paragraph<'_> {
     for line in &mut lines {
-        shellboy_tui::presentation::expand_tabs(line);
+        crate::presentation::expand_tabs(line);
     }
     Paragraph::new(lines).wrap(Wrap { trim: false })
 }

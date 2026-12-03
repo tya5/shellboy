@@ -398,7 +398,7 @@ pub fn reader(frame: &mut Frame<'_>, area: Rect, lines: &[Line<'static>], reques
     }
     let mut display = crate::line_layout::borrowed(lines);
     for line in &mut display {
-        shellboy_tui::presentation::expand_tabs(line);
+        crate::presentation::expand_tabs(line);
     }
     reader_prepared(frame, area, display, requested)
 }
