@@ -32,7 +32,6 @@ mod bell_mount;
 #[cfg_attr(windows, allow(dead_code))]
 pub(crate) mod chrome;
 mod code_copy;
-pub use code_copy::{CopyBlock, CopyOffer};
 pub(crate) use shellboy_tui::command_diagnostics;
 #[cfg_attr(windows, allow(dead_code))]
 use shellboy_tui::terminal_input;
@@ -162,7 +161,7 @@ pub use shellboy_tui::selection::ToolObservation;
 pub use shellboy_tui::ui_action::{
     ClipboardPastePin, CommandSubmission, DraftRecoveryTarget, ManagementFollow,
 };
-pub use shellboy_tui::ui_diagnostics::CopyScope;
+use shellboy_tui::ui_diagnostics::CopyScope;
 
 #[derive(Clone, Debug)]
 pub struct PendingSend {

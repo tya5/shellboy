@@ -841,7 +841,7 @@ impl ManagementPopup {
                     if let Some(page) = &structured.detail {
                         return vec![UiAction::CopyText {
                             text: page.text.clone(),
-                            scope: CopyScope::ManagementPage {
+                            scope: shellboy_tui::ui_diagnostics::CopyScope::ManagementPage {
                                 has_more: page.next_cursor.is_some(),
                             },
                         }];
@@ -862,7 +862,7 @@ impl ManagementPopup {
                         }
                         return vec![UiAction::CopyText {
                             text: field.value.clone(),
-                            scope: CopyScope::Value,
+                            scope: shellboy_tui::ui_diagnostics::CopyScope::Value,
                         }];
                     }
                 }
