@@ -43,6 +43,15 @@ impl Host for Native {
         config.ui.program_status == crate::config::ProgramStatus::On
     }
 
+    fn welcome_setup(
+        config: &Self::Config,
+        connection: Option<&str>,
+        model: Option<&str>,
+    ) -> (shellboy_tui::setup_report::SetupReport, &'static str) {
+        use crate::config_setup::{MINIMAL, credential_set, report};
+        (report(config, connection, model, credential_set), MINIMAL)
+    }
+
     fn model_defaults(config: &Self::Config) -> ModelDefaults {
         let config = config.current();
         let effort = config
@@ -156,6 +165,14 @@ pub(crate) fn program_status_enabled(config: &crate::config::Config) -> bool {
 
 pub(crate) fn program_status_forced(config: &crate::config::Config) -> bool {
     Native::program_status_forced(config)
+}
+
+pub(crate) fn welcome_setup(
+    config: &crate::config::Config,
+    connection: Option<&str>,
+    model: Option<&str>,
+) -> (shellboy_tui::setup_report::SetupReport, &'static str) {
+    Native::welcome_setup(config, connection, model)
 }
 
 pub(crate) fn model_defaults(config: &crate::config::Config) -> ModelDefaults {

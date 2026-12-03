@@ -455,15 +455,12 @@ pub(super) fn welcome(
     width: u16,
     height: u16,
 ) -> Vec<ratatui::text::Line<'static>> {
+    let (setup, example) =
+        crate::tui_host::welcome_setup(config, view.connection.as_deref(), view.model.as_deref());
     shellboy_tui::welcome::Welcome {
-        setup: crate::config_setup::report(
-            config,
-            view.connection.as_deref(),
-            view.model.as_deref(),
-            crate::config_setup::credential_set,
-        ),
+        setup,
         setup_language: view.language,
-        example: crate::config_setup::MINIMAL,
+        example,
         language: config.ui.language,
         send_key: &config.ui.send_key,
         newline_keys: &config.ui.newline_keys,
