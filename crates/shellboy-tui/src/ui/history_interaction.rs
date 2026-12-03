@@ -1679,8 +1679,8 @@ mod tests {
 #[cfg(test)]
 mod heading_focus_tests {
     use super::*;
-    use crate::config::PaletteMode;
     use ratatui::{Terminal, backend::TestBackend, style::Modifier};
+    use shellboy_protocol::startup::PaletteMode;
     #[test]
     fn only_heading_is_styled_without_moving_text_or_styling_scrolled_continuations() {
         let key = ItemKey::Node("one".into());

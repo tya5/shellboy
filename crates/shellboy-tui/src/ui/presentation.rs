@@ -3026,7 +3026,7 @@ mod tests {
                 value.presentation.reply_state = Some(state);
                 value.presentation.reply_excerpt = Some("original request".into());
                 let palette = theme::Palette::from_capabilities(
-                    crate::config::PaletteMode::Dark,
+                    shellboy_protocol::startup::PaletteMode::Dark,
                     false,
                     true,
                 );
@@ -5480,7 +5480,7 @@ mod conversation_item_tests {
                 UiLanguage::Ja,
                 &value,
                 120,
-                crate::ui::detect_palette(crate::config::PaletteMode::Dark),
+                crate::tui_host::detect_palette(shellboy_protocol::startup::PaletteMode::Dark),
             )
             .to_string();
             assert!(text.contains(&value.command), "{text}");
@@ -5489,7 +5489,8 @@ mod conversation_item_tests {
     #[test]
     fn compact_tool_rows_hide_ids_and_only_label_factual_background_work() {
         use crate::presentation::ToolReasonKind;
-        let palette = crate::ui::detect_palette(crate::config::PaletteMode::Dark);
+        let palette =
+            crate::tui_host::detect_palette(shellboy_protocol::startup::PaletteMode::Dark);
         for status in [
             "running",
             "running_current",
@@ -5579,7 +5580,8 @@ mod conversation_item_tests {
 
     #[test]
     fn compact_tool_metadata_never_enters_body_and_yields_to_body_before_attention() {
-        let palette = crate::ui::detect_palette(crate::config::PaletteMode::Dark);
+        let palette =
+            crate::tui_host::detect_palette(shellboy_protocol::startup::PaletteMode::Dark);
         let mut value = tool("parts", "completed");
         value.background = true;
         value.elapsed_ms = Some(12_400);
@@ -5854,8 +5856,11 @@ mod conversation_item_tests {
 
     #[test]
     fn wrapped_tool_notes_share_two_space_indent_and_are_not_output_body() {
-        let palette =
-            theme::Palette::from_capabilities(crate::config::PaletteMode::Dark, false, true);
+        let palette = theme::Palette::from_capabilities(
+            shellboy_protocol::startup::PaletteMode::Dark,
+            false,
+            true,
+        );
         for text in [
             "取得 11:48:32 | 閉じて開くと再取得",
             "再取得中",
@@ -5883,7 +5888,7 @@ mod conversation_item_tests {
     }
     #[test]
     fn compact_shell_metadata_uses_shared_palette_without_changing_text() {
-        use crate::config::PaletteMode;
+        use shellboy_protocol::startup::PaletteMode;
         for (status, code, kind) in [
             ("completed", Some(0), RowKind::Success),
             ("exited", Some(7), RowKind::Failure),
@@ -6342,7 +6347,7 @@ mod conversation_item_tests {
     }
     #[test]
     fn input_band_parts_override_only_background_and_omit_metadata_before_body() {
-        use crate::config::PaletteMode;
+        use shellboy_protocol::startup::PaletteMode;
         let mut value = node("external", "code link", vec![]);
         value.role = "user".into();
         value.presentation.input_source = InputSource::Unknown;

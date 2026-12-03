@@ -166,7 +166,11 @@ fn header(view: &ThreadView, width: u16, selection: bool) -> String {
         view,
         width,
         selection,
-        super::theme::Palette::from_capabilities(crate::config::PaletteMode::Dark, false, true),
+        super::theme::Palette::from_capabilities(
+            shellboy_protocol::startup::PaletteMode::Dark,
+            false,
+            true,
+        ),
         None,
     )
     .spans
@@ -703,7 +707,7 @@ mod tests {
                 config.ui.language = language;
                 let mut ui = UiState::new(&config, PathBuf::from("/synthetic"));
                 let palette = super::super::theme::Palette::from_capabilities(
-                    crate::config::PaletteMode::Dark,
+                    shellboy_protocol::startup::PaletteMode::Dark,
                     false,
                     true,
                 );
@@ -811,7 +815,7 @@ mod tests {
                 config.ui.language = language;
                 let mut ui = UiState::new(&config, PathBuf::from("/synthetic"));
                 let palette = super::super::theme::Palette::from_capabilities(
-                    crate::config::PaletteMode::Dark,
+                    shellboy_protocol::startup::PaletteMode::Dark,
                     false,
                     true,
                 );
@@ -967,7 +971,7 @@ mod tests {
                 let ui = UiState::new(&config, PathBuf::from("/synthetic"));
                 for width in [54, 80] {
                     let palette = crate::ui::theme::Palette::from_capabilities(
-                        crate::config::PaletteMode::Dark,
+                        shellboy_protocol::startup::PaletteMode::Dark,
                         false,
                         true,
                     );
@@ -999,7 +1003,7 @@ mod tests {
 
     fn logo_welcome(
         language: crate::shared::startup::UiLanguage,
-        mode: crate::config::PaletteMode,
+        mode: shellboy_protocol::startup::PaletteMode,
         no_color: bool,
         width: u16,
         height: u16,
@@ -1040,7 +1044,7 @@ mod tests {
 
     #[test]
     fn welcome_logo_renders_in_both_languages_and_palettes() {
-        use crate::{config::PaletteMode, shared::startup::UiLanguage};
+        use shellboy_protocol::startup::{PaletteMode, UiLanguage};
         for language in [UiLanguage::En, UiLanguage::Ja] {
             let lines = logo_welcome(language, PaletteMode::Dark, false, 90, 20);
             assert_eq!(lines.len(), 5);
@@ -1095,7 +1099,7 @@ mod tests {
 
     #[test]
     fn welcome_falls_back_when_narrow_or_short() {
-        use crate::{config::PaletteMode, shared::startup::UiLanguage};
+        use shellboy_protocol::startup::{PaletteMode, UiLanguage};
         for language in [UiLanguage::En, UiLanguage::Ja] {
             let at_min = logo_welcome(language, PaletteMode::Dark, false, LOGO_MIN_WIDTH, 20);
             assert_eq!(at_min.len(), 5);
@@ -1376,9 +1380,9 @@ mod tests {
     }
     #[test]
     fn header_separates_metadata_and_quiet_footer_keeps_queue_and_errors() {
-        use crate::config::PaletteMode;
         use ratatui::style::{Modifier, Style};
         use ratatui::text::Span;
+        use shellboy_protocol::startup::PaletteMode;
         let mut config = Config::default();
         config.ui.language = crate::shared::startup::UiLanguage::Ja;
         let mut ui = UiState::new(&config, PathBuf::from("/long/synthetic/project"));
@@ -1589,7 +1593,7 @@ mod context_bar_tests {
         use ratatui::style::Color;
         let view = crate::ui::ThreadView::new(&crate::config::Config::default(), "/".into());
         let rich = crate::ui::theme::Palette::from_capabilities(
-            crate::config::PaletteMode::Dark,
+            shellboy_protocol::startup::PaletteMode::Dark,
             false,
             true,
         );
@@ -1598,7 +1602,7 @@ mod context_bar_tests {
         assert_eq!(span.style.fg, Some(crate::ui::theme::ATTENTION));
         assert!(!span.content.contains('!'));
         let plain = crate::ui::theme::Palette::from_capabilities(
-            crate::config::PaletteMode::Dark,
+            shellboy_protocol::startup::PaletteMode::Dark,
             true,
             false,
         );
@@ -1647,7 +1651,7 @@ mod terminal_time_tests {
                 200,
                 "F1",
                 crate::ui::theme::Palette::from_capabilities(
-                    crate::config::PaletteMode::Dark,
+                    shellboy_protocol::startup::PaletteMode::Dark,
                     false,
                     true,
                 ),
@@ -1685,7 +1689,7 @@ mod context_wait_footer_tests {
             operation_count: 1,
         };
         let palette = crate::ui::theme::Palette::from_capabilities(
-            crate::config::PaletteMode::Dark,
+            shellboy_protocol::startup::PaletteMode::Dark,
             false,
             true,
         );
