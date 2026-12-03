@@ -60,15 +60,15 @@ pub const PROTOCOL_CAPABILITIES: &[&str] = &[
     "operation.cancel",
     "docs.source.registry",
 ];
-pub const MAX_FRAME_BYTES: usize = 8 * 1024 * 1024;
+pub use shellboy_protocol::wire_defaults::MAX_FRAME_BYTES;
 /// Maximum UTF-8 byte length of a configured connection name.
 pub const MAX_CONNECTION_NAME_BYTES: usize = 256;
 pub const MAX_PENDING_REPLY_DUTIES: u64 = 16;
 pub const MAX_SYNC_DELETION_REPLY_DUTIES: u64 = 16;
 pub const MAX_HUMAN_REPLY_SUMMARY_DUTIES: u64 = 16;
 pub use shellboy_protocol::DEFAULT_LIST_LIMIT;
-pub const MAX_LIST_LIMIT: u32 = 200;
 pub use shellboy_protocol::wire_defaults::DEFAULT_HISTORY_EXCERPT_CHARS;
+pub use shellboy_protocol::wire_defaults::MAX_LIST_LIMIT;
 pub const MAX_HISTORY_EXCERPT_CHARS: u32 = 4096;
 pub use shellboy_protocol::wire_defaults::DEFAULT_SEARCH_LIMIT;
 pub use shellboy_protocol::wire_defaults::MAX_BODY_BYTES;
@@ -451,17 +451,8 @@ pub enum ArtifactGetResult {
     History(ArtifactHistory),
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-pub struct AttachmentReloadResult {
-    pub thread_id: String,
-    pub selection_revision: i64,
-    pub attachments: Vec<crate::attachments::AttachmentManifest>,
-    pub notices: Vec<String>,
-    pub would_exclude: Vec<String>,
-    pub sent: bool,
-}
-
-record!(ModelListResult { connection: String, models: Vec<String>, api: String, unavailable_features: Vec<String> });
+pub use shellboy_protocol::attachment_reply::AttachmentReloadResult;
+pub use shellboy_protocol::thread_reply::ModelListResult;
 record!(ThreadImportResult { thread_id: String });
 record!(MessagePendingItem {
     thread_id: String,
@@ -472,23 +463,12 @@ record!(MessagePendingResult { items: Vec<MessagePendingItem> });
 
 pub use shellboy_protocol::thread_reply::{MessageCancelItem, MessageCancelResult};
 record!(IdResolveResult { id: String });
-record!(MessageSource {
-    message_id: String,
-    thread_id: String,
-    selection_revision: u64,
-    text: String,
-    attachments: Vec<crate::shared::draft::UiAttachment>,
-});
+pub use shellboy_protocol::history_reply::MessageSource;
 record!(OperationCancelResult {
     operation_id: String,
     cancel_requested: bool
 });
-record!(HistoryReceivedPage { items: Vec<HistoryReceivedRow>,
-    #[serde(default, skip_serializing_if = "Option::is_none")] next_cursor: Option<String>
-});
-record!(HistoryReceivedRow { node_id: String, turn_id: String, kind: String, at: String,
-    state: String, request: Option<String>, request_limited: bool, excerpt: Option<String>, excerpt_limited: bool
-});
+pub use shellboy_protocol::history_reply::{HistoryReceivedPage, HistoryReceivedRow};
 record!(HistoryExportPage {items: Vec<HistoryExportRecord>, next_cursor: Option<String>, change_position: u64});
 record!(HistoryExportNode {id: String, order: i64, current_ordinal: Option<i64>, #[serde(skip_serializing_if = "Option::is_none")] payload_json: Option<String>, #[serde(default, skip_serializing_if = "Vec::is_empty")] import_origins: Vec<ImportOrigin>, provenance: NodeProvenance});
 record!(ImportOrigin {
@@ -647,12 +627,7 @@ impl MessageAccepted {
         optional_nonempty(self.turn_id.as_deref(), "turn_id")
     }
 }
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct Page<T> {
-    pub items: Vec<T>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub next_cursor: Option<String>,
-}
+pub use shellboy_protocol::thread_reply::Page;
 pub use shellboy_protocol::thread_reply::RecordPage;
 record!(MessageListFilters {
     #[serde(default, skip_serializing_if = "Option::is_none")] reply_state: Option<MessageListReplyState>,
@@ -1517,12 +1492,7 @@ record!(ConfigGetResult {
     #[serde(default, flatten)] additional_properties: std::collections::BTreeMap<String, Value>
 });
 record!(Accepted { accepted: bool });
-record!(ThreadDeleteResult {
-    accepted: bool,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    deleted_thread_ids: Vec<String>,
-});
-
+pub use shellboy_protocol::thread_reply::ThreadDeleteResult;
 #[cfg(test)]
 mod message_acknowledgement_tests {
     use super::*;

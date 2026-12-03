@@ -43,3 +43,7 @@ pub(crate) fn is_true(value: &bool) -> bool {
 pub(crate) fn default_true() -> bool {
     true
 }
+
+pub const MAX_FRAME_BYTES: usize = 8 * 1024 * 1024;
+
+pub const MAX_LIST_LIMIT: u32 = 200;

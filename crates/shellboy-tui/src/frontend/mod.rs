@@ -512,24 +512,24 @@ async fn prepare_management(
 }
 
 /// One bounded page of the selected Thread's branch tree.
-async fn load_branches(
-    owner: &crate::tui_host::SelectedOwner<'_>,
+async fn load_branches<H: Host>(
+    owner: &shellboy_tui::selected_history::Owner<'_, H>,
     thread_id: &str,
     cursor: Option<String>,
-) -> Result<Value, ApiError> {
+) -> Result<Value, H::Error> {
     owner
         .call(Command::ThreadBranches(ThreadBranchesArgs {
             thread_id: Some(thread_id.to_owned()),
-            limit: crate::protocol::MAX_LIST_LIMIT,
+            limit: shellboy_protocol::wire_defaults::MAX_LIST_LIMIT,
             cursor,
         }))
         .await
 }
-async fn load_edit_request(
-    owner: &crate::tui_host::SelectedOwner<'_>,
+async fn load_edit_request<H: Host>(
+    owner: &shellboy_tui::selected_history::Owner<'_, H>,
     thread_id: &str,
     node_id: &str,
-) -> Result<EditableRequest, ApiError> {
+) -> Result<EditableRequest, H::Error> {
     let source = selected_message_source(owner, thread_id, node_id).await?;
     let thread: ThreadDetails = owner
         .call(Command::ThreadGet(ThreadGetArgs {
@@ -538,7 +538,7 @@ async fn load_edit_request(
         }))
         .await?;
     if thread.thread_id != thread_id {
-        return Err(ApiError::new(
+        return Err(H::error(
             ErrorCode::ProtocolMismatch,
             "Invalid edit activity Thread",
         ));
@@ -622,19 +622,19 @@ async fn stream_commits<E, F>(
         .await;
     }
 }
-async fn selected_message_source(
-    owner: &crate::tui_host::SelectedOwner<'_>,
+async fn selected_message_source<H: Host>(
+    owner: &shellboy_tui::selected_history::Owner<'_, H>,
     thread: &str,
     node_id: &str,
-) -> Result<MessageSource, ApiError> {
-    let source: MessageSource = owner
+) -> Result<shellboy_protocol::history_reply::MessageSource, H::Error> {
+    let source: shellboy_protocol::history_reply::MessageSource = owner
         .call(Command::MessageGet(MessageTarget {
             message_id: node_id.to_owned(),
             source_thread_id: Some(thread.to_owned()),
         }))
         .await?;
     if source.message_id != node_id || source.thread_id != thread {
-        return Err(ApiError::new(
+        return Err(H::error(
             ErrorCode::ProtocolMismatch,
             "Invalid selected message source",
         ));
@@ -1554,11 +1554,7 @@ pub(crate) async fn run_client(
                         let outcomes = updates.worker();
                         spawn_work(&mut workers, permit, async move {
                             let title = ui_diagnostics::attachments_reloaded(language, &thread_id);
-                            let response = crate::tui_host::compose_call::<crate::protocol::AttachmentReloadResult>(
-                                &crate::tui_host::SelectedOwner::new(&data_dir, &instance),
-                                Command::AttachmentReload(crate::protocol::AttachmentReloadArgs { thread_id }),
-                                None,
-                            ).await.and_then(|result| serde_json::to_value(result).map_err(|_| {
+                            let response = crate::tui_host::SelectedOwner::new(&data_dir, &instance).call::<shellboy_protocol::attachment_reply::AttachmentReloadResult>(Command::AttachmentReload(crate::protocol::AttachmentReloadArgs { thread_id })).await.and_then(|result| serde_json::to_value(result).map_err(|_| {
                                 ApiError::new(ErrorCode::ProtocolMismatch, "Invalid attachment reload response")
                             }));
                             command_outcome(&outcomes, submission, &response).await;
@@ -3405,18 +3401,18 @@ fn compose_disconnected_message<H: Host>(error: &H::Error) -> String {
 }
 
 // Keep receipt reconciliation out of the terminal loop's stack frame.
-fn reconcile_compose<'a>(
-    owner: crate::tui_host::SelectedOwner<'a>,
-    updates: &'a BufferedUpdates<ApiError, ContentFilterFacts>,
+fn reconcile_compose<'a, H: Host<Error: Send, ContentFilterFacts: Send> + 'a>(
+    owner: shellboy_tui::selected_history::Owner<'a, H>,
+    updates: &'a BufferedUpdates<H::Error, H::ContentFilterFacts>,
     compose_unknown: &'a mut HashMap<String, UnknownCompose>,
     known_submissions: &'a mut HashMap<String, Vec<shellboy_tui::queue_model::KnownSubmission>>,
     images: &'a mut shellboy_tui::draft_images::DraftImages,
     selection: &'a mut shellboy_tui::selection::Selection,
     dirty_threads: &'a mut HashSet<String>,
-) -> Pin<Box<impl Future<Output = Result<(), ApiError>> + Send + 'a>> {
+) -> Pin<Box<impl Future<Output = Result<(), H::Error>> + Send + 'a>> {
     Box::pin(async move {
         if compose_unknown.is_empty() {
-            Native::check_compose_connection(owner).await?;
+            H::check_compose_connection(owner).await?;
         }
         let operations: Vec<_> = compose_unknown.keys().cloned().collect();
         for operation in operations {
@@ -3427,7 +3423,7 @@ fn reconcile_compose<'a>(
                 ..
             }) = compose_unknown.get(&operation)
             {
-                match message_queue::exact_submission::<Native>(
+                match message_queue::exact_submission::<H>(
                     &owner,
                     &operation,
                     draft_id,
@@ -3456,18 +3452,18 @@ fn reconcile_compose<'a>(
                     }
                     // Only look up an explicit failure; a successful operation
                     // receipt cannot replace the exact draft binding.
-                    Err(error) if error.code == ErrorCode::TargetUnavailable => {}
+                    Err(error) if H::error_code(&error) == ErrorCode::TargetUnavailable => {}
                     Err(error) => return Err(error),
                 }
             }
-            let outcome = Native::compose_receipt(owner, &operation).await?;
+            let outcome = H::compose_receipt(owner, &operation).await?;
             if matches!(outcome, ComposeReceipt::Succeeded { .. })
                 && matches!(
                     compose_unknown.get(&operation),
                     Some(UnknownCompose::Send { .. })
                 )
             {
-                return Err(ApiError::new(
+                return Err(H::error(
                     ErrorCode::TargetUnavailable,
                     "Exact saved draft binding is unavailable",
                 ));
@@ -3590,27 +3586,26 @@ async fn submit_announced<H: Host>(
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn select_thread(
-    owner: crate::tui_host::SelectedOwner<'_>,
+async fn select_thread<H: Host>(
+    owner: shellboy_tui::selected_history::Owner<'_, H>,
     language: UiLanguage,
-    updates: &dyn UpdateTarget<ApiError, ContentFilterFacts>,
+    updates: &dyn UpdateTarget<H::Error, H::ContentFilterFacts>,
     thread: &str,
     generation: u64,
     view_revision: u64,
     known_view: Option<(ViewAnchor, bool)>,
     render_width: u16,
     known: Vec<shellboy_tui::queue_model::KnownSubmission>,
-) -> Result<(), ApiError> {
+) -> Result<(), H::Error> {
     let header = owner.thread_header(thread).await?;
-    let state: crate::protocol::DraftState = crate::tui_host::compose_call(
-        &owner,
-        Command::DraftGet(crate::protocol::DraftGetArgs {
-            thread_id: Some(thread.into()),
-            operation_id: None,
-        }),
-        None,
-    )
-    .await?;
+    let state: shellboy_protocol::draft::DraftState = owner
+        .call(Command::DraftGet(
+            shellboy_protocol::command_args::DraftGetArgs {
+                thread_id: Some(thread.into()),
+                operation_id: None,
+            },
+        ))
+        .await?;
     let draft = state.draft;
     let view = state.view.map(|view| (view.anchor, view.follow_tail));
     let details = owner.project_thread_header(header, language).await?;

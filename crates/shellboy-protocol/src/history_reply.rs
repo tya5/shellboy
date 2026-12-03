@@ -390,3 +390,18 @@ record!(HistoryNodeObservation {
     tools: Vec<HistoryWindowToolCall>, tools_truncated: bool,
     #[serde(skip_serializing_if = "Option::is_none")] notice: Option<HistoryWindowNotice>
 });
+
+record!(MessageSource {
+    message_id: String,
+    thread_id: String,
+    selection_revision: u64,
+    text: String,
+    attachments: Vec<crate::draft::UiAttachment>,
+});
+
+record!(HistoryReceivedPage { items: Vec<HistoryReceivedRow>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] next_cursor: Option<String>
+});
+record!(HistoryReceivedRow { node_id: String, turn_id: String, kind: String, at: String,
+    state: String, request: Option<String>, request_limited: bool, excerpt: Option<String>, excerpt_limited: bool
+});

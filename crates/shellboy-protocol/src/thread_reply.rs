@@ -248,3 +248,18 @@ impl<T, F> RecordPage<T, F> {
         }
     }
 }
+
+record!(ModelListResult { connection: String, models: Vec<String>, api: String, unavailable_features: Vec<String> });
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Page<T> {
+    pub items: Vec<T>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
+}
+
+record!(ThreadDeleteResult {
+    accepted: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    deleted_thread_ids: Vec<String>,
+});

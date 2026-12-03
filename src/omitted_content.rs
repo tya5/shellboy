@@ -1,14 +1,7 @@
 //! Provider-independent description of content omitted from a request.
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, schemars::JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum OmissionReason {
-    Spilled,
-    AttachmentChanged,
-    AttachmentUnavailable,
-}
-
+pub use shellboy_protocol::attachment_reply::OmissionReason;
 #[derive(Clone, Debug, Serialize)]
 pub struct OmittedContent<R> {
     pub reason: OmissionReason,
