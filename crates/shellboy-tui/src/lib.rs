@@ -105,3 +105,6 @@ pub mod copy_presentation;
 
 #[path = "ui/draft.rs"]
 pub mod draft_editor;
+
+#[path = "ui/context_bar.rs"]
+pub mod context_bar;
