@@ -66,6 +66,8 @@ mod tui_attached_fixture;
 #[cfg(test)]
 mod tui_attached_management_tests;
 #[cfg(test)]
+mod tui_attached_observation_tests;
+#[cfg(test)]
 mod tui_attached_preview_tests;
 #[cfg(test)]
 mod tui_attached_recall_tests;
