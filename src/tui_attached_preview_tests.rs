@@ -570,7 +570,7 @@ async fn attached_links(
     crate::test_watchdog::watchdog("attached detail links", async {
         let deadline = crate::test_watchdog::deadline::Deadline::new("attached UI update");
         loop {
-            let first = tokio::task::block_in_place(|| deadline.receive(&incoming)).unwrap();
+            let first = tokio::task::block_in_place(|| deadline.receive(incoming)).unwrap();
             for update in std::iter::once(first).chain(incoming.try_iter()) {
                 if let UiUpdate::DetailLinks {
                     thread_id,
@@ -916,8 +916,7 @@ async fn native_page_pairs_pending_with_one_observation_and_continues_before_it(
             crate::test_watchdog::watchdog("paired History and pending facts", async {
                 let deadline = crate::test_watchdog::deadline::Deadline::new("attached UI update");
                 loop {
-                    let first =
-                        tokio::task::block_in_place(|| deadline.receive(&incoming)).unwrap();
+                    let first = tokio::task::block_in_place(|| deadline.receive(incoming)).unwrap();
                     for update in std::iter::once(first).chain(incoming.try_iter()) {
                         if let UiUpdate::LoadFailed {
                             thread_id,
@@ -1236,7 +1235,7 @@ async fn received_reply<T>(
     crate::test_watchdog::watchdog("attached Received update", async {
         let deadline = crate::test_watchdog::deadline::Deadline::new("attached UI update");
         loop {
-            let first = tokio::task::block_in_place(|| deadline.receive(&rx)).unwrap();
+            let first = tokio::task::block_in_place(|| deadline.receive(rx)).unwrap();
             for update in std::iter::once(first).chain(rx.try_iter()) {
                 if let Some(value) = select(update).unwrap() {
                     return value;

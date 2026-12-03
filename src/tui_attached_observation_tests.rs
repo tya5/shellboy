@@ -258,7 +258,7 @@ async fn f8_usage_shows_the_wire_result_once_and_a_resubmission_reads_again() {
         crate::test_watchdog::watchdog("usage result", async {
             let deadline = crate::test_watchdog::deadline::Deadline::new("attached UI update");
             loop {
-                let first = tokio::task::block_in_place(|| deadline.receive(&incoming)).unwrap();
+                let first = tokio::task::block_in_place(|| deadline.receive(incoming)).unwrap();
                 for update in std::iter::once(first).chain(incoming.try_iter()) {
                     if let UiUpdate::ScopedManagement { context, update } = update
                         && let UiUpdate::StructuredManagement { fields, .. } = *update
@@ -727,7 +727,7 @@ mod pinned_tool {
                         crate::test_watchdog::deadline::Deadline::new("attached UI update");
                     loop {
                         let first =
-                            tokio::task::block_in_place(|| deadline.receive(&incoming)).unwrap();
+                            tokio::task::block_in_place(|| deadline.receive(incoming)).unwrap();
                         for update in std::iter::once(first).chain(incoming.try_iter()) {
                             match &update {
                                 UiUpdate::HistoryWindow {
@@ -944,8 +944,7 @@ async fn watch_detail_composes_saved_owner_facts_over_ipc() {
                 let mut detail = None;
                 let deadline = crate::test_watchdog::deadline::Deadline::new("attached UI update");
                 loop {
-                    let first =
-                        tokio::task::block_in_place(|| deadline.receive(&incoming)).unwrap();
+                    let first = tokio::task::block_in_place(|| deadline.receive(incoming)).unwrap();
                     for update in std::iter::once(first).chain(incoming.try_iter()) {
                         match update {
                             UiUpdate::BrowserPatch { patch: value }
@@ -1110,7 +1109,7 @@ mod current_view {
         crate::test_watchdog::watchdog("attached CurrentView refresh", async {
             let deadline = crate::test_watchdog::deadline::Deadline::new("attached UI update");
             loop {
-                let first = tokio::task::block_in_place(|| deadline.receive(&incoming)).unwrap();
+                let first = tokio::task::block_in_place(|| deadline.receive(incoming)).unwrap();
                 for update in std::iter::once(first).chain(incoming.try_iter()) {
                     match &update {
                         UiUpdate::CurrentView {
@@ -1312,7 +1311,7 @@ mod current_view {
         crate::test_watchdog::watchdog("attached selected activity", async {
             let deadline = crate::test_watchdog::deadline::Deadline::new("attached UI update");
             loop {
-                let first = tokio::task::block_in_place(|| deadline.receive(&incoming)).unwrap();
+                let first = tokio::task::block_in_place(|| deadline.receive(incoming)).unwrap();
                 for update in std::iter::once(first).chain(incoming.try_iter()) {
                     match update {
                         UiUpdate::Activity {

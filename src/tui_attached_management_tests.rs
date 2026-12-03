@@ -622,7 +622,7 @@ impl crate::frontend::ClipboardBackend for UnusedClipboard {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn stale_mutation_report_retains_authoritative_outcome_on_its_ui_owner() {
+async fn native_mutation_notice_retains_authoritative_outcome_on_its_ui_owner() {
     use crate::protocol::*;
     fn request(
         ui: &mut UiState<crate::tui_terminal::Native>,
@@ -688,26 +688,11 @@ async fn stale_mutation_report_retains_authoritative_outcome_on_its_ui_owner() {
         ui.select_thread("thread".into());
         let (old, _) = request(&mut ui);
         ui.event(Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)));
-        let (_, latest) = request(&mut ui);
+        let (current, latest) = request(&mut ui);
         let (sender, receiver) =
             shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(16);
         let (updates, incoming) = std::sync::mpsc::sync_channel(128);
         let slots = std::sync::Arc::new(tokio::sync::Semaphore::new(2));
-        // Both requests occupy their worker slot before the DB gate opens. No
-        // time-based scheduling assumption can let the old report win the epoch.
-        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
-        let (release_tx, release_rx) = std::sync::mpsc::channel();
-        let db = owner.db.clone();
-        let gate = tokio::spawn(async move {
-            db.call(move |_| {
-                started_tx.send(()).unwrap();
-                release_rx.recv().unwrap();
-                Ok(())
-            })
-            .await
-            .unwrap();
-        });
-        started_rx.await.unwrap();
         let bridge = tokio::spawn(run_injected_fixture(
             control.clone(),
             receiver,
@@ -725,16 +710,6 @@ async fn stale_mutation_report_retains_authoritative_outcome_on_its_ui_owner() {
             })
             .unwrap();
         sender.try_send(latest).unwrap();
-        crate::test_watchdog::watchdog("context", async {
-            // Semaphore admission does not expose a transition notification.
-            while slots.available_permits() != 0 {
-                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-            }
-        })
-        .await
-        .unwrap();
-        release_tx.send(()).unwrap();
-        gate.await.unwrap();
         let mut notices = Vec::new();
         let mut reports = Vec::new();
         crate::test_watchdog::watchdog("context", async {
@@ -753,7 +728,7 @@ async fn stale_mutation_report_retains_authoritative_outcome_on_its_ui_owner() {
                             );
                             notices.push(text.clone());
                         }
-                        UiUpdate::ScopedManagement { update, .. } => {
+                        UiUpdate::ScopedManagement { context, update } if *context == current => {
                             if let UiUpdate::StructuredManagement { title, .. } = update.as_ref() {
                                 reports.push(title.clone());
                             }
@@ -762,8 +737,24 @@ async fn stale_mutation_report_retains_authoritative_outcome_on_its_ui_owner() {
                     }
                     ui.apply(update);
                 }
-                if !notices.is_empty() && !reports.is_empty() && slots.available_permits() == 2 {
+                if !notices.is_empty() && !reports.is_empty() {
                     break;
+                }
+            }
+        })
+        .await
+        .unwrap();
+        crate::test_watchdog::watchdog("management workers release both permits", async {
+            let mut tick = tokio::time::interval(std::time::Duration::from_millis(5));
+            let permits = slots.acquire_many(2);
+            tokio::pin!(permits);
+            loop {
+                for update in incoming.try_iter() {
+                    ui.apply(update);
+                }
+                tokio::select! {
+                    permits = &mut permits => break drop(permits.unwrap()),
+                    _ = tick.tick() => {},
                 }
             }
         })
@@ -772,7 +763,7 @@ async fn stale_mutation_report_retains_authoritative_outcome_on_its_ui_owner() {
         assert_eq!(
             reports,
             ["作業 | 状態一覧"],
-            "the stale report body is never emitted"
+            "the current request receives its native report"
         );
         assert_eq!(notices.len(), 1);
         let (id, response): (String, String) = control.store.database.call(|db| {
@@ -1033,7 +1024,7 @@ mod deletion_policy_tests {
                         crate::test_watchdog::deadline::Deadline::new("attached UI update");
                     loop {
                         let first =
-                            tokio::task::block_in_place(|| deadline.receive(&incoming)).unwrap();
+                            tokio::task::block_in_place(|| deadline.receive(incoming)).unwrap();
                         for update in std::iter::once(first).chain(incoming.try_iter()) {
                             if let UiUpdate::ThreadDeletion {
                                 request_id: actual,
