@@ -1,6 +1,8 @@
 //! Verify catalogue-backed form submission through the production Host binding.
 use super::{Context, FieldSeed, Host, Native, OpKind};
-use crate::protocol::{Command, ContextEditAction, Deliver, HistoryDisplayPosition, WaitCondition};
+use crate::protocol::{
+    Command, CommandPolicy, ContextEditAction, Deliver, HistoryDisplayPosition, WaitCondition,
+};
 use shellboy_protocol::startup::UiLanguage;
 use shellboy_tui::operation_kind::{FormInput, FormMetadata, FormSubmission};
 use std::path::{Path, PathBuf};
