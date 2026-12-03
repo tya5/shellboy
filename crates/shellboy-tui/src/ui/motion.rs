@@ -163,8 +163,8 @@ mod tests {
     fn activity(
         phase: ActivityPhase,
         in_progress: bool,
-    ) -> crate::activity_model::ActivitySnapshot<()> {
-        crate::activity_model::ActivitySnapshot::<()> {
+    ) -> crate::activity_model::ActivitySnapshot<crate::ui::test_host::FilterFacts> {
+        crate::activity_model::ActivitySnapshot::<crate::ui::test_host::FilterFacts> {
             run_id: Some("run".into()),
             turn_id: Some("turn".into()),
             attempt_id: Some("attempt".into()),
@@ -175,7 +175,7 @@ mod tests {
     }
     fn view(
         nodes: Vec<UiNode>,
-        snapshot: crate::activity_model::ActivitySnapshot<()>,
+        snapshot: crate::activity_model::ActivitySnapshot<crate::ui::test_host::FilterFacts>,
     ) -> ThreadView<TestHost> {
         let mut view =
             crate::ui::new_thread_view::<TestHost>(&Facts::default(), std::env::temp_dir());

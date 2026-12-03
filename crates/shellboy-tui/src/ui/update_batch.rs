@@ -54,7 +54,7 @@ mod tests {
     fn history(
         ui: &UiState<TestHost>,
         sequence: usize,
-    ) -> UiUpdate<super::test_host::TestError, ()> {
+    ) -> UiUpdate<super::test_host::TestError, crate::ui::test_host::FilterFacts> {
         UiUpdate::History {
             pending: Default::default(),
             read_revision: 0,

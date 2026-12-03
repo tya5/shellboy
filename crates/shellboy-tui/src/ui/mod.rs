@@ -6649,7 +6649,9 @@ mod layout_cache_tests {
                 generation,
                 epoch,
                 observed_at: Instant::now(),
-                snapshot: crate::activity_model::ActivitySnapshot::<()> {
+                snapshot: crate::activity_model::ActivitySnapshot::<
+                    crate::ui::test_host::FilterFacts,
+                > {
                     attempt_id: Some("a".into()),
                     attachment_unavailable: true,
                     attachment_unsupported: true,
@@ -6706,12 +6708,13 @@ mod layout_cache_tests {
                 ui.view().operation_notice.is_none(),
                 "same attempt must not repeatedly replace another notice"
             );
-            let mut next = crate::activity_model::ActivitySnapshot::<()> {
-                attempt_id: Some("b".into()),
-                attachment_unavailable: true,
-                attachment_unsupported: true,
-                ..Default::default()
-            };
+            let mut next =
+                crate::activity_model::ActivitySnapshot::<crate::ui::test_host::FilterFacts> {
+                    attempt_id: Some("b".into()),
+                    attachment_unavailable: true,
+                    attachment_unsupported: true,
+                    ..Default::default()
+                };
             ui.apply(UiUpdate::Activity {
                 thread_id: "t".into(),
                 generation,
@@ -6749,7 +6752,9 @@ mod layout_cache_tests {
                 generation,
                 epoch,
                 observed_at: Instant::now(),
-                snapshot: crate::activity_model::ActivitySnapshot::<()> {
+                snapshot: crate::activity_model::ActivitySnapshot::<
+                    crate::ui::test_host::FilterFacts,
+                > {
                     phase: shellboy_protocol::activity::ActivityPhase::Running,
                     revisit: label,
                     ..Default::default()
@@ -6784,7 +6789,7 @@ mod layout_cache_tests {
             generation,
             epoch,
             observed_at: Instant::now(),
-            snapshot: crate::activity_model::ActivitySnapshot::<()> {
+            snapshot: crate::activity_model::ActivitySnapshot::<crate::ui::test_host::FilterFacts> {
                 phase,
                 automatic_retry,
                 ..Default::default()
@@ -6851,7 +6856,7 @@ mod layout_cache_tests {
             generation,
             epoch: 1,
             observed_at: at,
-            snapshot: crate::activity_model::ActivitySnapshot::<()> {
+            snapshot: crate::activity_model::ActivitySnapshot::<crate::ui::test_host::FilterFacts> {
                 attempt_id: Some("attempt".into()),
                 phase: shellboy_protocol::activity::ActivityPhase::AwaitingModel,
                 ..Default::default()
@@ -6908,7 +6913,7 @@ mod layout_cache_tests {
         let layout = ui.history_layout(80, 20);
         let revision = ui.view().history_revision();
         let generation = ui.view().generation;
-        let snapshot = crate::activity_model::ActivitySnapshot::<()> {
+        let snapshot = crate::activity_model::ActivitySnapshot::<crate::ui::test_host::FilterFacts> {
             timing: Default::default(),
             tool_running: false,
             waiting_reason: None,
@@ -6959,11 +6964,12 @@ mod layout_cache_tests {
         ui.animation_tick(now + Duration::from_secs(2));
         assert!(!ui.dirty, "selection pauses animation invalidation");
         ui.selection_mode = false;
-        let completed = crate::activity_model::ActivitySnapshot::<()> {
-            phase: Phase::Completed,
-            turn_in_progress: false,
-            ..snapshot.clone()
-        };
+        let completed =
+            crate::activity_model::ActivitySnapshot::<crate::ui::test_host::FilterFacts> {
+                phase: Phase::Completed,
+                turn_in_progress: false,
+                ..snapshot.clone()
+            };
         ui.apply(update(generation, 3, completed));
         ui.dirty = false;
         ui.apply(update(generation, 2, snapshot.clone()));
@@ -6991,7 +6997,7 @@ mod layout_cache_tests {
             generation,
             epoch: 2,
             observed_at: at,
-            snapshot: crate::activity_model::ActivitySnapshot::<()> {
+            snapshot: crate::activity_model::ActivitySnapshot::<crate::ui::test_host::FilterFacts> {
                 run_id: Some("r".into()),
                 turn_id: Some("u".into()),
                 phase: shellboy_protocol::activity::ActivityPhase::Running,
@@ -7737,7 +7743,7 @@ mod recovery_context_tests {
             generation: ui.view().generation,
             epoch: 1,
             observed_at: Instant::now(),
-            snapshot: crate::activity_model::ActivitySnapshot::<()> {
+            snapshot: crate::activity_model::ActivitySnapshot::<crate::ui::test_host::FilterFacts> {
                 run_id: Some("current-run".into()),
                 turn_id: Some("current-turn".into()),
                 phase: shellboy_protocol::activity::ActivityPhase::Recovery,
@@ -7764,13 +7770,17 @@ mod recovery_context_tests {
         let reference = ui.operation_context(true);
         assert_eq!(reference.run, "past-run");
         assert_eq!(reference.current_run, "current-run");
-        ui.apply(UiUpdate::Activity {
-            thread_id: "current-thread".into(),
-            generation: ui.view().generation,
-            epoch: 2,
-            observed_at: Instant::now(),
-            snapshot: crate::activity_model::ActivitySnapshot::<()>::default(),
-        });
+        ui.apply(
+            UiUpdate::Activity {
+                thread_id: "current-thread".into(),
+                generation: ui.view().generation,
+                epoch: 2,
+                observed_at: Instant::now(),
+                snapshot: crate::activity_model::ActivitySnapshot::<
+                    crate::ui::test_host::FilterFacts,
+                >::default(),
+            },
+        );
         assert!(ui.operation_context(false).current_run.is_empty());
         assert!(ui.operation_context(true).current_run.is_empty());
         ui.management_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
@@ -7782,7 +7792,7 @@ mod recovery_context_tests {
 mod tool_refresh_tests {
     use super::test_host::{Facts, TestHost, TraceLog};
     use super::*;
-    type TestUpdate = UiUpdate<super::test_host::TestError, ()>;
+    type TestUpdate = UiUpdate<super::test_host::TestError, crate::ui::test_host::FilterFacts>;
 
     fn test_outbox() -> (impl Fn(TestUpdate), impl Fn() -> TestUpdate) {
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
@@ -7887,7 +7897,7 @@ mod tool_refresh_tests {
         ui: &UiState<TestHost>,
         read_revision: u64,
         facts: Option<ToolObservation>,
-    ) -> UiUpdate<super::test_host::TestError, ()> {
+    ) -> UiUpdate<super::test_host::TestError, crate::ui::test_host::FilterFacts> {
         UiUpdate::CurrentView {
             generation: ui.view().generation,
             details: details(),

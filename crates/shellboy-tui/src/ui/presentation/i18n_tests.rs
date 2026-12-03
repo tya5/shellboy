@@ -1,11 +1,20 @@
 use super::*;
 use crate::presentation::{MAX_METADATA_BYTES, project};
-use crate::ui::UiState;
+use crate::ui::{
+    UiState,
+    test_host::{Facts, FilterFacts, TestHost},
+};
 use crate::ui_update::UiUpdate;
 use serde_json::json;
 
+fn payload_text(payload: &serde_json::Value) -> String {
+    let mut leaves = Vec::new();
+    shellboy_protocol::payload::visit(payload, |leaf| leaves.push(leaf.text.to_owned()));
+    leaves.join("\n")
+}
+
 fn node(kind: &str, id: &str, payload: serde_json::Value) -> UiNode {
-    let text = crate::history::text_of_payload(&payload);
+    let text = payload_text(&payload);
     UiNode {
         node_id: id.into(),
         role: if kind == "user" { "user" } else { "assistant" }.into(),
@@ -15,7 +24,7 @@ fn node(kind: &str, id: &str, payload: serde_json::Value) -> UiNode {
         ..Default::default()
     }
 }
-fn history(ui: &mut UiState, nodes: Vec<UiNode>) {
+fn history(ui: &mut UiState<TestHost>, nodes: Vec<UiNode>) {
     ui.select_thread("fixture-thread".into());
     ui.apply(UiUpdate::History {
         thread_id: "fixture-thread".into(),
@@ -30,7 +39,7 @@ fn history(ui: &mut UiState, nodes: Vec<UiNode>) {
         selection_revision: 1,
     });
 }
-fn conversation(ui: &mut UiState) {
+fn conversation(ui: &mut UiState<TestHost>) {
     history(
         ui,
         vec![
@@ -43,7 +52,7 @@ fn conversation(ui: &mut UiState) {
         ],
     );
 }
-fn tool(ui: &mut UiState) {
+fn tool(ui: &mut UiState<TestHost>) {
     let saved = json!({"tool":"shell","call_id":"fixture-call","command":"printf fixture","status":"exited","exit_code":7,"elapsed_ms":400,"output":"Synthetic output"});
     history(
         ui,
@@ -54,7 +63,7 @@ fn tool(ui: &mut UiState) {
         )],
     );
 }
-fn recovery(ui: &mut UiState) {
+fn recovery(ui: &mut UiState<TestHost>) {
     let saved = json!({"kind":"previous_instance_interrupted","change":{"result_uncertain":true,"automatic_replay":false,"runs":{"count":1}}});
     history(
         ui,
@@ -125,7 +134,7 @@ fn provenance_is_bounded_with_all_other_metadata_and_does_not_change_original() 
     let value = node("interruption_context", "r", payload.clone());
     assert!(value.presentation.metadata_bytes() <= MAX_METADATA_BYTES);
     assert!(value.presentation.ui_messages.retained_bytes() <= 8 * 1024);
-    assert_eq!(value.text, crate::history::text_of_payload(&before));
+    assert_eq!(value.text, payload_text(&before));
     assert_eq!(payload, before);
     // Even when optional provenance is evicted, canonical safety facts are intact.
     assert!(
@@ -173,9 +182,7 @@ fn displayed_values_clip_on_graphemes_in_terminal_cells_without_changing_source(
 }
 
 fn test_recovery_lines(
-    snapshot: &crate::activity_model::ActivitySnapshot<
-        crate::shared::content_filter::ContentFilterFacts,
-    >,
+    snapshot: &crate::activity_model::ActivitySnapshot<FilterFacts>,
     language: UiLanguage,
     width: u16,
     height: u16,
@@ -194,19 +201,14 @@ fn recovery_keeps_unique_saved_guidance_after_typed_facts() {
     for language in [UiLanguage::En, UiLanguage::Ja] {
         let localized = crate::presentation::content_filter::compact_actions(language);
         let unique = "Remove relevant tool output before retrying.";
-        let snapshot = crate::activity_model::ActivitySnapshot::<
-            crate::shared::content_filter::ContentFilterFacts,
-        > {
+        let snapshot = crate::activity_model::ActivitySnapshot::<FilterFacts> {
             phase: shellboy_protocol::activity::ActivityPhase::Recovery,
-            recovery: Some(crate::activity_model::RecoverySnapshot::<
-                crate::shared::content_filter::ContentFilterFacts,
-            > {
+            recovery: Some(crate::activity_model::RecoverySnapshot::<FilterFacts> {
                 message: "Saved provider reason".into(),
-                content_filter: Some(
-                    crate::shared::content_filter::ContentFilterFacts::from_response(
-                        &json!({"incomplete_details":{"reason":"content_filter"}}),
-                    ),
-                ),
+                content_filter: Some(FilterFacts {
+                    reason: json!("content_filter"),
+                    verdicts: vec![],
+                }),
                 guidance: vec![localized.into(), unique.into()],
                 ..Default::default()
             }),
@@ -228,13 +230,9 @@ fn recovery_detail_localizes_only_generated_facts() {
         ContextReductionSummary, RecoveryStage, RecoveryStageDetails,
         saved_recovery_reason_unavailable,
     };
-    let snapshot = crate::activity_model::ActivitySnapshot::<
-        crate::shared::content_filter::ContentFilterFacts,
-    > {
+    let snapshot = crate::activity_model::ActivitySnapshot::<FilterFacts> {
         phase: shellboy_protocol::activity::ActivityPhase::Recovery,
-        recovery: Some(crate::activity_model::RecoverySnapshot::<
-            crate::shared::content_filter::ContentFilterFacts,
-        > {
+        recovery: Some(crate::activity_model::RecoverySnapshot::<FilterFacts> {
             stage: RecoveryStage::ModelContextLimit
                 .localized(UiLanguage::Ja)
                 .into(),
@@ -262,9 +260,7 @@ fn recovery_detail_localizes_only_generated_facts() {
     fallback_recovery.stage = "recovery".into();
     fallback_recovery.stage_kind = None;
     fallback_recovery.stage_details = None;
-    let fallback_only = crate::activity_model::ActivitySnapshot::<
-        crate::shared::content_filter::ContentFilterFacts,
-    > {
+    let fallback_only = crate::activity_model::ActivitySnapshot::<FilterFacts> {
         phase: shellboy_protocol::activity::ActivityPhase::Recovery,
         recovery: Some(fallback_recovery),
         ..Default::default()
@@ -289,13 +285,9 @@ fn recovery_detail_localizes_only_generated_facts() {
     assert!(japanese_detail.contains("保存された復旧理由を詳細で確認してください"));
     assert!(japanese.contains("自動縮小済み"));
 
-    let source = crate::activity_model::ActivitySnapshot::<
-        crate::shared::content_filter::ContentFilterFacts,
-    > {
+    let source = crate::activity_model::ActivitySnapshot::<FilterFacts> {
         phase: shellboy_protocol::activity::ActivityPhase::Recovery,
-        recovery: Some(crate::activity_model::RecoverySnapshot::<
-            crate::shared::content_filter::ContentFilterFacts,
-        > {
+        recovery: Some(crate::activity_model::RecoverySnapshot::<FilterFacts> {
             stage: "raw saved stage".into(),
             message: "Provider response: use the supplied reset time".into(),
             ..Default::default()
@@ -327,16 +319,14 @@ fn quiet_event_title_retains_changed_values_and_failure_facts_in_both_languages(
     }
 }
 
-fn recovery_banner(ui: &mut UiState) {
+fn recovery_banner(ui: &mut UiState<TestHost>) {
     history(ui, Vec::new());
     ui.apply(UiUpdate::Activity {
         thread_id: "fixture-thread".into(),
         generation: ui.view().generation,
         epoch: 1,
         observed_at: std::time::Instant::now(),
-        snapshot: crate::activity_model::ActivitySnapshot::<
-            crate::shared::content_filter::ContentFilterFacts,
-        > {
+        snapshot: crate::activity_model::ActivitySnapshot::<FilterFacts> {
             phase: shellboy_protocol::activity::ActivityPhase::Recovery,
             run_id: Some("fixture-run".into()),
             context_reduction: Some(crate::activity_model::ContextReductionSummary {
@@ -345,9 +335,7 @@ fn recovery_banner(ui: &mut UiState) {
                 spilled_groups: 3,
                 omitted_items: 7,
             }),
-            recovery: Some(crate::activity_model::RecoverySnapshot::<
-                crate::shared::content_filter::ContentFilterFacts,
-            > {
+            recovery: Some(crate::activity_model::RecoverySnapshot::<FilterFacts> {
                 stage_kind: Some(crate::activity_model::RecoveryStage::ModelRequest),
                 stage_details: Some(crate::activity_model::RecoveryStageDetails {
                     retries: json!(12),
@@ -369,9 +357,9 @@ fn recovery_banner(ui: &mut UiState) {
 #[test]
 fn recovery_reason_and_actions_are_drawn_on_a_short_narrow_terminal() {
     for language in [UiLanguage::En, UiLanguage::Ja] {
-        let mut config = crate::config::Config::default();
-        config.ui.language = language;
-        let mut ui = UiState::new(&config, std::path::PathBuf::new());
+        let mut config = Facts::default();
+        config.language = language;
+        let mut ui = UiState::<TestHost>::new(&config, std::path::PathBuf::new());
         recovery_banner(&mut ui);
         for height in [10, 12] {
             let mut terminal =
@@ -502,7 +490,7 @@ fn typed_current_notice_caption_preserves_raw_command_and_title_in_both_language
     assert!(label(UiLanguage::En, &value).contains("Referenced conversation was deleted"));
 }
 
-fn source_error_after_enter(ui: &mut UiState) {
+fn source_error_after_enter(ui: &mut UiState<TestHost>) {
     use crate::presentation::messages::{Message, Text};
     let saved = json!({"kind":"shell_ended","payload":{"execution_id":"missing-execution"}});
     let mut value = node("event", "notice", json!({"text":saved.to_string()}));
@@ -540,7 +528,7 @@ fn source_error_after_enter(ui: &mut UiState) {
     }
     assert_eq!(
         ui.view().status,
-        Text::NoticeSourceUnavailable.render(ui.config.ui.language)
+        Text::NoticeSourceUnavailable.render(ui.config.language)
     );
     assert!(ui.view().operation_notice.is_some());
     assert!(ui.details.is_none());
@@ -554,16 +542,14 @@ fn typed_source_error_after_enter_is_visible_on_the_actual_bilingual_screen() {
 }
 
 fn activity_fixture(
-    ui: &mut UiState,
+    ui: &mut UiState<TestHost>,
     phase: shellboy_protocol::activity::ActivityPhase,
     retry: bool,
     waiting: bool,
     quota: bool,
 ) {
     history(ui, Vec::new());
-    let mut snapshot = crate::activity_model::ActivitySnapshot::<
-        crate::shared::content_filter::ContentFilterFacts,
-    > {
+    let mut snapshot = crate::activity_model::ActivitySnapshot::<FilterFacts> {
         phase,
         run_id: Some("fixture-run".into()),
         turn_id: Some("fixture-turn".into()),
@@ -588,9 +574,7 @@ fn activity_fixture(
         });
     }
     if quota {
-        snapshot.recovery = Some(crate::activity_model::RecoverySnapshot::<
-            crate::shared::content_filter::ContentFilterFacts,
-        > {
+        snapshot.recovery = Some(crate::activity_model::RecoverySnapshot::<FilterFacts> {
             stage: "request".into(),
             message: "Synthetic limit".into(),
             usage_limit: Some(shellboy_protocol::usage_limit::UsageLimit {
@@ -610,7 +594,7 @@ fn activity_fixture(
         snapshot,
     });
 }
-fn preparing(ui: &mut UiState) {
+fn preparing(ui: &mut UiState<TestHost>) {
     activity_fixture(
         ui,
         shellboy_protocol::activity::ActivityPhase::Preparing,
@@ -619,7 +603,7 @@ fn preparing(ui: &mut UiState) {
         false,
     );
 }
-fn automatic_retry(ui: &mut UiState) {
+fn automatic_retry(ui: &mut UiState<TestHost>) {
     activity_fixture(
         ui,
         shellboy_protocol::activity::ActivityPhase::Retrying,
@@ -628,7 +612,7 @@ fn automatic_retry(ui: &mut UiState) {
         false,
     );
 }
-fn context_wait(ui: &mut UiState) {
+fn context_wait(ui: &mut UiState<TestHost>) {
     activity_fixture(
         ui,
         shellboy_protocol::activity::ActivityPhase::Waiting,
@@ -637,7 +621,7 @@ fn context_wait(ui: &mut UiState) {
         false,
     );
 }
-fn quota_wait(ui: &mut UiState) {
+fn quota_wait(ui: &mut UiState<TestHost>) {
     activity_fixture(
         ui,
         shellboy_protocol::activity::ActivityPhase::Recovery,
@@ -646,7 +630,7 @@ fn quota_wait(ui: &mut UiState) {
         true,
     );
 }
-fn receiving(ui: &mut UiState) {
+fn receiving(ui: &mut UiState<TestHost>) {
     activity_fixture(
         ui,
         shellboy_protocol::activity::ActivityPhase::Receiving,
@@ -691,7 +675,7 @@ fn receiving_run_footer_screen_bilingual() {
     });
 }
 
-fn quota_and_retry(ui: &mut UiState) {
+fn quota_and_retry(ui: &mut UiState<TestHost>) {
     activity_fixture(
         ui,
         shellboy_protocol::activity::ActivityPhase::Recovery,
@@ -708,7 +692,7 @@ fn simultaneous_quota_and_retry_keep_both_critical_facts_visible_bilingually() {
     });
 }
 
-fn index_pause_with_saved_time(ui: &mut UiState) {
+fn index_pause_with_saved_time(ui: &mut UiState<TestHost>) {
     let value = json!({"kind":"index_state","change":{"before":{"paused":false},"after":{"paused":true,"paused_at":"2027-01-15T08:00:00.123456789+00:00","pause_kind":"fixture_pause"}}});
     history(
         ui,
@@ -733,7 +717,7 @@ fn index_pause_keeps_saved_timestamp_reason_and_retry_binding_bilingually() {
         }
     });
 }
-fn resumed_saved_failures(ui: &mut UiState) {
+fn resumed_saved_failures(ui: &mut UiState<TestHost>) {
     let mut value = node(
         "event",
         "resume",
@@ -763,19 +747,18 @@ fn resumed_saved_failure_count_and_raw_reason_survive_provenance_in_both_languag
 
 #[test]
 fn content_filter_banner_keeps_provider_category_and_recovery_actions_in_both_languages() {
-    let facts = crate::shared::content_filter::ContentFilterFacts::from_response(&json!({
-        "incomplete_details":{"reason":"content_filter"},
-        "content_filter_results":{"protected_material_code":{"filtered":true,"detected":true}}
-    }));
+    let facts = FilterFacts {
+        reason: json!("content_filter"),
+        verdicts: vec![(
+            "protected_material_code",
+            json!({"filtered":true,"detected":true}),
+        )],
+    };
     for language in [UiLanguage::En, UiLanguage::Ja] {
         for width in [80, 120] {
-            let snapshot = crate::activity_model::ActivitySnapshot::<
-                crate::shared::content_filter::ContentFilterFacts,
-            > {
+            let snapshot = crate::activity_model::ActivitySnapshot::<FilterFacts> {
                 phase: shellboy_protocol::activity::ActivityPhase::Recovery,
-                recovery: Some(crate::activity_model::RecoverySnapshot::<
-                    crate::shared::content_filter::ContentFilterFacts,
-                > {
+                recovery: Some(crate::activity_model::RecoverySnapshot::<FilterFacts> {
                     content_filter: Some(facts.clone()),
                     ..Default::default()
                 }),

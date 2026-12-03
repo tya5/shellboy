@@ -529,16 +529,15 @@ mod tests {
                     threshold: 200_000,
                     started_at: "2026-01-01T00:00:00Z".into(),
                 };
-                let snapshot = crate::activity_model::ActivitySnapshot::<
-                    crate::shared::content_filter::ContentFilterFacts,
-                > {
-                    phase: ActivityPhase::Preparing,
-                    turn_in_progress: true,
-                    run_id: Some("synthetic-run".into()),
-                    automatic_compaction: Some(auto.clone()),
-                    index_pause: Some(PauseReason::Transport),
-                    ..Default::default()
-                };
+                let snapshot =
+                    crate::activity_model::ActivitySnapshot::<crate::ui::test_host::FilterFacts> {
+                        phase: ActivityPhase::Preparing,
+                        turn_in_progress: true,
+                        run_id: Some("synthetic-run".into()),
+                        automatic_compaction: Some(auto.clone()),
+                        index_pause: Some(PauseReason::Transport),
+                        ..Default::default()
+                    };
                 ui.view_mut().activity.accept(1, snapshot);
                 for width in [80, 120] {
                     let activity = ui.animation.spans_localized(
@@ -573,9 +572,7 @@ mod tests {
                 }
                 ui.view_mut().activity.accept(
                     2,
-                    crate::activity_model::ActivitySnapshot::<
-                        crate::shared::content_filter::ContentFilterFacts,
-                    > {
+                    crate::activity_model::ActivitySnapshot::<crate::ui::test_host::FilterFacts> {
                         automatic_compaction: Some(auto),
                         ..Default::default()
                     },
@@ -592,9 +589,7 @@ mod tests {
                 );
                 ui.view_mut().activity.accept(
                     3,
-                    crate::activity_model::ActivitySnapshot::<
-                        crate::shared::content_filter::ContentFilterFacts,
-                    > {
+                    crate::activity_model::ActivitySnapshot::<crate::ui::test_host::FilterFacts> {
                         index_pause: Some(PauseReason::Transport),
                         ..Default::default()
                     },
@@ -654,7 +649,7 @@ mod tests {
                         ui.view_mut().activity.accept(
                             epoch,
                             crate::activity_model::ActivitySnapshot::<
-                                crate::shared::content_filter::ContentFilterFacts,
+                                crate::ui::test_host::FilterFacts,
                             > {
                                 index_pause: Some(reason),
                                 ..Default::default()
@@ -680,7 +675,7 @@ mod tests {
                     ui.view_mut().activity.accept(
                         epoch,
                         crate::activity_model::ActivitySnapshot::<
-                            crate::shared::content_filter::ContentFilterFacts,
+                            crate::ui::test_host::FilterFacts,
                         >::default(),
                     );
                     let rows = footer_lines(ui.view(), width, "", palette, vec![], None, None);
@@ -1136,7 +1131,7 @@ mod tests {
                 epoch: 1,
                 observed_at: std::time::Instant::now(),
                 snapshot: crate::activity_model::ActivitySnapshot::<
-                    crate::shared::content_filter::ContentFilterFacts,
+                    crate::ui::test_host::FilterFacts,
                 > {
                     phase: ActivityPhase::Recovery,
                     ..Default::default()
@@ -1164,9 +1159,7 @@ mod tests {
             generation: ui.view().generation,
             epoch: 1,
             observed_at: std::time::Instant::now(),
-            snapshot: crate::activity_model::ActivitySnapshot::<
-                crate::shared::content_filter::ContentFilterFacts,
-            > {
+            snapshot: crate::activity_model::ActivitySnapshot::<crate::ui::test_host::FilterFacts> {
                 phase: ActivityPhase::Recovery,
                 ..Default::default()
             },
@@ -1293,9 +1286,7 @@ mod tests {
             generation: ui.view().generation,
             epoch: 1,
             observed_at: std::time::Instant::now(),
-            snapshot: crate::activity_model::ActivitySnapshot::<
-                crate::shared::content_filter::ContentFilterFacts,
-            > {
+            snapshot: crate::activity_model::ActivitySnapshot::<crate::ui::test_host::FilterFacts> {
                 phase: ActivityPhase::Running,
                 turn_in_progress: true,
                 revisit: Some("saved revisit metadata ".repeat(20)),
@@ -1454,9 +1445,7 @@ mod terminal_time_tests {
         ] {
             view.activity.accept(
                 1,
-                crate::activity_model::ActivitySnapshot::<
-                    crate::shared::content_filter::ContentFilterFacts,
-                > {
+                crate::activity_model::ActivitySnapshot::<crate::ui::test_host::FilterFacts> {
                     run_id: Some("saved".into()),
                     phase,
                     timing: crate::activity_model::SavedTiming {
@@ -1516,9 +1505,7 @@ mod context_wait_footer_tests {
         );
         view.activity.accept(
             1,
-            crate::activity_model::ActivitySnapshot::<
-                crate::shared::content_filter::ContentFilterFacts,
-            > {
+            crate::activity_model::ActivitySnapshot::<crate::ui::test_host::FilterFacts> {
                 phase: shellboy_protocol::activity::ActivityPhase::Running,
                 run_id: Some("r".into()),
                 waiting_reason: Some(reason),
@@ -1533,9 +1520,7 @@ mod context_wait_footer_tests {
         assert!(text.contains("会話要約の完了待ち"), "{text}");
         view.activity.accept(
             2,
-            crate::activity_model::ActivitySnapshot::<
-                crate::shared::content_filter::ContentFilterFacts,
-            > {
+            crate::activity_model::ActivitySnapshot::<crate::ui::test_host::FilterFacts> {
                 phase: shellboy_protocol::activity::ActivityPhase::AwaitingModel,
                 run_id: Some("r".into()),
                 ..Default::default()
