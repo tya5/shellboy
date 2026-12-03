@@ -1060,4 +1060,6 @@ In `status` and `config get`, `docs_source_move.state: moved_remove_from_config`
 
 If the Docs entries do not fit the owner registry, `not_applied_over_budget` reports the limit in `limit_bytes`. The owner starts without importing any entries or recording a move. Reduce `docs.sources` in the selected file and restart to retry the import.
 
+`not_applied_conflict` means a legacy entry uses a registered name with a different path. The registered path stays unchanged, and no Docs entries are imported or marked as moved. Do not remove the old key as if the move succeeded. Resolve the name/path conflict and restart the owner to retry.
+
 `not_applied_invalid_legacy` means the entries did not satisfy the Docs registration rules. Startup continues without copying any entries or recording a move. Correct the old key in the selected file and restart to retry.

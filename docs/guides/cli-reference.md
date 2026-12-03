@@ -27,7 +27,7 @@ shellboy docs index --source shellboy --dry-run
 shellboy rag search --scope history --query 'recovery' --mode keyword
 ```
 
-`startup` reads only allowlisted stage fields from the owner log, bounded to 16 MiB across at most 64 current/rotated files; its `records_may_be_missing` warning means absent records are not zero. `docs` reads same-version English guides embedded in the executable without an API; configured folders add their own Markdown without translation. `rag` searches registered documents, guides, and explicitly selected history scopes without starting a generative model. The `docs source` commands use the [running owner's registry over IPC](docs.md#edit-the-running-owners-registry-over-ipc). Standalone JSON has no owner operation_id; `--operation-id` is ignored. RAG partial failures return `ok:false` alongside partial results; inspect per-scope errors.
+`startup` reads only allowlisted stage fields from the owner log, bounded to 16 MiB across at most 64 current/rotated files; its `records_may_be_missing` warning means absent records are not zero. `docs` reads same-version English guides embedded in the executable without an API; folders registered with the running owner add their own Markdown without translation. `rag` searches registered documents, guides, and explicitly selected history scopes without starting a generative model. The `docs source` commands use the [running owner's registry over IPC](docs.md#edit-the-running-owners-registry-over-ipc). Standalone JSON has no owner operation_id; `--operation-id` is ignored. RAG partial failures return `ok:false` alongside partial results; inspect per-scope errors.
 
 ## Common syntax and connection
 
