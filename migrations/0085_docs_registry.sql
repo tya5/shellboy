@@ -10,5 +10,5 @@ CREATE TABLE docs_source_move (
   content_hash TEXT NOT NULL
 ) STRICT;
 
-INSERT INTO schema_migration(version,name) VALUES(85,'next_docs_registry');
+INSERT INTO schema_migration(version,name) VALUES(85,'0085_docs_registry');
 PRAGMA user_version=85;

@@ -52,7 +52,7 @@ The database writer alone mutates the global registry. Mutations use owner
 receipts and existing name and path validation. A read holds no registry lock
 while browsing source files. Offline browsing uses only the bundled catalogue.
 
-Migration `next_docs_registry` adds the registration table (one row per name,
+Migration `0085_docs_registry` adds the registration table (one row per name,
 in registration order) and a singleton move receipt. After opening and validating
 the database, under the owner lock and before Ready, startup writes registrations
 and the receipt in one transaction from the already selected TOML snapshot.

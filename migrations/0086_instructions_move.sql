@@ -6,5 +6,5 @@ CREATE TABLE instruction_move (
   config_path TEXT NOT NULL,
   content_hash TEXT NOT NULL
 ) STRICT;
-INSERT INTO schema_migration(version,name) VALUES(86,'next_instructions_move');
+INSERT INTO schema_migration(version,name) VALUES(86,'0086_instructions_move');
 PRAGMA user_version=86;

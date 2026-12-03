@@ -1156,7 +1156,7 @@ CREATE TABLE docs_source_move (
   content_hash TEXT NOT NULL
 ) STRICT;
 
-INSERT INTO schema_migration(version,name) VALUES(85,'next_docs_registry');
+INSERT INTO schema_migration(version,name) VALUES(85,'0085_docs_registry');
 PRAGMA user_version=85;
 ALTER TABLE instruction_layer ADD COLUMN moved_prefix INTEGER NOT NULL DEFAULT 0 CHECK(moved_prefix IN (0,1) AND (moved_prefix=0 OR thread_id IS NULL));
 DROP INDEX instruction_layer_order;
@@ -1166,5 +1166,5 @@ CREATE TABLE instruction_move (
   config_path TEXT NOT NULL,
   content_hash TEXT NOT NULL
 ) STRICT;
-INSERT INTO schema_migration(version,name) VALUES(86,'next_instructions_move');
+INSERT INTO schema_migration(version,name) VALUES(86,'0086_instructions_move');
 PRAGMA user_version=86;
