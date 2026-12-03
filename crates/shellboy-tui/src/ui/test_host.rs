@@ -41,12 +41,40 @@ impl Default for Facts {
     }
 }
 
+#[derive(Debug)]
+pub(super) struct TestError {
+    code: ErrorCode,
+    message: String,
+    detail: Option<String>,
+}
+
+impl TestError {
+    pub(super) fn new(code: ErrorCode, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+            detail: None,
+        }
+    }
+
+    pub(super) fn with_detail(mut self, detail: String) -> Self {
+        self.detail = Some(detail);
+        self
+    }
+}
+
+impl std::fmt::Display for TestError {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str(&self.message)
+    }
+}
+
 impl Host for TestHost {
     type ClientOperation = Infallible;
     type ContentFilterFacts = ();
     type Config = Facts;
     type Diagnostics = TraceLog;
-    type Error = Infallible;
+    type Error = TestError;
     type FormBuilder = ();
     fn form_definition(
         operation: OpKind,
@@ -286,18 +314,18 @@ impl Host for TestHost {
     }
 
     fn error_details(error: &Self::Error) -> String {
-        let _ = error;
-        panic!("error_details is not part of these UI-only fixtures")
+        error
+            .detail
+            .clone()
+            .unwrap_or_else(|| error.message.clone())
     }
 
     fn error_message(error: &Self::Error) -> &str {
-        let _ = error;
-        panic!("error_message is not part of these UI-only fixtures")
+        &error.message
     }
 
     fn error_code(error: &Self::Error) -> ErrorCode {
-        let _ = error;
-        panic!("error_code is not part of these UI-only fixtures")
+        error.code
     }
 
     fn stored_recovery_message(reason: &str) -> Option<String> {
@@ -307,12 +335,12 @@ impl Host for TestHost {
 
     fn unknown_archive(error: &Self::Error) -> Option<Option<&str>> {
         let _ = error;
-        panic!("unknown_archive is not part of these UI-only fixtures")
+        None
     }
 
     fn deletion_uncertain(error: &Self::Error) -> bool {
         let _ = error;
-        panic!("deletion_uncertain is not part of these UI-only fixtures")
+        false
     }
 
     fn json_retained_bytes(value: &serde_json::Value) -> usize {
@@ -321,18 +349,15 @@ impl Host for TestHost {
     }
 
     fn operation_notice_error_bytes(error: &Self::Error) -> usize {
-        let _ = error;
-        panic!("operation_notice_error_bytes is not part of these UI-only fixtures")
+        error.message.len() + error.detail.as_ref().map_or(0, String::len)
     }
 
     fn deletion_error_bytes(error: &Self::Error) -> usize {
-        let _ = error;
-        panic!("deletion_error_bytes is not part of these UI-only fixtures")
+        Self::operation_notice_error_bytes(error)
     }
 
     fn error(code: ErrorCode, message: &'static str) -> Self::Error {
-        let _ = (code, message);
-        panic!("error is not part of these UI-only fixtures")
+        TestError::new(code, message)
     }
 
     fn config_slash(argument: &str) -> Result<ConfigSlashAction, String> {

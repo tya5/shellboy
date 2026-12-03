@@ -2441,7 +2441,7 @@ mod completion_notice_tests {
         revision: u64,
         node: &str,
         message: &str,
-    ) -> UiUpdate<std::convert::Infallible, ()> {
+    ) -> UiUpdate<super::test_host::TestError, ()> {
         UiUpdate::HistoryRebaseNotice {
             thread_id: "thread".into(),
             generation,

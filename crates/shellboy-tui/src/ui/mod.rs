@@ -7788,7 +7788,7 @@ mod recovery_context_tests {
 mod tool_refresh_tests {
     use super::test_host::{Facts, TestHost, TraceLog};
     use super::*;
-    type TestUpdate = UiUpdate<std::convert::Infallible, ()>;
+    type TestUpdate = UiUpdate<super::test_host::TestError, ()>;
 
     fn test_outbox() -> (impl Fn(TestUpdate), impl Fn() -> TestUpdate) {
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
@@ -7893,7 +7893,7 @@ mod tool_refresh_tests {
         ui: &UiState<TestHost>,
         read_revision: u64,
         facts: Option<ToolObservation>,
-    ) -> UiUpdate<std::convert::Infallible, ()> {
+    ) -> UiUpdate<super::test_host::TestError, ()> {
         UiUpdate::CurrentView {
             generation: ui.view().generation,
             details: details(),

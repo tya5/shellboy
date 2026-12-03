@@ -1,14 +1,8 @@
 //! Current saved input, separate from immutable selected conversation history.
 use super::*;
 #[cfg(test)]
-use crate::client_operation::ClientOperation;
-#[cfg(test)]
-use crate::protocol::ApiError;
-#[cfg(test)]
 use crate::queue_model::PendingMessage;
 use crate::queue_model::PendingMessages;
-#[cfg(test)]
-use crate::shared::content_filter::ContentFilterFacts;
 use crate::ui_action::UiAction;
 #[cfg(test)]
 use crate::ui_update::{ReceiptStatus, UiUpdate};
@@ -439,12 +433,13 @@ impl<H: Host> UiState<H> {
 mod tests {
     use super::*;
     use crate::queue_model::SubmittedMessage;
+    use crate::ui::test_host::{Facts, TestError, TestHost};
     use ratatui::{Terminal, backend::TestBackend};
     fn key(code: KeyCode, modifiers: KeyModifiers) -> Event {
         Event::Key(KeyEvent::new(code, modifiers))
     }
-    fn ui() -> UiState {
-        UiState::new(&Config::default(), std::env::temp_dir())
+    fn ui() -> UiState<TestHost> {
+        UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir())
     }
     fn queued(id: &str) -> PendingMessage {
         PendingMessage {
@@ -464,11 +459,11 @@ mod tests {
         }
     }
     fn page(
-        ui: &mut UiState,
+        ui: &mut UiState<TestHost>,
         revision: u64,
         pending: PendingMessages,
         nodes: Vec<UiNode>,
-    ) -> UiUpdate<ApiError, ContentFilterFacts> {
+    ) -> UiUpdate<TestError, ()> {
         UiUpdate::History {
             thread_id: "thread".into(),
             generation: ui.view().generation,
@@ -942,9 +937,9 @@ mod tests {
     #[test]
     fn only_the_configured_composer_send_key_submits() {
         for normal in ["Enter", "Ctrl+Enter"] {
-            let mut config = Config::default();
-            config.ui.send_key = normal.into();
-            let mut ui = UiState::new(&config, std::env::temp_dir());
+            let mut config = Facts::default();
+            config.send_key = normal.into();
+            let mut ui = UiState::<TestHost>::new(&config, std::env::temp_dir());
             ui.insert("ordinary", false);
             let _ = ui.event(key(KeyCode::Char('x'), KeyModifiers::CONTROL));
             let actions = ui.event(key(KeyCode::Char('s'), KeyModifiers::CONTROL));
@@ -965,7 +960,7 @@ mod tests {
     #[test]
     fn queue_cancel_uses_only_the_displayed_ids_without_confirmation() {
         let mut ui = ui();
-        ui.config.ui.language = UiLanguage::Ja;
+        ui.config.language = UiLanguage::Ja;
         ui.select_thread("thread".into());
         let mut foreign = queued("second");
         foreign.sender_thread = Some("other-thread".into());
@@ -1036,13 +1031,12 @@ mod tests {
     fn escape_dismisses_queue_before_interrupting_exact_turn_and_ctrl_c_stops_run() {
         let mut ui = ui();
         ui.select_thread("thread".into());
-        ui.active_view_mut().activity.snapshot = Some(crate::activity_model::ActivitySnapshot::<
-            crate::shared::content_filter::ContentFilterFacts,
-        > {
-            turn_id: Some("turn".into()),
-            turn_in_progress: true,
-            ..Default::default()
-        });
+        ui.active_view_mut().activity.snapshot =
+            Some(crate::activity_model::ActivitySnapshot::<()> {
+                turn_id: Some("turn".into()),
+                turn_in_progress: true,
+                ..Default::default()
+            });
         ui.slash("/queue");
         assert!(ui.event(key(KeyCode::Esc, KeyModifiers::NONE)).is_empty());
         assert!(
@@ -1133,6 +1127,7 @@ mod tests {
 #[cfg(test)]
 mod language_tests {
     use super::*;
+    use crate::ui::test_host::{Facts, TestHost};
 
     #[test]
     fn region_labels_preserve_source_and_use_measured_ellipsis() {
@@ -1173,7 +1168,7 @@ mod language_tests {
             attachment_count: 0,
         }
     }
-    fn pending(ui: &mut UiState) {
+    fn pending(ui: &mut UiState<TestHost>) {
         ui.queue_popup.visible = true;
         ui.view_mut().pending_messages = PendingMessages {
             items: vec![item("message-id")],
@@ -1181,7 +1176,7 @@ mod language_tests {
             ..Default::default()
         };
     }
-    fn archives(ui: &mut UiState) {
+    fn archives(ui: &mut UiState<TestHost>) {
         ui.queue_popup.visible = true;
         ui.queue_popup.archives = Some(vec![]);
     }
@@ -1360,7 +1355,7 @@ mod language_tests {
         assert_eq!(pending.held_by, original.held_by);
         assert_eq!(pending.message_id, original.message_id);
     }
-    fn long_pending(ui: &mut UiState) {
+    fn long_pending(ui: &mut UiState<TestHost>) {
         pending(ui);
         let item = &mut ui.view_mut().pending_messages.items[0];
         item.sender_thread = Some("12345678-rest".into());
@@ -1400,9 +1395,9 @@ mod language_tests {
             crate::ui::text_width::set_terminal_width(observed);
             for width in [80, 120] {
                 for language in [UiLanguage::En, UiLanguage::Ja] {
-                    let mut config = Config::default();
-                    config.ui.language = language;
-                    let mut ui = UiState::new(&config, PathBuf::new());
+                    let mut config = Facts::default();
+                    config.language = language;
+                    let mut ui = UiState::<TestHost>::new(&config, PathBuf::new());
                     long_pending(&mut ui);
                     let before = ui.view().pending_messages.clone();
                     let mut terminal =
@@ -1472,9 +1467,9 @@ mod language_tests {
     #[test]
     fn locale_does_not_expand_the_captured_cancellation_scope() {
         for language in [UiLanguage::En, UiLanguage::Ja] {
-            let mut config = Config::default();
-            config.ui.language = language;
-            let mut ui = UiState::new(&config, PathBuf::new());
+            let mut config = Facts::default();
+            config.language = language;
+            let mut ui = UiState::<TestHost>::new(&config, PathBuf::new());
             ui.select_thread("thread-id".into());
             pending(&mut ui);
             ui.view_mut().pending_messages.items.push(item("second-id"));

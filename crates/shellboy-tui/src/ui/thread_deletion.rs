@@ -1,8 +1,6 @@
 //! Request-scoped deletion review on the existing confirmation overlay.
 use super::i18n::local;
 use super::*;
-#[cfg(test)]
-use crate::client_operation::ClientOperation;
 use crate::ui_update::ThreadDeletionReply;
 use crate::{host::Host, ui_action::UiAction};
 use serde_json::Value;
@@ -510,11 +508,12 @@ fn targets_deleted<C>(
 #[cfg(test)]
 mod observation_tests {
     use super::*;
+    use crate::ui::test_host::{Facts, TestError, TestHost};
     use serde_json::json;
 
     #[test]
     fn deleting_a_thread_discards_its_queued_clipboard_paste() {
-        let mut ui = UiState::new(&crate::config::Config::default(), std::env::temp_dir());
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         ui.select_thread("deleted".into());
         let draft_id = ui.view().draft.draft_id.clone();
         let paste = ui.slash("/paste-image").pop().unwrap();
@@ -528,7 +527,7 @@ mod observation_tests {
 
     #[test]
     fn duplicate_preview_cannot_replace_the_original_evidence() {
-        let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         let action = ui.begin_thread_deletion("thread".into()).pop().unwrap();
         let UiAction::ThreadDeletion {
             request_id, args, ..
@@ -551,7 +550,7 @@ mod observation_tests {
             request_id,
             args,
             false,
-            Err(crate::protocol::ApiError::new(
+            Err(TestError::new(
                 shellboy_protocol::states::ErrorCode::InvalidState,
                 "late failure",
             )),
@@ -567,7 +566,7 @@ mod observation_tests {
 
     #[test]
     fn malformed_first_preview_cannot_be_replaced_by_a_duplicate() {
-        let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         let action = ui.begin_thread_deletion("thread".into()).pop().unwrap();
         let UiAction::ThreadDeletion {
             request_id, args, ..
@@ -601,9 +600,10 @@ mod observation_tests {
 #[cfg(test)]
 mod marker_entry_tests {
     use super::*;
+    use crate::ui::test_host::{Facts, TestHost};
     #[test]
     fn operation_form_also_requests_review_instead_of_an_unmarked_confirmation() {
-        let mut ui = UiState::new(&crate::config::Config::default(), std::env::temp_dir());
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         let actions = ui.execute_operation(Command::ThreadDelete(ThreadDeleteArgs {
             thread_id: "root".into(),
             descendants: true,
@@ -621,9 +621,10 @@ mod marker_entry_tests {
 #[cfg(test)]
 mod language_rendering_tests {
     use super::*;
+    use crate::ui::test_host::{TestError, TestHost};
     use shellboy_protocol::startup::UiLanguage;
 
-    fn show_ready(ui: &mut UiState) {
+    fn show_ready(ui: &mut UiState<TestHost>) {
         let action = ui
             .begin_thread_deletion("thread-fixture".into())
             .pop()
@@ -660,7 +661,7 @@ mod language_rendering_tests {
 
     #[test]
     fn deletion_failure_preserves_provider_message_and_blocks_execution() {
-        fn configure(ui: &mut UiState) {
+        fn configure(ui: &mut UiState<TestHost>) {
             let action = ui
                 .begin_thread_deletion("thread-fixture".into())
                 .pop()
@@ -671,7 +672,7 @@ mod language_rendering_tests {
             else {
                 panic!("preview request")
             };
-            let error = crate::protocol::ApiError::new(
+            let error = TestError::new(
                 shellboy_protocol::states::ErrorCode::InvalidState,
                 "PROVIDER-ERROR: opaque detail",
             );
@@ -688,7 +689,7 @@ mod language_rendering_tests {
 
     #[test]
     fn loading_deletion_review_shows_scope_and_disabled_action_in_both_languages() {
-        fn configure(ui: &mut UiState) {
+        fn configure(ui: &mut UiState<TestHost>) {
             let _ = ui.begin_thread_deletion("thread-fixture".into());
         }
         fn expected(language: UiLanguage) -> &'static [&'static str] {

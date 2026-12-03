@@ -51,7 +51,10 @@ impl<H: Host> UiState<H> {
 mod tests {
     use super::*;
     use crate::ui::test_host::{Facts, TestHost};
-    fn history(ui: &UiState<TestHost>, sequence: usize) -> UiUpdate<std::convert::Infallible, ()> {
+    fn history(
+        ui: &UiState<TestHost>,
+        sequence: usize,
+    ) -> UiUpdate<super::test_host::TestError, ()> {
         UiUpdate::History {
             pending: Default::default(),
             read_revision: 0,
