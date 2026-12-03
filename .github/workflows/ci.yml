@@ -168,6 +168,8 @@ jobs:
         with:
           shared-key: native-v1
           cache-on-failure: true
+      - name: Check release dependency licenses
+        run: sh scripts/generate-third-party-notices.sh "$RUNNER_TEMP/THIRD-PARTY-NOTICES.html"
       - name: Format
         run: cargo fmt --all -- --check
       - name: Clippy

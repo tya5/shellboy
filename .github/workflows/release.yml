@@ -99,8 +99,29 @@ jobs:
           compression-level: 0
           retention-days: 30
 
-  build:
+  notices:
     needs: select
+    if: ${{ !inputs.installer_checks && !inputs.dry_run && needs.select.outputs.route == 'build' }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.candidate_ref || needs.select.outputs.sha }}
+          persist-credentials: false
+      - name: Generate notices from the exact release lockfile
+        run: |
+          rustup toolchain install 1.99.1 --profile minimal
+          sh scripts/generate-third-party-notices.sh THIRD-PARTY-NOTICES.html
+      - uses: actions/upload-artifact@v4
+        with:
+          name: core-third-party-notices
+          path: THIRD-PARTY-NOTICES.html
+          if-no-files-found: error
+          overwrite: true
+
+  build:
+    needs: [select, notices]
     if: ${{ !inputs.installer_checks && !inputs.dry_run && needs.select.outputs.route == 'build' }}
     name: Build ${{ matrix.target }}
     strategy:
@@ -174,6 +195,9 @@ jobs:
         run: |
           "target/$RELEASE_TARGET/release/$RELEASE_EXECUTABLE" --version
           "target/$RELEASE_TARGET/release/$RELEASE_EXECUTABLE" --help
+      - uses: actions/download-artifact@v4
+        with:
+          name: core-third-party-notices
       - name: Package binary and public documentation
         run: |
           python - <<'PY'
@@ -184,7 +208,7 @@ jobs:
           stage.mkdir(parents=True)
           executable = os.environ['RELEASE_EXECUTABLE']
           shutil.copy2(Path('target') / os.environ['RELEASE_TARGET'] / 'release' / executable, stage / executable)
-          for filename in ('LICENSE', 'README.md', 'config.example.toml'):
+          for filename in ('LICENSE', 'README.md', 'config.example.toml', 'THIRD-PARTY-NOTICES.html'):
               shutil.copy2(filename, stage / filename)
           # Guides are embedded in the binary; also make the Markdown usable offline.
           shutil.copytree('docs', stage / 'docs')
@@ -221,6 +245,8 @@ jobs:
           subprocess.run([str(binary), '--help'], check=True, stdout=subprocess.DEVNULL)
           subprocess.run([str(binary), 'docs', 'list'], check=True, stdout=subprocess.DEVNULL)
           assert all((stage / name).is_file() for name in ['LICENSE', 'README.md', 'config.example.toml'])
+          notices = Path('THIRD-PARTY-NOTICES.html').read_bytes()
+          assert notices and (stage / 'THIRD-PARTY-NOTICES.html').read_bytes() == notices
           assert (stage / 'docs/guides/user-guide.md').is_file()
           print('packaged native smoke:', version, os.environ['RELEASE_TARGET'])
           print('binary_sha256:', hashlib.sha256(binary.read_bytes()).hexdigest())
