@@ -2,6 +2,7 @@
 use super::i18n::local;
 use super::*;
 use crate::client_operation::ClientOperation;
+use shellboy_tui::key_matches::unbound;
 use shellboy_tui::ui_action::UiAction;
 #[cfg(test)]
 use shellboy_tui::ui_update::UiUpdate;
@@ -321,20 +322,14 @@ impl UiState {
         if self.composer_active()
             && key.code == KeyCode::Char('d')
             && key.modifiers == KeyModifiers::ALT
-            && !key_matches(&self.config.ui.send_key, key)
-            && !self
-                .config
-                .ui
-                .newline_keys
-                .iter()
-                .any(|binding| key_matches(binding, key))
+            && unbound(key, &self.config.ui.send_key, &self.config.ui.newline_keys)
         {
             return self.open_descendant_watch();
         }
         if self.composer_active()
             && key.code == KeyCode::Char('w')
             && key.modifiers == KeyModifiers::ALT
-            && super::live_work::section_key_available(&self.config)
+            && unbound(key, &self.config.ui.send_key, &self.config.ui.newline_keys)
         {
             self.toggle_focused_region();
             return vec![];
@@ -344,13 +339,7 @@ impl UiState {
             && key.modifiers == KeyModifiers::ALT
             && self.view().draft.text.is_empty()
             && self.rewind_undo_available()
-            && !key_matches(&self.config.ui.send_key, key)
-            && !self
-                .config
-                .ui
-                .newline_keys
-                .iter()
-                .any(|binding| key_matches(binding, key))
+            && unbound(key, &self.config.ui.send_key, &self.config.ui.newline_keys)
         {
             return self.undo_rewind();
         }

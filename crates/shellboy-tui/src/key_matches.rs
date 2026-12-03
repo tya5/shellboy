@@ -46,3 +46,8 @@ pub fn key_matches(binding: &str, key: KeyEvent) -> bool {
     };
     actual == code && key.modifiers == modifiers
 }
+
+/// Fixed UI shortcuts yield to configured send and newline bindings.
+pub fn unbound(key: KeyEvent, send: &str, newline: &[String]) -> bool {
+    !key_matches(send, key) && !newline.iter().any(|binding| key_matches(binding, key))
+}

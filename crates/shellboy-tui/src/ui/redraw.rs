@@ -30,16 +30,6 @@ fn history_paint(state: &UiState) -> Option<HistoryPaint> {
     })
 }
 
-pub(super) fn binding_available(config: &Config) -> bool {
-    let key = KeyEvent::new(KeyCode::Char('l'), KeyModifiers::CONTROL);
-    !key_matches(&config.ui.send_key, key)
-        && !config
-            .ui
-            .newline_keys
-            .iter()
-            .any(|binding| key_matches(binding, key))
-}
-
 impl UiState {
     fn overlay_presence(&self) -> u16 {
         [
@@ -60,7 +50,13 @@ impl UiState {
     }
 
     pub(super) fn request_full_redraw(&mut self, key: KeyEvent) -> bool {
-        if !key_matches("Ctrl+L", key) || !binding_available(&self.config) {
+        if !key_matches("Ctrl+L", key)
+            || !shellboy_tui::key_matches::unbound(
+                key,
+                &self.config.ui.send_key,
+                &self.config.ui.newline_keys,
+            )
+        {
             return false;
         }
         self.full_redraw_requested = true;

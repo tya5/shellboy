@@ -899,16 +899,6 @@ pub(super) fn draw(
     }
     frame.render_widget(Paragraph::new(lines), area);
 }
-/// Alt+W folds the section unless the user bound it to send or newline.
-pub(super) fn section_key_available(config: &crate::config::Config) -> bool {
-    let key = KeyEvent::new(KeyCode::Char('w'), KeyModifiers::ALT);
-    !super::key_matches(&config.ui.send_key, key)
-        && !config
-            .ui
-            .newline_keys
-            .iter()
-            .any(|binding| super::key_matches(binding, key))
-}
 impl UiState {
     /// Fold or unfold the owned-work body. Remembered for this UI process.
     pub(super) fn toggle_live_work_section(&mut self) {

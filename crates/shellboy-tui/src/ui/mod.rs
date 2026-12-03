@@ -5197,7 +5197,7 @@ fn unquote(value: &str) -> &str {
         .or_else(|| value.strip_prefix('\'').and_then(|v| v.strip_suffix('\'')))
         .unwrap_or(value)
 }
-pub use shellboy_tui::key_matches::key_matches;
+use shellboy_tui::key_matches::key_matches;
 
 /// Display representation and byte cursor; folded text remains intact in DraftSnapshot.
 pub fn draft_display(draft: &DraftSnapshot) -> (String, usize) {
