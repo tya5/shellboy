@@ -61,10 +61,12 @@ impl ReplyTarget {
     }
 
     pub fn caption(&self, language: UiLanguage) -> String {
-        let text =
-            crate::presentation::sanitize_plain(&format!("{}: {}", self.sender, self.excerpt), 0)
-                .0
-                .replace(['\n', '\r'], " ");
+        let text = shellboy_protocol::plain_text::sanitize_plain(
+            &format!("{}: {}", self.sender, self.excerpt),
+            0,
+        )
+        .0
+        .replace(['\n', '\r'], " ");
         match language {
             UiLanguage::Ja => format!("返信先 {text}"),
             UiLanguage::En => format!("Replying to {text}"),

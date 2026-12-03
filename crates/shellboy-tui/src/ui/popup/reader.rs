@@ -55,7 +55,7 @@ impl Reader {
         text: &str,
     ) -> u16 {
         self.render_lines(budget, frame, area, requested, || {
-            crate::presentation::sanitize_plain(text, 0)
+            shellboy_protocol::plain_text::sanitize_plain(text, 0)
                 .0
                 .lines()
                 .map(|line| Line::from(line.to_owned()))
@@ -142,7 +142,7 @@ fn copy_viewport(frame: &mut Frame<'_>, area: Rect, raster: &Buffer) {
 }
 pub fn prepared_owned(mut lines: Vec<Line<'_>>) -> Paragraph<'_> {
     for line in &mut lines {
-        crate::presentation::expand_tabs(line);
+        shellboy_tui::presentation::expand_tabs(line);
     }
     Paragraph::new(lines).wrap(Wrap { trim: false })
 }
