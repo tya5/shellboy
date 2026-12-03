@@ -1201,7 +1201,7 @@ impl UiState {
     ) {
         let language = self.config.ui.language;
         if let UiUpdate::ProgramStatus(snapshot) = update {
-            if self.config.ui.program_status == crate::config::ProgramStatus::Off {
+            if !crate::tui_host::program_status_enabled(&self.config) {
                 return;
             }
             if snapshot.selected == self.view().thread_id {

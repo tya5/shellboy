@@ -35,6 +35,10 @@ impl Host for Native {
     type Config = crate::config::Config;
     type Error = ApiError;
 
+    fn program_status_enabled(config: &Self::Config) -> bool {
+        config.ui.program_status != crate::config::ProgramStatus::Off
+    }
+
     fn model_defaults(config: &Self::Config) -> ModelDefaults {
         let config = config.current();
         let effort = config
@@ -126,6 +130,10 @@ pub(crate) fn ask_slash(argument: &str) -> Result<Command, String> {
 
 pub(crate) fn scheduled_work_slash(text: &str) -> Result<Command, String> {
     Native::scheduled_work_slash(text)
+}
+
+pub(crate) fn program_status_enabled(config: &crate::config::Config) -> bool {
+    Native::program_status_enabled(config)
 }
 
 pub(crate) fn model_defaults(config: &crate::config::Config) -> ModelDefaults {
