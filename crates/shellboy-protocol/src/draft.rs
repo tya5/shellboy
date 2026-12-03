@@ -90,3 +90,39 @@ pub struct ViewAnchor {
 pub enum DraftAnchorRefusal {
     CursorExpired,
 }
+
+use crate::{command_args::DraftListKind, record, thread_reply::RecordPage};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+record!(DraftListFilters { thread_id: Option<String>, kind: DraftListKind });
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum DraftRecord {
+    Cancelled {
+        draft_id: String,
+        source_message_id: Option<String>,
+    },
+    Unconfirmed {
+        draft_id: String,
+        excerpt: String,
+    },
+    Submitted {
+        draft_id: String,
+        thread_id: String,
+        operation_id: String,
+        source_draft_id: String,
+        source_revision: u64,
+        message_id: String,
+    },
+}
+pub type DraftListPage = RecordPage<DraftRecord, DraftListFilters>;
+record!(DraftState {
+    selection_revision: u64,
+    draft: Option<DraftSnapshot>,
+    view: Option<DraftView>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] record: Option<DraftRecord>,
+});
+record!(DraftView {
+    anchor: ViewAnchor,
+    follow_tail: bool
+});

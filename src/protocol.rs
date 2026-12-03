@@ -588,39 +588,10 @@ record!(DraftImageAttachment {
     path: std::path::PathBuf
 });
 
-record!(DraftListFilters { thread_id: Option<String>, kind: DraftListKind });
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum DraftRecord {
-    Cancelled {
-        draft_id: String,
-        source_message_id: Option<String>,
-    },
-    Unconfirmed {
-        draft_id: String,
-        excerpt: String,
-    },
-    Submitted {
-        draft_id: String,
-        thread_id: String,
-        operation_id: String,
-        source_draft_id: String,
-        source_revision: u64,
-        message_id: String,
-    },
-}
-pub type DraftListPage = RecordPage<DraftRecord, DraftListFilters>;
-record!(DraftState {
-    selection_revision: u64,
-    draft: Option<crate::shared::draft::DraftSnapshot>,
-    view: Option<DraftView>,
-    #[serde(default, skip_serializing_if = "Option::is_none")] record: Option<DraftRecord>,
-});
-record!(DraftView {
-    anchor: crate::shared::draft::ViewAnchor,
-    follow_tail: bool
-});
 use shellboy_protocol::draft::DraftAnchorRefusal;
+pub use shellboy_protocol::draft::{
+    DraftListFilters, DraftListPage, DraftRecord, DraftState, DraftView,
+};
 record!(DraftSaveResult {
     accepted: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -683,27 +654,7 @@ pub struct Page<T> {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_cursor: Option<String>,
 }
-/// A resumable owner record list. Readers own selection and cursor issuance;
-/// this envelope owns the public page fields.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct RecordPage<T, F> {
-    pub items: Vec<T>,
-    pub limit: u32,
-    pub filters: F,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub next_cursor: Option<String>,
-}
-impl<T, F> RecordPage<T, F> {
-    pub(crate) fn new(limit: u32, filters: F, items: Vec<T>, next_cursor: Option<String>) -> Self {
-        Self {
-            items,
-            limit,
-            filters,
-            next_cursor,
-        }
-    }
-}
-
+pub use shellboy_protocol::thread_reply::RecordPage;
 record!(MessageListFilters {
     #[serde(default, skip_serializing_if = "Option::is_none")] reply_state: Option<MessageListReplyState>,
     #[serde(skip_serializing_if = "Option::is_none")] owed_by_thread_id: Option<String>,

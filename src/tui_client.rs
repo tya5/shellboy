@@ -7,7 +7,7 @@ use crate::{
     protocol::ApiError,
     shared::content_filter::ContentFilterFacts,
     tui_client_operations as client_operations,
-    tui_runner::run_client,
+    tui_runner::{ClientExit, run_client},
 };
 use shellboy_tui::action_channel::COMMAND_CAPACITY;
 use shellboy_tui::{ui_update::UiUpdate, update_delivery::BufferedUpdates};
@@ -67,6 +67,17 @@ pub async fn run_attached(
         None,
     ))
     .await
+    .map_err(client_error)
+}
+
+pub(crate) fn client_error(error: ClientExit<ApiError>) -> ApiError {
+    match error {
+        ClientExit::Native(error) => error,
+        ClientExit::Forced(message) => {
+            ApiError::new(crate::protocol::ErrorCode::InvalidState, message)
+                .details(serde_json::json!({"forced_shutdown": true}))
+        }
+    }
 }
 
 async fn checked_storage<T>(
