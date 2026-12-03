@@ -31,6 +31,14 @@ pub trait Host {
 
     fn keyboard(config: &Self::Config) -> (&str, &[String]);
 
+    fn draft_bytes(config: &Self::Config) -> u64;
+    fn body_cache_bytes(config: &Self::Config) -> u64;
+    fn layout_cache_bytes(config: &Self::Config) -> u64;
+    fn clean_redraw(config: &Self::Config) -> bool;
+    fn max_fps(config: &Self::Config) -> u32;
+    fn motion_enabled(config: &Self::Config) -> bool;
+    fn bell_enabled(config: &Self::Config) -> bool;
+
     fn program_status_enabled(config: &Self::Config) -> bool;
     fn program_status_forced(config: &Self::Config) -> bool;
     fn welcome_setup(

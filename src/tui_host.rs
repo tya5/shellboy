@@ -66,6 +66,34 @@ impl Host for Native {
         (&config.ui.send_key, &config.ui.newline_keys)
     }
 
+    fn draft_bytes(config: &Self::Config) -> u64 {
+        config.limits.draft_bytes
+    }
+
+    fn body_cache_bytes(config: &Self::Config) -> u64 {
+        config.cache.body_bytes
+    }
+
+    fn layout_cache_bytes(config: &Self::Config) -> u64 {
+        config.cache.layout_bytes
+    }
+
+    fn clean_redraw(config: &Self::Config) -> bool {
+        config.ui.clean_redraw
+    }
+
+    fn max_fps(config: &Self::Config) -> u32 {
+        config.ui.max_fps
+    }
+
+    fn motion_enabled(config: &Self::Config) -> bool {
+        config.ui.motion == shellboy_protocol::startup::MotionMode::On
+    }
+
+    fn bell_enabled(config: &Self::Config) -> bool {
+        config.ui.bell
+    }
+
     fn program_status_enabled(config: &Self::Config) -> bool {
         config.ui.program_status != crate::config::ProgramStatus::Off
     }
@@ -200,6 +228,34 @@ pub(crate) fn scheduled_work_slash(text: &str) -> Result<Command, String> {
 
 pub(crate) fn keyboard(config: &crate::config::Config) -> (&str, &[String]) {
     Native::keyboard(config)
+}
+
+pub(crate) fn draft_bytes(config: &crate::config::Config) -> u64 {
+    Native::draft_bytes(config)
+}
+
+pub(crate) fn body_cache_bytes(config: &crate::config::Config) -> u64 {
+    Native::body_cache_bytes(config)
+}
+
+pub(crate) fn layout_cache_bytes(config: &crate::config::Config) -> u64 {
+    Native::layout_cache_bytes(config)
+}
+
+pub(crate) fn clean_redraw(config: &crate::config::Config) -> bool {
+    Native::clean_redraw(config)
+}
+
+pub(crate) fn max_fps(config: &crate::config::Config) -> u32 {
+    Native::max_fps(config)
+}
+
+pub(crate) fn motion_enabled(config: &crate::config::Config) -> bool {
+    Native::motion_enabled(config)
+}
+
+pub(crate) fn bell_enabled(config: &crate::config::Config) -> bool {
+    Native::bell_enabled(config)
 }
 
 pub(crate) fn program_status_enabled(config: &crate::config::Config) -> bool {
