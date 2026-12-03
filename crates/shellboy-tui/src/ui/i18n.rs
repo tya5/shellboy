@@ -148,8 +148,8 @@ mod tests {
 }
 
 /// Use on synthetic UI-only fixtures, not on cells containing user/model text.
-#[cfg(test)]
-pub(super) fn assert_invariant_ui_symbols(buffer: &ratatui::buffer::Buffer, policy: Option<u8>) {
+#[cfg(any(test, feature = "width-test-support"))]
+pub fn assert_invariant_ui_symbols(buffer: &ratatui::buffer::Buffer, policy: Option<u8>) {
     use unicode_width::UnicodeWidthChar;
     // Only the five pre-#139 Markdown alert icons are accepted, and only
     // under the measured-narrow policy. The renderer checks their real width.
