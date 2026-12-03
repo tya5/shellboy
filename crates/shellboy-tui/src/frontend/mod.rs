@@ -28,7 +28,6 @@ mod compaction_markers;
 pub(crate) mod copying;
 #[cfg(test)]
 use crate::thread_header as header;
-mod draft_images;
 mod draft_saver;
 mod history_reader;
 use crate::tui_host::presentation_work;
@@ -788,7 +787,7 @@ pub(crate) async fn run_client(
         mut pending,
         batch: mut receipt_batch,
     } = startup.unwrap_or_default();
-    let mut images = draft_images::DraftImages::default();
+    let mut images = shellboy_tui::draft_images::DraftImages::default();
     let (background_tx, mut background_rx) = mpsc::channel(32);
     let mut workers = JoinSet::new();
     let mut send_workers = JoinSet::new();
@@ -848,7 +847,9 @@ pub(crate) async fn run_client(
         while !compose_disconnected.load(Ordering::Acquire)
             && let Some((draft, attachment)) = images.next_release()
         {
-            if let Err(error) = draft_images::release(&selected, &draft, attachment).await {
+            if let Err(error) =
+                crate::tui_draft_image_transport::release(&selected, &draft, attachment).await
+            {
                 status(&updates, None, error).await;
             }
         }
@@ -2439,7 +2440,7 @@ pub(crate) async fn run_client(
                             let result = async {
                                 let pixels = clipboard.capture(timeout, cancel).await?;
                                 let png = presentation_work(move || pixels.encode_png()).await??;
-                                draft_images::upload(&crate::tui_host::SelectedOwner::new(&data_dir, &instance), &draft_id, png).await
+                                crate::tui_draft_image_transport::upload(&crate::tui_host::SelectedOwner::new(&data_dir, &instance), &draft_id, png).await
                             }
                             .await.map_err(|error| image_acquisition_error(error, language));
                             {
@@ -3588,7 +3589,7 @@ fn reconcile_compose<'a>(
     updates: &'a BufferedUpdates,
     compose_unknown: &'a mut HashMap<String, UnknownCompose>,
     known_submissions: &'a mut HashMap<String, Vec<shellboy_tui::queue_model::KnownSubmission>>,
-    images: &'a mut draft_images::DraftImages,
+    images: &'a mut shellboy_tui::draft_images::DraftImages,
     selection: &'a mut selection::Selection,
     dirty_threads: &'a mut HashSet<String>,
 ) -> Pin<Box<impl Future<Output = Result<(), ApiError>> + Send + 'a>> {
@@ -3797,7 +3798,7 @@ async fn submit_announced(
     result
 }
 
-async fn compose_call<T: serde::de::DeserializeOwned>(
+pub(crate) async fn compose_call<T: serde::de::DeserializeOwned>(
     owner: &crate::tui_host::SelectedOwner<'_>,
     command: Command,
     operation: Option<String>,

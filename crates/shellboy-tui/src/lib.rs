@@ -128,3 +128,6 @@ pub mod context_bar;
 pub mod startup_paint;
 
 pub mod ui_update;
+
+#[path = "frontend/draft_images.rs"]
+pub mod draft_images;

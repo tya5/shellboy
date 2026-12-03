@@ -1,16 +1,12 @@
 //! Local image identities; managed pins remain with the owner.
-use super::{ApiError, Command, UiAttachment};
-use crate::protocol::{
-    DRAFT_IMAGE_CHUNK_BYTES, DraftImageAction, DraftImageArgs, DraftImageResult, ErrorCode,
-};
-use base64::{Engine, engine::general_purpose::STANDARD};
+use shellboy_protocol::draft::UiAttachment;
 use std::collections::{HashMap, HashSet};
 struct Image {
     revision: u64,
     adopted: bool,
 }
 #[derive(Default)]
-pub(super) struct DraftImages {
+pub struct DraftImages {
     images: HashMap<(String, String), Image>,
     pending: HashMap<u64, (String, Option<String>)>,
     next_ticket: u64,
@@ -18,7 +14,7 @@ pub(super) struct DraftImages {
     releases: Vec<(String, String)>,
 }
 impl DraftImages {
-    pub(super) fn associate(&mut self, draft: &str, thread: &str) {
+    pub fn associate(&mut self, draft: &str, thread: &str) {
         // Once a draft targets a Thread, committed owner writes own disposal.
         self.images.retain(|(owner, _), _| owner != draft);
         for (owner, target) in self.pending.values_mut() {
@@ -27,7 +23,7 @@ impl DraftImages {
             }
         }
     }
-    pub(super) fn begin_image(&mut self, draft: &str, thread: Option<&str>) -> u64 {
+    pub fn begin_image(&mut self, draft: &str, thread: Option<&str>) -> u64 {
         self.next_ticket = self.next_ticket.wrapping_add(1);
         self.pending.insert(
             self.next_ticket,
@@ -38,12 +34,12 @@ impl DraftImages {
         }
         self.next_ticket
     }
-    pub(super) fn accept_image(&mut self, ticket: u64) -> Option<bool> {
+    pub fn accept_image(&mut self, ticket: u64) -> Option<bool> {
         self.pending
             .remove(&ticket)
             .map(|(_, thread)| thread.is_none())
     }
-    pub(super) fn forget_threads(&mut self, deleted: &HashSet<String>) {
+    pub fn forget_threads(&mut self, deleted: &HashSet<String>) {
         let drafts: HashSet<_> = self
             .pending
             .values()
@@ -63,7 +59,7 @@ impl DraftImages {
         });
         self.pending.retain(|_, (draft, _)| !drafts.contains(draft));
     }
-    pub(super) fn begin_send(&mut self, draft: &str, attachments: &[UiAttachment]) {
+    pub fn begin_send(&mut self, draft: &str, attachments: &[UiAttachment]) {
         for attachment in attachments {
             let key = (draft.to_owned(), attachment.id.clone());
             if self.images.contains_key(&key) {
@@ -71,7 +67,7 @@ impl DraftImages {
             }
         }
     }
-    pub(super) fn end_send(&mut self, draft: &str, attachments: &HashSet<String>) {
+    pub fn end_send(&mut self, draft: &str, attachments: &HashSet<String>) {
         for id in attachments {
             let key = (draft.to_owned(), id.clone());
             if let Some(count) = self.send_references.get_mut(&key) {
@@ -82,14 +78,14 @@ impl DraftImages {
             }
         }
     }
-    pub(super) fn next_release(&mut self) -> Option<(String, String)> {
+    pub fn next_release(&mut self) -> Option<(String, String)> {
         let available = self
             .releases
             .iter()
             .position(|key| !self.send_references.contains_key(key))?;
         Some(self.releases.swap_remove(available))
     }
-    pub(super) fn insert(&mut self, draft: String, revision: u64, attachment_id: String) {
+    pub fn insert(&mut self, draft: String, revision: u64, attachment_id: String) {
         self.images.insert(
             (draft, attachment_id),
             Image {
@@ -98,14 +94,14 @@ impl DraftImages {
             },
         );
     }
-    pub(super) fn reject(&mut self, draft: String, attachment_id: String) {
+    pub fn reject(&mut self, draft: String, attachment_id: String) {
         self.releases.push((draft, attachment_id));
     }
-    pub(super) fn sent(&mut self, draft: &str, attachments: &HashSet<String>) {
+    pub fn sent(&mut self, draft: &str, attachments: &HashSet<String>) {
         self.images
             .retain(|(owner, id), _| owner != draft || !attachments.contains(id));
     }
-    pub(super) fn decision(&mut self, draft: String, attachment: String, accepted: bool) {
+    pub fn decision(&mut self, draft: String, attachment: String, accepted: bool) {
         let key = (draft, attachment);
         if accepted {
             if let Some(image) = self.images.get_mut(&key) {
@@ -116,7 +112,7 @@ impl DraftImages {
             self.releases.push(key);
         }
     }
-    pub(super) fn release(&mut self, draft: &str, revision: u64, selected: &HashSet<String>) {
+    pub fn release(&mut self, draft: &str, revision: u64, selected: &HashSet<String>) {
         self.images.retain(|key, image| {
             if key.0 != draft
                 || !image.adopted
@@ -129,86 +125,6 @@ impl DraftImages {
             false
         });
     }
-}
-
-async fn call(
-    owner: &crate::tui_host::SelectedOwner<'_>,
-    draft: &str,
-    action: DraftImageAction,
-) -> Result<DraftImageResult, ApiError> {
-    super::compose_call(
-        owner,
-        Command::DraftImage(DraftImageArgs {
-            instance_id: owner.instance.to_owned(),
-            draft_id: draft.to_owned(),
-            action,
-        }),
-        None,
-    )
-    .await
-}
-
-pub(super) async fn upload(
-    owner: &crate::tui_host::SelectedOwner<'_>,
-    draft: &str,
-    bytes: Vec<u8>,
-) -> Result<UiAttachment, ApiError> {
-    let invalid_reply =
-        || ApiError::new(ErrorCode::ProtocolMismatch, "Invalid draft image response");
-    let DraftImageResult::Begun { upload_id } = call(
-        owner,
-        draft,
-        DraftImageAction::Begin {
-            encoded_bytes: bytes.len() as u64,
-        },
-    )
-    .await?
-    else {
-        return Err(invalid_reply());
-    };
-    let mut offset = 0;
-    for chunk in bytes.chunks(DRAFT_IMAGE_CHUNK_BYTES) {
-        let reply = call(
-            owner,
-            draft,
-            DraftImageAction::Append {
-                upload_id: upload_id.clone(),
-                offset,
-                base64: STANDARD.encode(chunk),
-            },
-        )
-        .await?;
-        offset += chunk.len() as u64;
-        if reply
-            != (DraftImageResult::Appended {
-                received_bytes: offset,
-            })
-        {
-            return Err(invalid_reply());
-        }
-    }
-    let DraftImageResult::Committed { attachment } =
-        call(owner, draft, DraftImageAction::Commit { upload_id }).await?
-    else {
-        return Err(invalid_reply());
-    };
-    Ok(UiAttachment {
-        id: attachment.id,
-        path: attachment.path,
-        kind: "image".into(),
-        state: "ready".into(),
-        position: None,
-    })
-}
-
-pub(super) async fn release(
-    owner: &crate::tui_host::SelectedOwner<'_>,
-    draft: &str,
-    attachment_id: String,
-) -> Result<(), ApiError> {
-    call(owner, draft, DraftImageAction::Release { attachment_id })
-        .await
-        .map(|_| ())
 }
 
 #[cfg(test)]
