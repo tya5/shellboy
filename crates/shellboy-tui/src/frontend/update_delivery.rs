@@ -1,7 +1,7 @@
 //! Core shutdown error policy and owner-backed outbox witnesses.
 use super::*;
 #[cfg(test)]
-use shellboy_tui::pending_updates::{CRITICAL_LIMIT, MAIN_RESERVE, WORKER_LIMIT};
+use shellboy_tui::pending_updates::{CRITICAL_LIMIT, WORKER_LIMIT};
 pub(super) async fn finish(
     updates: &BufferedUpdates<ApiError, ContentFilterFacts>,
     actions: &mut shellboy_tui::action_channel::ActionReceiver<
@@ -415,98 +415,6 @@ mod tests {
         .unwrap();
         task.await.unwrap().unwrap();
         assert!(!out.pending());
-    }
-    #[tokio::test]
-    async fn reserved_batch_continuation_keeps_fifo_and_worker_permit_until_ui_resumes() {
-        let (tx, rx) = std::sync::mpsc::sync_channel::<TestUpdate>(1);
-        tx.send(UiUpdate::RecoveryBell).unwrap();
-        let out = BufferedUpdates::new(tx);
-        let worker = out.worker();
-        for n in 0..WORKER_LIMIT {
-            assert!(worker.defer(critical(n as u64)).is_none());
-        }
-        let receipt_delivery::Startup {
-            mut pending,
-            mut batch,
-        } = receipt_startup();
-        batch.drain(&mut pending, &out);
-        assert!(batch.active());
-        let slots = Arc::new(Semaphore::new(1));
-        let permit = slots.clone().acquire_owned().await.unwrap();
-        let task = tokio::spawn(async move {
-            let _permit = permit;
-            update(&worker, critical(9999)).await;
-        });
-        tokio::task::yield_now().await;
-        assert_eq!(slots.available_permits(), 0);
-        for _ in 0..10 {
-            batch.drain(&mut pending, &out);
-        }
-        assert_eq!(
-            pending.len(),
-            shellboy_tui::queue_model::BATCH_LIMIT - MAIN_RESERVE
-        );
-        rx.try_recv().unwrap();
-        let mut older = 0;
-        let mut revisions = Vec::new();
-        let mut worker_finished = false;
-        crate::test_watchdog::watchdog(
-            "reserved batch continuation keeps fifo and worker permit until ui resumes",
-            async {
-                loop {
-                    batch.drain(&mut pending, &out);
-                    out.flush();
-                    while let Ok(value) = rx.try_recv() {
-                        match value {
-                            UiUpdate::ThreadDeletion {
-                                request_id: 9999, ..
-                            } => worker_finished = true,
-                            UiUpdate::ThreadDeletion { request_id, .. } => {
-                                assert_eq!(request_id, older);
-                                older += 1;
-                            }
-                            UiUpdate::Receipt { revision, .. } => {
-                                assert_eq!(older, WORKER_LIMIT as u64);
-                                revisions.push(revision);
-                            }
-                            _ => panic!("unexpected result"),
-                        }
-                    }
-                    if !batch.active() && !out.pending() && worker_finished {
-                        break;
-                    }
-                    tokio::task::yield_now().await;
-                }
-            },
-        )
-        .await
-        .unwrap();
-        task.await.unwrap();
-        assert_eq!(slots.available_permits(), 1);
-        assert!(pending.is_empty());
-        assert_eq!(
-            revisions,
-            (0..shellboy_tui::queue_model::BATCH_LIMIT as u64).collect::<Vec<_>>()
-        );
-    }
-    #[test]
-    fn disconnect_releases_the_bounded_batch_and_outbox() {
-        let (tx, rx) = std::sync::mpsc::sync_channel::<TestUpdate>(1);
-        tx.send(UiUpdate::RecoveryBell).unwrap();
-        let out = BufferedUpdates::new(tx);
-        for n in 0..CRITICAL_LIMIT {
-            assert!(out.defer(critical(n as u64)).is_none());
-        }
-        let receipt_delivery::Startup {
-            mut pending,
-            mut batch,
-        } = receipt_startup();
-        drop(rx);
-        out.flush();
-        batch.drain(&mut pending, &out);
-        assert!(out.closed());
-        assert!(!out.pending());
-        assert!(!batch.active());
     }
 }
 

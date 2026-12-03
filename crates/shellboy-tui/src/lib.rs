@@ -153,3 +153,10 @@ pub mod welcome;
 
 /// Reactive UI and terminal loop for the binary composition.
 pub mod ui;
+
+#[cfg(test)]
+#[path = "frontend/receipt_schedule_tests.rs"]
+mod receipt_schedule_tests;
+#[cfg(test)]
+#[path = "../../../tests/support/deadline.rs"]
+mod test_deadline;
