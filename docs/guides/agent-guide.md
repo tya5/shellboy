@@ -200,7 +200,7 @@ or remove temporary guidance, ask first and use the
 `changed_by` records who made the change; it does not verify user consent.
 
 A launcher can supply instruction files and Docs folders for its owner's run.
-`status` shows these launch inputs; `layer list` and `docs source list` mark
+Owner-wide `status` counts launch instruction files and lists launch Docs folders; `layer list` and `docs source list` mark
 the corresponding entries as launch-provided and read-only. Do not try to edit
 them with `config set`, `layer`, or `docs source`; they change only on owner
 restart with different flags. Use persisted layers or Docs registrations for

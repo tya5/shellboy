@@ -8301,14 +8301,32 @@
           },
           "type": "array"
         },
-        "instructions": {
-          "items": true,
-          "type": "array"
+        "instruction_count": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "required": [
-        "instructions",
+        "instruction_count",
         "docs_sources"
+      ],
+      "type": "object"
+    },
+    "LaunchInstructionWarningSummary": {
+      "properties": {
+        "count": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "layer_list": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "count",
+        "layer_list"
       ],
       "type": "object"
     },
@@ -19401,6 +19419,16 @@
           "type": [
             "string",
             "null"
+          ]
+        },
+        "launch_instruction_warnings": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/LaunchInstructionWarningSummary"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "message": {

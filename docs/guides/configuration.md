@@ -1057,7 +1057,8 @@ failures are not inferred to be output-limit errors.
 
 The process starting an owner can pass `serve --instructions FILE` and
 `--docs-source NAME=PATH` for that run. Neither declaration is a setting or a
-persisted registration. Owner-wide `status` reports them under `launch_inputs`;
+persisted registration. Under `launch_inputs`, owner-wide `status` counts
+launch instruction files and lists launch Docs folders;
 `layer list` and `docs source list` show them as launch-provided and read-only.
 Restart the owner with different flags to change them. See
 [terminal-free owner startup](cli-reference.md#terminal-free-owner-startup-5).

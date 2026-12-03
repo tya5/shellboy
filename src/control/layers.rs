@@ -170,10 +170,6 @@ impl Stage {
     }
 }
 
-pub(super) fn launch_declaration(layer: &Layer) -> Value {
-    Stage::Launch.declaration(layer, None)
-}
-
 type Anchor = (Stage, i64, String, String);
 
 struct PointRead {

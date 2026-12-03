@@ -1315,10 +1315,17 @@ impl Control {
                         let mut effects = self.store.execute(request, origin).await?;
                         effects.result["ipc_admission"] = json!(self.ipc_refusals.snapshot());
                         if !self.launch.layers.is_empty() || !self.launch.docs.is_empty() {
-                            effects.result["launch_inputs"] = json!({
-                                "instructions": self.launch.layers.iter().map(layers::launch_declaration).collect::<Vec<_>>(),
-                                "docs_sources": self.launch.docs.iter().cloned().map(|row| crate::docs::registry::entry(row, true)).collect::<Vec<_>>(),
-                            });
+                            effects.result["launch_inputs"] =
+                                json!(crate::status::LaunchInputStatus {
+                                    instruction_count: self.launch.layers.len(),
+                                    docs_sources: self
+                                        .launch
+                                        .docs
+                                        .iter()
+                                        .cloned()
+                                        .map(|row| crate::docs::registry::entry(row, true))
+                                        .collect(),
+                                });
                         }
                         if let Some(notices) = self.config_move_notices(disconnected).await {
                             for (field, notice) in notices {

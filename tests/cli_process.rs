@@ -2830,10 +2830,8 @@ async fn launch_inputs_are_read_only_and_disappear_on_restart() {
         .await;
         let status = ok(root, &data, &["status"]).await;
         assert_eq!(status["instance_id"], ready["instance_id"]);
-        assert_eq!(
-            status["launch_inputs"]["instructions"][0]["source"]["path"],
-            json!(file)
-        );
+        assert_eq!(status["launch_inputs"]["instruction_count"], 2);
+        assert!(status["launch_inputs"].get("instructions").is_none());
         assert_eq!(status["launch_inputs"]["docs_sources"][0]["name"], "temp");
         ok(root, &data, &[
             "layer", "add", "--global", "--id", "ordinary", "--owner", "launch",
@@ -2864,14 +2862,22 @@ async fn launch_inputs_are_read_only_and_disappear_on_restart() {
         assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
         call.reply.send((200, crate::runtime_features::answer("done"))).unwrap();
         let details = ok(root, &data, &["thread", "get", "--thread", thread]).await;
-        let extra = &details["instruction_sources"]["extra"];
-        assert_eq!(extra[1]["path"], json!(file));
-        assert_eq!(extra[1]["launch_provided"], true);
-        assert_eq!(extra[2]["owner"], "launch");
-        assert!(extra[2].get("launch_provided").is_none());
-        assert_eq!(details["instruction_warnings"][0]["path"], json!(missing));
-        assert_eq!(details["instruction_warnings"][0]["reason"], "not_found");
-        assert_eq!(details["instruction_warnings"][0]["launch_provided"], true);
+        let extra = details["instruction_sources"]["extra"].as_array().unwrap();
+        let launch_file = extra.iter().find(|entry| entry["path"] == json!(file)).unwrap();
+        assert_eq!(launch_file["launch_provided"], true);
+        let ordinary_file = extra.iter().find(|entry| entry["path"] == json!(ordinary)).unwrap();
+        assert_eq!(ordinary_file["owner"], "launch");
+        assert!(ordinary_file.get("launch_provided").is_none());
+        let warning = details["instruction_warnings"].as_array().unwrap().iter()
+            .find(|warning| warning["path"] == json!(missing)).unwrap();
+        assert_eq!(warning["reason"], "not_found");
+        assert_eq!(warning["launch_provided"], true);
+        let status = ok(root, &data, &["status", "--all"]).await;
+        let run = status["items"].as_array().unwrap().iter()
+            .find(|item| item["kind"] == "run" && item["thread_id"] == thread).unwrap();
+        assert_eq!(run["launch_instruction_warnings"]["count"], 1);
+        assert_eq!(run["launch_instruction_warnings"]["layer_list"], "shellboy layer list --global");
+        assert!(run.get("instruction_warnings").is_none());
         let (success, docs) = crate::docs_cli::docs(root, &data, &["source", "list"]).await;
         assert!(success, "{docs}");
         assert_eq!(docs["result"]["items"][0]["name"], "saved");
