@@ -1,12 +1,12 @@
 //! Bounded current-input reads and source-backed draft restoration.
 use super::*;
+#[cfg(test)]
+use crate::ui_action::UiAction;
+use crate::ui_update::UiUpdate;
 use shellboy_protocol::command_args::{
     DraftGetArgs, DraftListArgs, DraftListKind, DraftRestoreArgs,
 };
 use shellboy_protocol::draft::{DraftListPage, DraftRecord, DraftState};
-#[cfg(test)]
-use shellboy_tui::ui_action::UiAction;
-use shellboy_tui::ui_update::UiUpdate;
 use std::sync::atomic::{AtomicU64, Ordering};
 static READ_REVISION: AtomicU64 = AtomicU64::new(1);
 pub(crate) fn read_revision() -> u64 {
@@ -53,16 +53,13 @@ pub(super) fn submission_snapshot<H: Host>(
             "Submission snapshot does not match the sent draft; retain the original draft",
         ));
     }
-    H::validate_draft(
-        &snapshot,
-        shellboy_tui::host::DraftValidation::Positions(limit),
-    )?;
+    H::validate_draft(&snapshot, crate::host::DraftValidation::Positions(limit))?;
     Ok(snapshot)
 }
 const DRAFT_VIEW_LIMIT: u32 = 128;
 
 async fn draft_records<H: Host>(
-    owner: &shellboy_tui::selected_history::Owner<'_, H>,
+    owner: &crate::selected_history::Owner<'_, H>,
     thread_id: Option<String>,
     kind: DraftListKind,
 ) -> Result<Vec<DraftRecord>, H::Error> {
@@ -78,7 +75,7 @@ async fn draft_records<H: Host>(
 }
 
 pub(super) async fn exact_submission<H: Host>(
-    owner: &shellboy_tui::selected_history::Owner<'_, H>,
+    owner: &crate::selected_history::Owner<'_, H>,
     operation: &str,
     draft_id: &str,
     revision: u64,
@@ -121,11 +118,11 @@ pub(super) async fn exact_submission<H: Host>(
     }
 }
 pub(super) async fn archives<H: Host>(
-    owner: &shellboy_tui::selected_history::Owner<'_, H>,
+    owner: &crate::selected_history::Owner<'_, H>,
     language: UiLanguage,
     thread: Option<String>,
 ) -> Result<Vec<(String, String)>, H::Error> {
-    let separator = shellboy_tui::text_width::glyphs::separator();
+    let separator = crate::text_width::glyphs::separator();
     draft_records(owner, thread, DraftListKind::Restorable)
         .await?
         .into_iter()
@@ -161,7 +158,7 @@ pub(super) async fn archives<H: Host>(
         .collect()
 }
 pub(super) async fn restore_archive<H: Host>(
-    owner: &shellboy_tui::selected_history::Owner<'_, H>,
+    owner: &crate::selected_history::Owner<'_, H>,
     id: String,
 ) -> Result<DraftSnapshot, H::Error> {
     owner
@@ -169,13 +166,10 @@ pub(super) async fn restore_archive<H: Host>(
         .await
 }
 fn validate_restore<H: Host>(snapshot: &DraftSnapshot, limit: u64) -> Result<(), H::Error> {
-    H::validate_draft(
-        snapshot,
-        shellboy_tui::host::DraftValidation::Restore(limit),
-    )
+    H::validate_draft(snapshot, crate::host::DraftValidation::Restore(limit))
 }
 pub(super) async fn restore<H: Host>(
-    owner: &shellboy_tui::selected_history::Owner<'_, H>,
+    owner: &crate::selected_history::Owner<'_, H>,
     language: UiLanguage,
     updates: &dyn UpdateTarget<H::Error, H::ContentFilterFacts>,
     target: DraftRecoveryTarget,
@@ -238,7 +232,7 @@ fn append_restored<H: Host>(
         })
 }
 pub(super) async fn cancel<H: Host>(
-    owner: &shellboy_tui::selected_history::Owner<'_, H>,
+    owner: &crate::selected_history::Owner<'_, H>,
     language: UiLanguage,
     draft_bytes: u64,
     updates: &dyn UpdateTarget<H::Error, H::ContentFilterFacts>,
@@ -312,11 +306,11 @@ pub(super) async fn cancel<H: Host>(
             UiLanguage::En => cancelled_summary(outcome, count),
         })
         .collect::<Vec<_>>()
-        .join(shellboy_tui::text_width::glyphs::separator());
+        .join(crate::text_width::glyphs::separator());
     let message = if newly_cancelled == 0 {
         outcomes
     } else {
-        let separator = shellboy_tui::text_width::glyphs::separator();
+        let separator = crate::text_width::glyphs::separator();
         match language {
             UiLanguage::Ja => {
                 format!("{outcomes}{separator}/restore list に保存済み。編集中の入力は保持します")
@@ -453,7 +447,7 @@ mod tests {
         };
         assert!(append_restored::<Native>(&mut combined, first, 4096));
         let part = DraftSnapshot {
-            text: format!("前{}後", shellboy_tui::draft_editor::MARKER),
+            text: format!("前{}後", crate::draft_editor::MARKER),
             cursor: 9,
             attachments: vec![UiAttachment {
                 id: "attachment".into(),
@@ -480,7 +474,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn unknown_held_input_is_listed_cancelled_and_restored_in_receipt_order_across_restart() {
         use crate::app::DataOwner;
-        use shellboy_tui::ui::UiState;
+        use crate::ui::UiState;
         let root = tempfile::tempdir().unwrap();
         let config = root.path().join("config.toml");
         std::fs::write(&config, "").unwrap();
@@ -578,10 +572,7 @@ mod tests {
         };
         assert_eq!(
             snapshot.text,
-            format!(
-                "before{}after\n\nsecond",
-                shellboy_tui::draft_editor::MARKER
-            )
+            format!("before{}after\n\nsecond", crate::draft_editor::MARKER)
         );
         assert_eq!(snapshot.attachments.len(), 1);
         assert_eq!(snapshot.attachments[0].path, path);
@@ -589,10 +580,7 @@ mod tests {
         ui.apply(result);
         assert_eq!(
             ui.view().draft.text,
-            format!(
-                "before{}after\n\nsecond",
-                shellboy_tui::draft_editor::MARKER
-            )
+            format!("before{}after\n\nsecond", crate::draft_editor::MARKER)
         );
         let listed = archives(
             &selected_owner(&control),
@@ -663,7 +651,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             restored.text,
-            format!("before{}after", shellboy_tui::draft_editor::MARKER)
+            format!("before{}after", crate::draft_editor::MARKER)
         );
         assert_eq!(restored.attachments[0].position, Some(6));
         assert_eq!(
@@ -716,16 +704,16 @@ mod tests {
 #[cfg(test)]
 mod retention_tests {
     use super::*;
+    use crate::ui_update::ReceiptStatus;
     use rusqlite::params;
     use serde_json::json;
-    use shellboy_tui::ui_update::ReceiptStatus;
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn exact_owner_submission_outside_first_page_reconciles_matching_view() {
         use crate::protocol::{DraftListArgs, DraftListKind, DraftListPage, DraftRecord};
         use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
         let (root, owner, control, server) = crate::tui_runner::control_tests::fixture().await;
-        let mut ui = shellboy_tui::ui::UiState::<crate::tui_terminal::Native>::new(
+        let mut ui = crate::ui::UiState::<crate::tui_terminal::Native>::new(
             &crate::config::Config::default(),
             root.path().into(),
         );
@@ -947,7 +935,7 @@ mod retention_tests {
             .unwrap();
         assert_eq!(
             snapshot.text,
-            format!("before{}after", shellboy_tui::draft_editor::MARKER)
+            format!("before{}after", crate::draft_editor::MARKER)
         );
         assert_eq!(snapshot.attachments.len(), 1);
         assert_eq!(snapshot.attachments[0].position, Some("before".len()));

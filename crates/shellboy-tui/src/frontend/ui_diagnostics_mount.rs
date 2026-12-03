@@ -1,13 +1,13 @@
+use crate::i18n;
+use crate::ui_diagnostics::*;
+use crate::ui_update::UiUpdate;
 use shellboy_protocol::startup::UiLanguage;
-use shellboy_tui::i18n;
-use shellboy_tui::ui_diagnostics::*;
-use shellboy_tui::ui_update::UiUpdate;
 
 #[test]
 fn frontend_copy_and_settings_diagnostics_render_in_the_selected_language() {
+    use crate::text_width::{self, UnicodeWidthStr};
+    use crate::ui::{UiState, draw};
     use ratatui::{Terminal, backend::TestBackend};
-    use shellboy_tui::text_width::{self, UnicodeWidthStr};
-    use shellboy_tui::ui::{UiState, draw};
     for policy in [Some(1), Some(2), None] {
         text_width::set_terminal_width(policy);
         for width in [80, 120] {

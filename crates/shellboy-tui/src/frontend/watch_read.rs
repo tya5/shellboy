@@ -1,5 +1,5 @@
 //! Compose Watch display from independent bounded reads.
-use shellboy_tui::{
+use crate::{
     host::Host,
     live_work_model::{LiveWorkRow, LiveWorkSnapshot, LiveWorkTarget},
     watch::{PreparedWatchDetail, WatchDetail, WatchFacts, answer_label, parent_label, saved_age},
@@ -11,9 +11,9 @@ pub(super) fn prepare_native<H: Host>(
     evidence: &WatchFacts<H::Error>,
     language: shellboy_protocol::startup::UiLanguage,
 ) -> PreparedWatchDetail {
+    use crate::i18n::local;
+    use crate::watch::WatchReader;
     use shellboy_protocol::activity::ActivityPhase;
-    use shellboy_tui::i18n::local;
-    use shellboy_tui::watch::WatchReader;
     let observed_at = Instant::now();
     let now = chrono::Utc::now();
     let age = |value| saved_age(value, observed_at, now);
@@ -58,7 +58,7 @@ pub(super) fn prepare_native<H: Host>(
                     execution_id: s.execution_id.clone(),
                     turn_id: s.turn_id.clone(),
                 },
-                label: shellboy_tui::live_work_model::label(
+                label: crate::live_work_model::label(
                     s.command_excerpt.as_deref(),
                     if s.command_excerpt_truncated {
                         local!(
@@ -75,12 +75,9 @@ pub(super) fn prepare_native<H: Host>(
                     },
                 ),
                 state: s.state.clone(),
-                elapsed_base: shellboy_tui::live_work_model::age(s.started_at.as_deref(), now),
+                elapsed_base: crate::live_work_model::age(s.started_at.as_deref(), now),
                 started_at: s.started_at.clone(),
-                output_age_base: shellboy_tui::live_work_model::age(
-                    s.last_output_at.as_deref(),
-                    now,
-                ),
+                output_age_base: crate::live_work_model::age(s.last_output_at.as_deref(), now),
                 last_output_at: s.last_output_at.clone(),
                 wait_info: None,
             })

@@ -1,27 +1,24 @@
 //! Async TUI adapter. Files, clipboard, DB, and preparation never run on the UI.
-use crate::frontend::ClipboardBackend;
+use crate::admission;
 #[cfg(test)]
 use crate::frontend::ClipboardFuture;
-use crate::protocol::ApiError;
-use crate::shared::content_filter::ContentFilterFacts;
+use crate::history_items::ItemKey;
+use crate::history_node::UiNode;
+use crate::management_state::ManagementContext;
+use crate::thread_patch::ThreadDisplayTime;
+use crate::ui_action::UiAction;
+use crate::ui_action::{CommandSubmission, DraftRecoveryTarget};
+use crate::ui_diagnostics::CopyScope;
+use crate::ui_update::ReceiptStatus;
+use crate::watch::{self, BrowserMode, WatchPageInfo};
 #[cfg(test)]
 use crate::{control::Control, tui_host::selected_owner};
-use admission::{spawn_read, spawn_work};
-use shellboy_protocol::draft::{DraftSnapshot, UiAttachment, ViewAnchor};
-use shellboy_tui::admission;
-use shellboy_tui::history_items::ItemKey;
-use shellboy_tui::history_node::UiNode;
-use shellboy_tui::management_state::ManagementContext;
-use shellboy_tui::thread_patch::ThreadDisplayTime;
-use shellboy_tui::ui_action::UiAction;
-use shellboy_tui::ui_action::{CommandSubmission, DraftRecoveryTarget};
-use shellboy_tui::ui_diagnostics::CopyScope;
-use shellboy_tui::ui_update::ReceiptStatus;
-use shellboy_tui::watch::{self, BrowserMode, WatchPageInfo};
-use shellboy_tui::{
+use crate::{
     selection::ToolObservation,
     ui_update::{ThreadDeletionReply, UiUpdate},
 };
+use admission::{spawn_read, spawn_work};
+use shellboy_protocol::draft::{DraftSnapshot, UiAttachment, ViewAnchor};
 pub(crate) mod browser;
 #[cfg(test)]
 mod browser_read;
@@ -31,7 +28,6 @@ mod compaction_markers;
 use crate::thread_header as header;
 mod draft_saver;
 pub(crate) mod history_reader;
-use crate::tui_host::presentation_work;
 #[cfg(test)]
 async fn management_request(
     owner: crate::tui_host::SelectedOwner<'_>,
@@ -42,12 +38,11 @@ async fn management_request(
         .await
         .map(management::admission_fields::<Native>)
 }
-use crate::tui_terminal::Native;
-use shellboy_tui::host::{ComposeReceipt, DrainStage, Host, SendMilestone};
+use crate::host::{ComposeReceipt, DrainStage, Host, SendMilestone};
 #[cfg(test)]
 mod input_history;
-use shellboy_tui::inspection_external;
-use shellboy_tui::live_output;
+use crate::inspection_external;
+use crate::live_output;
 mod message_metadata;
 mod message_queue;
 #[cfg(test)]
@@ -65,11 +60,11 @@ mod snapshot;
 mod thread_deletion;
 mod update_delivery;
 mod view_read;
+use crate::pending_updates::{UpdateTarget, update};
+use crate::update_delivery::BufferedUpdates;
 use history_reader::{HistoryReader, Reply, WindowReply, WindowRequest};
-use shellboy_tui::pending_updates::{UpdateTarget, update};
-use shellboy_tui::update_delivery::BufferedUpdates;
 mod management;
-use shellboy_tui::management_state;
+use crate::management_state;
 #[cfg(test)]
 mod recovery;
 mod refresh;
@@ -83,17 +78,16 @@ mod notices;
 mod tools;
 #[cfg(test)]
 mod usage;
-use shellboy_tui::{
+use crate::{
     thread_patch::{limited_thread_titles, thread_display_times},
     watch_page,
 };
 mod watch_read;
 mod window_facts;
 
-use crate::tui_client_operations as client_operations;
+use crate::i18n;
+use crate::ui_diagnostics;
 use shellboy_protocol::startup::UiLanguage;
-use shellboy_tui::i18n;
-use shellboy_tui::ui_diagnostics;
 #[cfg(test)]
 mod ui_diagnostics_mount;
 #[cfg(test)]
@@ -101,11 +95,14 @@ use crate::{
     attachments::clipboard::{ClipboardPixels, CopyOutcome},
     config::CopyBackend,
 };
-use crate::{diagnostics::Diagnostics, protocol::*};
 use serde_json::Value;
 use shellboy_protocol::history_reply::HistoryBody;
 use shellboy_protocol::thread_reply::ThreadDetails;
 use shellboy_protocol::thread_reply::ThreadSummary;
+use shellboy_protocol::{
+    Command, DEFAULT_LIST_LIMIT, command_args::*, execution::*, states::*, thread_reply::Page,
+    wire_defaults::*,
+};
 use std::{
     collections::{HashMap, HashSet},
     future::Future,
@@ -230,9 +227,9 @@ struct ProgramStatusSession {
 }
 impl ProgramStatusSession {
     fn accept<E>(
-        result: Result<shellboy_tui::program_status::Snapshot, E>,
+        result: Result<crate::program_status::Snapshot, E>,
         dirty: &mut bool,
-    ) -> Option<shellboy_tui::program_status::Snapshot> {
+    ) -> Option<crate::program_status::Snapshot> {
         match result {
             Ok(snapshot) => Some(snapshot),
             Err(_) => {
@@ -267,16 +264,16 @@ enum UnknownCompose {
     },
 }
 
-type ActivityProjection<F = ContentFilterFacts> = shellboy_tui::activity_model::Projection<F>;
+type ActivityProjection<F> = crate::activity_model::Projection<F>;
 
-enum BackgroundResult<E = ApiError, F = ContentFilterFacts> {
+enum BackgroundResult<E, F> {
     DraftIndexPause(Result<Option<shellboy_protocol::states::PauseReason>, E>),
     ProgramStatus {
         epoch: u64,
-        result: Result<shellboy_tui::program_status::Snapshot, E>,
+        result: Result<crate::program_status::Snapshot, E>,
     },
     ViewFacts {
-        tickets: shellboy_tui::browser_schedule::Tickets,
+        tickets: crate::browser_schedule::Tickets,
         result: Result<Box<(view_read::Prepared<E>, u64)>, E>,
     },
     ThreadPage {
@@ -324,7 +321,7 @@ enum BackgroundResult<E = ApiError, F = ContentFilterFacts> {
     },
     SendStarted {
         thread: Option<String>,
-        submission: shellboy_tui::queue_model::KnownSubmission,
+        submission: crate::queue_model::KnownSubmission,
     },
     Sent {
         generation: u64,
@@ -336,7 +333,7 @@ enum BackgroundResult<E = ApiError, F = ContentFilterFacts> {
     },
     Image {
         ticket: u64,
-        pin: shellboy_tui::ui_action::ClipboardPastePin,
+        pin: crate::ui_action::ClipboardPastePin,
         draft_id: String,
         revision: u64,
         position: usize,
@@ -401,7 +398,7 @@ async fn command_outcome<T, E: Clone, F>(
 async fn settle_paste<E: Clone + std::fmt::Display + Send, F: Send>(
     updates: &BufferedUpdates<E, F>,
     submission: Option<CommandSubmission>,
-    pin: shellboy_tui::ui_action::ClipboardPastePin,
+    pin: crate::ui_action::ClipboardPastePin,
     draft_id: String,
     revision: u64,
     result: Result<UiAttachment, E>,
@@ -430,6 +427,7 @@ async fn settle_paste<E: Clone + std::fmt::Display + Send, F: Send>(
     )
     .await;
 }
+#[cfg(test)]
 fn management_outcome(result: &Result<Value, ApiError>) -> Result<(), ApiError> {
     match result {
         Err(error) => Err(error.clone()),
@@ -459,8 +457,8 @@ async fn prepare_external<H: Host>(
     mut response: Result<Value, H::Error>,
     budget: u64,
     external: Option<(
-        shellboy_tui::observation_notice::RequestWitness,
-        shellboy_tui::observation_notice::ObservationKind,
+        crate::observation_notice::RequestWitness,
+        crate::observation_notice::ObservationKind,
         Option<Arc<Value>>,
     )>,
 ) -> (
@@ -526,7 +524,7 @@ async fn prepare_management<H: Host>(
 
 /// One bounded page of the selected Thread's branch tree.
 async fn load_branches<H: Host>(
-    owner: &shellboy_tui::selected_history::Owner<'_, H>,
+    owner: &crate::selected_history::Owner<'_, H>,
     thread_id: &str,
     cursor: Option<String>,
 ) -> Result<Value, H::Error> {
@@ -539,7 +537,7 @@ async fn load_branches<H: Host>(
         .await
 }
 async fn load_edit_request<H: Host>(
-    owner: &shellboy_tui::selected_history::Owner<'_, H>,
+    owner: &crate::selected_history::Owner<'_, H>,
     thread_id: &str,
     node_id: &str,
 ) -> Result<EditableRequest, H::Error> {
@@ -636,7 +634,7 @@ async fn stream_commits<E, F>(
     }
 }
 async fn selected_message_source<H: Host>(
-    owner: &shellboy_tui::selected_history::Owner<'_, H>,
+    owner: &crate::selected_history::Owner<'_, H>,
     thread: &str,
     node_id: &str,
 ) -> Result<shellboy_protocol::history_reply::MessageSource, H::Error> {
@@ -662,7 +660,7 @@ fn dispatch_shown_refresh<
     management: &mut management_state::Management,
     workers: &mut JoinSet<()>,
     permit: tokio::sync::OwnedSemaphorePermit,
-    owner: shellboy_tui::selected_history::Owner<'_, H>,
+    owner: crate::selected_history::Owner<'_, H>,
     background_tx: &mpsc::Sender<BackgroundResult<H::Error, H::ContentFilterFacts>>,
     body_bytes: u64,
     language: UiLanguage,
@@ -675,7 +673,7 @@ fn dispatch_shown_refresh<
     let instance = owner.instance.to_owned();
     spawn_work(workers, permit, async move {
         let response = H::request_management(
-            shellboy_tui::selected_history::Owner::<H>::new(&data_dir, &instance),
+            crate::selected_history::Owner::<H>::new(&data_dir, &instance),
             shown.command,
             CancellationToken::new(),
         )
@@ -708,7 +706,7 @@ pub struct ClientContext {
 #[allow(clippy::too_many_arguments)]
 pub async fn run_client<H: Host + 'static>(
     diagnostics: H::Diagnostics,
-    mut actions: shellboy_tui::action_channel::ActionReceiver<H::ClientOperation>,
+    mut actions: crate::action_channel::ActionReceiver<H::ClientOperation>,
     updates: BufferedUpdates<H::Error, H::ContentFilterFacts>,
     cwd: PathBuf,
     client_context: ClientContext,
@@ -716,7 +714,6 @@ pub async fn run_client<H: Host + 'static>(
     instance: String,
     clipboard: Arc<H::Clipboard>,
     command_slots: Arc<Semaphore>,
-    #[cfg(test)] startup: Option<receipt_delivery::Startup>,
 ) -> Result<(), ClientExit<H::Error>>
 where
     H::Error: Clone + Send + Sync + 'static,
@@ -729,9 +726,9 @@ where
 {
     let event_instance = &instance;
     let event_directory = &client_context.data_dir;
-    let selected = shellboy_tui::selected_history::Owner::<H>::new(event_directory, event_instance);
+    let selected = crate::selected_history::Owner::<H>::new(event_directory, event_instance);
     let language = H::language(&config);
-    let mut selection = shellboy_tui::selection::Selection::default();
+    let mut selection = crate::selection::Selection::default();
     let mut live_output = live_output::Observation::default();
     let mut control_tasks = JoinSet::new();
     let mut streams = streaming::Display::default();
@@ -740,17 +737,11 @@ where
     let mut stream_next = tokio::time::Instant::now();
     let mut delivery_next = tokio::time::Instant::now();
     let stream_period = Duration::from_secs_f64(1.0 / f64::from(H::max_fps(&config).clamp(1, 30)));
-    #[cfg(not(test))]
     let (mut pending, mut receipt_batch) = (
-        HashMap::<String, shellboy_tui::queue_model::PendingReceipt>::new(),
+        HashMap::<String, crate::queue_model::PendingReceipt>::new(),
         receipt_delivery::Batch::default(),
     );
-    #[cfg(test)]
-    let receipt_delivery::Startup {
-        mut pending,
-        batch: mut receipt_batch,
-    } = startup.unwrap_or_default();
-    let mut images = shellboy_tui::draft_images::DraftImages::default();
+    let mut images = crate::draft_images::DraftImages::default();
     let (background_tx, mut background_rx) = mpsc::channel(32);
     let mut workers = JoinSet::new();
     let mut send_workers = JoinSet::new();
@@ -760,11 +751,11 @@ where
     let progress_slots = Arc::new(Semaphore::new(1));
     let mut dirty_threads: HashSet<String> = HashSet::new();
     // Draft operations this client submitted and has not seen settled, per Thread.
-    let mut known_submissions: HashMap<String, Vec<shellboy_tui::queue_model::KnownSubmission>> =
+    let mut known_submissions: HashMap<String, Vec<crate::queue_model::KnownSubmission>> =
         HashMap::new();
-    let mut browser = shellboy_tui::browser_schedule::Browser::default();
-    let mut descendants = shellboy_tui::lineage_observer::Observer::default();
-    let mut view_reads = shellboy_tui::browser_schedule::Cadence::default();
+    let mut browser = crate::browser_schedule::Browser::default();
+    let mut descendants = crate::lineage_observer::Observer::default();
+    let mut view_reads = crate::browser_schedule::Cadence::default();
     let mut refreshing: HashSet<String> = HashSet::new();
     let compose_disconnected = Arc::new(AtomicBool::new(false));
     let mut draft_saver = draft_saver::DraftSaver::new(
@@ -784,7 +775,7 @@ where
     let mut pending_index: Option<u64> = None;
     let mut pending_deletion: Option<u64> = None;
     let cancel = CancellationToken::new();
-    let mut saved_events = Some(Box::pin(shellboy_tui::selected_events::wait::<H>(
+    let mut saved_events = Some(Box::pin(crate::selected_events::wait::<H>(
         event_directory,
         event_instance,
         None,
@@ -826,7 +817,7 @@ where
             let instance = event_instance.clone();
             let sender = background_tx.clone();
             if spawn_read(&mut read_workers, &read_slots, &read_cancel, async move {
-                let owner = shellboy_tui::selected_history::Owner::<H>::new(&data_dir, &instance);
+                let owner = crate::selected_history::Owner::<H>::new(&data_dir, &instance);
                 let result = owner
                     .call(Command::IndexStatus(Default::default()))
                     .await
@@ -865,7 +856,7 @@ where
                 break;
             };
             dirty_threads.remove(&thread);
-            let ids = shellboy_tui::queue_model::next_ids(&mut pending, &thread);
+            let ids = crate::queue_model::next_ids(&mut pending, &thread);
             let generation = selection.generations.get(&thread).copied();
             let visible = selection.active_thread.as_deref() == Some(&thread);
             if ids.is_empty() && !visible {
@@ -954,7 +945,7 @@ where
         if preview_scope != selected_preview {
             preview_scope = selected_preview;
             preview_events = preview_scope.as_ref().map(|(thread, _)| {
-                Box::pin(shellboy_tui::selected_events::wait_scoped::<H>(
+                Box::pin(crate::selected_events::wait_scoped::<H>(
                     event_directory,
                     event_instance,
                     None,
@@ -976,7 +967,7 @@ where
                     let progress_slots=progress_slots.clone();let stop=read_cancel.clone();
                     read_workers.spawn(async move {
                         let _permit=permit;
-                        let result=view_read::read(&shellboy_tui::selected_history::Owner::<H>::new(&directory, &instance),&tickets,language,progress_slots,stop).await;
+                        let result=view_read::read(&crate::selected_history::Owner::<H>::new(&directory, &instance),&tickets,language,progress_slots,stop).await;
                         let _=results.send(BackgroundResult::ViewFacts {tickets,result:result.map(Box::new)}).await;
                     });
                 }
@@ -988,7 +979,7 @@ where
                     let data_dir=event_directory.clone();let instance=event_instance.clone();let results=background_tx.clone();
                     read_workers.spawn(async move {
                         let _permit=permit;
-                        let owner=shellboy_tui::selected_history::Owner::<H>::new(&data_dir, &instance);
+                        let owner=crate::selected_history::Owner::<H>::new(&data_dir, &instance);
                         let result=tokio::select! {biased;_=ticket.stop.cancelled()=>Err("Live output view closed".into()),r=live_output::read(&owner,&ticket)=>r};
                         let _=results.send(BackgroundResult::LivePreview {ticket,result}).await;
                     });
@@ -1020,7 +1011,7 @@ where
                 updates.flush();
                 delivery_next=tokio::time::Instant::now()+Duration::from_millis(5);
             },
-            action=shellboy_tui::action_channel::recv_with_admission(&mut actions, !updates.backpressured())=> {
+            action=crate::action_channel::recv_with_admission(&mut actions, !updates.backpressured())=> {
                 let Some(action) = action else {
                     break;
                 };
@@ -1091,7 +1082,7 @@ where
                         match result {
                             Ok(()) => {
                                 if saved_events.is_none() {
-                                    saved_events = Some(Box::pin(shellboy_tui::selected_events::wait::<H>(event_directory, event_instance, None, false)));
+                                    saved_events = Some(Box::pin(crate::selected_events::wait::<H>(event_directory, event_instance, None, false)));
                                     preview_scope = None;
                                     preview_events = None;
                                 }
@@ -1116,7 +1107,7 @@ where
                         let selected_dir=client_context.data_dir.clone();let instance=event_instance.clone();let sender=updates.worker();
                         let reply_context=context.clone();
                         if !spawn_read(&mut read_workers,&read_slots,&read_cancel,async move{
-                            match received::list(&shellboy_tui::selected_history::Owner::<H>::new(&selected_dir, &instance),language,thread_id,cursor).await{
+                            match received::list(&crate::selected_history::Owner::<H>::new(&selected_dir, &instance),language,thread_id,cursor).await{
                                 Ok((title,fields))=>management_update(&sender,reply_context,UiUpdate::ReceivedList{title,fields}).await,
                                 Err(error)=>management_status(&sender,reply_context,error).await,
                             }
@@ -1131,7 +1122,7 @@ where
                         let sender = updates.worker();
                         let token = read_cancel.child_token();
                         if !spawn_read(&mut read_workers, &read_slots, &read_cancel, async move {
-                            let owner = shellboy_tui::selected_history::Owner::<H>::new(&data_dir, &instance);
+                            let owner = crate::selected_history::Owner::<H>::new(&data_dir, &instance);
                             let result = tokio::select! { biased;
                                 _ = token.cancelled() => return,
                                 result = owner.call::<shellboy_protocol::thread_reply::ModelListResult>(Command::ModelList(ModelListArgs {
@@ -1160,7 +1151,7 @@ where
                         let data_dir=client_context.data_dir.clone();
                         let instance=event_instance.clone();
                         control_tasks.spawn(async move {
-                            let result=(shellboy_tui::selected_history::Owner::<H>::new(&data_dir, &instance)).call::<TurnInterruptResult>(Command::TurnInterrupt(TurnTarget {turn_id})).await.map(|_|());
+                            let result=(crate::selected_history::Owner::<H>::new(&data_dir, &instance)).call::<TurnInterruptResult>(Command::TurnInterrupt(TurnTarget {turn_id})).await.map(|_|());
                             (thread_id,result)
                         });
                     }
@@ -1168,16 +1159,16 @@ where
                         let Ok(permit)=command_slots.clone().try_acquire_owned() else {status(&updates,target.thread_id.clone(),i18n::local!(language, "取消キューが満杯です。未受付です", "The cancel queue is full. Request not accepted")).await;continue;};
                         let data_dir=event_directory.clone();let instance=event_instance.clone();let sender=updates.worker();
                         let draft_bytes=H::draft_bytes(&config);
-                        spawn_work(&mut workers,permit,async move {message_queue::cancel(&shellboy_tui::selected_history::Owner::<H>::new(&data_dir, &instance),language,draft_bytes,&sender,target,message_ids).await;});
+                        spawn_work(&mut workers,permit,async move {message_queue::cancel(&crate::selected_history::Owner::<H>::new(&data_dir, &instance),language,draft_bytes,&sender,target,message_ids).await;});
                     }
                     UiAction::RestoreArchive {archive_id,target} => {
                         let data_dir=event_directory.clone();let instance=event_instance.clone();let sender=updates.worker();let rejected=target.thread_id.clone();
-                        if !spawn_read(&mut read_workers,&read_slots,&read_cancel,async move {message_queue::restore(&shellboy_tui::selected_history::Owner::<H>::new(&data_dir, &instance),language,&sender,target,archive_id).await;}) {status(&updates,rejected,i18n::local!(language, "復元キューが満杯です。再操作してください", "The restore queue is full. Try again")).await;}
+                        if !spawn_read(&mut read_workers,&read_slots,&read_cancel,async move {message_queue::restore(&crate::selected_history::Owner::<H>::new(&data_dir, &instance),language,&sender,target,archive_id).await;}) {status(&updates,rejected,i18n::local!(language, "復元キューが満杯です。再操作してください", "The restore queue is full. Try again")).await;}
                     }
                     UiAction::ListRestore {thread_id,generation,request_id} => {
                         let data_dir=event_directory.clone();let instance=event_instance.clone();let sender=updates.worker();let rejected=thread_id.clone();
                         if !spawn_read(&mut read_workers,&read_slots,&read_cancel,async move {
-                            match message_queue::archives(&shellboy_tui::selected_history::Owner::<H>::new(&data_dir, &instance),language,thread_id.clone()).await {
+                            match message_queue::archives(&crate::selected_history::Owner::<H>::new(&data_dir, &instance),language,thread_id.clone()).await {
                                 Ok(entries)=>update(&sender,UiUpdate::RestoreArchives {thread_id,generation,request_id,entries,error:None}).await,
                                 Err(error)=>update(&sender,UiUpdate::RestoreArchives {thread_id,generation,request_id,entries:vec![],error:Some(error.to_string())}).await,
                             }
@@ -1233,7 +1224,7 @@ where
                             }.await;
                             let projection=match &result {
                                 Ok(value)=>post_commit_projection(&projection_stop,
-                                    HistoryReader::saved(&shellboy_tui::selected_history::Owner::<H>::new(&data_dir, &instance),language,render_width,known,(draft_id.clone(),revision),generation,value)).await,
+                                    HistoryReader::saved(&crate::selected_history::Owner::<H>::new(&data_dir, &instance),language,render_width,known,(draft_id.clone(),revision),generation,value)).await,
                                 Err(_)=>None,
                             };
                             let _ = sender
@@ -1257,7 +1248,7 @@ where
                         let data_dir=event_directory.clone();let instance=event_instance.clone();
                         let sender=updates.worker();
                         spawn_work(&mut workers,permit,async move {
-                            let result=(shellboy_tui::selected_history::Owner::<H>::new(&data_dir, &instance)).call::<ThreadDetails>(Command::ThreadCreate(args)).await;
+                            let result=(crate::selected_history::Owner::<H>::new(&data_dir, &instance)).call::<ThreadDetails>(Command::ThreadCreate(args)).await;
                             command_outcome(&sender,submission,&result).await;
                             update(&sender,UiUpdate::AgentsSelected {request_id,draft_id,generation,result}).await;
                         });
@@ -1292,13 +1283,13 @@ where
                             }
                             continue;
                         };
-                        status(&updates, target.clone(), shellboy_tui::text_width::glyphs::select(i18n::local!(language, "設定を反映中…", "Applying settings…"), i18n::local!(language, "設定を反映中.", "Applying settings."))).await;
+                        status(&updates, target.clone(), crate::text_width::glyphs::select(i18n::local!(language, "設定を反映中…", "Applying settings…"), i18n::local!(language, "設定を反映中.", "Applying settings."))).await;
                         let data_dir = event_directory.clone();
                         let instance = event_instance.clone();
                         let sender = updates.worker();
                         spawn_work(&mut workers, permit, async move {
                             let result =
-                                (shellboy_tui::selected_history::Owner::<H>::new(&data_dir, &instance)).call::<ThreadDetails>(Command::ThreadSet(args)).await;
+                                (crate::selected_history::Owner::<H>::new(&data_dir, &instance)).call::<ThreadDetails>(Command::ThreadSet(args)).await;
                             command_outcome(&sender, submission, &result).await;
                             match result {
                                 Ok(details) => {
@@ -1335,7 +1326,7 @@ where
                         let instance = event_instance.clone();
                         let sender = updates.worker();
                         spawn_work(&mut workers, permit, async move {
-                            let result = shellboy_tui::selected_browser::Browser::from_owner(shellboy_tui::selected_history::Owner::<H>::new(&data_dir, &instance))
+                            let result = crate::selected_browser::Browser::from_owner(crate::selected_history::Owner::<H>::new(&data_dir, &instance))
                                 .set_archived(thread_id, archive).await;
                             update(&sender, UiUpdate::ThreadsArchived { archive, result }).await;
                         });
@@ -1368,7 +1359,7 @@ where
                         let sender = updates.worker();
                         let target = selection.active_thread.clone();
                         spawn_work(&mut workers, permit, async move {
-                            let result = (shellboy_tui::selected_history::Owner::<H>::new(&data_dir, &instance)).call::<Value>(Command::RunRetry(args)).await;
+                            let result = (crate::selected_history::Owner::<H>::new(&data_dir, &instance)).call::<Value>(Command::RunRetry(args)).await;
                             command_outcome(&sender, submission, &result).await;
                             match result {
                                 Ok(_) => {
@@ -1403,7 +1394,7 @@ where
                         let refusal_args = args.clone();
                         let work = async move {
                             let result = thread_deletion::guard::<H, _>(
-                                thread_deletion::run(shellboy_tui::selected_history::Owner::<H>::new(&data_dir, &instance), action_args, execute),
+                                thread_deletion::run(crate::selected_history::Owner::<H>::new(&data_dir, &instance), action_args, execute),
                                 language,
                             )
                             .await;
@@ -1439,11 +1430,11 @@ where
                         };
                         let generation = management.next_generation();
                         let scope = external_owner(context.as_ref());
-                        let shellboy_tui::host::ClientOperationFacts { title, mutation, observation } =
+                        let crate::host::ClientOperationFacts { title, mutation, observation } =
                             H::client_operation_facts(&operation, language, scope.as_deref().map(|owner| (owner, generation)));
                         let external = observation
                             .map(|identity| {
-                                let kind = shellboy_tui::observation_notice::ObservationKind::StandaloneClient;
+                                let kind = crate::observation_notice::ObservationKind::StandaloneClient;
                                 let previous = inspection_external::retained_result(&external_observation, &identity, kind);
                                 (identity, kind, previous)
                             });
@@ -1466,7 +1457,7 @@ where
                                 value
                             });
                             if mutation && let Some(owner) = notice_owner {
-                                update(&outcomes, owner.update(format!("{title}{}{}", shellboy_tui::text_width::glyphs::separator(), if success {i18n::local!(language, "処理結果を受信", "Result received")} else {shellboy_tui::text_width::glyphs::select(i18n::local!(language, "失敗 · 詳細を確認してください", "Failed · Check details"), i18n::local!(language, "失敗 | 詳細を確認してください", "Failed | Check details"))}))).await;
+                                update(&outcomes, owner.update(format!("{title}{}{}", crate::text_width::glyphs::separator(), if success {i18n::local!(language, "処理結果を受信", "Result received")} else {crate::text_width::glyphs::select(i18n::local!(language, "失敗 · 詳細を確認してください", "Failed · Check details"), i18n::local!(language, "失敗 | 詳細を確認してください", "Failed | Check details"))}))).await;
                             }
                             let (external, result) = prepare_external::<H>(language,response, body_bytes, external).await;
                             let _ = sender.send(BackgroundResult::Command { external, work_status: false, context, generation, title, result }).await;
@@ -1513,13 +1504,13 @@ where
                         let external = memory_observation.then(|| external_owner(context.as_ref())
                             .and_then(|owner| inspection_external::request_identity(&owner, &command, generation))
                             .map(|identity| {
-                                let kind = shellboy_tui::observation_notice::ObservationKind::NativeMemory;
+                                let kind = crate::observation_notice::ObservationKind::NativeMemory;
                                 let previous = inspection_external::retained_result(&external_observation, &identity, kind);
                                 (identity, kind, previous)
                             })).flatten();
                         let data_dir = client_context.data_dir.clone();
                         spawn_work(&mut workers, permit, async move {
-                            let response = H::request_management(shellboy_tui::selected_history::Owner::<H>::new(&data_dir, &instance), command, observe).await;
+                            let response = H::request_management(crate::selected_history::Owner::<H>::new(&data_dir, &instance), command, observe).await;
                             let outcome = response.as_ref().map_err(Clone::clone).and_then(|admission| {
                                 admission.result.as_ref().map(|_| ()).map_err(|failure| failure.error.clone())
                             });
@@ -1581,7 +1572,7 @@ where
                         let outcomes = updates.worker();
                         spawn_work(&mut workers, permit, async move {
                             let title = ui_diagnostics::attachments_reloaded(language, &thread_id);
-                            let response = shellboy_tui::selected_history::Owner::<H>::new(&data_dir, &instance).call::<shellboy_protocol::attachment_reply::AttachmentReloadResult>(Command::AttachmentReload(AttachmentReloadArgs { thread_id })).await.and_then(|result| serde_json::to_value(result).map_err(|_| {
+                            let response = crate::selected_history::Owner::<H>::new(&data_dir, &instance).call::<shellboy_protocol::attachment_reply::AttachmentReloadResult>(Command::AttachmentReload(AttachmentReloadArgs { thread_id })).await.and_then(|result| serde_json::to_value(result).map_err(|_| {
                                 H::error(ErrorCode::ProtocolMismatch, "Invalid attachment reload response")
                             }));
                             command_outcome(&outcomes, submission, &response).await;
@@ -1622,7 +1613,7 @@ where
                         let instance = event_instance.clone();
                         let sender = background_tx.clone();
                         spawn_work(&mut workers, permit, async move {
-                            let result = shellboy_tui::selected_history::Owner::<H>::new(&data_dir, &instance)
+                            let result = crate::selected_history::Owner::<H>::new(&data_dir, &instance)
                                 .call::<Value>(Command::IndexPreview(args.clone())).await;
                             let captured_at = chrono::Utc::now();
                             let result = match result {
@@ -1659,7 +1650,7 @@ where
                         let instance = event_instance.clone();
                         let sender = background_tx.clone();
                         spawn_work(&mut workers, permit, async move {
-                            let result = load_branches(&shellboy_tui::selected_history::Owner::<H>::new(&data_dir, &instance), &thread_id, cursor).await;
+                            let result = load_branches(&crate::selected_history::Owner::<H>::new(&data_dir, &instance), &thread_id, cursor).await;
                             let _ = sender
                                 .send(BackgroundResult::Branches { request_id, append, result })
                                 .await;
@@ -1680,7 +1671,7 @@ where
                         let outcomes = updates.worker();
                         let data_dir = client_context.data_dir.clone();
                         spawn_work(&mut workers, permit, async move {
-                            let response = H::request_management(shellboy_tui::selected_history::Owner::<H>::new(&data_dir, &instance), command, observe).await;
+                            let response = H::request_management(crate::selected_history::Owner::<H>::new(&data_dir, &instance), command, observe).await;
                             let result = response.and_then(|admission| match admission.result {
                                 Ok(_) => Ok(management::admission_fields::<H>(admission)),
                                 Err(failure) => Err(failure.error),
@@ -1720,7 +1711,7 @@ where
                         let sender = background_tx.clone();
                         let outcomes = updates.worker();
                         spawn_work(&mut workers, permit, async move {
-                            let result = load_edit_request(&shellboy_tui::selected_history::Owner::<H>::new(&data_dir, &instance), &thread_id, &node_id).await;
+                            let result = load_edit_request(&crate::selected_history::Owner::<H>::new(&data_dir, &instance), &thread_id, &node_id).await;
                             command_outcome(&outcomes, submission, &result).await;
                             if has_submission && result.is_err() {
                                 return;
@@ -1768,7 +1759,7 @@ where
                                     Ok(cwd) => cwd,
                                     Err(_) => {
                                         // Preserve edited-input error precedence without revalidating successful sends.
-                                        H::validate_draft(&snapshot, shellboy_tui::host::DraftValidation::EditedInputs)?;
+                                        H::validate_draft(&snapshot, crate::host::DraftValidation::EditedInputs)?;
                                         return Err(H::error(ErrorCode::InvalidArgument, "Thread cwd must be valid Unicode"));
                                     }
                                 };
@@ -1784,7 +1775,7 @@ where
                             }.await;
                             let projection=match &result {
                                 Ok(value)=>post_commit_projection(&projection_stop,
-                                    HistoryReader::saved(&shellboy_tui::selected_history::Owner::<H>::new(&data_dir, &instance),language,render_width,known,(draft_id.clone(),revision),generation,value)).await,
+                                    HistoryReader::saved(&crate::selected_history::Owner::<H>::new(&data_dir, &instance),language,render_width,known,(draft_id.clone(),revision),generation,value)).await,
                                 Err(_)=>None,
                             };
                             let _ = sender
@@ -1818,7 +1809,7 @@ where
                         let sender = updates.worker();
                         let rejected = submission.clone();
                         if !spawn_read(&mut read_workers, &read_slots, &read_cancel, async move {
-                            let result = selected_message_source(&shellboy_tui::selected_history::Owner::<H>::new(&data_dir, &instance), &thread_id, &node_id).await;
+                            let result = selected_message_source(&crate::selected_history::Owner::<H>::new(&data_dir, &instance), &thread_id, &node_id).await;
                             command_outcome(&sender, submission, &result).await;
                             match result {
                                 Ok(source) => {
@@ -1880,9 +1871,9 @@ where
                             let result=tokio::select! { biased;_=page_stop.cancelled()=>return,
                                 value=async {
                                     if mode==BrowserMode::Watch {
-                                        watch_page::read(&shellboy_tui::selected_history::Owner::<H>::new(&data_dir, &instance),ThreadListArgs {limit:DEFAULT_LIST_LIMIT,cursor,query:(!filter.is_empty()).then_some(filter),archived,root:descendant_root,..Default::default()},page_stop.clone(),progress_slots).await.map(|page|ThreadPageResult::Watch(Box::new(page)))
+                                        watch_page::read(&crate::selected_history::Owner::<H>::new(&data_dir, &instance),ThreadListArgs {limit:DEFAULT_LIST_LIMIT,cursor,query:(!filter.is_empty()).then_some(filter),archived,root:descendant_root,..Default::default()},page_stop.clone(),progress_slots).await.map(|page|ThreadPageResult::Watch(Box::new(page)))
                                     } else {
-                                        shellboy_tui::selected_browser::Browser::from_owner(shellboy_tui::selected_history::Owner::<H>::new(&data_dir, &instance)).page(ThreadListArgs {limit:DEFAULT_LIST_LIMIT,cursor,query:(!filter.is_empty()).then_some(filter),archived,..Default::default()},page_stop.clone(),progress_slots).await.map(|(page,times)|ThreadPageResult::List(Page { items: page.items, next_cursor: page.next_cursor },times,page.read_sequence))
+                                        crate::selected_browser::Browser::from_owner(crate::selected_history::Owner::<H>::new(&data_dir, &instance)).page(ThreadListArgs {limit:DEFAULT_LIST_LIMIT,cursor,query:(!filter.is_empty()).then_some(filter),archived,..Default::default()},page_stop.clone(),progress_slots).await.map(|(page,times)|ThreadPageResult::List(Page { items: page.items, next_cursor: page.next_cursor },times,page.read_sequence))
                                     }
                                 }=>value,
                             };
@@ -1892,13 +1883,13 @@ where
                     UiAction::WatchAction(target)=>{
                         let Ok(permit)=command_slots.clone().try_acquire_owned() else {status(&updates,selection.active_thread.clone(),i18n::local!(language, "Watchの操作キューが満杯です。再操作してください", "The Watch operation queue is full. Try again")).await;continue;};
                         let output=target.kind==watch::WatchActionKind::Output;
-                        let title=match target.kind {watch::WatchActionKind::Stop=>shellboy_tui::text_width::glyphs::select(i18n::local!(language, "Watch · 停止", "Watch · Stop"), i18n::local!(language, "Watch | 停止", "Watch | Stop")),watch::WatchActionKind::Retry=>shellboy_tui::text_width::glyphs::select(i18n::local!(language, "Watch · 再試行", "Watch · Retry"), i18n::local!(language, "Watch | 再試行", "Watch | Retry")),watch::WatchActionKind::Output=>shellboy_tui::text_width::glyphs::select(i18n::local!(language, "Watch · 保存出力", "Watch · Saved output"), i18n::local!(language, "Watch | 保存出力", "Watch | Saved output"))}.to_owned();
+                        let title=match target.kind {watch::WatchActionKind::Stop=>crate::text_width::glyphs::select(i18n::local!(language, "Watch · 停止", "Watch · Stop"), i18n::local!(language, "Watch | 停止", "Watch | Stop")),watch::WatchActionKind::Retry=>crate::text_width::glyphs::select(i18n::local!(language, "Watch · 再試行", "Watch · Retry"), i18n::local!(language, "Watch | 再試行", "Watch | Retry")),watch::WatchActionKind::Output=>crate::text_width::glyphs::select(i18n::local!(language, "Watch · 保存出力", "Watch · Saved output"), i18n::local!(language, "Watch | 保存出力", "Watch | Saved output"))}.to_owned();
                         let generation=if output {management.next_generation()}else{0};
                         let selected=selection.active_thread.clone();let results=background_tx.clone();let outcomes=updates.worker();
                         let data_dir=client_context.data_dir.clone();let instance=event_instance.clone();
                         let body_bytes=H::body_cache_bytes(&config);
                         spawn_work(&mut workers,permit,async move {
-                            let response=shellboy_tui::watch_action::execute(&shellboy_tui::selected_history::Owner::<H>::new(&data_dir, &instance),target).await;
+                            let response=crate::watch_action::execute(&crate::selected_history::Owner::<H>::new(&data_dir, &instance),target).await;
                             if output {
                                 let result=prepare_management::<H>(language,response,body_bytes).await;
                                 let _=results.send(BackgroundResult::Command { external:None,work_status:false,context:None,generation,title,result}).await;
@@ -1954,7 +1945,7 @@ where
                             &selection.cancel,
                             async move {
                                 match select_thread(
-                                    shellboy_tui::selected_history::Owner::<H>::new(&data_dir, &instance),
+                                    crate::selected_history::Owner::<H>::new(&data_dir, &instance),
                                     language,
                                     &sender,
                                     &target,
@@ -1969,7 +1960,7 @@ where
                                     Err(error) => load_failed::<H>(&sender, target, generation, error).await,
                                     Ok(()) => {
                                         if let Ok(_permit) = progress_slots.acquire_owned().await {
-                                            let owner = shellboy_tui::selected_history::Owner::<H>::new(&data_dir, &instance);
+                                            let owner = crate::selected_history::Owner::<H>::new(&data_dir, &instance);
                                             let result = H::read_activity(owner, &activity_config, &target, stop).await;
                                             let _ = results
                                                 .send(BackgroundResult::Progress {
@@ -2013,7 +2004,7 @@ where
                             &selection.cancel,
                             async move {
                                 let reply = Reply::new(target, generation);
-                                if let Err(error) = HistoryReader::new(shellboy_tui::selected_history::Owner::<H>::new(&data_dir, &instance), language, &sender, render_width)
+                                if let Err(error) = HistoryReader::new(crate::selected_history::Owner::<H>::new(&data_dir, &instance), language, &sender, render_width)
                                     .with_submissions(known)
                                     .page(&reply, before_cursor, None)
                                     .await
@@ -2063,7 +2054,7 @@ where
                             &selection.cancel,
                             async move {
                                 if let Err(error) =
-                                    streaming::rebase(shellboy_tui::selected_history::Owner::<H>::new(&data_dir, &instance), language, &sender, *request, render_width).await
+                                    streaming::rebase(crate::selected_history::Owner::<H>::new(&data_dir, &instance), language, &sender, *request, render_width).await
                                 {
                                     load_failed_at::<H>(&sender, target, generation, Some(revision), error)
                                         .await;
@@ -2100,7 +2091,7 @@ where
                             &selection.cancel,
                             async move {
                                 let reply = WindowReply::new(target, generation, view_revision);
-                                if let Err(error) = HistoryReader::new(shellboy_tui::selected_history::Owner::<H>::new(&data_dir, &instance), language, &sender, render_width)
+                                if let Err(error) = HistoryReader::new(crate::selected_history::Owner::<H>::new(&data_dir, &instance), language, &sender, render_width)
                                     .with_submissions(known)
                                     .rebase(&reply, anchor)
                                     .await
@@ -2148,7 +2139,7 @@ where
                                     from_end,
                                     selection_revision,
                                 );
-                                if let Err(error) = HistoryReader::new(shellboy_tui::selected_history::Owner::<H>::new(&data_dir, &instance), language, &sender, render_width)
+                                if let Err(error) = HistoryReader::new(crate::selected_history::Owner::<H>::new(&data_dir, &instance), language, &sender, render_width)
                                     .with_submissions(known)
                                     .window(&reply, query)
                                     .await
@@ -2172,7 +2163,7 @@ where
                         let sender=updates.worker();
                         let target=thread_id.clone();
                         if !spawn_read(&mut read_workers,&read_slots,&selection.cancel,async move {
-                            let result=HistoryReader::new(shellboy_tui::selected_history::Owner::<H>::new(&data_dir, &instance), language, &sender,render_width).links(&target, node_ids).await.map_err(|error|error.to_string());
+                            let result=HistoryReader::new(crate::selected_history::Owner::<H>::new(&data_dir, &instance), language, &sender,render_width).links(&target, node_ids).await.map_err(|error|error.to_string());
                             update(&sender,UiUpdate::DetailLinks {thread_id:target,generation,request_id,result}).await;
                         }) {
                             update(&updates,UiUpdate::DetailLinks {thread_id,generation,request_id,result:Err(i18n::local!(language, "リンクの読込キューが満杯です。完了後に再操作してください", "The link-read queue is full. Wait for completion, then try again").into())}).await;
@@ -2215,8 +2206,8 @@ where
                                     Err(i18n::local!(language, "出力の表示対象が変わりました。項目を開き直してください", "The displayed output target changed. Reopen the item").into())
                                 } else {
                                     let limit = limit_bytes.min(tool_excerpt_bytes.min(16 * 1024) as usize).max(1);
-                                    preview_reads::load(shellboy_tui::selected_history::Owner::<H>::new(&data_dir, &instance),
-                                        shellboy_tui::selected_preview::Source { thread: &target, node: &source_node_id, group: group_id.as_deref(), call: &call_id },
+                                    preview_reads::load(crate::selected_history::Owner::<H>::new(&data_dir, &instance),
+                                        crate::selected_preview::Source { thread: &target, node: &source_node_id, group: group_id.as_deref(), call: &call_id },
                                         limit, language).await
                                 };
                                 update(&sender, UiUpdate::ToolPreview {
@@ -2248,7 +2239,7 @@ where
                             &selection.cancel,
                             async move {
                                 let reply = WindowReply::new(target.clone(), generation, view_revision);
-                                match HistoryReader::new(shellboy_tui::selected_history::Owner::<H>::new(&data_dir, &instance), language, &sender, render_width)
+                                match HistoryReader::new(crate::selected_history::Owner::<H>::new(&data_dir, &instance), language, &sender, render_width)
                                     .node(node_id, char_offset, &target)
                                     .await
                                 {
@@ -2284,8 +2275,8 @@ where
                             &read_slots,
                             &selection.cancel,
                             async move {
-                                let result = shellboy_tui::input_recall::recall(
-                                    &shellboy_tui::selected_history::Owner::<H>::new(&data_dir, &instance),
+                                let result = crate::input_recall::recall(
+                                    &crate::selected_history::Owner::<H>::new(&data_dir, &instance),
                                     target.clone(),
                                     before_ordinal,
                                     before_node_id,
@@ -2373,7 +2364,7 @@ where
                             &updates,
                             UiUpdate::DraftStatus {
                                 draft_id: draft_id.clone(),
-                                text: shellboy_tui::text_width::glyphs::select(i18n::local!(language, "クリップボード画像を保存中…", "Saving clipboard image…"), i18n::local!(language, "クリップボード画像を保存中.", "Saving clipboard image.")).into(),
+                                text: crate::text_width::glyphs::select(i18n::local!(language, "クリップボード画像を保存中…", "Saving clipboard image…"), i18n::local!(language, "クリップボード画像を保存中.", "Saving clipboard image.")).into(),
                             },
                         )
                         .await;
@@ -2387,7 +2378,7 @@ where
                         spawn_work(&mut workers, permit, async move {
                             let result = async {
                                 let png = H::capture_clipboard_png(clipboard.as_ref(), timeout, cancel).await?;
-                                H::upload_draft_image(shellboy_tui::selected_history::Owner::<H>::new(&data_dir, &instance), &draft_id, png).await
+                                H::upload_draft_image(crate::selected_history::Owner::<H>::new(&data_dir, &instance), &draft_id, png).await
                             }
                             .await.map_err(|error| H::image_acquisition_error(error, image_acquisition_suffix(language)));
                             {
@@ -2423,7 +2414,7 @@ where
                         if cancel.is_cancelled() { continue; }
                         if !spawn_read(&mut read_workers, &read_slots, &read_cancel, async move {
                             tokio::select! { biased; _=cancel.cancelled()=>{}, _=async {
-                                let result = H::copy_choices(shellboy_tui::selected_history::Owner::<H>::new(&data_dir, &instance), language, read_node.clone()).await
+                                let result = H::copy_choices(crate::selected_history::Owner::<H>::new(&data_dir, &instance), language, read_node.clone()).await
                                     .map_err(|error| error.to_string());
                                 update(&sender, UiUpdate::CopyChoices { node_id: read_node, request_id, result }).await;
                             } => {} }
@@ -2441,7 +2432,7 @@ where
                         let instance = event_instance.clone();
                         let sender = updates.worker();
                         if !spawn_read(&mut read_workers, &read_slots, &read_cancel, async move {
-                            match (shellboy_tui::selected_history::Owner::<H>::new(&data_dir, &instance)).call::<HistoryBody>(
+                            match (crate::selected_history::Owner::<H>::new(&data_dir, &instance)).call::<HistoryBody>(
                                 Command::HistoryRead(HistoryReadArgs { excerpt_chars: None, node_ids: None, display: None, end_message_only: false, parts: false,
                                     node_id,
                                     cursor,
@@ -2515,7 +2506,7 @@ where
                             };
                             let title=H::command_title(&command, language);
                             let work_status=management::work_status(&command);
-                            let response=H::request_management(shellboy_tui::selected_history::Owner::<H>::new(&data_dir, &instance), command,CancellationToken::new()).await;
+                            let response=H::request_management(crate::selected_history::Owner::<H>::new(&data_dir, &instance), command,CancellationToken::new()).await;
                             let observed=match response {
                                 Ok(admission)=>management::admission_fields::<H>(admission),
                                 Err(error)=> {
@@ -2661,7 +2652,7 @@ where
                         let cancel = cancel.child_token();
                         spawn_work(&mut workers, permit, async move {
                             let result = async {
-                                let text = H::copy_text(shellboy_tui::selected_history::Owner::<H>::new(&data_dir, &instance), language, node_id, code_block, expected_copy_hash).await?;
+                                let text = H::copy_text(crate::selected_history::Owner::<H>::new(&data_dir, &instance), language, node_id, code_block, expected_copy_hash).await?;
                                 let characters = text.chars().count();
                                 H::copy_clipboard(
                                         clipboard.as_ref(),
@@ -2695,7 +2686,7 @@ where
                         let data_dir = event_directory.clone();
                         let instance = event_instance.clone();
                         control_tasks.spawn(async move {
-                            let result = (shellboy_tui::selected_history::Owner::<H>::new(&data_dir, &instance)).call::<Value>(Command::RunStop(RunStopTarget::Thread {
+                            let result = (crate::selected_history::Owner::<H>::new(&data_dir, &instance)).call::<Value>(Command::RunStop(RunStopTarget::Thread {
                                 thread_id: thread_id.clone(), expected_turn: None,
                             })).await.map(|_| ());
                             (thread_id, result)
@@ -2726,7 +2717,7 @@ where
                         let instance = event_instance.clone();
                         let updates = updates.worker();
                         spawn_work(&mut workers, permit, async move {
-                            let result = (shellboy_tui::selected_history::Owner::<H>::new(&data_dir, &instance))
+                            let result = (crate::selected_history::Owner::<H>::new(&data_dir, &instance))
                                 .call::<ShellBackgroundResult>(Command::ShellBackground(ExecutionTarget { execution_id })).await;
                             command_outcome(&updates, submission, &result).await;
                             if let Err(error) = result
@@ -2831,7 +2822,7 @@ where
                     generation,
                 }) => {
                     refreshing.remove(&thread_id);
-                    shellboy_tui::queue_model::retire_submissions(&mut known_submissions, &settled_submissions);
+                    crate::queue_model::retire_submissions(&mut known_submissions, &settled_submissions);
                     if let (Some(result), Some(generation)) = (progress, generation) {
                         selection::publish_activity(&mut selection, &updates, thread_id.clone(), generation, epoch, result)
                             .await;
@@ -2839,7 +2830,7 @@ where
                     match receipts {
                         Ok(receipts) => {
                             receipt_batch = receipt_delivery::Batch::new(receipts);
-                            if shellboy_tui::queue_model::continue_scan(&mut pending, &thread_id) {
+                            if crate::queue_model::continue_scan(&mut pending, &thread_id) {
                                 dirty_threads.insert(thread_id);
                             }
                         }
@@ -2883,7 +2874,7 @@ where
                         update(&updates, UiUpdate::SendOperation { draft_id: submission.draft_id.clone(), revision: submission.revision, operation_id: submission.operation_id.clone() }).await;
                     }
                     if let Some(thread) = thread {
-                        shellboy_tui::queue_model::remember(known_submissions.entry(thread).or_default(), submission);
+                        crate::queue_model::remember(known_submissions.entry(thread).or_default(), submission);
                     }
                 },
                 Some(BackgroundResult::Sent {
@@ -3033,7 +3024,7 @@ where
                     match result {
                         Ok(mut report) => {
                             if let Some(notice) = notice {
-                                report.fields.insert(0, shellboy_tui::presentation::PresentationField { key: "/observation_notice".into(), label: i18n::local!(language, "観測", "Observation").into(), value: notice, display: None, value_omitted: false, omission: None });
+                                report.fields.insert(0, crate::presentation::PresentationField { key: "/observation_notice".into(), label: i18n::local!(language, "観測", "Observation").into(), value: notice, display: None, value_omitted: false, omission: None });
                             }
                             management.detail = report.detail.map(Arc::new);
                             let structured = UiUpdate::StructuredManagement {
@@ -3157,7 +3148,7 @@ where
                         if management.wants_refresh(&page, resync) {
                             // The shown F8 result is read again with the command that made it.
                             match command_slots.clone().try_acquire_owned() {
-                                Ok(permit) => dispatch_shown_refresh::<H>(&mut management, &mut workers, permit, shellboy_tui::selected_history::Owner::<H>::new(event_directory, event_instance), &background_tx, H::body_cache_bytes(&config), language),
+                                Ok(permit) => dispatch_shown_refresh::<H>(&mut management, &mut workers, permit, crate::selected_history::Owner::<H>::new(event_directory, event_instance), &background_tx, H::body_cache_bytes(&config), language),
                                 Err(_) => {
                                     management.defer_refresh();
                                     #[cfg(test)]
@@ -3188,13 +3179,13 @@ where
                             browser.changed(&thread_id);
                             descendants.changed(&thread_id);
                             selection.changed(&thread_id);
-                            shellboy_tui::queue_model::changed(&mut pending, &thread_id);
+                            crate::queue_model::changed(&mut pending, &thread_id);
                             if selection.active_thread.as_deref() == Some(&thread_id)
                                 || pending.values().any(|receipt| receipt.thread == thread_id) {
                                 dirty_threads.insert(thread_id);
                             }
                         }
-                        saved_events = Some(Box::pin(shellboy_tui::selected_events::wait::<H>(event_directory, event_instance, Some(page.change_cursor), page.more)));
+                        saved_events = Some(Box::pin(crate::selected_events::wait::<H>(event_directory, event_instance, Some(page.change_cursor), page.more)));
                     }
                     Err(error) => {
                         saved_events = None;
@@ -3238,7 +3229,7 @@ where
                             if ended.contains(&live.attempt_id) {
                                 continue;
                             }
-                            let source = shellboy_tui::presentation::PreviewSource {
+                            let source = crate::presentation::PreviewSource {
                                 input_through_node_id: live.input_through_node_id,
                             };
                             if let Some(age) = live.receive_age_ms
@@ -3257,7 +3248,7 @@ where
                                 streams.observe_answer(thread, &live.attempt_id, &delta.text, false, &source);
                             }
                         }
-                        preview_events = Some(Box::pin(shellboy_tui::selected_events::wait_scoped::<H>(event_directory, event_instance, Some(page.change_cursor), page.more, Some(thread.clone()))));
+                        preview_events = Some(Box::pin(crate::selected_events::wait_scoped::<H>(event_directory, event_instance, Some(page.change_cursor), page.more, Some(thread.clone()))));
                     }
                     Err(error) => {
                         preview_events = None;
@@ -3303,7 +3294,7 @@ where
                 if management.refresh_ready()
                     && let Ok(permit) = command_slots.clone().try_acquire_owned()
                 {
-                    dispatch_shown_refresh::<H>(&mut management, &mut workers, permit, shellboy_tui::selected_history::Owner::<H>::new(event_directory, event_instance), &background_tx, H::body_cache_bytes(&config), language);
+                    dispatch_shown_refresh::<H>(&mut management, &mut workers, permit, crate::selected_history::Owner::<H>::new(event_directory, event_instance), &background_tx, H::body_cache_bytes(&config), language);
                 }
             },
             _=send_workers.join_next(),if !send_workers.is_empty()=> {},
@@ -3375,9 +3366,7 @@ pub enum ClientExit<E> {
 
 #[cfg(test)]
 async fn wait_for_shutdown_delivery<F: Future<Output = Result<(), ApiError>>>(
-    actions: &mut shellboy_tui::action_channel::ActionReceiver<
-        crate::client_operation::ClientOperation,
-    >,
+    actions: &mut crate::action_channel::ActionReceiver<crate::client_operation::ClientOperation>,
     updates: &BufferedUpdates<ApiError, ContentFilterFacts>,
     grace: Duration,
     shutdown: F,
@@ -3389,7 +3378,7 @@ async fn wait_for_shutdown_delivery<F: Future<Output = Result<(), ApiError>>>(
 
 // Drive delivery while the shutdown future is pending, not just the active loop.
 async fn wait_for_shutdown_delivery_localized<C: Send, E: std::fmt::Display + Send, F: Send>(
-    actions: &mut shellboy_tui::action_channel::ActionReceiver<C>,
+    actions: &mut crate::action_channel::ActionReceiver<C>,
     updates: &BufferedUpdates<E, F>,
     grace: Duration,
     shutdown: impl Future<Output = Result<(), E>>,
@@ -3397,7 +3386,7 @@ async fn wait_for_shutdown_delivery_localized<C: Send, E: std::fmt::Display + Se
 ) -> Result<(), ClientExit<E>> {
     let result = {
         let waiting =
-            shellboy_tui::lifecycle::wait_for_shutdown(actions, updates, grace, shutdown, language);
+            crate::lifecycle::wait_for_shutdown(actions, updates, grace, shutdown, language);
         tokio::pin!(waiting);
         loop {
             tokio::select! {
@@ -3429,12 +3418,12 @@ fn compose_disconnected_message<H: Host>(error: &H::Error) -> String {
 
 // Keep receipt reconciliation out of the terminal loop's stack frame.
 fn reconcile_compose<'a, H: Host<Error: Send, ContentFilterFacts: Send> + 'a>(
-    owner: shellboy_tui::selected_history::Owner<'a, H>,
+    owner: crate::selected_history::Owner<'a, H>,
     updates: &'a BufferedUpdates<H::Error, H::ContentFilterFacts>,
     compose_unknown: &'a mut HashMap<String, UnknownCompose>,
-    known_submissions: &'a mut HashMap<String, Vec<shellboy_tui::queue_model::KnownSubmission>>,
-    images: &'a mut shellboy_tui::draft_images::DraftImages,
-    selection: &'a mut shellboy_tui::selection::Selection,
+    known_submissions: &'a mut HashMap<String, Vec<crate::queue_model::KnownSubmission>>,
+    images: &'a mut crate::draft_images::DraftImages,
+    selection: &'a mut crate::selection::Selection,
     dirty_threads: &'a mut HashSet<String>,
 ) -> Pin<Box<impl Future<Output = Result<(), H::Error>> + Send + 'a>> {
     Box::pin(async move {
@@ -3468,7 +3457,7 @@ fn reconcile_compose<'a, H: Host<Error: Send, ContentFilterFacts: Send> + 'a>(
                         else {
                             unreachable!()
                         };
-                        shellboy_tui::queue_model::forget_operation(known_submissions, &operation);
+                        crate::queue_model::forget_operation(known_submissions, &operation);
                         images.end_send(&draft_id, &attachments);
                         images.sent(&draft_id, &attachments);
                         images.associate(&draft_id, &thread);
@@ -3512,7 +3501,7 @@ fn reconcile_compose<'a, H: Host<Error: Send, ContentFilterFacts: Send> + 'a>(
                     attachments,
                     ..
                 } => {
-                    shellboy_tui::queue_model::forget_operation(known_submissions, &operation);
+                    crate::queue_model::forget_operation(known_submissions, &operation);
                     let ComposeReceipt::Failed(error) = outcome else {
                         unreachable!("unconfirmed send was retained")
                     };
@@ -3545,7 +3534,7 @@ async fn submit_announced<H: Host>(
     thread: Option<&str>,
     draft_id: &str,
     revision: u64,
-    known: &mut Vec<shellboy_tui::queue_model::KnownSubmission>,
+    known: &mut Vec<crate::queue_model::KnownSubmission>,
 ) -> Result<Value, H::Error> {
     let (announce, mut announced) = tokio::sync::oneshot::channel();
     let mut announce = Some(announce);
@@ -3562,7 +3551,7 @@ async fn submit_announced<H: Host>(
         reply = &mut dispatch => { complete = Some(reply); announced.try_recv().ok() },
     };
     let trace = if let Some(operation_id) = id {
-        let submission = shellboy_tui::queue_model::KnownSubmission {
+        let submission = crate::queue_model::KnownSubmission {
             operation_id,
             draft_id: draft_id.into(),
             revision,
@@ -3574,7 +3563,7 @@ async fn submit_announced<H: Host>(
             thread,
             None,
         );
-        shellboy_tui::queue_model::remember(known, submission.clone());
+        crate::queue_model::remember(known, submission.clone());
         let _ = sender
             .send(BackgroundResult::SendStarted {
                 thread: thread.map(str::to_owned),
@@ -3614,7 +3603,7 @@ async fn submit_announced<H: Host>(
 
 #[allow(clippy::too_many_arguments)]
 async fn select_thread<H: Host>(
-    owner: shellboy_tui::selected_history::Owner<'_, H>,
+    owner: crate::selected_history::Owner<'_, H>,
     language: UiLanguage,
     updates: &dyn UpdateTarget<H::Error, H::ContentFilterFacts>,
     thread: &str,
@@ -3622,7 +3611,7 @@ async fn select_thread<H: Host>(
     view_revision: u64,
     known_view: Option<(ViewAnchor, bool)>,
     render_width: u16,
-    known: Vec<shellboy_tui::queue_model::KnownSubmission>,
+    known: Vec<crate::queue_model::KnownSubmission>,
 ) -> Result<(), H::Error> {
     let header = owner.thread_header(thread).await?;
     let state: shellboy_protocol::draft::DraftState = owner
@@ -3814,8 +3803,8 @@ mod stream_tests {
                 let window = &text[extent.clone()];
                 let base = text[..extent.start].chars().count();
                 let mut presentation =
-                    shellboy_tui::presentation::project("assistant", &value, window, base);
-                shellboy_tui::presentation::render_markdown(&mut presentation, 76);
+                    crate::presentation::project("assistant", &value, window, base);
+                crate::presentation::render_markdown(&mut presentation, 76);
                 UiNode {
                     text: window.into(),
                     presentation,

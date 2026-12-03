@@ -1,8 +1,8 @@
 //! Existing autosave queue, per-Thread coalescing and worker lifetime.
 use super::*;
 #[cfg(test)]
-use shellboy_tui::ui_update::ReceiptStatus;
-use shellboy_tui::ui_update::UiUpdate;
+use crate::ui_update::ReceiptStatus;
+use crate::ui_update::UiUpdate;
 type Snapshot = (String, DraftSnapshot, ViewAnchor, bool);
 struct PendingSave {
     draft: DraftSnapshot,
@@ -24,7 +24,7 @@ where
     H::ContentFilterFacts: Send + 'static,
 {
     pub(super) fn new(
-        owner: shellboy_tui::selected_history::Owner<'_, H>,
+        owner: crate::selected_history::Owner<'_, H>,
         language: UiLanguage,
         results: mpsc::Sender<BackgroundResult<H::Error, H::ContentFilterFacts>>,
         disconnected: Arc<std::sync::atomic::AtomicBool>,
@@ -34,7 +34,7 @@ where
         let instance = owner.instance.to_owned();
         let (sender, mut receiver) = mpsc::channel::<Snapshot>(32);
         let worker = tokio::spawn(async move {
-            let owner = shellboy_tui::selected_history::Owner::<H>::new(&data_dir, &instance);
+            let owner = crate::selected_history::Owner::<H>::new(&data_dir, &instance);
             let mut failure = None;
             while let Some((thread, draft, anchor, follow)) = receiver.recv().await {
                 let stamp = (draft.draft_id.clone(), draft.revision, draft.cursor);
@@ -280,7 +280,7 @@ mod tests {
                 .await
                 .unwrap();
                 let mut originals = HashMap::new();
-                let mut ui = shellboy_tui::ui::UiState::<crate::tui_terminal::Native>::new(
+                let mut ui = crate::ui::UiState::<crate::tui_terminal::Native>::new(
                     &control.store.config,
                     root.path().into(),
                 );

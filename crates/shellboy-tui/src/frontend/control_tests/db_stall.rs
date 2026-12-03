@@ -1,11 +1,11 @@
 //! A test-only foreground gate, released explicitly (or on panic), not by time.
 use super::*;
 use crate::storage::DbWorker;
+use crate::ui::UiState;
+use crate::ui_action::UiAction;
+use crate::ui_update::ReceiptStatus;
+use crate::ui_update::UiUpdate;
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
-use shellboy_tui::ui::UiState;
-use shellboy_tui::ui_action::UiAction;
-use shellboy_tui::ui_update::ReceiptStatus;
-use shellboy_tui::ui_update::UiUpdate;
 use std::{
     sync::mpsc,
     time::{Duration, Instant},
@@ -51,7 +51,7 @@ async fn foreground_db_stall_keeps_submission_and_input_responsive() {
         let (root, owner, control, server) = fixture_with_language(language).await;
         let gate = ForegroundGate::start(owner.db.clone()).await;
         let (sender, receiver) =
-            shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(16);
+            crate::action_channel::channel::<crate::client_operation::ClientOperation>(16);
         let (updates, incoming) = mpsc::sync_channel(128);
         let mut ui =
             UiState::<crate::tui_terminal::Native>::new(&control.store.config, root.path().into());
@@ -108,7 +108,7 @@ async fn foreground_db_stall_keeps_submission_and_input_responsive() {
         let mut terminal =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
         terminal
-            .draw(|frame| shellboy_tui::ui::draw(frame, &mut ui))
+            .draw(|frame| crate::ui::draw(frame, &mut ui))
             .unwrap();
         let screen = screen_text(&terminal);
         assert!(screen.contains("next draft"), "{screen}");
@@ -148,7 +148,7 @@ async fn foreground_db_stall_keeps_submission_and_input_responsive() {
 }
 
 fn screen_text(terminal: &ratatui::Terminal<ratatui::backend::TestBackend>) -> String {
-    use shellboy_tui::text_width::UnicodeWidthStr;
+    use crate::text_width::UnicodeWidthStr;
     let buffer = terminal.backend().buffer();
     let mut text = String::new();
     for y in 0..buffer.area.height {

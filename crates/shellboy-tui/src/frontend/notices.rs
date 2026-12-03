@@ -1,17 +1,17 @@
-pub(super) use shellboy_tui::notice_projection::apply;
+pub(super) use crate::notice_projection::apply;
 
 #[cfg(test)]
 mod tests {
     use super::apply;
     use crate::history::window_facts::notices::*;
-    use rusqlite::Connection;
-    use serde_json::json;
-    use shellboy_tui::history_node::UiNode;
-    use shellboy_tui::notice_projection::PREFIX;
-    use shellboy_tui::presentation::{
+    use crate::history_node::UiNode;
+    use crate::notice_projection::PREFIX;
+    use crate::presentation::{
         PresentationKind,
         messages::{Message, Text},
     };
+    use rusqlite::Connection;
+    use serde_json::json;
     fn fixture() -> Connection {
         let db = Connection::open_in_memory().unwrap();
         db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
@@ -33,7 +33,7 @@ mod tests {
         UiNode {
             node_id: format!("node-{id}"),
             text: "CANONICAL_SENTINEL".into(),
-            presentation: shellboy_tui::presentation::NodePresentation {
+            presentation: crate::presentation::NodePresentation {
                 kind: PresentationKind::Event,
                 title: "saved notice".into(),
                 ..Default::default()
@@ -146,10 +146,7 @@ mod tests {
         assert!(value(&nodes[2], "unavailable").is_none());
         for node in &nodes {
             assert_eq!(node.text, "CANONICAL_SENTINEL");
-            assert!(
-                node.presentation.metadata_bytes()
-                    <= shellboy_tui::presentation::MAX_METADATA_BYTES
-            );
+            assert!(node.presentation.metadata_bytes() <= crate::presentation::MAX_METADATA_BYTES);
             assert!(
                 !format!("{:?}", node.presentation.fields)
                     .contains("RAW_OUTPUT_MUST_NOT_BE_FETCHED")

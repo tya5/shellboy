@@ -276,7 +276,7 @@ mod tests {
 
     #[tokio::test]
     async fn native_draft_image_commit_replays_one_pinned_image() {
-        let (root, owner, control, server) = crate::tui_runner::control_tests::fixture().await;
+        let (root, owner, control, server) = crate::tui_attached_fixture::fixture().await;
         // The fixture, not the maintenance worker, consumes the wake permit.
         control.keep_maintenance_signals_for_test();
         let data = root.path().join("data");

@@ -1,11 +1,17 @@
 //! One active management response; bounded immutable detail pages, never JSON dumps.
-use crate::protocol::ApiError;
-use crate::protocol::*;
+use super::history_reader::ClientPageCursor;
+use crate::i18n;
+use crate::presentation::{self, PresentationField};
+use crate::ui_update::UiUpdate;
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde_json::Value;
+#[cfg(test)]
+use shellboy_protocol::command_args::ApiError;
 use shellboy_protocol::startup::UiLanguage;
-use shellboy_tui::i18n;
-use shellboy_tui::presentation::{self, PresentationField};
-use shellboy_tui::ui_update::UiUpdate;
+use shellboy_protocol::{
+    Command, DEFAULT_LIST_LIMIT, command_args::*, execution::*, receipt::OperationTarget,
+    states::*, wire_defaults::*,
+};
 use std::mem::size_of;
 
 /// The UI that issued an action, distinct from IDs referenced by that action.
@@ -15,8 +21,8 @@ pub(super) enum NoticeOwner {
 }
 impl NoticeOwner {
     pub(super) fn capture(
-        context: Option<&shellboy_tui::management_state::ManagementContext>,
-        submission: Option<&shellboy_tui::ui_action::CommandSubmission>,
+        context: Option<&crate::management_state::ManagementContext>,
+        submission: Option<&crate::ui_action::CommandSubmission>,
         thread: Option<&str>,
         draft: Option<&str>,
     ) -> Option<Self> {
@@ -48,8 +54,8 @@ pub(super) fn work_status(command: &Command) -> bool {
     matches!(command, Command::Status(args) if !args.memory)
 }
 /// Build the existing inspectable field tree, not an IPC response envelope.
-pub(super) fn admission_fields<H: shellboy_tui::host::Host>(
-    admission: shellboy_tui::host::ManagementAdmission<H::Error>,
+pub(super) fn admission_fields<H: crate::host::Host>(
+    admission: crate::host::ManagementAdmission<H::Error>,
 ) -> Value {
     let mut fields = match admission.result {
         Ok(value) if value.is_object() => value,
@@ -74,11 +80,11 @@ pub(super) fn admission_fields<H: shellboy_tui::host::Host>(
     fields
 }
 
-pub(super) fn admission_notice<H: shellboy_tui::host::Host>(
+pub(super) fn admission_notice<H: crate::host::Host>(
     language: UiLanguage,
     title: &str,
     stop: bool,
-    response: &Result<shellboy_tui::host::ManagementAdmission<H::Error>, H::Error>,
+    response: &Result<crate::host::ManagementAdmission<H::Error>, H::Error>,
 ) -> String {
     let id = response
         .as_ref()
@@ -124,7 +130,7 @@ pub(super) fn completion_text(
     )
 }
 
-pub(super) fn reload_notice<H: shellboy_tui::host::Host>(
+pub(super) fn reload_notice<H: crate::host::Host>(
     language: UiLanguage,
     title: &str,
     response: &Result<Value, H::Error>,
@@ -170,7 +176,7 @@ fn completion_notice(
             UiLanguage::En => format!("Admission result: failed ({message})"),
         },
     };
-    let separator = shellboy_tui::text_width::glyphs::separator();
+    let separator = crate::text_width::glyphs::separator();
     match language {
         UiLanguage::Ja => format!("{status}{separator}{title}{separator}照会ID {id}"),
         UiLanguage::En => format!("{status}{separator}{title}{separator}Request ID {id}"),
@@ -199,7 +205,7 @@ fn heap_bytes(value: &Value) -> usize {
 pub(super) fn report(value: Value, budget: usize) -> Report {
     report_in::<crate::tui_terminal::Native>(UiLanguage::Ja, value, budget)
 }
-pub(super) fn report_in<H: shellboy_tui::host::Host>(
+pub(super) fn report_in<H: crate::host::Host>(
     language: UiLanguage,
     value: Value,
     budget: usize,
@@ -347,9 +353,9 @@ pub(super) fn report_in<H: shellboy_tui::host::Host>(
     );
     if let Some(error) = safe
         .get("error")
-        .and_then(|error| serde_json::from_value::<ApiError>(error.clone()).ok())
+        .and_then(|error| serde_json::from_value::<ErrorCode>(error.get("code")?.clone()).ok())
     {
-        let next = match error.code {
+        let next = match error {
             ErrorCode::InvalidState | ErrorCode::TargetUnavailable => {
                 i18n::local!(
                     language,
@@ -441,22 +447,20 @@ fn work_report(language: UiLanguage, safe: Value, budget: usize) -> Report {
                 })
                 .as_ref()
                 .and_then(presentation::revisit_label)
-                .map(|label| {
-                    shellboy_tui::text_width::glyphs::formatted!(" · {label}", " | {label}")
-                })
+                .map(|label| crate::text_width::glyphs::formatted!(" · {label}", " | {label}"))
                 .unwrap_or_default();
             let marker = match text(item, "state").as_str() {
-                "failed" | "incomplete" => shellboy_tui::text_width::glyphs::select("×", "x"),
+                "failed" | "incomplete" => crate::text_width::glyphs::select("×", "x"),
                 "completed" | "exited" | "applied" => "✓",
                 "held" | "recovery_wait" => "◷",
-                _ => shellboy_tui::text_width::glyphs::select("●", "*"),
+                _ => crate::text_width::glyphs::select("●", "*"),
             };
             fields.push(PresentationField {
                 value_omitted: false,
                 omission: None,
                 display: None,
                 key: format!("/items/{index}"),
-                label: shellboy_tui::text_width::glyphs::formatted!(
+                label: crate::text_width::glyphs::formatted!(
                     "{marker} {} · {}",
                     "{marker} {} | {}",
                     match text(item, "kind").as_str() {
@@ -471,7 +475,7 @@ fn work_report(language: UiLanguage, safe: Value, budget: usize) -> Report {
                     },
                     presentation::fields::state_label_for(&text(item, "state"), language)
                 ),
-                value: shellboy_tui::text_width::glyphs::formatted!(
+                value: crate::text_width::glyphs::formatted!(
                     "{title} · {short} · {}{revisit}",
                     "{title} | {short} | {}{revisit}",
                     presentation::fields::local_time(&text(item, "activity_at"))
@@ -543,18 +547,18 @@ fn work_report(language: UiLanguage, safe: Value, budget: usize) -> Report {
 pub(super) fn follow_target(
     value: &Value,
     pointer: &str,
-    mode: shellboy_tui::ui_action::ManagementFollow,
+    mode: crate::ui_action::ManagementFollow,
 ) -> Result<Command, ApiError> {
     follow_target_in::<crate::tui_terminal::Native>(value, pointer, mode, UiLanguage::Ja)
 }
 
-pub(super) fn follow_target_in<H: shellboy_tui::host::Host>(
+pub(super) fn follow_target_in<H: crate::host::Host>(
     value: &Value,
     pointer: &str,
-    mode: shellboy_tui::ui_action::ManagementFollow,
+    mode: crate::ui_action::ManagementFollow,
     language: UiLanguage,
 ) -> Result<Command, H::Error> {
-    use shellboy_tui::ui_action::ManagementFollow;
+    use crate::ui_action::ManagementFollow;
     if matches!(mode, ManagementFollow::Inspect | ManagementFollow::Read)
         && let Some((parent, "attachment_id")) = pointer.rsplit_once('/')
     {
@@ -590,10 +594,10 @@ pub(super) fn follow_target_in<H: shellboy_tui::host::Host>(
                 )
             })?;
         return Ok(Command::AttachmentList(
-            crate::protocol::AttachmentListArgs {
+            shellboy_protocol::command_args::AttachmentListArgs {
                 attachment_ids: Some(vec![id.into()]),
                 thread_id: Some(thread.into()),
-                limit: crate::protocol::DEFAULT_LIST_LIMIT,
+                limit: DEFAULT_LIST_LIMIT,
                 cursor: None,
             },
         ));
@@ -606,18 +610,18 @@ pub(super) fn follow_target_in<H: shellboy_tui::host::Host>(
 pub(super) fn follow(
     value: &Value,
     pointer: &str,
-    mode: shellboy_tui::ui_action::ManagementFollow,
+    mode: crate::ui_action::ManagementFollow,
 ) -> Result<Command, ApiError> {
     follow_in::<crate::tui_terminal::Native>(value, pointer, mode, UiLanguage::Ja)
 }
 
-fn follow_in<H: shellboy_tui::host::Host>(
+fn follow_in<H: crate::host::Host>(
     value: &Value,
     pointer: &str,
-    mode: shellboy_tui::ui_action::ManagementFollow,
+    mode: crate::ui_action::ManagementFollow,
     language: UiLanguage,
 ) -> Result<Command, H::Error> {
-    use shellboy_tui::ui_action::ManagementFollow;
+    use crate::ui_action::ManagementFollow;
     let unavailable = || {
         H::error(
             ErrorCode::InvalidArgument,
@@ -631,7 +635,7 @@ fn follow_in<H: shellboy_tui::host::Host>(
     if matches!(mode, ManagementFollow::Next)
         && let Some(window) = value.get("coverage_window")
     {
-        let selection: crate::protocol::IndexArgs =
+        let selection: shellboy_protocol::command_args::IndexArgs =
             serde_json::from_value(window.get("selection").cloned().ok_or_else(unavailable)?)
                 .map_err(|_| unavailable())?;
         let cursor = window
@@ -643,11 +647,13 @@ fn follow_in<H: shellboy_tui::host::Host>(
                     i18n::local!(language, "次の範囲はありません", "No next coverage window"),
                 )
             })?;
-        return Ok(Command::IndexStatus(crate::protocol::IndexStatusArgs {
-            coverage: true,
-            coverage_cursor: Some(cursor.into()),
-            ..selection.into()
-        }));
+        return Ok(Command::IndexStatus(
+            shellboy_protocol::command_args::IndexStatusArgs {
+                coverage: true,
+                coverage_cursor: Some(cursor.into()),
+                ..selection.into()
+            },
+        ));
     }
     if matches!(mode, ManagementFollow::Next | ManagementFollow::Refresh) {
         let mut args: StatusArgs =
@@ -700,12 +706,12 @@ fn follow_in<H: shellboy_tui::host::Host>(
     match pointer.rsplit('/').next().unwrap_or("") {
         "run_id" | "owner_run_id" => Ok(Command::RunGet(RunTarget { run_id: id })),
         "turn_id" => Ok(Command::TurnGet(TurnTarget { turn_id: id })),
-        "thread_id" | "origin_thread_id" | "parent_thread_id" => {
-            Ok(Command::ThreadGet(crate::protocol::ThreadGetArgs {
+        "thread_id" | "origin_thread_id" | "parent_thread_id" => Ok(Command::ThreadGet(
+            shellboy_protocol::command_args::ThreadGetArgs {
                 thread_id: Some(id),
                 display: false,
-            }))
-        }
+            },
+        )),
         "message_id" => Ok(Command::MessageGet(MessageTarget {
             source_thread_id: None,
             message_id: id,
@@ -842,11 +848,11 @@ fn index_preview_text_in(language: UiLanguage, value: &Value) -> String {
     }
     lines.push(
         match language {
-            UiLanguage::Ja => shellboy_tui::text_width::glyphs::select(
+            UiLanguage::Ja => crate::text_width::glyphs::select(
                 "API未送信 · 金額は未見積",
                 "API未送信 | 金額は未見積",
             ),
-            UiLanguage::En => shellboy_tui::text_width::glyphs::select(
+            UiLanguage::En => crate::text_width::glyphs::select(
                 "No API request sent · Cost not estimated",
                 "No API request sent | Cost not estimated",
             ),
@@ -886,7 +892,7 @@ fn preview_text(value: &Value) -> String {
     });
     text
 }
-pub(super) fn detail_page<H: shellboy_tui::host::Host>(
+pub(super) fn detail_page<H: crate::host::Host>(
     value: &Value,
     pointer: &str,
     cursor: Option<&str>,
@@ -900,16 +906,31 @@ pub(super) fn detail_page<H: shellboy_tui::host::Host>(
     })?;
     let offset = cursor
         .map(|cursor| {
-            PageCursor::decode(cursor, "ui_management_detail", pointer, 0, Some("UTF-8"))
-                .map_err(|error| match error.code {
-                    ErrorCode::CursorEncodingMismatch => {
-                        H::error(ErrorCode::CursorEncodingMismatch, "cursor encoding changed")
-                    }
-                    _ => H::error(
-                        ErrorCode::CursorExpired,
-                        "cursor no longer matches this query",
-                    ),
-                })?
+            let expired = || {
+                H::error(
+                    ErrorCode::CursorExpired,
+                    "cursor no longer matches this query",
+                )
+            };
+            if cursor.len() > 8192 {
+                return Err(expired());
+            }
+            let bytes = URL_SAFE_NO_PAD.decode(cursor).map_err(|_| expired())?;
+            let cursor: ClientPageCursor = serde_json::from_slice(&bytes).map_err(|_| expired())?;
+            if cursor.version != 1
+                || cursor.scope != "ui_management_detail"
+                || cursor.filter != pointer
+                || cursor.revision != 0
+            {
+                return Err(expired());
+            }
+            if cursor.encoding.as_deref() != Some("UTF-8") {
+                return Err(H::error(
+                    ErrorCode::CursorEncodingMismatch,
+                    "cursor encoding changed",
+                ));
+            }
+            cursor
                 .last_sort_key
                 .parse::<usize>()
                 .map_err(|_| H::error(ErrorCode::CursorExpired, "Invalid management detail cursor"))
@@ -954,7 +975,7 @@ pub(super) fn detail_page<H: shellboy_tui::host::Host>(
         text,
         (end < position)
             .then(|| {
-                PageCursor {
+                let cursor = ClientPageCursor {
                     version: 1,
                     scope: "ui_management_detail".into(),
                     filter: pointer.into(),
@@ -962,9 +983,10 @@ pub(super) fn detail_page<H: shellboy_tui::host::Host>(
                     watermark: 0,
                     revision: 0,
                     encoding: Some("UTF-8".into()),
-                }
-                .encode()
-                .map_err(|_| H::error(ErrorCode::InvalidArgument, "cursor cannot be encoded"))
+                };
+                serde_json::to_vec(&cursor)
+                    .map(|bytes| URL_SAFE_NO_PAD.encode(bytes))
+                    .map_err(|_| H::error(ErrorCode::InvalidArgument, "cursor cannot be encoded"))
             })
             .transpose()?,
     ))
@@ -1012,7 +1034,7 @@ mod tests {
             assert!(completion_text(language, "RAW_TITLE", false, &response).contains("RAW_TITLE"));
             let value = serde_json::json!({"error":ApiError::new(ErrorCode::SaveFailed,raw).hint(raw),"raw_status":"native-state","id":"id-42"});
             let expected =
-                shellboy_tui::presentation::safe_detail_value_for_language(value.clone(), language);
+                crate::presentation::safe_detail_value_for_language(value.clone(), language);
             let localized =
                 report_in::<crate::tui_terminal::Native>(language, value.clone(), usize::MAX);
             assert_eq!(localized.detail.as_ref(), Some(&expected));
@@ -1042,7 +1064,7 @@ mod tests {
             operation_id: "fixture.0:receipt".into(),
         })));
         assert!(!work_status(&Command::ThreadGet(
-            crate::protocol::ThreadGetArgs {
+            shellboy_protocol::command_args::ThreadGetArgs {
                 thread_id: Some("thread".into()),
                 display: false,
             }
@@ -1196,39 +1218,27 @@ mod tests {
             follow(
                 &value,
                 "/items/0",
-                shellboy_tui::ui_action::ManagementFollow::Inspect
+                crate::ui_action::ManagementFollow::Inspect
             )
             .unwrap(),
             get
         );
         assert_eq!(
-            follow(
-                &value,
-                "/items/0",
-                shellboy_tui::ui_action::ManagementFollow::Read
-            )
-            .unwrap(),
+            follow(&value, "/items/0", crate::ui_action::ManagementFollow::Read).unwrap(),
             raw
         );
         assert!(
-            matches!(follow(&value,"",shellboy_tui::ui_action::ManagementFollow::Next).unwrap(),Command::Status(a) if a.cursor.as_deref()==Some("page-2") && a.run_id.as_deref()==Some("owner"))
+            matches!(follow(&value,"",crate::ui_action::ManagementFollow::Next).unwrap(),Command::Status(a) if a.cursor.as_deref()==Some("page-2") && a.run_id.as_deref()==Some("owner"))
         );
         assert!(
-            matches!(follow(&value,"",shellboy_tui::ui_action::ManagementFollow::Refresh).unwrap(),Command::Status(a) if a.cursor.is_none())
+            matches!(follow(&value,"",crate::ui_action::ManagementFollow::Refresh).unwrap(),Command::Status(a) if a.cursor.is_none())
         );
-        let dangerous = serde_json::json!({"targets":[Command::RunStop(crate::protocol::RunStopTarget::exact("owner".into()))]});
-        assert!(
-            follow(
-                &dangerous,
-                "",
-                shellboy_tui::ui_action::ManagementFollow::Inspect
-            )
-            .is_err()
-        );
+        let dangerous = serde_json::json!({"targets":[Command::RunStop(shellboy_protocol::command_args::RunStopTarget::exact("owner".into()))]});
+        assert!(follow(&dangerous, "", crate::ui_action::ManagementFollow::Inspect).is_err());
         let english = follow_in(
             &json!({"other":true}),
             "/missing",
-            shellboy_tui::ui_action::ManagementFollow::Inspect,
+            crate::ui_action::ManagementFollow::Inspect,
             shellboy_protocol::startup::UiLanguage::En,
         )
         .unwrap_err();
@@ -1374,7 +1384,7 @@ mod recovery_hint_tests {
 #[cfg(test)]
 mod attachment_reference_tests {
     use super::*;
-    use shellboy_tui::ui_action::ManagementFollow;
+    use crate::ui_action::ManagementFollow;
     #[test]
     fn next_coverage_window_repeats_the_echoed_selection_with_its_cursor() {
         let value = serde_json::json!({"spaces":[],"coverage_window":{
@@ -1606,7 +1616,7 @@ mod completion_review_tests {
         );
         let result = admission_fields::<crate::tui_terminal::Native>(result);
         assert!(
-            matches!(follow(&result, "/request_operation_id", shellboy_tui::ui_action::ManagementFollow::Inspect).unwrap(), Command::OperationGet(args) if args.operation_id == id)
+            matches!(follow(&result, "/request_operation_id", crate::ui_action::ManagementFollow::Inspect).unwrap(), Command::OperationGet(args) if args.operation_id == id)
         );
         let response = Ok(result);
         let english = completion_text(UiLanguage::En, "Archive", false, &response);

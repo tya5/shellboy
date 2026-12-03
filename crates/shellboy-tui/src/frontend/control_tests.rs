@@ -1,11 +1,11 @@
 use crate::client_operation::ClientOperation;
+use crate::management_state::ManagementContext;
 use crate::protocol::ApiError;
 use crate::shared::content_filter::ContentFilterFacts;
+use crate::ui_action::UiAction;
+use crate::ui_update::ReceiptStatus;
+use crate::ui_update::UiUpdate;
 use shellboy_protocol::draft::{DraftSnapshot, ViewAnchor};
-use shellboy_tui::management_state::ManagementContext;
-use shellboy_tui::ui_action::UiAction;
-use shellboy_tui::ui_update::ReceiptStatus;
-use shellboy_tui::ui_update::UiUpdate;
 
 #[test]
 fn unexpected_no_rows_is_not_reclassified_as_a_missing_ui_target() {
@@ -136,7 +136,7 @@ fn save(text: &str, revision: u64) -> UiAction<ClientOperation> {
 #[tokio::test]
 async fn cancel_has_a_reserved_bounded_coalesced_mailbox_and_closed_receiver_rejects() {
     let (sender, mut receiver) =
-        shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(1);
+        crate::action_channel::channel::<crate::client_operation::ClientOperation>(1);
     sender
         .try_send(UiAction::RenderWidth { width: 10 })
         .unwrap();
@@ -183,7 +183,7 @@ async fn cancel_has_a_reserved_bounded_coalesced_mailbox_and_closed_receiver_rej
 #[tokio::test]
 async fn quit_bypasses_full_normal_queue_but_preserves_accepted_send_and_drafts_in_order() {
     let (sender, mut receiver) =
-        shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(3);
+        crate::action_channel::channel::<crate::client_operation::ClientOperation>(3);
     sender
         .try_send(UiAction::Send {
             generation: 0,
@@ -242,72 +242,9 @@ async fn quit_bypasses_full_normal_queue_but_preserves_accepted_send_and_drafts_
     assert!(matches!(receiver.recv().await, Some(UiAction::ForceQuit)));
 }
 
-pub(crate) async fn fixture() -> (
-    tempfile::TempDir,
-    crate::app::DataOwner,
-    std::sync::Arc<crate::control::Control>,
-    crate::ipc::LocalServer,
-) {
-    fixture_with_language("en").await
-}
-
-pub(crate) async fn fixture_with_language(
-    language: &str,
-) -> (
-    tempfile::TempDir,
-    crate::app::DataOwner,
-    std::sync::Arc<crate::control::Control>,
-    crate::ipc::LocalServer,
-) {
-    let (root, owner, control) = unbound_fixture(language).await;
-    let (rpc, receive) = tokio::sync::mpsc::channel(16);
-    let server = crate::ipc::LocalServer::bind(&owner, rpc).await.unwrap();
-    tokio::spawn(control.clone().serve(receive));
-    (root, owner, control, server)
-}
-async fn unbound_fixture(
-    language: &str,
-) -> (
-    tempfile::TempDir,
-    crate::app::DataOwner,
-    std::sync::Arc<crate::control::Control>,
-) {
-    fixture_at(language, "http://127.0.0.1:9/v1").await
-}
-
-async fn fixture_at(
-    language: &str,
-    base_url: &str,
-) -> (
-    tempfile::TempDir,
-    crate::app::DataOwner,
-    std::sync::Arc<crate::control::Control>,
-) {
-    let root = tempfile::tempdir().unwrap();
-    let config = root.path().join("config.toml");
-    std::fs::write(&config, format!("default_connection=\"fixture\"\ndefault_model=\"fixture-model\"\n[ui]\nlanguage=\"{language}\"\n[connections.fixture]\nbase_url=\"{base_url}\"\n")).unwrap();
-    let owner = crate::app::DataOwner::start(
-        Some(config),
-        Some(root.path().join("data")),
-        root.path().into(),
-    )
-    .await
-    .unwrap();
-    let control = crate::control::Control::new(&owner, root.path().into());
-    let cwd = root.path().to_string_lossy().to_string();
-    owner.db.call(move |db|{
-        for id in ["thread","independent"] {
-            db.execute("INSERT INTO thread(id,title,cwd,agents_path,profile_id,model_id,updated_at)VALUES(?1,?1,?2,?3,'fixture','fixture-model','2026-11-24T00:00:00Z')",rusqlite::params![id,cwd,format!("{cwd}/AGENTS.md")])?;
-        }
-        for (run,thread) in [("target-run","thread"),("independent-run","independent")] {
-            db.execute("INSERT INTO run(id,thread_id,state,created_at)VALUES(?1,?2,'live','2026-11-24T00:00:00Z')",rusqlite::params![run,thread])?;
-            db.execute("INSERT INTO turn(id,thread_id,run_id,state,created_at)VALUES(?1,?2,?1,'recovery_wait','2026-11-24T00:00:00Z')",rusqlite::params![run,thread])?;
-        }
-        db.execute("UPDATE turn SET state='running' WHERE id='independent-run'", [])?;
-        Ok(())
-    }).await.unwrap();
-    (root, owner, control)
-}
+use crate::tui_attached_fixture::{
+    fixture, fixture_at, fixture_with_language, run_attached_fixture, unbound_fixture,
+};
 
 #[tokio::test]
 async fn watch_detail_composes_saved_owner_facts_over_ipc() {
@@ -374,14 +311,14 @@ async fn watch_detail_composes_saved_owner_facts_over_ipc() {
     let client =
         crate::tui_host::SelectedOwner::new(&owner.loaded.data_dir, &control.store.instance_id);
     let language = shellboy_protocol::startup::UiLanguage::En;
-    let mut browser = shellboy_tui::browser_schedule::Browser::default();
+    let mut browser = crate::browser_schedule::Browser::default();
     browser
         .observe_view(
             1,
             String::new(),
             Some("thread".into()),
             true,
-            shellboy_tui::watch::BrowserMode::Watch,
+            crate::watch::BrowserMode::Watch,
             None,
             vec!["thread".into()],
             vec!["independent".into()],
@@ -431,10 +368,7 @@ async fn watch_detail_composes_saved_owner_facts_over_ipc() {
     let facts = details.details[0].facts();
     assert!(details.missing_ids.is_empty());
     assert_eq!(facts.pending_messages, None);
-    assert_eq!(
-        facts.refused_readers,
-        [shellboy_tui::watch::WatchReader::Pending]
-    );
+    assert_eq!(facts.refused_readers, [crate::watch::WatchReader::Pending]);
     assert_eq!(facts.parent_title.as_deref(), Some("Deleted parent"));
     assert_eq!(
         facts.answer_preview.as_deref(),
@@ -449,10 +383,7 @@ async fn watch_detail_composes_saved_owner_facts_over_ipc() {
     assert_eq!(observation.patch.unwrap().rows[0].thread_id, "thread");
     let details = observation.details.unwrap().unwrap();
     let facts = details.details[0].facts();
-    assert_eq!(
-        facts.refused_readers,
-        [shellboy_tui::watch::WatchReader::Turn]
-    );
+    assert_eq!(facts.refused_readers, [crate::watch::WatchReader::Turn]);
     assert_eq!(facts.pending_messages, Some((1, true)));
     assert!(facts.answer_id.is_none() && facts.answer_preview.is_none());
 
@@ -463,8 +394,8 @@ async fn watch_detail_composes_saved_owner_facts_over_ipc() {
     assert!(browser.complete(&ticket));
     browser.changed("thread");
     browser.changed("independent");
-    let mut cadence = shellboy_tui::browser_schedule::Cadence::default();
-    let mut descendants = shellboy_tui::lineage_observer::Observer::default();
+    let mut cadence = crate::browser_schedule::Cadence::default();
+    let mut descendants = crate::lineage_observer::Observer::default();
     let now = cadence.deadline(&browser, &descendants).unwrap();
     let ticket = cadence
         .take(&mut browser, &mut descendants, now)
@@ -474,7 +405,7 @@ async fn watch_detail_composes_saved_owner_facts_over_ipc() {
     assert!(ticket.ids.iter().any(|id| id == "independent"));
     assert!(ticket.ids.iter().any(|id| id == "thread"));
     assert_eq!(ticket.detail_ids, ["thread"]);
-    let tickets = shellboy_tui::browser_schedule::Tickets {
+    let tickets = crate::browser_schedule::Tickets {
         browser: Some(ticket),
         descendants: None,
     };
@@ -495,7 +426,7 @@ async fn watch_detail_composes_saved_owner_facts_over_ipc() {
     super::view_read::complete::<super::Native>(
         control.diagnostics(),
         &mut browser,
-        &mut shellboy_tui::lineage_observer::Observer::default(),
+        &mut crate::lineage_observer::Observer::default(),
         &updates,
         tickets,
         result,
@@ -522,7 +453,7 @@ async fn watch_detail_composes_saved_owner_facts_over_ipc() {
         })
         .expect("the Browser row patch must deliver the completed Thread");
     assert!(cadence.deadline(&browser, &descendants).is_none());
-    let mut watch = shellboy_tui::watch::WatchState::default();
+    let mut watch = crate::watch::WatchState::default();
     watch.open(patch.generation, patch.watch_summaries);
     assert!(watch.row("thread").is_some());
     assert!(watch.mark_opened("thread").is_none());
@@ -542,8 +473,8 @@ async fn running_composes_typed_wait_targets_without_the_shell_bundle() {
     };
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
+    use crate::live_work_model::{LiveWorkTarget, WaitTarget};
     use shellboy_protocol::startup::UiLanguage::Ja;
-    use shellboy_tui::live_work_model::{LiveWorkTarget, WaitTarget};
 
     let (_root, owner, control) = unbound_fixture("ja").await;
     owner.db.call(|db| {
@@ -666,10 +597,10 @@ async fn running_composes_typed_wait_targets_without_the_shell_bundle() {
             .await
             .unwrap();
         assert_eq!(thread_batches.load(Ordering::Relaxed), 1);
-        shellboy_tui::live_work_model::prepare_in(raw, Ja)
+        crate::live_work_model::prepare_in(raw, Ja)
     };
     let snapshot = read().await;
-    let localized = shellboy_tui::display_header::title_fallback(
+    let localized = crate::display_header::title_fallback(
         shellboy_protocol::thread_reply::ThreadTitleFallback::NotSent,
         Ja,
     );
@@ -801,7 +732,7 @@ async fn normal_refresh_retires_only_the_observed_submission() {
             }
         });
         let (sender, receiver) =
-            shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(8);
+            crate::action_channel::channel::<crate::client_operation::ClientOperation>(8);
         let (updates, source) = std::sync::mpsc::sync_channel(128);
         let (forward, mut incoming) = mpsc::channel(128);
         let forwarder = tokio::task::spawn_blocking(move || {
@@ -831,7 +762,7 @@ async fn normal_refresh_retires_only_the_observed_submission() {
         async fn await_refresh(
             incoming: &mut mpsc::Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
             operation: Option<&str>,
-        ) -> (u64, Vec<shellboy_tui::queue_model::SubmittedMessage>) {
+        ) -> (u64, Vec<crate::queue_model::SubmittedMessage>) {
             while let Some(update) = incoming.recv().await {
                 if let UiUpdate::CurrentView {
                     generation: 7,
@@ -940,7 +871,7 @@ async fn normal_refresh_retires_only_the_observed_submission() {
             let (_, submitted) = await_refresh(&mut incoming, Some(&operation)).await;
             assert_eq!(
                 submitted,
-                vec![shellboy_tui::queue_model::SubmittedMessage {
+                vec![crate::queue_model::SubmittedMessage {
                     operation_id: operation,
                     source_draft_id: draft.into(),
                     revision,
@@ -1178,7 +1109,7 @@ async fn cancel_stops_its_thread_while_all_ordinary_command_slots_are_waiting() 
     use crate::protocol::{Command, WaitArgs, WaitCondition};
     let (root, owner, control, server) = fixture().await;
     let (sender, receiver) =
-        shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(128);
+        crate::action_channel::channel::<crate::client_operation::ClientOperation>(128);
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
     let slots = std::sync::Arc::new(tokio::sync::Semaphore::new(2));
     let bridge = tokio::spawn(crate::tui_runner::control_tests::run_injected_fixture(
@@ -1294,7 +1225,7 @@ async fn saturated_queue_quit_persists_prior_send_and_latest_snapshot_without_st
         .await
         .unwrap();
     let (sender, receiver) =
-        shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(8);
+        crate::action_channel::channel::<crate::client_operation::ClientOperation>(8);
     sender
         .try_send(UiAction::Send {
             generation: 0,
@@ -1374,7 +1305,7 @@ async fn saturated_queue_quit_persists_prior_send_and_latest_snapshot_without_st
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn reserved_shutdown_choices_keep_the_existing_grace_wait_and_force_boundaries() {
     let (sender, mut receiver) =
-        shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(1);
+        crate::action_channel::channel::<crate::client_operation::ClientOperation>(1);
     sender
         .try_send(UiAction::RenderWidth { width: 20 })
         .unwrap();
@@ -1446,7 +1377,7 @@ async fn thread_stop_remains_available_at_full_receipt_budget_and_saves_outcomes
         }
     });
     let (sender, receiver) =
-        shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(4);
+        crate::action_channel::channel::<crate::client_operation::ClientOperation>(4);
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
     let slots = std::sync::Arc::new(tokio::sync::Semaphore::new(2));
     let bridge = tokio::spawn(crate::tui_runner::control_tests::run_injected_fixture(
@@ -1620,11 +1551,11 @@ async fn thread_stop_remains_available_at_full_receipt_budget_and_saves_outcomes
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn slash_queue_rejection_and_domain_error_recover_input_but_success_releases_it() {
+    use crate::ui::UiState;
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
-    use shellboy_tui::ui::UiState;
     let (root, owner, control, server) = fixture().await;
     let (sender, receiver) =
-        shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(16);
+        crate::action_channel::channel::<crate::client_operation::ClientOperation>(16);
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
     let slots = std::sync::Arc::new(tokio::sync::Semaphore::new(1));
     let mut saturation = Some(slots.clone().acquire_owned().await.unwrap());
@@ -1680,7 +1611,7 @@ async fn slash_queue_rejection_and_domain_error_recover_input_but_success_releas
             assert_eq!(ui.view().draft.text, command);
             assert_eq!(
                 ui.view().pending[&revision].status,
-                shellboy_tui::ui_update::ReceiptStatus::Failed
+                crate::ui_update::ReceiptStatus::Failed
             );
         }
         // First rejection is deterministic frontend admission, not a core reply.
@@ -1706,12 +1637,12 @@ async fn slash_queue_rejection_and_domain_error_recover_input_but_success_releas
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn send_preparation_failure_keeps_newer_input_and_the_original_snapshot() {
+    use crate::ui::UiState;
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
     use shellboy_protocol::draft::UiAttachment;
-    use shellboy_tui::ui::UiState;
     let (root, owner, control, server) = fixture().await;
     let (sender, receiver) =
-        shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(16);
+        crate::action_channel::channel::<crate::client_operation::ClientOperation>(16);
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
     let bridge = tokio::spawn(crate::tui_runner::control_tests::run_injected_fixture(
         control.clone(),
@@ -1728,7 +1659,7 @@ async fn send_preparation_failure_keeps_newer_input_and_the_original_snapshot() 
     ui.select_thread("thread".into());
     ui.insert("original", false);
     let attachment_position = ui.view().draft.text.len();
-    ui.insert(shellboy_tui::draft_editor::MARKER, false);
+    ui.insert(crate::draft_editor::MARKER, false);
     ui.view_mut().draft.attachments.push(UiAttachment {
         id: "invalid-kind".into(),
         path: root.path().join("not-opened"),
@@ -1760,7 +1691,7 @@ async fn send_preparation_failure_keeps_newer_input_and_the_original_snapshot() 
     assert_eq!(ui.view().draft, newer);
     assert_eq!(
         ui.view().pending[&revision].snapshot.text,
-        format!("original{}", shellboy_tui::draft_editor::MARKER)
+        format!("original{}", crate::draft_editor::MARKER)
     );
     assert!(ui.view().status.contains(&format!("/restore {revision}")));
     sender.try_send(UiAction::Quit).unwrap();
@@ -1939,7 +1870,7 @@ async fn seed_pinned_tool_history(control: &std::sync::Arc<crate::control::Contr
 }
 
 fn request_pinned_history_navigation(
-    ui: &mut shellboy_tui::ui::UiState<crate::tui_terminal::Native>,
+    ui: &mut crate::ui::UiState<crate::tui_terminal::Native>,
 ) -> Vec<UiAction<ClientOperation>> {
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
     let first = ui
@@ -1974,13 +1905,13 @@ fn request_pinned_history_navigation(
 async fn changed_refreshes_a_pinned_tool_outside_the_latest_fifty_nodes_without_reloading_its_body()
 {
     use crate::protocol::Command;
-    use shellboy_tui::ui::UiState;
+    use crate::ui::UiState;
     let (root, owner, control, server) = fixture().await;
     seed_pinned_tool_history(&control).await;
     let mut ui =
         UiState::<crate::tui_terminal::Native>::new(&control.store.config, root.path().into());
     let (sender, receiver) =
-        shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(32);
+        crate::action_channel::channel::<crate::client_operation::ClientOperation>(32);
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
     let bridge = tokio::spawn(crate::tui_runner::control_tests::run_attached_fixture(
         control.clone(),
@@ -2170,8 +2101,8 @@ impl super::ClipboardBackend for UnusedClipboard {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn stale_mutation_report_retains_authoritative_outcome_on_its_ui_owner() {
     use crate::protocol::*;
+    use crate::ui::UiState;
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
-    use shellboy_tui::ui::UiState;
     fn request(
         ui: &mut UiState<crate::tui_terminal::Native>,
     ) -> (ManagementContext, UiAction<ClientOperation>) {
@@ -2238,7 +2169,7 @@ async fn stale_mutation_report_retains_authoritative_outcome_on_its_ui_owner() {
         ui.event(Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)));
         let (_, latest) = request(&mut ui);
         let (sender, receiver) =
-            shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(16);
+            crate::action_channel::channel::<crate::client_operation::ClientOperation>(16);
         let (updates, incoming) = std::sync::mpsc::sync_channel(128);
         let slots = std::sync::Arc::new(tokio::sync::Semaphore::new(2));
         // Both requests occupy their worker slot before the DB gate opens. No
@@ -2386,11 +2317,11 @@ impl super::ClipboardBackend for ScopeClipboard {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn copy_worker_preserves_raw_scope_budget_and_distinguishes_os_completion_from_terminal_request()
  {
-    use shellboy_tui::ui_diagnostics::CopyScope;
+    use crate::ui_diagnostics::CopyScope;
     let (root, owner, control, server) = fixture_with_language("ja").await;
     let clipboard = std::sync::Arc::new(ScopeClipboard::default());
     let (sender, receiver) =
-        shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(16);
+        crate::action_channel::channel::<crate::client_operation::ClientOperation>(16);
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
     let bridge = tokio::spawn(crate::tui_runner::control_tests::run_injected_fixture(
         control,
@@ -2496,7 +2427,7 @@ async fn copy_worker_preserves_raw_scope_budget_and_distinguishes_os_completion_
 async fn quit_preserves_rejected_inactive_and_active_drafts_at_saturated_admission() {
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
     let (root, owner, control, server) = fixture().await;
-    let mut ui = shellboy_tui::ui::UiState::<crate::tui_terminal::Native>::new(
+    let mut ui = crate::ui::UiState::<crate::tui_terminal::Native>::new(
         &owner.loaded.config,
         root.path().into(),
     );
@@ -2505,7 +2436,7 @@ async fn quit_preserves_rejected_inactive_and_active_drafts_at_saturated_admissi
     let rejected = ui.select_thread("independent".into()).remove(0);
     ui.insert("active latest 😀", false);
     let (sender, receiver) =
-        shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(1);
+        crate::action_channel::channel::<crate::client_operation::ClientOperation>(1);
     sender
         .try_send(UiAction::RenderWidth { width: 20 })
         .unwrap();
@@ -2563,7 +2494,7 @@ async fn quit_preserves_rejected_inactive_and_active_drafts_at_saturated_admissi
 async fn quit_before_initial_draft_restore_cannot_mask_an_existing_saved_draft() {
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
     let (root, owner, control, server) = fixture().await;
-    <crate::tui_terminal::Native as shellboy_tui::host::Host>::save_draft(
+    <crate::tui_terminal::Native as crate::host::Host>::save_draft(
         super::selected_owner(&control),
         "thread".into(),
         DraftSnapshot {
@@ -2577,13 +2508,13 @@ async fn quit_before_initial_draft_restore_cannot_mask_an_existing_saved_draft()
     )
     .await
     .unwrap();
-    let mut ui = shellboy_tui::ui::UiState::<crate::tui_terminal::Native>::new(
+    let mut ui = crate::ui::UiState::<crate::tui_terminal::Native>::new(
         &owner.loaded.config,
         root.path().into(),
     );
     ui.select_thread("thread".into()); // Deliberately do not deliver Thread restore yet.
     let (sender, receiver) =
-        shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(1);
+        crate::action_channel::channel::<crate::client_operation::ClientOperation>(1);
     let quit = ui.event(Event::Key(KeyEvent::new(
         KeyCode::Char('q'),
         KeyModifiers::CONTROL,
@@ -2628,7 +2559,7 @@ async fn f8_usage_shows_the_wire_result_once_and_a_resubmission_reads_again() {
         db.execute("INSERT INTO model_attempt(kind,thread_id,id,turn_id,generation,selection_revision,profile_id,model_id,reasoning_epoch,state,input_manifest_json,usage_json,started_at,ended_at)VALUES('conversation',(SELECT thread_id FROM turn WHERE id='target-run'),'usage-ui','target-run',0,0,'fixture','fixture-model',0,'completed','{}','{\"input_tokens\":10}','2026-10-30T00:00:00Z','2026-10-30T00:00:00.010Z')",[])?;Ok(())
     }).await.unwrap();
     let (send, receive) =
-        shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(32);
+        crate::action_channel::channel::<crate::client_operation::ClientOperation>(32);
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
     let bridge = tokio::spawn(crate::tui_runner::control_tests::run_attached_fixture(
         control.clone(),
@@ -2665,7 +2596,7 @@ async fn f8_usage_shows_the_wire_result_once_and_a_resubmission_reads_again() {
     assert_eq!(expected.pointer(known), Some(&serde_json::json!(10)));
     async fn shown(
         incoming: &std::sync::mpsc::Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
-    ) -> Vec<shellboy_tui::presentation::PresentationField> {
+    ) -> Vec<crate::presentation::PresentationField> {
         crate::test_watchdog::watchdog("usage result", async {
             loop {
                 while let Ok(update) = incoming.try_recv() {
@@ -2682,7 +2613,7 @@ async fn f8_usage_shows_the_wire_result_once_and_a_resubmission_reads_again() {
         .await
         .unwrap()
     }
-    let value = |fields: &[shellboy_tui::presentation::PresentationField]| {
+    let value = |fields: &[crate::presentation::PresentationField]| {
         fields
             .iter()
             .find(|field| field.key == known)
@@ -2815,11 +2746,8 @@ async fn native_display_header_keeps_typed_title_omission_and_default_contract()
         .await
         .unwrap();
     assert_eq!(
-        shellboy_tui::display_header::project(
-            bounded.clone(),
-            shellboy_protocol::startup::UiLanguage::En
-        )
-        .title,
+        crate::display_header::project(bounded.clone(), shellboy_protocol::startup::UiLanguage::En)
+            .title,
         "Untitled (original text is outside the captured range)"
     );
     assert_eq!(
@@ -3027,7 +2955,7 @@ async fn canonical_code_choices_read_past_a_page_but_never_copy_a_prefix_or_chan
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn pinned_history_navigation_keeps_a_required_window_after_a_newer_read() {
-    use shellboy_tui::ui::UiState;
+    use crate::ui::UiState;
     let (root, owner, control, server) = fixture().await;
     seed_pinned_tool_history(&control).await;
     let mut legacy =
@@ -3166,8 +3094,8 @@ async fn pinned_history_navigation_keeps_a_required_window_after_a_newer_read() 
 
 #[tokio::test]
 async fn external_refresh_failure_keeps_exact_accepted_result_and_reports_failure() {
-    use shellboy_tui::inspection_external::{self, CompletionOutcome};
-    use shellboy_tui::observation_notice::ObservationKind;
+    use crate::inspection_external::{self, CompletionOutcome};
+    use crate::observation_notice::ObservationKind;
     let kind = ObservationKind::StandaloneClient;
     let first = inspection_external::request_identity("thread:a", &"same request", 1).unwrap();
     let mut slot = None;
@@ -3233,8 +3161,8 @@ mod db_stall;
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn recovery_enter_with_new_instructions_resumes_the_same_turn() {
     use crate::protocol::{Command, OperationTarget};
+    use crate::ui::UiState;
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
-    use shellboy_tui::ui::UiState;
     let (root, owner, control, server) = fixture().await;
     let mut ui =
         UiState::<crate::tui_terminal::Native>::new(&owner.loaded.config, root.path().into());
@@ -3260,7 +3188,7 @@ async fn recovery_enter_with_new_instructions_resumes_the_same_turn() {
     });
     ui.insert("new instructions", false);
     let (sender, receiver) =
-        shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(4);
+        crate::action_channel::channel::<crate::client_operation::ClientOperation>(4);
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
     let bridge = tokio::spawn(crate::tui_runner::control_tests::run_injected_fixture(
         control.clone(),
@@ -3271,7 +3199,7 @@ async fn recovery_enter_with_new_instructions_resumes_the_same_turn() {
         server,
         std::sync::Arc::new(UnusedClipboard),
         std::sync::Arc::new(tokio::sync::Semaphore::new(
-            shellboy_tui::action_channel::COMMAND_CAPACITY,
+            crate::action_channel::COMMAND_CAPACITY,
         )),
     ));
     let actions = ui.event(Event::Key(KeyEvent::new(
@@ -3306,8 +3234,8 @@ async fn recovery_enter_with_new_instructions_resumes_the_same_turn() {
                             draft_id: id,
                             revision: rev,
                             status:
-                                shellboy_tui::ui_update::ReceiptStatus::Failed
-                                | shellboy_tui::ui_update::ReceiptStatus::Unknown,
+                                crate::ui_update::ReceiptStatus::Failed
+                                | crate::ui_update::ReceiptStatus::Unknown,
                             message,
                             ..
                         } if id == draft_id && rev == revision => {
@@ -3410,94 +3338,6 @@ async fn refused_native_send_restores_the_exact_frozen_draft() {
     server.shutdown().await.unwrap();
     control.shutdown().await.unwrap();
     owner.shutdown().await.unwrap();
-}
-
-// Unit fixtures can still use the existing private client seam for clipboard,
-// admission and delivery injection. The client has no owner shutdown hooks.
-#[allow(clippy::too_many_arguments)]
-pub(super) async fn run_injected_client(
-    actions: shellboy_tui::action_channel::ActionReceiver<crate::client_operation::ClientOperation>,
-    updates: super::BufferedUpdates<ApiError, ContentFilterFacts>,
-    cwd: std::path::PathBuf,
-    owner: &crate::app::DataOwner,
-    clipboard: std::sync::Arc<dyn super::ClipboardBackend>,
-    slots: std::sync::Arc<tokio::sync::Semaphore>,
-    startup: Option<super::receipt_delivery::Startup>,
-) -> Result<(), crate::protocol::ApiError> {
-    let loaded = &owner.loaded;
-    let welcome = crate::ipc::probe_selected(&loaded.data_dir)
-        .await?
-        .expect("fixture owner listening");
-    assert_eq!(welcome.instance_id, owner.instance_id);
-    Box::pin(super::run_client::<super::Native>(
-        crate::diagnostics::Diagnostics::disabled(),
-        actions,
-        updates,
-        cwd.clone(),
-        super::client_operations::ClientContext {
-            config_path: loaded.config_path.clone(),
-            data_dir: loaded.data_dir.clone(),
-            cwd,
-        },
-        std::sync::Arc::new(loaded.config.clone()),
-        welcome.instance_id,
-        clipboard,
-        slots,
-        startup,
-    ))
-    .await
-    .map_err(crate::tui_client::client_error)
-}
-
-pub(crate) async fn run_attached_fixture(
-    control: std::sync::Arc<crate::control::Control>,
-    actions: impl Into<
-        shellboy_tui::action_channel::ActionReceiver<crate::client_operation::ClientOperation>,
-    >,
-    updates: std::sync::mpsc::SyncSender<UiUpdate<ApiError, ContentFilterFacts>>,
-    cwd: std::path::PathBuf,
-    owner: crate::app::DataOwner,
-    server: crate::ipc::LocalServer,
-) -> Result<(), crate::protocol::ApiError> {
-    let welcome = crate::ipc::probe_selected(&owner.loaded.data_dir)
-        .await?
-        .expect("fixture owner listening");
-    assert_eq!(welcome.instance_id, owner.instance_id);
-    let loaded = crate::config::LoadedConfig {
-        config_path: owner.loaded.config_path.clone(),
-        data_dir: owner.loaded.data_dir.clone(),
-        config: owner.loaded.config.clone(),
-    };
-    let result = crate::tui_client::run_attached(loaded, welcome, cwd, actions, updates).await;
-    let cleanup = crate::owner_session::close(owner, Some(control), Some(server)).await;
-    result.and(cleanup)
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) async fn run_injected_fixture(
-    control: std::sync::Arc<crate::control::Control>,
-    actions: impl Into<
-        shellboy_tui::action_channel::ActionReceiver<crate::client_operation::ClientOperation>,
-    >,
-    updates: std::sync::mpsc::SyncSender<UiUpdate<ApiError, ContentFilterFacts>>,
-    cwd: std::path::PathBuf,
-    owner: crate::app::DataOwner,
-    server: crate::ipc::LocalServer,
-    clipboard: std::sync::Arc<dyn super::ClipboardBackend>,
-    slots: std::sync::Arc<tokio::sync::Semaphore>,
-) -> Result<(), crate::protocol::ApiError> {
-    let result = run_injected_client(
-        actions.into(),
-        super::BufferedUpdates::new(updates),
-        cwd,
-        &owner,
-        clipboard,
-        slots,
-        None,
-    )
-    .await;
-    let cleanup = crate::owner_session::close(owner, Some(control), Some(server)).await;
-    result.and(cleanup)
 }
 
 mod clipboard_image;

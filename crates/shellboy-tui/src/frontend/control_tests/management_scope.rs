@@ -1,7 +1,7 @@
+use crate::ui::UiState;
+use crate::ui_action::UiAction;
+use crate::ui_update::UiUpdate;
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
-use shellboy_tui::ui::UiState;
-use shellboy_tui::ui_action::UiAction;
-use shellboy_tui::ui_update::UiUpdate;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_already_queued_management_result_stays_durable_but_cannot_reopen_a_closed_other_view() {
@@ -9,7 +9,7 @@ async fn an_already_queued_management_result_stays_durable_but_cannot_reopen_a_c
     let mut ui =
         UiState::<crate::tui_terminal::Native>::new(&control.store.config, root.path().into());
     let (sender, receiver) =
-        shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(32);
+        crate::action_channel::channel::<crate::client_operation::ClientOperation>(32);
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
     let bridge = tokio::spawn(crate::tui_runner::control_tests::run_attached_fixture(
         control.clone(),

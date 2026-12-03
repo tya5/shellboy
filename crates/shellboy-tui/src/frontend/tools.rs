@@ -2,14 +2,14 @@
 #[cfg(test)]
 pub(super) use crate::history::window_facts::tools::*;
 #[cfg(test)]
+use crate::history_node::UiNode;
+pub(super) use crate::history_observation::tools::{apply_window, reset_observations};
+#[cfg(test)]
 use crate::protocol::ErrorCode;
 #[cfg(test)]
 use crate::{control::Control, protocol::ApiError};
 #[cfg(test)]
 use rusqlite::Connection;
-#[cfg(test)]
-use shellboy_tui::history_node::UiNode;
-pub(super) use shellboy_tui::history_observation::tools::{apply_window, reset_observations};
 
 /// Resolve a saved source relation, never an execution borrowed by call ID alone.
 #[cfg(test)]
@@ -58,8 +58,8 @@ mod tests;
 mod identity_tests {
     use super::*;
     use crate::app::DataOwner;
+    use crate::presentation;
     use serde_json::json;
-    use shellboy_tui::presentation;
 
     async fn enrich(control: &Control, nodes: &mut [UiNode]) -> Result<(), ApiError> {
         crate::tui_runner::window_facts::apply_saved(

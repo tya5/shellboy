@@ -9,7 +9,7 @@ use crate::storage::StorageError;
 #[cfg(test)]
 pub(crate) async fn apply_saved(
     control: &crate::control::Control,
-    nodes: &mut [shellboy_tui::history_node::UiNode],
+    nodes: &mut [crate::history_node::UiNode],
     language: shellboy_protocol::startup::UiLanguage,
 ) -> Result<(), crate::protocol::ApiError> {
     use rusqlite::OptionalExtension;

@@ -160,3 +160,5 @@ mod receipt_schedule_tests;
 #[cfg(test)]
 #[path = "../../../tests/support/deadline.rs"]
 mod test_deadline;
+
+pub mod frontend;

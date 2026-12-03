@@ -1,11 +1,11 @@
 use crate::protocol::ApiError;
 use crate::shared::content_filter::ContentFilterFacts;
+use crate::ui_action::UiAction;
+use crate::ui_update::ReceiptStatus;
+use crate::ui_update::UiUpdate;
 use crate::{
     app::DataOwner, control::Control, frontend, ipc::LocalServer, test_watchdog::watchdog,
 };
-use shellboy_tui::ui_action::UiAction;
-use shellboy_tui::ui_update::ReceiptStatus;
-use shellboy_tui::ui_update::UiUpdate;
 
 fn japanese_ui_fixture_config(path: &std::path::Path) {
     let original = std::fs::read_to_string(path).unwrap();
@@ -79,7 +79,7 @@ async fn clipboard_image_is_leased_then_sent_atomically_and_copy_uses_original_b
         server,
         std::sync::Arc::new(FixtureClipboard),
         std::sync::Arc::new(tokio::sync::Semaphore::new(
-            shellboy_tui::action_channel::COMMAND_CAPACITY,
+            crate::action_channel::COMMAND_CAPACITY,
         )),
     ));
     send.send(UiAction::Command(Command::Wait(WaitArgs {

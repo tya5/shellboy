@@ -7,9 +7,9 @@ use crate::{
     protocol::ApiError,
     shared::content_filter::ContentFilterFacts,
     tui_client_operations as client_operations,
-    tui_runner::{ClientExit, run_client},
 };
 use shellboy_tui::action_channel::COMMAND_CAPACITY;
+use shellboy_tui::frontend::{ClientExit, run_client};
 use shellboy_tui::{ui_update::UiUpdate, update_delivery::BufferedUpdates};
 use std::{
     path::PathBuf,
@@ -63,8 +63,6 @@ pub async fn run_attached(
         welcome.instance_id,
         Arc::new(ClipboardAdapter::new()?),
         Arc::new(Semaphore::new(COMMAND_CAPACITY)),
-        #[cfg(test)]
-        None,
     ))
     .await
     .map_err(client_error)

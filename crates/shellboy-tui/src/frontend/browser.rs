@@ -1,16 +1,16 @@
 //! Owner reads for visible browser tickets.
 use super::*;
 #[cfg(test)]
-use shellboy_tui::browser_schedule::Browser;
-use shellboy_tui::browser_schedule::Ticket;
+use crate::browser_schedule::Browser;
+use crate::browser_schedule::Ticket;
 use std::collections::BTreeSet;
 
 pub(super) struct WatchDetailsBatch {
-    pub details: Vec<shellboy_tui::watch::PreparedWatchDetail>,
+    pub details: Vec<crate::watch::PreparedWatchDetail>,
     pub missing_ids: Vec<String>,
 }
 pub(super) struct Observation<E> {
-    pub patch: Option<shellboy_tui::thread_patch::BrowserPatch>,
+    pub patch: Option<crate::thread_patch::BrowserPatch>,
     pub details: Option<Result<WatchDetailsBatch, E>>,
 }
 #[cfg(test)]
@@ -114,7 +114,7 @@ pub(super) fn prepare(
             .retain(|row| !raw.title_only.contains(&row.thread_id));
         p.watch_summaries
             .retain(|row| !raw.title_only.contains(&row.thread_id));
-        shellboy_tui::thread_patch::BrowserPatch {
+        crate::thread_patch::BrowserPatch {
             generation,
             read_sequence,
             display_times: thread_display_times(&p.rows),
@@ -132,11 +132,11 @@ pub(super) fn prepare(
 }
 
 pub(super) async fn observe_native<H: Host<Error: Send + 'static>>(
-    owner: &shellboy_tui::selected_history::Owner<'_, H>,
+    owner: &crate::selected_history::Owner<'_, H>,
     ticket: &Ticket,
     language: shellboy_protocol::startup::UiLanguage,
 ) -> Result<(Observation<H::Error>, u64), H::Error> {
-    let native = shellboy_tui::selected_browser::Browser::from_owner(*owner);
+    let native = crate::selected_browser::Browser::from_owner(*owner);
     let patch = if ticket.ids.is_empty() {
         None
     } else {
@@ -152,7 +152,7 @@ pub(super) async fn observe_native<H: Host<Error: Send + 'static>>(
             )
             .await?;
         let found: BTreeSet<_> = page.items.iter().map(|r| r.thread_id.as_str()).collect();
-        Some(shellboy_tui::thread_patch::BrowserPatch {
+        Some(crate::thread_patch::BrowserPatch {
             generation: ticket.generation,
             read_sequence: page.read_sequence,
             missing_ids: ticket
@@ -220,10 +220,10 @@ pub(super) async fn observe_native<H: Host<Error: Send + 'static>>(
 }
 
 pub(super) async fn observe_list<H: Host>(
-    owner: &shellboy_tui::selected_history::Owner<'_, H>,
+    owner: &crate::selected_history::Owner<'_, H>,
     ticket: &Ticket,
 ) -> Result<Observation<H::Error>, H::Error> {
-    let page = shellboy_tui::selected_browser::Browser::from_owner(*owner)
+    let page = crate::selected_browser::Browser::from_owner(*owner)
         .list(
             ThreadListArgs {
                 thread_ids: Some(ticket.ids.clone()),
@@ -252,7 +252,7 @@ pub(super) async fn observe_list<H: Host>(
         (id.clone(), result)
     });
     Ok(Observation {
-        patch: Some(shellboy_tui::thread_patch::BrowserPatch {
+        patch: Some(crate::thread_patch::BrowserPatch {
             generation: ticket.generation,
             read_sequence: page.read_sequence,
             display_times: thread_display_times(&page.items),

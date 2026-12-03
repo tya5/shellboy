@@ -2,16 +2,16 @@
 //! observation with its display extents and queue, and the bounded pinned
 //! tool nodes' facts from the same observation.
 use super::*;
+use crate::queue_model::KnownSubmission;
 #[cfg(test)]
 use crate::tui_host::SelectedOwner;
 #[cfg(test)]
+use crate::ui_update::ReceiptStatus;
+use crate::ui_update::UiUpdate;
+use crate::{context_bar::ContextUsage, selection::ToolObservation};
+#[cfg(test)]
 use crate::{frontend::activity, shared::content_filter::ContentFilterFacts};
 use history_reader::{Anchor, Page};
-use shellboy_tui::queue_model::KnownSubmission;
-#[cfg(test)]
-use shellboy_tui::ui_update::ReceiptStatus;
-use shellboy_tui::ui_update::UiUpdate;
-use shellboy_tui::{context_bar::ContextUsage, selection::ToolObservation};
 
 pub(super) struct Query {
     pub data_dir: std::path::PathBuf,
@@ -54,7 +54,7 @@ fn reported_context_usage(usage: Option<&Value>) -> ContextUsage {
 #[allow(clippy::too_many_arguments)]
 async fn read_current<H: Host>(
     config: &H::Config,
-    owner: &shellboy_tui::selected_history::Owner<'_, H>,
+    owner: &crate::selected_history::Owner<'_, H>,
     thread: &str,
     render_width: u16,
     known: &[KnownSubmission],
@@ -117,7 +117,7 @@ async fn read_current<H: Host>(
     let activity =
         H::project_activity(*owner, config, thread, details.activity.clone(), stop).await?;
     Ok(Current {
-        details: shellboy_tui::display_header::project(details, language),
+        details: crate::display_header::project(details, language),
         page,
         before_cursor,
         received,
@@ -149,7 +149,7 @@ pub(super) async fn run<H: Host<Error: Clone>>(
         known,
     } = query;
     let _permit = permit;
-    let owner = shellboy_tui::selected_history::Owner::<H>::new(&data_dir, &instance_id);
+    let owner = crate::selected_history::Owner::<H>::new(&data_dir, &instance_id);
     tokio::select! {biased;_=stop.cancelled()=>{},_=async {
         let receipts = H::read_receipt_states(owner, &ids).await;
         if !visible || generation.is_none() {
@@ -206,11 +206,11 @@ pub(super) async fn run<H: Host<Error: Clone>>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::presentation::{BlockKind, NodePresentation, ToolPresentation};
     use crate::storage::StorageError;
     use crate::{app::DataOwner, shared::input_source::InputSource};
     use rusqlite::Connection;
     use serde_json::json;
-    use shellboy_tui::presentation::{BlockKind, NodePresentation, ToolPresentation};
 
     fn items(window: &shellboy_protocol::history_reply::HistoryWindow) -> Vec<(String, String)> {
         window
@@ -413,9 +413,9 @@ mod tests {
                     && call.call_id == "call"
                     && call.result_state == "failed")
         );
-        let block = |group: &str| shellboy_tui::presentation::PresentationBlock {
-            kind: shellboy_tui::presentation::BlockKind::ToolCall,
-            tool: Some(shellboy_tui::presentation::ToolPresentation {
+        let block = |group: &str| crate::presentation::PresentationBlock {
+            kind: crate::presentation::BlockKind::ToolCall,
+            tool: Some(crate::presentation::ToolPresentation {
                 call_id: "call".into(),
                 group_id: Some(group.into()),
                 status: "requested".into(),
@@ -425,7 +425,7 @@ mod tests {
         };
         let node = UiNode {
             node_id: "call-source".into(),
-            presentation: shellboy_tui::presentation::NodePresentation {
+            presentation: crate::presentation::NodePresentation {
                 blocks: vec![block("g"), block("different-group")],
                 ..Default::default()
             },
@@ -469,7 +469,7 @@ mod tests {
             nodes: vec![UiNode {
                 node_id: "call-source".into(),
                 presentation: NodePresentation {
-                    blocks: vec![shellboy_tui::presentation::PresentationBlock {
+                    blocks: vec![crate::presentation::PresentationBlock {
                         kind: BlockKind::ToolCall,
                         tool: Some(ToolPresentation {
                             call_id: "call".into(),

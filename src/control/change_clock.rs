@@ -1647,7 +1647,7 @@ mod tests {
         use crate::protocol::{Command, EventsWaitArgs, Request};
         use tokio_util::sync::CancellationToken;
         for include_text in [false, true] {
-            let (_root, owner, control, server) = crate::tui_runner::control_tests::fixture().await;
+            let (_root, owner, control, server) = crate::tui_attached_fixture::fixture().await;
             let command = |after| {
                 Command::EventsWait(EventsWaitArgs {
                     change_cursor: after,
@@ -1713,7 +1713,7 @@ mod tests {
     async fn a_delta_and_its_poll_wake_only_text_waiters_until_a_shutdown_drain() {
         use crate::protocol::{Command, EventsWaitArgs, Request};
         use futures_util::FutureExt;
-        let (_root, owner, control, server) = crate::tui_runner::control_tests::fixture().await;
+        let (_root, owner, control, server) = crate::tui_attached_fixture::fixture().await;
         let command = |after: Option<String>| {
             Command::EventsWait(EventsWaitArgs {
                 change_cursor: after,
@@ -1764,7 +1764,7 @@ mod tests {
     #[tokio::test]
     async fn events_wait_samples_receive_age_without_completing_for_bytes_alone() {
         use crate::protocol::{Command, EventsWaitArgs, Request};
-        let (_root, owner, control, server) = crate::tui_runner::control_tests::fixture().await;
+        let (_root, owner, control, server) = crate::tui_attached_fixture::fixture().await;
         let guard = control.fixture_live_text("t");
         let request = |after| {
             Request::new(
@@ -1806,7 +1806,7 @@ mod tests {
     #[tokio::test]
     async fn saved_response_change_wakes_events_wait_with_durable_cursor() {
         use crate::protocol::{Command, EventCursor, EventsWaitArgs, Request};
-        let (_root, owner, control, server) = crate::tui_runner::control_tests::fixture().await;
+        let (_root, owner, control, server) = crate::tui_attached_fixture::fixture().await;
         let wait = |after| {
             Request::new(
                 uuid::Uuid::new_v4().to_string(),
@@ -1846,7 +1846,7 @@ mod tests {
     #[tokio::test]
     async fn events_wait_reports_reasoning_activity_start_bytes_and_end() {
         use crate::protocol::{Command, EventsWaitArgs, Request};
-        let (_root, owner, control, server) = crate::tui_runner::control_tests::fixture().await;
+        let (_root, owner, control, server) = crate::tui_attached_fixture::fixture().await;
         let wait = |after| {
             Request::new(
                 uuid::Uuid::new_v4().to_string(),
@@ -1907,7 +1907,7 @@ mod tests {
     async fn every_delta_wakes_a_waiting_text_poll_under_racing_writes() {
         use crate::protocol::{Command, EventsWaitArgs, Request};
         const DELTAS: u64 = 3000;
-        let (_root, owner, control, server) = crate::tui_runner::control_tests::fixture().await;
+        let (_root, owner, control, server) = crate::tui_attached_fixture::fixture().await;
         let wait = |after: Option<String>, thread: &str, include_text| {
             Request::new(
                 uuid::Uuid::new_v4().to_string(),
@@ -1980,7 +1980,7 @@ mod tests {
     async fn shutdown_drains_while_text_polls_are_finishing() {
         use crate::protocol::{Command, EventsWaitArgs, Request};
         for _ in 0..8 {
-            let (_root, owner, control, server) = crate::tui_runner::control_tests::fixture().await;
+            let (_root, owner, control, server) = crate::tui_attached_fixture::fixture().await;
             let mut pollers = Vec::new();
             for _ in 0..16 {
                 let control = control.clone();

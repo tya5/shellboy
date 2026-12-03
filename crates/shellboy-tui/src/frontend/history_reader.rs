@@ -1,13 +1,13 @@
 //! Selected-history pages, positioned windows and node hydration from the
 //! native owner: one fenced window observation plus positioned display reads.
 use super::*;
+use crate::queue_model::KnownSubmission;
+use crate::queue_model::PendingMessages;
+use crate::selected_history::Owner;
+use crate::selected_history::SelectedWindow;
+use crate::ui_update::ReceiptStatus;
+use crate::ui_update::{DetailSourceFacts, DetailSourceSnapshot, UiUpdate};
 use shellboy_protocol::command_args::{HistoryDisplayPosition, HistoryWindowArgs};
-use shellboy_tui::queue_model::KnownSubmission;
-use shellboy_tui::queue_model::PendingMessages;
-use shellboy_tui::selected_history::Owner;
-use shellboy_tui::selected_history::SelectedWindow;
-use shellboy_tui::ui_update::ReceiptStatus;
-use shellboy_tui::ui_update::{DetailSourceFacts, DetailSourceSnapshot, UiUpdate};
 
 pub(super) struct HistoryReader<'a, H: Host> {
     owner: Owner<'a, H>,
@@ -192,7 +192,7 @@ fn display_position(position: NodePosition) -> HistoryDisplayPosition {
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn read_page<H: Host>(
     language: UiLanguage,
-    owner: &shellboy_tui::selected_history::Owner<'_, H>,
+    owner: &crate::selected_history::Owner<'_, H>,
     width: u16,
     known: &[KnownSubmission],
     args: HistoryWindowArgs,
@@ -212,7 +212,7 @@ pub(super) async fn read_page<H: Host>(
 #[allow(clippy::too_many_arguments)]
 async fn project_page<H: Host>(
     language: UiLanguage,
-    owner: &shellboy_tui::selected_history::Owner<'_, H>,
+    owner: &crate::selected_history::Owner<'_, H>,
     width: u16,
     known: &[KnownSubmission],
     thread: &str,
@@ -247,11 +247,7 @@ async fn project_page<H: Host>(
     .await?;
     let (mut projected, observation) = H::projection_work(move || {
         let mut projected = projected;
-        shellboy_tui::history_observation::apply_observation(
-            &mut projected,
-            &observation,
-            language,
-        );
+        crate::history_observation::apply_observation(&mut projected, &observation, language);
         (projected, observation)
     })
     .await?;
@@ -280,14 +276,14 @@ async fn project_page<H: Host>(
 
 // Client-local token; retain the legacy field order for existing continuations.
 #[derive(serde::Serialize, serde::Deserialize)]
-struct HistoryBefore {
-    version: u32,
-    scope: String,
-    filter: String,
-    last_sort_key: String,
-    watermark: u64,
-    revision: u64,
-    encoding: Option<String>,
+pub(super) struct ClientPageCursor {
+    pub(super) version: u32,
+    pub(super) scope: String,
+    pub(super) filter: String,
+    pub(super) last_sort_key: String,
+    pub(super) watermark: u64,
+    pub(super) revision: u64,
+    pub(super) encoding: Option<String>,
 }
 
 /// A client-local continuation for the page before `first` at `revision`.
@@ -299,7 +295,7 @@ pub(super) fn before_cursor<H: Host>(
     use base64::Engine;
     (first > 0)
         .then(|| {
-            let cursor = HistoryBefore {
+            let cursor = ClientPageCursor {
                 version: 1,
                 scope: "ui_history".into(),
                 filter: thread.into(),
@@ -320,7 +316,7 @@ fn decode_before<H: Host>(thread: &str, token: &str) -> Result<(u64, u64), H::Er
     let cursor = base64::engine::general_purpose::URL_SAFE_NO_PAD
         .decode(token)
         .ok()
-        .and_then(|bytes| serde_json::from_slice::<HistoryBefore>(&bytes).ok())
+        .and_then(|bytes| serde_json::from_slice::<ClientPageCursor>(&bytes).ok())
         .filter(|cursor| {
             cursor.version == 1 && cursor.scope == "ui_history" && cursor.filter == thread
         })
@@ -744,7 +740,7 @@ impl<'a, H: Host> HistoryReader<'a, H> {
             let width=self.width;
             let language = self.language;
             H::projection_work(move || {
-                use shellboy_tui::i18n::local;
+                use crate::i18n::local;
                 let mut sources=Vec::with_capacity(rows.len());
                 for (node_id,row,(current,truncated)) in rows {
                     let unavailable = |reason: &str| DetailSourceFacts {
@@ -757,17 +753,17 @@ impl<'a, H: Host> HistoryReader<'a, H> {
                     };
                     let mut node=display.into_ui_node(node_id.clone(),width,language);
                     let mut fields=Vec::new();
-                    let field=|key:String,label:&str,value:String| shellboy_tui::presentation::PresentationField {
+                    let field=|key:String,label:&str,value:String| crate::presentation::PresentationField {
                         key,label:label.into(),value,display:None,value_omitted:false,omission:None,
                     };
-                    fields.push(field("/ui/detail_preview_bounds".into(),local!(language, "詳細の取得範囲", "Detail retrieval limits"),shellboy_tui::text_width::glyphs::select(local!(language, "最大16呼出し・128項目・128リンク、既存metadata上限内 · O原文で確認", "Up to 16 calls, 128 fields and 128 links within metadata limits · O for original"), local!(language, "最大16呼出し・128項目・128リンク、既存metadata上限内 | O原文で確認", "Up to 16 calls, 128 fields and 128 links within metadata limits | O for original")).into()));
+                    fields.push(field("/ui/detail_preview_bounds".into(),local!(language, "詳細の取得範囲", "Detail retrieval limits"),crate::text_width::glyphs::select(local!(language, "最大16呼出し・128項目・128リンク、既存metadata上限内 · O原文で確認", "Up to 16 calls, 128 fields and 128 links within metadata limits · O for original"), local!(language, "最大16呼出し・128項目・128リンク、既存metadata上限内 | O原文で確認", "Up to 16 calls, 128 fields and 128 links within metadata limits | O for original")).into()));
                     if truncated {
-                        fields.push(field("/current_tools/truncated".into(),local!(language, "現在の実行情報", "Current execution details"),shellboy_tui::text_width::glyphs::select(local!(language, "先頭16呼出しまで · 詳細はCLIで確認", "First 16 calls · use CLI for details"), local!(language, "先頭16呼出しまで | 詳細はCLIで確認", "First 16 calls | use CLI for details")).into()));
+                        fields.push(field("/current_tools/truncated".into(),local!(language, "現在の実行情報", "Current execution details"),crate::text_width::glyphs::select(local!(language, "先頭16呼出しまで · 詳細はCLIで確認", "First 16 calls · use CLI for details"), local!(language, "先頭16呼出しまで | 詳細はCLIで確認", "First 16 calls | use CLI for details")).into()));
                     }
                     for (index,(call,execution,state,code,complete,retention,has_output)) in current.into_iter().take(16).enumerate() {
                         let prefix=format!("/current_tools/{index}");
                         let mut call_field=field(format!("{prefix}/call_id"),local!(language, "呼出しID", "Call ID"),call.clone().unwrap_or_default());
-                        if call.is_none() {call_field.display=Some(shellboy_tui::text_width::glyphs::select(local!(language, "IDが表示上限を超えています · O原文", "ID exceeds display limit · O for original"), local!(language, "IDが表示上限を超えています | O原文", "ID exceeds display limit | O for original")).into());call_field.value_omitted=true;}
+                        if call.is_none() {call_field.display=Some(crate::text_width::glyphs::select(local!(language, "IDが表示上限を超えています · O原文", "ID exceeds display limit · O for original"), local!(language, "IDが表示上限を超えています | O原文", "ID exceeds display limit | O for original")).into());call_field.value_omitted=true;}
                         fields.push(call_field);
                         fields.push(field(format!("{prefix}/execution_id"),local!(language, "実行ID", "Execution ID"),execution.unwrap_or_else(||local!(language, "未取得", "Not retrieved").into())));
                         fields.push(field(format!("{prefix}/state"),local!(language, "現在の実行状態", "Current execution state"),state.unwrap_or_else(||local!(language, "利用不可・未実行", "Unavailable or not started").into())));
@@ -815,7 +811,7 @@ impl<'a, H: Host> HistoryReader<'a, H> {
                 H::projection_work(move || display.into_ui_node(node_id, width, language)).await?;
             let (mut node, read_sequence) = H::projection_work(move || {
                 let mut node = node;
-                shellboy_tui::history_observation::apply_observation(
+                crate::history_observation::apply_observation(
                     std::slice::from_mut(&mut node),
                     &observation,
                     language,
@@ -893,7 +889,7 @@ mod detail_link_tests {
         };
         assert_eq!(
             first.sources[0].kind,
-            shellboy_tui::presentation::PresentationKind::Assistant
+            crate::presentation::PresentationKind::Assistant
         );
         let bounded_id = first.sources[1]
             .fields
@@ -1138,7 +1134,7 @@ mod read_stamping_tests {
             role: "assistant".into(),
             text: "retained text".into(),
             total_chars: 13,
-            presentation: shellboy_tui::presentation::project(
+            presentation: crate::presentation::project(
                 "assistant_response",
                 &json!({"text":"retained text"}),
                 "retained text",

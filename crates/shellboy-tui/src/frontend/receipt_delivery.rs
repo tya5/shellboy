@@ -2,17 +2,16 @@
 #[cfg(test)]
 use super::*;
 #[cfg(test)]
-use shellboy_tui::ui_action::UiAction;
+use crate::ui_action::UiAction;
 #[cfg(test)]
-use shellboy_tui::ui_update::ReceiptStatus;
+use crate::ui_update::ReceiptStatus;
 #[cfg(test)]
-use shellboy_tui::ui_update::UiUpdate;
+use crate::ui_update::UiUpdate;
 
-use ::shellboy_tui;
 #[cfg(test)]
-use shellboy_tui::queue_model::BATCH_LIMIT;
+use crate::queue_model::BATCH_LIMIT;
 #[cfg(test)]
-use shellboy_tui::queue_model::PendingReceipt;
+use crate::queue_model::PendingReceipt;
 mod batch;
 pub(super) use batch::Batch;
 
@@ -26,7 +25,7 @@ pub(crate) struct Startup {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use shellboy_tui::queue_model::{changed, continue_scan, next_ids, project_state};
+    use crate::queue_model::{changed, continue_scan, next_ids, project_state};
     #[test]
     fn saved_delivery_fact_precedes_terminal_turn_labels() {
         for turn in [
@@ -93,7 +92,7 @@ mod tests {
                     let updates = BufferedUpdates::<ApiError, ContentFilterFacts>::new(send);
                     let mut config = crate::config::Config::default();
                     config.ui.language = language;
-                    let mut ui = shellboy_tui::ui::UiState::<crate::tui_terminal::Native>::new(
+                    let mut ui = crate::ui::UiState::<crate::tui_terminal::Native>::new(
                         &config,
                         std::env::temp_dir(),
                     );

@@ -1,8 +1,8 @@
+use crate::ui::UiState;
+use crate::ui_action::UiAction;
+use crate::ui_update::UiUpdate;
 use crate::{protocol::DEFAULT_LIST_LIMIT, tui_runner::control_tests};
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
-use shellboy_tui::ui::UiState;
-use shellboy_tui::ui_action::UiAction;
-use shellboy_tui::ui_update::UiUpdate;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
@@ -38,7 +38,7 @@ async fn native_gap_retires_the_old_browser_page_and_reloads_one_bounded_page() 
     let mut ui =
         UiState::<crate::tui_terminal::Native>::new(&control.store.config, root.path().into());
     let (send, receive) =
-        shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(32);
+        crate::action_channel::channel::<crate::client_operation::ClientOperation>(32);
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
     let (observe_send, mut observed) = mpsc::channel(4);
     let bridge = tokio::spawn(OBSERVE.scope(
@@ -140,7 +140,7 @@ async fn shown_config_result_is_read_again_when_a_saved_credential_change_wakes_
     };
     let (root, owner, control, server) = control_tests::fixture().await;
     let (send, receive) =
-        shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(32);
+        crate::action_channel::channel::<crate::client_operation::ClientOperation>(32);
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
     let slots = std::sync::Arc::new(tokio::sync::Semaphore::new(1));
     let (observe_send, mut observed) = mpsc::channel(4);
@@ -218,7 +218,7 @@ async fn shown_config_result_is_read_again_when_a_saved_credential_change_wakes_
         // Any other command worker finishing frees the slot for the refresh.
         send.try_send(UiAction::CancelMessages {
             message_ids: vec!["unknown".into()],
-            target: shellboy_tui::ui_action::DraftRecoveryTarget {
+            target: crate::ui_action::DraftRecoveryTarget {
                 draft_id: "draft".into(),
                 revision: 0,
                 generation: 0,
@@ -258,7 +258,7 @@ async fn native_preview_is_scoped_answer_only_and_instance_fenced() {
     assert!(selected.record(0, "synthetic reasoning", true));
     assert!(selected.record(19, "visible answer", false));
     selected.received(std::time::Instant::now());
-    let page = shellboy_tui::selected_events::wait_scoped::<crate::tui_terminal::Native>(
+    let page = crate::selected_events::wait_scoped::<crate::tui_terminal::Native>(
         data_dir,
         instance,
         None,
@@ -274,7 +274,7 @@ async fn native_preview_is_scoped_answer_only_and_instance_fenced() {
     assert!(attempts[0].receive_age_ms.is_some());
     assert_eq!(attempts[0].deltas.len(), 1);
     assert_eq!(attempts[0].deltas[0].text, "visible answer");
-    let error = shellboy_tui::selected_events::wait_scoped::<crate::tui_terminal::Native>(
+    let error = crate::selected_events::wait_scoped::<crate::tui_terminal::Native>(
         data_dir,
         "wrong-owner",
         None,
@@ -317,7 +317,7 @@ async fn preview_gap(still_live: bool) {
     let mut ui =
         UiState::<crate::tui_terminal::Native>::new(&control.store.config, root.path().into());
     let (send, receive) =
-        shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(32);
+        crate::action_channel::channel::<crate::client_operation::ClientOperation>(32);
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
     let bridge = tokio::spawn(crate::tui_runner::control_tests::run_attached_fixture(
         control.clone(),
