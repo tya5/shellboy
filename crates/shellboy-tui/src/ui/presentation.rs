@@ -6645,7 +6645,7 @@ pub(super) fn recovery_lines(
         (false, true) => "! 復旧待ち".into(),
         (true, false) => format!(
             "! Previous recovery wait | {}",
-            crate::presentation::messages::phase_label(snapshot.phase, language)
+            shellboy_tui::animation::phase_label(snapshot.phase, language)
         ),
         (false, false) => format!("! 前回の復旧待ち | {}", snapshot.phase.label()),
     };

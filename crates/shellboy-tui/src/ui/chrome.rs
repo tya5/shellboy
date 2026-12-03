@@ -299,7 +299,7 @@ pub(super) fn footer_lines(
     if let Some((send_phase, count, started)) = send {
         facts.push(format!(
             "{} {count}{}{}",
-            crate::presentation::messages::phase_label(send_phase, view.language),
+            shellboy_tui::animation::phase_label(send_phase, view.language),
             glyphs::separator(),
             crate::presentation::messages::Message::Elapsed {
                 ms: started.elapsed().as_secs().saturating_mul(1000),

@@ -1386,35 +1386,6 @@ pub fn tool_reason(tool: &super::ToolPresentation, language: UiLanguage) -> Stri
     .into()
 }
 
-pub fn phase_label(
-    phase: shellboy_protocol::activity::ActivityPhase,
-    language: UiLanguage,
-) -> &'static str {
-    use shellboy_protocol::activity::ActivityPhase as P;
-    if language == UiLanguage::Ja {
-        return phase.label();
-    }
-    match phase {
-        P::Idle => "Ready for input",
-        P::Sending => "Accepting input",
-        P::Reflecting => "Saved / loading",
-        P::Preparing => "Preparing",
-        P::AwaitingModel => "Waiting for model",
-        P::Retrying => "Retrying after a temporary error",
-        P::Receiving => "Receiving answer",
-        P::Tools => "Running tools",
-        P::Running => "Running",
-        P::Waiting => "Waiting",
-        P::Background => "Answered / background work",
-        P::Continuing => "Continuing",
-        P::Stopping => "Stopping",
-        P::Recovery => "Awaiting recovery",
-        P::Failed => "Failed",
-        P::Stopped => "Stopped",
-        P::Completed => "Completed",
-    }
-}
-
 /// Display-only clipping is grapheme-aligned and uses the measured cell policy.
 pub fn display_value(text: &str, width: usize) -> String {
     use crate::text_width::UnicodeWidthStr;

@@ -447,10 +447,11 @@ mod tests {
             assert_eq!(ui.animation.spinner(at), None);
             assert!(!ui.animation.blink_dim(at));
         }
-        let spans = ui.animation.spans(
+        let spans = ui.animation.spans_localized(
             ActivityPhase::Tools,
             Style::default(),
             now + Duration::from_millis(600),
+            shellboy_protocol::startup::UiLanguage::Ja,
         );
         assert_eq!(spans.len(), 1, "footer shows its static mark and label");
         assert!(crate::config::Config::parse("[ui]\nmotion='off'").is_ok());
