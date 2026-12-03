@@ -4452,31 +4452,26 @@ impl UiState {
     /// An unsaved tab follows live defaults until the person explicitly picks a model.
     fn live_context_bar(&self) -> Option<chrome::ContextBar> {
         let view = self.view();
-        let config = self.config.current();
+        let auto_at = crate::tui_host::context_threshold(
+            &self.config,
+            view.connection.as_deref(),
+            view.auto_compact_at,
+        );
         view.thread_id.as_ref().map(|_| chrome::ContextBar {
             usage: view.context_usage,
-            auto_at: crate::config::auto_at_tokens_for(
-                view.auto_compact_at,
-                view.connection
-                    .as_deref()
-                    .and_then(|name| config.connections.get(name)),
-            ),
+            auto_at,
         })
     }
     fn refresh_connection_defaults(&mut self) {
         if self.view().thread_id.is_some() || self.view().explicit_model {
             return;
         }
-        let config = self.config.current();
+        let defaults = crate::tui_host::model_defaults(&self.config);
         let view = self.active_view_mut();
-        view.connection = config.default_connection.clone();
-        view.model = config.default_model.clone();
+        view.connection = defaults.connection;
+        view.model = defaults.model;
         if !view.explicit_effort {
-            view.effort = config
-                .default_connection
-                .as_ref()
-                .and_then(|name| config.connections.get(name))
-                .and_then(|connection| connection.default_effort.clone());
+            view.effort = defaults.effort;
         }
     }
     fn send_current(&mut self) -> Vec<UiAction> {
@@ -4848,7 +4843,7 @@ impl UiState {
             }
             "/model" => {
                 let parts: Vec<_> = argument.split_whitespace().collect();
-                if parts.len() != 2 || !self.config.current().connections.contains_key(parts[0]) {
+                if parts.len() != 2 || crate::tui_host::configured_connection(&self.config, Some(parts[0])).is_none() {
                     return self.command_error(i18n::local!(self.config.ui.language, "/model <connection> <model> を指定してください", "Specify /model <connection> <model>"));
                 }
                 self.change_model(parts[0].into(), parts[1].into())
@@ -4891,15 +4886,15 @@ impl UiState {
                             return self.command_error(i18n::local!(self.config.ui.language, "作業場所はUTF-8で表現できる必要があります", "The working directory must be representable in UTF-8"));
                         }
                     };
-                    let config = self.config.current();
+                    let defaults = crate::tui_host::model_defaults(&self.config);
                     let follow_defaults = !view.explicit_model;
                     let args = crate::protocol::ThreadCreateArgs {
                         agents: Some(argument.into()),
                         cwd: Some(cwd),
-                        connection: if follow_defaults { config.default_connection.clone() } else { view.connection.clone() },
-                        model: if follow_defaults { config.default_model.clone() } else { view.model.clone() },
+                        connection: if follow_defaults { defaults.connection } else { view.connection.clone() },
+                        model: if follow_defaults { defaults.model } else { view.model.clone() },
                         effort: if follow_defaults && !view.explicit_effort {
-                            config.default_connection.as_ref().and_then(|name| config.connections.get(name)).and_then(|connection| connection.default_effort.clone())
+                            defaults.effort
                         } else { view.effort.clone() },
                         parent_thread_id: None,
                     };

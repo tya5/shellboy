@@ -402,17 +402,12 @@ impl ModelPicker {
 impl UiState {
     pub(super) fn open_models(&mut self, argument: &str) -> Vec<UiAction> {
         self.refresh_connection_defaults();
-        let config = self.config.current();
-        let connection = if argument.is_empty() {
-            self.view()
-                .connection
-                .clone()
-                .or_else(|| config.default_connection.clone())
+        let name = if argument.is_empty() {
+            self.view().connection.as_deref()
         } else {
-            Some(argument.to_owned())
+            Some(argument)
         };
-        let Some(connection) = connection.filter(|name| config.connections.contains_key(name))
-        else {
+        let Some(connection) = crate::tui_host::configured_connection(&self.config, name) else {
             let message = local!(
                 self.config.ui.language,
                 "/models [connection] に設定済みの接続名を指定してください",
