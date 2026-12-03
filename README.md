@@ -95,7 +95,8 @@ Get-FileHash .\shellboy-VERSION-x86_64-pc-windows-msvc.zip -Algorithm SHA256
 ```
 
 Extract the verified archive and put its executable directory on PATH. Check
-which binary the terminal finds with `shellboy --version`.
+which binary the terminal finds with `shellboy --version`. The v0.23.0 release
+archives include `THIRD-PARTY-NOTICES.html` at the archive root.
 
 ## Use it again
 

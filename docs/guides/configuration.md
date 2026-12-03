@@ -1071,7 +1071,7 @@ Restart the owner with different flags to change them. See
 
 ## Docs source registrations
 
-Manage folders with [the running owner's `docs source` commands](docs.md#register-a-folder), not `config set`. On first startup after upgrading, the owner copies legacy `[[docs.sources]]` from its selected file into its database without editing the file. If two owners share a file, each copies independently.
+Manage folders with [the running owner's `docs source` commands](docs.md#register-a-folder), not `config set`. On startup after upgrading, the owner checks legacy `[[docs.sources]]` in its selected file. If the move succeeds, it copies the eligible registrations into its database without editing the file. Two owners sharing a file handle the move independently.
 
 In `status` and `config get`, `docs_source_move.state: moved_remove_from_config` means the entries were moved and you can remove the old key by hand. `changed_after_move` means the current entries were not applied; use `docs source` commands instead. Removing an owner registration or selecting another configuration does not trigger a new import.
 

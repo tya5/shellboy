@@ -136,6 +136,13 @@ For a received ask, History's `provenance.message.expect_reply: true` identifies
 
 `message send` `delivery_status=accepted|held|applied|cancelled` describes acceptance/application. `assignment=new_run|new_turn|existing_turn` includes both run_id and turn_id; saved assignment never changes. `assignment=pending` has neither; query `message get` later for initial assignment. A successful send does not mean the recipient has replied. For reply-expected messages inspect `reply.state` and retrieve `reply.node_id` when replied; acceptance is not a reply. For non-reply completion observations, `end_message_node_id` remains available for source retrieval when present.
 
+### Send operation IDs
+
+A new client send's `operation_id` is limited to 1,024 UTF-8 bytes. The owner
+checks for a saved receipt before applying this limit to a new operation. A new
+oversized ID returns `invalid_argument` before the send is admitted. For the
+optional Turn-start field, see [correlate a Turn start with a send](agent-guide.md#correlate-a-turn-start-with-a-send).
+
 ### Inspect held input
 
 `message get --message MESSAGE_ID` already includes the saved `context.hold_reason`.
@@ -827,8 +834,11 @@ When the owner is not reachable, `shellboy status` still exits unsuccessfully. I
 
 #### Startup progress record
 
-Before readiness, local observers can read the bounded `startup-progress.json`
-record without connecting or opening SQLite. Its optional `plan` describes
+Before readiness, local observers can read `startup-progress.json` in the
+owner data directory without connecting or opening SQLite. This version-1 JSON
+record is limited to 1,024 bytes. Match its `instance_id` to the
+[`serve` Starting event](#terminal-free-owner-startup-5) to identify the
+attempt. Its optional `plan` describes
 scheduled work if startup reaches it: whether a quick check is required, the
 validated count of pending numbered migrations, the decided FK check scope, and
 the scheduled recovery phase. Missing facts are unknown. Zero numbered
@@ -1334,22 +1344,31 @@ an already-owned directory is an error, not an attach request. Configuration
 lookup is the same as TUI startup. The process stays part of its caller's shell;
 it does not daemonize and stdin EOF does not stop it.
 
-- Repeat `--instructions FILE` with absolute UTF-8 paths. Fresh
-  Turns read these files in flag order, after the moved legacy prefix and
-  before ordinary global layers. File limits and warnings match global File layers.
+- Repeat `--instructions FILE` with absolute UTF-8 paths of at most 4,096
+  bytes each. Fresh Turns read these files in flag order, after the moved legacy
+  prefix and before ordinary global layers. The File layer reader is bounded
+  at 8,192 bytes per file; failures use the same warnings as global File layers.
 - Repeat `--docs-source NAME=PATH` for named folders. Relative folder paths
-  resolve from the startup working directory. Names must be distinct from
-  bundled and persisted names and other launch names. Conflicts refuse startup;
-  `docs source add`, `update`, and `remove` cannot change an active launch entry.
+  resolve from the startup working directory; the canonical folder path must
+  be UTF-8 and at most 4,096 bytes. Names must be distinct from bundled and persisted names
+  and other launch names. Conflicts refuse startup; `docs source add`, `update`,
+  and `remove` cannot change an active launch entry. Launch registrations have
+  a separate 1 MiB budget for the encoded JSON array, including brackets. This
+  does not consume the 1 MiB saved registry budget. The full IPC frame is still
+  limited to 8 MiB.
 - Both sets of declarations are read-only and last only for this owner run.
-  Inspect them in owner-wide `status`, `layer list`, and `docs source list`.
-  Launch flags do not register entries in the database or write `config.toml`.
+  Use `layer list` for instruction declarations and `docs source list` for
+  Docs registrations. When launch inputs exist, owner-wide `status` exposes
+  `launch_inputs.instruction_count` and `launch_inputs.docs_sources`, not the
+  instruction declarations. Each Run row in Status reports only the
+  `instruction_warning_count` for that Run's instruction warnings, including
+  zero. Launch flags do not register entries in the database or write `config.toml`.
 
 After acquiring the lock and allocating its ID, `serve` flushes one stdout JSON
 row with `event: "starting"`, `protocol_version`, `instance_id`, and absolute
 `data_dir`, before writing startup progress. An already-held lock produces no
 starting row. Use the matching `instance_id` to identify this attempt's
-`startup-progress.json` record. Starting does not mean ready.
+[startup-progress record](#startup-progress-record). Starting does not mean ready.
 
 Wait for the separate flushed `event: "ready"` row before sending CLI requests.
 It reports the same directory, instance ID and protocol version, not a model

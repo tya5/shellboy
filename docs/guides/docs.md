@@ -46,7 +46,7 @@ The registry limit is 1 MiB in total, measured as UTF-8 name and path bytes plus
 
 With no owner running, browse and search show bundled guides only and flag custom sources as unavailable. An explicit custom source request names the unavailable source; there is no fallback to the configuration file.
 
-On first startup after upgrading, each owner copies its selected file's old `[[docs.sources]]` into its database. It never edits the file. `status` and `config get` identify the old key while it is present. Remove it by hand only after the move succeeds. See [Docs source registrations](configuration.md#docs-source-registrations) for how to resolve a name/path conflict and retry. Later changes to the key, or a legacy key in a different selected file, are not applied. Use `docs source` to make changes instead.
+On startup after upgrading, each owner checks its selected file's old `[[docs.sources]]`. If the move succeeds, it copies the eligible registrations into its own database. It never edits the file. `status` and `config get` identify the old key while it is present. Remove it by hand only after the move succeeds. See [Docs source registrations](configuration.md#docs-source-registrations) for how to resolve a name/path conflict and retry. Later changes to the key, or a legacy key in a different selected file, are not applied. Use `docs source` to make changes instead.
 
 ## Search by keyword
 
