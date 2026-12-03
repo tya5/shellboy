@@ -637,7 +637,7 @@ mod language_rendering_tests {
         ui.open_models("old");
         assert!(ui.models.is_none());
         // A fresh tab resolves the new default, without reconstructing UiState.
-        let view = super::super::view::ThreadView::new(&ui.config, std::env::temp_dir());
+        let view = crate::ui::new_thread_view(&ui.config, std::env::temp_dir());
         assert_eq!(view.connection.as_deref(), Some("new"));
         ui.change_model("new".into(), "chosen".into());
         config.default_model = Some("later-default".into());
