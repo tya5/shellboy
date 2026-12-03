@@ -2,7 +2,6 @@
 use super::*;
 use crate::shared::startup::UiLanguage;
 
-use shellboy_tui::markdown::caption_in;
 fn block_label(language: UiLanguage, block: &CopyBlock) -> String {
     let sep = crate::ui::text_width::glyphs::separator();
     let number = block.index + 1;
@@ -293,6 +292,7 @@ impl UiState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use shellboy_tui::markdown::{caption, caption_in};
     fn view() -> ThreadView {
         ThreadView::new(&Config::default(), PathBuf::from("/fixture"))
     }
