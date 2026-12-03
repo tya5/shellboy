@@ -8733,6 +8733,7 @@ mod management_tests;
 mod reader_tests;
 #[cfg(test)]
 mod thread_view_boundary_tests {
+    use super::test_host::{Facts, TestHost};
     use super::*;
     fn node(id: &str, text: &str) -> UiNode {
         UiNode {
@@ -8745,7 +8746,7 @@ mod thread_view_boundary_tests {
             presentation: Default::default(),
         }
     }
-    fn history(ui: &mut UiState, text: &str) {
+    fn history(ui: &mut UiState<TestHost>, text: &str) {
         ui.apply(UiUpdate::History {
             pending: Default::default(),
             read_revision: 0,
@@ -8761,7 +8762,7 @@ mod thread_view_boundary_tests {
     }
     #[test]
     fn storage_failure_preserves_unsaved_draft_and_disables_retry() {
-        let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         ui.select_thread("old".into());
         ui.view_mut().draft.text = "unsaved input".into();
         ui.view_mut().save_retry = true;
@@ -8776,7 +8777,7 @@ mod thread_view_boundary_tests {
 
     #[test]
     fn draft_status_and_source_anchor_edits_reuse_layout_but_source_and_width_do_not() {
-        let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         ui.select_thread("old".into());
         history(&mut ui, "original source paragraphs for visual anchors");
         let layout = ui.history_layout(40, 8);
@@ -8808,11 +8809,11 @@ mod thread_view_boundary_tests {
         assert!(changed.text.contains("changed retained source"));
         ui.view_mut().selection_revision += 1;
         assert!(!Arc::ptr_eq(&changed, &ui.history_layout(40, 8)));
-        assert!(ui.layout_cache.storage.bytes() <= ui.config.cache.layout_bytes as usize);
+        assert!(ui.layout_cache.storage.bytes() <= ui.config.layout_cache_bytes as usize);
     }
     #[test]
     fn background_stream_commit_keeps_temporary_source_until_its_owner_is_rebased() {
-        let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         ui.select_thread("old".into());
         let owner = ui.active.clone();
         let generation = ui.view().generation;
@@ -8882,7 +8883,7 @@ mod thread_view_boundary_tests {
     }
     #[test]
     fn background_invalidation_checks_its_generation_and_view_revision() {
-        let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         ui.select_thread("old".into());
         history(&mut ui, "saved source");
         let owner = ui.active.clone();
@@ -8917,6 +8918,7 @@ mod thread_view_boundary_tests {
 
 #[cfg(test)]
 mod stale_rebase_retry_tests {
+    use super::test_host::{Facts, TestHost};
     use super::*;
 
     fn node(text: &str, read: u64) -> UiNode {
@@ -8932,8 +8934,8 @@ mod stale_rebase_retry_tests {
             ..Default::default()
         }
     }
-    fn setup() -> (UiState, u64, u64, String) {
-        let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+    fn setup() -> (UiState<TestHost>, u64, u64, String) {
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         ui.select_thread("thread".into());
         let generation = ui.view().generation;
         let text = (0..200)
@@ -9063,6 +9065,7 @@ mod stale_rebase_retry_tests {
 
 #[cfg(test)]
 mod paused_tool_preview_tests {
+    use super::test_host::{Facts, TestHost};
     use super::*;
     use crate::presentation::{BlockKind, OutputStream, PresentationBlock, ToolPresentation};
     #[test]
@@ -9176,6 +9179,7 @@ mod paused_tool_preview_tests {
 
 #[cfg(test)]
 mod band_extent_tests {
+    use super::test_host::{Facts, TestHost};
     use super::*;
     use ratatui::{backend::TestBackend, style::Color};
     #[test]
@@ -9186,7 +9190,8 @@ mod band_extent_tests {
                 shellboy_protocol::startup::PaletteMode::Light,
             ] {
                 for plain in [false, true] {
-                    let mut state = UiState::new(&Config::default(), PathBuf::from("/fixture"));
+                    let mut state =
+                        UiState::<TestHost>::new(&Facts::default(), PathBuf::from("/fixture"));
                     state.palette = theme::Palette::from_capabilities(mode, plain, true);
                     let mut terminal = Terminal::new(TestBackend::new(width, 4)).unwrap();
                     terminal
@@ -9218,7 +9223,8 @@ mod band_extent_tests {
                 shellboy_protocol::startup::PaletteMode::Dark,
                 shellboy_protocol::startup::PaletteMode::Light,
             ] {
-                let mut view = new_thread_view(&Config::default(), PathBuf::from("/fixture"));
+                let mut view =
+                    new_thread_view::<TestHost>(&Facts::default(), PathBuf::from("/fixture"));
                 view.palette = theme::Palette::from_capabilities(mode, false, true);
                 *view.nodes_mut_for_test() = vec![
                     UiNode {

@@ -5,8 +5,6 @@
 //! the real rewind inside a rolled-back savepoint), so the confirmation shows
 //! exactly what the execution will report; nothing is estimated in the UI.
 use super::*;
-#[cfg(test)]
-use crate::client_operation::ClientOperation;
 use crate::ui_action::UiAction;
 #[cfg(test)]
 use crate::ui_update::UiUpdate;
@@ -331,9 +329,11 @@ impl<H: Host> UiState<H> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::test_host::{Facts, TestHost};
     use ratatui::{Terminal, backend::TestBackend};
     use serde_json::json;
     use shellboy_protocol::startup::UiLanguage;
+    use std::convert::Infallible;
 
     fn facts_json(shells: i64, children: i64, replies: i64) -> Value {
         json!({
@@ -344,10 +344,10 @@ mod tests {
             "attachment_selections_removed": 2,
         })
     }
-    fn fixture(language: UiLanguage) -> UiState {
-        let mut config = Config::default();
-        config.ui.language = language;
-        let mut ui = UiState::new(&config, std::env::temp_dir());
+    fn fixture(language: UiLanguage) -> UiState<TestHost> {
+        let mut config = Facts::default();
+        config.language = language;
+        let mut ui = UiState::<TestHost>::new(&config, std::env::temp_dir());
         ui.select_thread("thread".into());
         let node = |id: &str, role: &str, text: &str| UiNode {
             node_id: id.into(),
@@ -377,23 +377,23 @@ mod tests {
             .unwrap();
         ui
     }
-    fn key(ui: &mut UiState, code: KeyCode) -> Vec<UiAction<ClientOperation>> {
+    fn key(ui: &mut UiState<TestHost>, code: KeyCode) -> Vec<UiAction<Infallible>> {
         ui.event(Event::Key(KeyEvent::new(code, KeyModifiers::NONE)))
     }
-    fn rewind_action(ui: &mut UiState, ch: char) -> (u64, ThreadRewindArgs) {
+    fn rewind_action(ui: &mut UiState<TestHost>, ch: char) -> (u64, ThreadRewindArgs) {
         let actions = key(ui, KeyCode::Char(ch));
         let [UiAction::Rewind { request_id, args }] = actions.as_slice() else {
             panic!("expected one rewind action, got {actions:?}")
         };
         (*request_id, args.clone())
     }
-    fn alt_u(ui: &mut UiState) -> Vec<UiAction<ClientOperation>> {
+    fn alt_u(ui: &mut UiState<TestHost>) -> Vec<UiAction<Infallible>> {
         ui.event(Event::Key(KeyEvent::new(
             KeyCode::Char('u'),
             KeyModifiers::ALT,
         )))
     }
-    fn screen(ui: &mut UiState, width: u16) -> String {
+    fn screen(ui: &mut UiState<TestHost>, width: u16) -> String {
         let mut terminal = Terminal::new(TestBackend::new(width, 60)).unwrap();
         terminal.draw(|frame| draw(frame, ui)).unwrap();
         let buffer = terminal.backend().buffer();
@@ -410,7 +410,7 @@ mod tests {
             .join("\n")
     }
     /// Select the user request in the history view.
-    fn select_request(ui: &mut UiState) {
+    fn select_request(ui: &mut UiState<TestHost>) {
         key(ui, KeyCode::Tab);
         key(ui, KeyCode::Up);
         assert_eq!(
@@ -655,7 +655,7 @@ mod tests {
     }
 
     /// Run the key, preview and Y so the undo offer is set on "thread".
-    fn offer_undo(ui: &mut UiState, real: Value) {
+    fn offer_undo(ui: &mut UiState<TestHost>, real: Value) {
         select_request(ui);
         let (id, args) = rewind_action(ui, 'r');
         ui.apply(UiUpdate::RewindResult {

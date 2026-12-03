@@ -8,12 +8,12 @@
 //! The six initially doubtful cases now encode reviewed behaviour; the adopted
 //! reasons and per-case measurements are recorded in docs/design/tui-scrolling.md.
 use super::*;
-#[cfg(test)]
-use crate::client_operation::ClientOperation;
+use crate::ui::test_host::{Facts, TestHost};
 use crate::ui_action::UiAction;
 use crate::ui_update::UiUpdate;
 use crossterm::event::{Event, KeyEvent, MouseEvent, MouseEventKind};
 use ratatui::{Terminal, backend::TestBackend};
+use std::convert::Infallible;
 
 const THREAD: &str = "scroll-test";
 
@@ -35,8 +35,8 @@ fn fixture(
     first_ordinal: u64,
     width: u16,
     height: u16,
-) -> (UiState, Terminal<TestBackend>) {
-    let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+) -> (UiState<TestHost>, Terminal<TestBackend>) {
+    let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
     ui.select_thread(THREAD.into());
     ui.apply(UiUpdate::History {
         pending: Default::default(),
@@ -56,11 +56,11 @@ fn fixture(
         Terminal::new(TestBackend::new(width, height + 5)).unwrap(),
     )
 }
-fn single(rows: usize) -> (UiState, Terminal<TestBackend>) {
+fn single(rows: usize) -> (UiState<TestHost>, Terminal<TestBackend>) {
     fixture(vec![node("long", numbered("R", rows))], 1, 0, 60, 33)
 }
 /// Ten 100-row nodes. `evicted` clears that node's cached text (length kept).
-fn ten(evicted: Option<usize>) -> (UiState, Terminal<TestBackend>, Vec<UiNode>) {
+fn ten(evicted: Option<usize>) -> (UiState<TestHost>, Terminal<TestBackend>, Vec<UiNode>) {
     let complete: Vec<UiNode> = (0..10)
         .map(|i| node(&format!("n-{i}"), numbered(&format!("N{i}-"), 100)))
         .collect();
@@ -71,7 +71,7 @@ fn ten(evicted: Option<usize>) -> (UiState, Terminal<TestBackend>, Vec<UiNode>) 
     let (ui, terminal) = fixture(nodes, 10, 0, 60, 33);
     (ui, terminal, complete)
 }
-fn rows(ui: &mut UiState, terminal: &mut Terminal<TestBackend>) -> Vec<String> {
+fn rows(ui: &mut UiState<TestHost>, terminal: &mut Terminal<TestBackend>) -> Vec<String> {
     use crate::ui::text_width::UnicodeWidthStr;
     terminal.draw(|frame| draw(frame, ui)).unwrap();
     let buffer = terminal.backend().buffer();
@@ -88,7 +88,7 @@ fn rows(ui: &mut UiState, terminal: &mut Terminal<TestBackend>) -> Vec<String> {
         })
         .collect()
 }
-fn wheel(ui: &mut UiState, kind: MouseEventKind) -> Vec<UiAction<ClientOperation>> {
+fn wheel(ui: &mut UiState<TestHost>, kind: MouseEventKind) -> Vec<UiAction<Infallible>> {
     ui.event(Event::Mouse(MouseEvent {
         kind,
         column: 10,
@@ -96,22 +96,22 @@ fn wheel(ui: &mut UiState, kind: MouseEventKind) -> Vec<UiAction<ClientOperation
         modifiers: KeyModifiers::NONE,
     }))
 }
-fn up(ui: &mut UiState) -> Vec<UiAction<ClientOperation>> {
+fn up(ui: &mut UiState<TestHost>) -> Vec<UiAction<Infallible>> {
     wheel(ui, MouseEventKind::ScrollUp)
 }
-fn down(ui: &mut UiState) -> Vec<UiAction<ClientOperation>> {
+fn down(ui: &mut UiState<TestHost>) -> Vec<UiAction<Infallible>> {
     wheel(ui, MouseEventKind::ScrollDown)
 }
-fn key(ui: &mut UiState, code: KeyCode) -> Vec<UiAction<ClientOperation>> {
+fn key(ui: &mut UiState<TestHost>, code: KeyCode) -> Vec<UiAction<Infallible>> {
     ui.event(Event::Key(KeyEvent::new(code, KeyModifiers::NONE)))
 }
-fn ctrl_end(ui: &mut UiState) -> Vec<UiAction<ClientOperation>> {
+fn ctrl_end(ui: &mut UiState<TestHost>) -> Vec<UiAction<Infallible>> {
     ui.event(Event::Key(KeyEvent::new(
         KeyCode::End,
         KeyModifiers::CONTROL,
     )))
 }
-fn set_anchor(ui: &mut UiState, node_id: &str, char_offset: usize) {
+fn set_anchor(ui: &mut UiState<TestHost>, node_id: &str, char_offset: usize) {
     let (generation, view_revision) = (ui.view().generation, ui.view().navigation.view_revision);
     ui.apply(UiUpdate::ViewState {
         thread_id: THREAD.into(),
@@ -125,7 +125,7 @@ fn set_anchor(ui: &mut UiState, node_id: &str, char_offset: usize) {
     });
 }
 /// The full scroll flag tuple, as one comparable line.
-fn snap(ui: &UiState) -> String {
+fn snap(ui: &UiState<TestHost>) -> String {
     let v = ui.view();
     format!(
         "follow={} loading={} request={:?} pending={} rebase={} unseen={} anchor={}@{} within={} moved={} initialized={} revision={}",
@@ -145,7 +145,7 @@ fn snap(ui: &UiState) -> String {
         v.navigation.view_revision,
     )
 }
-fn node_window(ui: &mut UiState, node: UiNode) {
+fn node_window(ui: &mut UiState<TestHost>, node: UiNode) {
     let (generation, view_revision) = (ui.view().generation, ui.view().navigation.view_revision);
     ui.apply(UiUpdate::NodeWindow {
         thread_id: THREAD.into(),
@@ -693,7 +693,7 @@ fn render_publishes_only_derived_viewport_cache_and_then_settles() {
     rows(&mut ui, &mut t);
     up(&mut ui);
     rows(&mut ui, &mut t);
-    let state = |ui: &UiState| {
+    let state = |ui: &UiState<TestHost>| {
         let s = &ui.view().navigation.scroll;
         (
             s.row(),
