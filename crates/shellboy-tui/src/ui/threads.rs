@@ -24,16 +24,8 @@ use std::{
 };
 use unicode_segmentation::UnicodeSegmentation;
 
-/// Reader-prepared wall-clock labels. Raw timestamps remain authoritative.
-#[derive(Clone, Debug)]
-pub struct ThreadDisplayTime {
-    pub thread_id: String,
-    pub raw_updated_at: String,
-    pub date_time: String,
-    pub time: String,
-}
-
 use crate::shared::startup::UiLanguage;
+pub use shellboy_tui::thread_patch::ThreadDisplayTime;
 #[derive(Clone, Copy)]
 enum BrowserText {
     ResyncHistory,
@@ -910,7 +902,7 @@ impl ThreadBrowser {
                     key.capacity()
                         + size_of::<(String, WatchSummary)>()
                         + 64
-                        + summary.retained_text_bytes()
+                        + shellboy_tui::thread_patch::watch_summary_bytes(summary)
                 })
                 .sum::<usize>()
             + self.watch.borrow().summary_bytes();
