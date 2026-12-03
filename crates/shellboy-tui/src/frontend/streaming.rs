@@ -1,6 +1,4 @@
 //! Incremental model source window; independent of UI queue and persistence.
-#[cfg(test)]
-use crate::shared::content_filter::ContentFilterFacts;
 use crate::ui_update::UiUpdate;
 use shellboy_protocol::wire_defaults::MAX_BODY_BYTES;
 
@@ -48,8 +46,6 @@ impl StreamBody {
     }
 }
 
-#[cfg(test)]
-use super::{ApiError, Native};
 use super::{Host, UiNode, UpdateTarget};
 use std::{
     collections::VecDeque,
@@ -372,6 +368,8 @@ fn seal_stream_node(node: &mut UiNode, ticket: &Ticket, gap: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_deadline::Deadline;
+    use crate::ui::test_host::{FilterFacts, TestError, TestHost};
 
     fn frame(display: &mut Display, attempt: &str, text: &str) -> Prepared {
         display.observe("thread".into(), attempt.into(), 0, text, false);
@@ -435,9 +433,10 @@ mod tests {
         }
     }
     async fn next(
-        incoming: &std::sync::mpsc::Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
-    ) -> UiUpdate<ApiError, ContentFilterFacts> {
-        crate::test_watchdog::watchdog("src/frontend/streaming.rs: next", async {
+        incoming: &std::sync::mpsc::Receiver<UiUpdate<TestError, FilterFacts>>,
+    ) -> UiUpdate<TestError, FilterFacts> {
+        let deadline = Deadline::new("stream update");
+        tokio::time::timeout_at(deadline.at().into(), async {
             loop {
                 if let Ok(update) = incoming.try_recv() {
                     return update;
@@ -446,9 +445,9 @@ mod tests {
             }
         })
         .await
-        .unwrap()
+        .expect("stream update watchdog expired")
     }
-    fn acknowledge(update: UiUpdate<ApiError, ContentFilterFacts>) -> Arc<Notify> {
+    fn acknowledge(update: UiUpdate<TestError, FilterFacts>) -> Arc<Notify> {
         match update {
             UiUpdate::Stream {
                 ack: Some(ack),
@@ -461,7 +460,7 @@ mod tests {
             update => panic!("unexpected {update:?}"),
         }
     }
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[tokio::test]
     async fn full_normal_queue_returns_owned_frame_and_retry_needs_no_stream_ack() {
         let (updates, incoming) = std::sync::mpsc::sync_channel(1);
         updates
@@ -472,12 +471,12 @@ mod tests {
             .unwrap();
         let mut display = Display::default();
         let prepared = frame(&mut display, "a", "hello")
-            .prepare::<Native>()
+            .prepare::<TestHost>()
             .await
             .unwrap();
         let text_ptr = prepared.node.as_ref().unwrap().text.as_ptr();
         let result = prepared
-            .deliver::<Native>(updates.clone(), CancellationToken::new())
+            .deliver::<TestHost>(updates.clone(), CancellationToken::new())
             .await
             .unwrap();
         let Outcome::Full(prepared) = result else {
@@ -491,7 +490,7 @@ mod tests {
         ));
         let job = tokio::spawn(async move {
             prepared
-                .deliver::<Native>(updates, CancellationToken::new())
+                .deliver::<TestHost>(updates, CancellationToken::new())
                 .await
         });
         let ack = acknowledge(next(&incoming).await);
@@ -500,7 +499,7 @@ mod tests {
         assert!(matches!(job.await.unwrap().unwrap(), Outcome::Queued));
         assert_eq!(display.snapshots, 1);
     }
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[tokio::test]
     async fn cancellation_releases_ack_job_and_old_ack_cannot_release_next_frame() {
         let (updates, incoming) = std::sync::mpsc::sync_channel(1);
         let mut display = Display::default();
@@ -508,7 +507,7 @@ mod tests {
         let cancel = CancellationToken::new();
         let token = cancel.clone();
         let u = updates.clone();
-        let job = tokio::spawn(async move { prepared.deliver::<Native>(u, token).await });
+        let job = tokio::spawn(async move { prepared.deliver::<TestHost>(u, token).await });
         let old_ack = acknowledge(next(&incoming).await);
         cancel.cancel();
         assert!(matches!(job.await.unwrap().unwrap(), Outcome::Cancelled));
@@ -516,7 +515,7 @@ mod tests {
         let prepared = display.take(7, 80).unwrap();
         let job = tokio::spawn(async move {
             prepared
-                .deliver::<Native>(updates, CancellationToken::new())
+                .deliver::<TestHost>(updates, CancellationToken::new())
                 .await
         });
         let ack = acknowledge(next(&incoming).await);
@@ -562,7 +561,7 @@ mod tests {
         let result = display
             .take(8, 80)
             .unwrap()
-            .deliver::<Native>(updates, CancellationToken::new())
+            .deliver::<TestHost>(updates, CancellationToken::new())
             .await
             .unwrap();
         assert!(matches!(result, Outcome::Unchanged));
