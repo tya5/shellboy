@@ -3522,33 +3522,49 @@ mod tests {
             KeyEvent::new(KeyCode::Delete, KeyModifiers::NONE),
             KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL),
         ] {
-            assert!(matches!(browser.key(key), ThreadOutcome::Delete(id) if id == "chosen"));
+            assert!(
+                matches!(browser.key::<std::convert::Infallible>(key), ThreadOutcome::Delete(id) if id == "chosen")
+            );
             assert_eq!(browser.items.len(), 2, "confirmation is not deletion");
             assert_eq!(browser.filter(), "query");
             assert_eq!(browser.generation(), generation);
         }
         let release =
             KeyEvent::new_with_kind(KeyCode::Delete, KeyModifiers::NONE, KeyEventKind::Release);
-        assert!(matches!(browser.key(release), ThreadOutcome::None));
-        browser.key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE));
+        assert!(matches!(
+            browser.key::<std::convert::Infallible>(release),
+            ThreadOutcome::None
+        ));
+        browser
+            .key::<std::convert::Infallible>(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE));
         assert_eq!(browser.filter(), "queryd");
-        browser.key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
+        browser
+            .key::<std::convert::Infallible>(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
         assert_eq!(browser.filter(), "query");
-        browser.key(KeyEvent::new(KeyCode::Char('D'), KeyModifiers::SHIFT));
-        browser.key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
+        browser.key::<std::convert::Infallible>(KeyEvent::new(
+            KeyCode::Char('D'),
+            KeyModifiers::SHIFT,
+        ));
+        browser
+            .key::<std::convert::Infallible>(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
         assert_eq!(browser.filter(), "queryD ");
-        browser.key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
-        browser.key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
+        browser
+            .key::<std::convert::Infallible>(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
+        browser
+            .key::<std::convert::Infallible>(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
         assert_eq!(browser.filter(), "query");
         browser.items[1].thread_id = "draft:local".into();
         assert!(
-            matches!(browser.key(KeyEvent::new(KeyCode::Delete, KeyModifiers::NONE)),
+            matches!(browser.key::<std::convert::Infallible>(KeyEvent::new(KeyCode::Delete, KeyModifiers::NONE)),
             ThreadOutcome::Info(message) if message.contains("未送信の下書き"))
         );
         browser.items.clear();
         browser.invalidate_tree();
         assert!(matches!(
-            browser.key(KeyEvent::new(KeyCode::Delete, KeyModifiers::NONE)),
+            browser.key::<std::convert::Infallible>(KeyEvent::new(
+                KeyCode::Delete,
+                KeyModifiers::NONE
+            )),
             ThreadOutcome::None
         ));
     }
@@ -3612,10 +3628,16 @@ mod tests {
         let due = browser
             .filter_deadline
             .expect("pending visible request has a deadline");
-        assert!(matches!(browser.take_filter_request(due),
+        assert!(
+            matches!(browser.take_filter_request::<std::convert::Infallible>(due),
             Some(UiAction::LoadThreads { generation: g, cursor: None, filter,.. })
-            if g == generation && filter == "latest"));
-        assert!(browser.take_filter_request(due).is_none());
+            if g == generation && filter == "latest")
+        );
+        assert!(
+            browser
+                .take_filter_request::<std::convert::Infallible>(due)
+                .is_none()
+        );
         browser.close();
         browser.remove_deleted(&["chosen".into()]);
         assert!(browser.filter_wait(Instant::now()).is_none());
@@ -3626,7 +3648,7 @@ mod tests {
     fn tiny_browser_does_not_consume_a_notice_whose_header_is_hidden() {
         let mut browser = japanese_browser();
         browser.notice("unseen deletion warning".into());
-        browser.open(String::new(), vec![], None);
+        browser.open::<std::convert::Infallible>(String::new(), vec![], None);
         let mut terminal =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(8, 5)).unwrap();
         terminal
@@ -3634,7 +3656,7 @@ mod tests {
             .unwrap();
         assert!(!browser.notice_seen.get());
         browser.close();
-        browser.open(String::new(), vec![], None);
+        browser.open::<std::convert::Infallible>(String::new(), vec![], None);
         assert_eq!(browser.notice.as_deref(), Some("unseen deletion warning"));
     }
 
@@ -3655,8 +3677,8 @@ mod tests {
         assert!(shown.contains("削除できません"), "{shown}");
         assert!(!shown.contains("取得失敗"), "{shown}");
         assert!(shown.contains("Delete/Ctrl+D"), "{shown}");
-        let ThreadOutcome::Info(info) =
-            browser.key(KeyEvent::new(KeyCode::F(1), KeyModifiers::NONE))
+        let ThreadOutcome::Info(info) = browser
+            .key::<std::convert::Infallible>(KeyEvent::new(KeyCode::F(1), KeyModifiers::NONE))
         else {
             panic!("selected item information expected");
         };
@@ -3844,7 +3866,7 @@ mod tests {
                 Some("previous_instance_interrupted" | "app_shutdown")
             );
             let mut browser = japanese_browser();
-            browser.open(String::new(), vec![], Some("t".into()));
+            browser.open::<std::convert::Infallible>(String::new(), vec![], Some("t".into()));
             assert!(browser.apply(
                 browser.generation(),
                 0,
@@ -4106,7 +4128,7 @@ mod tests {
             })
             .collect::<Vec<_>>();
         let mut tree = japanese_browser();
-        tree.open(String::new(), vec![], Some("s7".into()));
+        tree.open::<std::convert::Infallible>(String::new(), vec![], Some("s7".into()));
         let generation = tree.generation();
         assert!(tree.apply(
             generation,
@@ -4224,8 +4246,8 @@ mod tests {
             terminal
                 .draw(|frame| tree.draw(frame, frame.area(), None, true))
                 .unwrap();
-            tree.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
-            tree.key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+            tree.key::<std::convert::Infallible>(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+            tree.key::<std::convert::Infallible>(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
             tree.update_times(vec![]);
         }
         assert_eq!(
@@ -4286,12 +4308,12 @@ mod tests {
         };
         let mut terminal =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 20)).unwrap();
-        tree.key(KeyEvent::new(KeyCode::End, KeyModifiers::NONE));
+        tree.key::<std::convert::Infallible>(KeyEvent::new(KeyCode::End, KeyModifiers::NONE));
         terminal
             .draw(|frame| tree.draw(frame, frame.area(), None, true))
             .unwrap();
         for _ in 0..5 {
-            tree.key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+            tree.key::<std::convert::Infallible>(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
         }
         terminal
             .draw(|frame| tree.draw(frame, frame.area(), None, true))
@@ -4342,7 +4364,7 @@ mod tests {
                 .collect(),
             ..japanese_browser()
         };
-        tree.key(KeyEvent::new(KeyCode::End, KeyModifiers::NONE));
+        tree.key::<std::convert::Infallible>(KeyEvent::new(KeyCode::End, KeyModifiers::NONE));
         let mut small =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 15)).unwrap();
         small
@@ -4381,12 +4403,12 @@ mod tests {
         };
         let mut terminal =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 20)).unwrap();
-        tree.key(KeyEvent::new(KeyCode::End, KeyModifiers::NONE));
+        tree.key::<std::convert::Infallible>(KeyEvent::new(KeyCode::End, KeyModifiers::NONE));
         terminal
             .draw(|frame| tree.draw(frame, frame.area(), None, true))
             .unwrap();
         for _ in 0..3 {
-            tree.key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+            tree.key::<std::convert::Infallible>(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
         }
         terminal
             .draw(|frame| tree.draw(frame, frame.area(), None, true))
@@ -4660,10 +4682,10 @@ mod filter_tests {
     fn filter_burst_invalidates_old_pages_without_emitting_each_key() {
         let now = Instant::now();
         let mut browser = japanese_browser();
-        browser.open(String::new(), vec![], None);
+        browser.open::<std::convert::Infallible>(String::new(), vec![], None);
         let original = browser.generation();
         for (index, ch) in "日本語".chars().enumerate() {
-            let outcome = browser.key_at(
+            let outcome = browser.key_at::<std::convert::Infallible>(
                 key(KeyCode::Char(ch)),
                 now + std::time::Duration::from_millis(index as u64 * 40),
             );
@@ -4683,22 +4705,25 @@ mod filter_tests {
     fn trailing_deadline_sends_only_the_latest_filter_once() {
         let now = Instant::now();
         let mut browser = japanese_browser();
-        browser.open(String::new(), vec![], None);
-        browser.key_at(key(KeyCode::Char('a')), now);
-        browser.key_at(key(KeyCode::Char('b')), now + Duration::from_millis(100));
+        browser.open::<std::convert::Infallible>(String::new(), vec![], None);
+        browser.key_at::<std::convert::Infallible>(key(KeyCode::Char('a')), now);
+        browser.key_at::<std::convert::Infallible>(
+            key(KeyCode::Char('b')),
+            now + Duration::from_millis(100),
+        );
         assert!(
             browser
-                .take_filter_request(now + Duration::from_millis(249))
+                .take_filter_request::<std::convert::Infallible>(now + Duration::from_millis(249))
                 .is_none()
         );
         let generation = browser.generation();
         assert!(
-            matches!(browser.take_filter_request(now + Duration::from_millis(250)),
+            matches!(browser.take_filter_request::<std::convert::Infallible>(now + Duration::from_millis(250)),
             Some(UiAction::LoadThreads { cursor: None, filter, generation: g,.. }) if filter == "ab" && g == generation)
         );
         assert!(
             browser
-                .take_filter_request(now + Duration::from_secs(1))
+                .take_filter_request::<std::convert::Infallible>(now + Duration::from_secs(1))
                 .is_none()
         );
         assert!(browser.filter_wait(now).is_none());
@@ -4707,13 +4732,13 @@ mod filter_tests {
     fn explicit_refresh_close_and_unchanged_filter_do_not_leave_delayed_queries() {
         let now = Instant::now();
         let mut browser = japanese_browser();
-        browser.open(String::new(), vec![], None);
+        browser.open::<std::convert::Infallible>(String::new(), vec![], None);
         let original = browser.generation();
-        browser.key_at(key(KeyCode::Backspace), now);
+        browser.key_at::<std::convert::Infallible>(key(KeyCode::Backspace), now);
         assert_eq!(browser.generation(), original);
-        browser.key_at(key(KeyCode::Char('a')), now);
+        browser.key_at::<std::convert::Infallible>(key(KeyCode::Char('a')), now);
         assert!(matches!(
-            browser.key_at(
+            browser.key_at::<std::convert::Infallible>(
                 KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL),
                 now
             ),
@@ -4721,24 +4746,24 @@ mod filter_tests {
         ));
         assert!(
             browser
-                .take_filter_request(now + Duration::from_secs(1))
+                .take_filter_request::<std::convert::Infallible>(now + Duration::from_secs(1))
                 .is_none()
         );
-        browser.key_at(key(KeyCode::Char('b')), now);
+        browser.key_at::<std::convert::Infallible>(key(KeyCode::Char('b')), now);
         browser.close();
         assert!(
             browser
-                .take_filter_request(now + Duration::from_secs(1))
+                .take_filter_request::<std::convert::Infallible>(now + Duration::from_secs(1))
                 .is_none()
         );
         assert!(browser.filter_wait(now).is_none());
-        browser.open("x".repeat(256), vec![], None);
+        browser.open::<std::convert::Infallible>("x".repeat(256), vec![], None);
         let full = browser.generation();
-        browser.key_at(key(KeyCode::Char('y')), now);
+        browser.key_at::<std::convert::Infallible>(key(KeyCode::Char('y')), now);
         assert_eq!(browser.generation(), full);
         assert!(
             browser
-                .take_filter_request(now + Duration::from_secs(1))
+                .take_filter_request::<std::convert::Infallible>(now + Duration::from_secs(1))
                 .is_none()
         );
         assert!(browser.filter().chars().count() == 256);
@@ -4748,10 +4773,13 @@ mod filter_tests {
         use super::super::UiState;
         let now = Instant::now();
         let mut ui = UiState::<TestHost>::new(&japanese_config(), std::path::PathBuf::new());
-        let initial = ui.thread_browser.open(String::new(), vec![], None);
+        let initial =
+            ui.thread_browser
+                .open::<std::convert::Infallible>(String::new(), vec![], None);
         let (sender, _receiver) = crate::action_channel::channel::<std::convert::Infallible>(1);
         sender.try_send(initial).unwrap();
-        ui.thread_browser.key_at(key(KeyCode::Char('a')), now);
+        ui.thread_browser
+            .key_at::<std::convert::Infallible>(key(KeyCode::Char('a')), now);
         let requests = ui.take_deferred_actions_at(now + FILTER_DELAY);
         assert_eq!(
             requests
@@ -4780,8 +4808,10 @@ mod filter_tests {
             assert_eq!(retry.iter().filter(|action|matches!(action,UiAction::ObserveBrowser {filter,visible:true,..} if filter=="a")).count(),1,"queue refusal retains one latest visible scope");
             ui.deferred_actions.extend(retry);
         }
-        ui.thread_browser
-            .key_at(key(KeyCode::Char('b')), now + Duration::from_secs(1));
+        ui.thread_browser.key_at::<std::convert::Infallible>(
+            key(KeyCode::Char('b')),
+            now + Duration::from_secs(1),
+        );
         let changed_scope = ui.take_deferred_actions_at(now + Duration::from_secs(1));
         assert!(
             !changed_scope
@@ -4800,8 +4830,10 @@ mod filter_tests {
             ui.take_deferred_actions_at(now + Duration::from_secs(2))
                 .is_empty()
         );
-        ui.thread_browser
-            .key_at(key(KeyCode::Char('c')), now + Duration::from_secs(3));
+        ui.thread_browser.key_at::<std::convert::Infallible>(
+            key(KeyCode::Char('c')),
+            now + Duration::from_secs(3),
+        );
         let request = ui.take_deferred_actions_at(now + Duration::from_secs(4));
         ui.deferred_actions.extend(request);
         ui.thread_browser.close();
@@ -4875,7 +4907,7 @@ mod patch_tests {
     }
     fn initial(items: Vec<ThreadSummary>) -> ThreadBrowser {
         let mut browser = japanese_browser();
-        browser.open(String::new(), vec![], None);
+        browser.open::<std::convert::Infallible>(String::new(), vec![], None);
         assert!(browser.apply(
             browser.generation,
             10,
@@ -4944,7 +4976,8 @@ mod patch_tests {
             &["b"]
         )));
         let generation = browser.generation;
-        let outcome = browser.key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE));
+        let outcome = browser
+            .key::<std::convert::Infallible>(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE));
         assert!(
             matches!(outcome,ThreadOutcome::Load(action) if matches!(*action,UiAction::LoadThreads {generation:g,cursor:Some(ref c),..} if g==generation && c=="page-two"))
         );
@@ -5079,7 +5112,7 @@ mod patch_tests {
             Some(UiAction::ObserveBrowser { visible: true, .. })
         ));
         assert!(browser.observe::<std::convert::Infallible>(true).is_none());
-        browser.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        browser.key::<std::convert::Infallible>(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
         assert!(
             matches!(browser.observe::<std::convert::Infallible>(true),Some(UiAction::ObserveBrowser {selected:Some(id),..}) if id=="a")
         );
@@ -5130,12 +5163,16 @@ mod patch_tests {
         );
         assert!(!browser.patch(update));
         assert!(matches!(
-            browser.take_filter_request(Instant::now() + Duration::from_secs(1)),
+            browser.take_filter_request::<std::convert::Infallible>(
+                Instant::now() + Duration::from_secs(1)
+            ),
             Some(UiAction::LoadThreads { cursor: None, .. })
         ));
         assert!(
             browser
-                .take_filter_request(Instant::now() + Duration::from_secs(2))
+                .take_filter_request::<std::convert::Infallible>(
+                    Instant::now() + Duration::from_secs(2)
+                )
                 .is_none()
         );
     }
@@ -5248,13 +5285,18 @@ mod patch_tests {
             let generation = browser.generation;
             browser.observe::<std::convert::Infallible>(true);
             assert!(matches!(
-                browser.key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE)),
+                browser.key::<std::convert::Infallible>(KeyEvent::new(
+                    KeyCode::PageDown,
+                    KeyModifiers::NONE
+                )),
                 ThreadOutcome::Load(_)
             ));
             browser.observe::<std::convert::Infallible>(false);
             assert!(
                 browser
-                    .take_filter_request(Instant::now() + Duration::from_secs(1))
+                    .take_filter_request::<std::convert::Infallible>(
+                        Instant::now() + Duration::from_secs(1)
+                    )
                     .is_none(),
                 "covered scope admits no retry"
             );
@@ -5271,7 +5313,9 @@ mod patch_tests {
                 ));
             }
             browser.observe::<std::convert::Infallible>(true);
-            let retry = browser.take_filter_request(Instant::now() + Duration::from_secs(1));
+            let retry = browser.take_filter_request::<std::convert::Infallible>(
+                Instant::now() + Duration::from_secs(1),
+            );
             if completed {
                 assert!(retry.is_none());
             } else {
@@ -5281,7 +5325,9 @@ mod patch_tests {
             }
             assert!(
                 browser
-                    .take_filter_request(Instant::now() + Duration::from_secs(2))
+                    .take_filter_request::<std::convert::Infallible>(
+                        Instant::now() + Duration::from_secs(2)
+                    )
                     .is_none()
             );
         }
@@ -5291,18 +5337,33 @@ mod patch_tests {
         let mut browser = initial(vec![row("visible", "visible", "now")]);
         browser.observe::<std::convert::Infallible>(true);
         let now = Instant::now();
-        browser.key_at(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE), now);
+        browser.key_at::<std::convert::Infallible>(
+            KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE),
+            now,
+        );
         browser.observe::<std::convert::Infallible>(false);
         let future = now + Duration::from_secs(1);
         assert!(
             browser.filter_wait(future).is_none(),
             "a covered popup must allow blocking terminal input"
         );
-        assert!(browser.take_filter_request(future).is_none());
+        assert!(
+            browser
+                .take_filter_request::<std::convert::Infallible>(future)
+                .is_none()
+        );
         browser.observe::<std::convert::Infallible>(true);
         assert_eq!(browser.filter_wait(future), Some(Duration::ZERO));
-        assert!(browser.take_filter_request(future).is_some());
-        assert!(browser.take_filter_request(future).is_none());
+        assert!(
+            browser
+                .take_filter_request::<std::convert::Infallible>(future)
+                .is_some()
+        );
+        assert!(
+            browser
+                .take_filter_request::<std::convert::Infallible>(future)
+                .is_none()
+        );
     }
     #[test]
     fn actual_ui_filter_covered_before_deadline_resumes_one_latest_page_request() {
@@ -5391,7 +5452,10 @@ mod patch_tests {
             let mut browser = offpage();
             let screen = browser.selected_screen_row();
             if refresh {
-                browser.key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL));
+                browser.key::<std::convert::Infallible>(KeyEvent::new(
+                    KeyCode::Char('r'),
+                    KeyModifiers::CONTROL,
+                ));
             } else {
                 assert!(browser.resync(browser.generation, "bounded overflow".into()));
             }
@@ -5445,7 +5509,7 @@ mod patch_tests {
     #[test]
     fn initial_preferred_outside_first_page_is_observed_until_matching_patch_arrives() {
         let mut browser = japanese_browser();
-        browser.open(String::new(), vec![], Some("outside".into()));
+        browser.open::<std::convert::Infallible>(String::new(), vec![], Some("outside".into()));
         assert!(
             matches!(browser.observe::<std::convert::Infallible>(true),Some(UiAction::ObserveBrowser {selected:Some(id),..}) if id=="outside")
         );
@@ -5537,7 +5601,7 @@ mod patch_tests {
             vec![],
             None,
         );
-        browser.key(KeyEvent::new(KeyCode::Home, KeyModifiers::NONE));
+        browser.key::<std::convert::Infallible>(KeyEvent::new(KeyCode::Home, KeyModifiers::NONE));
         let chosen = browser.items[browser.selected].thread_id.clone();
         assert_ne!(chosen, "t005");
         assert!(browser.preferred.is_none());
@@ -5610,7 +5674,7 @@ mod archive_tests {
     fn opened(language: UiLanguage, items: Vec<ThreadSummary>) -> ThreadBrowser {
         let mut browser = ThreadBrowser::default();
         browser.set_language(language);
-        browser.open(String::new(), vec![], None);
+        browser.open::<std::convert::Infallible>(String::new(), vec![], None);
         assert!(browser.apply(
             browser.generation,
             10,
@@ -5641,12 +5705,15 @@ mod archive_tests {
         let mut browser = opened(UiLanguage::En, vec![row("a", false)]);
         let old_generation = browser.generation;
         browser.close();
-        let request = browser.open(String::new(), vec![], None);
+        let request = browser.open::<std::convert::Infallible>(String::new(), vec![], None);
         assert!(
             matches!(request, UiAction::LoadThreads { cursor: None, generation, .. } if generation != old_generation)
         );
         assert!(paint(&browser, 80, 20).contains("title a"));
-        assert!(matches!(browser.key(ctrl('a')), ThreadOutcome::None));
+        assert!(matches!(
+            browser.key::<std::convert::Infallible>(ctrl('a')),
+            ThreadOutcome::None
+        ));
         assert_eq!(browser.next_cursor(), None);
         assert!(
             browser.evict_oldest_scope().is_none(),
@@ -5667,7 +5734,10 @@ mod archive_tests {
         assert!(failed.contains("title a"));
         assert!(failed.contains("synthetic refresh refusal"));
         assert!(failed.contains("Ctrl+R"));
-        assert!(matches!(browser.key(ctrl('r')), ThreadOutcome::Load(_)));
+        assert!(matches!(
+            browser.key::<std::convert::Infallible>(ctrl('r')),
+            ThreadOutcome::Load(_)
+        ));
         assert!(browser.apply(
             browser.generation,
             12,
@@ -5682,11 +5752,11 @@ mod archive_tests {
         assert!(fresh.contains("title fresh"));
         assert!(!fresh.contains("synthetic refresh refusal"));
         assert!(
-            matches!(browser.key(ctrl('a')), ThreadOutcome::Archive(id, true) if id == "fresh")
+            matches!(browser.key::<std::convert::Infallible>(ctrl('a')), ThreadOutcome::Archive(id, true) if id == "fresh")
         );
         browser.close();
         assert!(browser.evict_oldest_scope().is_some());
-        browser.open(String::new(), vec![], None);
+        browser.open::<std::convert::Infallible>(String::new(), vec![], None);
         assert!(!paint(&browser, 80, 20).contains("title fresh"));
     }
 
@@ -5696,12 +5766,12 @@ mod archive_tests {
         assert_eq!(browser.archived(), ArchivedFilter::Exclude);
         let selected = browser.items()[browser.selected()].thread_id.clone();
         assert!(matches!(
-            browser.key(ctrl('a')),
+            browser.key::<std::convert::Infallible>(ctrl('a')),
             ThreadOutcome::Archive(id, true) if id == selected
         ));
         // Ctrl+G requests the archived list in a new generation and empties the rows.
         let before = browser.generation;
-        let ThreadOutcome::Load(action) = browser.key(ctrl('g')) else {
+        let ThreadOutcome::Load(action) = browser.key::<std::convert::Infallible>(ctrl('g')) else {
             panic!("Ctrl+G must reload");
         };
         assert!(matches!(
@@ -5726,10 +5796,10 @@ mod archive_tests {
         ));
         // In the archived list the same key unarchives.
         assert!(matches!(
-            browser.key(ctrl('a')),
+            browser.key::<std::convert::Infallible>(ctrl('a')),
             ThreadOutcome::Archive(id, false) if id == "z"
         ));
-        let ThreadOutcome::Load(action) = browser.key(ctrl('g')) else {
+        let ThreadOutcome::Load(action) = browser.key::<std::convert::Infallible>(ctrl('g')) else {
             panic!("Ctrl+G must reload");
         };
         assert!(matches!(
@@ -5740,13 +5810,15 @@ mod archive_tests {
             }
         ));
         // Plain letters still filter; only Control chords are archive keys.
-        browser.key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE));
-        browser.key(KeyEvent::new(KeyCode::Char('g'), KeyModifiers::NONE));
+        browser
+            .key::<std::convert::Infallible>(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE));
+        browser
+            .key::<std::convert::Infallible>(KeyEvent::new(KeyCode::Char('g'), KeyModifiers::NONE));
         assert_eq!(browser.filter(), "ag");
         // Reopening the list returns to the default view.
-        browser.key(ctrl('g'));
+        browser.key::<std::convert::Infallible>(ctrl('g'));
         assert_eq!(browser.archived(), ArchivedFilter::Only);
-        browser.open(String::new(), vec![], None);
+        browser.open::<std::convert::Infallible>(String::new(), vec![], None);
         assert_eq!(browser.archived(), ArchivedFilter::Exclude);
     }
 
@@ -5755,11 +5827,20 @@ mod archive_tests {
         let mut browser = opened(UiLanguage::En, vec![row("a", false)]);
         browser.items.push(row("draft:x", false));
         browser.selected = 1;
-        assert!(matches!(browser.key(ctrl('a')), ThreadOutcome::Info(_)));
+        assert!(matches!(
+            browser.key::<std::convert::Infallible>(ctrl('a')),
+            ThreadOutcome::Info(_)
+        ));
         browser.mode = BrowserMode::Watch;
-        assert!(matches!(browser.key(ctrl('a')), ThreadOutcome::None));
+        assert!(matches!(
+            browser.key::<std::convert::Infallible>(ctrl('a')),
+            ThreadOutcome::None
+        ));
         let before = browser.archived();
-        assert!(matches!(browser.key(ctrl('g')), ThreadOutcome::None));
+        assert!(matches!(
+            browser.key::<std::convert::Infallible>(ctrl('g')),
+            ThreadOutcome::None
+        ));
         assert_eq!(browser.archived(), before);
     }
 
@@ -5780,7 +5861,7 @@ mod archive_tests {
         assert!(browser.patch(patch(&browser, vec![row("a", false)])));
         assert_eq!(browser.items().len(), 2);
         // The archived list accepts only archived rows.
-        browser.key(ctrl('g'));
+        browser.key::<std::convert::Infallible>(ctrl('g'));
         assert!(browser.apply(
             browser.generation,
             30,
@@ -5875,7 +5956,7 @@ mod archive_tests {
                     "{language:?} {width}\n{shown}"
                 );
             }
-            browser.key(ctrl('g'));
+            browser.key::<std::convert::Infallible>(ctrl('g'));
             browser.apply(
                 browser.generation,
                 11,
@@ -6009,8 +6090,8 @@ mod archive_tests {
             (UiLanguage::Ja, "アーカイブ日時: 2026-11-06"),
         ] {
             let mut browser = opened(language, vec![row("a", true)]);
-            let ThreadOutcome::Info(text) =
-                browser.key(KeyEvent::new(KeyCode::F(1), KeyModifiers::NONE))
+            let ThreadOutcome::Info(text) = browser
+                .key::<std::convert::Infallible>(KeyEvent::new(KeyCode::F(1), KeyModifiers::NONE))
             else {
                 panic!("F1 shows information");
             };
@@ -6180,7 +6261,10 @@ mod watch_integration_tests {
         );
         assert!(
             !matches!(
-                browser.key(KeyEvent::new(KeyCode::Delete, KeyModifiers::NONE)),
+                browser.key::<std::convert::Infallible>(KeyEvent::new(
+                    KeyCode::Delete,
+                    KeyModifiers::NONE
+                )),
                 ThreadOutcome::Delete(_)
             ),
             "deletion is List only"
@@ -6254,7 +6338,7 @@ mod watch_integration_tests {
         browser.filter = "task".into();
         let tab = KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE);
         for (mode, sequence) in [(BrowserMode::List, 20), (BrowserMode::Watch, 21)] {
-            let ThreadOutcome::Load(action) = browser.key(tab) else {
+            let ThreadOutcome::Load(action) = browser.key::<std::convert::Infallible>(tab) else {
                 panic!("mode switch must request a page");
             };
             let UiAction::LoadThreads {
@@ -6320,7 +6404,7 @@ mod watch_integration_tests {
         let text = paint(&browser, 100, 20);
         assert!(text.contains("続きの候補があります"));
         assert!(
-            matches!(browser.key(KeyEvent::new(KeyCode::PageDown,KeyModifiers::NONE)),ThreadOutcome::Load(action) if matches!(&*action,UiAction::LoadThreads {cursor:Some(cursor),mode:BrowserMode::Watch,descendant_root:Some(root),..} if cursor=="continuation" && root=="root"))
+            matches!(browser.key::<std::convert::Infallible>(KeyEvent::new(KeyCode::PageDown,KeyModifiers::NONE)),ThreadOutcome::Load(action) if matches!(&*action,UiAction::LoadThreads {cursor:Some(cursor),mode:BrowserMode::Watch,descendant_root:Some(root),..} if cursor=="continuation" && root=="root"))
         );
     }
     #[test]
@@ -6548,8 +6632,8 @@ mod watch_integration_tests {
         assert!(browser.limited_titles.contains("active"));
         let text = paint(&browser, 120, 28);
         assert!(text.contains("検索未確認"));
-        let ThreadOutcome::Info(info) =
-            browser.key(KeyEvent::new(KeyCode::F(1), KeyModifiers::NONE))
+        let ThreadOutcome::Info(info) = browser
+            .key::<std::convert::Infallible>(KeyEvent::new(KeyCode::F(1), KeyModifiers::NONE))
         else {
             panic!()
         };
@@ -6625,7 +6709,7 @@ mod watch_integration_tests {
         assert_eq!(target.turn_generation, Some(7));
         // Explicit navigation retires the old painted window before a redraw.
         ui.thread_browser
-            .key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+            .key::<std::convert::Infallible>(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
         assert!(ui.thread_browser.watch_visible_ids.borrow().is_empty());
         ui.apply(UiUpdate::WatchDetails {
             generation,
@@ -6663,8 +6747,8 @@ mod watch_integration_tests {
         );
         assert!(browser.wheel(100));
         assert!(!browser.wheel(3));
-        browser.key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
-        browser.key(KeyEvent::new(KeyCode::End, KeyModifiers::NONE));
+        browser.key::<std::convert::Infallible>(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        browser.key::<std::convert::Infallible>(KeyEvent::new(KeyCode::End, KeyModifiers::NONE));
         paint(&browser, 100, 30);
         assert!(browser.wheel(-100));
         assert!(!browser.wheel(-3));
@@ -6818,7 +6902,7 @@ mod watch_integration_tests {
                 KeyCode::Down,
                 KeyCode::Home,
             ] {
-                browser.key(KeyEvent::new(key, KeyModifiers::NONE));
+                browser.key::<std::convert::Infallible>(KeyEvent::new(key, KeyModifiers::NONE));
                 WATCH_LINE_BUILDS.with(|count| count.set(0));
                 let text = paint(&browser, width, 28);
                 let capacity = browser.table_body_rows.get();
@@ -6882,14 +6966,14 @@ mod language_tests {
             excerpt_complete: true,
         }
     }
-    fn populate(ui: &mut UiState, watch: bool) {
+    fn populate(ui: &mut UiState<TestHost>, watch: bool) {
         use ActivityPhase::*;
         // All content is synthetic ASCII so the common checker can examine every cell.
         let browser = &mut ui.thread_browser;
         if watch {
             browser.open_watch::<std::convert::Infallible>(String::new(), None, None);
         } else {
-            browser.open(String::new(), vec![], None);
+            browser.open::<std::convert::Infallible>(String::new(), vec![], None);
         }
         let rows = [
             Recovery,
@@ -7058,7 +7142,7 @@ mod language_tests {
         }
         fn empty(ui: &mut UiState<TestHost>) {
             let browser = &mut ui.thread_browser;
-            browser.open(String::new(), vec![], None);
+            browser.open::<std::convert::Infallible>(String::new(), vec![], None);
             assert!(browser.apply(
                 browser.generation,
                 1,
@@ -7253,7 +7337,7 @@ mod language_tests {
     fn failed_and_empty_watch_screens_preserve_recovery_controls() {
         fn failed(ui: &mut UiState<TestHost>) {
             let browser = &mut ui.thread_browser;
-            browser.open(String::new(), vec![], None);
+            browser.open::<std::convert::Infallible>(String::new(), vec![], None);
             browser.failed(browser.generation, "provider_unavailable".into());
         }
         fn failed_expected(language: UiLanguage) -> &'static [&'static str] {

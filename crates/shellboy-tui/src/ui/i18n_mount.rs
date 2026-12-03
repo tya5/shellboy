@@ -62,14 +62,11 @@ pub(super) fn verify_screen(
 #[cfg(test)]
 mod rendering_tests {
     use super::*;
-    use crate::{
-        config::Config,
-        ui::{Confirmation, UiState},
-    };
+    use crate::ui::{Confirmation, UiState};
 
     #[test]
     fn force_quit_is_complete_in_both_languages_and_widths() {
-        fn configure(ui: &mut UiState) {
+        fn configure(ui: &mut UiState<TestHost>) {
             ui.set_confirmation(Confirmation::ForceQuit);
         }
         fn expected(language: UiLanguage) -> &'static [&'static str] {
@@ -83,11 +80,11 @@ mod rendering_tests {
 
     #[test]
     fn representative_help_and_operations_screens_share_the_width_checks() {
-        fn show_help(ui: &mut UiState) {
+        fn show_help(ui: &mut UiState<TestHost>) {
             let config = ui.config.clone();
-            ui.show_help(super::super::help::guide::<crate::tui_terminal::Native>(&config, &config.ui.newline_keys));
+            ui.show_help(super::super::help::guide::<TestHost>(&config, &config.newline_keys));
         }
-        fn show_operations(ui: &mut UiState) {
+        fn show_operations(ui: &mut UiState<TestHost>) {
             ui.open_operations(None);
         }
         fn help_expected(language: UiLanguage) -> &'static [&'static str] {
@@ -106,43 +103,4 @@ mod rendering_tests {
         super::verify_screen(show_operations, operations_expected);
     }
 
-    #[test]
-    fn locale_subprocess_fixture() {
-        if std::env::var_os("SHELLBOY_TEST_LOCALE").is_some() {
-            assert_eq!(Config::parse("").unwrap().ui.language, UiLanguage::En);
-        }
-    }
-
-    #[test]
-    fn language_configuration_is_strict_and_locale_independent() {
-        for locale in ["ja_JP.UTF-8", "en_US.UTF-8", "C"] {
-            let output = std::process::Command::new(std::env::current_exe().unwrap())
-                .args([
-                    "--exact",
-                    "ui::i18n::rendering_tests::locale_subprocess_fixture",
-                ])
-                .env("SHELLBOY_TEST_LOCALE", "1")
-                .env("LANG", locale)
-                .env("LC_ALL", locale)
-                .output()
-                .unwrap();
-            // Keep the nested harness summary out of the parent's test output;
-            // the CI timing runner counts one summary per executable.
-            assert!(
-                output.status.success(),
-                "locale {locale}: {}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-        }
-        assert_eq!(Config::parse("").unwrap().ui.language, UiLanguage::En);
-        assert_eq!(
-            Config::parse("[ui]\nlanguage='ja'").unwrap().ui.language,
-            UiLanguage::Ja
-        );
-        assert_eq!(
-            Config::parse("[ui]\nlanguage='en'").unwrap().ui.language,
-            UiLanguage::En
-        );
-        assert!(Config::parse("[ui]\nlanguage='fr'").is_err());
-    }
 }

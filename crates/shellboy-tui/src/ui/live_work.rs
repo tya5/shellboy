@@ -1418,7 +1418,7 @@ mod tests {
         view.set_area(Rect::new(0, 0, 80, 5));
         let Some(UiAction::ObserveLiveWork {
             revision: first, ..
-        }) = view.observe("thread".into(), 1, true)
+        }) = view.observe::<std::convert::Infallible>("thread".into(), 1, true)
         else {
             panic!()
         };
@@ -1427,7 +1427,7 @@ mod tests {
             revision: opened,
             open,
             ..
-        }) = view.observe("thread".into(), 1, true)
+        }) = view.observe::<std::convert::Infallible>("thread".into(), 1, true)
         else {
             panic!()
         };
@@ -1460,7 +1460,7 @@ mod tests {
             executions,
             open: None,
             ..
-        }) = view.observe("thread".into(), 1, false)
+        }) = view.observe::<std::convert::Infallible>("thread".into(), 1, false)
         else {
             panic!()
         };
@@ -1728,7 +1728,7 @@ mod tests {
         view.accept(Some(snapshot(at)), at);
         view.set_area(Rect::new(0, 0, 80, 5));
         let Some(UiAction::ObserveLiveWork { revision, .. }) =
-            view.observe("thread".into(), 1, true)
+            view.observe::<std::convert::Infallible>("thread".into(), 1, true)
         else {
             panic!()
         };

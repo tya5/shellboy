@@ -425,7 +425,8 @@ mod tests {
         let view = view();
         let mut choices = Choices::new(&view, "node".into(), 1, false);
         assert!(choices.accept(&view, 1, "node", Ok(offer(2))).is_none());
-        let result = choices.key(KeyEvent::new(KeyCode::Char('2'), KeyModifiers::NONE));
+        let result = choices
+            .key::<std::convert::Infallible>(KeyEvent::new(KeyCode::Char('2'), KeyModifiers::NONE));
         match result {
             details::Outcome::Action(action) => assert!(
                 matches!(*action,UiAction::CopySelected {code_block:Some(1),ref source_hash,..} if source_hash==&"a".repeat(64))
@@ -589,10 +590,10 @@ mod language_tests {
                 .unwrap();
             let choices = ui.details.as_mut().unwrap().copy_choices.as_mut().unwrap();
             assert!(
-                matches!(choices.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)), details::Outcome::Action(action) if matches!(*action, UiAction::CopySelected { ref node_id, code_block: Some(2), ref source_hash } if node_id == "source-node" && source_hash == "hash"))
+                matches!(choices.key::<std::convert::Infallible>(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)), details::Outcome::Action(action) if matches!(*action, UiAction::CopySelected { ref node_id, code_block: Some(2), ref source_hash } if node_id == "source-node" && source_hash == "hash"))
             );
             assert!(
-                matches!(choices.key(KeyEvent::new(KeyCode::Char('0'), KeyModifiers::NONE)), details::Outcome::Action(action) if matches!(*action, UiAction::CopySelected { code_block: None, ref source_hash, .. } if source_hash == "hash"))
+                matches!(choices.key::<std::convert::Infallible>(KeyEvent::new(KeyCode::Char('0'), KeyModifiers::NONE)), details::Outcome::Action(action) if matches!(*action, UiAction::CopySelected { code_block: None, ref source_hash, .. } if source_hash == "hash"))
             );
             let mut stale = Choices::new(ui.view(), "source-node".into(), 74, true);
             ui.view_mut().generation += 1;

@@ -2122,7 +2122,11 @@ mod tests {
         ui.select_thread("t".into());
         let mut details = Details::for_node(ui.view(), "source".into(), true);
         let mut next = 0;
-        let action = details.request_links("t".into(), ui.view().generation, &mut next);
+        let action = details.request_links::<std::convert::Infallible>(
+            "t".into(),
+            ui.view().generation,
+            &mut next,
+        );
         ui.details = Some(details);
         ui.action_rejected(&action);
         let details = ui.details.as_ref().unwrap();
@@ -2195,8 +2199,12 @@ mod tests {
                 ..Default::default()
             }],
         };
-        details.request_links("anonymous".into(), ui.view().generation, &mut next);
-        details.accept_links(next, Ok(snapshot()));
+        details.request_links::<std::convert::Infallible>(
+            "anonymous".into(),
+            ui.view().generation,
+            &mut next,
+        );
+        details.accept_links::<TestHost>(next, Ok(snapshot()));
         details.key(
             KeyEvent::new(KeyCode::Up, KeyModifiers::NONE),
             ui.view(),
@@ -2214,8 +2222,12 @@ mod tests {
             &mut next,
         );
         assert_eq!(details.selected, 1);
-        details.request_links("anonymous".into(), ui.view().generation, &mut next);
-        details.accept_links(next, Ok(snapshot()));
+        details.request_links::<std::convert::Infallible>(
+            "anonymous".into(),
+            ui.view().generation,
+            &mut next,
+        );
+        details.accept_links::<TestHost>(next, Ok(snapshot()));
         assert_eq!(
             details.selected, 1,
             "old field key must not override current URL selection"
@@ -2232,7 +2244,12 @@ mod tests {
         let mut next = 0;
         let now = Instant::now();
         let first = details
-            .refresh_request("anonymous".into(), ui.view().generation, &mut next, now)
+            .refresh_request::<std::convert::Infallible>(
+                "anonymous".into(),
+                ui.view().generation,
+                &mut next,
+                now,
+            )
             .unwrap();
         let token = match first {
             UiAction::LoadDetailLinks { request_id, .. } => request_id,
@@ -2249,7 +2266,7 @@ mod tests {
         assert!(details.sources_dirty);
         assert!(
             details
-                .refresh_request(
+                .refresh_request::<std::convert::Infallible>(
                     "anonymous".into(),
                     ui.view().generation,
                     &mut next,
@@ -2259,11 +2276,11 @@ mod tests {
             "physical read must retire first"
         );
         let old = snapshot_for(&details, ui.view(), vec![], 1);
-        details.accept_links(token, Ok(old));
+        details.accept_links::<TestHost>(token, Ok(old));
         assert!(details.source_snapshot.is_none() && !details.links_pending);
         assert!(
             details
-                .refresh_request(
+                .refresh_request::<std::convert::Infallible>(
                     "anonymous".into(),
                     ui.view().generation,
                     &mut next,
@@ -2273,7 +2290,7 @@ mod tests {
         );
         assert!(
             details
-                .refresh_request(
+                .refresh_request::<std::convert::Infallible>(
                     "anonymous".into(),
                     ui.view().generation,
                     &mut next,
@@ -2292,7 +2309,11 @@ mod tests {
         let mut details =
             Details::for_node(ui.view(), "offwindow-result".into(), true).with_sources(&ids);
         let mut next = 10;
-        let request = details.request_links("anonymous".into(), ui.view().generation, &mut next);
+        let request = details.request_links::<std::convert::Infallible>(
+            "anonymous".into(),
+            ui.view().generation,
+            &mut next,
+        );
         let token = match request {
             UiAction::LoadDetailLinks {
                 request_id,
@@ -2309,12 +2330,12 @@ mod tests {
             url: "https://example.invalid/offwindow".into(),
             ..Default::default()
         };
-        details.accept_links(
+        details.accept_links::<TestHost>(
             token - 1,
             Ok(snapshot_for(&details, ui.view(), vec![extra.clone()], 1)),
         );
         assert!(details.links_pending && details.source_snapshot.is_none());
-        details.accept_links(
+        details.accept_links::<TestHost>(
             token,
             Ok(snapshot_for(&details, ui.view(), vec![extra.clone()], 1)),
         );
@@ -2328,7 +2349,7 @@ mod tests {
             &before,
             "offpage link metadata must not alter history order/body windows"
         );
-        details.accept_links(token, Err("late duplicate".into()));
+        details.accept_links::<TestHost>(token, Err("late duplicate".into()));
         assert!(details.links_error.is_none());
     }
     #[test]
@@ -2336,13 +2357,18 @@ mod tests {
         let ui = state();
         let mut details = Details::for_node(ui.view(), "source-node".into(), true);
         let mut next = 0;
-        details.request_links("anonymous".into(), ui.view().generation, &mut next);
+        details.request_links::<std::convert::Infallible>(
+            "anonymous".into(),
+            ui.view().generation,
+            &mut next,
+        );
         let links_token = details.links_request_id;
-        let original = details.open_source("source-node".into(), &mut next);
+        let original =
+            details.open_source::<std::convert::Infallible>("source-node".into(), &mut next);
         assert!(
             matches!(original,UiAction::LoadOriginal{request_id,..} if request_id!=links_token)
         );
-        details.accept_links(
+        details.accept_links::<TestHost>(
             links_token,
             Ok(snapshot_for(
                 &details,
@@ -2376,9 +2402,13 @@ mod tests {
         details.selected = 0;
         details.sync_node(ui.view());
         let mut next = 20;
-        details.request_links("anonymous".into(), ui.view().generation, &mut next);
+        details.request_links::<std::convert::Infallible>(
+            "anonymous".into(),
+            ui.view().generation,
+            &mut next,
+        );
         let old = details.links_request_id;
-        details.accept_links(
+        details.accept_links::<TestHost>(
             old,
             Ok(snapshot_for(
                 &details,
@@ -2390,7 +2420,11 @@ mod tests {
                 1,
             )),
         );
-        details.request_links("anonymous".into(), ui.view().generation, &mut next);
+        details.request_links::<std::convert::Infallible>(
+            "anonymous".into(),
+            ui.view().generation,
+            &mut next,
+        );
         let pending = details.links_request_id;
         details.selected = 1;
         details.sync_node(ui.view());
@@ -2400,7 +2434,7 @@ mod tests {
             details.links_pending,
             "scope changes wait for the physical old reply before another read"
         );
-        details.accept_links(
+        details.accept_links::<TestHost>(
             pending,
             Ok(DetailSourceSnapshot {
                 read_revision: 2,
@@ -2426,7 +2460,7 @@ mod tests {
                 let base = Instant::now();
                 ui.take_deferred_actions();
                 ui.details = Some(Details::for_node(ui.view(), "source-node".into(), true));
-                let request = |ui: &mut UiState, now| {
+                let request = |ui: &mut UiState<TestHost>, now| {
                     ui.take_deferred_actions_at(now)
                         .into_iter()
                         .find_map(|action| {
@@ -2503,7 +2537,7 @@ mod tests {
         let base = Instant::now();
         ui.take_deferred_actions();
         ui.details = Some(Details::for_node(ui.view(), "source-node".into(), false));
-        let request = |ui: &mut UiState, now| {
+        let request = |ui: &mut UiState<TestHost>, now| {
             ui.take_deferred_actions_at(now)
                 .into_iter()
                 .find_map(|action| match action {
@@ -2633,7 +2667,7 @@ mod tests {
         let observed = details.original_observed_at.clone();
         ui.details = Some(details);
         ui.next_detail_request = 41;
-        let source_request = |ui: &mut UiState, now| {
+        let source_request = |ui: &mut UiState<TestHost>, now| {
             ui.take_deferred_actions_at(now)
                 .into_iter()
                 .find_map(|action| match action {
@@ -2722,7 +2756,7 @@ mod tests {
         ui.details
             .as_mut()
             .unwrap()
-            .open_source("unrelated".into(), &mut 100);
+            .open_source::<std::convert::Infallible>("unrelated".into(), &mut 100);
         assert!(ui.details.as_ref().unwrap().item_key.is_none());
     }
     #[test]
@@ -3609,7 +3643,7 @@ mod tests {
             ..Default::default()
         };
         let mut next = 0;
-        let action = details.load_sender(&mut next);
+        let action = details.load_sender::<std::convert::Infallible>(&mut next);
         assert!(matches!(
             action,
             UiAction::LoadOriginal { cursor: None, .. }
@@ -3641,10 +3675,14 @@ mod tests {
         details.accept(next, body, lines);
         // A source refresh may arrive after the independent sender read.
         // The cached facts are not permission to erase immutable provenance.
-        details.request_links("anonymous".into(), ui.view().generation, &mut next);
+        details.request_links::<std::convert::Infallible>(
+            "anonymous".into(),
+            ui.view().generation,
+            &mut next,
+        );
         let mut snapshot = snapshot_for(&details, ui.view(), vec![], 42);
         snapshot.sources[0].kind = PresentationKind::User;
-        details.accept_links(next, Ok(snapshot));
+        details.accept_links::<TestHost>(next, Ok(snapshot));
         let fields = details.fields(ui.view());
         assert!(
             fields
