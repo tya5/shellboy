@@ -418,7 +418,7 @@ impl UiState {
             .min(count.saturating_sub(1))
     }
     pub(super) fn composer_key(&mut self, key: KeyEvent) -> Option<Vec<UiAction<ClientOperation>>> {
-        if key_matches(&self.config.ui.send_key, key)
+        if key_matches(self.send_key(), key)
             && self
                 .view()
                 .composer

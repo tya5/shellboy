@@ -62,6 +62,10 @@ impl Host for Native {
         crate::tui_form_commands::condition(input)
     }
 
+    fn keyboard(config: &Self::Config) -> (&str, &[String]) {
+        (&config.ui.send_key, &config.ui.newline_keys)
+    }
+
     fn program_status_enabled(config: &Self::Config) -> bool {
         config.ui.program_status != crate::config::ProgramStatus::Off
     }
@@ -192,6 +196,10 @@ pub(crate) fn ask_slash(argument: &str) -> Result<Command, String> {
 
 pub(crate) fn scheduled_work_slash(text: &str) -> Result<Command, String> {
     Native::scheduled_work_slash(text)
+}
+
+pub(crate) fn keyboard(config: &crate::config::Config) -> (&str, &[String]) {
+    Native::keyboard(config)
 }
 
 pub(crate) fn program_status_enabled(config: &crate::config::Config) -> bool {

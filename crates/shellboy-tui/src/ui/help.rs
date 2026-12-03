@@ -8,7 +8,7 @@ pub(super) fn guide(config: &Config, newline_keys: &[String]) -> Page {
     let cache = &config.cache;
     Page::guide(
         ui.language,
-        &ui.send_key,
+        crate::tui_host::keyboard(config).0,
         newline_keys,
         &crate::tui_catalogue_text::catalogue_label(
             crate::shared::operations::OperationId::ThreadGet,
