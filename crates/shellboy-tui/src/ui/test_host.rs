@@ -681,6 +681,18 @@ impl<C: FixtureClient> Host for TestHost<C> {
 
     fn copy_backend(_: &Self::Config) {}
 
+    fn image_acquisition_error(mut error: Self::Error, suffix: &str) -> Self::Error {
+        error.message.push_str(suffix);
+        error
+    }
+
+    fn report_error(_: &Self::Error) -> crate::host::ReportError<'_> {
+        crate::host::ReportError {
+            hint: None,
+            detail: None,
+        }
+    }
+
     async fn capture_clipboard_png(
         _: &Self::Clipboard,
         _: u64,
