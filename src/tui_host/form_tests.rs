@@ -46,11 +46,9 @@ impl OwnerInput {
     }
 
     fn command(&self, cwd: &Path) -> Result<Command, String> {
-        {
-            match self.invocation(cwd)? {
-                FormSubmission::Owner(command) => Ok(command),
-                FormSubmission::Client(_) => panic!("expected an owner command"),
-            }
+        match self.invocation(cwd)? {
+            FormSubmission::Owner(command) => Ok(command),
+            FormSubmission::Client(_) => panic!("expected an owner command"),
         }
     }
 
@@ -1007,4 +1005,20 @@ fn thread_list_form_projects_awaiting_help_and_bounds_the_typed_filter() {
     }
     set(&mut form, "awaiting", &"n".repeat(257));
     assert!(form.command(cwd).is_err());
+}
+
+#[test]
+fn missing_fields_are_rejected_but_a_blank_optional_connection_is_accepted() {
+    let context = Context::default();
+    let cwd = Path::new("/");
+    let mut create = OwnerInput::new(OpKind::ThreadCreate, &context);
+    set(&mut create, "connection", "");
+    assert!(
+        matches!(create.command(cwd).unwrap(), Command::ThreadCreate(args) if args.connection.is_none())
+    );
+    create.fields.retain(|field| field.name != "connection");
+    assert!(create.command(cwd).unwrap_err().contains("connection"));
+    let mut read = OwnerInput::new(OpKind::ThreadGet, &context);
+    read.fields.retain(|field| field.name != "thread");
+    assert!(read.command(cwd).unwrap_err().contains("thread"));
 }
