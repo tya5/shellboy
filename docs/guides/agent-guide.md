@@ -1567,6 +1567,10 @@ separate and is discarded at owner restart.
 
 A terminal startup error can report `details.startup_stage`.
 
+The local [`startup-progress.json` record](cli-reference.md#startup-progress-record) may include
+startup plan facts. Missing means unknown, and a scheduled stage does not prove
+it ran, will complete, or has work to settle.
+
 Use `shellboy startup --last N` (or omit `--last`) (default 5, maximum 20) to inspect startup-stage timings without starting the owner. The read is bounded to 16 MiB and 64 current/rotated log files. It exposes only stage names, timestamps, elapsed milliseconds, application/migration versions and totals; it never prints arbitrary log fields. `records_may_be_missing` is always true because diagnostics can be dropped or rotated, and missing stages are not zero.
 
 ## Driving Shellboy with `chat --json`

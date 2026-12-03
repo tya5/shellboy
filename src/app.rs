@@ -525,7 +525,7 @@ impl DataOwner {
                 prepare_owner_directories(directory)?;
                 startup_stage::publish(directory, StartupStage::Database);
                 let startup_progress =
-                    startup_stage::Publisher::new(lock.clone(), directory.into(), instance_id);
+                    startup_stage::Publisher::new(lock.clone(), directory.into(), instance_id, clean);
                 Ok::<_, ApiError>((
                     lock,
                     clean,

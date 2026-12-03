@@ -98,6 +98,24 @@ struct CheckInputs {
     elapsed_ms: u64,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ForeignKeys {
+    None,
+    Scoped,
+    Full,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Plan {
+    pub quick_check_required: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pending_migrations: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub foreign_keys: Option<ForeignKeys>,
+    pub interrupted_work: bool,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Record {
     pub version: u8,
@@ -106,6 +124,8 @@ pub struct Record {
     pub stage_started_at_ms: i64,
     pub last_progress_at_ms: i64,
     pub interruption: Interruption,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plan: Option<Plan>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub migration: Option<Migration>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -141,6 +161,7 @@ struct State {
     stage: StartupStage,
     stage_started_at_ms: i64,
     last_progress_at_ms: i64,
+    plan: Plan,
     migration: Option<Migration>,
     work: Option<Work>,
     captures: CapturePass,
@@ -168,6 +189,7 @@ impl State {
             stage_started_at_ms: self.stage_started_at_ms,
             last_progress_at_ms: self.last_progress_at_ms,
             interruption: self.stage.into(),
+            plan: Some(self.plan),
             migration: self.migration,
             work: self.work,
             settlement,
@@ -200,6 +222,7 @@ impl Publisher {
         lock: Arc<super::super::OwnerLock>,
         directory: PathBuf,
         instance_id: uuid::Uuid,
+        clean_shutdown: bool,
     ) -> Self {
         let now = chrono::Utc::now().timestamp_millis();
         let previous = crate::startup::prior_durations(&directory);
@@ -208,6 +231,12 @@ impl Publisher {
             stage: StartupStage::Database,
             stage_started_at_ms: now,
             last_progress_at_ms: now,
+            plan: Plan {
+                quick_check_required: !clean_shutdown,
+                pending_migrations: None,
+                foreign_keys: None,
+                interrupted_work: true,
+            },
             migration: None,
             work: None,
             captures: CapturePass::NotStarted,
@@ -222,6 +251,22 @@ impl Publisher {
             previous,
             state: Mutex::new(state),
         }))
+    }
+
+    pub(crate) fn pending_migrations(&self, count: u32) {
+        self.update_plan(|plan| plan.pending_migrations = Some(count));
+    }
+
+    pub(crate) fn foreign_keys(&self, scope: ForeignKeys) {
+        self.update_plan(|plan| plan.foreign_keys = Some(scope));
+    }
+
+    fn update_plan(&self, update: impl FnOnce(&mut Plan)) {
+        if let Ok(mut state) = self.0.state.lock() {
+            update(&mut state.plan);
+            // Newly known facts do not represent measured progress.
+            self.write(&mut state);
+        }
     }
 
     pub(crate) fn stage(&self, stage: StartupStage, migration: Option<Migration>) {
@@ -492,6 +537,104 @@ pub async fn read_progress(directory: &Path) -> Option<Record> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn startup_record_with_all_fields_at_maximum_fits() {
+        // Combine maximal field widths even where stage rules make fields mutually exclusive.
+        let work = Work {
+            unit: Unit::SqliteProgressCallbacks,
+            done: u64::MAX,
+            total: Some(u64::MAX),
+        };
+        let record = Record {
+            version: u8::MAX,
+            instance_id: uuid::Uuid::from_u128(u128::MAX),
+            stage: StartupStage::DatabaseForeignKeys,
+            stage_started_at_ms: i64::MIN,
+            last_progress_at_ms: i64::MIN,
+            interruption: Interruption::ResumeCommittedMigrations,
+            plan: Some(Plan {
+                quick_check_required: false,
+                pending_migrations: Some(u32::MAX),
+                foreign_keys: Some(ForeignKeys::Scoped),
+                interrupted_work: false,
+            }),
+            migration: Some(Migration {
+                version: u32::MAX,
+                current: u32::MAX,
+                total: u32::MAX,
+            }),
+            work: Some(work),
+            settlement: Some(work),
+            previous_stage_ms: Some(u64::MAX),
+            previous_migration_ms: Some(u64::MAX),
+            estimated_fraction_done: Some(-1.234_567_890_123_456_7e-300),
+            estimated_remaining_ms: Some(u64::MAX),
+            estimate_source: Some(EstimateSource::LastCheck),
+            check_inputs: Some(CheckInputs {
+                prior_activity: u64::MAX,
+                prior_ms: u64::MAX,
+                prior_pages: u64::MAX,
+                current_pages: u64::MAX,
+                elapsed_ms: u64::MAX,
+            }),
+            settlement_elapsed_ms: Some(u64::MAX),
+        };
+        let size = serde_json::to_vec(&record).unwrap().len();
+        assert!(size <= MAX_BYTES, "{size} bytes exceeds {MAX_BYTES}");
+    }
+
+    #[tokio::test]
+    async fn startup_plan_publication_is_additive_and_does_not_advance_progress() {
+        // An existing reader's baseline projection has no plan member.
+        #[derive(Deserialize)]
+        struct ExistingReader {
+            version: u8,
+            instance_id: uuid::Uuid,
+            stage: StartupStage,
+        }
+        let directory = tempfile::tempdir().unwrap();
+        let lock = super::super::super::OwnerLock::acquire(directory.path()).unwrap();
+        let id = uuid::Uuid::new_v4();
+        let publisher = Publisher::new(lock, directory.path().into(), id, false);
+        let path = directory.path().join(FILE);
+        let initial = read_progress(directory.path()).await.unwrap();
+        assert_eq!(
+            initial.plan,
+            Some(Plan {
+                quick_check_required: true,
+                pending_migrations: None,
+                foreign_keys: None,
+                interrupted_work: true
+            })
+        );
+        publisher.pending_migrations(0);
+        let counted = read_progress(directory.path()).await.unwrap();
+        assert_eq!(counted.plan.unwrap().pending_migrations, Some(0));
+        assert_eq!(counted.plan.unwrap().foreign_keys, None);
+        publisher.foreign_keys(ForeignKeys::None);
+        let latest = read_progress(directory.path()).await.unwrap();
+        assert_eq!(latest.plan.unwrap().foreign_keys, Some(ForeignKeys::None));
+        assert_eq!(latest.stage, initial.stage);
+        assert_eq!(latest.stage_started_at_ms, initial.stage_started_at_ms);
+        assert_eq!(latest.last_progress_at_ms, initial.last_progress_at_ms);
+        let bytes = std::fs::read(&path).unwrap();
+        let old: ExistingReader = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            (old.version, old.instance_id, old.stage),
+            (1, id, StartupStage::Database)
+        );
+        let mut prior: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        prior.as_object_mut().unwrap().remove("plan");
+        std::fs::write(path, serde_json::to_vec(&prior).unwrap()).unwrap();
+        assert!(
+            read_progress(directory.path())
+                .await
+                .unwrap()
+                .plan
+                .is_none()
+        );
+    }
+
     #[tokio::test]
     async fn malformed_and_oversized_records_are_unknown() {
         let directory = tempfile::tempdir().unwrap();
@@ -507,7 +650,7 @@ mod tests {
     async fn reader_rejects_incompatible_work_and_invented_fraction() {
         let directory = tempfile::tempdir().unwrap();
         let lock = super::super::super::OwnerLock::acquire(directory.path()).unwrap();
-        let publisher = Publisher::new(lock, directory.path().into(), uuid::Uuid::new_v4());
+        let publisher = Publisher::new(lock, directory.path().into(), uuid::Uuid::new_v4(), false);
         let path = directory.path().join(FILE);
         publisher.stage(StartupStage::Endpoint, None);
         let mut record: serde_json::Value =
@@ -542,7 +685,7 @@ mod tests {
     async fn quick_check_activity_is_published_when_the_throttle_allows_it() {
         let directory = tempfile::tempdir().unwrap();
         let lock = super::super::super::OwnerLock::acquire(directory.path()).unwrap();
-        let publisher = Publisher::new(lock, directory.path().into(), uuid::Uuid::new_v4());
+        let publisher = Publisher::new(lock, directory.path().into(), uuid::Uuid::new_v4(), false);
         publisher.stage(StartupStage::DatabaseQuickCheck, None);
         assert!(
             read_progress(directory.path())
@@ -568,7 +711,7 @@ mod tests {
     async fn capture_completion_retains_count_but_not_a_settlement_estimate() {
         let directory = tempfile::tempdir().unwrap();
         let lock = super::super::super::OwnerLock::acquire(directory.path()).unwrap();
-        let publisher = Publisher::new(lock, directory.path().into(), uuid::Uuid::new_v4());
+        let publisher = Publisher::new(lock, directory.path().into(), uuid::Uuid::new_v4(), false);
         publisher.stage(StartupStage::InterruptedWork, None);
         assert!(
             read_progress(directory.path())

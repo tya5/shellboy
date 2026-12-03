@@ -176,8 +176,9 @@ async fn dirty_existing_startup_logs_a_check_baseline_for_the_next_start() {
     db.close().unwrap();
     let diagnostics = Diagnostics::start(directory.join("logs"), crate::config::Logging::default());
     let lock = OwnerLock::acquire(directory).unwrap();
-    let publisher =
-        || startup_stage::Publisher::new(lock.clone(), directory.into(), uuid::Uuid::new_v4());
+    let publisher = || {
+        startup_stage::Publisher::new(lock.clone(), directory.into(), uuid::Uuid::new_v4(), false)
+    };
     let progress = startup_stage::DbProgress {
         directory: directory.into(),
         publisher: Some(publisher()),
@@ -250,6 +251,7 @@ async fn dirty_old_database_is_refused_before_migration_writes() {
             lock,
             root.path().into(),
             uuid::Uuid::new_v4(),
+            false,
         )),
         watch: None,
     };
@@ -262,4 +264,56 @@ async fn dirty_old_database_is_refused_before_migration_writes() {
     let db = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
     assert_eq!(schema_version(&db).unwrap(), 69);
     assert_eq!(pending(&db).unwrap(), None);
+}
+
+#[tokio::test]
+async fn startup_plan_reports_numbered_work_and_effective_fk_scope() {
+    use crate::app::startup_stage::{self, ForeignKeys};
+    for (version, intent, expected) in [
+        (0, None, ForeignKeys::None),
+        (69, None, ForeignKeys::Scoped),
+        (SCHEMA_VERSION, Some(Check::Full), ForeignKeys::Full),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("db");
+        if version != 0 {
+            if let Some(intent) = intent {
+                let db = open_connection(&path, None, None, true).unwrap();
+                persist(&db, intent).unwrap();
+            } else {
+                let mut db = Connection::open(&path).unwrap();
+                build_historical_schema(&mut db, version as usize);
+            }
+        }
+        let lock = OwnerLock::acquire(root.path()).unwrap();
+        let progress = startup_stage::DbProgress {
+            directory: root.path().into(),
+            publisher: Some(startup_stage::Publisher::new(
+                lock,
+                root.path().into(),
+                uuid::Uuid::new_v4(),
+                true,
+            )),
+            watch: None,
+        };
+        open_connection(&path, Some(&progress), None, true)
+            .unwrap()
+            .close()
+            .unwrap();
+        let plan = startup_stage::read_progress(root.path())
+            .await
+            .unwrap()
+            .plan
+            .unwrap();
+        assert_eq!(
+            plan.pending_migrations,
+            Some(if version == 0 {
+                0
+            } else {
+                (SCHEMA_VERSION - version) as u32
+            })
+        );
+        assert_eq!(plan.foreign_keys, Some(expected));
+        assert!(!plan.quick_check_required);
+    }
 }

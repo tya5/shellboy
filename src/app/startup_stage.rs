@@ -8,7 +8,9 @@ use std::{
 
 mod progress;
 pub(crate) use progress::Publisher;
-pub use progress::{EstimateSource, Interruption, Migration, Record, Unit, Work, read_progress};
+pub use progress::{
+    EstimateSource, ForeignKeys, Interruption, Migration, Plan, Record, Unit, Work, read_progress,
+};
 
 const FILE: &str = "startup-stage.json";
 
@@ -104,7 +106,7 @@ mod tests {
         };
         let directory = PathBuf::from(directory);
         let owner = super::super::OwnerLock::acquire(&directory).unwrap();
-        let progress = Publisher::new(owner, directory.clone(), uuid::Uuid::new_v4());
+        let progress = Publisher::new(owner, directory.clone(), uuid::Uuid::new_v4(), false);
         publish(&directory, StartupStage::DatabaseMigration);
         progress.stage(StartupStage::DatabaseMigration, None);
         // Abrupt process exit bypasses lock and snapshot cleanup.
