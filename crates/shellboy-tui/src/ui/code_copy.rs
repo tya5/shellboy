@@ -2,20 +2,7 @@
 use super::*;
 use crate::shared::startup::UiLanguage;
 
-pub(crate) fn caption(index: usize, syntax: &str) -> String {
-    caption_in(index, syntax, UiLanguage::En)
-}
-pub(crate) fn caption_in(index: usize, syntax: &str, language: UiLanguage) -> String {
-    let sep = crate::ui::text_width::glyphs::separator();
-    let key = key_hints::Action::Code.spec().0;
-    let number = index + 1;
-    match (language, syntax.is_empty()) {
-        (UiLanguage::Ja, true) => format!("[{number}] コピー{sep}{key}で番号を選ぶ"),
-        (UiLanguage::Ja, false) => format!("[{number}] コピー{sep}{key}で番号を選ぶ{sep}{syntax}"),
-        (UiLanguage::En, true) => format!("[{number}] Copy{sep}{key} Choose number"),
-        (UiLanguage::En, false) => format!("[{number}] Copy{sep}{key} Choose number{sep}{syntax}"),
-    }
-}
+use shellboy_tui::markdown::caption_in;
 fn block_label(language: UiLanguage, block: &CopyBlock) -> String {
     let sep = crate::ui::text_width::glyphs::separator();
     let number = block.index + 1;

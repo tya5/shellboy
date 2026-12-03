@@ -661,7 +661,7 @@ fn style_code_regions(
                 {
                     let label = copy_offset.map_or_else(
                         || language.clone(),
-                        |offset| crate::ui::code_copy_caption(offset + index, &language),
+                        |offset| shellboy_tui::markdown::caption(offset + index, &language),
                     );
                     let mut caption = Line::from(Span::styled(
                         label,
