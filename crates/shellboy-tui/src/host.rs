@@ -18,6 +18,7 @@ pub enum ConfigSlashAction {
 pub trait Host {
     type ClientOperation;
     type Config;
+    type Diagnostics: Clone;
     type Error;
     type FormBuilder: Copy;
 
@@ -28,6 +29,13 @@ pub trait Host {
     fn form_condition(
         input: FormInput<'_>,
     ) -> Result<shellboy_protocol::command_args::WaitCondition, String>;
+
+    fn record_ui_history(
+        diagnostics: &Self::Diagnostics,
+        trace: crate::ui_diagnostics::UiHistoryTrace,
+        thread_id: Option<String>,
+    );
+    fn record_terminal_width(diagnostics: &Self::Diagnostics, width: Option<u8>);
 
     fn keyboard(config: &Self::Config) -> (&str, &[String]);
 
