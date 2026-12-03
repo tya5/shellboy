@@ -1,12 +1,10 @@
-use crate::text_width::UnicodeWidthStr;
-use crate::ui::UiState;
-use crate::ui_action::UiAction;
-use crate::{
-    tui_host::selected_owner,
-    tui_runner::{HistoryReader, Reply},
-};
+use crate::tui_attached_fixture::{finish_bridge, fixture_with_language, run_attached_fixture};
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{Terminal, backend::TestBackend};
+use shellboy_tui::text_width::UnicodeWidthStr;
+use shellboy_tui::ui::UiState;
+use shellboy_tui::ui_action::UiAction;
+use shellboy_tui::{action_channel, ui_update::UiUpdate};
 
 fn screen(terminal: &Terminal<TestBackend>) -> String {
     let buffer = terminal.backend().buffer();
@@ -27,7 +25,7 @@ fn screen(terminal: &Terminal<TestBackend>) -> String {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn persisted_canonical_output_flows_through_frontend_into_human_and_internal_details() {
-    let (root, owner, control, server) = super::fixture_with_language("ja").await;
+    let (root, owner, control, server) = fixture_with_language("ja").await;
     // This is the actual durable assistant_response shape produced by the
     // runtime, rather than the legacy `items` envelope in the first unit fixture.
     let body = serde_json::json!({"group_id":null,"reasoning_epoch":0,"output":[{
@@ -54,20 +52,34 @@ async fn persisted_canonical_output_flows_through_frontend_into_human_and_intern
         .unwrap();
     let mut ui =
         UiState::<crate::tui_terminal::Native>::new(&control.store.config, root.path().into());
-    ui.select_thread("thread".into());
+    let (send, receive) = action_channel::channel(32);
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
-    HistoryReader::new(
-        selected_owner(&control),
-        control.store.config.ui.language,
-        &updates,
-        100,
-    )
-    .page(&Reply::new("thread", ui.view().generation), None, None)
-    .await
-    .unwrap();
-    while let Ok(update) = incoming.try_recv() {
-        ui.apply(update);
+    let bridge = tokio::spawn(run_attached_fixture(
+        control,
+        receive,
+        updates,
+        root.path().into(),
+        owner,
+        server,
+    ));
+    for action in ui.select_thread("thread".into()) {
+        send.try_send(action).unwrap();
     }
+    crate::test_watchdog::watchdog("attached canonical answer", async {
+        loop {
+            while let Ok(update) = incoming.try_recv() {
+                let selected = matches!(&update, UiUpdate::CurrentView { details, .. } if details.thread_id == "thread");
+                ui.apply(update);
+                if selected && ui.view().nodes().iter().any(|node| node.node_id == "persisted-answer") {
+                    return;
+                }
+                for action in ui.take_deferred_actions() {
+                    send.try_send(action).unwrap();
+                }
+            }
+            tokio::task::yield_now().await;
+        }
+    }).await.unwrap();
     assert!(
         ui.view().nodes()[0]
             .presentation
@@ -80,7 +92,7 @@ async fn persisted_canonical_output_flows_through_frontend_into_human_and_intern
     ui.event(key(KeyCode::Enter));
     let mut terminal = Terminal::new(TestBackend::new(120, 40)).unwrap();
     terminal
-        .draw(|frame| crate::ui::draw(frame, &mut ui))
+        .draw(|frame| shellboy_tui::ui::draw(frame, &mut ui))
         .unwrap();
     let human = screen(&terminal);
     assert!(human.contains("本文: 実際の保存形式"), "{human}");
@@ -95,7 +107,7 @@ async fn persisted_canonical_output_flows_through_frontend_into_human_and_intern
     }
     ui.event(key(KeyCode::Char('v')));
     terminal
-        .draw(|frame| crate::ui::draw(frame, &mut ui))
+        .draw(|frame| shellboy_tui::ui::draw(frame, &mut ui))
         .unwrap();
     let internal = screen(&terminal);
     assert!(internal.contains("呼出し群ID: null"));
@@ -119,6 +131,54 @@ async fn persisted_canonical_output_flows_through_frontend_into_human_and_intern
         ui.view().draft.text.is_empty(),
         "detail keys cannot leak into the composer"
     );
+    send.try_send(UiAction::Quit).unwrap();
+    finish_bridge(bridge, &incoming).await;
+}
+
+#[tokio::test]
+async fn native_display_header_keeps_typed_title_omission_and_default_contract() {
+    use crate::protocol::{Command, ThreadGetArgs};
+    use shellboy_protocol::thread_reply::ThreadDetails;
+    let (_root, owner, control, server) = crate::tui_attached_fixture::fixture().await;
+    owner.db.call(|db| {
+        db.execute("UPDATE thread SET title='' WHERE id='thread'", [])?;
+        db.execute("INSERT INTO node(id,kind,created_at,payload_json) VALUES('oversize-title','user','now',?1)",
+            [serde_json::json!({"role":"user","content":"exact title", "padding":"x".repeat(128*1024)}).to_string()])?;
+        db.execute("INSERT INTO thread_path(thread_id,ordinal,node_id) VALUES('thread',0,'oversize-title')", [])?;
+        Ok(())
+    }).await.unwrap();
+    let path = &owner.loaded.data_dir;
+    let bounded = crate::tui_host::selected_owner(&control)
+        .thread_header("thread")
+        .await
+        .unwrap();
+    assert_eq!(
+        shellboy_tui::display_header::project(
+            bounded.clone(),
+            shellboy_protocol::startup::UiLanguage::En
+        )
+        .title,
+        "Untitled (original text is outside the captured range)"
+    );
+    assert_eq!(
+        bounded.display_coverage.unwrap().title,
+        Some(shellboy_protocol::thread_reply::ThreadTitleFallback::Limited)
+    );
+    let mismatch = crate::tui_host::SelectedOwner::new(path, "different-instance")
+        .thread_header("thread")
+        .await;
+    assert!(
+        matches!(mismatch, Err(error) if error.code == crate::protocol::ErrorCode::ProtocolMismatch)
+    );
+    let ordinary: ThreadDetails = crate::tui_host::selected_owner(&control)
+        .call(Command::ThreadGet(ThreadGetArgs {
+            thread_id: Some("thread".into()),
+            display: false,
+        }))
+        .await
+        .unwrap();
+    assert_eq!(ordinary.title, "exact title");
+    assert!(ordinary.display_coverage.is_none());
     server.shutdown().await.unwrap();
     control.shutdown().await.unwrap();
     owner.shutdown().await.unwrap();

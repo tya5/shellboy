@@ -1931,8 +1931,6 @@ async fn changed_refreshes_a_pinned_tool_outside_the_latest_fifty_nodes_without_
 
 mod thread_settings;
 
-mod answer_details;
-
 struct UnusedClipboard;
 impl super::ClipboardBackend for UnusedClipboard {
     fn capture(
@@ -2582,52 +2580,6 @@ async fn slow_usage_trigger_and_scope_follow_existing_owner_request_workers_with
             .all(|row| row["usage_slow"].as_object().unwrap().len() == 3
                 && row["usage_slow"]["elapsed_ms"] == 100)
     );
-}
-
-#[tokio::test]
-async fn native_display_header_keeps_typed_title_omission_and_default_contract() {
-    use crate::protocol::{Command, ThreadGetArgs};
-    use shellboy_protocol::thread_reply::ThreadDetails;
-    let (_root, owner, control, server) = fixture().await;
-    owner.db.call(|db| {
-        db.execute("UPDATE thread SET title='' WHERE id='thread'", [])?;
-        db.execute("INSERT INTO node(id,kind,created_at,payload_json) VALUES('oversize-title','user','now',?1)",
-            [serde_json::json!({"role":"user","content":"exact title", "padding":"x".repeat(128*1024)}).to_string()])?;
-        db.execute("INSERT INTO thread_path(thread_id,ordinal,node_id) VALUES('thread',0,'oversize-title')", [])?;
-        Ok(())
-    }).await.unwrap();
-    let path = &owner.loaded.data_dir;
-    let bounded = super::selected_owner(&control)
-        .thread_header("thread")
-        .await
-        .unwrap();
-    assert_eq!(
-        crate::display_header::project(bounded.clone(), shellboy_protocol::startup::UiLanguage::En)
-            .title,
-        "Untitled (original text is outside the captured range)"
-    );
-    assert_eq!(
-        bounded.display_coverage.unwrap().title,
-        Some(shellboy_protocol::thread_reply::ThreadTitleFallback::Limited)
-    );
-    let mismatch = crate::tui_host::SelectedOwner::new(path, "different-instance")
-        .thread_header("thread")
-        .await;
-    assert!(
-        matches!(mismatch, Err(error) if error.code == crate::protocol::ErrorCode::ProtocolMismatch)
-    );
-    let ordinary: ThreadDetails = super::selected_owner(&control)
-        .call(Command::ThreadGet(ThreadGetArgs {
-            thread_id: Some("thread".into()),
-            display: false,
-        }))
-        .await
-        .unwrap();
-    assert_eq!(ordinary.title, "exact title");
-    assert!(ordinary.display_coverage.is_none());
-    server.shutdown().await.unwrap();
-    control.shutdown().await.unwrap();
-    owner.shutdown().await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
