@@ -228,7 +228,7 @@ pub(super) async fn read(owner: &native_history::Owner<'_>, ticket: &Ticket) -> 
         shell.state,
         ShellState::Exited | ShellState::Failed | ShellState::Stopped
     );
-    let page = super::streams::from_native_tail(execution, output, LIMIT, terminal)
+    let page = crate::tui_host::from_native_tail(execution, output, LIMIT, terminal)
         .map_err(|error| error.to_string())?;
     Ok(LiveOutputPreview {
         stdout: page.stdout,
