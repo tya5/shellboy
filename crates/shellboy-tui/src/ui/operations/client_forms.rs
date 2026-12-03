@@ -1,14 +1,6 @@
 //! Typed standalone forms. No terminal stdin, subprocess, file or DB access.
 use super::super::i18n::local;
 use super::*;
-use crate::{
-    cli::ThreadCreateOptions,
-    config_setup::ConfigCommand,
-    docs::{DOCS_LIST_MAX, DOCS_READ_MAX_BYTES, DOCS_SEARCH_MAX, DocsRead},
-    exec_client::ExecOptions,
-    rag::{IndexMode, IngestKind, RagCommand, RagOptions, SearchMode, SourceCommand},
-};
-
 fn safe(value: &str) -> String {
     shellboy_tui::presentation::sanitize_plain(&value.chars().take(256).collect::<String>(), 0).0
 }
@@ -92,6 +84,11 @@ pub(super) fn confirmation_lines_for(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        config_setup::ConfigCommand,
+        docs::DocsRead,
+        rag::{IngestKind, RagCommand, SearchMode, SourceCommand},
+    };
     fn context() -> Context {
         Context {
             thread: "current".into(),

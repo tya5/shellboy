@@ -9,6 +9,8 @@ mod client_forms;
 #[path = "../../../../src/tui_form_commands.rs"]
 mod command_builders;
 mod metadata;
+#[path = "../../../../src/tui_standalone_forms.rs"]
+mod standalone_builders;
 use crate::client_operation::ClientOperation;
 #[cfg(test)]
 mod owner_tests;
