@@ -49,12 +49,7 @@ pub mod windows_command;
 #[cfg(windows)]
 mod windows_stdin;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum OutputStream {
-    Stdout,
-    Stderr,
-}
+pub use shellboy_protocol::shell_reply::OutputStream;
 
 /// Its private semaphore permit accounts for buffered bytes until the caller
 /// has committed the chunk and drops it. Do not clone bytes into an unbounded queue.

@@ -1,12 +1,6 @@
 //! Untimed, bounded preview preparation in the existing frontend read workers.
-use crate::{protocol::*, shared::startup::UiLanguage};
-
-pub(super) struct Source<'a> {
-    pub thread: &'a str,
-    pub node: &'a str,
-    pub group: Option<&'a str>,
-    pub call: &'a str,
-}
+use crate::shared::startup::UiLanguage;
+pub(super) use shellboy_tui::selected_preview::Source;
 
 pub(super) async fn load(
     owner: super::native_history::Owner<'_>,
@@ -14,60 +8,10 @@ pub(super) async fn load(
     limit: usize,
     language: UiLanguage,
 ) -> Result<crate::ui::ToolPreview, String> {
-    let result = async {
-        let window = owner
-            .window(HistoryWindowArgs {
-                thread_id: source.thread.to_owned(),
-                include_observation: true,
-                observe_node_ids: vec![source.node.to_owned()],
-                items: false,
-                ordinal: None,
-                node_id: None,
-                expect_node_id: None,
-                before: 0,
-                after: 0,
-                excerpt_chars: 0,
-            })
-            .await?;
-        let observation = window
-            .observation
-            .ok_or_else(|| ApiError::new(ErrorCode::IoFailed, "Missing selected observation"))?;
-        let unavailable = || {
-            ApiError::new(
-                ErrorCode::TargetUnavailable,
-                "Saved tool output is unavailable",
-            )
-        };
-        let mut matches = observation.tools.calls.iter().filter(|call| {
-            call.node_id == source.node
-                && call.call_id == source.call
-                && source.group.is_none_or(|group| group == call.group_id)
-        });
-        let call = matches
-            .next()
-            .filter(|_| matches.next().is_none())
-            .ok_or_else(unavailable)?;
-        let execution = call.execution_id.as_deref().ok_or_else(unavailable)?;
-        let output: ShellOutput = owner
-            .call(Command::ShellRead(ShellReadArgs {
-                execution_id: execution.to_owned(),
-                expected_owner: Some(call.shell_owner.clone().ok_or_else(unavailable)?),
-                tail: true,
-                segments: true,
-                cursor: None,
-                encoding: None,
-                limit_bytes: limit as u32,
-            }))
-            .await?;
-        let terminal = matches!(
-            call.shell_state.as_deref(),
-            Some("exited" | "failed" | "stopped")
-        );
-        let page = super::streams::from_native_tail(execution, output, limit, terminal)?;
-        Ok::<_, ApiError>(super::tool_preview(page, language))
-    }
-    .await;
-    result.map_err(|error| error.to_string())
+    let page = shellboy_tui::selected_preview::load(owner, source, limit)
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(super::tool_preview(page, language))
 }
 
 #[cfg(test)]

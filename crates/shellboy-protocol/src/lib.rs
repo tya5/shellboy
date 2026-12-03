@@ -25,6 +25,7 @@ pub mod plain_text;
 pub mod receipt;
 pub mod sender;
 pub mod service;
+pub mod shell_reply;
 pub mod startup;
 pub mod states;
 pub mod thread_filter;
