@@ -59,7 +59,7 @@ pub(super) async fn execute(
     context: ClientContext,
 ) -> Result<Value, ApiError> {
     if let ClientOperation::Docs(command) = operation {
-        return super::presentation_work(move || {
+        return crate::blocking_projection::work(move || {
             crate::docs::configured_response(command, context.config_path.as_deref(), &context.cwd)
         })
         .await;
