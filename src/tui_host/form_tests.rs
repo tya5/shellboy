@@ -13,8 +13,7 @@ struct OwnerInput {
 
 impl OwnerInput {
     fn new(kind: OpKind, context: &Context) -> Self {
-        let (fields, builder, _, standalone) = Native::form_definition(kind, context);
-        assert!(!standalone);
+        let (fields, builder, _, _) = Native::form_definition(kind, context);
         Self {
             kind,
             fields,
@@ -35,6 +34,13 @@ impl OwnerInput {
             conditions: &[],
             cwd,
         })
+    }
+
+    fn invocation(
+        &self,
+        cwd: &Path,
+    ) -> Result<FormSubmission<crate::client_operation::ClientOperation>, String> {
+        self.with_input(cwd, |input| Native::build_form(self.builder, input))
     }
 
     fn command(&self, cwd: &Path) -> Result<Command, String> {
@@ -968,3 +974,6 @@ fn history_filters_and_delete_boolean_keep_the_public_contract() {
         }
     }
 }
+
+#[path = "client_form_policy.rs"]
+mod client_form_policy;
