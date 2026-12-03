@@ -2,8 +2,6 @@
 use super::i18n::local;
 use super::theme;
 use super::*;
-#[cfg(test)]
-use crate::client_operation::ClientOperation;
 use crate::input_recall::RecalledPrompt;
 use crate::ui_action::UiAction;
 use crate::ui_update::ReceiptStatus;
@@ -795,6 +793,7 @@ impl<H: Host> UiState<H> {
 #[cfg(test)]
 mod contract_tests {
     use super::*;
+    use crate::ui::test_host::{Facts, TestHost};
     #[test]
     fn command_hints_are_localized_without_changing_command_names() {
         for hint in COMMANDS {
@@ -857,7 +856,7 @@ mod contract_tests {
         }
     }
 
-    fn enter(ui: &mut UiState) -> Vec<UiAction<ClientOperation>> {
+    fn enter(ui: &mut UiState<TestHost>) -> Vec<UiAction<std::convert::Infallible>> {
         ui.event(crossterm::event::Event::Key(KeyEvent::new(
             KeyCode::Enter,
             KeyModifiers::NONE,
@@ -865,7 +864,7 @@ mod contract_tests {
     }
     #[test]
     fn pasted_arguments_do_not_disable_a_manually_typed_command() {
-        let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         ui.insert("/switch ", false);
         ui.insert("synthetic-thread", true);
         assert!(ui.view().draft.literal_paste);
@@ -876,7 +875,7 @@ mod contract_tests {
     }
     #[test]
     fn pasting_first_then_typing_the_complete_name_at_home_is_explicit() {
-        let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         ui.insert("synthetic-thread", true);
         ui.active_view_mut().draft.cursor = 0;
         for ch in "/switch ".chars() {
@@ -894,7 +893,7 @@ mod contract_tests {
             ("/qu", "it"),
             ("/quit", "-suffix"),
         ] {
-            let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+            let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
             ui.insert(typed, false);
             ui.insert(pasted, true);
             assert!(!ui.view().draft.command_is_typed());
@@ -907,7 +906,7 @@ mod contract_tests {
     }
     #[test]
     fn deleting_pasted_prefix_does_not_promote_the_pasted_suffix() {
-        let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         ui.insert("x/quit", true);
         ui.active_view_mut().draft.cursor = 0;
         ui.delete(false);
@@ -927,7 +926,7 @@ mod contract_tests {
     }
     #[test]
     fn ordinary_text_has_no_transient_command_provenance() {
-        let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         ui.insert("ordinary text", false);
         assert_eq!(ui.view().draft.typed_prefix, 0);
         let restored: DraftSnapshot =
@@ -936,7 +935,7 @@ mod contract_tests {
     }
     #[test]
     fn provenance_is_transient_and_local_snapshots_preserve_it() {
-        let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         ui.insert("/switch ", false);
         ui.insert("synthetic-thread", true);
         let local = ui.view().draft.clone();
@@ -948,7 +947,7 @@ mod contract_tests {
     }
     #[test]
     fn long_paste_is_folded_and_never_submitted_on_insert() {
-        let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         ui.insert(&format!("/quit\n{}", "synthetic text ".repeat(100)), true);
         assert_eq!(ui.view().draft.folds.len(), 1);
         assert!(!ui.view().draft.folds[0].expanded);
@@ -957,16 +956,13 @@ mod contract_tests {
     }
     #[test]
     fn every_completion_has_help_and_dispatches_after_real_tab_completion() {
-        let config = Config::default();
-        let help = super::super::help::guide::<crate::tui_terminal::Native>(
-            &config,
-            &config.ui.newline_keys,
-        )
-        .lines(80)
-        .into_owned()
-        .into_iter()
-        .flat_map(|line| line.spans.into_iter().map(|span| span.content.into_owned()))
-        .collect::<String>();
+        let config = Facts::default();
+        let help = super::super::help::guide::<TestHost>(&config, &config.newline_keys)
+            .lines(80)
+            .into_owned()
+            .into_iter()
+            .flat_map(|line| line.spans.into_iter().map(|span| span.content.into_owned()))
+            .collect::<String>();
         let documented = help
             .split(|ch: char| !ch.is_ascii_alphanumeric() && !matches!(ch, '/' | '-'))
             .filter(|word| !word.is_empty())
@@ -980,7 +976,7 @@ mod contract_tests {
                 "missing help: {}",
                 hint.name
             );
-            let mut ui = UiState::new(&config, std::env::temp_dir());
+            let mut ui = UiState::<TestHost>::new(&config, std::env::temp_dir());
             ui.active_view_mut().draft.text = hint.name.into();
             ui.active_view_mut().draft.cursor = hint.name.len();
             assert_eq!(ui.completions()[0].name, hint.name);
@@ -1012,21 +1008,23 @@ mod contract_tests {
     #[test]
     fn agents_slash_displays_reference_and_selects_saved_or_new_thread() {
         let cwd = std::env::temp_dir();
-        let mut form_ui = UiState::new(&Config::default(), cwd.clone());
+        let mut form_ui = UiState::<TestHost>::new(&Facts::default(), cwd.clone());
         assert!(matches!(
             form_ui
-                .execute_operation(Command::ThreadCreate(crate::protocol::ThreadCreateArgs {
-                    agents: Some("role.md".into()),
-                    cwd: None,
-                    connection: None,
-                    model: None,
-                    effort: None,
-                    parent_thread_id: None,
-                }))
+                .execute_operation(Command::ThreadCreate(
+                    shellboy_protocol::command_args::ThreadCreateArgs {
+                        agents: Some("role.md".into()),
+                        cwd: None,
+                        connection: None,
+                        model: None,
+                        effort: None,
+                        parent_thread_id: None,
+                    }
+                ))
                 .as_slice(),
             [UiAction::SelectAgents { .. }]
         ));
-        let mut ui = UiState::new(&Config::default(), cwd.clone());
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), cwd.clone());
         assert!(ui.slash("/agents").is_empty());
         assert!(matches!(ui.slash("/agents role.md").as_slice(),
             [UiAction::SelectAgents {args:a,..}] if a.agents.as_deref()==Some("role.md")));
@@ -1046,7 +1044,7 @@ mod contract_tests {
     }
     #[test]
     fn rewind_sends_the_picked_request_and_lets_the_owner_pick_the_path_node_before_it() {
-        let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         // No saved Thread: an error, not an action.
         assert!(ui.slash("/rewind req").is_empty());
         ui.active_view_mut().thread_id = Some("saved".into());
@@ -1059,7 +1057,7 @@ mod contract_tests {
     }
     #[test]
     fn agents_selection_reply_preserves_newer_text_and_rejects_stale_generation() {
-        let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         let actions = ui.slash("/agents role.md");
         let [
             UiAction::SelectAgents {
@@ -1108,7 +1106,7 @@ mod contract_tests {
     #[test]
     fn rejected_agents_admission_releases_only_matching_selection_and_restores_slash() {
         for closed in [false, true] {
-            let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+            let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
             ui.insert("/agents role.md", false);
             let action = ui
                 .event(crossterm::event::Event::Key(KeyEvent::new(
@@ -1117,8 +1115,7 @@ mod contract_tests {
                 )))
                 .remove(0);
             assert!(ui.view().selecting_agents.is_some());
-            let (sender, receiver) =
-                crate::action_channel::channel::<crate::client_operation::ClientOperation>(1);
+            let (sender, receiver) = crate::action_channel::channel::<std::convert::Infallible>(1);
             let rejected = if closed {
                 drop(receiver);
                 sender.try_send(action).unwrap_err().into_inner()
@@ -1154,17 +1151,19 @@ mod contract_tests {
             ui.action_rejected(&retry);
             assert!(ui.view().selecting_agents.is_none());
         }
-        let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         ui.insert("keep direct-form draft", false);
         let action = ui
-            .execute_operation(Command::ThreadCreate(crate::protocol::ThreadCreateArgs {
-                agents: Some("role.md".into()),
-                cwd: None,
-                connection: None,
-                model: None,
-                effort: None,
-                parent_thread_id: None,
-            }))
+            .execute_operation(Command::ThreadCreate(
+                shellboy_protocol::command_args::ThreadCreateArgs {
+                    agents: Some("role.md".into()),
+                    cwd: None,
+                    connection: None,
+                    model: None,
+                    effort: None,
+                    parent_thread_id: None,
+                },
+            ))
             .remove(0);
         ui.action_rejected(&action);
         assert!(ui.view().selecting_agents.is_none());
@@ -1186,7 +1185,7 @@ mod contract_tests {
         let invalid = std::env::temp_dir().join(OsString::from_vec(b"bad-\xff".to_vec()));
         for saved in [false, true] {
             for command in ["/cwd relative", "/attach relative"] {
-                let mut ui = UiState::new(&Config::default(), invalid.clone());
+                let mut ui = UiState::<TestHost>::new(&Facts::default(), invalid.clone());
                 if saved {
                     ui.active_view_mut().thread_id = Some("saved-thread".into());
                 }
@@ -1199,7 +1198,7 @@ mod contract_tests {
         }
         // An explicit representable absolute target remains usable from that cwd.
         let valid = std::env::temp_dir().join("representable-target");
-        let mut ui = UiState::new(&Config::default(), invalid);
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), invalid);
         assert!(ui.slash(&format!("/cwd {}", valid.display())).is_empty());
         assert_eq!(ui.view().cwd, valid);
     }
@@ -1210,7 +1209,7 @@ mod contract_tests {
             ("/threads a", "/threads active"),
             ("/threads d", "/threads descendants"),
         ] {
-            let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+            let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
             for ch in query.chars() {
                 ui.event(crossterm::event::Event::Key(KeyEvent::new(
                     KeyCode::Char(ch),
@@ -1221,7 +1220,7 @@ mod contract_tests {
             ui.composer_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
             assert_eq!(ui.view().draft.text, format!("{expected} "));
         }
-        let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         for ch in "/threads project filter".chars() {
             ui.event(crossterm::event::Event::Key(KeyEvent::new(
                 KeyCode::Char(ch),

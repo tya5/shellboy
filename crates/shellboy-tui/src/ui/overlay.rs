@@ -1,8 +1,6 @@
 //! UI input ownership, derived from existing overlay state without replacing stacking.
 use super::i18n::local;
 use super::*;
-#[cfg(test)]
-use crate::client_operation::ClientOperation;
 use crate::key_matches::unbound;
 use crate::ui_action::UiAction;
 #[cfg(test)]
@@ -744,19 +742,9 @@ pub(super) fn confirmation_text<H: Host>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn state() -> UiState {
-        let mut config = Config {
-            default_connection: Some("fixture".into()),
-            ..Config::default()
-        };
-        config.connections.insert(
-            "fixture".into(),
-            crate::config::Connection {
-                base_url: "http://127.0.0.1:9/v1".into(),
-                ..Default::default()
-            },
-        );
-        UiState::new(&config, PathBuf::from("/"))
+    use crate::ui::test_host::{Facts, TestHost};
+    fn state() -> UiState<TestHost> {
+        UiState::<TestHost>::new(&Facts::default(), PathBuf::from("/"))
     }
     #[test]
     fn invalid_watch_confirmation_shows_localized_notice_without_action() {
@@ -773,7 +761,7 @@ mod tests {
             ),
         ] {
             let mut ui = state();
-            ui.config.ui.language = language;
+            ui.config.language = language;
             ui.set_confirmation(Confirmation::Watch(watch::WatchActionTarget {
                 browser_generation: u64::MAX,
                 thread_id: "thread-fixture".into(),
@@ -810,13 +798,13 @@ mod tests {
 
     #[test]
     fn ctrl_t_remembers_browser_mode_but_explicit_threads_and_new_ui_start_in_list() {
-        fn mode(actions: &[UiAction<ClientOperation>]) -> watch::BrowserMode {
+        fn mode(actions: &[UiAction<std::convert::Infallible>]) -> watch::BrowserMode {
             match actions {
                 [UiAction::LoadThreads { mode, .. }] => *mode,
                 _ => panic!("one browser request expected"),
             }
         }
-        fn close(ui: &mut UiState) {
+        fn close(ui: &mut UiState<TestHost>) {
             ui.event(key(KeyCode::Esc, KeyModifiers::NONE));
             assert!(!ui.threads_visible());
         }
@@ -931,8 +919,8 @@ mod tests {
         use ratatui::{Terminal, backend::TestBackend};
         for (width, height) in [(80, 24), (140, 40)] {
             let mut config = state().config;
-            config.ui.language = shellboy_protocol::startup::UiLanguage::Ja;
-            let mut ui = UiState::new(&config, PathBuf::from("/"));
+            config.language = shellboy_protocol::startup::UiLanguage::Ja;
+            let mut ui = UiState::<TestHost>::new(&config, PathBuf::from("/"));
             let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
             ui.event(key(KeyCode::F(8), KeyModifiers::NONE));
             ui.event(Event::Paste("run get".into()));
@@ -1077,7 +1065,7 @@ mod tests {
             }
             Overlay::Selection => ui.selection_mode = true,
             Overlay::Confirmation => ui.set_confirmation(Confirmation::Operation {
-                command: Command::ThreadDelete(crate::protocol::ThreadDeleteArgs {
+                command: Command::ThreadDelete(shellboy_protocol::command_args::ThreadDeleteArgs {
                     preview_marker: None,
                     thread_id: "thread".into(),
                     descendants: false,
@@ -1099,7 +1087,7 @@ mod tests {
         Overlay::Confirmation,
         Overlay::Shutdown,
     ];
-    fn command(action: &UiAction<ClientOperation>) -> Option<&Command> {
+    fn command(action: &UiAction<std::convert::Infallible>) -> Option<&Command> {
         match action {
             UiAction::ManagementIntent { action, .. }
             | UiAction::SubmittedCommand { action, .. } => command(action),
@@ -1292,12 +1280,9 @@ mod tests {
     }
     #[test]
     fn rejected_paste_notice_is_bilingual_and_does_not_insert_text() {
-        fn configure(ui: &mut UiState) {
+        fn configure(ui: &mut UiState<TestHost>) {
             let config = ui.config.clone();
-            ui.show_help(help::guide::<crate::tui_terminal::Native>(
-                &config,
-                &config.ui.newline_keys,
-            ));
+            ui.show_help(help::guide::<TestHost>(&config, &config.newline_keys));
             ui.event(Event::Paste("PRIVATE-PASTE".into()));
             assert!(!ui.view().draft.text.contains("PRIVATE-PASTE"));
         }
@@ -1313,11 +1298,8 @@ mod tests {
     fn english_rejection_keeps_its_outcome_at_eight_columns() {
         use ratatui::{Terminal, backend::TestBackend};
         let mut ui = state();
-        ui.config.ui.language = shellboy_protocol::startup::UiLanguage::En;
-        ui.show_help(help::guide::<crate::tui_terminal::Native>(
-            &ui.config,
-            ui.newline_keys(),
-        ));
+        ui.config.language = shellboy_protocol::startup::UiLanguage::En;
+        ui.show_help(help::guide::<TestHost>(&ui.config, ui.newline_keys()));
         let draft = ui.view().draft.clone();
         ui.event(Event::Resize(8, 5));
         ui.event(Event::Paste("PRIVATE-PASTE".into()));
@@ -1345,7 +1327,7 @@ mod tests {
         ] {
             for (width, height) in [(8, 5), (100, 25)] {
                 let mut ui = state();
-                ui.config.ui.language = shellboy_protocol::startup::UiLanguage::Ja;
+                ui.config.language = shellboy_protocol::startup::UiLanguage::Ja;
                 ui.insert("retained draft", false);
                 install(&mut ui, owner);
                 let draft = ui.view().draft.clone();
@@ -1377,7 +1359,7 @@ mod tests {
         use ratatui::{Terminal, backend::TestBackend};
         for (width, height) in [(8, 5), (12, 8), (40, 12), (80, 24), (160, 60)] {
             let mut ui = state();
-            ui.config.ui.language = shellboy_protocol::startup::UiLanguage::Ja;
+            ui.config.language = shellboy_protocol::startup::UiLanguage::Ja;
             ui.show_help(crate::help_page::Page::info(
                 "fixture reader",
                 "fixture",
@@ -1530,11 +1512,12 @@ mod tests {
 #[cfg(test)]
 mod confirmation_language_tests {
     use super::*;
+    use crate::ui::test_host::{Facts, TestHost};
     use shellboy_protocol::startup::UiLanguage;
 
     #[test]
     fn index_confirmation_screen_preserves_external_preview_in_both_languages() {
-        fn configure(ui: &mut UiState) {
+        fn configure(ui: &mut UiState<TestHost>) {
             let args = IndexArgs {
                 kinds: Vec::new(),
                 scope: Some(IndexScope::All),
@@ -1592,11 +1575,8 @@ mod confirmation_language_tests {
 
     #[test]
     fn deleting_an_index_asks_for_confirmation_and_its_dry_run_does_not() {
-        let mut ui = UiState::new(
-            &crate::config::Config::default(),
-            std::path::PathBuf::from("/"),
-        );
-        let mut remove = crate::protocol::IndexRemoveArgs {
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), std::path::PathBuf::from("/"));
+        let mut remove = shellboy_protocol::command_args::IndexRemoveArgs {
             space_id: "old".into(),
             dry_run: true,
         };
@@ -1615,9 +1595,9 @@ mod confirmation_language_tests {
 
     #[test]
     fn storage_confirmation_screen_keeps_category_and_requires_explicit_y() {
-        fn configure(ui: &mut UiState) {
-            let args = crate::protocol::StorageArgs {
-                category: Some(crate::protocol::StorageCategory::Raw),
+        fn configure(ui: &mut UiState<TestHost>) {
+            let args = shellboy_protocol::command_args::StorageArgs {
+                category: Some(shellboy_protocol::command_args::StorageCategory::Raw),
             };
             assert!(
                 ui.execute_operation(Command::StorageCollect(args))
@@ -1627,7 +1607,7 @@ mod confirmation_language_tests {
                 panic!("expected confirmation")
             };
             assert!(
-                matches!(command, Command::StorageCollect(args) if args.category == Some(crate::protocol::StorageCategory::Raw))
+                matches!(command, Command::StorageCollect(args) if args.category == Some(shellboy_protocol::command_args::StorageCategory::Raw))
             );
             assert!(detail.contains("category=Some(Raw)"));
         }
@@ -1667,7 +1647,7 @@ mod confirmation_language_tests {
 
     #[test]
     fn shutdown_screen_is_bilingual_and_preserves_raw_progress() {
-        fn configure(ui: &mut UiState) {
+        fn configure(ui: &mut UiState<TestHost>) {
             ui.event(Event::Key(KeyEvent::new(
                 KeyCode::Char('q'),
                 KeyModifiers::CONTROL,
@@ -1694,7 +1674,7 @@ mod confirmation_language_tests {
 
     #[test]
     fn force_quit_stays_on_the_existing_stage_a_translation() {
-        let confirmation = Confirmation::ForceQuit;
+        let confirmation = Confirmation::<TestHost>::ForceQuit;
         assert!(confirmation_title(&confirmation, UiLanguage::En).is_none());
         assert!(confirmation_context(&confirmation, UiLanguage::En).is_none());
         assert!(confirmation_footer(&confirmation, UiLanguage::En).is_none());

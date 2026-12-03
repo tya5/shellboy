@@ -1,14 +1,10 @@
 //! Reactive terminal UI. Files, database, network, and clipboard work are routed
 //! through finite action queues; only terminal event/drawing I/O runs here.
 use self::composer::TypedCommandDraft;
-#[cfg(test)]
-use crate::client_operation::ClientOperation;
 use crate::history_layout::{
     HistoryLayout, HistoryLayoutKey, LayoutKey, LayoutStorage, RenderUnitKey,
 };
 use crate::host::Host;
-#[cfg(test)]
-use crate::shared::content_filter::ContentFilterFacts;
 use crate::ui_action::UiAction;
 use crate::ui_update::ReceiptStatus;
 use crate::ui_update::UiUpdate;
@@ -18,8 +14,6 @@ mod test_host;
 mod update_batch;
 
 use crate::presentation::{NodePresentation, PresentationField};
-#[cfg(test)]
-use crate::{config::Config, protocol::ApiError};
 use shellboy_protocol::thread_reply::ThreadDetails;
 use shellboy_protocol::thread_reply::ThreadSummary;
 use shellboy_protocol::{
