@@ -1,0 +1,207 @@
+use crate::{
+    text_width::{UnicodeWidthStr, glyphs},
+    theme::Palette,
+};
+use ratatui::{
+    style::{Modifier, Style},
+    text::{Line, Span},
+};
+use shellboy_protocol::startup::UiLanguage;
+use std::path::Path;
+use unicode_segmentation::UnicodeSegmentation;
+
+/// No filesystem observation: only settings and the worker-provided cwd are projected.
+pub struct Welcome<'a> {
+    pub setup: crate::setup_report::SetupReport,
+    pub setup_language: UiLanguage,
+    pub example: &'a str,
+    pub language: UiLanguage,
+    pub send_key: &'a str,
+    pub newline_keys: &'a [String],
+    pub model: Option<&'a str>,
+    pub cwd: &'a Path,
+    pub agents: &'a str,
+    pub config_path: Option<&'a Path>,
+    pub data_dir: Option<&'a Path>,
+    pub version: &'a str,
+}
+
+impl Welcome<'_> {
+    pub fn lines(&self, palette: Palette, width: u16, height: u16) -> Vec<Line<'static>> {
+        if !self.setup.missing.is_empty() {
+            return self
+                .setup
+                .render(self.setup_language, Some(self.example))
+                .lines()
+                .map(|line| Line::from(crate::presentation::sanitize_plain(line, 0).0))
+                .collect();
+        }
+        let (cwd_label, waiting, prompt) = match self.language {
+            UiLanguage::Ja => ("作業場所: ", "取得待ち", "依頼を入力してください"),
+            UiLanguage::En => ("Working directory: ", "Waiting", "Enter a request"),
+        };
+        let cwd = if self.cwd.as_os_str().is_empty() {
+            waiting.to_owned()
+        } else {
+            fit(
+                &self.cwd.to_string_lossy(),
+                usize::from(width).saturating_sub(cwd_label.width()),
+                true,
+            )
+        };
+        if width >= LOGO_MIN_WIDTH && height >= LOGO_MIN_HEIGHT {
+            return self.logo(palette, width, waiting);
+        }
+        let bindings = match self.language {
+            UiLanguage::Ja => glyphs::formatted!(
+                "送信: {} · 改行: {}",
+                "送信: {} | 改行: {}",
+                self.send_key,
+                self.newline_keys.join(" / ")
+            ),
+            UiLanguage::En => glyphs::formatted!(
+                "Send: {} · Newline: {}",
+                "Send: {} | Newline: {}",
+                self.send_key,
+                self.newline_keys.join(" / ")
+            ),
+        };
+        vec![
+            Line::from(Span::styled(
+                prompt,
+                Style::default().add_modifier(Modifier::BOLD),
+            )),
+            Line::from(bindings),
+            Line::from(format!("{cwd_label}{cwd}")),
+            Line::from(format!(
+                "AGENTS: {}",
+                fit(self.agents, usize::from(width).saturating_sub(8), true)
+            )),
+            Line::from(match (self.language, width >= 55) {
+                (UiLanguage::Ja, true) => glyphs::select(
+                    "/ コマンド · /image 画像を添付 · F1 操作ガイド",
+                    "/ コマンド | /image 画像を添付 | F1 操作ガイド",
+                ),
+                (UiLanguage::Ja, false) => {
+                    glyphs::select("/ コマンド · F1 操作ガイド", "/ コマンド | F1 操作ガイド")
+                }
+                (UiLanguage::En, true) => glyphs::select(
+                    "/ Commands · /image Attach image · F1 Guide",
+                    "/ Commands | /image Attach image | F1 Guide",
+                ),
+                (UiLanguage::En, false) => {
+                    glyphs::select("/ Commands · F1 Guide", "/ Commands | F1 Guide")
+                }
+            }),
+        ]
+    }
+}
+
+/// ASCII logo: five rows of exactly `LOGO_WIDTH` columns (the artwork is 39 wide because of the y descender), as fixed constants.
+const LOGO: [&str; 5] = [
+    r" ___  _          _  _  _               ",
+    r"/ __|| |_   ___ | || || |__  ___  _  _ ",
+    r"\__ \| ' \ / -_)| || || '_ \/ _ \| || |",
+    r"|___/|_||_|\___||_||_||_.__/\___/ \_, |",
+    r"|____________________________________/ ",
+];
+const LOGO_WIDTH: usize = 39;
+const LOGO_GAP: usize = 3;
+/// Narrowest info column: label column plus a little value room.
+const LOGO_MIN_INFO: usize = 22;
+const LOGO_MIN_WIDTH: u16 = (LOGO_WIDTH + LOGO_GAP + LOGO_MIN_INFO) as u16;
+/// Logo rows plus one spare row so the block never fills the whole body.
+const LOGO_MIN_HEIGHT: u16 = 7;
+
+impl Welcome<'_> {
+    fn logo(&self, palette: Palette, width: u16, waiting: &str) -> Vec<Line<'static>> {
+        let info = usize::from(width) - LOGO_WIDTH - LOGO_GAP;
+        let labels = match self.language {
+            UiLanguage::Ja => ["モデル", "作業場所", "設定", "データ"],
+            UiLanguage::En => ["model", "cwd", "config", "data"],
+        };
+        let label_width = labels.iter().map(|label| label.width()).max().unwrap_or(0) + 2;
+        let muted = Style::default().fg(palette.muted());
+        let row = |label: &str, value: String| {
+            vec![
+                Span::styled(
+                    format!("{label}{}", " ".repeat(label_width - label.width())),
+                    muted,
+                ),
+                Span::raw(value),
+            ]
+        };
+        let room = info.saturating_sub(label_width);
+        let path = |path: Option<&std::path::Path>| match path {
+            Some(path) if !path.as_os_str().is_empty() => fit(&path.to_string_lossy(), room, true),
+            Some(_) => waiting.to_owned(),
+            None => "-".to_owned(),
+        };
+        let rows = [
+            vec![Span::styled(
+                format!("shellboy {}", self.version),
+                Style::default().add_modifier(Modifier::BOLD),
+            )],
+            row(labels[0], fit(self.model.unwrap_or("-"), room, false)),
+            row(labels[1], path(Some(self.cwd))),
+            row(labels[2], path(self.config_path)),
+            row(labels[3], path(self.data_dir)),
+        ];
+        LOGO.iter()
+            .zip(rows)
+            .map(|(logo, info_spans)| {
+                let mut spans = vec![
+                    Span::styled(*logo, palette.live_work()),
+                    Span::raw(" ".repeat(LOGO_GAP)),
+                ];
+                spans.extend(info_spans);
+                Line::from(spans)
+            })
+            .collect()
+    }
+}
+
+pub fn fit(text: &str, width: usize, tail: bool) -> String {
+    if width == 0 {
+        return String::new();
+    }
+    let safe = crate::presentation::sanitize_plain(text, 0).0;
+    let safe = safe.split_whitespace().collect::<Vec<_>>().join(" ");
+    if safe.width() <= width {
+        return safe;
+    }
+    let mut result = String::new();
+    let mut cells = 1;
+    let graphemes = safe.graphemes(true).collect::<Vec<_>>();
+    if tail {
+        for grapheme in graphemes.into_iter().rev() {
+            if cells + grapheme.width() > width {
+                break;
+            }
+            result.insert_str(0, grapheme);
+            cells += grapheme.width();
+        }
+        format!("{}{result}", glyphs::ellipsis())
+    } else {
+        for grapheme in graphemes {
+            if cells + grapheme.width() > width {
+                break;
+            }
+            result.push_str(grapheme);
+            cells += grapheme.width();
+        }
+        format!("{result}{}", glyphs::ellipsis())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn logo_rows_are_ascii_and_exactly_39_columns() {
+        for row in LOGO {
+            assert!(row.is_ascii(), "{row}");
+            assert_eq!(row.width(), 39, "{row:?}");
+        }
+    }
+}
