@@ -1309,222 +1309,222 @@
     "reason": "Generated send/ready status has an exact English i18n::local counterpart in ui.rs; preserve it as a non-notice in both languages without changing provider-supplied status text.",
     "source_tokens_sha256": "6f66ef86c9ea21df6b438beed96afdab6265846298881e946c42a332dc1ff2b0"
   },
-  "crates/shellboy-tui/src/ui/operations/client_forms.rs:58fd544407463cfa:1": {
+  "src/tui_standalone_forms.rs:58fd544407463cfa:1": {
     "category": "a",
     "reason": "client form field Ja fallback; English field_label_for uses typed catalogue or explicit db/input_mode labels; exhaustive client form label test preserves field values",
     "source_tokens_sha256": "59f2f870e6d8e7fbed710f287f86018493eec34a7d3536afc47a178bc69dac55"
   },
-  "crates/shellboy-tui/src/ui/operations/client_forms.rs:3d842a69813afdbe:1": {
+  "src/tui_standalone_forms.rs:3d842a69813afdbe:1": {
     "category": "a",
     "reason": "client form field Ja fallback; English field_label_for uses typed catalogue or explicit db/input_mode labels; exhaustive client form label test preserves field values",
     "source_tokens_sha256": "09f13369d1f4f81abedd2346da94716973b25ae5a8e544573e471c8182f68699"
   },
-  "crates/shellboy-tui/src/ui/operations/client_forms.rs:3ff87e519d11d515:1": {
+  "src/tui_standalone_forms.rs:3ff87e519d11d515:1": {
     "category": "a",
     "reason": "client form field Ja fallback; English field_label_for uses typed catalogue or explicit db/input_mode labels; exhaustive client form label test preserves field values",
     "source_tokens_sha256": "db9f74acd29d75c84098160babfbd92ff9099a43fd0d5ccc09105ca44496bae4"
   },
-  "crates/shellboy-tui/src/ui/operations/client_forms.rs:ea016b74bb87e72a:1": {
+  "src/tui_standalone_forms.rs:ea016b74bb87e72a:1": {
     "category": "a",
     "reason": "client form field Ja fallback; English field_label_for uses typed catalogue or explicit db/input_mode labels; exhaustive client form label test preserves field values",
     "source_tokens_sha256": "f5735a9401578b3e562fdaf3ca8656a2e735482bbaab719da454fe8ad3e57719"
   },
-  "crates/shellboy-tui/src/ui/operations/client_forms.rs:3fc7219c4fb6297c:1": {
+  "src/tui_standalone_forms.rs:3fc7219c4fb6297c:1": {
     "category": "a",
     "reason": "bounded validation receives paired Ja/En labels and selects by form language; values and bounds are unchanged",
     "source_tokens_sha256": "961dc563452d5bd8476a9ab107db4f5302db245a4282ace79189699fa14e4ad0"
   },
-  "crates/shellboy-tui/src/ui/operations/client_forms.rs:e7cad39b98070e61:1": {
+  "src/tui_standalone_forms.rs:e7cad39b98070e61:1": {
     "category": "a",
     "reason": "client form field Ja fallback; English field_label_for uses typed catalogue or explicit db/input_mode labels; exhaustive client form label test preserves field values",
     "source_tokens_sha256": "71c9befb7c52e6d538401a32c3ac87fd744530fc6d8e18fa01cc6bf9671bc87a"
   },
-  "crates/shellboy-tui/src/ui/operations/client_forms.rs:8f3a08c67d77ec33:1": {
+  "src/tui_standalone_forms.rs:8f3a08c67d77ec33:1": {
     "category": "a",
     "reason": "client form field Ja fallback; English field_label_for uses typed catalogue or explicit db/input_mode labels; exhaustive client form label test preserves field values",
     "source_tokens_sha256": "e97259b912f79eeba9e76730df6f192439d8d96ff0aa38962734d33c96cffd3a"
   },
-  "crates/shellboy-tui/src/ui/operations/client_forms.rs:256b55ca71e73beb:1": {
+  "src/tui_standalone_forms.rs:256b55ca71e73beb:1": {
     "category": "a",
     "reason": "client form field Ja fallback; English field_label_for uses typed catalogue or explicit db/input_mode labels; exhaustive client form label test preserves field values",
     "source_tokens_sha256": "3386307c7c84e935fa12ab0473fd86623cb8abae51b45d7c5edbf745350bb7b7"
   },
-  "crates/shellboy-tui/src/ui/operations/client_forms.rs:256b55ca71e73beb:2": {
+  "src/tui_standalone_forms.rs:256b55ca71e73beb:2": {
     "category": "a",
     "reason": "client form field Ja fallback; English field_label_for uses typed catalogue or explicit db/input_mode labels; exhaustive client form label test preserves field values",
     "source_tokens_sha256": "3386307c7c84e935fa12ab0473fd86623cb8abae51b45d7c5edbf745350bb7b7"
   },
-  "crates/shellboy-tui/src/ui/operations/client_forms.rs:99fcb0b96b6acd1a:1": {
+  "src/tui_standalone_forms.rs:99fcb0b96b6acd1a:1": {
     "category": "a",
     "reason": "client form field Ja fallback; English field_label_for uses typed catalogue or explicit db/input_mode labels; exhaustive client form label test preserves field values",
     "source_tokens_sha256": "1096b60b8ea0050a4c66895228505d19c8cc4c8e2c83b96ec27e2b757f054391"
   },
-  "crates/shellboy-tui/src/ui/operations/client_forms.rs:3fc7219c4fb6297c:2": {
+  "src/tui_standalone_forms.rs:3fc7219c4fb6297c:2": {
     "category": "a",
     "reason": "bounded validation receives paired Ja/En labels and selects by form language; values and bounds are unchanged",
     "source_tokens_sha256": "961dc563452d5bd8476a9ab107db4f5302db245a4282ace79189699fa14e4ad0"
   },
-  "crates/shellboy-tui/src/ui/operations/client_forms.rs:fcceb0337245f983:1": {
+  "src/tui_standalone_forms.rs:fcceb0337245f983:1": {
     "category": "a",
     "reason": "client form field Ja fallback; English field_label_for uses typed catalogue or explicit db/input_mode labels; exhaustive client form label test preserves field values",
     "source_tokens_sha256": "4e77f0272608048d4fb2cebdcffac9984a14c3aaf1dc4b77ed1eb8d781a1bc65"
   },
-  "crates/shellboy-tui/src/ui/operations/client_forms.rs:703e6617434d3a0f:1": {
+  "src/tui_standalone_forms.rs:703e6617434d3a0f:1": {
     "category": "a",
     "reason": "client form field Ja fallback; English field_label_for uses typed catalogue or explicit db/input_mode labels; exhaustive client form label test preserves field values",
     "source_tokens_sha256": "6187e98906994a0d5e338a4e9c384658f00d7dec8da4b44928a344e6afb66c7e"
   },
-  "crates/shellboy-tui/src/ui/operations/client_forms.rs:70fdb70690edc2b8:1": {
+  "src/tui_standalone_forms.rs:70fdb70690edc2b8:1": {
     "category": "a",
     "reason": "client form field Ja fallback; English field_label_for uses typed catalogue or explicit db/input_mode labels; exhaustive client form label test preserves field values",
     "source_tokens_sha256": "859ce727a4d31392028ab35b2c2074b884f2de15827114823f33c774edbb3561"
   },
-  "crates/shellboy-tui/src/ui/operations/client_forms.rs:679ff4f04c0fe240:1": {
+  "src/tui_standalone_forms.rs:679ff4f04c0fe240:1": {
     "category": "a",
     "reason": "client form field Ja fallback; English field_label_for uses typed catalogue or explicit db/input_mode labels; exhaustive client form label test preserves field values",
     "source_tokens_sha256": "54aed064464c672c91d0f46fcb67300154195a74a3b1195da3bed17425906c9e"
   },
-  "crates/shellboy-tui/src/ui/operations/client_forms.rs:4b6ee25d2b0a9250:1": {
+  "src/tui_standalone_forms.rs:4b6ee25d2b0a9250:1": {
     "category": "a",
     "reason": "client form field Ja fallback; English field_label_for uses typed catalogue or explicit db/input_mode labels; exhaustive client form label test preserves field values",
     "source_tokens_sha256": "295e6ee8498a83f50bd97a0529a1c40ba8bb977b38a7553f30eeee4599872e8c"
   },
-  "crates/shellboy-tui/src/ui/operations/client_forms.rs:2c314d32aa831d9a:1": {
+  "src/tui_standalone_forms.rs:2c314d32aa831d9a:1": {
     "category": "a",
     "reason": "client form field Ja fallback; English field_label_for uses typed catalogue or explicit db/input_mode labels; exhaustive client form label test preserves field values",
     "source_tokens_sha256": "31bf21b089f7212673edba01fb3c5c068d0fc23d48e041076aa4edcf761af3a7"
   },
-  "crates/shellboy-tui/src/ui/operations/client_forms.rs:54cf8bc88f390dc4:1": {
+  "src/tui_standalone_forms.rs:54cf8bc88f390dc4:1": {
     "category": "a",
     "reason": "client form field Ja fallback; English field_label_for uses typed catalogue or explicit db/input_mode labels; exhaustive client form label test preserves field values",
     "source_tokens_sha256": "a18ca6502cdd0c8b0fce62196046b8dc422a1e21846d620664fd7ef59bd01397"
   },
-  "crates/shellboy-tui/src/ui/operations/client_forms.rs:aedfcd16218d6b3a:1": {
+  "src/tui_standalone_forms.rs:aedfcd16218d6b3a:1": {
     "category": "a",
     "reason": "client form field Ja fallback; English field_label_for uses typed catalogue or explicit db/input_mode labels; exhaustive client form label test preserves field values",
     "source_tokens_sha256": "8704918cd67ce89d38cb40fe134e5e4f620bfd288c0619bac815ddfa3aa24280"
   },
-  "crates/shellboy-tui/src/ui/operations/client_forms.rs:914bf3fd37c16dae:1": {
+  "src/tui_standalone_forms.rs:914bf3fd37c16dae:1": {
     "category": "a",
     "reason": "client form field Ja fallback; English field_label_for uses typed catalogue or explicit db/input_mode labels; exhaustive client form label test preserves field values",
     "source_tokens_sha256": "062d1dca67f26b4bbc5c07597a761290387d3e4a8d696979920aec6a2c158e27"
   },
-  "crates/shellboy-tui/src/ui/operations/client_forms.rs:184936194ec29745:1": {
+  "src/tui_standalone_forms.rs:184936194ec29745:1": {
     "category": "a",
     "reason": "client form field Ja fallback; English field_label_for uses typed catalogue or explicit db/input_mode labels; exhaustive client form label test preserves field values",
     "source_tokens_sha256": "cb0b096cb7b9e8f3c8fcdcd0315729c4728dec8e6349b45f6093814ad60306cc"
   },
-  "crates/shellboy-tui/src/ui/operations/client_forms.rs:c1d3a65a87404711:1": {
+  "src/tui_standalone_forms.rs:c1d3a65a87404711:1": {
     "category": "a",
     "reason": "client form field Ja fallback; English field_label_for uses typed catalogue or explicit db/input_mode labels; exhaustive client form label test preserves field values",
     "source_tokens_sha256": "35ba8d82c7512ae129c5f477ecda9bb7522881513b99414df5cc04af206d9cd6"
   },
-  "crates/shellboy-tui/src/ui/operations/client_forms.rs:4b1bf6fd83b8a252:1": {
+  "src/tui_standalone_forms.rs:4b1bf6fd83b8a252:1": {
     "category": "a",
     "reason": "client form field Ja fallback; English field_label_for uses typed catalogue or explicit db/input_mode labels; exhaustive client form label test preserves field values",
     "source_tokens_sha256": "e122e75214b2ea5af0e04c2a173dae48883754483ec9f34005c20aac919aac26"
   },
-  "crates/shellboy-tui/src/ui/operations/client_forms.rs:c31770e21ac337b2:1": {
+  "src/tui_standalone_forms.rs:c31770e21ac337b2:1": {
     "category": "a",
     "reason": "client form field Ja fallback; English field_label_for uses typed catalogue or explicit db/input_mode labels; exhaustive client form label test preserves field values",
     "source_tokens_sha256": "e39c3f14d822a8ecf514c7ec8f743f716a032c6339a8fc27f50604a241e1a3db"
   },
-  "crates/shellboy-tui/src/ui/operations/client_forms.rs:ce49e4b2a52226f6:1": {
+  "src/tui_standalone_forms.rs:ce49e4b2a52226f6:1": {
     "category": "a",
     "reason": "client form field Ja fallback; English field_label_for uses typed catalogue or explicit db/input_mode labels; exhaustive client form label test preserves field values",
     "source_tokens_sha256": "b4dbd77949a22aef3751b6099d5b664d91e055fd59fca0f5e9a19e3d0fef9d4a"
   },
-  "crates/shellboy-tui/src/ui/operations/client_forms.rs:c2894c16a763f2f7:1": {
+  "src/tui_standalone_forms.rs:c2894c16a763f2f7:1": {
     "category": "a",
     "reason": "client form field Ja fallback; English field_label_for uses typed catalogue or explicit db/input_mode labels; exhaustive client form label test preserves field values",
     "source_tokens_sha256": "08500d8ebb85aecb7dbfa751f74b78e14074ecf512e64b05f769fa649fc17cfe"
   },
-  "crates/shellboy-tui/src/ui/operations/client_forms.rs:df6a8e9eb24354f3:1": {
+  "src/tui_standalone_forms.rs:df6a8e9eb24354f3:1": {
     "category": "a",
     "reason": "client form field Ja fallback; English field_label_for uses typed catalogue or explicit db/input_mode labels; exhaustive client form label test preserves field values",
     "source_tokens_sha256": "4c7941180d66feec8ec10e40a24dfbc454d11c5354578129e88908d3e360625e"
   },
-  "crates/shellboy-tui/src/ui/operations/client_forms.rs:cc4f39ea17489f19:1": {
+  "src/tui_standalone_forms.rs:cc4f39ea17489f19:1": {
     "category": "a",
     "reason": "client form field Ja fallback; English field_label_for uses typed catalogue or explicit db/input_mode labels; exhaustive client form label test preserves field values",
     "source_tokens_sha256": "9573df295b52998e47b3a9279c0c7bc1b5ab91365a4e342f6b3b1050b1cc916a"
   },
-  "crates/shellboy-tui/src/ui/operations/client_forms.rs:c42c12812ac044fb:1": {
+  "src/tui_standalone_forms.rs:c42c12812ac044fb:1": {
     "category": "a",
     "reason": "client form field Ja fallback; English field_label_for uses typed catalogue or explicit db/input_mode labels; exhaustive client form label test preserves field values",
     "source_tokens_sha256": "7c92c4cb38b8dcd0a2aa1467db005322813e874e6b07e93678456c700c47d669"
   },
-  "crates/shellboy-tui/src/ui/operations/client_forms.rs:935078df9b0896d0:1": {
+  "src/tui_standalone_forms.rs:935078df9b0896d0:1": {
     "category": "a",
     "reason": "client form field Ja fallback; English field_label_for uses typed catalogue or explicit db/input_mode labels; exhaustive client form label test preserves field values",
     "source_tokens_sha256": "b73b605b6667f014ac055b0831bdeea407fceceb88b320f6b9440119cc2600ab"
   },
-  "crates/shellboy-tui/src/ui/operations/client_forms.rs:fca5a98d618904db:1": {
+  "src/tui_standalone_forms.rs:fca5a98d618904db:1": {
     "category": "a",
     "reason": "client form field Ja fallback; English field_label_for uses typed catalogue or explicit db/input_mode labels; exhaustive client form label test preserves field values",
     "source_tokens_sha256": "9fc1781941ec6e1393c6cd783ccb8801a0ba589939b25d398088a4914314116e"
   },
-  "crates/shellboy-tui/src/ui/operations/client_forms.rs:c5ceef9d882ab5c5:1": {
+  "src/tui_standalone_forms.rs:c5ceef9d882ab5c5:1": {
     "category": "a",
     "reason": "client form field Ja fallback; English field_label_for uses typed catalogue or explicit db/input_mode labels; exhaustive client form label test preserves field values",
     "source_tokens_sha256": "64e445689a1754beef681ffe86d5cfa13cf882d19d0f36a69a5a9e66da7714d8"
   },
-  "crates/shellboy-tui/src/ui/operations/client_forms.rs:0a1a2082297e9e8c:1": {
+  "src/tui_standalone_forms.rs:0a1a2082297e9e8c:1": {
     "category": "a",
     "reason": "client form field Ja fallback; English field_label_for uses typed catalogue or explicit db/input_mode labels; exhaustive client form label test preserves field values",
     "source_tokens_sha256": "f7768462da6a08551a4a50b5aefba8d41101ecb77512172f7786aeae7f725f9f"
   },
-  "crates/shellboy-tui/src/ui/operations/client_forms.rs:5ff86809d35618b4:1": {
+  "src/tui_standalone_forms.rs:5ff86809d35618b4:1": {
     "category": "a",
     "reason": "client form field Ja fallback; English field_label_for uses typed catalogue or explicit db/input_mode labels; exhaustive client form label test preserves field values",
     "source_tokens_sha256": "7121bce39087fd19b01a955cced504328f146c3dc37911443cc8307b003f0dd6"
   },
-  "crates/shellboy-tui/src/ui/operations/client_forms.rs:b0087fe81176f34a:1": {
+  "src/tui_standalone_forms.rs:b0087fe81176f34a:1": {
     "category": "a",
     "reason": "client form field Ja fallback; English field_label_for uses typed catalogue or explicit db/input_mode labels; exhaustive client form label test preserves field values",
     "source_tokens_sha256": "c4d3f078f0d828074bda30c773d39533825121ee6d021fb29cd8ece2056baabb"
   },
-  "crates/shellboy-tui/src/ui/operations/client_forms.rs:9ec94d71e50d99bf:1": {
+  "src/tui_standalone_forms.rs:9ec94d71e50d99bf:1": {
     "category": "a",
     "reason": "client form field Ja fallback; English field_label_for uses typed catalogue or explicit db/input_mode labels; exhaustive client form label test preserves field values",
     "source_tokens_sha256": "851d9120d80e9b11678cad6f4f31144811cfe06986da24cc9a90480eb8ed3c31"
   },
-  "crates/shellboy-tui/src/ui/operations/client_forms.rs:eac60607419ad6b5:1": {
+  "src/tui_standalone_forms.rs:eac60607419ad6b5:1": {
     "category": "a",
     "reason": "client form field Ja fallback; English field_label_for uses typed catalogue or explicit db/input_mode labels; exhaustive client form label test preserves field values",
     "source_tokens_sha256": "610e4c01369ce5b64c2aaea09f746b14fd9c966686c27c232909f9716dddf1d8"
   },
-  "crates/shellboy-tui/src/ui/operations/client_forms.rs:1e6dc9b7a8435fae:1": {
+  "src/tui_standalone_forms.rs:1e6dc9b7a8435fae:1": {
     "category": "a",
     "reason": "client form field Ja fallback; English field_label_for uses typed catalogue or explicit db/input_mode labels; exhaustive client form label test preserves field values",
     "source_tokens_sha256": "6677f889205b1baa2461a38639854298b69f25ce1f7d5897c281e6b0fafc1c7f"
   },
-  "crates/shellboy-tui/src/ui/operations/client_forms.rs:e7cad39b98070e61:2": {
+  "src/tui_standalone_forms.rs:e7cad39b98070e61:2": {
     "category": "a",
     "reason": "client form field Ja fallback; English field_label_for uses typed catalogue or explicit db/input_mode labels; exhaustive client form label test preserves field values",
     "source_tokens_sha256": "71c9befb7c52e6d538401a32c3ac87fd744530fc6d8e18fa01cc6bf9671bc87a"
   },
-  "crates/shellboy-tui/src/ui/operations/client_forms.rs:99fcb0b96b6acd1a:2": {
+  "src/tui_standalone_forms.rs:99fcb0b96b6acd1a:2": {
     "category": "a",
     "reason": "client form field Ja fallback; English field_label_for uses typed catalogue or explicit db/input_mode labels; exhaustive client form label test preserves field values",
     "source_tokens_sha256": "1096b60b8ea0050a4c66895228505d19c8cc4c8e2c83b96ec27e2b757f054391"
   },
-  "crates/shellboy-tui/src/ui/operations/client_forms.rs:16c08280262f41d0:1": {
+  "src/tui_standalone_forms.rs:16c08280262f41d0:1": {
     "category": "a",
     "reason": "client form field Ja fallback; English field_label_for uses typed catalogue or explicit db/input_mode labels; exhaustive client form label test preserves field values",
     "source_tokens_sha256": "4514f274d8982062fcfdaae46e1f87670ffde536c4718f8fbc031ffbe4f2dc2f"
   },
-  "crates/shellboy-tui/src/ui/operations/client_forms.rs:66bc43dad90f641f:1": {
+  "src/tui_standalone_forms.rs:66bc43dad90f641f:1": {
     "category": "a",
     "reason": "client form field Ja fallback; English field_label_for uses typed catalogue or explicit db/input_mode labels; exhaustive client form label test preserves field values",
     "source_tokens_sha256": "6261466a1fffdcfab62dde6bd638c45eb16b3590c9157ff102c97906c7d6cb1d"
   },
-  "crates/shellboy-tui/src/ui/operations/client_forms.rs:db67d9786b18b0fc:1": {
+  "src/tui_standalone_forms.rs:db67d9786b18b0fc:1": {
     "category": "a",
     "reason": "client form field Ja fallback; English field_label_for uses typed catalogue or explicit db/input_mode labels; exhaustive client form label test preserves field values",
     "source_tokens_sha256": "ee68dabf5c9bf5c4f4f38cd00c32a313c2c74858090014dbf85ac80507c1a4cb"
   },
-  "crates/shellboy-tui/src/ui/operations/client_forms.rs:256b55ca71e73beb:3": {
+  "src/tui_standalone_forms.rs:256b55ca71e73beb:3": {
     "category": "a",
     "reason": "client form field Ja fallback; English field_label_for uses typed catalogue or explicit db/input_mode labels; exhaustive client form label test preserves field values",
     "source_tokens_sha256": "3386307c7c84e935fa12ab0473fd86623cb8abae51b45d7c5edbf745350bb7b7"
@@ -5914,7 +5914,7 @@
     "reason": "Japanese field-label arm paired with the explicit English Connection arm in field_label; tested by bilingual field projection.",
     "source_tokens_sha256": "801dad505e029cbe9d847e1c37d5d5bf8d4d1598baa2d1ac90f303adb3cab3d2"
   },
-  "crates/shellboy-tui/src/ui/operations/client_forms.rs:b24da370241aa208:1": {
+  "src/tui_standalone_forms.rs:b24da370241aa208:1": {
     "category": "a",
     "reason": "Japanese source label for FieldId::ExecResult; metadata::field_label_for selects the English Result mode label in English UI. CLI field name/value is preserved.",
     "source_tokens_sha256": "2ee637ac73a72a6bade11a5d9a772c7269d56dc1de604b50580587c37d36c9bf"

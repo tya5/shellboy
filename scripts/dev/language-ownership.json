@@ -39,5 +39,6 @@
   "crates/shellboy-tui/src/ui/send_tests.rs": "defer B-6",
   "crates/shellboy-tui/src/ui/thread_deletion.rs": "defer B-5",
   "crates/shellboy-tui/src/ui/view.rs": "defer B-6",
-  "src/tui_form_commands.rs": "defer B-5"
+  "src/tui_form_commands.rs": "defer B-5",
+  "src/tui_standalone_forms.rs": "defer B-5"
 }
