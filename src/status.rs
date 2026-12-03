@@ -59,8 +59,8 @@ pub struct WorkItem {
     pub message: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hint: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub instruction_warnings: Vec<InstructionWarning>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instruction_warning_count: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compaction_outcome: Option<crate::compaction::discard::CompactionOutcomeFact>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -147,6 +147,12 @@ impl ActivityCounts {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct LaunchInputStatus {
+    pub instruction_count: usize,
+    pub docs_sources: Vec<crate::protocol::DocsSourceEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct StatusSnapshot {
     pub instance_id: String,
     /// Prefix that new operation IDs must carry (`<instance_id>.<n>`).
@@ -162,6 +168,8 @@ pub struct StatusSnapshot {
     pub activity_counts: Option<ActivityCounts>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ipc_admission: Option<IpcAdmissionStatus>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub launch_inputs: Option<LaunchInputStatus>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub docs_source_move: Option<crate::config::retired::MoveNotice>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -533,7 +541,7 @@ fn work_item(row: &rusqlite::Row<'_>, kind: WorkKind, state: String) -> Result<W
             .get::<_, Option<String>>(14)
             .map_err(sql)?
             .map(|s| short(s, 256)),
-        instruction_warnings: Vec::new(),
+        instruction_warning_count: None,
         compaction_outcome: None,
         reason: row
             .get::<_, Option<String>>(15)
@@ -786,33 +794,7 @@ pub fn snapshot(
         watermark = row.get(23).map_err(sql)?;
         selected.push(item);
     }
-    // A page can hold many Runs; bound the added warning bytes without hiding
-    // any Run's warnings. The ordinary cursor resumes at the first deferred row.
-    let mut remaining_warning_bytes = 256_usize * 1024;
-    let mut page_len = 0;
-    for projected in selected.iter_mut().take(args.limit as usize) {
-        if projected.kind == "run" {
-            let (warnings, stop_settlement_failure): (Option<String>, Option<String>) = db
-                .query_row(
-                    "SELECT instruction_warnings_json,stop_settlement_failure FROM run WHERE id=?1",
-                    [&projected.id],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
-                )
-                .map_err(sql)?;
-            projected.stop_settlement_failure = crate::readback::decode_stop_settlement_failure(
-                stop_settlement_failure.as_deref(),
-            )?;
-            if let Some(warnings) = warnings {
-                let Some(remaining) = remaining_warning_bytes.checked_sub(warnings.len()) else {
-                    break;
-                };
-                remaining_warning_bytes = remaining;
-                projected.instruction_warnings =
-                    crate::instructions::decode_warnings(Some(&warnings));
-            }
-        }
-        page_len += 1;
-    }
+    let page_len = args.limit as usize;
     let next_cursor = if selected.len() > page_len {
         selected.truncate(page_len);
         let last = selected.last().expect("nonzero page");
@@ -829,7 +811,20 @@ pub fn snapshot(
         None
     };
     for projected in &mut selected {
-        if projected.kind == "attempt" {
+        if projected.kind == "run" {
+            let (count, failure): (i64, Option<String>) = db
+                .query_row(
+                    "SELECT CASE WHEN json_valid(instruction_warnings_json)
+                    THEN json_array_length(instruction_warnings_json) ELSE 0 END,
+                    stop_settlement_failure FROM run WHERE id=?1",
+                    [&projected.id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .map_err(sql)?;
+            projected.instruction_warning_count = Some(count as u64);
+            projected.stop_settlement_failure =
+                crate::readback::decode_stop_settlement_failure(failure.as_deref())?;
+        } else if projected.kind == "attempt" {
             let query = format!(
                 "SELECT {} FROM model_attempt r WHERE r.id=?1",
                 crate::compaction::discard::status_sql("r")
@@ -894,6 +889,7 @@ pub fn snapshot(
     }
     Ok(StatusSnapshot {
         ipc_admission: None,
+        launch_inputs: None,
         docs_source_move: None,
         extra_instructions_move: None,
         activity_counts: if args.thread_id.is_none() && args.run_id.is_none() {
@@ -1061,6 +1057,52 @@ mod response_node_tests {
             next.page.items[0].reason.as_deref(),
             Some("changed off page")
         );
+    }
+
+    #[test]
+    fn large_saved_warning_array_does_not_prevent_a_status_page() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)
+            VALUES('t','/','','p','m','2026-11-24T00:00:00Z');
+            INSERT INTO run(id,thread_id,state,created_at) VALUES('r','t','live','2026-11-24T00:00:00Z');").unwrap();
+        let warnings = (0..128)
+            .map(|i| {
+                serde_json::json!({
+                    "path": format!("/{}-{i}", "x".repeat(3000)),
+                    "reason": "not_found", "launch_provided": i % 2 == 0,
+                })
+            })
+            .collect::<Vec<_>>();
+        db.execute(
+            "UPDATE run SET instruction_warnings_json=?1 WHERE id='r'",
+            [serde_json::to_string(&warnings).unwrap()],
+        )
+        .unwrap();
+        for (thread_id, run_id) in [
+            (None, None),
+            (Some("t".into()), None),
+            (None, Some("r".into())),
+        ] {
+            let args = StatusArgs {
+                thread_id,
+                run_id,
+                limit: 1,
+                ..Default::default()
+            };
+            let status = snapshot(&db, &args, "fixture", "fixture.0").unwrap();
+            let [item] = status.page.items.as_slice() else {
+                panic!("expected the Run row");
+            };
+            assert_eq!(item.id, "r");
+            assert_eq!(item.instruction_warning_count, Some(warnings.len() as u64));
+            assert!(
+                serde_json::to_value(item)
+                    .unwrap()
+                    .get("instruction_warnings")
+                    .is_none()
+            );
+        }
     }
 
     #[test]

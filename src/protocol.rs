@@ -1275,6 +1275,7 @@ pub enum InstructionWarningReason {
 record!(InstructionWarning {
     path: std::path::PathBuf,
     reason: InstructionWarningReason,
+    #[serde(default, skip_serializing_if = "Option::is_none")] launch_provided: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")] hint: Option<String>
 });
 // The selected Thread's latest Run, its latest Turn and that Turn's latest
@@ -1482,11 +1483,18 @@ fn nullable_origin_identity(generator: &mut schemars::SchemaGenerator) -> schema
 }
 
 // Config edit details are open; authenticated change provenance is not.
+record!(DocsSourceEntry {
+    name: String,
+    path: std::path::PathBuf,
+    #[serde(default, skip_serializing_if = "Option::is_none")] launch_provided: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] read_only: Option<bool>,
+});
+
 record!(DocsSourceListResult {
-    items: Vec<crate::docs::Registration>,
+    items: Vec<DocsSourceEntry>,
 });
 record!(DocsSourceGetResult {
-    source: crate::docs::Registration
+    source: DocsSourceEntry
 });
 record!(DocsSourceAddResult {
     source: crate::docs::Registration,

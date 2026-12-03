@@ -58,10 +58,20 @@ pub struct Cli {
     #[command(subcommand)]
     pub command: Option<CliCommand>,
 }
+#[derive(Debug, Clone, Default, Args)]
+pub struct ServeArgs {
+    /// Absolute instruction file for this owner only. Repeat to append in flag order.
+    #[arg(long, value_name = "FILE")]
+    pub instructions: Vec<PathBuf>,
+    /// Named Docs folder for this owner only. Repeat for additional sources.
+    #[arg(long, value_name = "NAME=PATH")]
+    pub docs_source: Vec<String>,
+}
+
 #[derive(Debug, Clone, Subcommand)]
 pub enum CliCommand {
     /// Start an owner without a terminal; requires an explicit --data-dir.
-    Serve,
+    Serve(ServeArgs),
     /// Inspect versioned RPC contracts and generated schemas.
     Protocol {
         #[command(subcommand)]
@@ -2331,7 +2341,7 @@ impl Cli {
                     }),
                 }
             }
-            CliCommand::Serve
+            CliCommand::Serve(_)
             | CliCommand::Shutdown
             | CliCommand::Chat(_)
             | CliCommand::Exec(_)

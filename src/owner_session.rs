@@ -72,6 +72,7 @@ pub async fn initialize_localized(
         data,
         cancel,
         migration_progress,
+        Default::default(),
         |_, _| Ok(()),
         move |stage, language, motion| {
             progress.send_replace(crate::shared::startup::StartupProgress {
@@ -98,6 +99,7 @@ pub async fn initialize_reporting(
         data,
         cancel,
         None,
+        Default::default(),
         |_, _| Ok(()),
         |stage, _, _| progress(stage),
     )
@@ -108,15 +110,27 @@ pub(crate) async fn initialize_headless(
     config: Option<PathBuf>,
     data: PathBuf,
     cancel: CancellationToken,
+    options: crate::cli::ServeArgs,
     starting: impl FnOnce(&Path, uuid::Uuid) -> Result<(), ApiError> + Send + 'static,
 ) -> Result<Option<Prepared>, ApiError> {
-    initialize_localized_reporting(config, Some(data), cancel, None, starting, |_, _, _| {}).await
+    initialize_localized_reporting(
+        config,
+        Some(data),
+        cancel,
+        None,
+        options,
+        starting,
+        |_, _, _| {},
+    )
+    .await
 }
+
 async fn initialize_localized_reporting(
     config: Option<PathBuf>,
     data: Option<PathBuf>,
     cancel: CancellationToken,
     migration_progress: Option<watch::Sender<crate::shared::startup::StartupProgress>>,
+    options: crate::cli::ServeArgs,
     starting: impl FnOnce(&Path, uuid::Uuid) -> Result<(), ApiError> + Send + 'static,
     progress: impl Fn(
         StartupStage,
@@ -137,6 +151,7 @@ async fn initialize_localized_reporting(
         data,
         cwd.clone(),
         migration_progress,
+        options,
         starting,
         &progress,
     )
@@ -239,6 +254,7 @@ mod tests {
             Some(data),
             CancellationToken::new(),
             None,
+            Default::default(),
             move |_, id| {
                 assert_eq!(
                     std::fs::metadata(before_write).unwrap_err().kind(),
@@ -346,6 +362,7 @@ mod tests {
                 Some(data.clone()),
                 token,
                 None,
+                Default::default(),
                 |_, _| Ok(()),
                 |stage, observed, motion| {
                     events.lock().unwrap().push((stage, observed));

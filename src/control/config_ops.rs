@@ -166,9 +166,17 @@ impl Control {
         command: crate::docs::SourceCommand,
         disconnected: CancellationToken,
     ) -> Result<Value, ApiError> {
-        use crate::docs::{SourceCommand, registry};
-        let command = match command {
-            SourceCommand::Add { name, path } => {
+        use crate::docs::registry::{self, DatabaseRequest, Resolution, SavedAction};
+        let launch = self.launch.clone();
+        let request = match registry::resolve(&launch.docs, command) {
+            Resolution::Immediate(reply) => return reply,
+            Resolution::Database(request) => request,
+        };
+        let request = match request {
+            DatabaseRequest::Saved {
+                name,
+                action: SavedAction::Write { path, add },
+            } => {
                 let path = self
                     .attachments
                     .control_files()
@@ -176,23 +184,16 @@ impl Control {
                         registry::prepare_path(path)
                     })
                     .await?;
-                SourceCommand::Add { name, path }
+                DatabaseRequest::Saved {
+                    name,
+                    action: SavedAction::Write { path, add },
+                }
             }
-            SourceCommand::Update { name, path } => {
-                let path = self
-                    .attachments
-                    .control_files()
-                    .execute(self.config_deadline(), disconnected, move || {
-                        registry::prepare_path(path)
-                    })
-                    .await?;
-                SourceCommand::Update { name, path }
-            }
-            command => command,
+            request => request,
         };
         self.store
             .database
-            .call(move |db| registry::command(db, command))
+            .call(move |db| registry::execute(db, &launch.docs, request))
             .await
             .map_err(crate::app::storage_error)
     }

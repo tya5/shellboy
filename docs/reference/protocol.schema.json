@@ -3697,6 +3697,33 @@
       ],
       "type": "object"
     },
+    "DocsSourceEntry": {
+      "properties": {
+        "launch_provided": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "read_only": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "path"
+      ],
+      "type": "object"
+    },
     "DocsSourceGetArgs": {
       "additionalProperties": false,
       "properties": {
@@ -8192,6 +8219,12 @@
             "null"
           ]
         },
+        "launch_provided": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "path": {
           "type": "string"
         },
@@ -8277,6 +8310,26 @@
         "none"
       ],
       "type": "string"
+    },
+    "LaunchInputStatus": {
+      "properties": {
+        "docs_sources": {
+          "items": {
+            "$ref": "#/definitions/DocsSourceEntry"
+          },
+          "type": "array"
+        },
+        "instruction_count": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "instruction_count",
+        "docs_sources"
+      ],
+      "type": "object"
     },
     "LayerArgs": {
       "additionalProperties": false,
@@ -16101,6 +16154,16 @@
           },
           "type": "array"
         },
+        "launch_inputs": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/LaunchInputStatus"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "limit": {
           "format": "uint32",
           "minimum": 0,
@@ -19350,11 +19413,13 @@
         "id": {
           "type": "string"
         },
-        "instruction_warnings": {
-          "items": {
-            "$ref": "#/definitions/InstructionWarning"
-          },
-          "type": "array"
+        "instruction_warning_count": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "kind": {
           "type": "string"
@@ -20063,7 +20128,7 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "source": {
-          "$ref": "#/definitions/Registration"
+          "$ref": "#/definitions/DocsSourceEntry"
         }
       },
       "required": [
@@ -20077,7 +20142,7 @@
       "properties": {
         "items": {
           "items": {
-            "$ref": "#/definitions/Registration"
+            "$ref": "#/definitions/DocsSourceEntry"
           },
           "type": "array"
         }

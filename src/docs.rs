@@ -52,6 +52,10 @@ async fn owner_rows(
     use crate::protocol::{
         Command, DocsSourceGetArgs, DocsSourceGetResult, DocsSourceListArgs, DocsSourceListResult,
     };
+    let registration = |row: crate::protocol::DocsSourceEntry| Registration {
+        name: row.name,
+        path: row.path,
+    };
     let mut custom = names.iter().filter(|name| name.as_str() != "shellboy");
     if let Some(name) = custom.next() {
         if custom.all(|other| other == name) {
@@ -61,7 +65,7 @@ async fn owner_rows(
                 origin,
             )
             .await?
-            .map(|result| vec![result.source]));
+            .map(|result| vec![registration(result.source)]));
         }
     } else if !names.is_empty() {
         return Ok(Some(Vec::new()));
@@ -73,9 +77,9 @@ async fn owner_rows(
     )
     .await?;
     rows.map(|result| {
-        sources::selected(&result.items, names)?;
-        Ok(result
-            .items
+        let items: Vec<_> = result.items.into_iter().map(registration).collect();
+        sources::selected(&items, names)?;
+        Ok(items
             .into_iter()
             .filter(|row| names.is_empty() || names.contains(&row.name))
             .collect())

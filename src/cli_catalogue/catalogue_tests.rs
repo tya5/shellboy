@@ -73,23 +73,15 @@ fn explicit_cli_only_paths_do_not_require_generated_form_bindings() {
         let lifecycle = leaves
             .remove(name)
             .expect("tracked headless lifecycle path");
-        let actual = lifecycle
-            .get_arguments()
-            .filter(|arg| !matches!(arg.get_id().as_str(), "help" | "version"))
-            .map(|arg| {
-                format!(
-                    "--{}",
-                    arg.get_long().expect("lifecycle only has global options")
-                )
-            })
-            .collect::<BTreeSet<_>>();
-        assert_eq!(
-            actual,
-            GLOBAL_ARGUMENTS
-                .iter()
-                .map(|arg| arg.spelling.to_owned())
-                .collect()
-        );
+        for flag in ["instructions", "docs-source"] {
+            assert_eq!(
+                lifecycle
+                    .get_arguments()
+                    .any(|arg| arg.get_long() == Some(flag)),
+                name == "serve",
+                "{name} --{flag}",
+            );
+        }
         assert!(
             !CLI_BINDINGS
                 .iter()

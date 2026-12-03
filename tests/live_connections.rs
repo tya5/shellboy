@@ -642,7 +642,7 @@ async fn extra_instructions_missing_file_warns_without_blocking_the_run() {
             .find(|item| item["kind"] == "run")
             .unwrap();
         assert_eq!(run["state"], "completed");
-        assert_eq!(run["instruction_warnings"], warnings);
+        assert_eq!(run["instruction_warning_count"], 1);
         control.shutdown().await.unwrap();
         owner.shutdown().await.unwrap();
         server.abort();

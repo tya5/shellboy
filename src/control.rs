@@ -169,6 +169,7 @@ pub struct Control {
     endpoint: Arc<std::sync::RwLock<Option<crate::app::Endpoint>>>,
     live: Arc<LiveRegistry>,
     ipc_refusals: Arc<crate::ipc::AdmissionRefusals>,
+    launch: Arc<crate::app::launch::LaunchInputs>,
     origins: Mutex<HashMap<String, Origin>>,
     events: broadcast::Sender<EngineEvent>,
     changed: Arc<Notify>,
@@ -462,6 +463,7 @@ impl Control {
             endpoint: owner.endpoint.clone(),
             live: Arc::new(LiveRegistry::default()),
             ipc_refusals: owner.ipc_refusals.clone(),
+            launch: owner.launch.clone(),
             origins: Mutex::new(HashMap::new()),
             events,
             changed: changed.clone(),
@@ -1312,6 +1314,19 @@ impl Control {
                     {
                         let mut effects = self.store.execute(request, origin).await?;
                         effects.result["ipc_admission"] = json!(self.ipc_refusals.snapshot());
+                        if !self.launch.layers.is_empty() || !self.launch.docs.is_empty() {
+                            effects.result["launch_inputs"] =
+                                json!(crate::status::LaunchInputStatus {
+                                    instruction_count: self.launch.layers.len(),
+                                    docs_sources: self
+                                        .launch
+                                        .docs
+                                        .iter()
+                                        .cloned()
+                                        .map(|row| crate::docs::registry::entry(row, true))
+                                        .collect(),
+                                });
+                        }
                         if let Some(notices) = self.config_move_notices(disconnected).await {
                             for (field, notice) in notices {
                                 if let Some(notice) = notice {

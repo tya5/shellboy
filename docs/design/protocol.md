@@ -1250,9 +1250,10 @@ global file registration keeps its identity and takes its first legacy position.
 `config.get` and owner-wide `status` report `extra_instructions_move` while
 the key remains. Do not treat a move notice as evidence that a file is readable.
 
-An unreadable or invalid common file is skipped, with `instruction_warnings: [{path,reason,hint}]` on Run status
-items and on `thread.get` for the latest Run (#377, v18). The field is omitted
-when empty, and warnings contain no captured content. `reason` is one of
+An unreadable or invalid common file is skipped. Every Run item in Status
+reports the saved `instruction_warning_count`, including zero. `thread.get`
+reports `instruction_warnings: [{path,reason,hint}]` for the latest Run when
+nonempty. Warnings contain no captured content. `reason` is one of
 `not_found`, `permission_denied`, `io_failed`, `not_regular_file`, `input_limit`,
 or `invalid_utf8`. At most eight common files can be registered.
 

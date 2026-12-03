@@ -655,12 +655,13 @@ async fn turn_instructions(
         return CapturedHead::decode(body, &hash, size.is_some()).map(Some);
     }
     let thread = snapshot.thread.clone();
+    let launch = control.launch.clone();
     let (global, components) = control
         .store
         .database
         .call(move |db| {
             Ok((
-                super::layers::scoped_layers(db, None)?,
+                super::layers::capture_globals(db, &launch.layers)?,
                 super::layers::scoped_layers(db, Some(&thread))?,
             ))
         })

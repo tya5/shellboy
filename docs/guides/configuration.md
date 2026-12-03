@@ -992,12 +992,14 @@ use `layer` instead. `not_applied_invalid_legacy` means no entries were copied;
 correct the old key and restart to retry. `config set` refuses the old key,
 and `config adopt` never applies it.
 
-After the Core preamble, a fresh Turn captures moved global layers, other
-global layers, project AGENTS.md, and then exact-Thread layers. Prepared Turns
+After the Core preamble, a fresh Turn captures moved global layers, launch
+instruction files in flag order, other global layers, project AGENTS.md, and
+then exact-Thread layers. Prepared Turns
 keep their captured instructions across retries and continuations.
 
 An unreadable, missing, nonregular, oversized, or invalid-UTF-8 instruction file is
-skipped. Check `instruction_warnings` in `status` and `thread get`. Use `layer list`
+skipped. `status` reports `instruction_warning_count` per Run. `thread get` shows
+`instruction_warnings` for the latest Run. Use `layer list`
 for current declarations and source observations, `thread get` for captured file
 metadata, and `thread request` for recorded request evidence. Never put secrets
 in instructions sent to the provider.
@@ -1051,6 +1053,16 @@ Chat Completions `finish_reason = length`, and Anthropic Messages
 `stop_reason = max_tokens` on an incomplete response. Other incomplete reasons,
 context-window limits, refusals/filters, missing reasons and transport/EOF
 failures are not inferred to be output-limit errors.
+
+## Launch inputs
+
+The process starting an owner can pass `serve --instructions FILE` and
+`--docs-source NAME=PATH` for that run. Neither declaration is a setting or a
+persisted registration. Under `launch_inputs`, owner-wide `status` counts
+launch instruction files and lists launch Docs folders;
+`layer list` and `docs source list` show them as launch-provided and read-only.
+Restart the owner with different flags to change them. See
+[terminal-free owner startup](cli-reference.md#terminal-free-owner-startup-5).
 
 ## Docs source registrations
 

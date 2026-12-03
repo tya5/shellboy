@@ -13,14 +13,14 @@ pub(super) fn copy(
     selected: &Path,
     docs: RetiredDocs,
     instructions: Option<toml::Value>,
-    before_commit: impl FnOnce() -> Result<(), StorageError>,
+    before_commit: impl FnOnce(&Connection) -> Result<(), StorageError>,
 ) -> Result<(MoveReceipt, MoveReceipt), StorageError> {
     let tx = db.transaction()?;
     let docs = registry::prepare_move(&tx, selected, docs)?;
     let instructions = move_legacy::prepare_move(&tx, selected, instructions)?;
     let docs = registry::contribute_move(&tx, docs)?;
     let instructions = move_legacy::contribute_move(&tx, instructions)?;
-    before_commit()?;
+    before_commit(&tx)?;
     tx.commit()?;
     Ok((docs, instructions))
 }
@@ -46,7 +46,7 @@ mod tests {
                 path,
                 config["docs"].clone().try_into().unwrap(),
                 Some(config["extra_instructions"].clone()),
-                || {
+                |_| {
                     if fail {
                         Err(StorageError::Closed)
                     } else {
@@ -136,7 +136,7 @@ mod tests {
                     sources: Some(docs.clone()),
                 },
                 Some(toml::Value::try_from([&instructions]).unwrap()),
-                || Ok(()),
+                |_| Ok(()),
             )
             .unwrap()
         };

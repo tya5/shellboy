@@ -45,7 +45,11 @@ async fn listener_failure(
 }
 
 /// Err is startup-only; once ready, a failed final result is stdout plus exit 1.
-pub async fn run(config: Option<PathBuf>, data: PathBuf) -> Result<bool, ApiError> {
+pub async fn run(
+    config: Option<PathBuf>,
+    data: PathBuf,
+    options: crate::cli::ServeArgs,
+) -> Result<bool, ApiError> {
     #[cfg(any(unix, windows))]
     let mut signals = crate::os_signals::ServeSignals::new().map_err(|_| {
         ApiError::new(
@@ -56,8 +60,12 @@ pub async fn run(config: Option<PathBuf>, data: PathBuf) -> Result<bool, ApiErro
     #[cfg(not(any(unix, windows)))]
     let mut signals = ();
     let cancel = CancellationToken::new();
-    let startup =
-        owner_session::initialize_headless(config, data, cancel.clone(), |data, instance| {
+    let startup = owner_session::initialize_headless(
+        config,
+        data,
+        cancel.clone(),
+        options,
+        |data, instance| {
             let data = data.to_str().ok_or_else(|| {
                 ApiError::new(
                     ErrorCode::InvalidArgument,
@@ -75,7 +83,8 @@ pub async fn run(config: Option<PathBuf>, data: PathBuf) -> Result<bool, ApiErro
                     "Cannot write owner starting line",
                 ))
             }
-        });
+        },
+    );
     tokio::pin!(startup);
     let prepared = tokio::select! { biased;
         _ = signal(&mut signals) => { cancel.cancel(); startup.await },
@@ -512,6 +521,7 @@ mod lifecycle_tests {
                 Some(config),
                 data.clone(),
                 CancellationToken::new(),
+                Default::default(),
                 |_, _| Ok(()),
             )
             .await

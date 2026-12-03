@@ -34,6 +34,20 @@ pub enum LayerSource {
     Text { text: String },
 }
 
+pub(crate) struct CaptureLayer {
+    pub layer: Layer,
+    pub launch_provided: bool,
+}
+
+impl From<Layer> for CaptureLayer {
+    fn from(layer: Layer) -> Self {
+        Self {
+            layer,
+            launch_provided: false,
+        }
+    }
+}
+
 /// The reserved read-only entry exists only in an exact Thread.
 #[derive(Clone, Copy)]
 pub(crate) struct ProjectLayer<T> {
@@ -117,7 +131,7 @@ impl LayerSource {
 }
 
 #[cfg(test)]
-pub(crate) fn static_layers(paths: &[PathBuf]) -> Vec<Layer> {
+pub(crate) fn static_layers(paths: &[PathBuf]) -> Vec<CaptureLayer> {
     paths
         .iter()
         .enumerate()
@@ -128,6 +142,7 @@ pub(crate) fn static_layers(paths: &[PathBuf]) -> Vec<Layer> {
             source: LayerSource::File { path: path.clone() },
             registration_id: None,
         })
+        .map(CaptureLayer::from)
         .collect()
 }
 
@@ -229,7 +244,7 @@ impl InstructionLoader {
         &self,
         cwd: PathBuf,
         source_path: PathBuf,
-        extra: Vec<Layer>,
+        extra: Vec<CaptureLayer>,
         components: Vec<Layer>,
         preamble: &str,
     ) -> Result<(CapturedHead, Vec<crate::protocol::InstructionWarning>), ApiError> {
@@ -247,7 +262,10 @@ impl InstructionLoader {
         self.file_work(move || {
             let mut warnings = Vec::new();
             head.extra = capture_layers(extra, &mut warnings);
-            head.components = capture_layers(components, &mut warnings);
+            head.components = capture_layers(
+                components.into_iter().map(CaptureLayer::from),
+                &mut warnings,
+            );
             Ok((head, warnings))
         })
         .await
@@ -255,38 +273,46 @@ impl InstructionLoader {
 }
 
 fn capture_layers(
-    layers: Vec<Layer>,
+    layers: impl IntoIterator<Item = CaptureLayer>,
     warnings: &mut Vec<crate::protocol::InstructionWarning>,
 ) -> Vec<CapturedLayer> {
     layers
         .into_iter()
-        .filter_map(|layer| {
-            let path = match &layer.source {
-                LayerSource::File { path } => Some(path.clone()),
-                LayerSource::Text { .. } => None,
-            };
-            match layer.source.observe() {
-                Ok(body) => Some(CapturedLayer {
-                    metadata: FileMetadata {
-                        id: Some(layer.id),
-                        owner: Some(layer.owner),
-                        order: Some(layer.order),
-                        hash: crate::digest::sha256_hex(&body),
-                        bytes: body.len(),
-                        path,
-                    },
-                    body,
-                }),
-                Err(reason) => {
-                    warnings.push(crate::protocol::InstructionWarning {
-                        path: path.expect("file read warning"),
-                        reason,
-                        hint: None,
-                    });
-                    None
+        .filter_map(
+            |CaptureLayer {
+                 layer,
+                 launch_provided,
+             }| {
+                let launch_provided = launch_provided.then_some(true);
+                let path = match &layer.source {
+                    LayerSource::File { path } => Some(path.clone()),
+                    LayerSource::Text { .. } => None,
+                };
+                match layer.source.observe() {
+                    Ok(body) => Some(CapturedLayer {
+                        metadata: FileMetadata {
+                            id: Some(layer.id),
+                            owner: Some(layer.owner),
+                            order: Some(layer.order),
+                            hash: crate::digest::sha256_hex(&body),
+                            bytes: body.len(),
+                            path,
+                            launch_provided,
+                        },
+                        body,
+                    }),
+                    Err(reason) => {
+                        warnings.push(crate::protocol::InstructionWarning {
+                            path: path.expect("file read warning"),
+                            reason,
+                            hint: None,
+                            launch_provided,
+                        });
+                        None
+                    }
                 }
-            }
-        })
+            },
+        )
         .collect()
 }
 
@@ -510,6 +536,8 @@ file_metadata! {
     order: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) path: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    launch_provided: Option<bool>,
     #[serde(default)]
     hash: String,
     #[serde(default)]
@@ -724,15 +752,18 @@ async fn released_bundle_compares_equal_until_a_file_changes() {
         loader.prepare_head(
             root.path().into(),
             local.clone(),
-            vec![Layer {
-                id: "user.migrated-0".into(),
-                owner: "user".into(),
-                registration_id: None,
-                order: 0,
-                source: LayerSource::File {
-                    path: global.clone(),
-                },
-            }],
+            vec![
+                Layer {
+                    id: "user.migrated-0".into(),
+                    owner: "user".into(),
+                    registration_id: None,
+                    order: 0,
+                    source: LayerSource::File {
+                        path: global.clone(),
+                    },
+                }
+                .into(),
+            ],
             Vec::new(),
             "preamble",
         )
@@ -804,7 +835,7 @@ async fn thread_details_project_the_latest_global_file_metadata_without_bodies()
 mod extra_tests {
     use super::*;
 
-    fn layers(paths: Vec<PathBuf>) -> Vec<Layer> {
+    fn layers(paths: Vec<PathBuf>) -> Vec<CaptureLayer> {
         paths
             .into_iter()
             .enumerate()
@@ -815,6 +846,7 @@ mod extra_tests {
                 order: i as i64,
                 source: LayerSource::File { path },
             })
+            .map(CaptureLayer::from)
             .collect()
     }
 

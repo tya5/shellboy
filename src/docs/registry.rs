@@ -2,6 +2,7 @@
 use super::Registration;
 use crate::{
     config::retired::{MoveReceipt, PreparedMove, digest},
+    protocol::ApiError,
     storage::StorageError,
 };
 use rusqlite::{Connection, OptionalExtension, params};
@@ -12,6 +13,9 @@ use std::path::PathBuf;
 // most 24 structural bytes per row, so this also caps the list wire payload.
 const REGISTRY_BUDGET: u64 = crate::config_edit::MAX_FILE_BYTES;
 const ROW_OVERHEAD: u64 = 4;
+// Persisted List rows are bounded by 6 MiB above. Independently cap the
+// encoded launch array at 1 MiB, including brackets, for owner-wide status.
+const STATUS_LAUNCH_DOCS_BYTES: u64 = REGISTRY_BUDGET;
 
 fn charge(name: &str, path: &str) -> u64 {
     (name.len() + path.len()) as u64 + ROW_OVERHEAD
@@ -25,11 +29,15 @@ fn used(db: &Connection) -> Result<u64, StorageError> {
 }
 
 fn limit_error(actual: u64) -> crate::protocol::ApiError {
+    byte_limit(actual, REGISTRY_BUDGET)
+}
+
+fn byte_limit(actual: u64, limit: u64) -> crate::protocol::ApiError {
     crate::protocol::ApiError::new(
         crate::protocol::ErrorCode::InputLimit,
         "Docs source registry exceeds its byte budget",
     )
-    .details(serde_json::json!({"actual_bytes": actual, "limit_bytes": REGISTRY_BUDGET}))
+    .details(serde_json::json!({"actual_bytes": actual, "limit_bytes": limit}))
 }
 
 pub(crate) fn list(db: &Connection) -> Result<Vec<Registration>, StorageError> {
@@ -147,37 +155,162 @@ pub(crate) fn prepare_path(path: PathBuf) -> Result<PathBuf, crate::protocol::Ap
     Ok(path)
 }
 
-pub(crate) fn command(
-    db: &Connection,
-    command: super::SourceCommand,
-) -> Result<serde_json::Value, StorageError> {
-    use super::SourceCommand::*;
+fn launch_collision(name: &str, reason: &str) -> crate::protocol::ApiError {
     use crate::protocol::{ApiError, ErrorCode};
-    use serde_json::json;
-    if matches!(command, List) {
-        return Ok(json!({"items":list(db)?}));
+    ApiError::new(
+        ErrorCode::OperationConflict,
+        "Launch Docs source name is already reserved",
+    )
+    .hint("Choose a different name for --docs-source")
+    .details(serde_json::json!({"name": name, "reason": reason}))
+}
+
+pub(crate) fn entry(row: Registration, launch: bool) -> crate::protocol::DocsSourceEntry {
+    crate::protocol::DocsSourceEntry {
+        name: row.name,
+        path: row.path,
+        launch_provided: launch.then_some(true),
+        read_only: launch.then_some(true),
     }
-    let name = match &command {
-        Add { name, .. } | Update { name, .. } | Remove { name, .. } | Get { name } => name,
-        List => unreachable!(),
+}
+
+pub(crate) fn prepare_launch(
+    values: Vec<String>,
+    cwd: &std::path::Path,
+) -> Result<Vec<Registration>, crate::protocol::ApiError> {
+    use crate::protocol::{ApiError, ErrorCode};
+    let mut names = std::collections::HashSet::new();
+    let mut rows = Vec::new();
+    let mut total = 0;
+    for value in &values {
+        let (name, path) = value
+            .split_once('=')
+            .filter(|(_, path)| !path.is_empty())
+            .ok_or_else(|| {
+                ApiError::new(
+                    ErrorCode::InvalidArgument,
+                    "Use --docs-source NAME=PATH with a nonempty folder path",
+                )
+            })?;
+        if name == "shellboy" {
+            return Err(launch_collision(name, "bundled_docs_source"));
+        }
+        if !super::sources::valid_name(name) {
+            return Err(ApiError::new(
+                ErrorCode::InvalidArgument,
+                "Invalid Docs source name",
+            ));
+        }
+        if !names.insert(name) {
+            return Err(launch_collision(name, "duplicate_launch_docs_source"));
+        }
+        let path = prepare_path(cwd.join(path))?;
+        let row = Registration {
+            name: name.into(),
+            path,
+        };
+        total += launch_wire_charge(&row);
+        // One byte per row accounts for commas plus the opening bracket.
+        if total + 1 > STATUS_LAUNCH_DOCS_BYTES {
+            return Err(byte_limit(total + 1, STATUS_LAUNCH_DOCS_BYTES));
+        }
+        rows.push(row);
+    }
+    Ok(rows)
+}
+
+fn launch_wire_charge(row: &Registration) -> u64 {
+    // Count the same entry consumed by both wire projections, plus a delimiter.
+    serde_json::to_vec(&entry(row.clone(), true))
+        .expect("validated Docs entry")
+        .len() as u64
+        + 1
+}
+
+pub(crate) fn reserve_launch(db: &Connection, launch: &[Registration]) -> Result<(), StorageError> {
+    if launch.is_empty() {
+        return Ok(());
+    }
+    let mut exists = db.prepare_cached("SELECT EXISTS(SELECT 1 FROM docs_source WHERE name=?1)")?;
+    for row in launch {
+        if exists.query_row([&row.name], |row| row.get::<_, bool>(0))? {
+            return Err(launch_collision(&row.name, "persisted_docs_source").into());
+        }
+    }
+    Ok(())
+}
+
+pub(crate) enum SavedAction {
+    Get,
+    Remove { expected_path: Option<String> },
+    Write { path: PathBuf, add: bool },
+}
+
+pub(crate) enum Resolution {
+    Immediate(Result<serde_json::Value, ApiError>),
+    Database(DatabaseRequest),
+}
+
+pub(crate) enum DatabaseRequest {
+    List,
+    Saved { name: String, action: SavedAction },
+}
+
+pub(crate) fn resolve(launch: &[Registration], command: super::SourceCommand) -> Resolution {
+    use super::SourceCommand::*;
+    use crate::protocol::ErrorCode;
+    let (name, action) = match command {
+        List => return Resolution::Database(DatabaseRequest::List),
+        Get { name } => (name, SavedAction::Get),
+        Remove { name, expected_path } => (name, SavedAction::Remove { expected_path }),
+        Add { name, path } => (name, SavedAction::Write { path, add: true }),
+        Update { name, path } => (name, SavedAction::Write { path, add: false }),
     };
-    if !super::sources::valid_name(name) {
-        return Err(ApiError::new(
+    if let Some(row) = launch.iter().find(|row| row.name == name) {
+        return Resolution::Immediate(if matches!(action, SavedAction::Get) {
+            Ok(serde_json::json!({"source": entry(row.clone(), true)}))
+        } else {
+            Err(launch_collision(&name, "active_launch_docs_source"))
+        });
+    }
+    if !super::sources::valid_name(&name) {
+        return Resolution::Immediate(Err(ApiError::new(
             ErrorCode::InvalidArgument,
             "Invalid or reserved docs source name",
-        )
-        .into());
+        )));
     }
-    if let Remove { expected_path, .. } = &command {
+    Resolution::Database(DatabaseRequest::Saved { name, action })
+}
+
+pub(crate) fn execute(
+    db: &Connection,
+    launch: &[Registration],
+    request: DatabaseRequest,
+) -> Result<serde_json::Value, StorageError> {
+    use crate::protocol::{DocsSourceListResult, ErrorCode};
+    use serde_json::json;
+    let (name, action) = match request {
+        DatabaseRequest::List => {
+            let items = list(db)?
+                .into_iter()
+                .map(|row| entry(row, false))
+                .chain(launch.iter().cloned().map(|row| entry(row, true)))
+                .collect();
+            return Ok(json!(DocsSourceListResult { items }));
+        }
+        DatabaseRequest::Saved { name, action } => (name, action),
+    };
+    let name = &name;
+    if let SavedAction::Remove { expected_path } = &action {
         return remove(db, name, expected_path.as_deref());
     }
     let existing = saved_path(db, name)?;
-    match &command {
-        Get { .. } => Ok(
+    match action {
+        SavedAction::Get => Ok(
             json!({"source": Registration { name:name.clone(),path: existing.ok_or_else(missing)?.into() }}),
         ),
-        Add { path, .. } | Update { path, .. } => {
-            let add = matches!(command, Add { .. });
+        SavedAction::Remove { .. } => unreachable!(),
+        SavedAction::Write { path, add } => {
             let saved = path.to_str().expect("validated path");
             let written = existing.as_deref() != Some(saved);
             if written {
@@ -210,7 +343,17 @@ pub(crate) fn command(
                 json!({"source":Registration{name:name.clone(),path:path.clone()},"written":written}),
             )
         }
-        List | Remove { .. } => unreachable!(),
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn command(
+    db: &Connection,
+    command: super::SourceCommand,
+) -> Result<serde_json::Value, StorageError> {
+    match resolve(&[], command) {
+        Resolution::Immediate(reply) => reply.map_err(Into::into),
+        Resolution::Database(request) => execute(db, &[], request),
     }
 }
 
@@ -260,9 +403,9 @@ fn admit(
     path: &str,
     previous: Option<&str>,
 ) -> Result<(), StorageError> {
-    let actual = used(db)? - previous.map_or(0, |path| charge(name, path)) + charge(name, path);
-    if actual > REGISTRY_BUDGET {
-        return Err(limit_error(actual).into());
+    let persisted = used(db)? - previous.map_or(0, |path| charge(name, path)) + charge(name, path);
+    if persisted > REGISTRY_BUDGET {
+        return Err(limit_error(persisted).into());
     }
     Ok(())
 }
@@ -270,6 +413,40 @@ fn admit(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn full_persisted_registry_accepts_launch() {
+        use super::super::SourceCommand::{Add, Update};
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("../storage/current.sql"))
+            .unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let launch = prepare_launch(vec!["launch=.".into()], root.path()).unwrap();
+        let name = "a".repeat(REGISTRY_BUDGET as usize - 6);
+        command(
+            &db,
+            Add {
+                name: name.clone(),
+                path: "a".into(),
+            },
+        )
+        .unwrap();
+        reserve_launch(&db, &launch).unwrap();
+        command(
+            &db,
+            Update {
+                name: name.clone(),
+                path: "ab".into(),
+            },
+        )
+        .unwrap();
+        reserve_launch(&db, &launch).unwrap();
+        let reply = execute(&db, &launch, DatabaseRequest::List).unwrap();
+        assert_eq!(reply["items"][0]["name"], name);
+        assert_eq!(reply["items"][0]["path"], "ab");
+        assert_eq!(reply["items"][1]["name"], "launch");
+        assert_eq!(reply["items"][1]["read_only"], true);
+    }
 
     #[test]
     fn registry_budget_refuses_add_and_update_without_hiding_exact_reads() {
@@ -308,7 +485,7 @@ mod tests {
                 &db,
                 Get {
                     name: "guide".into()
-                }
+                },
             )
             .unwrap()["source"]["path"],
             "a"

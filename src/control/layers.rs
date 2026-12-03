@@ -1,7 +1,7 @@
 //! SQLite declarations for global and exact-Thread instruction layers.
 use super::*;
 use crate::{
-    instructions::{Layer, ProjectLayer},
+    instructions::{CaptureLayer, Layer, ProjectLayer},
     protocol::{LayerArgs, LayerListArgs, LayerResult, Page, PageCursor},
 };
 use rusqlite::{Connection, OptionalExtension, params};
@@ -38,6 +38,28 @@ pub(crate) fn scoped_layers(db: &Connection, thread: Option<&str>) -> rusqlite::
     stmt.query_map([thread], read_layer)?.collect()
 }
 
+pub(super) fn capture_globals(
+    db: &Connection,
+    launch: &[Layer],
+) -> rusqlite::Result<Vec<CaptureLayer>> {
+    let mut rows = Vec::new();
+    for stage in Stage::stages(None) {
+        match stage {
+            Stage::Launch => rows.extend(launch.iter().cloned().map(|layer| CaptureLayer {
+                layer,
+                launch_provided: true,
+            })),
+            Stage::Moved | Stage::Global => rows.extend(
+                stored_segment(db, None, stage, None, -1)?
+                    .into_iter()
+                    .map(CaptureLayer::from),
+            ),
+            Stage::Project | Stage::Thread => unreachable!("global segments only"),
+        }
+    }
+    Ok(rows)
+}
+
 fn read_layer(row: &rusqlite::Row<'_>) -> rusqlite::Result<Layer> {
     let source = serde_json::from_str(&row.get::<_, String>(3)?).map_err(|error| {
         rusqlite::Error::FromSqlConversionFailure(3, rusqlite::types::Type::Text, Box::new(error))
@@ -67,47 +89,30 @@ fn storage_failure(error: rusqlite::Error) -> ApiError {
     crate::storage::save_error(format!("database operation failed: {error}"))
 }
 
-fn declaration(layer: &Layer, thread: Option<&str>, readonly: bool) -> Value {
-    json!({"id":layer.id,"owner":layer.owner,"order":layer.order,"source":layer.source,
-        "scope":if thread.is_some() { "thread" } else { "global" }, "thread_id":thread,
-        "read_only":readonly, "registration_id":layer.registration_id})
-}
-
-fn observed(layer: &Layer, thread: Option<&str>, readonly: bool) -> Value {
-    let mut value = declaration(layer, thread, readonly);
-    match layer
-        .source
-        .observe_with_project_limit(readonly && thread.is_some())
-    {
-        Ok(text) => {
-            value["bytes"] = json!(text.len());
-            value["hash"] = json!(crate::digest::sha256_hex(&text));
-        }
-        Err(reason) => {
-            value["bytes"] = Value::Null;
-            value["hash"] = Value::Null;
-            value["skip_reason"] = json!(reason);
-        }
-    }
-    value
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Stage {
     Moved,
     Global,
     Project,
     Thread,
+    Launch,
 }
 
 impl Stage {
-    const ORDER: [Self; 4] = [Self::Moved, Self::Global, Self::Project, Self::Thread];
+    const ORDER: [Self; 5] = [
+        Self::Moved,
+        Self::Launch,
+        Self::Global,
+        Self::Project,
+        Self::Thread,
+    ];
 
     fn scope(self, exact: Option<&str>) -> Option<&str> {
-        match self {
-            Self::Moved | Self::Global => None,
-            Self::Project | Self::Thread => exact,
-        }
+        if self.thread_scoped() { exact } else { None }
+    }
+
+    fn thread_scoped(self) -> bool {
+        matches!(self, Self::Project | Self::Thread)
     }
 
     fn cursor_tag(self) -> u8 {
@@ -116,17 +121,52 @@ impl Stage {
             Self::Global => 1,
             Self::Project => 2,
             Self::Thread => 3,
+            Self::Launch => 4,
         }
     }
 
     fn stages(exact: Option<&str>) -> impl Iterator<Item = Self> {
-        Self::ORDER.into_iter().filter(move |stage| {
-            matches!(stage, Self::Moved | Self::Global) || stage.scope(exact).is_some()
-        })
+        Self::ORDER
+            .into_iter()
+            .filter(move |stage| exact.is_some() || !stage.thread_scoped())
+    }
+
+    fn saved(exact: Option<&str>) -> Self {
+        if exact.is_some() {
+            Self::Thread
+        } else {
+            Self::Global
+        }
+    }
+
+    fn declaration(self, layer: &Layer, exact: Option<&str>) -> Value {
+        let thread = self.scope(exact);
+        let mut value = json!({"id":layer.id,"owner":layer.owner,"order":layer.order,"source":layer.source,
+            "scope":if thread.is_some() { "thread" } else { "global" }, "thread_id":thread,
+            "read_only":matches!(self, Self::Project | Self::Launch), "registration_id":layer.registration_id});
+        if self == Self::Launch {
+            value["launch_provided"] = true.into();
+        }
+        value
     }
 
     fn observe(self, layer: &Layer, exact: Option<&str>) -> Value {
-        observed(layer, self.scope(exact), self == Self::Project)
+        let mut value = self.declaration(layer, exact);
+        match layer
+            .source
+            .observe_with_project_limit(self == Self::Project)
+        {
+            Ok(text) => {
+                value["bytes"] = json!(text.len());
+                value["hash"] = json!(crate::digest::sha256_hex(&text));
+            }
+            Err(reason) => {
+                value["bytes"] = Value::Null;
+                value["hash"] = Value::Null;
+                value["skip_reason"] = json!(reason);
+            }
+        }
+        value
     }
 }
 
@@ -207,7 +247,7 @@ fn point(
                 source,
                 registration_id: Some(registration),
             };
-            reply.layer = Some(declaration(&layer, thread, false));
+            reply.layer = Some(Stage::saved(thread).declaration(&layer, thread));
         }
     }
     Ok((reply, None))
@@ -221,6 +261,27 @@ impl Control {
         caller: Option<&Origin>,
     ) -> Result<Value, ApiError> {
         let thread = args.thread_id.clone();
+        if thread.is_none()
+            && let Some(layer) = self.launch.layers.iter().find(|layer| {
+                args.owner.as_deref() == Some(&layer.owner) && args.id.as_deref() == Some(&layer.id)
+            })
+        {
+            if action != Action::Get {
+                return Err(fail(
+                    ErrorCode::OperationConflict,
+                    "Launch instruction files are read-only",
+                ));
+            }
+            let layer = layer.clone();
+            let mut reply = result();
+            reply.layer = Some(
+                self.store
+                    .instructions
+                    .file_work(move || Ok(Stage::Launch.observe(&layer, None)))
+                    .await?,
+            );
+            return encode(reply);
+        }
         let (mut reply, read) = self
             .store
             .database
@@ -243,7 +304,8 @@ impl Control {
                             Some(project) => {
                                 Stage::Project.observe(&read.layer, Some(&project.thread))
                             }
-                            None => observed(&read.layer, thread.as_deref(), false),
+                            None => Stage::saved(thread.as_deref())
+                                .observe(&read.layer, thread.as_deref()),
                         })
                     })
                     .await?,
@@ -282,7 +344,16 @@ impl Control {
             .database
             .call({
                 let exact = exact.clone();
-                move |db| Ok(layer_page(db, exact.as_deref(), anchor.as_ref(), limit + 1))
+                let launch = self.launch.clone();
+                move |db| {
+                    Ok(layer_page(
+                        db,
+                        exact.as_deref(),
+                        anchor.as_ref(),
+                        limit + 1,
+                        &launch.layers,
+                    ))
+                }
             })
             .await
             .map_err(crate::app::storage_error)??;
@@ -330,6 +401,7 @@ fn layer_page(
     exact: Option<&str>,
     anchor: Option<&Anchor>,
     fetch: usize,
+    launch: &[Layer],
 ) -> Result<Vec<(Stage, Layer)>, ApiError> {
     let project = ProjectLayer::for_thread(exact)
         .map(|entry| agents(db, entry.thread).map(|path| entry.declaration(path)))
@@ -344,6 +416,16 @@ fn layer_page(
             break;
         }
         match stage {
+            Stage::Launch => {
+                page.extend(
+                    launch
+                        .iter()
+                        .filter(|layer| after.is_none_or(|key| layer.order > key.1))
+                        .take(left)
+                        .cloned()
+                        .map(|layer| (stage, layer)),
+                );
+            }
             Stage::Project => {
                 if after.is_none()
                     && let Some(layer) = project.as_ref()
@@ -352,24 +434,41 @@ fn layer_page(
                 }
             }
             Stage::Moved | Stage::Global | Stage::Thread => {
-                let thread = stage.scope(exact);
-                let (order, id, owner) = after.map_or((i64::MIN, "", ""), |key| {
-                    (key.1, key.2.as_str(), key.3.as_str())
-                });
-                let mut stmt = db.prepare_cached(&format!("SELECT id,owner,layer_order,source_json,registration_id FROM instruction_layer WHERE thread_id IS ?1 AND moved_prefix=?2 AND (layer_order,id,owner)>(?3,?4,?5) ORDER BY {STORED_LAYER_ORDER} LIMIT ?6")).map_err(storage_failure)?;
-                for row in stmt
-                    .query_map(
-                        params![thread, stage == Stage::Moved, order, id, owner, left as i64],
-                        read_layer,
-                    )
-                    .map_err(storage_failure)?
-                {
-                    page.push((stage, row.map_err(storage_failure)?));
-                }
+                page.extend(
+                    stored_segment(db, exact, stage, after, left as i64)
+                        .map_err(storage_failure)?
+                        .into_iter()
+                        .map(|layer| (stage, layer)),
+                );
             }
         }
     }
     Ok(page)
+}
+
+fn stored_segment(
+    db: &Connection,
+    exact: Option<&str>,
+    stage: Stage,
+    after: Option<&Anchor>,
+    limit: i64,
+) -> rusqlite::Result<Vec<Layer>> {
+    let (order, id, owner) = after.map_or((i64::MIN, "", ""), |key| {
+        (key.1, key.2.as_str(), key.3.as_str())
+    });
+    let mut stmt = db.prepare_cached(&format!("SELECT id,owner,layer_order,source_json,registration_id FROM instruction_layer WHERE thread_id IS ?1 AND moved_prefix=?2 AND (layer_order,id,owner)>(?3,?4,?5) ORDER BY {STORED_LAYER_ORDER} LIMIT ?6"))?;
+    stmt.query_map(
+        params![
+            stage.scope(exact),
+            stage == Stage::Moved,
+            order,
+            id,
+            owner,
+            limit
+        ],
+        read_layer,
+    )?
+    .collect()
 }
 
 fn encode(value: impl serde::Serialize) -> Result<Value, ApiError> {
