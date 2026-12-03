@@ -7,7 +7,6 @@ publish = false
 license = "MIT"
 
 [features]
-frontend-test-support = []
 width-test-support = ["dep:unicode-properties"]
 
 [dependencies]

@@ -95,18 +95,14 @@ impl Observer {
             self.changed.clear();
         }
     }
-    pub fn deadline(&self) -> Option<Instant> {
+    pub(crate) fn deadline(&self, at: Instant) -> Option<Instant> {
         (!self.roots.is_empty()
             && self.inflight.is_none()
             && (self.force || !self.changed.is_empty()))
-        .then(|| self.next.unwrap_or_else(Instant::now))
+        .then(|| self.next.unwrap_or(at))
     }
     pub fn take(&mut self, now: Instant) -> Option<Ticket> {
-        if self.roots.is_empty()
-            || self.inflight.is_some()
-            || (!self.force && self.changed.is_empty())
-            || self.next.is_some_and(|due| due > now)
-        {
+        if self.deadline(now).is_none_or(|due| due > now) {
             return None;
         }
         self.serial = self.serial.wrapping_add(1);
@@ -218,14 +214,14 @@ mod tests {
     fn hidden_scopes_do_no_work_and_scope_change_retires_inflight_without_resetting_deadline() {
         let mut observer = Observer::default();
         observer.changed("unrelated");
-        assert!(observer.deadline().is_none());
+        assert!(observer.deadline(Instant::now()).is_none());
         let now = Instant::now();
         observer.observe(1, vec!["root".into()]).unwrap();
         let first = observer.take(now).unwrap();
         assert!(observer.take(now).is_none());
         observer.observe(2, vec![]).unwrap();
         assert!(first.stop.is_cancelled());
-        assert!(observer.deadline().is_none());
+        assert!(observer.deadline(Instant::now()).is_none());
         assert!(
             observer
                 .complete::<&str, ()>(&first, Some(1), Ok(prepared(snapshot("root"))))
@@ -248,13 +244,13 @@ mod tests {
             .complete::<&str, ()>(&first, Some(1), Ok(prepared(snapshot("root"))))
             .unwrap();
         assert!(initial.update.is_some());
-        assert!(observer.deadline().is_some());
+        assert!(observer.deadline(Instant::now()).is_some());
         let second = observer.take(now + PERIOD).unwrap();
         let next = observer
             .complete::<&str, ()>(&second, Some(2), Ok(prepared(snapshot("root"))))
             .unwrap();
         assert!(next.update.is_none());
-        assert!(observer.deadline().is_none());
+        assert!(observer.deadline(Instant::now()).is_none());
     }
     #[test]
     fn overflow_and_failed_reads_use_one_bounded_resynchronization_without_faking_zero() {

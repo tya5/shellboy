@@ -9,15 +9,15 @@ use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 mod output;
-pub const LIMIT: usize = 128;
-pub const PERIOD: Duration = Duration::from_millis(500);
+const LIMIT: usize = 128;
+const PERIOD: Duration = Duration::from_millis(500);
 #[derive(Clone, Default)]
 pub struct Tickets {
     pub browser: Option<Ticket>,
     pub descendants: Option<lineage_observer::Ticket>,
 }
 impl Tickets {
-    pub fn is_empty(&self) -> bool {
+    fn is_empty(&self) -> bool {
         self.browser.is_none() && self.descendants.is_none()
     }
     pub async fn closed(&self) {
@@ -40,10 +40,18 @@ impl Cadence {
         browser: &Browser,
         descendants: &lineage_observer::Observer,
     ) -> Option<Instant> {
+        self.deadline_at(browser, descendants, Instant::now())
+    }
+    fn deadline_at(
+        &self,
+        browser: &Browser,
+        descendants: &lineage_observer::Observer,
+        at: Instant,
+    ) -> Option<Instant> {
         browser
-            .deadline()
+            .deadline(at)
             .into_iter()
-            .chain(descendants.deadline())
+            .chain(descendants.deadline(at))
             .min()
             .map(|due| self.0.map_or(due, |next| due.max(next)))
     }
@@ -53,6 +61,12 @@ impl Cadence {
         descendants: &mut lineage_observer::Observer,
         at: Instant,
     ) -> Option<Tickets> {
+        if self
+            .deadline_at(browser, descendants, at)
+            .is_none_or(|due| due > at)
+        {
+            return None;
+        }
         let tickets = Tickets {
             browser: browser.take(at),
             descendants: descendants.take(at),
@@ -87,14 +101,8 @@ pub struct Ticket {
     pub stop: CancellationToken,
     pub mode: BrowserMode,
     pub descendant_root: Option<String>,
-    #[cfg(any(test, feature = "frontend-test-support"))]
-    pub cached_scope: Option<(bool, Vec<String>)>,
     pub detail_ids: Vec<String>,
-    #[cfg(any(test, feature = "frontend-test-support"))]
-    pub detail_parent_ids: Vec<String>,
     pub detail_stop: CancellationToken,
-    #[cfg(any(test, feature = "frontend-test-support"))]
-    pub known_requested_ids: Vec<String>,
     serial: u64,
 }
 #[derive(Default)]
@@ -177,7 +185,7 @@ impl Browser {
         self.inflight = None;
     }
     #[cfg(test)]
-    pub fn observe(
+    fn observe(
         &mut self,
         generation: u64,
         filter: String,
@@ -297,7 +305,7 @@ impl Browser {
         Ok(())
     }
     #[cfg(test)]
-    pub fn begin_page(
+    fn begin_page(
         &mut self,
         generation: u64,
         filter: String,
@@ -338,7 +346,7 @@ impl Browser {
         )?;
         Ok(self.scope.as_ref().map(|s| s.stop.child_token()))
     }
-    pub fn adopt_scope(
+    fn adopt_scope(
         &mut self,
         generation: u64,
         read_sequence: u64,
@@ -430,7 +438,7 @@ impl Browser {
         self.dirty.insert(id.into());
     }
     #[cfg(test)]
-    pub fn request_resync(&mut self, reason: &str) {
+    fn request_resync(&mut self, reason: &str) {
         self.request_resync_with_english(reason, None);
     }
     pub fn request_resync_localized(&mut self, japanese: &str, english: &str) {
@@ -459,20 +467,15 @@ impl Browser {
         self.last_visible = false;
         Some(result)
     }
-    pub fn deadline(&self) -> Option<tokio::time::Instant> {
+    fn deadline(&self, at: Instant) -> Option<Instant> {
         (self.scope.as_ref().is_some_and(|s| s.visible)
             && self.resync.is_none()
             && (!self.dirty.is_empty() || !self.detail_dirty.is_empty())
             && self.inflight.is_none())
-        .then(|| self.next.unwrap_or_else(tokio::time::Instant::now))
+        .then(|| self.next.unwrap_or(at))
     }
     pub fn take(&mut self, now: tokio::time::Instant) -> Option<Ticket> {
-        if self.scope.as_ref().is_none_or(|s| !s.visible)
-            || self.resync.is_some()
-            || (self.dirty.is_empty() && self.detail_dirty.is_empty())
-            || self.inflight.is_some()
-            || self.next.is_some_and(|at| at > now)
-        {
+        if self.deadline(now).is_none_or(|due| due > now) {
             return None;
         }
         let s = self.scope.as_ref()?;
@@ -489,22 +492,12 @@ impl Browser {
         self.next = Some(now + PERIOD);
         Some(Ticket {
             generation: s.generation,
-            #[cfg(any(test, feature = "frontend-test-support"))]
-            known_requested_ids: ids
-                .iter()
-                .filter(|id| s.known.contains_key(*id))
-                .cloned()
-                .collect(),
             ids,
             selected,
             stop: s.stop.child_token(),
             mode: s.mode,
             descendant_root: s.descendant_root.clone(),
-            #[cfg(any(test, feature = "frontend-test-support"))]
-            cached_scope: s.cached_scope.clone(),
             detail_ids: details,
-            #[cfg(any(test, feature = "frontend-test-support"))]
-            detail_parent_ids: s.detail_parents.iter().cloned().collect(),
             detail_stop: s.detail_stop.child_token(),
             serial: self.serial,
         })
@@ -557,6 +550,54 @@ impl Browser {
 mod tests {
     use super::*;
     #[test]
+    fn shared_cadence_gates_consumption_without_resetting_independent_due_times() {
+        let mut cadence = Cadence::default();
+        let mut browser = Browser::default();
+        let mut descendants = lineage_observer::Observer::default();
+        let at = Instant::now();
+        browser
+            .observe(1, String::new(), Some("browser".into()), true)
+            .unwrap();
+        let first = cadence.take(&mut browser, &mut descendants, at).unwrap();
+        assert!(first.descendants.is_none());
+        assert!(browser.complete(&first.browser.unwrap()));
+        descendants.observe(1, vec!["lineage".into()]).unwrap();
+        assert_eq!(
+            cadence.deadline_at(&browser, &descendants, at),
+            Some(at + PERIOD)
+        );
+        assert!(
+            cadence
+                .take(
+                    &mut browser,
+                    &mut descendants,
+                    at + PERIOD - Duration::from_millis(1)
+                )
+                .is_none()
+        );
+        let second = cadence
+            .take(&mut browser, &mut descendants, at + PERIOD)
+            .unwrap();
+        assert!(second.browser.is_none());
+        assert_eq!(second.descendants.unwrap().roots, ["lineage"]);
+        browser.changed("browser");
+        assert!(
+            cadence
+                .take(&mut browser, &mut descendants, at + PERIOD)
+                .is_none()
+        );
+        assert_eq!(
+            cadence
+                .take(&mut browser, &mut descendants, at + 2 * PERIOD)
+                .unwrap()
+                .browser
+                .unwrap()
+                .ids,
+            ["browser"]
+        );
+    }
+
+    #[test]
     fn browser_keeps_dirty_selected_id_after_its_own_ticket_completes() {
         let mut browser = Browser::default();
         browser
@@ -566,11 +607,11 @@ mod tests {
         let previous = browser.take(now).unwrap();
         browser.changed("selected");
         assert!(
-            browser.deadline().is_none(),
+            browser.deadline(Instant::now()).is_none(),
             "the inflight read owns the ticket"
         );
         assert!(browser.complete(&previous));
-        assert!(browser.deadline().is_some());
+        assert!(browser.deadline(Instant::now()).is_some());
         let next = browser.take(now + PERIOD).unwrap();
         assert_eq!(next.selected.as_deref(), Some("selected"));
         assert_eq!(next.ids, ["selected"]);
@@ -580,7 +621,7 @@ mod tests {
     fn coalesces_exact_ids_and_keeps_one_flight_with_a_global_start_deadline() {
         let mut browser = Browser::default();
         browser.changed("hidden");
-        assert!(browser.deadline().is_none());
+        assert!(browser.deadline(Instant::now()).is_none());
         browser.observe(1, "".into(), None, true).unwrap();
         for _ in 0..100 {
             browser.changed("changed");
@@ -625,7 +666,7 @@ mod tests {
             .unwrap();
         browser.changed("unloaded-addition");
         assert!(running.stop.is_cancelled() && !browser.complete(&running));
-        assert!(browser.deadline().is_none() && browser.take(now + PERIOD).is_none());
+        assert!(browser.deadline(Instant::now()).is_none() && browser.take(now + PERIOD).is_none());
         browser
             .observe(3, "".into(), Some("selected".into()), true)
             .unwrap();
@@ -662,7 +703,7 @@ mod tests {
         }
         assert_eq!(browser.dirty.len(), 128);
         browser.changed("overflow");
-        assert!(browser.deadline().is_none() && browser.dirty.is_empty());
+        assert!(browser.deadline(Instant::now()).is_none() && browser.dirty.is_empty());
         assert_eq!(browser.take_resync().unwrap().0, 7);
         assert!(browser.take_resync().is_none());
         browser.observe(6, "old".into(), None, true).unwrap();
@@ -719,7 +760,7 @@ mod watch_tests {
         );
     }
     #[test]
-    fn ticket_copies_only_requested_known_ids_and_scope_uses_actual_threads() {
+    fn ticket_copies_only_dirty_ids_and_scope_uses_actual_threads() {
         let mut browser = Browser::default();
         observe(&mut browser, &[], &[]);
         let scope = browser.scope.as_mut().unwrap();
@@ -729,8 +770,7 @@ mod watch_tests {
         browser.changed("t42");
         let now = tokio::time::Instant::now();
         let ticket = browser.take(now).unwrap();
-        assert_eq!(ticket.known_requested_ids, ["t42"]);
-        assert_eq!(ticket.ids.len(), 1);
+        assert_eq!(ticket.ids, ["t42"]);
         browser.complete(&ticket);
         browser
             .observe_view(
@@ -748,7 +788,11 @@ mod watch_tests {
         browser.adopt_scope(2, 7, ("root", true, &["stale".into()]));
         browser.changed("child");
         let ticket = browser.take(now + PERIOD).unwrap();
-        assert_eq!(ticket.cached_scope, Some((true, vec!["child".into()])));
+        assert_eq!(ticket.ids, ["child"]);
+        assert_eq!(
+            browser.scope.as_ref().unwrap().cached_scope,
+            Some((true, vec!["child".into()]))
+        );
     }
     fn shell_detail(
         thread: &str,

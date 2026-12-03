@@ -18,8 +18,6 @@ struct Delivery<E, F> {
     pending: Mutex<Pending<E, F>>,
     closed: AtomicBool,
     ready: tokio::sync::Notify,
-    #[cfg(feature = "frontend-test-support")]
-    observed_attempt: tokio::sync::Notify,
 }
 pub struct BufferedUpdates<E, F> {
     delivery: Arc<Delivery<E, F>>,
@@ -40,8 +38,6 @@ impl<E, F> BufferedUpdates<E, F> {
                 pending: Mutex::new(Pending::default()),
                 closed: AtomicBool::new(false),
                 ready: tokio::sync::Notify::new(),
-                #[cfg(feature = "frontend-test-support")]
-                observed_attempt: tokio::sync::Notify::new(),
             }),
         }
     }
@@ -105,14 +101,6 @@ impl<E, F> BufferedUpdates<E, F> {
         }
         false
     }
-    #[cfg(feature = "frontend-test-support")]
-    pub fn observed_attempt(&self) -> &tokio::sync::Notify {
-        &self.delivery.observed_attempt
-    }
-    #[cfg(feature = "frontend-test-support")]
-    pub fn inspect_pending<R>(&self, inspect: impl FnOnce(&Pending<E, F>) -> R) -> R {
-        inspect(&self.delivery.pending.lock().unwrap())
-    }
     pub fn flush(&self) {
         let mut q = self.delivery.pending.lock().expect("UI delivery lock");
         q.flush(&self.delivery.raw, &self.delivery.closed);
@@ -128,16 +116,6 @@ impl<E: Send, F: Send> UpdateTarget<E, F> for BufferedUpdates<E, F> {
         value: UiUpdate<E, F>,
     ) -> Result<(), std::sync::mpsc::TrySendError<UiUpdate<E, F>>> {
         use std::sync::mpsc::TrySendError;
-        #[cfg(feature = "frontend-test-support")]
-        let _observed_attempt = {
-            struct WakeOnReturn<'a>(&'a tokio::sync::Notify);
-            impl Drop for WakeOnReturn<'_> {
-                fn drop(&mut self) {
-                    self.0.notify_waiters();
-                }
-            }
-            WakeOnReturn(&self.delivery.observed_attempt)
-        };
         if self.closed() {
             return Err(TrySendError::Disconnected(value));
         }
@@ -149,5 +127,252 @@ impl<E: Send, F: Send> UpdateTarget<E, F> for BufferedUpdates<E, F> {
             self.worker,
             value,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{pending_updates::update, ui_update::ThreadDeletionReply};
+    use shellboy_protocol::command_args::ThreadDeleteArgs;
+    type TestUpdate = UiUpdate<(), ()>;
+    fn critical(request_id: u64) -> TestUpdate {
+        UiUpdate::ThreadDeletion {
+            request_id,
+            args: ThreadDeleteArgs {
+                preview_marker: None,
+                thread_id: "t".into(),
+                descendants: false,
+            },
+            execute: true,
+            result: Ok(ThreadDeletionReply::Deleted(vec!["t".into()])),
+        }
+    }
+
+    #[test]
+    fn live_display_pressure_coalesces_without_consuming_critical_delivery_slots() {
+        let (tx, rx) = std::sync::mpsc::sync_channel::<TestUpdate>(1);
+        tx.send(UiUpdate::RecoveryBell).unwrap();
+        let updates = BufferedUpdates::new(tx);
+        for revision in 1..=1000 {
+            assert!(
+                updates
+                    .defer(UiUpdate::LiveWorkObserved {
+                        thread_id: "t".into(),
+                        generation: 1,
+                        revision,
+                        markers: vec![("e".into(), std::time::Instant::now())]
+                    })
+                    .is_none()
+            );
+            assert!(
+                updates
+                    .defer(UiUpdate::LiveWorkPreview {
+                        thread_id: "t".into(),
+                        generation: 1,
+                        revision,
+                        execution_id: "e".into(),
+                        result: Ok(crate::selected_preview::LiveOutputPreview {
+                            stdout: revision.to_string(),
+                            stderr: String::new(),
+                            decode_uncertain: false,
+                            skipped: false,
+                            complete: false
+                        })
+                    })
+                    .is_none()
+            );
+        }
+        assert!(updates.main_ready());
+        rx.recv().unwrap();
+        updates.flush_pending();
+        assert!(matches!(
+            rx.recv().unwrap(),
+            UiUpdate::LiveWorkObserved { revision: 1000, .. }
+        ));
+        updates.flush_pending();
+        assert!(
+            matches!(rx.recv().unwrap(),UiUpdate::LiveWorkPreview {revision:1000,result:Ok(preview),..} if preview.stdout=="1000")
+        );
+    }
+
+    #[test]
+    fn cloned_main_handle_cannot_consume_the_main_reserve() {
+        let (tx, _rx) = std::sync::mpsc::sync_channel::<TestUpdate>(1);
+        tx.send(UiUpdate::RecoveryBell).unwrap();
+        let main = BufferedUpdates::new(tx);
+        let cloned = main.clone();
+        for n in 0..WORKER_LIMIT {
+            assert!(cloned.defer(critical(n as u64)).is_none());
+        }
+        assert!(cloned.defer(critical(9999)).is_some());
+        for n in WORKER_LIMIT..CRITICAL_LIMIT {
+            assert!(main.defer(critical(n as u64)).is_none());
+        }
+    }
+
+    #[test]
+    fn latest_status_coalesces_but_ordered_results_and_capacity_are_preserved() {
+        let (tx, rx) = std::sync::mpsc::sync_channel::<TestUpdate>(1);
+        tx.send(UiUpdate::RecoveryBell).unwrap();
+        let out = BufferedUpdates::new(tx);
+        for n in 0..1000 {
+            assert!(
+                out.defer(UiUpdate::Status {
+                    thread_id: None,
+                    text: n.to_string()
+                })
+                .is_none()
+            );
+        }
+        for n in 0..CRITICAL_LIMIT {
+            assert!(
+                out.defer(UiUpdate::ThreadDeletion {
+                    request_id: n as u64,
+                    args: ThreadDeleteArgs {
+                        preview_marker: None,
+                        thread_id: "t".into(),
+                        descendants: false
+                    },
+                    execute: true,
+                    result: Ok(ThreadDeletionReply::Deleted(vec!["t".into()]))
+                })
+                .is_none()
+            );
+        }
+        assert!(out.backpressured());
+        let retained = out.defer(UiUpdate::Shutdown);
+        assert!(matches!(retained, Some(UiUpdate::Shutdown)));
+        rx.recv().unwrap();
+        out.flush();
+        assert!(matches!(rx.recv().unwrap(),UiUpdate::Status{text,..} if text=="999"));
+        for n in 0..CRITICAL_LIMIT {
+            out.flush();
+            assert!(
+                matches!(rx.recv().unwrap(),UiUpdate::ThreadDeletion{request_id,..}if request_id==n as u64)
+            );
+        }
+        assert!(!out.pending());
+    }
+
+    #[test]
+    fn ui_disconnect_releases_all_queued_values_and_closes_delivery() {
+        let (tx, rx) = std::sync::mpsc::sync_channel::<TestUpdate>(1);
+        tx.send(UiUpdate::RecoveryBell).unwrap();
+        let out = BufferedUpdates::new(tx);
+        out.defer(UiUpdate::Shutdown);
+        drop(rx);
+        out.flush();
+        assert!(out.closed());
+        assert!(!out.pending());
+    }
+
+    #[tokio::test]
+    async fn worker_completion_cannot_be_followed_by_older_preparing_status() {
+        let (tx, rx) = std::sync::mpsc::sync_channel::<TestUpdate>(1);
+        tx.send(UiUpdate::RecoveryBell).unwrap();
+        let out = BufferedUpdates::new(tx);
+        update(
+            &out,
+            UiUpdate::Status {
+                thread_id: None,
+                text: "preparing".into(),
+            },
+        )
+        .await;
+        let worker = out.worker();
+        let task = tokio::spawn(async move {
+            update(
+                &worker,
+                UiUpdate::Status {
+                    thread_id: None,
+                    text: "completed".into(),
+                },
+            )
+            .await;
+            update(&worker, UiUpdate::Shutdown).await;
+        });
+        task.await.unwrap();
+        assert!(matches!(rx.try_recv().unwrap(), UiUpdate::RecoveryBell));
+        out.flush();
+        assert!(
+            matches!(rx.try_recv().unwrap(), UiUpdate::Status {text,..} if text == "completed")
+        );
+        out.flush();
+        assert!(matches!(rx.try_recv().unwrap(), UiUpdate::Shutdown));
+        assert!(!out.pending());
+    }
+
+    #[tokio::test]
+    async fn full_outbox_retry_never_overtakes_older_critical_results() {
+        let (tx, rx) = std::sync::mpsc::sync_channel::<TestUpdate>(1);
+        tx.send(UiUpdate::RecoveryBell).unwrap();
+        let out = BufferedUpdates::new(tx);
+        for n in 0..CRITICAL_LIMIT {
+            assert!(
+                out.defer(UiUpdate::ThreadDeletion {
+                    request_id: n as u64,
+                    args: ThreadDeleteArgs {
+                        preview_marker: None,
+                        thread_id: "t".into(),
+                        descendants: false
+                    },
+                    execute: true,
+                    result: Ok(ThreadDeletionReply::Deleted(vec!["t".into()])),
+                })
+                .is_none()
+            );
+        }
+        let producer = out.clone();
+        let task = tokio::spawn(async move {
+            update(&producer, UiUpdate::Shutdown).await;
+        });
+        assert!(matches!(rx.try_recv().unwrap(), UiUpdate::RecoveryBell));
+        for n in 0..CRITICAL_LIMIT {
+            out.flush();
+            assert!(
+                matches!(rx.try_recv().unwrap(), UiUpdate::ThreadDeletion {request_id,..} if request_id == n as u64)
+            );
+            tokio::task::yield_now().await;
+        }
+        task.await.unwrap();
+        out.flush();
+        assert!(matches!(rx.try_recv().unwrap(), UiUpdate::Shutdown));
+    }
+
+    #[tokio::test]
+    async fn final_ui_drain_honors_force_without_starting_another_grace() {
+        let (tx, _rx) = std::sync::mpsc::sync_channel::<TestUpdate>(1);
+        tx.send(UiUpdate::RecoveryBell).unwrap();
+        let out = BufferedUpdates::new(tx);
+        out.defer(UiUpdate::Shutdown);
+        let (actions, mut receiver) = crate::action_channel::channel::<()>(1);
+        actions.try_send(UiAction::ForceQuit).unwrap();
+        assert!(out.drain(&mut receiver).await);
+        assert!(out.pending()); // An explicit forced exit may abandon undelivered UI values.
+    }
+
+    #[tokio::test]
+    async fn worker_enqueue_wakes_an_idle_select_with_flush_initially_disabled() {
+        let (tx, rx) = std::sync::mpsc::sync_channel::<TestUpdate>(1);
+        tx.send(UiUpdate::RecoveryBell).unwrap();
+        let out = BufferedUpdates::new(tx);
+        let worker = out.worker();
+        let (entered, waiting) = tokio::sync::oneshot::channel();
+        let bridge = tokio::spawn(async move {
+            let pending = out.pending();
+            assert!(!pending);
+            entered.send(()).unwrap();
+            out.notified().await;
+            out.flush();
+        });
+        waiting.await.unwrap();
+        // The raw queue is still full, so the worker must use the empty outbox.
+        update(&worker, UiUpdate::Shutdown).await;
+        assert!(worker.pending());
+        assert!(matches!(rx.try_recv().unwrap(), UiUpdate::RecoveryBell));
+        bridge.await.unwrap();
+        assert!(matches!(rx.try_recv().unwrap(), UiUpdate::Shutdown));
+        assert!(!worker.pending());
     }
 }

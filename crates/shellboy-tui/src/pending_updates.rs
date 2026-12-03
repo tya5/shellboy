@@ -17,7 +17,7 @@ struct Item<E, F> {
     sequence: u64,
     value: UiUpdate<E, F>,
 }
-pub struct Pending<E, F> {
+pub(crate) struct Pending<E, F> {
     sequence: u64,
     critical: VecDeque<Item<E, F>>,
     latest: BTreeMap<String, Item<E, F>>,
@@ -34,9 +34,6 @@ impl<E, F> Default for Pending<E, F> {
 impl<E, F> Pending<E, F> {
     pub fn critical_len(&self) -> usize {
         self.critical.len()
-    }
-    pub fn latest_values(&self) -> impl ExactSizeIterator<Item = &UiUpdate<E, F>> {
-        self.latest.values().map(|item| &item.value)
     }
     pub fn is_empty(&self) -> bool {
         self.critical.is_empty() && self.latest.is_empty()
