@@ -1420,7 +1420,7 @@ mod context_bar_tests {
             "^159K/200K v-"
         );
         use ratatui::style::Color;
-        let view = crate::ui::ThreadView::new(&crate::config::Config::default(), "/".into());
+        let view = crate::ui::new_thread_view(&crate::config::Config::default(), "/".into());
         let rich = crate::ui::theme::Palette::from_capabilities(
             shellboy_protocol::startup::PaletteMode::Dark,
             false,
@@ -1449,7 +1449,8 @@ mod terminal_time_tests {
     use shellboy_protocol::activity::ActivityPhase;
     #[test]
     fn ended_footer_uses_saved_date_only_for_terminal_phases() {
-        let mut view = ThreadView::new(&Config::default(), std::path::PathBuf::from("/"));
+        let mut view =
+            crate::ui::new_thread_view(&Config::default(), std::path::PathBuf::from("/"));
         let at = chrono::DateTime::parse_from_rfc3339("2020-01-02T03:04:00Z").unwrap();
         for phase in [
             ActivityPhase::Completed,
@@ -1506,7 +1507,7 @@ mod context_wait_footer_tests {
     fn footer_shows_saved_boundary_owner_and_removes_it_on_fresh_empty_snapshot() {
         let mut config = crate::config::Config::default();
         config.ui.language = shellboy_protocol::startup::UiLanguage::Ja;
-        let mut view = crate::ui::view::ThreadView::new(&config, std::path::PathBuf::from("/"));
+        let mut view = crate::ui::new_thread_view(&config, std::path::PathBuf::from("/"));
         let reason = shellboy_protocol::history_reply::RunWaitReason {
             kind: "context_edit_boundary".into(),
             operation_id: "fixture".into(),

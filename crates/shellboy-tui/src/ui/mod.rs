@@ -132,6 +132,16 @@ use shellboy_tui::ui_action::{
     ClipboardPastePin, CommandSubmission, DraftRecoveryTarget, ManagementFollow,
 };
 
+fn new_thread_view(config: &Config, cwd: PathBuf) -> ThreadView {
+    ThreadView::new(
+        cwd,
+        config.ui.language,
+        theme::Palette::from_capabilities(config.ui.palette, false, true),
+        config.shell.describe_calls,
+        crate::tui_host::model_defaults(config),
+    )
+}
+
 #[derive(Clone, Debug)]
 pub struct PendingSend {
     cleared_draft: Option<DraftSnapshot>,
@@ -587,7 +597,7 @@ impl UiState {
         terminal_newline_keys: Option<Vec<String>>,
     ) -> Self {
         let palette = crate::tui_host::detect_palette(config.ui.palette);
-        let mut view = ThreadView::new(config, cwd.clone());
+        let mut view = new_thread_view(config, cwd.clone());
         view.palette = palette;
         let active = view.draft.draft_id.clone();
         let initialized = cwd.is_absolute();
@@ -2448,7 +2458,7 @@ impl UiState {
                     return;
                 }
                 let previous = self.view();
-                let mut view = ThreadView::new(&self.config, previous.cwd.clone());
+                let mut view = new_thread_view(&self.config, previous.cwd.clone());
                 view.selection_revision = selection_revision;
                 view.palette = self.palette;
                 view.connection = previous.connection.clone();
@@ -3179,7 +3189,7 @@ impl UiState {
         {
             key.clone()
         } else {
-            let mut view = ThreadView::new(&self.config, self.startup_cwd.clone());
+            let mut view = new_thread_view(&self.config, self.startup_cwd.clone());
             view.palette = self.palette;
             view.thread_id = Some(thread_id.clone());
             view.draft_restore_pending = true;
@@ -3226,7 +3236,7 @@ impl UiState {
         }
         self.active_view_mut().cancel_navigation();
         let mut actions = self.persist_active();
-        let mut view = ThreadView::new(&self.config, self.startup_cwd.clone());
+        let mut view = new_thread_view(&self.config, self.startup_cwd.clone());
         view.palette = self.palette;
         let key = view.draft.draft_id.clone();
         self.views.insert(key.clone(), view);
@@ -9268,7 +9278,7 @@ mod band_extent_tests {
                 shellboy_protocol::startup::PaletteMode::Dark,
                 shellboy_protocol::startup::PaletteMode::Light,
             ] {
-                let mut view = ThreadView::new(&Config::default(), PathBuf::from("/fixture"));
+                let mut view = new_thread_view(&Config::default(), PathBuf::from("/fixture"));
                 view.palette = theme::Palette::from_capabilities(mode, false, true);
                 *view.nodes_mut_for_test() = vec![
                     UiNode {

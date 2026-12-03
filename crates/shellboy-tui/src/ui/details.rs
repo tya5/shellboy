@@ -3723,7 +3723,8 @@ mod description_context_tests {
             BlockKind, NodePresentation, PresentationBlock, PresentationKind, ToolPresentation,
         };
 
-        let mut view = ThreadView::new(&crate::config::Config::default(), std::env::temp_dir());
+        let mut view =
+            crate::ui::new_thread_view(&crate::config::Config::default(), std::env::temp_dir());
         view.describe_calls = true;
         let tool = ToolPresentation {
             group_id: Some("group".into()),
@@ -3771,7 +3772,8 @@ mod description_context_tests {
         use shellboy_tui::presentation::{
             BlockKind, NodePresentation, PresentationBlock, PresentationKind, ToolPresentation,
         };
-        let mut view = ThreadView::new(&crate::config::Config::default(), std::env::temp_dir());
+        let mut view =
+            crate::ui::new_thread_view(&crate::config::Config::default(), std::env::temp_dir());
         *view.nodes_mut_for_test() = vec![super::super::UiNode {
             node_id: "shared".into(),
             role: "assistant".into(),
