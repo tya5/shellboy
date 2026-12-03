@@ -36,3 +36,10 @@ pub fn window_side() -> u32 {
 pub fn is_false(value: &bool) -> bool {
     !*value
 }
+
+pub(crate) fn is_true(value: &bool) -> bool {
+    *value
+}
+pub fn default_true() -> bool {
+    true
+}
