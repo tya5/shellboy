@@ -20,20 +20,21 @@ impl Control {
         Instant::now() + Duration::from_millis(millis)
     }
 
-    pub(super) async fn docs_move_notice(
+    pub(super) async fn config_move_notices(
         &self,
         disconnected: CancellationToken,
-    ) -> Option<crate::docs::registry::MoveNotice> {
+    ) -> [Option<crate::config::retired::MoveNotice>; 2] {
         let config = self.store.config.clone();
-        config.docs_move.as_ref()?;
+        if config.docs_move.is_none() && config.instructions_move.is_none() {
+            return [None, None];
+        }
         self.attachments
             .control_files()
             .execute(self.config_deadline(), disconnected, move || {
-                Ok(crate::config_edit::docs_move_notice(&config))
+                Ok(crate::config_edit::move_notices(&config))
             })
             .await
-            .ok()
-            .flatten()
+            .unwrap_or_default()
     }
 
     pub(super) async fn config_get(

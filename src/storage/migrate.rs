@@ -448,6 +448,11 @@ pub(super) const MIGRATIONS: &[Migration] = &[
         sql: include_str!("../../migrations/next_docs_registry.sql"),
         foreign_keys: Some(Impact::Tables(&["docs_source", "docs_source_move"])),
     },
+    Migration {
+        version: 86,
+        sql: include_str!("../../migrations/next_instructions_move.sql"),
+        foreign_keys: Some(Impact::Tables(&["instruction_layer", "instruction_move"])),
+    },
 ];
 
 pub(super) fn run(

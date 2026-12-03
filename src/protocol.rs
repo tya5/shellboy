@@ -2333,7 +2333,8 @@ record!(StartupEmbeddingConnection {
     field_state: std::collections::BTreeMap<String, ConfigFieldState>,
 });
 record!(ConfigGetResult {
-    #[serde(default, skip_serializing_if = "Option::is_none")] docs_source_move: Option<crate::docs::registry::MoveNotice>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] docs_source_move: Option<crate::config::retired::MoveNotice>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] extra_instructions_move: Option<crate::config::retired::MoveNotice>,
     config_path: Option<std::path::PathBuf>,
     loaded: ConfigLoadedView,
     file: ConfigFileView,

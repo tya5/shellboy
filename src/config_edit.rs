@@ -96,7 +96,8 @@ fn fields(config: &Config) -> BTreeMap<String, Leaf> {
         stored_keys: _,
         live_connections: _,
         data_dir,
-        extra_instructions,
+        extra_instructions: _,
+        instructions_move: _,
         default_connection,
         default_model,
         connections,
@@ -116,7 +117,6 @@ fn fields(config: &Config) -> BTreeMap<String, Leaf> {
     } = config;
     let mut out = Fields::default();
     out.plain(&["data_dir"], data_dir);
-    out.plain(&["extra_instructions"], extra_instructions);
     out.plain(&["default_connection"], default_connection);
     out.plain(&["default_model"], default_model);
     if connections.is_empty() {
@@ -440,24 +440,61 @@ pub(crate) fn parse_file(bytes: &[u8], path: &Path) -> Result<Config, String> {
     Ok(config)
 }
 
-pub(crate) fn docs_move_notice(startup: &Config) -> Option<crate::docs::registry::MoveNotice> {
-    let receipt = startup.docs_move.as_ref()?;
-    let path = &startup.source.as_ref()?.path;
-    match read_state(path) {
-        Ok(state) => move_notice_from_snapshot(startup, path, &state.bytes),
-        Err(error) if error.code == ErrorCode::InputLimit => receipt.not_applied_notice(path),
-        Err(_) => None,
+pub(crate) fn move_notices(startup: &Config) -> [Option<crate::config::retired::MoveNotice>; 2] {
+    let Some(source) = &startup.source else {
+        return [None, None];
+    };
+    match read_state(&source.path) {
+        Ok(state) => move_notices_from_snapshot(startup, &source.path, &state.bytes),
+        Err(error) if error.code == ErrorCode::InputLimit => unapplied_moves(startup, &source.path),
+        Err(_) => [None, None],
     }
 }
 
-fn move_notice_from_snapshot(
+pub(crate) const MOVE_FIELDS: [&str; 2] = ["docs_source_move", "extra_instructions_move"];
+
+fn unapplied_moves(
+    startup: &Config,
+    path: &Path,
+) -> [Option<crate::config::retired::MoveNotice>; 2] {
+    [
+        startup
+            .docs_move
+            .as_ref()
+            .and_then(|receipt| receipt.not_applied_notice("docs.sources", path)),
+        startup
+            .instructions_move
+            .as_ref()
+            .and_then(|receipt| receipt.not_applied_notice("extra_instructions", path)),
+    ]
+}
+
+fn move_notices_from_snapshot(
     startup: &Config,
     path: &Path,
     bytes: &[u8],
-) -> Option<crate::docs::registry::MoveNotice> {
-    let receipt = startup.docs_move.as_ref()?;
-    let snapshot: toml::Table = toml::from_str(std::str::from_utf8(bytes).ok()?).ok()?;
-    receipt.notice(path, snapshot.get("docs")?.get("sources")?)
+) -> [Option<crate::config::retired::MoveNotice>; 2] {
+    let Some(snapshot) = std::str::from_utf8(bytes)
+        .ok()
+        .and_then(|text| toml::from_str::<toml::Table>(text).ok())
+    else {
+        return [None, None];
+    };
+    let docs = || {
+        startup.docs_move.as_ref()?.notice(
+            "docs.sources",
+            path,
+            snapshot.get("docs")?.get("sources")?,
+        )
+    };
+    let instructions = || {
+        startup.instructions_move.as_ref()?.notice(
+            "extra_instructions",
+            path,
+            snapshot.get("extra_instructions")?,
+        )
+    };
+    [docs(), instructions()]
 }
 
 /// The `config.get` result. Blocking; `loaded` is what the owner parsed at startup.
@@ -466,13 +503,16 @@ pub fn read(startup: &Config) -> Result<Value, ApiError> {
     let source = loaded.source.as_ref().ok_or_else(no_source)?;
     let state = read_state(&source.path).map_err(|mut error| {
         if error.code == ErrorCode::InputLimit
-            && let Some(notice) = startup
-                .docs_move
-                .as_ref()
-                .and_then(|receipt| receipt.not_applied_notice(&source.path))
             && let Some(details) = &mut error.details
         {
-            details["docs_source_move"] = json!(notice);
+            for (field, notice) in MOVE_FIELDS
+                .into_iter()
+                .zip(unapplied_moves(startup, &source.path))
+            {
+                if let Some(notice) = notice {
+                    details[field] = json!(notice);
+                }
+            }
         }
         error
     })?;
@@ -551,9 +591,12 @@ pub fn read(startup: &Config) -> Result<Value, ApiError> {
         Err(message) => (Value::Null, Vec::new(), json!(message)),
     };
     let file_sources = parsed.as_ref().map_or(Value::Null, key_sources);
+    let [docs_move, instructions_move] =
+        move_notices_from_snapshot(startup, &source.path, &state.bytes);
     Ok(json!({
         "config_path": source.path,
-        "docs_source_move": move_notice_from_snapshot(startup, &source.path, &state.bytes),
+        "docs_source_move": docs_move,
+        "extra_instructions_move": instructions_move,
         "loaded": {
             "present": source.present,
             "content_hash": loaded_hash,
@@ -927,7 +970,6 @@ fn stage_live(owner: &Config, edits: &[ParsedEdit<'_>], path: &Path) -> Result<C
     struct Live<'a> {
         default_connection: &'a Option<String>,
         default_model: &'a Option<String>,
-        extra_instructions: &'a [PathBuf],
         connections: &'a BTreeMap<String, Connection>,
     }
     let staging_error = || {
@@ -939,7 +981,6 @@ fn stage_live(owner: &Config, edits: &[ParsedEdit<'_>], path: &Path) -> Result<C
     let mut doc: DocumentMut = toml::to_string(&Live {
         default_connection: &owner.default_connection,
         default_model: &owner.default_model,
-        extra_instructions: &owner.extra_instructions,
         connections: &owner.connections,
     })
     .map_err(|_| staging_error())?
@@ -973,7 +1014,6 @@ fn applies_at(name: &str) -> ConfigAppliesAt {
     use ConfigAppliesAt::*;
     match name {
         "default_connection" | "default_model" => Creation,
-        "extra_instructions" => NextTurn,
         "connections" => NextRun,
         _ if name.starts_with("connections.") => NextRun,
         _ => Start,
@@ -1495,6 +1535,15 @@ fn parse_edits(changes: &[ConfigChange]) -> Result<Vec<ParsedEdit<'_>>, ApiError
                 return Err(change_error(
                     index,
                     "Use shellboy docs source commands to change Docs registrations",
+                ));
+            }
+            if path
+                .first()
+                .is_some_and(|part| part == "extra_instructions")
+            {
+                return Err(change_error(
+                    index,
+                    "Use shellboy layer commands to change instructions",
                 ));
             }
             Ok(ParsedEdit {

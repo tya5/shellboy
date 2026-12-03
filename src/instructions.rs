@@ -1,4 +1,6 @@
 //! Turn-scoped AGENTS.md snapshots using bounded control-file workers.
+pub(crate) mod move_legacy;
+
 use crate::{
     config::Config,
     protocol::{ApiError, ErrorCode},
@@ -116,7 +118,8 @@ impl LayerSource {
     }
 }
 
-pub(crate) fn static_layers(paths: &[PathBuf]) -> Vec<Layer> {
+#[cfg(test)]
+fn static_layers(paths: &[PathBuf]) -> Vec<Layer> {
     paths
         .iter()
         .enumerate()
@@ -945,10 +948,5 @@ mod extra_tests {
     #[test]
     fn instruction_layers_require_bounded_absolute_paths() {
         assert!(Config::parse("instruction_layers=[]").is_err());
-        let config = Config {
-            extra_instructions: vec![PathBuf::from("relative.md")],
-            ..Config::default()
-        };
-        assert!(config.validate().is_err());
     }
 }

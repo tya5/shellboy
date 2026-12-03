@@ -163,7 +163,9 @@ pub struct StatusSnapshot {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ipc_admission: Option<IpcAdmissionStatus>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub docs_source_move: Option<crate::docs::registry::MoveNotice>,
+    pub docs_source_move: Option<crate::config::retired::MoveNotice>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extra_instructions_move: Option<crate::config::retired::MoveNotice>,
     #[serde(default, flatten)]
     pub additional_properties: std::collections::BTreeMap<String, Value>,
 }
@@ -893,6 +895,7 @@ pub fn snapshot(
     Ok(StatusSnapshot {
         ipc_admission: None,
         docs_source_move: None,
+        extra_instructions_move: None,
         activity_counts: if args.thread_id.is_none() && args.run_id.is_none() {
             Some(ActivityCounts::read(db)?)
         } else {

@@ -199,9 +199,9 @@ or remove temporary guidance, ask first and use the
 [layer commands](cli-reference.md#manage-instructions-for-future-turns).
 `changed_by` records who made the change; it does not verify user consent.
 
-For an ordered list configured by the environment, ask before changing
-`extra_instructions` through hash-checked `config set`; `layer` cannot edit it
-or AGENTS.md. Changes take effect on a fresh Turn, not on a retry or continuation
+Use global layers for guidance shared across Threads. Legacy
+`extra_instructions` paths move into the leading global layers on upgrade.
+Use `layer` to change them, not `config set`. Changes take effect on a fresh Turn, not on a retry or continuation
 of an already prepared Turn. To investigate what actually went into an attempt,
 use [saved request inspection](cli-reference.md#inspect-a-saved-attempt-without-sending-it),
 not the live `layer list` view.

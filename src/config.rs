@@ -1,5 +1,8 @@
 //! Strict v1 configuration. File loading is blocking and must run before the UI
 //! event loop or on a bounded file worker, never on the UI main thread.
+#[doc(hidden)]
+pub mod retired;
+
 use crate::shared::startup::{MotionMode, UiLanguage};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -51,7 +54,12 @@ pub struct Config {
     #[serde(skip)]
     pub live_connections: LiveConnections,
     pub data_dir: Option<PathBuf>,
-    pub extra_instructions: Vec<PathBuf>,
+    #[doc(hidden)]
+    #[serde(skip_serializing)]
+    pub extra_instructions: Option<toml::Value>,
+    #[doc(hidden)]
+    #[serde(skip)]
+    pub instructions_move: Option<crate::config::retired::MoveReceipt>,
     pub default_connection: Option<String>,
     pub default_model: Option<String>,
     pub connections: BTreeMap<String, Connection>,
@@ -70,7 +78,7 @@ pub struct Config {
     pub docs: crate::docs::registry::RetiredDocs,
     #[serde(skip)]
     #[doc(hidden)]
-    pub docs_move: Option<crate::docs::registry::MoveReceipt>,
+    pub docs_move: Option<crate::config::retired::MoveReceipt>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -677,7 +685,6 @@ impl Config {
         current.connections = generation.connections.clone();
         current.default_connection = generation.default_connection.clone();
         current.default_model = generation.default_model.clone();
-        current.extra_instructions = generation.extra_instructions.clone();
         current
     }
 

@@ -655,7 +655,7 @@ async fn turn_instructions(
         return CapturedHead::decode(body, &hash, size.is_some()).map(Some);
     }
     let thread = snapshot.thread.clone();
-    let (mut global, components) = control
+    let (global, components) = control
         .store
         .database
         .call(move |db| {
@@ -666,16 +666,13 @@ async fn turn_instructions(
         })
         .await
         .map_err(storage_error)?;
-    let mut extra =
-        crate::instructions::static_layers(&control.store.config.current().extra_instructions);
-    extra.append(&mut global);
     let (head, warnings) = control
         .store
         .instructions
         .prepare_head(
             snapshot.cwd.clone(),
             snapshot.agents.clone(),
-            extra,
+            global,
             components,
             request::CORE_PREAMBLE,
         )

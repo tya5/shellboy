@@ -31,7 +31,7 @@ fn missing() -> ApiError {
 }
 
 pub(super) fn scoped_layers(db: &Connection, thread: Option<&str>) -> rusqlite::Result<Vec<Layer>> {
-    let mut stmt = db.prepare("SELECT id,owner,layer_order,source_json,registration_id FROM instruction_layer WHERE thread_id IS ?1 ORDER BY layer_order,id,owner")?;
+    let mut stmt = db.prepare("SELECT id,owner,layer_order,source_json,registration_id FROM instruction_layer WHERE thread_id IS ?1 ORDER BY moved_prefix DESC,layer_order,id,owner")?;
     stmt.query_map([thread], read_layer)?.collect()
 }
 
@@ -91,25 +91,25 @@ fn observed(layer: &Layer, thread: Option<&str>, readonly: bool) -> Value {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Stage {
-    Configured,
+    Moved,
     Global,
     Project,
     Thread,
 }
 
 impl Stage {
-    const ORDER: [Self; 4] = [Self::Configured, Self::Global, Self::Project, Self::Thread];
+    const ORDER: [Self; 4] = [Self::Moved, Self::Global, Self::Project, Self::Thread];
 
     fn scope(self, exact: Option<&str>) -> Option<&str> {
         match self {
-            Self::Configured | Self::Global => None,
+            Self::Moved | Self::Global => None,
             Self::Project | Self::Thread => exact,
         }
     }
 
     fn cursor_tag(self) -> u8 {
         match self {
-            Self::Configured => 0,
+            Self::Moved => 0,
             Self::Global => 1,
             Self::Project => 2,
             Self::Thread => 3,
@@ -118,20 +118,12 @@ impl Stage {
 
     fn stages(exact: Option<&str>) -> impl Iterator<Item = Self> {
         Self::ORDER.into_iter().filter(move |stage| {
-            matches!(stage, Self::Configured | Self::Global) || stage.scope(exact).is_some()
+            matches!(stage, Self::Moved | Self::Global) || stage.scope(exact).is_some()
         })
     }
 
     fn observe(self, layer: &Layer, exact: Option<&str>) -> Value {
-        let mut value = observed(
-            layer,
-            self.scope(exact),
-            matches!(self, Self::Configured | Self::Project),
-        );
-        if self == Self::Configured {
-            value["scope"] = json!("static");
-        }
-        value
+        observed(layer, self.scope(exact), self == Self::Project)
     }
 }
 
@@ -280,8 +272,6 @@ impl Control {
                 Ok::<_, ApiError>((stage, order, id, owner))
             })
             .transpose()?;
-        let static_layers =
-            crate::instructions::static_layers(&self.store.config.current().extra_instructions);
         let exact = args.thread_id;
         let limit = args.limit as usize;
         let rows = self
@@ -289,15 +279,7 @@ impl Control {
             .database
             .call({
                 let exact = exact.clone();
-                move |db| {
-                    Ok(layer_page(
-                        db,
-                        exact.as_deref(),
-                        static_layers,
-                        anchor.as_ref(),
-                        limit + 1,
-                    ))
-                }
+                move |db| Ok(layer_page(db, exact.as_deref(), anchor.as_ref(), limit + 1))
             })
             .await
             .map_err(crate::app::storage_error)??;
@@ -343,7 +325,6 @@ impl Control {
 fn layer_page(
     db: &Connection,
     exact: Option<&str>,
-    configured: Vec<Layer>,
     anchor: Option<&Anchor>,
     fetch: usize,
 ) -> Result<Vec<(Stage, Layer)>, ApiError> {
@@ -360,14 +341,6 @@ fn layer_page(
             break;
         }
         match stage {
-            Stage::Configured => page.extend(
-                configured
-                    .iter()
-                    .filter(|layer| after.is_none_or(|key| layer.order > key.1))
-                    .take(left)
-                    .cloned()
-                    .map(|layer| (stage, layer)),
-            ),
             Stage::Project => {
                 if after.is_none()
                     && let Some(layer) = project.as_ref()
@@ -375,14 +348,17 @@ fn layer_page(
                     page.push((stage, layer.clone()));
                 }
             }
-            Stage::Global | Stage::Thread => {
+            Stage::Moved | Stage::Global | Stage::Thread => {
                 let thread = stage.scope(exact);
                 let (order, id, owner) = after.map_or((i64::MIN, "", ""), |key| {
                     (key.1, key.2.as_str(), key.3.as_str())
                 });
-                let mut stmt = db.prepare_cached("SELECT id,owner,layer_order,source_json,registration_id FROM instruction_layer WHERE thread_id IS ?1 AND (layer_order,id,owner)>(?2,?3,?4) ORDER BY layer_order,id,owner LIMIT ?5").map_err(storage_failure)?;
+                let mut stmt = db.prepare_cached("SELECT id,owner,layer_order,source_json,registration_id FROM instruction_layer WHERE thread_id IS ?1 AND moved_prefix=?2 AND (layer_order,id,owner)>(?3,?4,?5) ORDER BY layer_order,id,owner LIMIT ?6").map_err(storage_failure)?;
                 for row in stmt
-                    .query_map(params![thread, order, id, owner, left as i64], read_layer)
+                    .query_map(
+                        params![thread, stage == Stage::Moved, order, id, owner, left as i64],
+                        read_layer,
+                    )
                     .map_err(storage_failure)?
                 {
                     page.push((stage, row.map_err(storage_failure)?));

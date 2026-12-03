@@ -1310,8 +1310,13 @@ impl Control {
                     {
                         let mut effects = self.store.execute(request, origin).await?;
                         effects.result["ipc_admission"] = json!(self.ipc_refusals.snapshot());
-                        if let Some(notice) = self.docs_move_notice(disconnected).await {
-                            effects.result["docs_source_move"] = json!(notice);
+                        for (field, notice) in crate::config_edit::MOVE_FIELDS
+                            .into_iter()
+                            .zip(self.config_move_notices(disconnected).await)
+                        {
+                            if let Some(notice) = notice {
+                                effects.result[field] = json!(notice);
+                            }
                         }
                         Ok(effects)
                     }
