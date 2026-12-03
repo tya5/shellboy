@@ -546,7 +546,7 @@ mod tests {
         let (rpc, requests) = tokio::sync::mpsc::channel(8);
         let server = crate::ipc::LocalServer::bind(&owner, rpc).await.unwrap();
         tokio::spawn(control.clone().serve(requests));
-        let pending = super::native_page::read_queue(&control, "thread")
+        let pending = crate::tui_native_page::read_queue(&control, "thread")
             .await
             .unwrap();
         assert_eq!(
@@ -636,7 +636,7 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(listed.len(), 2);
-        let pending = super::native_page::read_queue(&control, "thread")
+        let pending = crate::tui_native_page::read_queue(&control, "thread")
             .await
             .unwrap();
         assert_eq!(pending.total, 0);

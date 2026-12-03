@@ -142,13 +142,13 @@ pub(super) struct HistoryInfo {
 const PAGE_NODES: u32 = 50;
 
 /// Where a window is anchored: the path's end, one exact ordinal, or a node.
-pub(super) enum Anchor {
+pub(crate) enum Anchor {
     Tail,
     Ordinal(u64),
     Node(String),
 }
 
-pub(super) fn window_args(
+pub(crate) fn window_args(
     thread: &str,
     anchor: Anchor,
     before: u32,
@@ -231,7 +231,7 @@ async fn project_page(
         observation,
         nodes,
     } = window;
-    let pending = super::native_page::queue(owner, thread, &observation.pending, known).await?;
+    let pending = Native::read_pending_queue(*owner, thread, &observation.pending, known).await?;
     let first = nodes
         .first()
         .map_or(0, |node| node.source.selection.ordinal);

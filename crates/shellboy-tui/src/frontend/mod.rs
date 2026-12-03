@@ -30,7 +30,7 @@ mod compaction_markers;
 #[cfg(test)]
 use crate::thread_header as header;
 mod draft_saver;
-mod history_reader;
+pub(crate) mod history_reader;
 use crate::tui_host::{management_request, presentation_work};
 use crate::tui_terminal::Native;
 use shellboy_tui::host::{ComposeReceipt, DrainStage, Host, SendMilestone};
@@ -42,7 +42,6 @@ mod message_metadata;
 mod message_queue;
 #[cfg(test)]
 mod native_history;
-mod native_page;
 mod preview_reads;
 pub(crate) mod receipt_delivery;
 mod received;
