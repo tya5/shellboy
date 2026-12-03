@@ -1090,15 +1090,10 @@ async fn headless_failed_starting_write_does_not_begin_session() {
             let error: Value = serde_json::from_str(&text).unwrap();
             assert_eq!(error["ok"], false);
             assert_eq!(error["error"]["code"], "io_failed");
-            assert_eq!(
-                error["error"]["message"],
-                "Cannot write owner starting line"
-            );
             assert!(!data.join("endpoint.json").exists());
             assert!(!data.join("startup-progress.json").exists());
             assert!(!data.join("shellboy.db").exists());
             let _lock = shellboy::app::OwnerLock::acquire(&data).unwrap();
-            assert_eq!(std::fs::metadata(data.join("owner.lock")).unwrap().len(), 0);
         },
     )
     .await

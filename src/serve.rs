@@ -498,6 +498,47 @@ fn spawn_owner(
 }
 
 #[cfg(test)]
+mod lifecycle_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn failed_ready_write_removes_bound_endpoint_and_releases_owner_lock() {
+        crate::test_watchdog::watchdog("failed Ready output releases the bound owner", async {
+            let root = tempfile::tempdir().unwrap();
+            let config = root.path().join("config.toml");
+            std::fs::write(&config, "").unwrap();
+            let data = root.path().join("data");
+            let prepared = owner_session::initialize_headless(
+                Some(config),
+                data.clone(),
+                CancellationToken::new(),
+                |_, _| Ok(()),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            let endpoint = data.join("endpoint.json");
+            let error = run_prepared(prepared, std::future::pending(), |event| {
+                assert_eq!(event["event"], "ready");
+                assert!(
+                    endpoint.is_file(),
+                    "the endpoint must be published before Ready"
+                );
+                assert!(crate::app::OwnerLock::acquire(&data).is_err());
+                false
+            })
+            .await
+            .unwrap_err();
+            assert_eq!(error.code, ErrorCode::IoFailed);
+            assert!(!endpoint.exists());
+            let _lock = crate::app::OwnerLock::acquire(&data).unwrap();
+        })
+        .await
+        .unwrap();
+    }
+}
+
+#[cfg(test)]
 mod attach_deadline_tests {
     use super::{ATTACH_READY_TIMEOUT, wait_for_owner};
     use crate::protocol::ErrorCode;
