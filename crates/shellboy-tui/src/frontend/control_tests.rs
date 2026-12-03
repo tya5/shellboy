@@ -3143,8 +3143,8 @@ async fn pinned_history_navigation_keeps_a_required_window_after_a_newer_read() 
 
 #[tokio::test]
 async fn external_refresh_failure_keeps_exact_accepted_result_and_reports_failure() {
-    use super::inspection_external::{self, CompletionOutcome};
-    use crate::ui::observation_notice::ObservationKind;
+    use shellboy_tui::inspection_external::{self, CompletionOutcome};
+    use shellboy_tui::observation_notice::ObservationKind;
     let kind = ObservationKind::StandaloneClient;
     let first = inspection_external::request_identity("thread:a", &"same request", 1).unwrap();
     let mut slot = None;

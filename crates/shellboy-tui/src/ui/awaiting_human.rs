@@ -1,11 +1,11 @@
 //! Pending replies for the active Thread, separated by the existing person/model marks.
-use super::region::{RegionHit, RegionLayout, RegionRow};
 use super::*;
 use crate::client_operation::ClientOperation;
 use crate::shared::startup::UiLanguage;
 use crate::ui::text_width::glyphs;
 use ratatui::style::Style;
 use shellboy_tui::queue_model::ReplyTarget;
+use shellboy_tui::region::{RegionHit, RegionLayout, RegionRow};
 use shellboy_tui::ui_action::UiAction;
 
 fn rows(view: &ThreadView) -> &[ReplyTarget] {
@@ -59,13 +59,13 @@ pub(super) fn draw(frame: &mut Frame<'_>, area: Rect, view: &ThreadView, languag
         };
         title.push_str(&format!("{}{suffix}", glyphs::separator()));
     }
-    let mut lines = super::region::heading_lines(
+    let mut lines = shellboy_tui::region::heading_lines(
         area,
-        super::region::heading(area.width, &title, view.palette, false),
+        shellboy_tui::region::heading(area.width, &title, view.palette, false),
     );
     for (index, row) in rows(view).iter().take(state.visible_rows).enumerate() {
         let selected = state.active && state.selected.as_deref() == Some(&row.message_id);
-        let prefix = super::region::numbered_branch(
+        let prefix = shellboy_tui::region::numbered_branch(
             index + 1 == state.visible_rows && hidden == 0,
             index + 1,
             false,

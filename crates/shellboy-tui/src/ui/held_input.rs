@@ -1,5 +1,4 @@
 //! Saved input presentation. Receipt admission, source loading and I/O stay outside.
-use super::region::{RegionHit, RegionLayout};
 use super::*;
 use crate::client_operation::ClientOperation;
 use crate::shared::startup::UiLanguage;
@@ -9,6 +8,7 @@ use ratatui::style::Modifier;
 use shellboy_protocol::sender::SenderKind;
 use shellboy_tui::presentation::rows::RowKind;
 use shellboy_tui::queue_model::PendingMessage;
+use shellboy_tui::region::{RegionHit, RegionLayout};
 use shellboy_tui::ui_action::UiAction;
 use shellboy_tui::ui_update::ReceiptStatus;
 
@@ -160,16 +160,16 @@ pub(super) fn draw(frame: &mut Frame<'_>, area: Rect, view: &ThreadView, languag
     } else {
         String::new()
     };
-    let heading = super::region::heading(
+    let heading = shellboy_tui::region::heading(
         area.width,
         &format!("{title}{empty}{folded}{suffix}"),
         view.palette,
         false,
     );
-    let mut lines = super::region::heading_lines(area, heading);
+    let mut lines = shellboy_tui::region::heading_lines(area, heading);
     for (index, row) in rows(view).take(state.visible_rows).enumerate() {
         let selected = state.active && state.selected.as_ref() == Some(&row.key());
-        let prefix = super::region::numbered_branch(
+        let prefix = shellboy_tui::region::numbered_branch(
             index + 1 == state.visible_rows && !separate_overflow,
             index + 1,
             false,
@@ -182,7 +182,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, area: Rect, view: &ThreadView, languag
         .0
         .replace(['\n', '\r', '\t'], " ");
         lines.push(
-            super::region::RegionRow {
+            shellboy_tui::region::RegionRow {
                 prefix,
                 label: &row.excerpt(),
                 metadata: &metadata,
