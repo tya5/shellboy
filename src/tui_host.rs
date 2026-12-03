@@ -58,6 +58,35 @@ impl Host for Native {
         management_request(owner, command, cancel).await
     }
 
+    async fn execute_client_operation(
+        operation: Self::ClientOperation,
+        config_path: Option<&std::path::Path>,
+        data_dir: &std::path::Path,
+        cwd: &std::path::Path,
+    ) -> Result<shellboy_tui::host::ClientCompletion, Self::Error> {
+        let completion = crate::tui_client_operations::execute(
+            operation,
+            crate::tui_client_operations::ClientContext {
+                config_path: config_path.map(ToOwned::to_owned),
+                data_dir: data_dir.to_owned(),
+                cwd: cwd.to_owned(),
+            },
+        )
+        .await?;
+        let mut fields = match completion {
+            Value::Object(fields) => fields,
+            _ => return Err(invalid_response()),
+        };
+        fields.remove("protocol_version");
+        let ok = fields.remove("ok").and_then(|value| value.as_bool());
+        let exit_code = fields.remove("exit_code").and_then(|value| value.as_i64());
+        Ok(shellboy_tui::host::ClientCompletion {
+            success: ok != Some(false) && exit_code.is_none_or(|code| code == 0),
+            exit_code,
+            fields,
+        })
+    }
+
     fn client_operation_facts(
         operation: &Self::ClientOperation,
         language: shellboy_protocol::startup::UiLanguage,

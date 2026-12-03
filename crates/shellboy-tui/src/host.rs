@@ -58,6 +58,13 @@ pub struct ManagementFailure<E> {
     pub detail: Option<serde_json::Value>,
 }
 
+/// Standalone completion facts; the CLI response stays in Core.
+pub struct ClientCompletion {
+    pub success: bool,
+    pub exit_code: Option<i64>,
+    pub fields: serde_json::Map<String, serde_json::Value>,
+}
+
 pub trait Host: Sized {
     type ClientOperation;
     type Clipboard: Send + Sync + ?Sized;
@@ -81,6 +88,13 @@ pub trait Host: Sized {
         command: Command,
         cancel: tokio_util::sync::CancellationToken,
     ) -> impl Future<Output = Result<ManagementAdmission<Self::Error>, Self::Error>> + Send;
+
+    fn execute_client_operation(
+        operation: Self::ClientOperation,
+        config_path: Option<&std::path::Path>,
+        data_dir: &std::path::Path,
+        cwd: &std::path::Path,
+    ) -> impl Future<Output = Result<ClientCompletion, Self::Error>> + Send;
 
     fn client_operation_facts(
         operation: &Self::ClientOperation,
