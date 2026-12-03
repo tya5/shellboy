@@ -6712,9 +6712,13 @@ pub(super) fn recovery_lines(
     let mut filter_guidance = None;
     if let Some(facts) = &recovery.content_filter {
         lines.extend(wrap(Line::from(
-            crate::presentation::content_filter::summary(facts, language),
+            shellboy_tui::presentation::content_filter::summary(
+                crate::tui_host::filter_reason(facts),
+                crate::tui_host::filter_verdicts(facts),
+                language,
+            ),
         )));
-        if current && facts.is_content_filter() {
+        if current && crate::tui_host::is_content_filter(facts) {
             filter_guidance = Some(shellboy_tui::presentation::content_filter::compact_actions(
                 language,
             ));

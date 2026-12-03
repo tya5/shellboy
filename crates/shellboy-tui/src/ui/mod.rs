@@ -2784,7 +2784,7 @@ impl UiState {
         if let UiAction::SubmittedCommand { submission, action } = action {
             self.command_outcome(
                 submission.clone(),
-                Err(ApiError::new(
+                Err(crate::tui_host::error(
                     crate::protocol::ErrorCode::IoFailed,
                     i18n::local!(
                         crate::tui_host::language(&self.config),
@@ -2916,7 +2916,7 @@ impl UiState {
                 *request_id,
                 args.clone(),
                 *execute,
-                Err(crate::protocol::ApiError::new(
+                Err(crate::tui_host::error(
                     crate::protocol::ErrorCode::InvalidState,
                     i18n::local!(
                         crate::tui_host::language(&self.config),

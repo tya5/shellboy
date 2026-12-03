@@ -45,6 +45,7 @@ pub(crate) fn form_condition(
 
 impl Host for Native {
     type ClientOperation = crate::client_operation::ClientOperation;
+    type ContentFilterFacts = crate::shared::content_filter::ContentFilterFacts;
     type Config = crate::config::Config;
     type Diagnostics = crate::diagnostics::Diagnostics;
     type Error = ApiError;
@@ -204,6 +205,20 @@ impl Host for Native {
         )
     }
 
+    fn filter_reason(facts: &Self::ContentFilterFacts) -> Option<&serde_json::Value> {
+        crate::presentation::content_filter::reason(facts)
+    }
+
+    fn filter_verdicts(
+        facts: &Self::ContentFilterFacts,
+    ) -> impl Iterator<Item = (&str, Option<&serde_json::Value>)> + Clone {
+        crate::presentation::content_filter::verdicts(facts)
+    }
+
+    fn is_content_filter(facts: &Self::ContentFilterFacts) -> bool {
+        facts.is_content_filter()
+    }
+
     fn error(code: ErrorCode, message: &'static str) -> ApiError {
         ApiError::new(code, message)
     }
@@ -301,6 +316,26 @@ pub(crate) fn record_terminal_width(
     width: Option<u8>,
 ) {
     Native::record_terminal_width(diagnostics, width);
+}
+
+pub(crate) fn filter_reason(
+    facts: &crate::shared::content_filter::ContentFilterFacts,
+) -> Option<&serde_json::Value> {
+    Native::filter_reason(facts)
+}
+
+pub(crate) fn filter_verdicts(
+    facts: &crate::shared::content_filter::ContentFilterFacts,
+) -> impl Iterator<Item = (&str, Option<&serde_json::Value>)> + Clone {
+    Native::filter_verdicts(facts)
+}
+
+pub(crate) fn is_content_filter(facts: &crate::shared::content_filter::ContentFilterFacts) -> bool {
+    Native::is_content_filter(facts)
+}
+
+pub(crate) fn error(code: ErrorCode, message: &'static str) -> ApiError {
+    Native::error(code, message)
 }
 
 pub(crate) fn keyboard(config: &crate::config::Config) -> (&str, &[String]) {
