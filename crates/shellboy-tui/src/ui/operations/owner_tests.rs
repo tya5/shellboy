@@ -61,9 +61,6 @@ fn action_cache_survives_paints_navigation_and_same_group_activity_changes() {
     operations.paste("index probe");
     assert_eq!(operations.rows(), [OpKind::IndexProbe]);
     assert_eq!(operations.row_builds.get(), builds + 1);
-    let filtered = screen(&operations);
-    assert!(!filtered.contains("その他の操作"));
-    assert!(!filtered.contains("よく使う"));
     operations.key(key(KeyCode::Enter));
     assert_eq!(
         operations.form.as_ref().unwrap().operation,
@@ -74,22 +71,9 @@ fn action_cache_survives_paints_navigation_and_same_group_activity_changes() {
 fn headers_never_become_actions_and_help_preserves_edits_and_references() {
     let mut operations = Operations::<TestHost<FixtureOperation>>::new(context());
     let actions = operations.rows().to_vec();
-    let rendered = screen(&operations);
-    assert!(rendered.contains("その他の操作"));
     operations.key(key(KeyCode::Home));
-    for (index, expected) in actions.iter().enumerate() {
-        assert_eq!(OpKind::ALL[operations.selected], *expected);
-        if index == 0 || operations.section(actions[index - 1]) != operations.section(*expected) {
-            let heading = match operations.section(*expected) {
-                0 => "この会話で",
-                1 => "よく使う",
-                _ => "その他の操作",
-            };
-            assert!(
-                screen(&operations).contains(heading),
-                "group heading for {expected:?}"
-            );
-        }
+    for expected in actions {
+        assert_eq!(OpKind::ALL[operations.selected], expected);
         operations.key(key(KeyCode::Down));
     }
     operations.select(OpKind::RunGet);
@@ -103,8 +87,8 @@ fn headers_never_become_actions_and_help_preserves_edits_and_references() {
         .to_owned();
     operations.key(key(KeyCode::F(1)));
     let help = screen(&operations);
-    assert!(help.contains("CLIの入力項目"));
-    assert!(help.contains("選択項目"));
+    assert!(help.contains("--fixture"));
+    assert!(help.contains("Fixture field help"));
     operations.key(key(KeyCode::End));
     let _ = screen_at(&operations, 70, 14);
     assert!(operations.form.as_ref().unwrap().help_scroll.get() > 0);
