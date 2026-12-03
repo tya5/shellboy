@@ -1,7 +1,8 @@
 use super::*;
-use crate::presentation::BlockKind;
-use crate::{app::DataOwner, presentation, ui::UiNode};
+use crate::{app::DataOwner, ui::UiNode};
 use serde_json::json;
+use shellboy_tui::presentation;
+use shellboy_tui::presentation::BlockKind;
 
 /// The native install path: the owner's window readers, then client apply.
 async fn enrich(control: &Control, nodes: &mut [UiNode]) -> Result<(), ApiError> {

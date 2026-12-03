@@ -1,8 +1,6 @@
 //! Render selected compaction facts already read by the owner.
-use crate::{
-    history_node::UiNode,
-    presentation::{PresentationKind, messages::Message},
-};
+use crate::history_node::UiNode;
+use crate::presentation::{PresentationKind, messages::Message};
 use shellboy_protocol::history_reply::HistoryWindowCompaction;
 
 pub fn apply(nodes: &mut [UiNode], markers: &[HistoryWindowCompaction]) {

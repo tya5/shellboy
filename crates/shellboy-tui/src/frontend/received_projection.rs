@@ -1,8 +1,6 @@
 //! Display-only projection and cache witness for saved History nodes.
-use crate::{
-    history_node::UiNode,
-    presentation::{EventClass, PresentationKind},
-};
+use crate::history_node::UiNode;
+use crate::presentation::{EventClass, PresentationKind};
 use shellboy_protocol::startup::UiLanguage;
 
 pub const ROLE: &str = "received_response";

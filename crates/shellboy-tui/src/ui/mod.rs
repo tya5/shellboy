@@ -12,7 +12,6 @@ pub mod actions;
 mod autosave;
 mod update_batch;
 
-use crate::presentation::{NodePresentation, PresentationField};
 use crate::{
     config::Config,
     protocol::{
@@ -23,6 +22,7 @@ use crate::{
 };
 use shellboy_protocol::thread_reply::ThreadDetails;
 use shellboy_protocol::thread_reply::ThreadSummary;
+use shellboy_tui::presentation::{NodePresentation, PresentationField};
 
 pub mod activity;
 use shellboy_tui::bell;
@@ -779,8 +779,8 @@ impl UiState {
                 for block in &node.presentation.blocks {
                     if !matches!(
                         block.kind,
-                        crate::presentation::BlockKind::Prose
-                            | crate::presentation::BlockKind::Reasoning
+                        shellboy_tui::presentation::BlockKind::Prose
+                            | shellboy_tui::presentation::BlockKind::Reasoning
                     ) {
                         continue;
                     }
@@ -6419,13 +6419,13 @@ mod layout_cache_tests {
     fn markdown_width_change_requests_a_worker_rerender() {
         let source = "# Heading\n\nA paragraph with **bold** and `code`.";
         let mut value = node("answer", source);
-        value.presentation = crate::presentation::project(
+        value.presentation = shellboy_tui::presentation::project(
             "assistant",
             &serde_json::json!({"text":source}),
             source,
             0,
         );
-        crate::presentation::render_markdown(&mut value.presentation, 74);
+        shellboy_tui::presentation::render_markdown(&mut value.presentation, 74);
         let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
         ui.select_thread("t".into());
         *ui.view_mut().nodes_mut_for_test() = vec![value];
@@ -6443,13 +6443,13 @@ mod layout_cache_tests {
         let source = format!("# Large\n\n{}", "**bold** repeated text\n\n".repeat(6000));
         let mut value = node("answer", &source);
         value.total_chars = source.chars().count();
-        value.presentation = crate::presentation::project(
+        value.presentation = shellboy_tui::presentation::project(
             "assistant",
             &serde_json::json!({"text":source}),
             &source,
             0,
         );
-        crate::presentation::render_markdown(&mut value.presentation, 76);
+        shellboy_tui::presentation::render_markdown(&mut value.presentation, 76);
         assert!(value.presentation.blocks.iter().any(|block| {
             block
                 .rendered
@@ -6506,13 +6506,13 @@ mod layout_cache_tests {
         let source = "First **paragraph** with an interior anchor.";
         let mut value = node("answer", source);
         value.total_chars = source.len();
-        value.presentation = crate::presentation::project(
+        value.presentation = shellboy_tui::presentation::project(
             "assistant",
             &serde_json::json!({"text":source}),
             source,
             0,
         );
-        crate::presentation::render_markdown(&mut value.presentation, 76);
+        shellboy_tui::presentation::render_markdown(&mut value.presentation, 76);
         let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
         ui.select_thread("t".into());
         *ui.view_mut().nodes_mut_for_test() = vec![value.clone()];
@@ -6578,9 +6578,13 @@ mod layout_cache_tests {
             let mut value = node("answer", &source[start..end]);
             value.base_char_offset = start;
             value.total_chars = source.len();
-            value.presentation =
-                crate::presentation::project("assistant_response", &payload, &value.text, start);
-            crate::presentation::render_markdown(&mut value.presentation, 76);
+            value.presentation = shellboy_tui::presentation::project(
+                "assistant_response",
+                &payload,
+                &value.text,
+                start,
+            );
+            shellboy_tui::presentation::render_markdown(&mut value.presentation, 76);
             value
         };
         let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
@@ -7360,7 +7364,7 @@ mod layout_cache_tests {
     }
     #[test]
     fn render_units_reuse_grouped_history_and_keep_links_sources_and_budget_identical() {
-        use crate::presentation::{
+        use shellboy_tui::presentation::{
             BlockKind, EventClass, PresentationBlock, PresentationKind, ToolPresentation,
         };
         fn source(id: String, text: String, width: u16) -> UiNode {
@@ -7368,7 +7372,12 @@ mod layout_cache_tests {
                 node_id: id,
                 role: "assistant".into(),
                 total_chars: text.chars().count(),
-                presentation: crate::presentation::project_stream_window(&text, 0, &[], width),
+                presentation: shellboy_tui::presentation::project_stream_window(
+                    &text,
+                    0,
+                    &[],
+                    width,
+                ),
                 text,
                 ..Default::default()
             };
@@ -7494,8 +7503,8 @@ mod layout_cache_tests {
     }
     #[test]
     fn painted_viewport_protects_all_visible_kinds_beyond_three_nodes() {
-        use crate::presentation::{BlockKind, PresentationBlock, PresentationKind};
         use ratatui::{Terminal, backend::TestBackend};
+        use shellboy_tui::presentation::{BlockKind, PresentationBlock, PresentationKind};
         let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
         ui.select_thread("inactive".into());
         history(&mut ui, "inactive", &"old ".repeat(4096));
@@ -7515,7 +7524,8 @@ mod layout_cache_tests {
                     ..Default::default()
                 });
                 if index % 3 == 2 {
-                    value.presentation.event_class = crate::presentation::EventClass::Attention;
+                    value.presentation.event_class =
+                        shellboy_tui::presentation::EventClass::Attention;
                 }
                 value
             })
@@ -7563,7 +7573,7 @@ mod layout_cache_tests {
     }
     #[test]
     fn evicted_empty_tool_and_event_windows_reload_without_prose_blocks() {
-        use crate::presentation::{BlockKind, PresentationBlock, PresentationKind};
+        use shellboy_tui::presentation::{BlockKind, PresentationBlock, PresentationKind};
         let mut config = Config::default();
         config.ui.language = crate::shared::startup::UiLanguage::Ja;
         let mut ui = UiState::new(&config, std::env::temp_dir());
@@ -7969,7 +7979,7 @@ mod layout_cache_tests {
         let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
         ui.select_thread("t".into());
         let mut first = node("event-0", "context changed");
-        first.presentation.kind = crate::presentation::PresentationKind::Event;
+        first.presentation.kind = shellboy_tui::presentation::PresentationKind::Event;
         first.presentation.title = "状態変更 | AGENTS更新".into();
         let mut second = first.clone();
         second.node_id = "event-1".into();
@@ -8081,7 +8091,12 @@ mod tool_refresh_tests {
             base_char_offset: 500,
             total_chars: 1000,
             reasoning_ranges: vec![],
-            presentation: crate::presentation::project("assistant_response", &payload, &text, 0),
+            presentation: shellboy_tui::presentation::project(
+                "assistant_response",
+                &payload,
+                &text,
+                0,
+            ),
         };
         node.presentation.blocks[0].source_start = 500;
         node.presentation.blocks[0].source_end = 500 + text.chars().count();
@@ -8229,7 +8244,7 @@ mod tool_refresh_tests {
             total_chars: 9,
             reasoning_ranges: vec![],
             presentation: NodePresentation {
-                preview_source: Some(crate::presentation::PreviewSource {
+                preview_source: Some(shellboy_tui::presentation::PreviewSource {
                     input_through_node_id: None,
                 }),
                 ..Default::default()
@@ -8339,7 +8354,7 @@ mod tool_refresh_tests {
                 total_chars: 10,
                 reasoning_ranges: vec![],
                 presentation: NodePresentation {
-                    preview_source: Some(crate::presentation::PreviewSource {
+                    preview_source: Some(shellboy_tui::presentation::PreviewSource {
                         input_through_node_id: Some("new".into()),
                     }),
                     ..Default::default()
@@ -8384,7 +8399,9 @@ mod tool_refresh_tests {
     }
 
     fn saved_notices(window_first: bool) {
-        use crate::presentation::{BlockKind, PresentationBlock, ToolPresentation, ToolReasonKind};
+        use shellboy_tui::presentation::{
+            BlockKind, PresentationBlock, ToolPresentation, ToolReasonKind,
+        };
         let mut ui = UiState::new(&Config::default(), PathBuf::from("/"));
         ui.select_thread("t".into());
         let cancelled = |id: &str| UiNode {
@@ -8467,7 +8484,7 @@ mod tool_refresh_tests {
 
     #[test]
     fn saved_path_rewrite_is_a_notice_baseline_even_when_old_results_move() {
-        use crate::presentation::{BlockKind, PresentationBlock, ToolPresentation};
+        use shellboy_tui::presentation::{BlockKind, PresentationBlock, ToolPresentation};
         let mut ui = UiState::new(&Config::default(), PathBuf::from("/"));
         ui.select_thread("t".into());
         let result = |id: &str| UiNode {
@@ -8666,7 +8683,7 @@ mod tool_refresh_tests {
             total_chars: 13,
             ..Default::default()
         };
-        user.presentation.kind = crate::presentation::PresentationKind::User;
+        user.presentation.kind = shellboy_tui::presentation::PresentationKind::User;
         user.presentation.input_source = crate::shared::input_source::InputSource::OtherModel;
         user.presentation.created_at = Some("2026-10-31T00:00:00Z".into());
         user.presentation.read_revision = 12;
@@ -9037,7 +9054,7 @@ mod stale_rebase_retry_tests {
 
     fn node(text: &str, read: u64) -> UiNode {
         let mut presentation =
-            crate::presentation::project("user", &serde_json::json!({"text":text}), text, 0);
+            shellboy_tui::presentation::project("user", &serde_json::json!({"text":text}), text, 0);
         presentation.read_revision = read;
         UiNode {
             node_id: "anchor".into(),
@@ -9180,10 +9197,12 @@ mod stale_rebase_retry_tests {
 #[cfg(test)]
 mod paused_tool_preview_tests {
     use super::*;
-    use crate::presentation::{BlockKind, OutputStream, PresentationBlock, ToolPresentation};
+    use shellboy_tui::presentation::{
+        BlockKind, OutputStream, PresentationBlock, ToolPresentation,
+    };
     #[test]
     fn notice_refresh_updates_typed_title_and_keeps_canonical_text() {
-        use crate::presentation::messages::Message;
+        use shellboy_tui::presentation::messages::Message;
         let mut node = UiNode {
             node_id: "n".into(),
             text: "canonical".into(),

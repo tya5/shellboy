@@ -204,13 +204,10 @@ pub(super) async fn run(
 mod tests {
     use super::*;
     use crate::storage::StorageError;
-    use crate::{
-        app::DataOwner,
-        presentation::{BlockKind, NodePresentation, ToolPresentation},
-        shared::input_source::InputSource,
-    };
+    use crate::{app::DataOwner, shared::input_source::InputSource};
     use rusqlite::Connection;
     use serde_json::json;
+    use shellboy_tui::presentation::{BlockKind, NodePresentation, ToolPresentation};
 
     fn items(window: &shellboy_protocol::history_reply::HistoryWindow) -> Vec<(String, String)> {
         window
@@ -411,9 +408,9 @@ mod tests {
                     && call.call_id == "call"
                     && call.result_state == "failed")
         );
-        let block = |group: &str| crate::presentation::PresentationBlock {
-            kind: crate::presentation::BlockKind::ToolCall,
-            tool: Some(crate::presentation::ToolPresentation {
+        let block = |group: &str| shellboy_tui::presentation::PresentationBlock {
+            kind: shellboy_tui::presentation::BlockKind::ToolCall,
+            tool: Some(shellboy_tui::presentation::ToolPresentation {
                 call_id: "call".into(),
                 group_id: Some(group.into()),
                 status: "requested".into(),
@@ -423,7 +420,7 @@ mod tests {
         };
         let node = UiNode {
             node_id: "call-source".into(),
-            presentation: crate::presentation::NodePresentation {
+            presentation: shellboy_tui::presentation::NodePresentation {
                 blocks: vec![block("g"), block("different-group")],
                 ..Default::default()
             },
@@ -467,7 +464,7 @@ mod tests {
             nodes: vec![UiNode {
                 node_id: "call-source".into(),
                 presentation: NodePresentation {
-                    blocks: vec![crate::presentation::PresentationBlock {
+                    blocks: vec![shellboy_tui::presentation::PresentationBlock {
                         kind: BlockKind::ToolCall,
                         tool: Some(ToolPresentation {
                             call_id: "call".into(),

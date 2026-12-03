@@ -1,8 +1,8 @@
 //! Display facts and a local animation clock. No lifecycle writes, I/O or tasks.
 mod timing;
-use crate::presentation::messages::Message;
 use crate::shared::startup::UiLanguage;
 use shellboy_tui::animation::phase_label;
+use shellboy_tui::presentation::messages::Message;
 use std::time::{Duration, Instant};
 use timing::PhaseClock;
 pub use timing::SavedTiming;
@@ -472,7 +472,7 @@ mod tests {
     fn missing_end_time_keeps_legacy_japanese_and_has_english_display() {
         let label = FooterText::EndedUnknown;
         assert_eq!(label.key(), "ui.activity.ended_unknown");
-        assert_eq!(label.text(), crate::presentation::TIME_TEXT[3].1);
+        assert_eq!(label.text(), shellboy_tui::presentation::TIME_TEXT[3].1);
         assert_eq!(label.localized(UiLanguage::Ja), label.text());
         assert_eq!(label.localized(UiLanguage::En), "End time unavailable");
     }

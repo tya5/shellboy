@@ -1,6 +1,7 @@
 use super::*;
-use crate::{app::DataOwner, control::Control, presentation, ui::UiState};
+use crate::{app::DataOwner, control::Control, ui::UiState};
 use serde_json::json;
+use shellboy_tui::presentation;
 use shellboy_tui::ui_update::UiUpdate;
 
 fn requests(nodes: &[UiNode]) -> Vec<(usize, String)> {
@@ -8,7 +9,7 @@ fn requests(nodes: &[UiNode]) -> Vec<(usize, String)> {
         .iter()
         .enumerate()
         .filter(|(_, node)| {
-            node.presentation.kind == crate::presentation::PresentationKind::Assistant
+            node.presentation.kind == shellboy_tui::presentation::PresentationKind::Assistant
                 && !node.presentation.provisional_stream
         })
         .map(|(index, node)| (index, node.node_id.clone()))
@@ -143,11 +144,11 @@ async fn history_usage_is_bound_to_exact_adopted_attempt_and_keeps_saved_json_un
     assert_eq!(field(&nodes[3], FIELD), Some("未報告"));
     use crate::shared::startup::UiLanguage::En;
     assert_eq!(
-        crate::presentation::fields::attempt_label(FIELD, En),
+        shellboy_tui::presentation::fields::attempt_label(FIELD, En),
         Some("Cached input tokens (provider-reported)")
     );
     assert_eq!(
-        crate::presentation::fields::attempt_value(FIELD, field(&nodes[6], FIELD).unwrap(), En,)
+        crate::tui_attempt_fields::attempt_value(FIELD, field(&nodes[6], FIELD).unwrap(), En,)
             .as_deref(),
         Some("Not reported (no request record)")
     );

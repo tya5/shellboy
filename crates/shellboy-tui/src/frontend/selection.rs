@@ -92,10 +92,8 @@ pub(super) async fn publish_activity(
 #[cfg(test)]
 mod refresh_scope_tests {
     use super::*;
-    use crate::{
-        presentation::{BlockKind, PresentationBlock, ToolPresentation},
-        ui::UiNode,
-    };
+    use crate::ui::UiNode;
+    use shellboy_tui::presentation::{BlockKind, PresentationBlock, ToolPresentation};
     #[test]
     fn finished_observation_retires_generation_without_admitting_stale_results() {
         let mut selection = Selection::default();
@@ -120,7 +118,7 @@ mod refresh_scope_tests {
                 role: "assistant".into(),
                 text: "BODY_MUST_NOT_BE_RETAINED".into(),
                 total_chars: 25,
-                presentation: crate::presentation::NodePresentation {
+                presentation: shellboy_tui::presentation::NodePresentation {
                     blocks: vec![PresentationBlock {
                         kind: BlockKind::ToolCall,
                         text: "raw block".into(),

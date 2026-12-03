@@ -2,10 +2,10 @@
 //! already-projected view plus a one-cell overlay on visible cached rows: no
 //! I/O, no layout, cache, source or selection change.
 use super::view::ThreadView;
-use crate::presentation::rows::RowKind;
 use ratatui::text::Line;
 use shellboy_protocol::activity::ActivityPhase;
 use shellboy_tui::history_items::RowSource;
+use shellboy_tui::presentation::rows::RowKind;
 #[cfg(test)]
 use shellboy_tui::rows::{SPINNER_FRAMES, spinner_frame};
 
@@ -107,10 +107,10 @@ pub(super) fn paint_spinner(
 mod tests {
     use super::super::*;
     use super::*;
-    use crate::presentation::{
+    use crate::ui::text_width::UnicodeWidthStr;
+    use shellboy_tui::presentation::{
         BlockKind, NodePresentation, PresentationBlock, PresentationKind, ToolPresentation,
     };
-    use crate::ui::text_width::UnicodeWidthStr;
 
     fn shell(id: &str, state: &str, background: bool) -> UiNode {
         UiNode {

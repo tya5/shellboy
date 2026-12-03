@@ -253,7 +253,7 @@ mod dispatch_tests {
     async fn result(
         incoming: &mut tokio::sync::mpsc::Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
         epoch: u64,
-    ) -> Vec<crate::presentation::PresentationField> {
+    ) -> Vec<shellboy_tui::presentation::PresentationField> {
         crate::test_watchdog::watchdog("typed client scoped result", async {
             while let Some(update) = incoming.recv().await {
                 if let UiUpdate::ScopedManagement { context, update } = update

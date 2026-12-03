@@ -1,5 +1,6 @@
 use serde_json::json;
-use shellboy::{history::text_of_payload, presentation::*};
+use shellboy::history::text_of_payload;
+use shellboy_tui::presentation::*;
 
 fn japanese_tool_heading(tool: &ToolPresentation) -> String {
     messages::tool_heading(tool, false, shellboy::shared::startup::UiLanguage::Ja)
@@ -920,7 +921,7 @@ fn shell_outcome_marker_and_attention_use_current_code_without_overwriting_saved
 
 #[test]
 fn field_value_omission_is_explicit_for_unicode_depth_and_legacy_values() {
-    use shellboy::presentation::{PresentationField, fields_of_value};
+    use shellboy_tui::presentation::{PresentationField, fields_of_value};
     let legacy: PresentationField = serde_json::from_value(json!({
         "key":"/note","label":"note","value":"[詳細は原文参照]"
     }))
@@ -1032,7 +1033,7 @@ fn code_tabs_have_visible_indentation_without_changing_the_source_or_copy() {
         .iter()
         .map(|block| (block.text.clone(), block.source_start, block.source_end))
         .collect::<Vec<_>>();
-    shellboy::presentation::render_markdown(&mut projected, 40);
+    shellboy_tui::presentation::render_markdown(&mut projected, 40);
     assert_eq!(
         projected
             .blocks
@@ -1249,7 +1250,7 @@ fn structured_tool_errors_have_readable_summaries_and_preserve_original_fields()
 
 #[test]
 fn terminal_tools_plain_code_and_index_readiness_avoid_internal_noise() {
-    use shellboy::presentation::ToolPresentation;
+    use shellboy_tui::presentation::ToolPresentation;
     let terminal = ToolPresentation {
         command: "echo test".into(),
         status: "running".into(),
@@ -1269,7 +1270,7 @@ fn terminal_tools_plain_code_and_index_readiness_avoid_internal_noise() {
             &text_of_payload(&payload),
             0,
         );
-        shellboy::presentation::render_markdown(&mut p, 80);
+        shellboy_tui::presentation::render_markdown(&mut p, 80);
         let shown = p
             .blocks
             .iter()
@@ -1322,7 +1323,7 @@ fn auto_unarchive_event_has_a_title_and_is_a_visible_change_not_unknown() {
     assert_eq!(p.event_class, EventClass::Change);
     assert_eq!(p.title, "アーカイブ解除");
     assert_eq!(
-        shellboy::presentation::messages::event_title(
+        shellboy_tui::presentation::messages::event_title(
             "thread_unarchived",
             shellboy::shared::startup::UiLanguage::En
         ),

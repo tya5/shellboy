@@ -193,7 +193,9 @@ impl Choices {
             popup::reader(
                 frame,
                 body,
-                &[Line::raw(crate::presentation::sanitize_plain(error, 0).0)],
+                &[Line::raw(
+                    shellboy_tui::presentation::sanitize_plain(error, 0).0,
+                )],
                 0,
             );
         } else if let Some(blocks) = &self.blocks {

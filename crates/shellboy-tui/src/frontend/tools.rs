@@ -57,8 +57,9 @@ mod tests;
 #[cfg(test)]
 mod identity_tests {
     use super::*;
-    use crate::{app::DataOwner, presentation};
+    use crate::app::DataOwner;
     use serde_json::json;
+    use shellboy_tui::presentation;
 
     async fn enrich(control: &Control, nodes: &mut [UiNode]) -> Result<(), ApiError> {
         crate::frontend::window_facts::apply_saved(

@@ -1,8 +1,8 @@
-use crate::presentation::fields::{
+use serde_json::Value;
+use shellboy_tui::presentation::fields::{
     ATTEMPT_CACHED_TOKENS, ATTEMPT_INPUT_BYTES, ATTEMPT_INPUT_TOKENS, NOT_RECORDED, NOT_REPORTED,
     NOT_REPORTED_AMBIGUOUS, NOT_REPORTED_NO_REQUEST,
 };
-use serde_json::Value;
 
 /// The displayed value of a request size field. Bytes and tokens are shown
 /// separately as measured or reported; neither is ever derived from the other.

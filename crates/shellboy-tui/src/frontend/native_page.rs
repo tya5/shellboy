@@ -116,11 +116,14 @@ async fn human_duties(owner: &Owner<'_>, thread: &str) -> Result<Vec<ReplyTarget
                 to_human: true,
                 recipient_thread_id: thread.to_owned(),
                 elapsed_ms: now.signed_duration_since(created).num_milliseconds().max(0) as u64,
-                excerpt: crate::presentation::sanitize_plain(text("excerpt").unwrap_or(""), 0)
-                    .0
-                    .chars()
-                    .take(512)
-                    .collect(),
+                excerpt: shellboy_tui::presentation::sanitize_plain(
+                    text("excerpt").unwrap_or(""),
+                    0,
+                )
+                .0
+                .chars()
+                .take(512)
+                .collect(),
             })
         })
         .collect()

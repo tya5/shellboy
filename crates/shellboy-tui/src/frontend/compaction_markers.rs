@@ -1,6 +1,7 @@
 //! Owner-backed tests for saved compaction markers.
-use crate::{presentation::messages::Message, ui::UiNode};
+use crate::ui::UiNode;
 use shellboy_tui::history_observation::compaction::apply;
+use shellboy_tui::presentation::messages::Message;
 
 #[cfg(test)]
 mod tests {
@@ -24,7 +25,7 @@ mod tests {
             node_id: id.into(),
             role: role.into(),
             total_chars: text.chars().count(),
-            presentation: crate::presentation::project(role, &payload, &text, 0),
+            presentation: shellboy_tui::presentation::project(role, &payload, &text, 0),
             text,
             base_char_offset: 0,
             reasoning_ranges: vec![],

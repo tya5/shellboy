@@ -573,7 +573,7 @@ impl BrowserMessage<'_> {
                 thread
                     .revisit
                     .as_ref()
-                    .and_then(crate::presentation::revisit_label)
+                    .and_then(shellboy_tui::presentation::revisit_label)
                     .map(|label| crate::ui::text_width::glyphs::formatted!(
                         "{label} · ",
                         "{label} | "
@@ -613,7 +613,7 @@ impl BrowserMessage<'_> {
                 thread
                     .revisit
                     .as_ref()
-                    .and_then(crate::presentation::revisit_label)
+                    .and_then(shellboy_tui::presentation::revisit_label)
                     .map(|label| crate::ui::text_width::glyphs::formatted!(
                         "{label} · ",
                         "{label} | "
@@ -2887,7 +2887,7 @@ impl ThreadBrowser {
         label.push_str(&fit(&title, width.saturating_sub(waits_width)));
         label.push_str(&waits);
         if let Some(summary) = thread.revisit.as_ref()
-            && let Some(revisit) = crate::presentation::revisit_label(summary)
+            && let Some(revisit) = shellboy_tui::presentation::revisit_label(summary)
         {
             // Keep the continuation visible even when the title is long.
             let reserve = revisit.width().saturating_add(3);
@@ -3137,7 +3137,7 @@ fn interrupted_by_app_exit(thread: &ThreadSummary) -> bool {
 }
 
 fn one_line(text: &str) -> String {
-    crate::presentation::sanitize_plain(&text.replace('\r', "\n"), 0)
+    shellboy_tui::presentation::sanitize_plain(&text.replace('\r', "\n"), 0)
         .0
         .split_whitespace()
         .collect::<Vec<_>>()
