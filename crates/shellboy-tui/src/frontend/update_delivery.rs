@@ -397,22 +397,22 @@ mod tests {
 #[cfg(test)]
 mod stalled_send_projection_tests {
     use super::*;
-    use futures_util::FutureExt;
+    use std::task::{Context, Poll, Waker};
 
     #[tokio::test]
     async fn shutdown_releases_a_pending_post_commit_projection_without_polling_new_work() {
         let stop = CancellationToken::new();
-        let projection =
-            post_commit_projection(&stop, std::future::pending::<Result<(), ApiError>>());
+        let projection = post_commit_projection(&stop, std::future::pending::<Result<(), ()>>());
         tokio::pin!(projection);
-        assert!(projection.as_mut().now_or_never().is_none());
+        let mut context = Context::from_waker(Waker::noop());
+        assert_eq!(projection.as_mut().poll(&mut context), Poll::Pending);
         stop.cancel();
-        assert_eq!(projection.now_or_never(), Some(None));
+        assert_eq!(projection.as_mut().poll(&mut context), Poll::Ready(None));
         let polled = std::sync::atomic::AtomicBool::new(false);
         assert!(
             post_commit_projection(&stop, async {
                 polled.store(true, Ordering::SeqCst);
-                Ok::<_, ApiError>(())
+                Ok::<_, ()>(())
             })
             .await
             .is_none()

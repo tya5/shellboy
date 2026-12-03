@@ -6,7 +6,10 @@ use shellboy_protocol::startup::UiLanguage;
 #[test]
 fn frontend_copy_and_settings_diagnostics_render_in_the_selected_language() {
     use crate::text_width::{self, UnicodeWidthStr};
-    use crate::ui::{UiState, draw};
+    use crate::ui::{
+        UiState, draw,
+        test_host::{Facts, TestHost},
+    };
     use ratatui::{Terminal, backend::TestBackend};
     for policy in [Some(1), Some(2), None] {
         text_width::set_terminal_width(policy);
@@ -16,12 +19,8 @@ fn frontend_copy_and_settings_diagnostics_render_in_the_selected_language() {
                     copied(language, CopyScope::Body, 1, true),
                     settings_changed(language, "CONNECTION_ID_42", "MODEL_ID_42"),
                 ] {
-                    let mut config = crate::config::Config::default();
-                    config.ui.language = language;
-                    let mut ui = UiState::<crate::tui_terminal::Native>::new(
-                        &config,
-                        std::path::PathBuf::new(),
-                    );
+                    let config = Facts::with_language(language);
+                    let mut ui = UiState::<TestHost>::new(&config, std::path::PathBuf::new());
                     let copy = message.starts_with("OSC52");
                     ui.apply(UiUpdate::Status {
                         thread_id: None,

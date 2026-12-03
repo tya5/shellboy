@@ -1,7 +1,7 @@
 #![cfg(test)]
-use crate::input_recall::recall;
 use crate::protocol::*;
 use shellboy_protocol::history_reply::HistoryRecallResult;
+use shellboy_tui::input_recall::recall;
 
 #[cfg(test)]
 mod tests {
@@ -10,7 +10,7 @@ mod tests {
 
     #[tokio::test]
     async fn native_recall_continues_once_and_refuses_changed_revision_or_exhausted_coverage() {
-        let (_root, owner, control, server) = super::super::control_tests::fixture().await;
+        let (_root, owner, control, server) = crate::tui_attached_fixture::fixture().await;
         owner
             .db
             .call(|db| {
@@ -32,7 +32,7 @@ mod tests {
             })
             .await
             .unwrap();
-        let native = super::super::selected_owner(&control);
+        let native = crate::tui_host::selected_owner(&control);
         let args = HistoryRecallArgs {
             thread_id: "thread".into(),
             older: true,

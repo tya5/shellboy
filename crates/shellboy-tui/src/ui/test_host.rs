@@ -11,13 +11,13 @@ use shellboy_protocol::{
 };
 use std::{future::Future, path::Path};
 
-pub(super) struct TestHost<C = std::convert::Infallible>(std::marker::PhantomData<C>);
+pub(crate) struct TestHost<C = std::convert::Infallible>(std::marker::PhantomData<C>);
 
 pub(super) type TraceLog =
     std::sync::Arc<std::sync::Mutex<Vec<(crate::ui_diagnostics::UiHistoryTrace, Option<String>)>>>;
 
 #[derive(Clone)]
-pub(super) struct Facts {
+pub(crate) struct Facts {
     pub(super) language: UiLanguage,
     pub(super) send_key: String,
     pub(super) newline_keys: Vec<String>,
@@ -32,6 +32,15 @@ pub(super) struct Facts {
     pub(super) config_present: bool,
     pub(super) data_dir: Option<std::path::PathBuf>,
     pub(super) motion: MotionMode,
+}
+
+impl Facts {
+    pub(crate) fn with_language(language: UiLanguage) -> Self {
+        Self {
+            language,
+            ..Self::default()
+        }
+    }
 }
 
 impl Default for Facts {
@@ -56,7 +65,7 @@ impl Default for Facts {
 }
 
 #[derive(Debug)]
-pub(super) struct TestError {
+pub(crate) struct TestError {
     code: ErrorCode,
     message: String,
     detail: Option<String>,
@@ -91,7 +100,7 @@ impl std::fmt::Display for TestError {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(super) struct FilterFacts {
+pub(crate) struct FilterFacts {
     pub(super) reason: serde_json::Value,
     pub(super) verdicts: Vec<(&'static str, serde_json::Value)>,
 }
