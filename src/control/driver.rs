@@ -764,7 +764,7 @@ async fn next_with_clients(
         // the originating group's completion nudges this driver again.
         if attachment_blocked { return Ok(Next::Idle); }
         let mut events:Vec<(String,String)>=tx.prepare("SELECT e.id,json_object('event_id',e.id,'kind',e.kind,'payload',json(e.payload_ref_json)) FROM event e JOIN delivery d ON d.event_id=e.id WHERE d.recipient_id=?1 AND d.state='pending' AND e.kind<>'context_changed' ORDER BY e.created_at,e.id")?.query_map([&run],|r|Ok((r.get(0)?,r.get(1)?)))?.collect::<Result<_,_>>()?;
-        if turn.is_none()&&(!events.is_empty()||attachment_count>0){turn=Some(super::state::create_turn_tx(&tx,&thread,&run,&now(),&now())?);}
+        if turn.is_none()&&(!events.is_empty()||attachment_count>0){turn=Some(super::state::create_turn_tx(&tx,&thread,&run,&now(),&now(),None)?);}
         if turn.is_none() {
             let owned:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM shell_execution WHERE owner_run_id=?1 AND state IN ('starting','running','stopping'))",[&run],|r|r.get(0))?;
             if owned{return Ok(Next::Idle);}
@@ -774,7 +774,7 @@ async fn next_with_clients(
             if turn.is_some() { keys.push(Key::CallerInput(thread.clone())); }
             if turn.is_none() && !shutting_down.load(std::sync::atomic::Ordering::SeqCst)
                 && let Some(event)=super::reply::complete_tx(&tx,&thread,&run,&now(),&mut wakes.lock().unwrap(), &mut keys)? {
-                turn=Some(super::state::create_turn_tx(&tx,&thread,&run,&now(),&now())?);
+                turn=Some(super::state::create_turn_tx(&tx,&thread,&run,&now(),&now(),None)?);
                 events.push(tx.query_row("SELECT id,json_object('event_id',id,'kind',kind,'payload',json(payload_ref_json)) FROM event WHERE id=?1",[event],|r|Ok((r.get(0)?,r.get(1)?)))?);
             }
             if turn.is_none() {
@@ -855,7 +855,7 @@ async fn recover_preparation(
         let (turn,generation) = match active {
             Some(target) => target,
             None => {
-                let turn = super::state::create_turn_tx(&tx,&thread,&run,&now(),&now())?;
+                let turn = super::state::create_turn_tx(&tx,&thread,&run,&now(),&now(),None)?;
                 (turn,0)
             }
         };

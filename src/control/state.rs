@@ -21,13 +21,14 @@ pub(super) fn create_turn_tx(
     run: &str,
     created_at: &str,
     started_at: &str,
+    input_operation_id: Option<&str>,
 ) -> rusqlite::Result<String> {
     let turn = uuid::Uuid::new_v4().to_string();
     tx.execute(
         "INSERT INTO turn(id,thread_id,run_id,state,created_at) VALUES(?1,?2,?3,'preparing',?4)",
         params![turn, thread, run, created_at],
     )?;
-    super::context::turn_started(tx, thread, run, &turn, started_at)?;
+    super::context::turn_started(tx, thread, run, &turn, started_at, input_operation_id)?;
     Ok(turn)
 }
 

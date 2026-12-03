@@ -38,6 +38,11 @@ pub(super) enum ReplyIntent<'a> {
     Named(&'a str),
 }
 
+enum SendOperation<'a> {
+    Client(&'a str),
+    Owner(&'a str),
+}
+
 pub(super) struct SendContent<'a> {
     pub(super) reply: ReplyIntent<'a>,
     pub(super) elements: Vec<Value>,
@@ -731,11 +736,12 @@ impl Store {
                 {
                     return Ok(Some(saved));
                 }
-                if !epoch.admits(&operation) {
-                    return Err(StorageError::from(super::receipt::epoch_stale(
+                epoch
+                    .validate_new(
+                        &operation,
                         "Unknown draft operation belongs to an earlier owner",
-                    )));
-                }
+                    )
+                    .map_err(StorageError::from)?;
                 Ok(None)
             })
             .await
@@ -768,10 +774,9 @@ impl Store {
                             "Draft continuation does not match its reserved edit intent",
                         )));
                     }
-                } else if !epoch.admits(&operation) {
-                    return Err(StorageError::from(super::receipt::epoch_stale(
-                        "Draft submission has no active owner operation identity",
-                    )));
+                } else {
+                    epoch.validate_new(&operation, "Draft submission has no active owner operation identity")
+                        .map_err(StorageError::from)?;
                 }
                 super::pending_messages::prepare_submission(
                     db,
@@ -991,7 +996,7 @@ impl Store {
                 }else{RuntimeReservation::Pending};
                 return Ok(Ok(result));
             }
-            if !epoch.admits(&operation_id) {return Ok(Err(super::receipt::epoch_stale("unknown operation from an earlier operation epoch cannot execute")));}
+            if let Err(error) = epoch.validate_new(&operation_id, "unknown operation from an earlier operation epoch cannot execute") {return Ok(Err(error));}
             if let Some(error)=preflight {return Ok(Err(error));}
             if let Err(error)=super::receipt::reserve(&tx,&instance_id,&operation_id,&serde_json::to_string(&caller.as_ref().map(|origin|origin.identity())).unwrap(),&fingerprint,&chrono::Utc::now().to_rfc3339(),admission) {
                 if error.code==ErrorCode::StorageLimit {tx.commit()?; *pressure=true;}
@@ -1261,11 +1266,10 @@ impl Store {
         if let Some(saved) = saved_operation(&tx, operation_id, fingerprint)? {
             return Ok(saved);
         }
-        if !self.operation_epoch.admits(operation_id) {
-            return Err(super::receipt::epoch_stale(
-                "unknown operation from an earlier operation epoch cannot execute",
-            ));
-        }
+        self.operation_epoch.validate_new(
+            operation_id,
+            "unknown operation from an earlier operation epoch cannot execute",
+        )?;
         let now = chrono::Utc::now().to_rfc3339();
         if let Err(error) = super::receipt::reserve(
             &tx,
@@ -2288,7 +2292,7 @@ impl Store {
             tx,
             args,
             None,
-            operation_id,
+            SendOperation::Owner(operation_id),
             now,
             SendContent {
                 reply: ReplyIntent::None,
@@ -2314,7 +2318,14 @@ impl Store {
                 "message exceeds configured input limit",
             ));
         }
-        self.admit_content(tx, args, caller, operation_id, now, content)
+        self.admit_content(
+            tx,
+            args,
+            caller,
+            SendOperation::Client(operation_id),
+            now,
+            content,
+        )
     }
 
     fn admit_content(
@@ -2322,10 +2333,14 @@ impl Store {
         tx: &Transaction<'_>,
         args: &MessageSendArgs,
         caller: Option<&Origin>,
-        operation_id: &str,
+        operation: SendOperation<'_>,
         now: &str,
         content: SendContent<'_>,
     ) -> Result<MutationResult> {
+        let (operation_id, input_operation_id) = match operation {
+            SendOperation::Client(id) => (id, Some(id)),
+            SendOperation::Owner(id) => (id, None),
+        };
         crate::protocol::validate_new_delivery(args.deliver)?;
         let named = matches!(content.reply, ReplyIntent::Named(_));
         let expects_reply = !matches!(content.reply, ReplyIntent::None);
@@ -2378,7 +2393,7 @@ impl Store {
                 recovery_changed: false,
             }
         } else {
-            assign_message(tx, &id, caller, args, now)?
+            assign_message(tx, &id, caller, args, now, input_operation_id)?
         };
         let message_id = uuid::Uuid::new_v4().to_string();
         let role = if named { "assistant" } else { "user" };
@@ -2481,6 +2496,7 @@ fn assign_message(
     caller: Option<&Origin>,
     args: &MessageSendArgs,
     now: &str,
+    input_operation_id: Option<&str>,
 ) -> Result<MessageAssignment> {
     let MessageSendArgs {
         deliver,
@@ -2584,15 +2600,23 @@ fn assign_message(
                 assigned_turn = Some(turn_id);
             } else {
                 let turn_id =
-                    super::state::create_turn_tx(tx, id, &run_id, now, now).map_err(sql_error)?;
+                    super::state::create_turn_tx(tx, id, &run_id, now, now, input_operation_id)
+                        .map_err(sql_error)?;
                 assigned_turn = Some(turn_id);
                 assignment = Assignment::NewTurn;
                 wake = true;
             }
         }
     } else {
-        let (run_id, turn_id) =
-            start_run_tx(tx, id, actor(caller), now, max_model_requests).map_err(sql_error)?;
+        let (run_id, turn_id) = start_run_tx(
+            tx,
+            id,
+            actor(caller),
+            now,
+            max_model_requests,
+            input_operation_id,
+        )
+        .map_err(sql_error)?;
         // A human's new instruction resumes unassigned saved input.
         // An independent model send does not silently admit recovery input.
         // Previously assigned receipts keep their original Run/Turn forever.
@@ -2636,6 +2660,7 @@ pub(super) fn start_run_tx(
     source: Value,
     at: &str,
     max_model_requests: Option<std::num::NonZeroU32>,
+    input_operation_id: Option<&str>,
 ) -> rusqlite::Result<(String, String)> {
     let run = uuid::Uuid::new_v4().to_string();
     tx.execute(
@@ -2656,7 +2681,7 @@ pub(super) fn start_run_tx(
         archive::UnarchiveReason::RunStarted { actor: source },
         at,
     )?;
-    let turn = super::state::create_turn_tx(tx, thread, &run, at, at)?;
+    let turn = super::state::create_turn_tx(tx, thread, &run, at, at, input_operation_id)?;
     Ok((run, turn))
 }
 
@@ -5844,6 +5869,7 @@ mod interrupted_message_assignment_tests {
                     text: String::new(),
                 },
                 "resume",
+                None,
             )
             .unwrap();
             assert_eq!(assigned.assignment, Assignment::NewRun);

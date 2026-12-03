@@ -5,7 +5,10 @@ use crate::test_watchdog::watchdog;
 use serde_json::{Value, json};
 use shellboy::{
     control::Control,
-    protocol::{Command, EventsWaitArgs, HistoryListArgs, Request, ThreadSetArgs},
+    protocol::{
+        Command, Deliver, ErrorCode, EventsWaitArgs, HistoryListArgs, MessageSendArgs, Request,
+        ThreadSetArgs,
+    },
 };
 use std::{sync::Arc, time::Duration};
 use tokio::{
@@ -16,6 +19,7 @@ use tokio::{
 
 /// One provider request: chunks written here reach the socket in order; dropping it ends the body.
 struct Provider {
+    body: Value,
     chunks: mpsc::UnboundedSender<Vec<u8>>,
 }
 impl Provider {
@@ -58,7 +62,7 @@ async fn provider() -> (
             tokio::spawn(async move {
                 let mut bytes = Vec::new();
                 let mut chunk = [0; 8192];
-                loop {
+                let body = loop {
                     let Ok(count) = stream.read(&mut chunk).await else {
                         return;
                     };
@@ -74,12 +78,13 @@ async fn provider() -> (
                             .and_then(|value| value.trim().parse().ok())
                             .unwrap();
                         if bytes.len() >= end + 4 + length {
-                            break;
+                            break serde_json::from_slice(&bytes[end + 4..end + 4 + length])
+                                .unwrap();
                         }
                     }
-                }
+                };
                 let (chunks, mut written) = mpsc::unbounded_channel::<Vec<u8>>();
-                if requests.send(Provider { chunks }).await.is_err() {
+                if requests.send(Provider { body, chunks }).await.is_err() {
                     return;
                 }
                 let head = "HTTP/1.1 200 Fixture\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n";
@@ -281,6 +286,87 @@ async fn saved(control: &Arc<Control>, thread: &str) -> String {
         .unwrap();
     assert!(response.ok, "{:?}", response.error);
     response.result.unwrap().to_string()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn idle_and_completion_held_sends_identify_their_own_turns() {
+    bounded(
+        "send operation identity in Turn-start and live facts",
+        async {
+            let mut fixture = Fixture::new().await;
+            let control = fixture.control.clone();
+            let t = thread(&control).await;
+            let epoch = control.store.operation_epoch.current();
+            let build_send = |operation: &str, deliver| {
+                Request::new(
+                    operation,
+                    Command::MessageSend(MessageSendArgs {
+                        max_model_requests: None,
+                        human: false,
+                        resume_recovery: false,
+                        sender_label: None,
+                        deliver,
+                        thread_id: Some(t.clone()),
+                        text: "send witness".into(),
+                    }),
+                )
+            };
+            let first_id = format!("{epoch}:{}", "a".repeat(1024 - epoch.len() - 1));
+            let too_long = format!("{first_id}a");
+            let refused = control.request(build_send(&too_long, Deliver::Next)).await;
+            let error = refused
+                .error
+                .expect("oversized ID refused before admitting the send");
+            assert_eq!(error.code, ErrorCode::InvalidArgument);
+            assert_eq!(error.details.unwrap()["field"], "operation_id");
+            let first = control.request(build_send(&first_id, Deliver::Next)).await;
+            assert!(first.ok, "{:?}", first.error);
+            let first = first.result.unwrap();
+            let first_provider = fixture.next_request().await;
+            let second_id = format!("{epoch}:held-send");
+            let held = control
+                .request(build_send(&second_id, Deliver::Complete))
+                .await;
+            assert!(held.ok, "{:?}", held.error);
+            assert_eq!(held.result.unwrap()["delivery_status"], "held");
+            let mut at = cursor(&poll(&control, None, &[&t], 0).await);
+            first_provider.delta("first");
+            read_text(&control, &mut at, &t, 0, "first").await;
+            let live = poll(&control, None, &[&t], 0).await;
+            assert_eq!(entry(&live, &t).unwrap()["input_operation_id"], first_id);
+            let first_start = turn_start_for_operation(&first_provider.body, &first_id);
+            assert_eq!(first_start["turn_id"], first["turn_id"]);
+            first_provider.complete("first");
+
+            let second_provider = fixture.next_request().await;
+            let second_start = turn_start_for_operation(&second_provider.body, &second_id);
+            assert_ne!(second_start["turn_id"], first_start["turn_id"]);
+            assert_eq!(second_start["run_id"], first_start["run_id"]);
+            second_provider.delta("second");
+            read_text(&control, &mut at, &t, 0, "second").await;
+            let live = poll(&control, None, &[&t], 0).await;
+            assert_eq!(entry(&live, &t).unwrap()["input_operation_id"], second_id);
+            second_provider.complete("second");
+            settled(&control, &t).await;
+            fixture.close().await;
+        },
+    )
+    .await;
+}
+
+fn turn_start_for_operation(body: &Value, operation_id: &str) -> Value {
+    body["input"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|item| item["content"].as_array().into_iter().flatten())
+        .filter_map(|part| part["text"].as_str()?.strip_prefix("Shellboy event v1: "))
+        .filter_map(|text| serde_json::from_str::<Value>(text).ok())
+        .find(|event| {
+            event["kind"] == "turn_started" && event["change"]["input_operation_id"] == operation_id
+        })
+        .unwrap_or_else(|| panic!("no Turn start for {operation_id}"))["change"]
+        .clone()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

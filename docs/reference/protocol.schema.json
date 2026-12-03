@@ -4417,6 +4417,12 @@
         "gap": {
           "type": "boolean"
         },
+        "input_operation_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "input_through_node_id": {
           "type": [
             "string",

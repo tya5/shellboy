@@ -781,6 +781,8 @@ record!(EventLiveText {
     attempt_id: String,
     input_through_node_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    input_operation_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     receive_age_ms: Option<u64>,
     gap: bool,
     deltas: Vec<EventTextDelta>
@@ -829,6 +831,8 @@ pub struct EventCursor {
     pub instance_id: String,
     pub seq: u64,
 }
+pub(crate) const MAX_OPAQUE_TOKEN_BYTES: usize = 1024;
+
 impl EventCursor {
     pub fn encode(&self) -> String {
         URL_SAFE_NO_PAD.encode(serde_json::to_vec(self).expect("event cursor serializes"))
@@ -840,8 +844,10 @@ impl EventCursor {
                 "change_cursor is malformed; restart without --change-cursor",
             )
         };
-        if token.len() > 1024 {
-            return Err(invalid("change_cursor exceeds 1024 bytes"));
+        if token.len() > MAX_OPAQUE_TOKEN_BYTES {
+            return Err(invalid(format!(
+                "change_cursor exceeds {MAX_OPAQUE_TOKEN_BYTES} bytes"
+            )));
         }
         let bytes = URL_SAFE_NO_PAD.decode(token).map_err(|_| bad())?;
         let value: Self = serde_json::from_slice(&bytes).map_err(|_| bad())?;
