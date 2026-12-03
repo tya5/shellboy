@@ -4,10 +4,10 @@ use crate::protocol::{
     MessagePendingArgs, MessagePendingItem, MessagePendingResult, ShellListArgs, ShellListItem,
     ShellListResult, ThreadListArgs, TurnListArgs, TurnListResult, TurnSummary,
 };
-use crate::ui::live_work::{LiveWorkRow, LiveWorkSnapshot, LiveWorkTarget};
 use shellboy_protocol::thread_reply::ThreadAvailability;
 use shellboy_protocol::thread_reply::ThreadListPage;
 use shellboy_protocol::thread_reply::ThreadSummary;
+use shellboy_tui::live_work_model::{LiveWorkRow, LiveWorkSnapshot, LiveWorkTarget};
 use shellboy_tui::watch::{PreparedWatchDetail, WatchAge, WatchAgeOrigin, WatchDetail};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;

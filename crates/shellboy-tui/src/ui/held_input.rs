@@ -640,7 +640,7 @@ mod tests {
     }
     #[test]
     fn cycle_crosses_live_then_held_and_popup_has_input_ownership() {
-        use super::super::live_work::{LiveWorkRow, LiveWorkSnapshot, LiveWorkTarget};
+        use shellboy_tui::live_work_model::{LiveWorkRow, LiveWorkSnapshot, LiveWorkTarget};
         let mut ui = ui();
         let at = Instant::now();
         let rows = ["one", "two"]
