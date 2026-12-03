@@ -6102,16 +6102,11 @@ fn poll_session_input(
     diagnostics: Option<&crate::diagnostics::Diagnostics>,
     wait: Duration,
 ) -> std::io::Result<Option<Event>> {
-    capabilities.poll(
-        wait,
-        || guard.push_keyboard_enhancement(),
-        |width| {
-            text_width::set_process_terminal_width(Some(width));
-            if let Some(diagnostics) = diagnostics {
-                record_terminal_width(diagnostics, Some(width));
-            }
-        },
-    )
+    capabilities.poll(wait, guard, |width| {
+        if let Some(diagnostics) = diagnostics {
+            record_terminal_width(diagnostics, Some(width));
+        }
+    })
 }
 
 impl TerminalSession {
