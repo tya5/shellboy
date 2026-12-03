@@ -181,8 +181,8 @@ pub(super) fn prepare_native(
     evidence: &WatchFacts,
     language: crate::shared::startup::UiLanguage,
 ) -> PreparedWatchDetail {
-    use crate::activity::ActivityPhase;
     use crate::ui::{i18n::local, watch::WatchReader};
+    use shellboy_protocol::activity::ActivityPhase;
     let observed_at = Instant::now();
     let now = chrono::Utc::now();
     let age = |value: Option<&str>| {

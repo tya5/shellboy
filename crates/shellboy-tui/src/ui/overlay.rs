@@ -795,7 +795,7 @@ mod tests {
                 run_id: "run-fixture".into(),
                 turn_id: None,
                 turn_generation: None,
-                phase: crate::activity::ActivityPhase::Running,
+                phase: shellboy_protocol::activity::ActivityPhase::Running,
                 execution_id: None,
                 kind: watch::WatchActionKind::Stop,
             }));

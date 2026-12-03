@@ -3299,7 +3299,7 @@ impl UiState {
                 awaiting_replies: 0,
                 last_end_message: None,
                 last_input: None,
-                activity: crate::activity::ActivityPhase::Idle,
+                activity: shellboy_protocol::activity::ActivityPhase::Idle,
                 latest_run_stop_reason: None,
                 revisit: None,
                 thread_id: format!("draft:{key}"),
@@ -3860,7 +3860,7 @@ impl UiState {
                     return self
                         .command_error(i18n::local!(self.config.ui.language, "現在の復旧対象を読込み中です。F8で状態を確認してください", "Loading the recovery target. F8 shows its state"));
                 };
-                if snapshot.phase != activity::ActivityPhase::Recovery {
+                if snapshot.phase != shellboy_protocol::activity::ActivityPhase::Recovery {
                     return self.command_error(
                         i18n::local!(self.config.ui.language, "現在の会話は復旧待ちではありません。F8で状態を確認してください", "This conversation is not awaiting recovery. F8 shows its state"),
                     );
@@ -5806,7 +5806,7 @@ pub fn draw(frame: &mut Frame<'_>, state: &mut UiState) {
         .filter(|s| s.recovery.is_some());
     let recovery_actions = recovery.map(|snapshot| {
         presentation::RecoveryActions::new(
-            snapshot.phase == crate::activity::ActivityPhase::Recovery,
+            snapshot.phase == shellboy_protocol::activity::ActivityPhase::Recovery,
             state.operation_context(false).has_recovery_target(),
             state.config.ui.language,
         )
@@ -7078,7 +7078,7 @@ mod layout_cache_tests {
                 snapshot: shellboy_tui::activity_model::ActivitySnapshot::<
                     crate::shared::content_filter::ContentFilterFacts,
                 > {
-                    phase: activity::ActivityPhase::Running,
+                    phase: shellboy_protocol::activity::ActivityPhase::Running,
                     revisit: label,
                     ..Default::default()
                 },
@@ -7121,8 +7121,8 @@ mod layout_cache_tests {
             },
         };
         ui.apply(update(
-            activity::ActivityPhase::Retrying,
-            Some(activity::AutomaticRetrySnapshot {
+            shellboy_protocol::activity::ActivityPhase::Retrying,
+            Some(shellboy_protocol::activity::AutomaticRetrySnapshot {
                 number: 1,
                 limit: 2,
                 delay_ms: 60_000,
@@ -7153,7 +7153,11 @@ mod layout_cache_tests {
         assert!(line(&terminal).contains("途中応答を保存して作り直し"));
         assert!(line(&terminal).contains("重複課金の可能性"));
         assert_ne!(terminal.backend().buffer()[(0, 0)].fg, theme::ATTENTION);
-        ui.apply(update(activity::ActivityPhase::Completed, None, 2));
+        ui.apply(update(
+            shellboy_protocol::activity::ActivityPhase::Completed,
+            None,
+            2,
+        ));
         terminal
             .draw(|frame| draw_status(frame, frame.area(), &ui))
             .unwrap();
@@ -7181,7 +7185,7 @@ mod layout_cache_tests {
                 crate::shared::content_filter::ContentFilterFacts,
             > {
                 attempt_id: Some("attempt".into()),
-                phase: activity::ActivityPhase::AwaitingModel,
+                phase: shellboy_protocol::activity::ActivityPhase::AwaitingModel,
                 ..Default::default()
             },
         });
@@ -7229,7 +7233,7 @@ mod layout_cache_tests {
 
     #[test]
     fn activity_clock_preserves_history_and_rejects_stale_updates() {
-        use activity::ActivityPhase as Phase;
+        use shellboy_protocol::activity::ActivityPhase as Phase;
         let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
         ui.select_thread("t".into());
         history(&mut ui, "t", "unchanged history");
@@ -7328,7 +7332,7 @@ mod layout_cache_tests {
             > {
                 run_id: Some("r".into()),
                 turn_id: Some("u".into()),
-                phase: activity::ActivityPhase::Running,
+                phase: shellboy_protocol::activity::ActivityPhase::Running,
                 turn_in_progress: true,
                 ..Default::default()
             },
@@ -7355,7 +7359,7 @@ mod layout_cache_tests {
         assert_eq!(ui.view().activity.displayed_elapsed_ms(), Some(100_000));
         assert_eq!(
             ui.view().activity.phase(),
-            activity::ActivityPhase::Running,
+            shellboy_protocol::activity::ActivityPhase::Running,
             "losing an observation does not fail the actual Run"
         );
     }
@@ -8231,7 +8235,7 @@ mod recovery_context_tests {
             > {
                 run_id: Some("current-run".into()),
                 turn_id: Some("current-turn".into()),
-                phase: activity::ActivityPhase::Recovery,
+                phase: shellboy_protocol::activity::ActivityPhase::Recovery,
                 ..Default::default()
             },
         });

@@ -1,7 +1,8 @@
 //! Core identity and configuration for OSC7501 status.
 #[cfg(test)]
+use shellboy_protocol::activity::ActivityPhase;
+#[cfg(test)]
 use {
-    crate::activity::ActivityPhase,
     base64::{Engine, engine::general_purpose::STANDARD},
     shellboy_tui::program_status::{
         Counts, MSG_BYTES, Record, SEQUENCE_BYTES, State, TITLE_BYTES, encode, format_char,

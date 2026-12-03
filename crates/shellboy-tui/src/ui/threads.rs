@@ -3038,21 +3038,21 @@ impl ThreadBrowser {
                     };
                     let phase = match detail.category {
                         super::watch::WatchCategory::Recovery => {
-                            crate::activity::ActivityPhase::Recovery
+                            shellboy_protocol::activity::ActivityPhase::Recovery
                         }
                         super::watch::WatchCategory::Failed => {
-                            crate::activity::ActivityPhase::Failed
+                            shellboy_protocol::activity::ActivityPhase::Failed
                         }
                         super::watch::WatchCategory::Unread => {
-                            crate::activity::ActivityPhase::Completed
+                            shellboy_protocol::activity::ActivityPhase::Completed
                         }
                         super::watch::WatchCategory::Active => {
-                            crate::activity::ActivityPhase::Tools
+                            shellboy_protocol::activity::ActivityPhase::Tools
                         }
                         super::watch::WatchCategory::Background => {
-                            crate::activity::ActivityPhase::Background
+                            shellboy_protocol::activity::ActivityPhase::Background
                         }
-                        _ => crate::activity::ActivityPhase::Idle,
+                        _ => shellboy_protocol::activity::ActivityPhase::Idle,
                     };
                     let style = if chosen {
                         activity_style(phase).bg(theme::SELECTION_BACKGROUND)
@@ -3311,8 +3311,8 @@ fn activity_label(thread: &ThreadSummary, language: UiLanguage) -> &str {
         super::watch::phase_label(thread.activity, language, true)
     }
 }
-fn activity_style(phase: crate::activity::ActivityPhase) -> Style {
-    use crate::activity::ActivityPhase::*;
+fn activity_style(phase: shellboy_protocol::activity::ActivityPhase) -> Style {
+    use shellboy_protocol::activity::ActivityPhase::*;
     state_style(match phase {
         Preparing | AwaitingModel | Tools | Running | Continuing => "running",
         Retrying | Waiting | Background => "waiting",
@@ -3721,7 +3721,7 @@ mod tests {
             tags: Vec::new(),
             last_end_message: None,
             last_input: None,
-            activity: crate::activity::ActivityPhase::Idle,
+            activity: shellboy_protocol::activity::ActivityPhase::Idle,
             latest_run_stop_reason: None,
             revisit: None,
             thread_id: id.into(),
@@ -3738,7 +3738,7 @@ mod tests {
 
     #[test]
     fn every_activity_fits_the_actual_state_column_without_using_selected_details() {
-        use crate::activity::ActivityPhase::*;
+        use shellboy_protocol::activity::ActivityPhase::*;
         let phases = [
             Idle,
             Sending,
@@ -3812,10 +3812,10 @@ mod tests {
     fn activity_column_does_not_confuse_completed_answer_with_completed_work() {
         let mut item = thread("background", None);
         item.state = "completed".into();
-        item.activity = crate::activity::ActivityPhase::Background;
+        item.activity = shellboy_protocol::activity::ActivityPhase::Background;
         assert_eq!(activity_label(&item, UiLanguage::Ja), item.activity.label());
         assert_ne!(activity_style(item.activity), state_style(&item.state));
-        item.activity = crate::activity::ActivityPhase::Continuing;
+        item.activity = shellboy_protocol::activity::ActivityPhase::Continuing;
         assert_eq!(activity_label(&item, UiLanguage::Ja), "実行継続中");
     }
 
@@ -4010,7 +4010,7 @@ mod tests {
                         vec![WatchSummary {
                             thread_id: "t".into(),
                             title: "Watch fixture".into(),
-                            phase: crate::activity::ActivityPhase::Completed,
+                            phase: shellboy_protocol::activity::ActivityPhase::Completed,
                             updated_at: "saved".into(),
                             latest_run_id: Some("run".into()),
                             created_at: None,
@@ -4023,7 +4023,7 @@ mod tests {
                         answer_id: Some("answer".into()),
                         turn_id: Some("turn".into()),
                         turn_generation: Some(1),
-                        phase: crate::activity::ActivityPhase::Completed,
+                        phase: shellboy_protocol::activity::ActivityPhase::Completed,
                         parent_title: None,
                         state_age: None,
                         model_request_age: None,
@@ -4094,9 +4094,9 @@ mod tests {
                 item.title = format!("Q{i:02}");
                 item.state = (*state).into();
                 item.activity = match *state {
-                    "live" => crate::activity::ActivityPhase::Continuing,
-                    "draft" | "future_state" => crate::activity::ActivityPhase::Idle,
-                    "recovery_wait" => crate::activity::ActivityPhase::Recovery,
+                    "live" => shellboy_protocol::activity::ActivityPhase::Continuing,
+                    "draft" | "future_state" => shellboy_protocol::activity::ActivityPhase::Idle,
+                    "recovery_wait" => shellboy_protocol::activity::ActivityPhase::Recovery,
                     other => serde_json::from_value(serde_json::json!(other)).unwrap(),
                 };
                 item
@@ -4152,7 +4152,7 @@ mod tests {
             .find(|row| row.thread_id == "s7")
             .unwrap();
         refreshed_target.state = "recovery_wait".into();
-        refreshed_target.activity = crate::activity::ActivityPhase::Recovery;
+        refreshed_target.activity = shellboy_protocol::activity::ActivityPhase::Recovery;
         assert!(tree.apply(generation, 0, None, refreshed, vec![], None, vec![], None));
         assert_eq!(tree.items()[tree.selected()].thread_id, "s7");
         let mut terminal = Terminal::new(TestBackend::new(120, 40)).unwrap();
@@ -4169,7 +4169,7 @@ mod tests {
             .find(|row| row.thread_id == "s7")
             .unwrap();
         inactive_target.state = "idle".into();
-        inactive_target.activity = crate::activity::ActivityPhase::Idle;
+        inactive_target.activity = shellboy_protocol::activity::ActivityPhase::Idle;
         assert!(tree.apply(generation, 0, None, inactive, vec![], None, vec![], None));
         terminal
             .draw(|frame| tree.draw(frame, frame.area(), None, true))
@@ -4665,7 +4665,7 @@ mod tests {
             tags: Vec::new(),
             last_end_message: None,
             last_input: None,
-            activity: crate::activity::ActivityPhase::Idle,
+            activity: shellboy_protocol::activity::ActivityPhase::Idle,
             latest_run_stop_reason: None,
             revisit: None,
             thread_id: "blank-title".into(),
@@ -4932,7 +4932,7 @@ mod patch_tests {
             cwd: "/synthetic".into(),
             parent_thread_id: None,
             state: "idle".into(),
-            activity: crate::activity::ActivityPhase::Idle,
+            activity: shellboy_protocol::activity::ActivityPhase::Idle,
             latest_run_stop_reason: None,
             revisit: None,
             updated_at: at.into(),
@@ -5678,7 +5678,7 @@ mod archive_tests {
             cwd: "/synthetic".into(),
             parent_thread_id: None,
             state: "idle".into(),
-            activity: crate::activity::ActivityPhase::Idle,
+            activity: shellboy_protocol::activity::ActivityPhase::Idle,
             latest_run_stop_reason: None,
             revisit: None,
             updated_at: "2026-10-01".into(),
@@ -6117,7 +6117,7 @@ mod watch_integration_tests {
     use super::super::watch::{WatchActionKind, WatchDetail};
     use super::*;
     use crossterm::event::Event;
-    fn row(id: &str, phase: crate::activity::ActivityPhase) -> ThreadSummary {
+    fn row(id: &str, phase: shellboy_protocol::activity::ActivityPhase) -> ThreadSummary {
         ThreadSummary {
             has_children: false,
             title_fallback: None,
@@ -6155,13 +6155,13 @@ mod watch_integration_tests {
     fn detail(
         id: &str,
         run: &str,
-        phase: crate::activity::ActivityPhase,
+        phase: shellboy_protocol::activity::ActivityPhase,
         generation: u64,
     ) -> PreparedWatchDetail {
         WatchDetail {
             thread_id: id.into(),
             latest_run_id: Some(run.into()),
-            answer_id: (phase == crate::activity::ActivityPhase::Completed)
+            answer_id: (phase == shellboy_protocol::activity::ActivityPhase::Completed)
                 .then(|| format!("answer-{id}")),
             turn_id: Some(format!("turn-{id}")),
             turn_generation: Some(generation),
@@ -6180,7 +6180,7 @@ mod watch_integration_tests {
         .prepare()
     }
     fn browser() -> ThreadBrowser {
-        use crate::activity::ActivityPhase::*;
+        use shellboy_protocol::activity::ActivityPhase::*;
         let mut browser = japanese_browser();
         browser.open_watch(String::new(), None, None);
         let rows = vec![
@@ -6276,7 +6276,7 @@ mod watch_integration_tests {
     }
     #[test]
     fn watch_keeps_a_thread_in_its_painted_row_when_it_becomes_active() {
-        use crate::activity::ActivityPhase::{Idle, Tools};
+        use shellboy_protocol::activity::ActivityPhase::{Idle, Tools};
         let mut ui = UiState::new(&japanese_config(), std::path::PathBuf::new());
         let browser = &mut ui.thread_browser;
         browser.open_watch(String::new(), None, None);
@@ -6330,7 +6330,7 @@ mod watch_integration_tests {
     }
     #[test]
     fn tab_keeps_selection_filter_and_seen_identity_snapshot_but_changes_real_page_mode() {
-        use crate::activity::ActivityPhase::{Completed, Tools};
+        use shellboy_protocol::activity::ActivityPhase::{Completed, Tools};
         let mut browser = browser();
         paint(&browser, 120, 28);
         browser.selected = browser
@@ -6409,7 +6409,7 @@ mod watch_integration_tests {
     }
     #[test]
     fn stop_and_retry_confirmations_capture_run_and_recovery_generation_without_late_retarget() {
-        use crate::activity::ActivityPhase::Recovery;
+        use shellboy_protocol::activity::ActivityPhase::Recovery;
         let mut ui = UiState::new(&japanese_config(), std::path::PathBuf::new());
         ui.thread_browser = browser();
         ui.thread_key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
@@ -6484,7 +6484,7 @@ mod watch_integration_tests {
     }
     #[test]
     fn external_deletion_advances_watch_generation_without_losing_surviving_live_details() {
-        use crate::activity::ActivityPhase::Tools;
+        use shellboy_protocol::activity::ActivityPhase::Tools;
         let mut browser = browser();
         paint(&browser, 120, 28);
         let old_generation = browser.generation;
@@ -6528,7 +6528,7 @@ mod watch_integration_tests {
 
     #[test]
     fn queued_watch_details_are_rejected_after_cover_resize_and_scope_change() {
-        use crate::activity::ActivityPhase::Tools;
+        use shellboy_protocol::activity::ActivityPhase::Tools;
         let mut ui = UiState::new(&japanese_config(), std::path::PathBuf::new());
         ui.thread_browser = browser();
         paint(&ui.thread_browser, 120, 28);
@@ -6664,7 +6664,7 @@ mod watch_integration_tests {
     }
     #[test]
     fn coherent_metadata_then_detail_reply_preserves_actual_painted_scope_until_next_frame() {
-        use crate::activity::ActivityPhase::Recovery;
+        use shellboy_protocol::activity::ActivityPhase::Recovery;
         let mut ui = UiState::new(&japanese_config(), std::path::PathBuf::new());
         ui.thread_browser = browser();
         paint(&ui.thread_browser, 120, 28);
@@ -6756,7 +6756,7 @@ mod watch_integration_tests {
     fn narrow_watch_keeps_state_and_age_when_title_or_command_is_long() {
         use super::super::live_work::{LiveWorkRow, LiveWorkSnapshot, LiveWorkTarget};
         use super::super::watch::{WatchAge, WatchAgeOrigin};
-        use crate::activity::ActivityPhase;
+        use shellboy_protocol::activity::ActivityPhase;
         for width in [80, 140] {
             for phase in [ActivityPhase::Recovery, ActivityPhase::Background] {
                 let mut browser = japanese_browser();
@@ -6841,7 +6841,7 @@ mod watch_integration_tests {
     }
     #[test]
     fn fitting_watch_viewport_reconciles_anchor_offset_before_formatting_and_scope() {
-        use crate::activity::ActivityPhase::Tools;
+        use shellboy_protocol::activity::ActivityPhase::Tools;
         let mut browser = japanese_browser();
         browser.open_watch(String::new(), None, None);
         let rows = ["a", "b", "c"]
@@ -6871,7 +6871,7 @@ mod watch_integration_tests {
     }
     #[test]
     fn watch_formats_only_viewport_neighborhoods_and_keeps_actual_visible_rows() {
-        use crate::activity::ActivityPhase::Tools;
+        use shellboy_protocol::activity::ActivityPhase::Tools;
         for width in [80, 140] {
             let mut browser = japanese_browser();
             browser.open_watch(String::new(), None, None);
@@ -6926,8 +6926,8 @@ mod watch_integration_tests {
 mod language_tests {
     use super::super::watch::WatchDetail;
     use super::*;
-    use crate::activity::ActivityPhase;
     use crate::ui::UiState;
+    use shellboy_protocol::activity::ActivityPhase;
 
     fn record(id: &str, phase: ActivityPhase) -> ThreadSummary {
         ThreadSummary {

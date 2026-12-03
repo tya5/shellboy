@@ -1326,7 +1326,7 @@ mod tests {
         ui.view_mut().activity.snapshot = Some(shellboy_tui::activity_model::ActivitySnapshot::<
             crate::shared::content_filter::ContentFilterFacts,
         > {
-            phase: activity::ActivityPhase::Recovery,
+            phase: shellboy_protocol::activity::ActivityPhase::Recovery,
             recovery: Some(shellboy_tui::activity_model::RecoverySnapshot::<
                 crate::shared::content_filter::ContentFilterFacts,
             > {

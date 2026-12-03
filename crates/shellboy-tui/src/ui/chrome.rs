@@ -34,12 +34,13 @@ pub(super) fn header_line(
         "?".into()
     } else {
         match phase {
-            super::activity::ActivityPhase::Recovery | super::activity::ActivityPhase::Failed => {
+            shellboy_protocol::activity::ActivityPhase::Recovery
+            | shellboy_protocol::activity::ActivityPhase::Failed => {
                 format!("! {}", phase.column_label())
             }
-            super::activity::ActivityPhase::Stopped => glyphs::select("■", "#").into(),
-            super::activity::ActivityPhase::Completed => "✓".into(),
-            super::activity::ActivityPhase::Idle => glyphs::select("·", "|").into(),
+            shellboy_protocol::activity::ActivityPhase::Stopped => glyphs::select("■", "#").into(),
+            shellboy_protocol::activity::ActivityPhase::Completed => "✓".into(),
+            shellboy_protocol::activity::ActivityPhase::Idle => glyphs::select("·", "|").into(),
             _ => "◌".into(),
         }
     };
@@ -73,7 +74,8 @@ pub(super) fn header_line(
     let gap = width.saturating_sub(left_width + right.width());
     let attention = matches!(
         phase,
-        super::activity::ActivityPhase::Recovery | super::activity::ActivityPhase::Failed
+        shellboy_protocol::activity::ActivityPhase::Recovery
+            | shellboy_protocol::activity::ActivityPhase::Failed
     );
     let marker_style = if attention && !palette.plain() {
         Style::default()
@@ -269,9 +271,9 @@ pub(super) fn footer_lines(
     }
     if matches!(
         phase,
-        super::activity::ActivityPhase::Completed
-            | super::activity::ActivityPhase::Stopped
-            | super::activity::ActivityPhase::Failed
+        shellboy_protocol::activity::ActivityPhase::Completed
+            | shellboy_protocol::activity::ActivityPhase::Stopped
+            | shellboy_protocol::activity::ActivityPhase::Failed
     ) && let Some(snapshot) = view.activity.snapshot.as_ref()
         && snapshot.run_id.is_some()
     {
@@ -310,7 +312,7 @@ pub(super) fn footer_lines(
         .snapshot
         .as_ref()
         .is_some_and(|snapshot| snapshot.turn_in_progress)
-        && phase != super::activity::ActivityPhase::Recovery
+        && phase != shellboy_protocol::activity::ActivityPhase::Recovery
         && let Some(elapsed) = view
             .activity
             .phase_time_note_localized(std::time::Instant::now(), view.language)
@@ -682,11 +684,9 @@ mod tests {
         use crate::{
             index::PauseReason,
             shared::startup::UiLanguage,
-            ui::{
-                UiState,
-                activity::{ActivityPhase, AutomaticCompactionSnapshot},
-            },
+            ui::{UiState, activity::AutomaticCompactionSnapshot},
         };
+        use shellboy_protocol::activity::ActivityPhase;
         use std::path::PathBuf;
         for (language, paused, compacting, reason) in [
             (UiLanguage::Ja, "索引停止中", "自動圧縮中", "通信失敗"),
@@ -874,11 +874,9 @@ mod tests {
         }
     }
 
-    use crate::{
-        config::Config,
-        ui::{UiState, activity::ActivityPhase},
-    };
+    use crate::{config::Config, ui::UiState};
     use ratatui::{Terminal, backend::TestBackend};
+    use shellboy_protocol::activity::ActivityPhase;
     use std::path::PathBuf;
 
     fn frame_text(ui: &mut UiState, width: u16, height: u16) -> String {
@@ -1616,11 +1614,9 @@ mod terminal_time_tests {
     use super::*;
     use crate::{
         config::Config,
-        ui::{
-            activity::{ActivityPhase, SavedTiming},
-            view::ThreadView,
-        },
+        ui::{activity::SavedTiming, view::ThreadView},
     };
+    use shellboy_protocol::activity::ActivityPhase;
     #[test]
     fn ended_footer_uses_saved_date_only_for_terminal_phases() {
         let mut view = ThreadView::new(&Config::default(), std::path::PathBuf::from("/"));
@@ -1698,7 +1694,7 @@ mod context_wait_footer_tests {
             shellboy_tui::activity_model::ActivitySnapshot::<
                 crate::shared::content_filter::ContentFilterFacts,
             > {
-                phase: crate::activity::ActivityPhase::Running,
+                phase: shellboy_protocol::activity::ActivityPhase::Running,
                 run_id: Some("r".into()),
                 waiting_reason: Some(reason),
                 ..Default::default()
@@ -1715,7 +1711,7 @@ mod context_wait_footer_tests {
             shellboy_tui::activity_model::ActivitySnapshot::<
                 crate::shared::content_filter::ContentFilterFacts,
             > {
-                phase: crate::activity::ActivityPhase::AwaitingModel,
+                phase: shellboy_protocol::activity::ActivityPhase::AwaitingModel,
                 run_id: Some("r".into()),
                 ..Default::default()
             },

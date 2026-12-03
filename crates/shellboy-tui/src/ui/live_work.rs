@@ -12,7 +12,7 @@ use shellboy_tui::ui_action::UiAction;
 use shellboy_tui::ui_update::UiUpdate;
 
 fn phase_label(state: &str, language: UiLanguage) -> Option<&'static str> {
-    use crate::activity::ActivityPhase::*;
+    use shellboy_protocol::activity::ActivityPhase::*;
     [
         Idle,
         Sending,
@@ -1109,7 +1109,7 @@ mod tests {
             > {
                 run_id: Some("owner".into()),
                 turn_id: Some("answered-turn".into()),
-                phase: activity::ActivityPhase::Background,
+                phase: shellboy_protocol::activity::ActivityPhase::Background,
                 turn_in_progress: false,
                 live_work: Some(snapshot(at)),
                 ..Default::default()
@@ -1167,7 +1167,7 @@ mod tests {
                 crate::shared::content_filter::ContentFilterFacts,
             > {
                 run_id: Some("owner".into()),
-                phase: activity::ActivityPhase::Background,
+                phase: shellboy_protocol::activity::ActivityPhase::Background,
                 live_work: Some(snapshot(at)),
                 ..Default::default()
             },
@@ -1275,7 +1275,7 @@ mod tests {
                     crate::shared::content_filter::ContentFilterFacts,
                 > {
                     run_id: Some("owner".into()),
-                    phase: activity::ActivityPhase::Background,
+                    phase: shellboy_protocol::activity::ActivityPhase::Background,
                     live_work: Some(work),
                     ..Default::default()
                 },
@@ -1362,7 +1362,7 @@ mod tests {
                 crate::shared::content_filter::ContentFilterFacts,
             > {
                 run_id: Some("owner".into()),
-                phase: activity::ActivityPhase::Background,
+                phase: shellboy_protocol::activity::ActivityPhase::Background,
                 live_work: Some(work),
                 ..Default::default()
             },
@@ -1926,7 +1926,7 @@ mod tests {
                 crate::shared::content_filter::ContentFilterFacts,
             > {
                 run_id: Some("owner".into()),
-                phase: activity::ActivityPhase::Background,
+                phase: shellboy_protocol::activity::ActivityPhase::Background,
                 live_work: work,
                 ..Default::default()
             },
@@ -2289,7 +2289,7 @@ mod language_tests {
     }
     #[test]
     fn observed_wait_phase_projection_preserves_source_states() {
-        use crate::activity::ActivityPhase::*;
+        use shellboy_protocol::activity::ActivityPhase::*;
         let expected = [
             (Idle, "Idle"),
             (Sending, "Sending"),
@@ -2346,7 +2346,7 @@ mod language_tests {
                     }
                 }
             }
-            row.state = crate::activity::ActivityPhase::Recovery
+            row.state = shellboy_protocol::activity::ActivityPhase::Recovery
                 .column_label()
                 .into();
             assert_eq!(
@@ -2371,7 +2371,7 @@ mod language_tests {
                         operation_id: format!("child-run-{index}"),
                         execution_id: format!("child-thread-{index}"),
                     };
-                    row.state = crate::activity::ActivityPhase::Recovery
+                    row.state = shellboy_protocol::activity::ActivityPhase::Recovery
                         .column_label()
                         .into();
                     row
