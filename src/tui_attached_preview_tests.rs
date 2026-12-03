@@ -674,3 +674,171 @@ async fn native_gap_retires_the_old_browser_page_and_reloads_one_bounded_page() 
     relay.await.unwrap();
     dispatcher.await.unwrap();
 }
+
+#[tokio::test]
+async fn native_browser_separates_list_preview_from_scoped_watch_details() {
+    use crate::{
+        ipc::{Invocation, LocalServer},
+        protocol::Command,
+        tui_attached_fixture::unbound_fixture,
+    };
+    use shellboy_tui::watch::BrowserMode;
+    use tokio::sync::{mpsc, oneshot};
+    let (root, owner, control) = unbound_fixture("en").await;
+    let (rpc, mut calls) = mpsc::channel::<Invocation>(16);
+    let server = LocalServer::bind(&owner, rpc).await.unwrap();
+    let (dispatch, requests) = mpsc::channel(16);
+    let dispatcher = tokio::spawn(control.clone().serve(requests));
+    let (ready, baseline) = oneshot::channel();
+    let relay = tokio::spawn(async move {
+        let mut ready = Some(ready);
+        while let Some(invocation) = calls.recv().await {
+            if matches!(&invocation.request.command, Command::EventsWait(args)
+                if args.change_cursor.is_some() && args.thread_ids.is_empty())
+                && let Some(ready) = ready.take()
+            {
+                let _ = ready.send(());
+            }
+            if dispatch.send(invocation).await.is_err() {
+                break;
+            }
+        }
+    });
+    owner
+        .db
+        .call(|db| {
+            let db = db.transaction()?;
+            db.execute(
+                "UPDATE thread SET parent_thread_id='independent',title='' WHERE id='thread'",
+                [],
+            )?;
+            crate::history::append_node(
+                &db,
+                "thread",
+                "readable-question",
+                None,
+                "user",
+                &serde_json::json!({"role":"user","content":"First readable question"}),
+                "2026-11-24T00:00:00Z",
+            )?;
+            db.commit()?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    // Start the owner before the first scoped observation.
+    control.start().await.unwrap();
+    let (send, receive) = action_channel::channel(8);
+    let (updates, incoming) = std::sync::mpsc::sync_channel(64);
+    let bridge = tokio::spawn(run_attached_fixture(
+        control,
+        receive,
+        updates,
+        root.path().into(),
+        owner,
+        server,
+    ));
+    let observe = |generation, mode, selected: &str, visible| {
+        let watch = mode == BrowserMode::Watch;
+        send.try_send(UiAction::ObserveBrowser {
+            generation,
+            filter: String::new(),
+            selected: Some(selected.into()),
+            visible,
+            mode,
+            descendant_root: watch.then(|| "independent".into()),
+            detail_ids: if watch {
+                vec!["thread".into(), "independent".into(), "missing".into()]
+            } else {
+                vec![]
+            },
+            detail_parent_ids: if watch {
+                vec!["independent".into()]
+            } else {
+                vec![]
+            },
+        })
+        .unwrap();
+    };
+    let mut phase = (0, false, false);
+    crate::test_watchdog::watchdog("native list preview and scoped Watch", async {
+        baseline.await.unwrap();
+        for (generation, id) in [(1, "thread"), (2, "missing")] {
+            phase = (generation, false, false);
+            observe(generation, BrowserMode::List, id, true);
+            'list: loop {
+                for update in incoming.try_iter() {
+                    match update {
+                        UiUpdate::BrowserPatch { patch } if patch.generation == generation => {
+                            assert!(patch.watch_summaries.is_empty());
+                            let (thread, excerpt) = patch.excerpt.unwrap();
+                            assert_eq!(thread, id);
+                            if id == "thread" {
+                                assert_eq!(patch.rows[0].title, "First readable question");
+                                assert!(excerpt.unwrap().contains("First readable question"));
+                            } else {
+                                assert!(patch.rows.is_empty());
+                                assert_eq!(patch.missing_ids, [id]);
+                                assert_eq!(excerpt.unwrap_err(), "Selected Thread is unavailable");
+                            }
+                            break 'list;
+                        }
+                        UiUpdate::BrowserPatchFailed {
+                            generation: reply,
+                            error,
+                        } if reply == generation => panic!("{error}"),
+                        _ => {}
+                    }
+                }
+                tokio::task::yield_now().await;
+            }
+        }
+        for generation in [3, 4] {
+            if generation == 4 {
+                observe(3, BrowserMode::Watch, "thread", false);
+            }
+            phase = (generation, false, false);
+            observe(generation, BrowserMode::Watch, "thread", true);
+            let (mut saw_patch, mut saw_details) = (false, false);
+            while !saw_patch || !saw_details {
+                for update in incoming.try_iter() {
+                    match update {
+                        UiUpdate::BrowserPatch { patch } if patch.generation == generation => {
+                            assert!(patch.excerpt.is_none());
+                            assert_eq!(patch.rows.len(), 1);
+                            assert_eq!(patch.rows[0].thread_id, "thread");
+                            saw_patch = true;
+                            phase.1 = true;
+                        }
+                        UiUpdate::WatchDetails {
+                            generation: reply,
+                            details,
+                            missing_ids,
+                            ..
+                        } if reply == generation => {
+                            assert_eq!(details.len(), 1);
+                            let facts = details[0].facts();
+                            assert_eq!(facts.thread_id, "thread");
+                            assert_eq!(facts.parent_title.as_deref(), Some("independent"));
+                            assert_eq!(missing_ids, ["independent", "missing"]);
+                            saw_details = true;
+                            phase.2 = true;
+                        }
+                        UiUpdate::BrowserPatchFailed {
+                            generation: reply,
+                            error,
+                        } if reply == generation => panic!("{error}"),
+                        _ => {}
+                    }
+                }
+                tokio::task::yield_now().await;
+            }
+        }
+    })
+    .await
+    .unwrap_or_else(|error| panic!("Browser observation phase {phase:?}: {error}"));
+    send.try_send(UiAction::Quit).unwrap();
+    finish_bridge(bridge, &incoming).await;
+    relay.await.unwrap();
+    dispatcher.await.unwrap();
+}
