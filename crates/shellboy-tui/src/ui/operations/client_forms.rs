@@ -47,6 +47,7 @@ pub(super) fn confirmation_lines_for(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shared::operations::Route;
     use crate::{
         config_setup::ConfigCommand,
         docs::DocsRead,
@@ -126,12 +127,12 @@ mod tests {
         let clients = OpKind::ALL
             .iter()
             .copied()
-            .filter(|kind| !OpKind::OWNER.contains(kind))
+            .filter(|kind| operation_for(*kind).spec().route != Route::Owner)
             .collect::<Vec<_>>();
         assert!(!clients.is_empty());
         for kind in clients {
             let mut form = fixture(kind);
-            assert_eq!(client(&form).catalogue(), kind.catalogue(), "{kind:?}");
+            assert_eq!(client(&form).catalogue(), operation_for(kind), "{kind:?}");
             for index in 0..form.fields.len() {
                 form.selected = index;
                 assert!(
@@ -148,7 +149,7 @@ mod tests {
         for kind in OpKind::ALL
             .iter()
             .copied()
-            .filter(|kind| !OpKind::OWNER.contains(kind))
+            .filter(|kind| operation_for(*kind).spec().route != Route::Owner)
         {
             let mut form = fixture(kind);
             let values: Vec<_> = form

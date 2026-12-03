@@ -9,7 +9,7 @@ impl Form {
             );
         }
         if self.operation != OpKind::Compact {
-            return self.operation.catalogue().spec().effect;
+            return operation_for(self.operation).spec().effect;
         }
         let mode = match self.value("action").unwrap_or("deferred") {
             "maximal" => CompactMode::Maximal,
@@ -145,8 +145,7 @@ impl Form {
     }
     pub(super) fn selected_metadata(&self) -> Option<crate::shared::operations::OperationField> {
         let field = self.fields.get(self.selected)?;
-        self.operation
-            .catalogue()
+        operation_for(self.operation)
             .spec()
             .field(self.metadata_id(field.name)?)
     }

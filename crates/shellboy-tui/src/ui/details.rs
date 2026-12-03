@@ -106,7 +106,7 @@ pub(super) enum Outcome {
     None,
     Close,
     Action(Box<UiAction<ClientOperation>>),
-    Operation(super::operations::OpKind),
+    Operation(shellboy_tui::operation_kind::OpKind),
 }
 fn safe(text: &str) -> String {
     shellboy_tui::presentation::sanitize_plain(text, 0).0
@@ -1225,7 +1225,7 @@ impl Details {
                 self.scroll.set(0);
             }
             code if Action::Operations.matches(code) => {
-                return Outcome::Operation(super::operations::OpKind::HistoryRead);
+                return Outcome::Operation(shellboy_tui::operation_kind::OpKind::HistoryRead);
             }
             code if Action::Copy.matches(code) => {
                 let text = match self.mode {
@@ -3102,7 +3102,7 @@ mod tests {
                 ui.view(),
                 &mut 0
             ),
-            Outcome::Operation(super::super::operations::OpKind::ShellGet)
+            Outcome::Operation(shellboy_tui::operation_kind::OpKind::ShellGet)
         ));
         let mut terminal =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(90, 24)).unwrap();

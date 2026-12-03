@@ -102,7 +102,7 @@ impl super::UiState {
                 context.node = node_id;
                 let mut operations = super::operations::Operations::new(context);
                 operations.set_language(self.config.ui.language);
-                operations.select(super::operations::OpKind::ThreadPrune);
+                operations.select(shellboy_tui::operation_kind::OpKind::ThreadPrune);
                 self.invalidate_management();
                 self.operations = Some(operations);
                 vec![]

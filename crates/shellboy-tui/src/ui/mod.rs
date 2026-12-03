@@ -4408,7 +4408,7 @@ cursor: None,
             self.close_confirmation();
         }
     }
-    fn open_operations(&mut self, selected: Option<operations::OpKind>) {
+    fn open_operations(&mut self, selected: Option<shellboy_tui::operation_kind::OpKind>) {
         let context = self.operation_context(selected.is_some());
         self.invalidate_management();
         let mut operations = operations::Operations::new(context);
