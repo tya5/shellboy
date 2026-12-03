@@ -104,7 +104,7 @@ pub(super) async fn apply(
 }
 
 pub(super) async fn read_native(
-    owner: &native_history::Owner<'_>,
+    owner: &crate::tui_host::SelectedOwner<'_>,
     page: &history_reader::Page,
     width: u16,
     language: UiLanguage,
@@ -120,7 +120,7 @@ pub(super) async fn read_native(
 }
 
 async fn read_observation(
-    owner: &native_history::Owner<'_>,
+    owner: &crate::tui_host::SelectedOwner<'_>,
     observation: &HistoryWindowObservation,
     selection_revision: u64,
     width: u16,
@@ -153,7 +153,7 @@ async fn read_observation(
 }
 
 pub(super) async fn list(
-    owner: &native_history::Owner<'_>,
+    owner: &crate::tui_host::SelectedOwner<'_>,
     language: UiLanguage,
     thread: String,
     cursor: Option<String>,

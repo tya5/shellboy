@@ -15,7 +15,7 @@ async fn external_settings_notify_after_commit_and_refresh_metadata_without_resu
     let mut ui = UiState::new(&control.store.config, root.path().into());
     let data_dir = owner.loaded.data_dir.clone();
     let instance = control.store.instance_id.clone();
-    let native = frontend::native_history::Owner::new(&data_dir, &instance);
+    let native = crate::tui_host::SelectedOwner::new(&data_dir, &instance);
     let (sender, receiver) = actions::channel(32);
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
     use crate::frontend::saved_events::tests::{Observed, observe_run};

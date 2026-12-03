@@ -151,7 +151,7 @@ pub(super) fn assemble(
 }
 
 async fn batch<T: serde::de::DeserializeOwned, V>(
-    owner: &super::native_history::Owner<'_>,
+    owner: &crate::tui_host::SelectedOwner<'_>,
     ids: BTreeSet<String>,
     command: impl FnOnce(Vec<String>) -> Command,
     project: impl FnOnce(T) -> BTreeMap<String, V>,
@@ -198,7 +198,7 @@ fn shell_list_args() -> ShellListArgs {
 
 /// Keep the base page and read exact facts only for its visible rows.
 pub(super) async fn read(
-    owner: &super::native_history::Owner<'_>,
+    owner: &crate::tui_host::SelectedOwner<'_>,
     thread: &str,
     run_id: &str,
     owned_shells: u64,

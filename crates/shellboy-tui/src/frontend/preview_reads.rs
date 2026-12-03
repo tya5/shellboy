@@ -3,7 +3,7 @@ use crate::shared::startup::UiLanguage;
 pub(super) use shellboy_tui::selected_preview::Source;
 
 pub(super) async fn load(
-    owner: super::native_history::Owner<'_>,
+    owner: crate::tui_host::SelectedOwner<'_>,
     source: Source<'_>,
     limit: usize,
     language: UiLanguage,

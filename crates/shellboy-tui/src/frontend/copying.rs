@@ -43,7 +43,7 @@ fn limit(language: UiLanguage) -> ApiError {
     CopyError::Limit.error(language)
 }
 async fn source(
-    owner: &native_history::Owner<'_>,
+    owner: &crate::tui_host::SelectedOwner<'_>,
     node_id: String,
     budget: usize,
     language: UiLanguage,
@@ -100,7 +100,7 @@ pub(super) fn source_hash(text: &str) -> String {
 }
 pub(super) async fn choices(
     language: UiLanguage,
-    owner: &native_history::Owner<'_>,
+    owner: &crate::tui_host::SelectedOwner<'_>,
     node_id: String,
 ) -> Result<CopyOffer, ApiError> {
     let text = source(owner, node_id, SOURCE_BYTES, language).await?;
@@ -114,7 +114,7 @@ pub(super) async fn choices(
 }
 pub(crate) async fn text(
     language: UiLanguage,
-    owner: &native_history::Owner<'_>,
+    owner: &crate::tui_host::SelectedOwner<'_>,
     node_id: String,
     block: Option<usize>,
     expected_hash: Option<String>,

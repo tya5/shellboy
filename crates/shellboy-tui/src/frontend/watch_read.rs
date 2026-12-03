@@ -38,7 +38,7 @@ fn distinct<'a>(ids: impl Iterator<Item = &'a String>) -> Vec<String> {
 }
 
 pub(super) async fn read_native(
-    owner: &super::native_history::Owner<'_>,
+    owner: &crate::tui_host::SelectedOwner<'_>,
     rows: &[ThreadSummary],
     language: crate::shared::startup::UiLanguage,
 ) -> WatchFacts {

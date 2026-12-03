@@ -37,6 +37,7 @@ use shellboy_tui::live_output;
 mod live_work;
 mod message_metadata;
 mod message_queue;
+#[cfg(test)]
 mod native_history;
 mod native_page;
 mod preview_reads;
@@ -221,7 +222,7 @@ async fn request(control: &Arc<Control>, command: Command) -> Result<Value, ApiE
     selected_owner(control).call(command).await
 }
 async fn management_request(
-    owner: native_history::Owner<'_>,
+    owner: crate::tui_host::SelectedOwner<'_>,
     command: Command,
     cancel: CancellationToken,
 ) -> Result<Value, ApiError> {
@@ -599,7 +600,7 @@ async fn prepare_management(
 
 /// One bounded page of the selected Thread's branch tree.
 async fn load_branches(
-    owner: &native_history::Owner<'_>,
+    owner: &crate::tui_host::SelectedOwner<'_>,
     thread_id: &str,
     cursor: Option<String>,
 ) -> Result<Value, ApiError> {
@@ -612,7 +613,7 @@ async fn load_branches(
         .await
 }
 async fn load_edit_request(
-    owner: &native_history::Owner<'_>,
+    owner: &crate::tui_host::SelectedOwner<'_>,
     thread_id: &str,
     node_id: &str,
 ) -> Result<EditableRequest, ApiError> {
@@ -709,7 +710,7 @@ async fn stream_commits(
     }
 }
 async fn selected_message_source(
-    owner: &native_history::Owner<'_>,
+    owner: &crate::tui_host::SelectedOwner<'_>,
     thread: &str,
     node_id: &str,
 ) -> Result<MessageSource, ApiError> {
@@ -765,7 +766,7 @@ fn dispatch_shown_refresh(
     management: &mut management_state::Management,
     workers: &mut JoinSet<()>,
     permit: tokio::sync::OwnedSemaphorePermit,
-    owner: native_history::Owner<'_>,
+    owner: crate::tui_host::SelectedOwner<'_>,
     background_tx: &mpsc::Sender<BackgroundResult>,
     body_bytes: u64,
     language: UiLanguage,
@@ -778,7 +779,7 @@ fn dispatch_shown_refresh(
     let instance = owner.instance.to_owned();
     spawn_work(workers, permit, async move {
         let response = management_request(
-            native_history::Owner::new(&data_dir, &instance),
+            crate::tui_host::SelectedOwner::new(&data_dir, &instance),
             shown.command,
             CancellationToken::new(),
         )
@@ -813,7 +814,7 @@ async fn run_client(
 ) -> Result<(), ApiError> {
     let event_instance = &instance;
     let event_directory = &client_context.data_dir;
-    let selected = native_history::Owner::new(event_directory, event_instance);
+    let selected = crate::tui_host::SelectedOwner::new(event_directory, event_instance);
     let language = config.ui.language;
     let mut selection = selection::Selection::default();
     let mut live_output = live_output::Observation::default();
@@ -906,7 +907,7 @@ async fn run_client(
             let instance = event_instance.clone();
             let sender = background_tx.clone();
             if spawn_read(&mut read_workers, &read_slots, &read_cancel, async move {
-                let owner = native_history::Owner::new(&data_dir, &instance);
+                let owner = crate::tui_host::SelectedOwner::new(&data_dir, &instance);
                 let result = owner
                     .call(Command::IndexStatus(Default::default()))
                     .await
@@ -1011,7 +1012,7 @@ async fn run_client(
             let sender = background_tx.clone();
             if spawn_read(&mut read_workers, &read_slots, &read_cancel, async move {
                 let result = program_status::read(
-                    native_history::Owner::new(&directory, &instance),
+                    crate::tui_host::SelectedOwner::new(&directory, &instance),
                     selected,
                     started,
                     seen,
@@ -1069,7 +1070,7 @@ async fn run_client(
                         let progress_slots=progress_slots.clone();let stop=read_cancel.clone();
                         read_workers.spawn(async move {
                             let _permit=permit;
-                            let result=view_read::read(&native_history::Owner::new(&directory, &instance),&tickets,language,progress_slots,stop).await;
+                            let result=view_read::read(&crate::tui_host::SelectedOwner::new(&directory, &instance),&tickets,language,progress_slots,stop).await;
                             let _=results.send(BackgroundResult::ViewFacts {tickets,result:result.map(Box::new)}).await;
                         });
                     }
@@ -1082,7 +1083,7 @@ async fn run_client(
                     let data_dir=event_directory.clone();let instance=event_instance.clone();let results=background_tx.clone();
                     read_workers.spawn(async move {
                         let _permit=permit;
-                        let owner=native_history::Owner::new(&data_dir, &instance);
+                        let owner=crate::tui_host::SelectedOwner::new(&data_dir, &instance);
                         let result=tokio::select! {biased;_=ticket.stop.cancelled()=>Err("Live output view closed".into()),r=live_output::read(&owner,&ticket)=>r};
                         let _=results.send(BackgroundResult::LivePreview {ticket,result}).await;
                     });
@@ -1210,7 +1211,7 @@ async fn run_client(
                         let selected_dir=client_context.data_dir.clone();let instance=event_instance.clone();let sender=updates.worker();
                         let reply_context=context.clone();
                         if !spawn_read(&mut read_workers,&read_slots,&read_cancel,async move{
-                            match received::list(&native_history::Owner::new(&selected_dir, &instance),language,thread_id,cursor).await{
+                            match received::list(&crate::tui_host::SelectedOwner::new(&selected_dir, &instance),language,thread_id,cursor).await{
                                 Ok((title,fields))=>management_update(&sender,reply_context,UiUpdate::ReceivedList{title,fields}).await,
                                 Err(error)=>management_status(&sender,reply_context,error).await,
                             }
@@ -1225,7 +1226,7 @@ async fn run_client(
                         let sender = updates.worker();
                         let token = read_cancel.child_token();
                         if !spawn_read(&mut read_workers, &read_slots, &read_cancel, async move {
-                            let owner = native_history::Owner::new(&data_dir, &instance);
+                            let owner = crate::tui_host::SelectedOwner::new(&data_dir, &instance);
                             let result = tokio::select! { biased;
                                 _ = token.cancelled() => return,
                                 result = owner.call::<crate::protocol::ModelListResult>(Command::ModelList(crate::protocol::ModelListArgs {
@@ -1254,7 +1255,7 @@ async fn run_client(
                         let data_dir=client_context.data_dir.clone();
                         let instance=event_instance.clone();
                         control_tasks.spawn(async move {
-                            let result=(native_history::Owner::new(&data_dir, &instance)).call::<TurnInterruptResult>(Command::TurnInterrupt(TurnTarget {turn_id})).await.map(|_|());
+                            let result=(crate::tui_host::SelectedOwner::new(&data_dir, &instance)).call::<TurnInterruptResult>(Command::TurnInterrupt(TurnTarget {turn_id})).await.map(|_|());
                             (thread_id,result)
                         });
                     }
@@ -1262,16 +1263,16 @@ async fn run_client(
                         let Ok(permit)=command_slots.clone().try_acquire_owned() else {status(&updates,target.thread_id.clone(),i18n::local!(language, "取消キューが満杯です。未受付です", "The cancel queue is full. Request not accepted")).await;continue;};
                         let data_dir=event_directory.clone();let instance=event_instance.clone();let sender=updates.worker();
                         let draft_bytes=config.limits.draft_bytes;
-                        spawn_work(&mut workers,permit,async move {message_queue::cancel(&native_history::Owner::new(&data_dir, &instance),language,draft_bytes,&sender,target,message_ids).await;});
+                        spawn_work(&mut workers,permit,async move {message_queue::cancel(&crate::tui_host::SelectedOwner::new(&data_dir, &instance),language,draft_bytes,&sender,target,message_ids).await;});
                     }
                     UiAction::RestoreArchive {archive_id,target} => {
                         let data_dir=event_directory.clone();let instance=event_instance.clone();let sender=updates.worker();let rejected=target.thread_id.clone();
-                        if !spawn_read(&mut read_workers,&read_slots,&read_cancel,async move {message_queue::restore(&native_history::Owner::new(&data_dir, &instance),language,&sender,target,archive_id).await;}) {status(&updates,rejected,i18n::local!(language, "復元キューが満杯です。再操作してください", "The restore queue is full. Try again")).await;}
+                        if !spawn_read(&mut read_workers,&read_slots,&read_cancel,async move {message_queue::restore(&crate::tui_host::SelectedOwner::new(&data_dir, &instance),language,&sender,target,archive_id).await;}) {status(&updates,rejected,i18n::local!(language, "復元キューが満杯です。再操作してください", "The restore queue is full. Try again")).await;}
                     }
                     UiAction::ListRestore {thread_id,generation,request_id} => {
                         let data_dir=event_directory.clone();let instance=event_instance.clone();let sender=updates.worker();let rejected=thread_id.clone();
                         if !spawn_read(&mut read_workers,&read_slots,&read_cancel,async move {
-                            match message_queue::archives(&native_history::Owner::new(&data_dir, &instance),language,thread_id.clone()).await {
+                            match message_queue::archives(&crate::tui_host::SelectedOwner::new(&data_dir, &instance),language,thread_id.clone()).await {
                                 Ok(entries)=>update(&sender,UiUpdate::RestoreArchives {thread_id,generation,request_id,entries,error:None}).await,
                                 Err(error)=>update(&sender,UiUpdate::RestoreArchives {thread_id,generation,request_id,entries:vec![],error:Some(error.to_string())}).await,
                             }
@@ -1327,7 +1328,7 @@ async fn run_client(
                             }.await;
                             let projection=match &result {
                                 Ok(value)=>post_commit_projection(&projection_stop,
-                                    HistoryReader::saved(&native_history::Owner::new(&data_dir, &instance),language,render_width,known,(draft_id.clone(),revision),generation,value)).await,
+                                    HistoryReader::saved(&crate::tui_host::SelectedOwner::new(&data_dir, &instance),language,render_width,known,(draft_id.clone(),revision),generation,value)).await,
                                 Err(_)=>None,
                             };
                             let _ = sender
@@ -1351,7 +1352,7 @@ async fn run_client(
                         let data_dir=event_directory.clone();let instance=event_instance.clone();
                         let sender=updates.worker();
                         spawn_work(&mut workers,permit,async move {
-                            let result=(native_history::Owner::new(&data_dir, &instance)).call::<ThreadDetails>(Command::ThreadCreate(args)).await;
+                            let result=(crate::tui_host::SelectedOwner::new(&data_dir, &instance)).call::<ThreadDetails>(Command::ThreadCreate(args)).await;
                             command_outcome(&sender,submission,&result).await;
                             update(&sender,UiUpdate::AgentsSelected {request_id,draft_id,generation,result}).await;
                         });
@@ -1392,7 +1393,7 @@ async fn run_client(
                         let sender = updates.worker();
                         spawn_work(&mut workers, permit, async move {
                             let result =
-                                (native_history::Owner::new(&data_dir, &instance)).call::<ThreadDetails>(Command::ThreadSet(args)).await;
+                                (crate::tui_host::SelectedOwner::new(&data_dir, &instance)).call::<ThreadDetails>(Command::ThreadSet(args)).await;
                             command_outcome(&sender, submission, &result).await;
                             match result {
                                 Ok(details) => {
@@ -1429,7 +1430,7 @@ async fn run_client(
                         let instance = event_instance.clone();
                         let sender = updates.worker();
                         spawn_work(&mut workers, permit, async move {
-                            let result = shellboy_tui::selected_browser::Browser::from_owner(native_history::Owner::new(&data_dir, &instance))
+                            let result = shellboy_tui::selected_browser::Browser::from_owner(crate::tui_host::SelectedOwner::new(&data_dir, &instance))
                                 .set_archived(thread_id, archive).await;
                             update(&sender, UiUpdate::ThreadsArchived { archive, result }).await;
                         });
@@ -1462,7 +1463,7 @@ async fn run_client(
                         let sender = updates.worker();
                         let target = selection.active_thread.clone();
                         spawn_work(&mut workers, permit, async move {
-                            let result = (native_history::Owner::new(&data_dir, &instance)).call::<Value>(Command::RunRetry(args)).await;
+                            let result = (crate::tui_host::SelectedOwner::new(&data_dir, &instance)).call::<Value>(Command::RunRetry(args)).await;
                             command_outcome(&sender, submission, &result).await;
                             match result {
                                 Ok(_) => {
@@ -1497,7 +1498,7 @@ async fn run_client(
                         let refusal_args = args.clone();
                         let work = async move {
                             let result = thread_deletion::guard(
-                                thread_deletion::run(native_history::Owner::new(&data_dir, &instance), action_args, execute),
+                                thread_deletion::run(crate::tui_host::SelectedOwner::new(&data_dir, &instance), action_args, execute),
                                 language,
                             )
                             .await;
@@ -1613,7 +1614,7 @@ async fn run_client(
                             })).flatten();
                         let data_dir = client_context.data_dir.clone();
                         spawn_work(&mut workers, permit, async move {
-                            let mut response = management_request(native_history::Owner::new(&data_dir, &instance), command, observe).await;
+                            let mut response = management_request(crate::tui_host::SelectedOwner::new(&data_dir, &instance), command, observe).await;
                             if memory_observation && let Ok(value) = &mut response {
                                 value["client_observation"] = serde_json::json!({
                                     "completed_at": chrono::Utc::now().to_rfc3339(),
@@ -1677,7 +1678,7 @@ async fn run_client(
                         spawn_work(&mut workers, permit, async move {
                             let title = ui_diagnostics::attachments_reloaded(language, &thread_id);
                             let response = compose_call::<crate::protocol::AttachmentReloadResult>(
-                                &native_history::Owner::new(&data_dir, &instance),
+                                &crate::tui_host::SelectedOwner::new(&data_dir, &instance),
                                 Command::AttachmentReload(crate::protocol::AttachmentReloadArgs { thread_id }),
                                 None,
                             ).await.and_then(|result| serde_json::to_value(result).map_err(|_| {
@@ -1721,7 +1722,7 @@ async fn run_client(
                         let instance = event_instance.clone();
                         let sender = background_tx.clone();
                         spawn_work(&mut workers, permit, async move {
-                            let result = native_history::Owner::new(&data_dir, &instance)
+                            let result = crate::tui_host::SelectedOwner::new(&data_dir, &instance)
                                 .call::<Value>(Command::IndexPreview(args.clone())).await;
                             let captured_at = chrono::Utc::now();
                             let result = match result {
@@ -1758,7 +1759,7 @@ async fn run_client(
                         let instance = event_instance.clone();
                         let sender = background_tx.clone();
                         spawn_work(&mut workers, permit, async move {
-                            let result = load_branches(&native_history::Owner::new(&data_dir, &instance), &thread_id, cursor).await;
+                            let result = load_branches(&crate::tui_host::SelectedOwner::new(&data_dir, &instance), &thread_id, cursor).await;
                             let _ = sender
                                 .send(BackgroundResult::Branches { request_id, append, result })
                                 .await;
@@ -1779,7 +1780,7 @@ async fn run_client(
                         let outcomes = updates.worker();
                         let data_dir = client_context.data_dir.clone();
                         spawn_work(&mut workers, permit, async move {
-                            let response = management_request(native_history::Owner::new(&data_dir, &instance), command, observe).await;
+                            let response = management_request(crate::tui_host::SelectedOwner::new(&data_dir, &instance), command, observe).await;
                             let result = management_outcome(&response).map(|()| response.unwrap_or_default());
                             command_outcome(&outcomes, submission, &result).await;
                             update(&outcomes, UiUpdate::RewindResult { request_id, args, result: result.map_err(|error| error.message) }).await;
@@ -1816,7 +1817,7 @@ async fn run_client(
                         let sender = background_tx.clone();
                         let outcomes = updates.worker();
                         spawn_work(&mut workers, permit, async move {
-                            let result = load_edit_request(&native_history::Owner::new(&data_dir, &instance), &thread_id, &node_id).await;
+                            let result = load_edit_request(&crate::tui_host::SelectedOwner::new(&data_dir, &instance), &thread_id, &node_id).await;
                             command_outcome(&outcomes, submission, &result).await;
                             if has_submission && result.is_err() {
                                 return;
@@ -1880,7 +1881,7 @@ async fn run_client(
                             }.await;
                             let projection=match &result {
                                 Ok(value)=>post_commit_projection(&projection_stop,
-                                    HistoryReader::saved(&native_history::Owner::new(&data_dir, &instance),language,render_width,known,(draft_id.clone(),revision),generation,value)).await,
+                                    HistoryReader::saved(&crate::tui_host::SelectedOwner::new(&data_dir, &instance),language,render_width,known,(draft_id.clone(),revision),generation,value)).await,
                                 Err(_)=>None,
                             };
                             let _ = sender
@@ -1914,7 +1915,7 @@ async fn run_client(
                         let sender = updates.worker();
                         let rejected = submission.clone();
                         if !spawn_read(&mut read_workers, &read_slots, &read_cancel, async move {
-                            let result = selected_message_source(&native_history::Owner::new(&data_dir, &instance), &thread_id, &node_id).await;
+                            let result = selected_message_source(&crate::tui_host::SelectedOwner::new(&data_dir, &instance), &thread_id, &node_id).await;
                             command_outcome(&sender, submission, &result).await;
                             match result {
                                 Ok(source) => {
@@ -1976,9 +1977,9 @@ async fn run_client(
                             let result=tokio::select! { biased;_=page_stop.cancelled()=>return,
                                 value=async {
                                     if mode==BrowserMode::Watch {
-                                        watch_page::read(&native_history::Owner::new(&data_dir, &instance),ThreadListArgs {limit:DEFAULT_LIST_LIMIT,cursor,query:(!filter.is_empty()).then_some(filter),archived,root:descendant_root,..Default::default()},page_stop.clone(),progress_slots).await.map(ThreadPageResult::Watch)
+                                        watch_page::read(&crate::tui_host::SelectedOwner::new(&data_dir, &instance),ThreadListArgs {limit:DEFAULT_LIST_LIMIT,cursor,query:(!filter.is_empty()).then_some(filter),archived,root:descendant_root,..Default::default()},page_stop.clone(),progress_slots).await.map(ThreadPageResult::Watch)
                                     } else {
-                                        shellboy_tui::selected_browser::Browser::from_owner(native_history::Owner::new(&data_dir, &instance)).page(ThreadListArgs {limit:DEFAULT_LIST_LIMIT,cursor,query:(!filter.is_empty()).then_some(filter),archived,..Default::default()},page_stop.clone(),progress_slots).await.map(|(page,times)|ThreadPageResult::List(Page { items: page.items, next_cursor: page.next_cursor },times,page.read_sequence))
+                                        shellboy_tui::selected_browser::Browser::from_owner(crate::tui_host::SelectedOwner::new(&data_dir, &instance)).page(ThreadListArgs {limit:DEFAULT_LIST_LIMIT,cursor,query:(!filter.is_empty()).then_some(filter),archived,..Default::default()},page_stop.clone(),progress_slots).await.map(|(page,times)|ThreadPageResult::List(Page { items: page.items, next_cursor: page.next_cursor },times,page.read_sequence))
                                     }
                                 }=>value,
                             };
@@ -1994,7 +1995,7 @@ async fn run_client(
                         let data_dir=client_context.data_dir.clone();let instance=event_instance.clone();
                         let body_bytes=config.cache.body_bytes;
                         spawn_work(&mut workers,permit,async move {
-                            let response=watch_action::execute(&native_history::Owner::new(&data_dir, &instance),target).await;
+                            let response=watch_action::execute(&crate::tui_host::SelectedOwner::new(&data_dir, &instance),target).await;
                             if output {
                                 let result=prepare_management(language,response,body_bytes).await;
                                 let _=results.send(BackgroundResult::Command { external:None,work_status:false,context:None,generation,title,result}).await;
@@ -2050,7 +2051,7 @@ async fn run_client(
                             &selection.cancel,
                             async move {
                                 match select_thread(
-                                    native_history::Owner::new(&data_dir, &instance),
+                                    crate::tui_host::SelectedOwner::new(&data_dir, &instance),
                                     language,
                                     &sender,
                                     &target,
@@ -2065,7 +2066,7 @@ async fn run_client(
                                     Err(error) => load_failed(&sender, target, generation, error).await,
                                     Ok(()) => {
                                         if let Ok(_permit) = progress_slots.acquire_owned().await {
-                                            let owner = native_history::Owner::new(&data_dir, &instance);
+                                            let owner = crate::tui_host::SelectedOwner::new(&data_dir, &instance);
                                             let result = activity::read_cancellable(&ui, &owner, &target, stop).await;
                                             let _ = results
                                                 .send(BackgroundResult::Progress {
@@ -2109,7 +2110,7 @@ async fn run_client(
                             &selection.cancel,
                             async move {
                                 let reply = Reply::new(target, generation);
-                                if let Err(error) = HistoryReader::new(native_history::Owner::new(&data_dir, &instance), language, &sender, render_width)
+                                if let Err(error) = HistoryReader::new(crate::tui_host::SelectedOwner::new(&data_dir, &instance), language, &sender, render_width)
                                     .with_submissions(known)
                                     .page(&reply, before_cursor, None)
                                     .await
@@ -2159,7 +2160,7 @@ async fn run_client(
                             &selection.cancel,
                             async move {
                                 if let Err(error) =
-                                    streaming::rebase(native_history::Owner::new(&data_dir, &instance), language, &sender, *request, render_width).await
+                                    streaming::rebase(crate::tui_host::SelectedOwner::new(&data_dir, &instance), language, &sender, *request, render_width).await
                                 {
                                     load_failed_at(&sender, target, generation, Some(revision), error)
                                         .await;
@@ -2196,7 +2197,7 @@ async fn run_client(
                             &selection.cancel,
                             async move {
                                 let reply = WindowReply::new(target, generation, view_revision);
-                                if let Err(error) = HistoryReader::new(native_history::Owner::new(&data_dir, &instance), language, &sender, render_width)
+                                if let Err(error) = HistoryReader::new(crate::tui_host::SelectedOwner::new(&data_dir, &instance), language, &sender, render_width)
                                     .with_submissions(known)
                                     .rebase(&reply, anchor)
                                     .await
@@ -2244,7 +2245,7 @@ async fn run_client(
                                     from_end,
                                     selection_revision,
                                 );
-                                if let Err(error) = HistoryReader::new(native_history::Owner::new(&data_dir, &instance), language, &sender, render_width)
+                                if let Err(error) = HistoryReader::new(crate::tui_host::SelectedOwner::new(&data_dir, &instance), language, &sender, render_width)
                                     .with_submissions(known)
                                     .window(&reply, query)
                                     .await
@@ -2268,7 +2269,7 @@ async fn run_client(
                         let sender=updates.worker();
                         let target=thread_id.clone();
                         if !spawn_read(&mut read_workers,&read_slots,&selection.cancel,async move {
-                            let result=HistoryReader::new(native_history::Owner::new(&data_dir, &instance), language, &sender,render_width).links(&target, node_ids).await.map_err(|error|error.to_string());
+                            let result=HistoryReader::new(crate::tui_host::SelectedOwner::new(&data_dir, &instance), language, &sender,render_width).links(&target, node_ids).await.map_err(|error|error.to_string());
                             update(&sender,UiUpdate::DetailLinks {thread_id:target,generation,request_id,result}).await;
                         }) {
                             update(&updates,UiUpdate::DetailLinks {thread_id,generation,request_id,result:Err(i18n::local!(language, "リンクの読込キューが満杯です。完了後に再操作してください", "The link-read queue is full. Wait for completion, then try again").into())}).await;
@@ -2311,7 +2312,7 @@ async fn run_client(
                                     Err(i18n::local!(language, "出力の表示対象が変わりました。項目を開き直してください", "The displayed output target changed. Reopen the item").into())
                                 } else {
                                     let limit = limit_bytes.min(tool_excerpt_bytes.min(16 * 1024) as usize).max(1);
-                                    preview_reads::load(native_history::Owner::new(&data_dir, &instance),
+                                    preview_reads::load(crate::tui_host::SelectedOwner::new(&data_dir, &instance),
                                         preview_reads::Source { thread: &target, node: &source_node_id, group: group_id.as_deref(), call: &call_id },
                                         limit, language).await
                                 };
@@ -2344,7 +2345,7 @@ async fn run_client(
                             &selection.cancel,
                             async move {
                                 let reply = WindowReply::new(target.clone(), generation, view_revision);
-                                match HistoryReader::new(native_history::Owner::new(&data_dir, &instance), language, &sender, render_width)
+                                match HistoryReader::new(crate::tui_host::SelectedOwner::new(&data_dir, &instance), language, &sender, render_width)
                                     .node(node_id, char_offset, &target)
                                     .await
                                 {
@@ -2381,7 +2382,7 @@ async fn run_client(
                             &selection.cancel,
                             async move {
                                 let result = shellboy_tui::input_recall::recall(
-                                    &native_history::Owner::new(&data_dir, &instance),
+                                    &crate::tui_host::SelectedOwner::new(&data_dir, &instance),
                                     target.clone(),
                                     before_ordinal,
                                     before_node_id,
@@ -2484,7 +2485,7 @@ async fn run_client(
                             let result = async {
                                 let pixels = clipboard.capture(timeout, cancel).await?;
                                 let png = presentation_work(move || pixels.encode_png()).await??;
-                                draft_images::upload(&native_history::Owner::new(&data_dir, &instance), &draft_id, png).await
+                                draft_images::upload(&crate::tui_host::SelectedOwner::new(&data_dir, &instance), &draft_id, png).await
                             }
                             .await.map_err(|error| image_acquisition_error(error, language));
                             {
@@ -2520,7 +2521,7 @@ async fn run_client(
                         if cancel.is_cancelled() { continue; }
                         if !spawn_read(&mut read_workers, &read_slots, &read_cancel, async move {
                             tokio::select! { biased; _=cancel.cancelled()=>{}, _=async {
-                                let result = copying::choices(language, &native_history::Owner::new(&data_dir, &instance), read_node.clone()).await
+                                let result = copying::choices(language, &crate::tui_host::SelectedOwner::new(&data_dir, &instance), read_node.clone()).await
                                     .map_err(|error| error.to_string());
                                 update(&sender, UiUpdate::CopyChoices { node_id: read_node, request_id, result }).await;
                             } => {} }
@@ -2538,7 +2539,7 @@ async fn run_client(
                         let instance = event_instance.clone();
                         let sender = updates.worker();
                         if !spawn_read(&mut read_workers, &read_slots, &read_cancel, async move {
-                            match (native_history::Owner::new(&data_dir, &instance)).call::<HistoryBody>(
+                            match (crate::tui_host::SelectedOwner::new(&data_dir, &instance)).call::<HistoryBody>(
                                 Command::HistoryRead(HistoryReadArgs { excerpt_chars: None, node_ids: None, display: None, end_message_only: false, parts: false,
                                     node_id,
                                     cursor,
@@ -2612,7 +2613,7 @@ async fn run_client(
                             };
                             let title=command_title(&command, language);
                             let work_status=management::work_status(&command);
-                            let response=management_request(native_history::Owner::new(&data_dir, &instance), command,CancellationToken::new()).await;
+                            let response=management_request(crate::tui_host::SelectedOwner::new(&data_dir, &instance), command,CancellationToken::new()).await;
                             let observed=match response {
                                 Ok(value)=>value,
                                 Err(error)=> {
@@ -2758,7 +2759,7 @@ async fn run_client(
                         let cancel = cancel.child_token();
                         spawn_work(&mut workers, permit, async move {
                             let result = async {
-                                let text = copying::text(language, &native_history::Owner::new(&data_dir, &instance), node_id, code_block, expected_copy_hash).await?;
+                                let text = copying::text(language, &crate::tui_host::SelectedOwner::new(&data_dir, &instance), node_id, code_block, expected_copy_hash).await?;
                                 let characters = text.chars().count();
                                 clipboard
                                     .copy(
@@ -2792,7 +2793,7 @@ async fn run_client(
                         let data_dir = event_directory.clone();
                         let instance = event_instance.clone();
                         control_tasks.spawn(async move {
-                            let result = (native_history::Owner::new(&data_dir, &instance)).call::<Value>(Command::RunStop(crate::protocol::RunStopTarget::Thread {
+                            let result = (crate::tui_host::SelectedOwner::new(&data_dir, &instance)).call::<Value>(Command::RunStop(crate::protocol::RunStopTarget::Thread {
                                 thread_id: thread_id.clone(), expected_turn: None,
                             })).await.map(|_| ());
                             (thread_id, result)
@@ -2823,7 +2824,7 @@ async fn run_client(
                         let instance = event_instance.clone();
                         let updates = updates.worker();
                         spawn_work(&mut workers, permit, async move {
-                            let result = (native_history::Owner::new(&data_dir, &instance))
+                            let result = (crate::tui_host::SelectedOwner::new(&data_dir, &instance))
                                 .call::<ShellBackgroundResult>(Command::ShellBackground(ExecutionTarget { execution_id })).await;
                             command_outcome(&updates, submission, &result).await;
                             if let Err(error) = result
@@ -3254,7 +3255,7 @@ async fn run_client(
                         if management.wants_refresh(&page, resync) {
                             // The shown F8 result is read again with the command that made it.
                             match command_slots.clone().try_acquire_owned() {
-                                Ok(permit) => dispatch_shown_refresh(&mut management, &mut workers, permit, native_history::Owner::new(event_directory, event_instance), &background_tx, config.cache.body_bytes, language),
+                                Ok(permit) => dispatch_shown_refresh(&mut management, &mut workers, permit, crate::tui_host::SelectedOwner::new(event_directory, event_instance), &background_tx, config.cache.body_bytes, language),
                                 Err(_) => {
                                     management.defer_refresh();
                                     #[cfg(test)]
@@ -3400,7 +3401,7 @@ async fn run_client(
                 if management.refresh_ready()
                     && let Ok(permit) = command_slots.clone().try_acquire_owned()
                 {
-                    dispatch_shown_refresh(&mut management, &mut workers, permit, native_history::Owner::new(event_directory, event_instance), &background_tx, config.cache.body_bytes, language);
+                    dispatch_shown_refresh(&mut management, &mut workers, permit, crate::tui_host::SelectedOwner::new(event_directory, event_instance), &background_tx, config.cache.body_bytes, language);
                 }
             },
             _=send_workers.join_next(),if !send_workers.is_empty()=> {},
@@ -3629,7 +3630,7 @@ fn compose_disconnected_message(error: &ApiError) -> String {
 
 // Keep receipt reconciliation out of the terminal loop's stack frame.
 fn reconcile_compose<'a>(
-    owner: native_history::Owner<'a>,
+    owner: crate::tui_host::SelectedOwner<'a>,
     updates: &'a BufferedUpdates,
     compose_unknown: &'a mut HashMap<String, UnknownCompose>,
     known_submissions: &'a mut HashMap<String, Vec<native_page::KnownSubmission>>,
@@ -3824,7 +3825,7 @@ async fn submit_announced(
         if let Some(error) = reply.error {
             return Err(error);
         }
-        reply.result.ok_or_else(native_history::invalid_response)
+        reply.result.ok_or_else(crate::tui_host::invalid_response)
     });
     if let Some(trace) = trace {
         trace_send(
@@ -3843,7 +3844,7 @@ async fn submit_announced(
 }
 
 async fn compose_call<T: serde::de::DeserializeOwned>(
-    owner: &native_history::Owner<'_>,
+    owner: &crate::tui_host::SelectedOwner<'_>,
     command: Command,
     operation: Option<String>,
 ) -> Result<T, ApiError> {
@@ -3858,7 +3859,7 @@ async fn compose_call<T: serde::de::DeserializeOwned>(
 }
 
 async fn save_draft(
-    owner: &native_history::Owner<'_>,
+    owner: &crate::tui_host::SelectedOwner<'_>,
     thread_id: String,
     mut draft: DraftSnapshot,
     anchor: ViewAnchor,
@@ -3884,7 +3885,7 @@ async fn save_draft(
 
 #[allow(clippy::too_many_arguments)]
 async fn select_thread(
-    owner: native_history::Owner<'_>,
+    owner: crate::tui_host::SelectedOwner<'_>,
     language: UiLanguage,
     updates: &dyn UpdateTarget,
     thread: &str,
