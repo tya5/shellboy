@@ -12,8 +12,8 @@ use shellboy_protocol::{
 };
 
 #[cfg(test)]
-pub(super) fn hints(
-    config: &crate::config::Ui,
+fn hints(
+    config: &super::test_host::Facts,
     phase: Option<shellboy_protocol::activity::ActivityPhase>,
     folded: bool,
 ) -> (String, String) {
@@ -60,15 +60,15 @@ pub(super) fn hints(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui_update::ReceiptStatus;
-    use crate::{
-        config::Config,
-        shared::draft::{EditRequestTarget, UiAttachment},
-        ui::UiState,
+    use crate::ui::{
+        UiState,
+        test_host::{Facts, TestHost},
     };
+    use crate::ui_update::ReceiptStatus;
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
     use ratatui::{Terminal, backend::TestBackend, style::Color};
     use shellboy_protocol::activity::ActivityPhase;
+    use shellboy_protocol::draft::{EditRequestTarget, UiAttachment};
     fn key(code: KeyCode, modifiers: KeyModifiers) -> Event {
         Event::Key(KeyEvent::new(code, modifiers))
     }
@@ -139,7 +139,7 @@ mod tests {
         let lines = visible(&projected, 20, 69_998, 3);
         assert_eq!(lines.len(), 3);
         assert_eq!(lines[2].to_string(), "LAST");
-        let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         ui.insert("abcde fgh", false);
         ui.view_mut().draft.cursor = 6;
         let mut terminal = Terminal::new(TestBackend::new(10, 24)).unwrap();
@@ -155,9 +155,9 @@ mod tests {
     }
     #[test]
     fn folded_paste_uses_projected_height_and_typed_chip_style_without_changing_send_text() {
-        let mut config = Config::default();
-        config.ui.language = UiLanguage::Ja;
-        let mut ui = UiState::new(&config, std::env::temp_dir());
+        let mut config = Facts::default();
+        config.language = UiLanguage::Ja;
+        let mut ui = UiState::<TestHost>::new(&config, std::env::temp_dir());
         // This assertion exercises the rich palette deliberately. The host may
         // set NO_COLOR/TERM=dumb; never mutate process-wide environment in tests.
         let palette = super::super::theme::Palette::from_capabilities(
@@ -212,7 +212,7 @@ mod tests {
     }
     #[test]
     fn clear_keeps_accepted_snapshots_and_rejects_late_receipts_while_custom_bindings_win() {
-        let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         ui.insert("original request", false);
         let revision = ui.view().draft.revision;
         ui.event(key(KeyCode::Enter, KeyModifiers::NONE));
@@ -254,29 +254,29 @@ mod tests {
             ui.view().draft.text.is_empty(),
             "a late receipt cannot restore cleared input"
         );
-        let mut config = Config::default();
-        config.ui.send_key = "Ctrl+U".into();
-        let mut ui = UiState::new(&config, std::env::temp_dir());
+        let mut config = Facts::default();
+        config.send_key = "Ctrl+U".into();
+        let mut ui = UiState::<TestHost>::new(&config, std::env::temp_dir());
         ui.insert("configured send", false);
         assert!(
             ui.event(key(KeyCode::Char('u'), KeyModifiers::CONTROL))
                 .iter()
                 .any(|action| matches!(action,UiAction::Send{text,..} if text=="configured send"))
         );
-        assert!(!hints(&config.ui, None, false).1.contains("Ctrl+U 消去"));
-        let config = Config::default();
+        assert!(!hints(&config, None, false).1.contains("Ctrl+U 消去"));
+        let config = Facts::default();
         assert!(
-            hints(&config.ui, Some(ActivityPhase::Receiving), false)
+            hints(&config, Some(ActivityPhase::Receiving), false)
                 .0
                 .contains("追加指示（次の区切り）")
         );
         assert!(
-            hints(&config.ui, Some(ActivityPhase::Recovery), false)
+            hints(&config, Some(ActivityPhase::Recovery), false)
                 .0
                 .contains("新しい指示で再開")
         );
         assert!(
-            hints(&config.ui, Some(ActivityPhase::Stopping), false)
+            hints(&config, Some(ActivityPhase::Stopping), false)
                 .0
                 .contains("保留送信")
         );
@@ -287,14 +287,14 @@ mod tests {
 mod language_tests {
     use super::*;
     use crate::ui::text_width::UnicodeWidthStr;
-    use crate::{
-        config::Config,
-        shared::draft::{PasteFold, UiAttachment},
-        ui::UiState,
+    use crate::ui::{
+        UiState,
+        test_host::{Facts, TestHost},
     };
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+    use shellboy_protocol::draft::{PasteFold, UiAttachment};
 
-    fn composer(ui: &mut UiState) {
+    fn composer(ui: &mut UiState<TestHost>) {
         ui.insert(&"pasted\n".repeat(40), true);
         let draft = &mut ui.view_mut().draft;
         let position = draft.text.len();
@@ -387,9 +387,9 @@ mod language_tests {
                     assert_eq!(before_z.width(), x);
                 }
                 assert_eq!(serde_json::to_value(&draft).unwrap(), before);
-                let mut config = Config::default();
-                config.ui.language = language;
-                let mut ui = UiState::new(&config, std::env::temp_dir());
+                let mut config = Facts::default();
+                config.language = language;
+                let mut ui = UiState::<TestHost>::new(&config, std::env::temp_dir());
                 assert!(crate::ui::valid_draft(&draft));
                 draft.cursor = draft.text.len();
                 ui.view_mut().draft = draft.clone();
