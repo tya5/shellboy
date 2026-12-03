@@ -351,6 +351,9 @@ mod tests {
     use super::*;
     use rusqlite::params;
 
+    use crate::host::DraftValidation;
+    use crate::ui::test_host::{TestHost, expecting_draft_validation};
+
     #[test]
     fn cancellation_summary_uses_english_for_all_outcomes_and_counts() {
         let cases = [
@@ -384,7 +387,7 @@ mod tests {
             ("source", 7, "B"),
         ] {
             assert!(
-                submission_snapshot::<Native>(
+                submission_snapshot::<TestHost>(
                     Some(Box::new(snapshot.clone())),
                     draft,
                     revision,
@@ -397,32 +400,40 @@ mod tests {
             );
         }
         assert_eq!(
-            submission_snapshot::<Native>(
-                Some(Box::new(snapshot.clone())),
-                "source",
-                7,
-                "A",
-                &[],
-                None,
-                4096
-            )
-            .unwrap(),
+            expecting_draft_validation(snapshot.clone(), DraftValidation::Positions(4096), || {
+                submission_snapshot::<TestHost>(
+                    Some(Box::new(snapshot.clone())),
+                    "source",
+                    7,
+                    "A",
+                    &[],
+                    None,
+                    4096,
+                )
+                .unwrap()
+            }),
             snapshot
         );
     }
     #[test]
     fn tiny_text_budget_does_not_count_snapshot_json_metadata_as_user_text() {
         let mut combined = DraftSnapshot::default();
-        assert!(append_restored::<Native>(
-            &mut combined,
-            DraftSnapshot {
-                text: "hi".into(),
-                ..Default::default()
-            },
-            2
+        let part = DraftSnapshot {
+            text: "hi".into(),
+            ..Default::default()
+        };
+        let expected = DraftSnapshot {
+            cursor: 2,
+            literal_paste: true,
+            ..part.clone()
+        };
+        assert!(expecting_draft_validation(
+            expected,
+            DraftValidation::Restore(2),
+            || { append_restored::<TestHost>(&mut combined, part, 2) }
         ));
         assert_eq!(combined.text, "hi");
-        assert!(!append_restored::<Native>(
+        assert!(!append_restored::<TestHost>(
             &mut combined,
             DraftSnapshot {
                 text: "x".into(),
@@ -445,7 +456,15 @@ mod tests {
             }],
             ..Default::default()
         };
-        assert!(append_restored::<Native>(&mut combined, first, 4096));
+        let expected = DraftSnapshot {
+            literal_paste: true,
+            ..first.clone()
+        };
+        assert!(expecting_draft_validation(
+            expected,
+            DraftValidation::Restore(4096),
+            || { append_restored::<TestHost>(&mut combined, first, 4096) }
+        ));
         let part = DraftSnapshot {
             text: format!("前{}後", crate::draft_editor::MARKER),
             cursor: 9,
@@ -458,11 +477,19 @@ mod tests {
             }],
             ..Default::default()
         };
-        assert!(append_restored::<Native>(&mut combined, part, 4096));
+        let mut expected = combined.clone();
+        expected.text = format!("first\n\n{}", part.text);
+        expected.cursor = expected.text.len();
+        expected.attachments = part.attachments.clone();
+        expected.attachments[0].position = Some("first\n\n前".len());
+        assert!(expecting_draft_validation(
+            expected,
+            DraftValidation::Restore(4096),
+            || { append_restored::<TestHost>(&mut combined, part, 4096) }
+        ));
         assert_eq!(combined.attachments[0].position, Some("first\n\n前".len()));
         assert_eq!(combined.folds[0].end, 5);
-        validate_restore::<Native>(&combined, 4096).unwrap();
-        assert!(!append_restored::<Native>(
+        assert!(!append_restored::<TestHost>(
             &mut combined,
             DraftSnapshot {
                 text: "x".repeat(5000),
