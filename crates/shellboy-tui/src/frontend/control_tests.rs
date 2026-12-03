@@ -468,7 +468,7 @@ async fn watch_detail_composes_saved_owner_facts_over_ipc() {
     assert!(ticket.ids.iter().any(|id| id == "independent"));
     assert!(ticket.ids.iter().any(|id| id == "thread"));
     assert_eq!(ticket.detail_ids, ["thread"]);
-    let tickets = super::view_read::Tickets {
+    let tickets = shellboy_tui::browser_schedule::Tickets {
         browser: Some(ticket),
         descendants: None,
     };

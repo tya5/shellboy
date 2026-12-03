@@ -1,15 +1,69 @@
 //! One bounded visible-browser observer on existing frontend read admission.
-use crate::watch::BrowserMode;
+use crate::{lineage_observer, watch::BrowserMode};
 use shellboy_protocol::{states::ErrorCode, thread_reply::ThreadSummary};
 use std::{
     collections::{BTreeMap, BTreeSet},
     time::Duration,
 };
+use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 mod output;
 pub const LIMIT: usize = 128;
 pub const PERIOD: Duration = Duration::from_millis(500);
+#[derive(Clone, Default)]
+pub struct Tickets {
+    pub browser: Option<Ticket>,
+    pub descendants: Option<lineage_observer::Ticket>,
+}
+impl Tickets {
+    pub fn is_empty(&self) -> bool {
+        self.browser.is_none() && self.descendants.is_none()
+    }
+    pub async fn closed(&self) {
+        async fn closed(stop: Option<&tokio_util::sync::CancellationToken>) {
+            if let Some(stop) = stop {
+                stop.cancelled().await;
+            }
+        }
+        tokio::join!(
+            closed(self.browser.as_ref().map(|ticket| &ticket.stop)),
+            closed(self.descendants.as_ref().map(|ticket| &ticket.stop)),
+        );
+    }
+}
+#[derive(Default)]
+pub struct Cadence(Option<Instant>);
+impl Cadence {
+    pub fn deadline(
+        &self,
+        browser: &Browser,
+        descendants: &lineage_observer::Observer,
+    ) -> Option<Instant> {
+        browser
+            .deadline()
+            .into_iter()
+            .chain(descendants.deadline())
+            .min()
+            .map(|due| self.0.map_or(due, |next| due.max(next)))
+    }
+    pub fn take(
+        &mut self,
+        browser: &mut Browser,
+        descendants: &mut lineage_observer::Observer,
+        at: Instant,
+    ) -> Option<Tickets> {
+        let tickets = Tickets {
+            browser: browser.take(at),
+            descendants: descendants.take(at),
+        };
+        if tickets.is_empty() {
+            return None;
+        }
+        self.0 = Some(at + PERIOD);
+        Some(tickets)
+    }
+}
 struct Scope {
     generation: u64,
     filter: String,
