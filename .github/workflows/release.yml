@@ -104,11 +104,16 @@ jobs:
     if: ${{ !inputs.installer_checks && !inputs.dry_run && needs.select.outputs.route == 'build' }}
     runs-on: ubuntu-22.04
     timeout-minutes: 15
+    outputs:
+      matrix: ${{ steps.targets.outputs.matrix }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.candidate_ref || needs.select.outputs.sha }}
           persist-credentials: false
+      - name: Read the Core release matrix
+        id: targets
+        run: echo "matrix=$(jq -c . .github/core-release-targets.json)" >> "$GITHUB_OUTPUT"
       - name: Generate notices from the exact release lockfile
         run: |
           rustup toolchain install 1.99.1 --profile minimal
@@ -126,20 +131,7 @@ jobs:
     name: Build ${{ matrix.target }}
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - os: windows-latest
-            target: x86_64-pc-windows-msvc
-            executable: shellboy.exe
-            archive: zip
-          - os: macos-15
-            target: aarch64-apple-darwin
-            executable: shellboy
-            archive: tar.gz
-          - os: ubuntu-22.04
-            target: x86_64-unknown-linux-gnu
-            executable: shellboy
-            archive: tar.gz
+      matrix: ${{ fromJSON(needs.notices.outputs.matrix) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     defaults:
