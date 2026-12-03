@@ -1632,7 +1632,7 @@ pub(crate) async fn run_client(
                         let outcomes = updates.worker();
                         spawn_work(&mut workers, permit, async move {
                             let title = ui_diagnostics::attachments_reloaded(language, &thread_id);
-                            let response = compose_call::<crate::protocol::AttachmentReloadResult>(
+                            let response = crate::tui_host::compose_call::<crate::protocol::AttachmentReloadResult>(
                                 &crate::tui_host::SelectedOwner::new(&data_dir, &instance),
                                 Command::AttachmentReload(crate::protocol::AttachmentReloadArgs { thread_id }),
                                 None,
@@ -3596,7 +3596,8 @@ fn reconcile_compose<'a>(
     Box::pin(async move {
         if compose_unknown.is_empty() {
             let _: Value =
-                compose_call(&owner, Command::Status(StatusArgs::default()), None).await?;
+                crate::tui_host::compose_call(&owner, Command::Status(StatusArgs::default()), None)
+                    .await?;
         }
         let operations: Vec<_> = compose_unknown.keys().cloned().collect();
         for operation in operations {
@@ -3640,7 +3641,7 @@ fn reconcile_compose<'a>(
                     Err(error) => return Err(error),
                 }
             }
-            let receipt: Value = compose_call(
+            let receipt: Value = crate::tui_host::compose_call(
                 &owner,
                 Command::OperationGet(crate::protocol::OperationTarget {
                     operation_id: operation.clone(),
@@ -3798,21 +3799,6 @@ async fn submit_announced(
     result
 }
 
-pub(crate) async fn compose_call<T: serde::de::DeserializeOwned>(
-    owner: &crate::tui_host::SelectedOwner<'_>,
-    command: Command,
-    operation: Option<String>,
-) -> Result<T, ApiError> {
-    let reply =
-        crate::ipc::call_selected_operation(owner.data_dir, owner.instance, command, operation)
-            .await?;
-    if let Some(error) = reply.error {
-        return Err(error);
-    }
-    let invalid = || ApiError::new(ErrorCode::ProtocolMismatch, "Invalid compose response");
-    serde_json::from_value(reply.result.ok_or_else(invalid)?).map_err(|_| invalid())
-}
-
 async fn save_draft(
     owner: &crate::tui_host::SelectedOwner<'_>,
     thread_id: String,
@@ -3821,7 +3807,7 @@ async fn save_draft(
     follow_tail: bool,
 ) -> Result<crate::protocol::DraftSaveResult, ApiError> {
     let expected_source = draft.restored_source.take();
-    compose_call::<crate::protocol::DraftSaveResult>(
+    crate::tui_host::compose_call::<crate::protocol::DraftSaveResult>(
         owner,
         Command::DraftSave(crate::protocol::DraftSaveArgs {
             expected_thread_revision: expected_source
@@ -3851,7 +3837,7 @@ async fn select_thread(
     known: Vec<shellboy_tui::queue_model::KnownSubmission>,
 ) -> Result<(), ApiError> {
     let header = owner.thread_header(thread).await?;
-    let state: crate::protocol::DraftState = compose_call(
+    let state: crate::protocol::DraftState = crate::tui_host::compose_call(
         &owner,
         Command::DraftGet(crate::protocol::DraftGetArgs {
             thread_id: Some(thread.into()),
