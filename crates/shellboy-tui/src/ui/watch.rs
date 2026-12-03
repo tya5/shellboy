@@ -5,18 +5,18 @@
 //! Seen completion identities use an LRU of 2000. After any eviction, absent
 //! identities are explicitly uncertain unless a new completion transition was
 //! positively observed during this open Watch session.
-use super::live_work::{LiveWorkSnapshot, LiveWorkTarget};
-use crate::{activity::ActivityPhase, protocol::RevisitSummary};
-pub use shellboy_tui::thread_patch::WatchSummary;
-use shellboy_tui::thread_patch::{safe_watch_text as safe, watch_summary_bytes};
+use crate::live_work_model::{LiveWorkSnapshot, LiveWorkTarget};
+pub use crate::thread_patch::WatchSummary;
+use crate::thread_patch::{safe_watch_text as safe, watch_summary_bytes};
+use shellboy_protocol::{
+    activity::ActivityPhase, history_reply::RevisitSummary, startup::UiLanguage,
+};
 use std::{
     collections::{BTreeMap, BTreeSet},
     time::{Duration, Instant},
 };
 
-use crate::shared::startup::UiLanguage;
-
-pub(super) fn phase_label(phase: ActivityPhase, language: UiLanguage, full: bool) -> &'static str {
+pub fn phase_label(phase: ActivityPhase, language: UiLanguage, full: bool) -> &'static str {
     if language == UiLanguage::Ja {
         return if full {
             phase.label()
@@ -58,10 +58,8 @@ impl WatchText {
     fn render(self, language: UiLanguage) -> &'static str {
         use UiLanguage::{En, Ja};
         match (language, self) {
-            (En, Self::Unread) => {
-                crate::ui::text_width::glyphs::select("Completed ●", "Completed *")
-            }
-            (Ja, Self::Unread) => crate::ui::text_width::glyphs::select("完了 ●", "完了 *"),
+            (En, Self::Unread) => crate::text_width::glyphs::select("Completed ●", "Completed *"),
+            (Ja, Self::Unread) => crate::text_width::glyphs::select("完了 ●", "完了 *"),
             (En, Self::HistoryUnavailable) => "Outside seen history",
             (Ja, Self::HistoryUnavailable) => "確認履歴の保持範囲外",
             (En, Self::Confirming) => "Confirming",
@@ -107,20 +105,20 @@ impl WatchMessage<'_> {
     fn render(self, language: UiLanguage) -> String {
         use UiLanguage::{En, Ja};
         match (language, self) {
-            (En, Self::Recovery(reason)) => crate::ui::text_width::glyphs::formatted!(
+            (En, Self::Recovery(reason)) => crate::text_width::glyphs::formatted!(
                 "{reason} · Review recovery in details",
                 "{reason} | Review recovery in details"
             ),
-            (Ja, Self::Recovery(reason)) => crate::ui::text_width::glyphs::formatted!(
+            (Ja, Self::Recovery(reason)) => crate::text_width::glyphs::formatted!(
                 "{reason} · 詳細で復旧を確認",
                 "{reason} | 詳細で復旧を確認"
             ),
-            (En, Self::FailureUnknown) => crate::ui::text_width::glyphs::select(
+            (En, Self::FailureUnknown) => crate::text_width::glyphs::select(
                 "Failure reason unavailable · Open details",
                 "Failure reason unavailable | Open details",
             )
             .into(),
-            (Ja, Self::FailureUnknown) => crate::ui::text_width::glyphs::select(
+            (Ja, Self::FailureUnknown) => crate::text_width::glyphs::select(
                 "失敗理由は未取得 · 詳細で確認",
                 "失敗理由は未取得 | 詳細で確認",
             )
@@ -137,7 +135,7 @@ impl WatchMessage<'_> {
                     waits,
                     first,
                 },
-            ) => crate::ui::text_width::glyphs::formatted!(
+            ) => crate::text_width::glyphs::formatted!(
                 "Shells: {shells} · Waits: {} · {first}",
                 "Shells: {shells} | Waits: {} | {first}",
                 waits.map_or_else(|| "unknown".into(), |n| n.to_string())
@@ -150,22 +148,22 @@ impl WatchMessage<'_> {
                     waits,
                     first,
                 },
-            ) => crate::ui::text_width::glyphs::formatted!(
+            ) => crate::text_width::glyphs::formatted!(
                 "shell {shells} · 待機 {} · {first}",
                 "shell {shells} | 待機 {} | {first}",
                 waits.map_or_else(|| "未取得".into(), |n| n.to_string())
             ),
-            (En, Self::Pending { summary, count: 1 }) => crate::ui::text_width::glyphs::formatted!(
+            (En, Self::Pending { summary, count: 1 }) => crate::text_width::glyphs::formatted!(
                 "{summary} · 1 pending message",
                 "{summary} | 1 pending message"
             ),
             (En, Self::Pending { summary, count }) => {
-                crate::ui::text_width::glyphs::formatted!(
+                crate::text_width::glyphs::formatted!(
                     "{summary} · {count} pending messages",
                     "{summary} | {count} pending messages"
                 )
             }
-            (Ja, Self::Pending { summary, count }) => crate::ui::text_width::glyphs::formatted!(
+            (Ja, Self::Pending { summary, count }) => crate::text_width::glyphs::formatted!(
                 "{summary} · 待ち {count}",
                 "{summary} | 待ち {count}"
             ),
@@ -235,7 +233,7 @@ impl WatchMessage<'_> {
             (Ja, Self::Output(seconds)) => {
                 format!("表示内の保存出力 {}前", japanese_elapsed(seconds))
             }
-            (En, Self::StaleCount(label)) => crate::ui::text_width::glyphs::formatted!(
+            (En, Self::StaleCount(label)) => crate::text_width::glyphs::formatted!(
                 "Refresh failed · {label} (previous)",
                 "Refresh failed | {label} (previous)"
             ),
@@ -348,7 +346,7 @@ impl WatchDetail {
     pub fn prepare(self) -> PreparedWatchDetail {
         self.prepare_in(UiLanguage::En)
     }
-    pub(crate) fn prepare_in(mut self, language: UiLanguage) -> PreparedWatchDetail {
+    pub fn prepare_in(mut self, language: UiLanguage) -> PreparedWatchDetail {
         self.parent_title = self.parent_title.map(|text| safe(&text, 160));
         self.recovery_reason = self.recovery_reason.map(|text| safe(&text, 512));
         self.answer_preview = self.answer_preview.map(|text| {
@@ -357,7 +355,7 @@ impl WatchDetail {
                 .lines()
                 .find(|line| !line.trim().is_empty())
                 .unwrap_or("");
-            super::threads::plain_preview(first, 160)
+            crate::markdown::plain_preview(first, 160)
         });
         if self
             .work
@@ -449,11 +447,11 @@ impl WatchDetail {
                     UiLanguage::Ja => format!("待ち {count} 件以上（概数）"),
                     UiLanguage::En => format!("at least {count} pending (bounded count)"),
                 };
-                secondary.push_str(crate::ui::text_width::glyphs::separator());
+                secondary.push_str(crate::text_width::glyphs::separator());
                 secondary.push_str(&pending);
             }
             None if !self.refused_readers.contains(&WatchReader::Pending) => {
-                secondary.push_str(crate::ui::text_width::glyphs::separator());
+                secondary.push_str(crate::text_width::glyphs::separator());
                 secondary.push_str(match language {
                     UiLanguage::Ja => "待ち件数は未取得",
                     UiLanguage::En => "pending count unavailable",
@@ -462,14 +460,14 @@ impl WatchDetail {
             Some((_, true)) | None => {}
         }
         if self.shell_selection_limited {
-            secondary.push_str(crate::ui::text_width::glyphs::separator());
+            secondary.push_str(crate::text_width::glyphs::separator());
             secondary.push_str(match language {
                 UiLanguage::En => "active Shell selection exceeded its limit",
                 UiLanguage::Ja => "稼働中のシェルの選択が上限を超えました",
             });
         }
         for reader in &self.refused_readers {
-            secondary.push_str(crate::ui::text_width::glyphs::separator());
+            secondary.push_str(crate::text_width::glyphs::separator());
             secondary.push_str(reader.refusal_label(language));
         }
         if let Some(label) = self
@@ -477,7 +475,7 @@ impl WatchDetail {
             .as_ref()
             .and_then(crate::presentation::revisit_label)
         {
-            secondary.push_str(crate::ui::text_width::glyphs::separator());
+            secondary.push_str(crate::text_width::glyphs::separator());
             secondary.push_str(&label);
         }
         let now = Instant::now();
@@ -589,7 +587,7 @@ fn ordinary_category(phase: ActivityPhase) -> WatchCategory {
     }
 }
 impl WatchState {
-    pub(super) fn summary_bytes(&self) -> usize {
+    pub fn summary_bytes(&self) -> usize {
         self.entries
             .iter()
             .map(|(key, entry)| {
@@ -601,7 +599,7 @@ impl WatchState {
             .sum()
     }
 
-    pub(super) fn set_language(&mut self, language: UiLanguage) {
+    pub fn set_language(&mut self, language: UiLanguage) {
         if self.language == language {
             return;
         }
@@ -677,7 +675,7 @@ impl WatchState {
     pub fn retains(&self, id: &str) -> bool {
         self.retained.contains(id)
     }
-    #[cfg(test)]
+    #[doc(hidden)]
     pub fn seen_completions(&self) -> Vec<CompletionIdentity> {
         self.seen.keys().cloned().collect()
     }
@@ -1160,7 +1158,7 @@ fn secondary_age_label_in(
             labels.push(WatchMessage::Output(age.saturating_add(since).as_secs()).render(language));
         }
     }
-    labels.join(crate::ui::text_width::glyphs::separator())
+    labels.join(crate::text_width::glyphs::separator())
 }
 
 /// Candidate-page provenance, distinct from later reactive per-row facts.
@@ -1171,83 +1169,12 @@ pub struct WatchPageInfo {
     pub continuation_limited: bool,
 }
 
-pub use shellboy_tui::selected_lineage::DescendantCount;
-#[derive(Default)]
-pub(super) struct DescendantView {
-    generation: u64,
-    roots: Vec<String>,
-    read_sequence: u64,
-    counts: BTreeMap<String, DescendantCount>,
-    error: Option<String>,
-}
-impl DescendantView {
-    pub fn observe(&mut self, mut roots: Vec<String>) -> Option<super::UiAction> {
-        roots.sort();
-        roots.dedup();
-        roots.truncate(2);
-        if self.roots == roots {
-            return None;
-        }
-        self.generation = self.generation.wrapping_add(1);
-        self.read_sequence = 0;
-        self.error = None;
-        self.counts.retain(|root, _| roots.contains(root));
-        self.roots = roots.clone();
-        Some(super::UiAction::ObserveDescendants {
-            generation: self.generation,
-            roots,
-        })
-    }
-    pub fn accept(
-        &mut self,
-        generation: u64,
-        sequence: u64,
-        counts: Vec<DescendantCount>,
-        error: Option<String>,
-    ) -> bool {
-        if generation != self.generation
-            || sequence < self.read_sequence
-            || counts.len() > 2
-            || counts.iter().any(|count| !self.roots.contains(&count.root))
-        {
-            return false;
-        }
-        let error = error.map(|text| safe(&text, 512));
-        let mut next = BTreeMap::new();
-        for root in &self.roots {
-            let count = counts
-                .iter()
-                .find(|count| &count.root == root)
-                .cloned()
-                .or_else(|| error.as_ref().and_then(|_| self.counts.get(root).cloned()))
-                .unwrap_or_else(|| DescendantCount {
-                    root: root.clone(),
-                    available: false,
-                    active: 0,
-                    recovery: 0,
-                    truncated: false,
-                    cycle: false,
-                });
-            next.insert(root.clone(), count);
-        }
-        self.read_sequence = sequence;
-        let changed = self.counts != next || self.error != error;
-        self.counts = next;
-        self.error = error;
-        changed
-    }
-    pub(super) fn label_in(&self, root: &str, language: UiLanguage) -> Option<String> {
-        let count = self.get(root)?;
-        if self.error.is_some() {
-            return Some(match count.label_in(language) {
-                Some(label) if count.available => WatchMessage::StaleCount(&label).render(language),
-                _ => WatchMessage::FailedCount.render(language),
-            });
-        }
-        count.label_in(language)
-    }
-    pub fn get(&self, root: &str) -> Option<&DescendantCount> {
-        self.counts.get(root)
+pub use crate::selected_lineage::DescendantCount;
+
+pub fn failed_descendant_label(count: &DescendantCount, language: UiLanguage) -> String {
+    match count.label_in(language) {
+        Some(label) if count.available => WatchMessage::StaleCount(&label).render(language),
+        _ => WatchMessage::FailedCount.render(language),
     }
 }
 
@@ -1295,7 +1222,7 @@ mod tests {
         let mut facts = detail(id, id, None, ActivityPhase::Tools);
         facts.work = Some(LiveWorkSnapshot {
             run_id: id.into(),
-            rows: vec![super::super::live_work::LiveWorkRow {
+            rows: vec![crate::live_work_model::LiveWorkRow {
                 description: None,
                 target: LiveWorkTarget::Shell {
                     execution_id: format!("shell-{id}"),
