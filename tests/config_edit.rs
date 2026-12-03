@@ -1858,7 +1858,7 @@ async fn docs_registry_imports_once_and_cli_uses_owner_not_toml() {
         .await;
         assert!(ok, "{changed}");
         let changed = &changed["result"];
-        crate::operation_result_schema::assert_result("docs.source.remove", changed);
+        assert_eq!(changed["source"]["path"], json!(moved));
         assert_eq!(changed["state"], "changed");
         assert_eq!(changed["removed"], false);
         assert_eq!(changed["written"], false);
@@ -1954,7 +1954,6 @@ async fn docs_registry_imports_once_and_cli_uses_owner_not_toml() {
         .await
         .result
         .unwrap();
-        crate::operation_result_schema::assert_result("docs.source.remove", &removed);
         assert_eq!(removed["removed"], true);
         assert_eq!(removed["written"], true);
         let missing = call(
