@@ -2,7 +2,6 @@
 use super::popup;
 use super::theme;
 use crate::client_operation::ClientOperation;
-use crate::protocol::ArchivedFilter;
 use crate::ui::text_width::UnicodeWidthStr;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::{
@@ -12,6 +11,7 @@ use ratatui::{
     text::{Line, Span},
     widgets::{Block, Borders, Cell, Paragraph, Row, Table, TableState},
 };
+use shellboy_protocol::command_args::ArchivedFilter;
 use shellboy_protocol::thread_reply::ThreadSummary;
 use shellboy_tui::markdown::plain_preview;
 use shellboy_tui::thread_patch::BrowserPatch;
@@ -4533,7 +4533,7 @@ mod tests {
             let (other_instance, mut other_events, other_serve) = start(&other, "other-thread", "Other owner thread").await;
             assert_ne!(instance, other_instance);
             let wrong_owner = Browser::from_owner(SelectedOwner::new(&data, &other_instance));
-            assert_eq!(wrong_owner.list(Default::default(), &CancellationToken::new()).await.unwrap_err().code, crate::protocol::ErrorCode::ProtocolMismatch);
+            assert_eq!(wrong_owner.list(Default::default(), &CancellationToken::new()).await.unwrap_err().code, shellboy_protocol::states::ErrorCode::ProtocolMismatch);
             let stop = CancellationToken::new();
             let other_stop = CancellationToken::new();
             let other_browser = Browser::from_owner(SelectedOwner::new(&other, &other_instance));
@@ -4558,7 +4558,7 @@ mod tests {
                 assert_eq!(client.set_archived("wire-thread".into(), true).await.unwrap(), 1);
                 assert!(client.list(ThreadListArgs::default(), &stop).await.unwrap().items.is_empty());
                 // The other owner's exact ID must not redirect the native mutation.
-                assert_eq!(client.set_archived("other-thread".into(), true).await.unwrap_err().code, crate::protocol::ErrorCode::ThreadNotFound);
+                assert_eq!(client.set_archived("other-thread".into(), true).await.unwrap_err().code, shellboy_protocol::states::ErrorCode::ThreadNotFound);
                 assert_eq!(other_browser.list(ThreadListArgs::default(), &other_stop).await.unwrap().items[0].thread_id, "other-thread");
                 assert_eq!(client.set_archived("wire-thread".into(), false).await.unwrap(), 1);
                 stop.cancel();
@@ -6013,7 +6013,7 @@ mod archive_tests {
         browser.archive_result(
             false,
             Err(crate::protocol::ApiError::new(
-                crate::protocol::ErrorCode::IoFailed,
+                shellboy_protocol::states::ErrorCode::IoFailed,
                 "boom",
             )),
         );
@@ -6042,7 +6042,7 @@ mod archive_tests {
             ui.thread_browser = opened(language, vec![]);
             for (archive, id) in [(true, ids[0]), (false, ids[1])] {
                 let error = crate::protocol::ApiError::new(
-                    crate::protocol::ErrorCode::IoFailed,
+                    shellboy_protocol::states::ErrorCode::IoFailed,
                     "lost reply",
                 )
                 .details(

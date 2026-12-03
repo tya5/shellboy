@@ -2,7 +2,7 @@
 use super::i18n::local;
 use super::*;
 use crate::client_operation::ClientOperation;
-use crate::protocol::ThreadSetArgs;
+use shellboy_protocol::command_args::ThreadSetArgs;
 use shellboy_protocol::startup::UiLanguage;
 use shellboy_tui::ui_action::UiAction;
 
