@@ -1,8 +1,8 @@
-use super::UiState;
-use crate::ui_action::UiAction;
+use super::{Native, UiState, submit_slash};
 use crate::{cli::Cli, config::Config, protocol::*};
 use clap::Parser;
 use shellboy_protocol::thread_reply::ThreadDetails;
+use shellboy_tui::ui_action::UiAction;
 
 #[tokio::test]
 async fn ask_slash_dispatches_the_cli_ask_command() {
@@ -21,8 +21,8 @@ async fn ask_slash_dispatches_the_cli_ask_command() {
             .await
             .unwrap()
             .unwrap();
-        let mut ui = UiState::new(&Config::default(), cwd);
-        let actions = ui.slash(&format!("/ask {input}"));
+        let mut ui = UiState::<Native>::new(&Config::default(), cwd);
+        let actions = submit_slash(&mut ui, &format!("/ask {input}"));
         let [UiAction::Manage(actual)] = actions.as_slice() else {
             panic!("{input}: {}", ui.view().status)
         };
@@ -44,9 +44,12 @@ fn ask_slash_refuses_send_flags_and_piped_input_without_dispatch() {
         "--thread recipient --text 'unclosed",
         "--thread recipient --text-stdin",
     ] {
-        let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
-        assert!(ui.slash(&format!("/ask {input}")).is_empty(), "{input}");
-        assert!(ui.command_rejected, "{input}");
+        let mut ui = UiState::<Native>::new(&Config::default(), std::env::temp_dir());
+        assert!(
+            submit_slash(&mut ui, &format!("/ask {input}")).is_empty(),
+            "{input}"
+        );
+        assert_eq!(ui.view().draft.text, format!("/ask {input}"));
         if input.ends_with("--text-stdin") {
             assert!(
                 ui.view()
@@ -83,7 +86,7 @@ async fn thread_ask_slash_opens_one_duty_and_send_opens_none() {
         assert!(owed.exact);
         owed.count
     };
-    let mut ui = UiState::new(&Config::default(), root.path().into());
+    let mut ui = UiState::<Native>::new(&Config::default(), root.path().into());
     let send = Command::MessageSend(MessageSendArgs {
         thread_id: Some("thread".into()),
         sender_label: None,
@@ -96,7 +99,7 @@ async fn thread_ask_slash_opens_one_duty_and_send_opens_none() {
     let sent = call(send).await.unwrap();
     assert!(sent.ok, "{:?}", sent.error);
     assert_eq!(owed().await, 0);
-    let actions = ui.slash("/ask --to claude --text 'Named question'");
+    let actions = submit_slash(&mut ui, "/ask --to claude --text 'Named question'");
     let [UiAction::Manage(named)] = actions.as_slice() else {
         panic!("expected named Ask")
     };
@@ -109,7 +112,7 @@ async fn thread_ask_slash_opens_one_duty_and_send_opens_none() {
         "named questions require the current model Thread"
     );
     assert_eq!(owed().await, 0);
-    let actions = ui.slash("/ask --thread thread --text 'Thread question'");
+    let actions = submit_slash(&mut ui, "/ask --thread thread --text 'Thread question'");
     let [UiAction::Manage(ask)] = actions.as_slice() else {
         panic!("expected Thread Ask")
     };

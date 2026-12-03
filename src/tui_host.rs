@@ -475,3 +475,6 @@ pub(crate) fn detect_palette(
 
 #[cfg(test)]
 mod form_tests;
+
+#[cfg(test)]
+mod slash_tests;

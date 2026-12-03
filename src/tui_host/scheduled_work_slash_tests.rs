@@ -1,10 +1,10 @@
-use super::UiState;
-use crate::ui_action::UiAction;
+use super::{Native, UiState, submit_slash};
 use crate::{config::Config, protocol::*};
+use shellboy_tui::ui_action::UiAction;
 
 fn assert_dispatch(text: &str, expected: Command) {
-    let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
-    let actions = ui.slash(text);
+    let mut ui = UiState::<Native>::new(&Config::default(), std::env::temp_dir());
+    let actions = submit_slash(&mut ui, text);
     let [UiAction::Manage(command)] = actions.as_slice() else {
         panic!("{text} did not dispatch: {}", ui.view().status);
     };
@@ -48,9 +48,9 @@ fn rejects_non_cli_verbs_flags_and_unclosed_quotes() {
         "/schedule list --data-dir other-owner",
         "/schedule set --schedule sched-a --description 'unfinished",
     ] {
-        let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
-        assert!(ui.slash(text).is_empty(), "{text}");
-        assert!(ui.command_rejected, "{text}");
+        let mut ui = UiState::<Native>::new(&Config::default(), std::env::temp_dir());
+        assert!(submit_slash(&mut ui, text).is_empty(), "{text}");
+        assert_eq!(ui.view().draft.text, text);
     }
 }
 

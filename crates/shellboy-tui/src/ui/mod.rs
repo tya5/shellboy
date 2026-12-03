@@ -8727,13 +8727,7 @@ mod tool_refresh_tests {
 }
 
 #[cfg(test)]
-mod ask_slash_tests;
-#[cfg(test)]
-mod config_slash_tests;
-#[cfg(test)]
 mod management_tests;
-#[cfg(test)]
-mod scheduled_work_slash_tests;
 
 #[cfg(test)]
 mod reader_tests;
