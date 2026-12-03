@@ -21,7 +21,6 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 pub(crate) use draft::DraftContent;
 pub use registration::add_tx;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
-use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
@@ -206,27 +205,7 @@ impl Selected {
         })
     }
 }
-#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct AttachmentManifest {
-    pub attachment_id: String,
-    pub source_node_id: String,
-    pub source_element_index: usize,
-    pub api_item_index: Option<usize>,
-    pub api_content_index: Option<usize>,
-    pub api_content_count: usize,
-    pub first_inclusion: bool,
-    pub previous_hash: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub omission_reason: Option<OmissionReason>,
-    pub path: PathBuf,
-    pub kind: String,
-    pub state: String,
-    pub raw_size: Option<u64>,
-    pub content_hash: Option<String>,
-    pub mime_type: Option<String>,
-    pub changed: bool,
-    pub error: Option<String>,
-}
+pub use shellboy_protocol::attachment_reply::AttachmentManifest;
 #[derive(Clone, Debug)]
 pub struct PreparedPlacement {
     pub attachment_id: String,

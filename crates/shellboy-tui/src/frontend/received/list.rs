@@ -1,14 +1,18 @@
 //! Bounded human-facing received-record list projection.
 use super::*;
 
-use crate::protocol::{Command, HistoryReceivedArgs, HistoryReceivedPage, HistoryReceivedRow};
+use shellboy_protocol::{
+    Command,
+    command_args::HistoryReceivedArgs,
+    history_reply::{HistoryReceivedPage, HistoryReceivedRow},
+};
 
-pub(super) async fn read(
-    owner: &crate::tui_host::SelectedOwner<'_>,
+pub(super) async fn read<H: Host>(
+    owner: &shellboy_tui::selected_history::Owner<'_, H>,
     language: UiLanguage,
     thread: String,
     cursor: Option<String>,
-) -> Result<(String, Vec<shellboy_tui::presentation::PresentationField>), ApiError> {
+) -> Result<(String, Vec<shellboy_tui::presentation::PresentationField>), H::Error> {
     let continued = cursor.is_some();
     let page: HistoryReceivedPage = owner
         .call(Command::HistoryReceived(HistoryReceivedArgs {
@@ -16,7 +20,7 @@ pub(super) async fn read(
             cursor,
         }))
         .await?;
-    presentation_work(move || {
+    H::projection_work(move || {
         let title = title(
             language,
             page.items.len(),

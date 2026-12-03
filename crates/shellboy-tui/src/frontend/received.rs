@@ -152,12 +152,12 @@ async fn read_observation<H: Host>(
     })
 }
 
-pub(super) async fn list(
-    owner: &crate::tui_host::SelectedOwner<'_>,
+pub(super) async fn list<H: Host>(
+    owner: &shellboy_tui::selected_history::Owner<'_, H>,
     language: UiLanguage,
     thread: String,
     cursor: Option<String>,
-) -> Result<(String, Vec<shellboy_tui::presentation::PresentationField>), ApiError> {
+) -> Result<(String, Vec<shellboy_tui::presentation::PresentationField>), H::Error> {
     list::read(owner, language, thread, cursor).await
 }
 

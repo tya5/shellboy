@@ -46,7 +46,7 @@ pub(super) async fn run<H: Host>(
         return Ok(Outcome::Preview(value, chrono::Utc::now()));
     }
     let target = args.thread_id.clone();
-    let result: crate::protocol::ThreadDeleteResult =
+    let result: shellboy_protocol::thread_reply::ThreadDeleteResult =
         owner.call(Command::ThreadDelete(args)).await?;
     if !result.accepted || !result.deleted_thread_ids.contains(&target) {
         return Err(H::uncertain_deletion(
