@@ -235,7 +235,7 @@ impl UiState {
                     if self.view().nodes().iter().any(|node| {
                         node.node_id == *id
                             && node.presentation.kind
-                                == crate::presentation::PresentationKind::Event
+                                == shellboy_tui::presentation::PresentationKind::Event
                             && node.presentation.fields.iter().any(|field| {
                                 matches!(
                                     field.key.as_str(),

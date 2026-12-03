@@ -4,9 +4,9 @@ use ratatui::{Terminal, backend::TestBackend};
 use serde_json::json;
 use shellboy::{
     config::Config,
-    presentation,
     ui::{UiNode, UiState, draw},
 };
+use shellboy_tui::presentation;
 use shellboy_tui::ui_action::UiAction;
 use shellboy_tui::ui_update::UiUpdate;
 fn persisted(index: usize, text: String) -> UiNode {

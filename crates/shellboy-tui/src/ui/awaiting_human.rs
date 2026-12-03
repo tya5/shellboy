@@ -69,9 +69,9 @@ pub(super) fn draw(frame: &mut Frame<'_>, area: Rect, view: &ThreadView, languag
             index + 1,
             false,
             if row.to_human {
-                crate::presentation::rows::RowKind::Human.mark()
+                shellboy_tui::presentation::rows::RowKind::Human.mark()
             } else {
-                crate::presentation::rows::RowKind::OtherModel.mark()
+                shellboy_tui::presentation::rows::RowKind::OtherModel.mark()
             },
         );
         let metadata = format!(

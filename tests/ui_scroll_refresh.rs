@@ -3,12 +3,12 @@ use crossterm::event::{Event, KeyModifiers, MouseEvent, MouseEventKind};
 use ratatui::{Terminal, backend::TestBackend};
 use shellboy::{
     config::Config,
-    presentation::{
-        BlockKind, NodePresentation, OutputStream, PresentationBlock, PresentationField,
-        PresentationKind,
-    },
     shared::draft::ViewAnchor,
     ui::{UiNode, UiState, draw},
+};
+use shellboy_tui::presentation::{
+    BlockKind, NodePresentation, OutputStream, PresentationBlock, PresentationField,
+    PresentationKind,
 };
 use shellboy_tui::ui_update::UiUpdate;
 

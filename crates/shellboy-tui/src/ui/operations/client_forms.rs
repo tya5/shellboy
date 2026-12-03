@@ -571,7 +571,7 @@ fn rag(
 }
 
 fn safe(value: &str) -> String {
-    crate::presentation::sanitize_plain(&value.chars().take(256).collect::<String>(), 0).0
+    shellboy_tui::presentation::sanitize_plain(&value.chars().take(256).collect::<String>(), 0).0
 }
 pub(super) fn confirmation_lines_for(
     operation: &ClientOperation,

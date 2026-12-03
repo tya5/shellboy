@@ -285,7 +285,7 @@ pub(super) fn footer_lines(
             snapshot.timing.ended_at.as_ref(),
             chrono::FixedOffset::east_opt(snapshot.timing.local_offset_seconds),
         ) {
-            facts.push(crate::presentation::ended_text_localized(
+            facts.push(shellboy_tui::presentation::ended_text_localized(
                 Some(ended),
                 chrono::Utc::now(),
                 offset,
@@ -305,7 +305,7 @@ pub(super) fn footer_lines(
             "{} {count}{}{}",
             shellboy_tui::animation::phase_label(send_phase, view.language),
             glyphs::separator(),
-            crate::presentation::messages::Message::Elapsed {
+            shellboy_tui::presentation::messages::Message::Elapsed {
                 ms: started.elapsed().as_secs().saturating_mul(1000),
                 decimal: false,
             }
@@ -470,7 +470,7 @@ pub(super) fn welcome(
         return setup
             .render(view.language, true)
             .lines()
-            .map(|line| Line::from(crate::presentation::sanitize_plain(line, 0).0))
+            .map(|line| Line::from(shellboy_tui::presentation::sanitize_plain(line, 0).0))
             .collect();
     }
     let (cwd_label, waiting, prompt) = match config.ui.language {
@@ -623,7 +623,7 @@ fn fit(text: &str, width: usize, tail: bool) -> String {
     if width == 0 {
         return String::new();
     }
-    let safe = crate::presentation::sanitize_plain(text, 0).0;
+    let safe = shellboy_tui::presentation::sanitize_plain(text, 0).0;
     let safe = safe.split_whitespace().collect::<Vec<_>>().join(" ");
     if safe.width() <= width {
         return safe;

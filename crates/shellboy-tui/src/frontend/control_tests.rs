@@ -2634,7 +2634,7 @@ async fn f8_usage_shows_the_wire_result_once_and_a_resubmission_reads_again() {
     assert_eq!(expected.pointer(known), Some(&serde_json::json!(10)));
     async fn shown(
         incoming: &std::sync::mpsc::Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
-    ) -> Vec<crate::presentation::PresentationField> {
+    ) -> Vec<shellboy_tui::presentation::PresentationField> {
         crate::test_watchdog::watchdog("usage result", async {
             loop {
                 while let Ok(update) = incoming.try_recv() {
@@ -2651,7 +2651,7 @@ async fn f8_usage_shows_the_wire_result_once_and_a_resubmission_reads_again() {
         .await
         .unwrap()
     }
-    let value = |fields: &[crate::presentation::PresentationField]| {
+    let value = |fields: &[shellboy_tui::presentation::PresentationField]| {
         fields
             .iter()
             .find(|field| field.key == known)

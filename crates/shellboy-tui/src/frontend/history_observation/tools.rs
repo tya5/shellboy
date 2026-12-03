@@ -1,7 +1,5 @@
-use crate::{
-    history_node::UiNode,
-    presentation::{BlockKind, ToolReasonKind},
-};
+use crate::history_node::UiNode;
+use crate::presentation::{BlockKind, ToolReasonKind};
 use shellboy_protocol::history_reply::HistoryWindowToolCall;
 
 /// Clear current observations but keep the saved group that selects each call.

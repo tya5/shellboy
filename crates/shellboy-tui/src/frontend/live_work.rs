@@ -373,7 +373,7 @@ pub(super) fn age(saved: Option<&str>, now: chrono::DateTime<chrono::Utc>) -> Op
     now.signed_duration_since(saved).to_std().ok()
 }
 pub(super) fn label(value: Option<&str>, fallback: &str) -> String {
-    let (safe, _) = crate::presentation::sanitize_plain(value.unwrap_or_default(), 0);
+    let (safe, _) = shellboy_tui::presentation::sanitize_plain(value.unwrap_or_default(), 0);
     let safe: String = safe.chars().take(512).collect();
     if safe.trim().is_empty() {
         fallback.into()

@@ -916,11 +916,11 @@ async fn committed_selection_witness(control: &Control, thread: &str) -> StageWi
             let payload: Value = serde_json::from_str(row.5.as_deref().expect("selected audit node payload"))
                 .map_err(|error| crate::storage::StorageError::Schema(error.to_string()))?;
             let text = crate::history::text_of_payload(&payload);
-            let projection = crate::presentation::project(kind, &payload, &text, 0);
+            let projection = shellboy_tui::presentation::project(kind, &payload, &text, 0);
             let expected_kind = if kind == "event" {
-                crate::presentation::PresentationKind::Event
+                shellboy_tui::presentation::PresentationKind::Event
             } else {
-                crate::presentation::PresentationKind::Interrupted
+                shellboy_tui::presentation::PresentationKind::Interrupted
             };
             if projection.kind != expected_kind {
                 return Err(crate::storage::StorageError::Schema(format!(

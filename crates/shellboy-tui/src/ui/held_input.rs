@@ -2,12 +2,12 @@
 use super::region::{RegionHit, RegionLayout};
 use super::*;
 use crate::client_operation::ClientOperation;
-use crate::presentation::rows::RowKind;
 use crate::shared::startup::UiLanguage;
 use crate::ui::text_width::{UnicodeWidthStr, glyphs};
 #[cfg(test)]
 use ratatui::style::Modifier;
 use shellboy_protocol::sender::SenderKind;
+use shellboy_tui::presentation::rows::RowKind;
 use shellboy_tui::ui_action::UiAction;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -173,7 +173,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, area: Rect, view: &ThreadView, languag
             false,
             row.kind().mark(),
         );
-        let metadata = crate::presentation::sanitize_plain(
+        let metadata = shellboy_tui::presentation::sanitize_plain(
             &row.metadata(language, usize::from(area.width) / 2),
             0,
         )

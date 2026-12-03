@@ -113,7 +113,7 @@ mod tests {
         apply(&mut nodes, &facts);
         assert_eq!(
             nodes[0].presentation.reply_state,
-            Some(crate::presentation::ReplyState::Pending)
+            Some(shellboy_tui::presentation::ReplyState::Pending)
         );
         assert_eq!(
             nodes[1].presentation.reply_excerpt.as_deref(),
@@ -125,7 +125,7 @@ mod tests {
         apply(&mut nodes, &facts);
         assert_eq!(
             nodes[0].presentation.reply_state,
-            Some(crate::presentation::ReplyState::Replied)
+            Some(shellboy_tui::presentation::ReplyState::Replied)
         );
     }
     #[test]
@@ -446,7 +446,7 @@ mod tests {
             .into_iter()
             .map(|id| UiNode {
                 node_id: id.into(),
-                presentation: crate::presentation::NodePresentation {
+                presentation: shellboy_tui::presentation::NodePresentation {
                     read_revision: 77,
                     body_evicted: true,
                     ..Default::default()

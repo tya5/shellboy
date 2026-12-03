@@ -218,7 +218,7 @@ impl UiState {
             .items()
             .iter()
             .find(|item| item.thread_id == thread)
-            .map(|item| crate::presentation::sanitize_plain(&item.title, 0).0)
+            .map(|item| shellboy_tui::presentation::sanitize_plain(&item.title, 0).0)
             .filter(|title| !title.trim().is_empty())
             .unwrap_or_else(|| local!(self.config.ui.language, "タイトルなし", "Untitled").into());
         let dialog = DeletionDialog {

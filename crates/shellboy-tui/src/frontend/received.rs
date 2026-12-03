@@ -6,9 +6,9 @@ use shellboy_protocol::history_reply::HistoryWindowObservation;
 #[cfg(test)]
 use shellboy_tui::ui_update::UiUpdate;
 mod list;
-#[cfg(test)]
-use crate::presentation::{EventClass, PresentationKind};
 use crate::shared::startup::UiLanguage;
+#[cfg(test)]
+use shellboy_tui::presentation::{EventClass, PresentationKind};
 #[cfg(test)]
 use shellboy_tui::received_projection::ROLE;
 #[cfg(test)]
@@ -157,7 +157,7 @@ pub(super) async fn list(
     language: UiLanguage,
     thread: String,
     cursor: Option<String>,
-) -> Result<(String, Vec<crate::presentation::PresentationField>), ApiError> {
+) -> Result<(String, Vec<shellboy_tui::presentation::PresentationField>), ApiError> {
     list::read(owner, language, thread, cursor).await
 }
 
@@ -280,11 +280,11 @@ mod tests {
         for (kind, expected) in [
             (
                 "incomplete_response",
-                crate::presentation::messages::Text::ReceivedResponse,
+                shellboy_tui::presentation::messages::Text::ReceivedResponse,
             ),
             (
                 "model_stream_observation",
-                crate::presentation::messages::Text::StreamDifference,
+                shellboy_tui::presentation::messages::Text::StreamDifference,
             ),
         ] {
             let node = project(
@@ -302,7 +302,7 @@ mod tests {
             let message = node.presentation.ui_messages.title.unwrap();
             assert_eq!(
                 message,
-                crate::presentation::messages::Message::Text(expected)
+                shellboy_tui::presentation::messages::Message::Text(expected)
             );
             let english = message.render(crate::shared::startup::UiLanguage::En);
             assert!(english.is_ascii(), "{english}");

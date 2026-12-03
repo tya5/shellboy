@@ -307,14 +307,14 @@ mod tests {
         let payload = serde_json::json!({"deep": deep, "long": "x".repeat(1025), "literal": "x…"});
         let outline = display_outline("fixture", "user", &payload, "", &Range { start: 0, end: 0 });
         set_terminal_width(Some(2));
-        let projected = crate::presentation::project_display("user", "", 0, &outline);
+        let projected = shellboy_tui::presentation::project_display("user", "", 0, &outline);
         let deep = projected
             .fields
             .iter()
             .find(|f| f.omission == Some(Omission::DeepStructure))
             .unwrap();
-        let en = crate::presentation::localized_value(deep, UiLanguage::En);
-        let ja = crate::presentation::localized_value(deep, UiLanguage::Ja);
+        let en = shellboy_tui::presentation::localized_value(deep, UiLanguage::En);
+        let ja = shellboy_tui::presentation::localized_value(deep, UiLanguage::Ja);
         clear_terminal_width();
         assert!(
             projected

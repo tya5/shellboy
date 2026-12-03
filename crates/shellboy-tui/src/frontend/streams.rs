@@ -5,9 +5,9 @@ use crate::control::{
     Control,
     output::preview::{PreviewLimits, preview_tail},
 };
-#[cfg(test)]
-use crate::presentation::{BlockKind, OutputStream, PresentationBlock, PresentationField};
 use crate::{protocol::*, ui::UiNode};
+#[cfg(test)]
+use shellboy_tui::presentation::{BlockKind, OutputStream, PresentationBlock, PresentationField};
 
 pub(super) use shellboy_tui::selected_preview::PreviewPage;
 #[cfg(test)]
@@ -151,7 +151,7 @@ async fn enrich_previews_inner(
             node.presentation = presentation_work(move || {
                 let mut p = presentation;
                 apply_preview(&mut p, group.as_deref(), &call, result);
-                crate::presentation::render_markdown(&mut p, width.max(1));
+                shellboy_tui::presentation::render_markdown(&mut p, width.max(1));
                 p
             })
             .await?;
@@ -206,7 +206,7 @@ fn observed_execution(
 
 #[cfg(test)]
 fn apply_preview(
-    p: &mut crate::presentation::NodePresentation,
+    p: &mut shellboy_tui::presentation::NodePresentation,
     group: Option<&str>,
     call: &str,
     result: Result<PreviewPage, ApiError>,
@@ -341,10 +341,8 @@ mod tests {
         .await?;
         seal_nodes(nodes).await
     }
-    use crate::{
-        app::DataOwner,
-        presentation::{NodePresentation, PresentationKind, ToolPresentation},
-    };
+    use crate::app::DataOwner;
+    use shellboy_tui::presentation::{NodePresentation, PresentationKind, ToolPresentation};
 
     #[test]
     fn call_only_previews_keep_prose_and_all_failed_call_identities_separate() {

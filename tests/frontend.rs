@@ -1108,7 +1108,7 @@ async fn draft_database_save_failure_stops_admission_and_owned_shell_but_retains
     proxy.await.unwrap();
 }
 
-fn field(fields: &[shellboy::presentation::PresentationField], pointer: &str) -> String {
+fn field(fields: &[shellboy_tui::presentation::PresentationField], pointer: &str) -> String {
     fields
         .iter()
         .find(|field| field.key == pointer)
@@ -1120,11 +1120,8 @@ fn field(fields: &[shellboy::presentation::PresentationField], pointer: &str) ->
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn structured_history_pages_details_url_copy_and_wait_cancel_keep_originals() {
     use serde_json::json;
-    use shellboy::{
-        history,
-        presentation::{BlockKind, PresentationKind},
-        protocol::*,
-    };
+    use shellboy::{history, protocol::*};
+    use shellboy_tui::presentation::{BlockKind, PresentationKind};
     let root = tempfile::tempdir().unwrap();
     let config = root.path().join("config.toml");
     std::fs::write(&config, "").unwrap();
@@ -1236,7 +1233,7 @@ async fn structured_history_pages_details_url_copy_and_wait_cancel_keep_original
             .blocks
             .iter()
             .any(
-                |block| block.stream == Some(shellboy::presentation::OutputStream::Stdout)
+                |block| block.stream == Some(shellboy_tui::presentation::OutputStream::Stdout)
                     && block.text.contains("# raw output")
             ),
         "successful output stays closed on history load"
@@ -1287,12 +1284,12 @@ async fn structured_history_pages_details_url_copy_and_wait_cancel_keep_original
     })
     .await;
     assert!(preview.blocks.iter().any(|block| block.stream
-        == Some(shellboy::presentation::OutputStream::Stdout)
+        == Some(shellboy_tui::presentation::OutputStream::Stdout)
         && block.text == "# raw output\n**plain**\nraw link\n"));
     let stderr = preview
         .blocks
         .iter()
-        .find(|block| block.stream == Some(shellboy::presentation::OutputStream::Stderr))
+        .find(|block| block.stream == Some(shellboy_tui::presentation::OutputStream::Stderr))
         .unwrap();
     assert!(
         stderr.text.ends_with("TRUE_STDERR_TAIL") && !stderr.text.contains("warning on stderr")
@@ -1333,10 +1330,10 @@ async fn structured_history_pages_details_url_copy_and_wait_cancel_keep_original
         .find(|node| node.node_id == "explicit-streams")
         .unwrap();
     assert!(explicit.presentation.blocks.iter().any(|block| block.stream
-        == Some(shellboy::presentation::OutputStream::Stdout)
+        == Some(shellboy_tui::presentation::OutputStream::Stdout)
         && block.text == "known stdout"));
     assert!(explicit.presentation.blocks.iter().any(|block| block.stream
-        == Some(shellboy::presentation::OutputStream::Stderr)
+        == Some(shellboy_tui::presentation::OutputStream::Stderr)
         && block.text == "known stderr"));
     assert!(
         !explicit
@@ -1356,7 +1353,7 @@ async fn structured_history_pages_details_url_copy_and_wait_cancel_keep_original
             .blocks
             .iter()
             .any(
-                |block| block.stream == Some(shellboy::presentation::OutputStream::Stderr)
+                |block| block.stream == Some(shellboy_tui::presentation::OutputStream::Stderr)
                     && block.text == "explicit stderr"
             )
     );
@@ -1366,7 +1363,7 @@ async fn structured_history_pages_details_url_copy_and_wait_cancel_keep_original
             .blocks
             .iter()
             .any(
-                |block| block.stream == Some(shellboy::presentation::OutputStream::Combined)
+                |block| block.stream == Some(shellboy_tui::presentation::OutputStream::Combined)
                     && block.text == "combined original"
             )
     );
@@ -1375,7 +1372,7 @@ async fn structured_history_pages_details_url_copy_and_wait_cancel_keep_original
         .find(|node| node.node_id == "unknown-stream")
         .unwrap();
     assert!(unknown.presentation.blocks.iter().any(|block| block.stream
-        == Some(shellboy::presentation::OutputStream::Combined)
+        == Some(shellboy_tui::presentation::OutputStream::Combined)
         && block.text.contains("unknown original")));
     assert!(
         !unknown
@@ -1646,7 +1643,7 @@ async fn structured_history_pages_details_url_copy_and_wait_cancel_keep_original
     .await;
     assert_eq!(fallback.text, history::text_of_payload(&tool));
     assert!(fallback.presentation.blocks.iter().any(|block| block.stream
-        == Some(shellboy::presentation::OutputStream::Combined)
+        == Some(shellboy_tui::presentation::OutputStream::Combined)
         && block.text.contains("saved combined preview")));
     assert!(
         !fallback

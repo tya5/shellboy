@@ -44,28 +44,7 @@ pub mod plain_text {
     pub(crate) use shellboy_protocol::plain_text::MAX_LINKS;
     pub use shellboy_protocol::plain_text::{MAX_METADATA_BYTES, PresentationLink, sanitize_plain};
 }
-pub mod presentation {
-    #[cfg(test)]
-    pub(crate) use shellboy_tui::presentation::project_display;
-    pub use shellboy_tui::presentation::{
-        BlockKind, EventClass, MAX_METADATA_BYTES, MarkdownKind, MarkdownToken, NodePresentation,
-        OutputStream, PresentationBlock, PresentationField, PresentationKind, PresentationLink,
-        PreviewSource, RenderedMarkdown, ReplyState, TIME_TEXT, ToolPresentation, ToolReasonKind,
-        branch_marker, elapsed_text, elapsed_text_localized, ended_text, ended_text_localized,
-        fields_of_value, messages, project, render_markdown, revisit_label, rows,
-        safe_detail_value, safe_detail_value_for_language, sanitize_plain,
-    };
-    pub(crate) use shellboy_tui::presentation::{
-        CONTEXT_TRIM_TITLE, expand_tabs, localized_value, markdown_code_blocks,
-        project_stream_window,
-    };
-    pub(crate) mod fields {
-        pub(crate) use crate::tui_attempt_fields::attempt_value;
-        pub(crate) use shellboy_tui::presentation::fields::*;
-    }
-
-    pub mod content_filter;
-}
+pub mod presentation;
 pub mod program_status;
 pub mod protocol;
 pub mod rag;

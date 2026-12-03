@@ -29,7 +29,7 @@ fn queue_context(language: UiLanguage, total: u64, shown: usize) -> String {
 }
 fn archive_error(language: UiLanguage, error: &str) -> String {
     let sep = crate::ui::text_width::glyphs::separator();
-    let error = crate::presentation::sanitize_plain(error, 0).0;
+    let error = shellboy_tui::presentation::sanitize_plain(error, 0).0;
     match language {
         UiLanguage::Ja => format!("取得できません: {error}{sep}Rで再取得"),
         UiLanguage::En => format!("Could not load: {error}{sep}R Retry"),
@@ -129,8 +129,8 @@ impl QueuePopup {
                     .map(|(id, label)| {
                         popup::Item::new(format!(
                             "{}\n{}",
-                            crate::presentation::sanitize_plain(label, 0).0,
-                            crate::presentation::sanitize_plain(id, 0).0
+                            shellboy_tui::presentation::sanitize_plain(label, 0).0,
+                            shellboy_tui::presentation::sanitize_plain(id, 0).0
                         ))
                     })
                     .collect()
@@ -170,7 +170,11 @@ impl QueuePopup {
                     let mut lines = shellboy_tui::line_layout::hanging_wrap(
                         vec![
                             Line::from(
-                                crate::presentation::sanitize_plain(&item.label(language), 0).0,
+                                shellboy_tui::presentation::sanitize_plain(
+                                    &item.label(language),
+                                    0,
+                                )
+                                .0,
                             )
                             .style(Style::default().fg(theme::EMPHASIS)),
                         ],
@@ -184,7 +188,7 @@ impl QueuePopup {
                     }
                     lines.extend(shellboy_tui::line_layout::indented_wrap(
                         vec![Line::from(
-                            crate::presentation::sanitize_plain(&item.excerpt, 0)
+                            shellboy_tui::presentation::sanitize_plain(&item.excerpt, 0)
                                 .0
                                 .replace('\n', " "),
                         )],
@@ -210,7 +214,7 @@ pub(super) fn accepting_excerpt(text: &str) -> String {
         .char_indices()
         .nth(512)
         .map_or(text.len(), |(index, _)| index);
-    let mut preview = crate::presentation::sanitize_plain(&text[..end], 0)
+    let mut preview = shellboy_tui::presentation::sanitize_plain(&text[..end], 0)
         .0
         .replace(['\n', '\r', '\t'], " ");
     if end < text.len() {

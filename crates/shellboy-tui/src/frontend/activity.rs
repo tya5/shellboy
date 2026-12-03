@@ -106,7 +106,7 @@ pub(super) fn prepare_in(
     let revisit = run
         .revisit
         .as_ref()
-        .and_then(crate::presentation::revisit_label);
+        .and_then(shellboy_tui::presentation::revisit_label);
     let tools = turn.as_ref().map(|turn| &turn.tools);
     let tool_started_at = tools.and_then(|tools| tools.running_since.clone());
     let tool_running = tool_started_at.is_some();
