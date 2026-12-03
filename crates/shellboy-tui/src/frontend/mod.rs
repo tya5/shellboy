@@ -24,7 +24,7 @@ mod input_history;
 pub(crate) mod inspection_external;
 use crate::control::db::thread_lineage as lineage;
 mod lineage_observer;
-mod live_output;
+use shellboy_tui::live_output;
 mod live_work;
 mod message_metadata;
 mod message_queue;
@@ -2101,8 +2101,8 @@ async fn run_client(
                     }
                     UiAction::ObserveLiveWork {thread_id,generation,revision,executions,open} => {
                         if selection.active_thread.as_deref()==Some(&thread_id) && selection.generations.get(&thread_id)==Some(&generation)
-                            && let Err(error)=live_output.observe(thread_id.clone(),generation,revision,executions,open) {
-                            status(&updates,Some(thread_id),error).await;
+                            && let Err(message)=live_output.observe(thread_id.clone(),generation,revision,executions,open) {
+                            status(&updates,Some(thread_id),ApiError::new(ErrorCode::InputLimit,message)).await;
                         }
                     }
                     UiAction::RefreshTools {
@@ -3243,8 +3243,8 @@ async fn run_client(
                         }
                         if let Some(output) = page.output.as_deref().filter(|output| !output.is_empty()) {
                             browser.output(output);
-                            if let Some(value) = live_output.output(output, std::time::Instant::now(), chrono::Utc::now()) {
-                                update(&updates, value).await;
+                            if let Some(live_output::Observed {thread_id, generation, revision, markers}) = live_output.output(output, std::time::Instant::now(), chrono::Utc::now()) {
+                                update(&updates, UiUpdate::LiveWorkObserved {thread_id, generation, revision, markers}).await;
                             }
                         }
                         if config.ui.bell {

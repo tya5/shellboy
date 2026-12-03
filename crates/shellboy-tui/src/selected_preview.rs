@@ -180,7 +180,7 @@ pub struct LiveOutputPreview {
     pub complete: bool,
 }
 
-pub async fn live_output<H: Host>(
+pub(crate) async fn live_output<H: Host>(
     owner: &Owner<'_, H>,
     thread: &str,
     execution: &str,
