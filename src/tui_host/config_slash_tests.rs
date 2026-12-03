@@ -1,9 +1,9 @@
-use super::UiState;
-use crate::ui_action::UiAction;
+use super::{Native, UiState, submit_slash};
 use crate::{
     cli::Cli, client_operation::ClientOperation, config::Config, config_setup::ConfigCommand,
 };
 use clap::Parser;
+use shellboy_tui::ui_action::UiAction;
 
 #[tokio::test]
 async fn config_slash_get_set_dispatch_the_cli_commands() {
@@ -19,8 +19,8 @@ async fn config_slash_get_set_dispatch_the_cli_commands() {
         )
         .unwrap();
         let expected = cli.into_command(&cwd).await.unwrap().unwrap();
-        let mut ui = UiState::new(&Config::default(), cwd.clone());
-        let actions = ui.slash(&format!("/{text}"));
+        let mut ui = UiState::<Native>::new(&Config::default(), cwd.clone());
+        let actions = submit_slash(&mut ui, &format!("/{text}"));
         let [UiAction::Manage(actual)] = actions.as_slice() else {
             panic!("{text} did not dispatch: {}", ui.view().status);
         };
@@ -33,8 +33,8 @@ async fn config_slash_get_set_dispatch_the_cli_commands() {
 
 #[test]
 fn config_slash_check_dispatches_existing_client_check() {
-    let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
-    let actions = ui.slash("/config check");
+    let mut ui = UiState::<Native>::new(&Config::default(), std::env::temp_dir());
+    let actions = submit_slash(&mut ui, "/config check");
     assert!(
         matches!(actions.as_slice(), [UiAction::ClientOperation(operation)] if matches!(operation.as_ref(), ClientOperation::Config(ConfigCommand::Check)))
     );
@@ -50,8 +50,8 @@ fn config_slash_rejects_invalid_input_without_dispatch() {
         "/config set --expected-hash hash --set ui.bell",
         "/config set --expected-hash hash --set 'ui.bell=false",
     ] {
-        let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
-        assert!(ui.slash(text).is_empty(), "{text}");
-        assert!(ui.command_rejected, "{text}");
+        let mut ui = UiState::<Native>::new(&Config::default(), std::env::temp_dir());
+        assert!(submit_slash(&mut ui, text).is_empty(), "{text}");
+        assert_eq!(ui.view().draft.text, text);
     }
 }
