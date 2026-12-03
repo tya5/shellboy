@@ -5924,7 +5924,7 @@ fn run_session(
     let mut last_save = Instant::now();
     let mut detached = false;
     let mut program_status = shellboy_tui::program_status::Publisher::new(
-        config.ui.program_status == crate::config::ProgramStatus::On,
+        crate::tui_host::program_status_forced(config),
     );
     loop {
         if termination.is_some_and(Termination::forced) {

@@ -20,6 +20,7 @@ pub trait Host {
     type Error;
 
     fn program_status_enabled(config: &Self::Config) -> bool;
+    fn program_status_forced(config: &Self::Config) -> bool;
     fn model_defaults(config: &Self::Config) -> ModelDefaults;
     fn configured_connection(config: &Self::Config, name: Option<&str>) -> Option<String>;
     fn context_threshold(config: &Self::Config, name: Option<&str>, thread: Option<u64>) -> u64;

@@ -39,6 +39,10 @@ impl Host for Native {
         config.ui.program_status != crate::config::ProgramStatus::Off
     }
 
+    fn program_status_forced(config: &Self::Config) -> bool {
+        config.ui.program_status == crate::config::ProgramStatus::On
+    }
+
     fn model_defaults(config: &Self::Config) -> ModelDefaults {
         let config = config.current();
         let effort = config
@@ -134,6 +138,10 @@ pub(crate) fn scheduled_work_slash(text: &str) -> Result<Command, String> {
 
 pub(crate) fn program_status_enabled(config: &crate::config::Config) -> bool {
     Native::program_status_enabled(config)
+}
+
+pub(crate) fn program_status_forced(config: &crate::config::Config) -> bool {
+    Native::program_status_forced(config)
 }
 
 pub(crate) fn model_defaults(config: &crate::config::Config) -> ModelDefaults {
