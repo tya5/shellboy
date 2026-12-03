@@ -102,7 +102,7 @@ fn wait_inner<T>(
         ..Default::default()
     };
     let mut drawn = None;
-    let mut animation = super::activity::Animation::new(start);
+    let mut animation = shellboy_tui::animation::Animation::new(start);
     let mut ready = None;
     loop {
         if let Some(termination) = termination {
@@ -155,7 +155,7 @@ fn wait_inner<T>(
             screen.migration = progress.migration;
             let palette = super::detect_palette(crate::config::PaletteMode::Dark);
             let now = Instant::now();
-            let demand = super::activity::MotionDemand {
+            let demand = shellboy_tui::animation::MotionDemand {
                 footer: shellboy_protocol::activity::ActivityPhase::Idle,
                 spinner: true,
                 blink: progress

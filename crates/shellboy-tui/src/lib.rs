@@ -3,6 +3,7 @@ pub mod action_channel;
 pub mod activity_model;
 #[path = "frontend/admission.rs"]
 pub mod admission;
+pub mod animation;
 #[path = "presentation/branch_marker.rs"]
 pub mod branch_marker;
 pub mod branch_panel;

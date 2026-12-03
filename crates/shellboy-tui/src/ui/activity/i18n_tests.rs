@@ -1,44 +1,6 @@
 use super::*;
 
 #[test]
-fn phase_display_is_bilingual_without_changing_phase_or_motion() {
-    let now = Instant::now();
-    let animation = Animation::new(now);
-    for phase in [
-        ActivityPhase::Idle,
-        ActivityPhase::Sending,
-        ActivityPhase::Reflecting,
-        ActivityPhase::Preparing,
-        ActivityPhase::AwaitingModel,
-        ActivityPhase::Retrying,
-        ActivityPhase::Receiving,
-        ActivityPhase::Tools,
-        ActivityPhase::Running,
-        ActivityPhase::Waiting,
-        ActivityPhase::Background,
-        ActivityPhase::Continuing,
-        ActivityPhase::Stopping,
-        ActivityPhase::Recovery,
-        ActivityPhase::Failed,
-        ActivityPhase::Stopped,
-        ActivityPhase::Completed,
-    ] {
-        let before = (phase.label(), phase_motion(phase), phase.is_active());
-        for language in [UiLanguage::En, UiLanguage::Ja] {
-            let shown = animation
-                .spans_localized(phase, Style::default(), now, language)
-                .iter()
-                .map(|s| s.content.as_ref())
-                .collect::<String>();
-            assert!(shown.contains(phase_label(phase, language)));
-        }
-        assert_eq!(
-            (phase.label(), phase_motion(phase), phase.is_active()),
-            before
-        );
-    }
-}
-#[test]
 fn retry_display_keeps_billing_consequence_before_optional_counts_and_preserves_facts() {
     for partial in [false, true] {
         let retry = AutomaticRetrySnapshot {
