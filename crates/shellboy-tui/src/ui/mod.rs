@@ -104,6 +104,9 @@ pub(crate) use shellboy_tui::text_width;
 #[cfg(all(test, unix))]
 mod text_width_pty_tests;
 use shellboy_tui::terminal_guard::TerminalGuard;
+use shellboy_tui::terminal_session::{
+    UiExitReason, output_closed, set_mouse_capture, write_requests,
+};
 pub(crate) use shellboy_tui::theme;
 pub(crate) fn detect_palette(choice: crate::config::PaletteMode) -> theme::Palette {
     let no_color = std::env::var_os("NO_COLOR").is_some_and(|value| !value.is_empty());
@@ -130,12 +133,8 @@ pub use watch::{
     WatchSummary,
 };
 
-use crossterm::{
-    event::{
-        self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEvent, KeyEventKind,
-        KeyModifiers, MouseEventKind,
-    },
-    execute,
+use crossterm::event::{
+    self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEventKind,
 };
 use ratatui::Terminal;
 use ratatui::{
@@ -209,12 +208,6 @@ enum Confirmation {
     },
     ForceQuit,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum UiExitReason {
-    Normal,
-    Forced,
-}
-
 // Cache keys contain revisions rather than copies or hashes of retained source
 // bodies. Normal input/status drawing therefore does no history-body scan.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -6263,18 +6256,10 @@ fn run_session(
                 program_status.sync(&snapshot, terminal.backend_mut())?;
             }
             state.bell.flush(terminal.backend_mut(), Instant::now())?;
-            for bytes in state.take_terminal_requests() {
-                use std::io::Write;
-                terminal.backend_mut().write_all(&bytes)?;
-                terminal.backend_mut().flush()?;
-            }
+            write_requests(terminal.backend_mut(), state.take_terminal_requests())?;
             let mode_changed = selecting != state.selection_mode;
             if mode_changed {
-                if state.selection_mode {
-                    execute!(terminal.backend_mut(), DisableMouseCapture)?;
-                } else {
-                    execute!(terminal.backend_mut(), EnableMouseCapture)?;
-                }
+                set_mouse_capture(terminal.backend_mut(), !state.selection_mode)?;
                 selecting = state.selection_mode;
             }
             state.animation_tick(Instant::now());
@@ -6333,10 +6318,7 @@ fn run_session(
         && let Err(error) = program_status.clear(terminal.backend_mut())
     {
         // Quit can finish before the output endpoint reports its hangup.
-        let output_closed = error.kind() == io::ErrorKind::BrokenPipe;
-        #[cfg(unix)]
-        let output_closed = output_closed || error.raw_os_error() == Some(libc::EIO);
-        if termination.is_none() || !output_closed {
+        if termination.is_none() || !output_closed(&error) {
             return Err(error);
         }
     }
