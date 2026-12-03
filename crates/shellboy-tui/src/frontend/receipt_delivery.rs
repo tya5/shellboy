@@ -1,87 +1,20 @@
 //! Bounded continuation of receipt projections, owned by the frontend loop.
+#[cfg(test)]
 use super::*;
 #[cfg(test)]
 use shellboy_tui::ui_action::UiAction;
+#[cfg(test)]
 use shellboy_tui::ui_update::ReceiptStatus;
+#[cfg(test)]
 use shellboy_tui::ui_update::UiUpdate;
 
-use shellboy_tui::queue_model::{BATCH_LIMIT, PendingReceipt};
-const TURN_LIMIT: usize = 32;
-
-#[derive(Default)]
-pub(super) struct Batch {
-    receipts: std::vec::IntoIter<(String, ReceiptStatus)>,
-}
-impl Batch {
-    pub(super) fn new(receipts: Vec<(String, ReceiptStatus)>) -> Self {
-        // The query receives at most BATCH_LIMIT IDs. Never truncate results.
-        assert!(
-            receipts.len() <= BATCH_LIMIT,
-            "receipt query exceeded its input bound"
-        );
-        Self {
-            receipts: receipts.into_iter(),
-        }
-    }
-    pub(super) fn active(&self) -> bool {
-        !self.receipts.as_slice().is_empty()
-    }
-    pub(super) fn drain(
-        &mut self,
-        pending: &mut HashMap<String, PendingReceipt>,
-        updates: &BufferedUpdates<ApiError, ContentFilterFacts>,
-    ) {
-        if updates.closed() {
-            self.receipts = Vec::new().into_iter();
-            return;
-        }
-        for _ in 0..TURN_LIMIT {
-            if !updates.main_slot() {
-                break;
-            }
-            let Some((message, status)) = self.receipts.next() else {
-                break;
-            };
-            let Some(receipt) = pending.get(&message) else {
-                continue;
-            };
-            let draft = receipt.draft.clone();
-            let revision = receipt.revision;
-            let thread = receipt.thread.clone();
-            // Held is an observed durable outcome, not the end of tracking.
-            // A later explicit resume may admit this same original receipt.
-            if status != ReceiptStatus::Held {
-                pending.remove(&message);
-            }
-            // Main is the sole producer allowed into the last 32 slots. Its
-            // synchronous capacity check + insertion cannot race another main
-            // handler, and workers stop at 480. No await and no raw bypass.
-            let rejected = updates.defer(UiUpdate::Receipt {
-                draft_id: draft,
-                revision,
-                thread_id: Some(thread),
-                status,
-                message: None,
-            });
-            assert!(
-                rejected.is_none(),
-                "reserved main capacity was consumed concurrently"
-            );
-        }
-    }
-    pub(super) async fn finish(
-        &mut self,
-        pending: &mut HashMap<String, PendingReceipt>,
-        updates: &BufferedUpdates<ApiError, ContentFilterFacts>,
-    ) {
-        while self.active() && !updates.closed() {
-            self.drain(pending, updates);
-            if self.active() {
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
-        }
-    }
-}
+use ::shellboy_tui;
+#[cfg(test)]
+use shellboy_tui::queue_model::BATCH_LIMIT;
+#[cfg(test)]
+use shellboy_tui::queue_model::PendingReceipt;
+mod batch;
+pub(super) use batch::Batch;
 
 #[cfg(test)]
 #[derive(Default)]
@@ -119,7 +52,7 @@ mod tests {
     #[test]
     fn held_is_tracked_until_its_saved_admission_without_restore_hint() {
         let (send, receive) = std::sync::mpsc::sync_channel(8);
-        let updates = BufferedUpdates::new(send);
+        let updates = BufferedUpdates::<ApiError, ContentFilterFacts>::new(send);
         let mut pending = HashMap::from([(
             "message".into(),
             PendingReceipt {
@@ -157,7 +90,7 @@ mod tests {
             for status in [ReceiptStatus::Cancelled, ReceiptStatus::Failed] {
                 for edit_after_send in [false, true] {
                     let (send, receive) = std::sync::mpsc::sync_channel(8);
-                    let updates = BufferedUpdates::new(send);
+                    let updates = BufferedUpdates::<ApiError, ContentFilterFacts>::new(send);
                     let mut config = crate::config::Config::default();
                     config.ui.language = language;
                     let mut ui = shellboy_tui::ui::UiState::<crate::tui_terminal::Native>::new(
