@@ -15,6 +15,96 @@ use ratatui::{
 use shellboy_protocol::startup::{MotionMode, StartupStage, UiLanguage};
 use tokio_util::sync::CancellationToken;
 
+use crate::animation::{Animation, MotionDemand};
+use shellboy_protocol::{activity::ActivityPhase, startup::StartupProgress};
+use std::time::Instant;
+
+type Signature = (
+    StartupStage,
+    UiLanguage,
+    u64,
+    Option<(u32, u32)>,
+    bool,
+    usize,
+    bool,
+    bool,
+    bool,
+);
+
+/// The existing startup frame clock and last published display facts.
+pub struct Frames {
+    start: Instant,
+    animation: Animation,
+    drawn: Option<Signature>,
+}
+impl Frames {
+    pub fn new(start: Instant) -> Self {
+        Self {
+            start,
+            animation: Animation::new(start),
+            drawn: None,
+        }
+    }
+    pub fn advance(
+        &mut self,
+        progress: StartupProgress,
+        palette: theme::Palette,
+        failed: bool,
+    ) -> (bool, usize) {
+        let now = Instant::now();
+        let demand = MotionDemand {
+            footer: ActivityPhase::Idle,
+            spinner: true,
+            blink: progress
+                .migration
+                .and_then(|_| palette.live_work_dim().map(|_| self.start)),
+        };
+        self.animation
+            .tick_demand(now, demand, true, 10, progress.motion == MotionMode::On);
+        let tick = if failed || progress.motion == MotionMode::Off {
+            0
+        } else {
+            (self.start.elapsed().as_millis() / 100) as usize
+        };
+
+        (self.animation.blink_dim(now), tick)
+    }
+    pub fn draw_if_changed(
+        &mut self,
+        session: &mut crate::terminal_session::Session,
+        stage: StartupStage,
+        tick: usize,
+        screen: Paint<'_>,
+        palette: impl FnOnce() -> theme::Palette,
+    ) -> std::io::Result<()> {
+        let signature = signature(stage, tick, &screen);
+        if self.drawn != Some(signature) {
+            let snapshot = &session.link_snapshot;
+            session
+                .terminal
+                .draw(|frame| render(frame, screen, stage, tick, palette, snapshot))?;
+            self.drawn = Some(signature);
+        }
+        Ok(())
+    }
+    pub fn invalidate(&mut self) {
+        self.drawn = None;
+    }
+}
+fn signature(stage: StartupStage, tick: usize, screen: &Paint<'_>) -> Signature {
+    (
+        stage,
+        screen.language,
+        screen.elapsed_seconds,
+        screen.migration,
+        screen.blink_dim,
+        tick,
+        screen.stopping,
+        screen.ignored_input,
+        screen.error.is_some(),
+    )
+}
+
 pub struct Paint<'a> {
     pub language: UiLanguage,
     pub motion: MotionMode,
