@@ -55,3 +55,37 @@ fn config_slash_rejects_invalid_input_without_dispatch() {
         assert_eq!(ui.view().draft.text, text);
     }
 }
+
+#[test]
+fn accepted_client_work_keeps_the_localized_screen_warning() {
+    for (language, warning) in [
+        (
+            shellboy_protocol::startup::UiLanguage::En,
+            "Accepted work continues",
+        ),
+        (
+            shellboy_protocol::startup::UiLanguage::Ja,
+            "閉じても受付済みの処理は続行",
+        ),
+    ] {
+        let mut config = crate::config::Config::default();
+        config.ui.language = language;
+        let mut ui = shellboy_tui::ui::UiState::<crate::tui_terminal::Native>::new(
+            &config,
+            std::env::temp_dir(),
+        );
+        let actions = submit_slash(&mut ui, "/config check");
+        assert!(!actions.is_empty());
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 32)).unwrap();
+        term.draw(|frame| shellboy_tui::ui::draw(frame, &mut ui))
+            .unwrap();
+        let text: String = term
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(text.contains(warning), "{text}");
+    }
+}
