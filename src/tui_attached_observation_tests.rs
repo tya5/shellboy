@@ -1284,4 +1284,325 @@ mod current_view {
         send.try_send(UiAction::Quit).unwrap();
         finish_bridge(bridge, &incoming).await;
     }
+
+    use crate::tui_host::selected_owner;
+    use crate::tui_terminal::Native;
+    use shellboy_tui::host::Host;
+    use shellboy_tui::ui_update::ReceiptStatus;
+    use tokio_util::sync::CancellationToken;
+
+    async fn activity(
+        incoming: &mpsc::Receiver<Update>,
+        generation: u64,
+    ) -> shellboy_tui::activity_model::ActivitySnapshot<ContentFilterFacts> {
+        crate::test_watchdog::watchdog("attached selected activity", async {
+            loop {
+                for update in incoming.try_iter() {
+                    match update {
+                        UiUpdate::Activity {
+                            generation: seen,
+                            snapshot,
+                            ..
+                        } if seen == generation => return snapshot,
+                        UiUpdate::LoadFailed {
+                            generation: seen,
+                            message,
+                            ..
+                        } if seen == generation => panic!("{message}"),
+                        _ => {}
+                    }
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap()
+    }
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn current_page_queue_paused_facts_and_activity_share_one_observation() {
+        let root = tempfile::tempdir().unwrap();
+        let (owner, control, server) = served(&root).await;
+        owner.db.call(|db| {
+            let tx=db.transaction()?;
+            tx.execute_batch("INSERT INTO thread(id,title,cwd,agents_path,profile_id,model_id,updated_at)VALUES('t','before','/','','p','m','2026-01-01T00:00:00Z');
+                INSERT INTO run(id,thread_id,state,created_at,ended_at)VALUES('r','t','completed','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z');
+                INSERT INTO turn(id,thread_id,run_id,state,created_at,ended_at)VALUES('u','t','r','completed','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z');
+                INSERT INTO model_attempt(kind,thread_id,id,turn_id,generation,selection_revision,profile_id,model_id,reasoning_epoch,state,input_manifest_json,usage_json,started_at)VALUES('conversation',(SELECT thread_id FROM turn WHERE id='u'),'a','u',0,0,'p','m',0,'completed',json_object('adoption',json_object('outcome','adopted')),'{\"input_tokens\":140,\"output_tokens\":20,\"input_tokens_details\":{\"cached_tokens\":120}}','2026-01-01T00:00:00Z');
+                INSERT INTO tool_group(id,attempt_id,turn_id,state,created_at)VALUES('g','a','u','completed','2026-01-01T00:00:00Z');
+                INSERT INTO tool_call(group_id,call_id,ordinal,tool_name,arguments_json,state)VALUES('g','call',0,'shell','{\"command\":\"printf saved\"}','completed');")?;
+            shellboy_fixture_input(&tx,"input",true)?;
+            let call=json!({"group_id":"g","item":{"type":"function_call","call_id":"call","name":"shell","arguments":"{\"command\":\"printf saved\"}"}});
+            crate::history::append_node(&tx,"t","call-source",Some("u"),"assistant_response",&call,"2026-01-01T00:00:01Z")?;
+            let result=json!({"group_id":"g","item":{"type":"function_call_output","call_id":"call","output":json!({"status":"exited","exit_code":0,"output":"saved successful output"}).to_string()}});
+            crate::history::append_node(&tx,"t","result-source",Some("u"),"tool_result",&result,"2026-01-01T00:00:01Z")?;
+            tx.execute("INSERT INTO tool_result(group_id,call_id,node_id,status)VALUES('g','call','result-source','exited')",[])?;
+            shellboy_fixture_input(&tx,"queued",false)?;
+            tx.commit()?;Ok(())
+        }).await.unwrap();
+        use shellboy_protocol::input_source::InputSource;
+        use shellboy_tui::{
+            context_bar::ContextUsage,
+            presentation::{BlockKind, NodePresentation, ToolPresentation},
+            selection::ToolObservation,
+        };
+        let scope = ToolObservation {
+            revision: 7,
+            view_revision: 3,
+            nodes: vec![UiNode {
+                node_id: "call-source".into(),
+                presentation: NodePresentation {
+                    blocks: vec![shellboy_tui::presentation::PresentationBlock {
+                        kind: BlockKind::ToolCall,
+                        tool: Some(ToolPresentation {
+                            call_id: "call".into(),
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                },
+                ..Default::default()
+            }],
+        };
+        assert_eq!(
+            Native::read_receipt_states(selected_owner(&control), &["queued".into()])
+                .await
+                .unwrap(),
+            [("queued".into(), ReceiptStatus::Held)]
+        );
+        let (send, actions) = action_channel::channel(8);
+        let (updates, incoming) = mpsc::sync_channel(64);
+        let bridge = tokio::spawn(run_attached_fixture(
+            control,
+            actions,
+            updates,
+            root.path().into(),
+            owner,
+            server,
+        ));
+        select(&send, 1);
+        let UiUpdate::CurrentView {
+            details,
+            context_usage,
+            history,
+            tool_facts: scope,
+            ..
+        } = refresh(&send, &incoming, 1, scope.revision, scope.nodes).await
+        else {
+            unreachable!()
+        };
+        assert_eq!(details.title, "before");
+        assert_eq!(details.model, "m");
+        assert_eq!(
+            context_usage,
+            ContextUsage {
+                input_tokens: Some(140),
+                cached_tokens: Some(120),
+                output_tokens: Some(20)
+            }
+        );
+        let UiUpdate::History {
+            nodes,
+            pending,
+            read_revision,
+            ..
+        } = *history
+        else {
+            panic!("selected history")
+        };
+        assert_eq!(pending.total, 1);
+        assert_eq!(pending.items[0].message_id, "queued");
+        assert!(read_revision > 0);
+        assert!(
+            nodes
+                .iter()
+                .all(|node| node.presentation.read_revision == read_revision)
+        );
+        let input = nodes.iter().find(|node| node.node_id == "input").unwrap();
+        assert_eq!(
+            input.presentation.input_source,
+            InputSource::Unknown,
+            "explicit CLI label does not confer human-band authority"
+        );
+        let scope = scope.unwrap();
+        assert_eq!((scope.revision, scope.view_revision), (7, 3));
+        assert_eq!(scope.nodes[0].presentation.read_revision, read_revision);
+        assert_eq!(
+            scope.nodes[0].presentation.blocks[0]
+                .tool
+                .as_ref()
+                .unwrap()
+                .group_id
+                .as_deref(),
+            Some("g")
+        );
+        assert_eq!(
+            activity(&incoming, 1).await.phase,
+            shellboy_protocol::activity::ActivityPhase::Completed
+        );
+        send.try_send(UiAction::Quit).unwrap();
+        finish_bridge(bridge, &incoming).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn selected_snapshot_reflects_persisted_index_pause_and_clear() {
+        let root = tempfile::tempdir().unwrap();
+        let config = root.path().join("config.toml");
+        std::fs::write(&config, "[connections.fixture]\nbase_url='http://127.0.0.1:9/v1'\n[embedding]\nconnection='fixture'\nmodel='synthetic'\n").unwrap();
+        let owner = DataOwner::start(
+            Some(config),
+            Some(root.path().join("data")),
+            root.path().into(),
+        )
+        .await
+        .unwrap();
+        let family = crate::digest::sha256_hex(
+            b"fixture\0http://127.0.0.1:9/v1\0synthetic\0unicode-paragraph-v1",
+        );
+        let key = format!("index.pause.{family}");
+        let saved_key = key.clone();
+        owner.db.call(move |db| {
+            let tx = db.transaction()?;
+            tx.execute("INSERT INTO thread(id,title,cwd,agents_path,profile_id,model_id,updated_at) VALUES('t','','/','','p','m','2026-01-01T00:00:00Z')", [])?;
+            tx.execute("INSERT INTO app_meta(key,value) VALUES(?1,?2)", rusqlite::params![saved_key, r#"{"kind":"transport","message":"private provider text"}"#])?;
+            tx.commit()?;
+            Ok(())
+        }).await.unwrap();
+        let control = Control::new(&owner, root.path().into());
+        let (rpc, dispatcher) = tokio::sync::mpsc::channel(16);
+        let server = crate::ipc::LocalServer::bind(&owner, rpc).await.unwrap();
+        let dispatcher = tokio::spawn(control.clone().serve(dispatcher));
+        control.start().await.unwrap();
+        let native = selected_owner(&control);
+        let cancelled = CancellationToken::new();
+        cancelled.cancel();
+        let error = Native::read_activity(native, &control.store.config, "t", cancelled)
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(error.code, crate::protocol::ErrorCode::InvalidState);
+        let database = owner.db.clone();
+        let (send, actions) = action_channel::channel(8);
+        let (updates, incoming) = mpsc::sync_channel(64);
+        let bridge = tokio::spawn(run_attached_fixture(
+            control.clone(),
+            actions,
+            updates,
+            root.path().into(),
+            owner,
+            server,
+        ));
+        for (generation, expected) in [(1, Some(crate::index::PauseReason::Transport)), (2, None)] {
+            let (entered, ready) = tokio::sync::oneshot::channel();
+            let (release, blocked) = std::sync::mpsc::channel::<()>();
+            let pending = database
+                .try_call(move |_| {
+                    let _ = entered.send(());
+                    let _ = blocked.recv();
+                    Ok(())
+                })
+                .unwrap();
+            crate::test_watchdog::watchdog("initial activity writer held", ready)
+                .await
+                .unwrap()
+                .unwrap();
+            let initial = crate::test_watchdog::watchdog(
+                "initial activity saved pause",
+                Native::read_activity(native, &control.store.config, "t", CancellationToken::new()),
+            )
+            .await;
+            drop(release);
+            pending.receive().await.unwrap();
+            assert_eq!(initial.unwrap().unwrap().snapshot.index_pause, expected);
+            select(&send, generation);
+            refresh(&send, &incoming, generation, 7, vec![]).await;
+            assert_eq!(activity(&incoming, generation).await.index_pause, expected);
+            let key = key.clone();
+            database
+                .call(move |db| {
+                    db.execute("DELETE FROM app_meta WHERE key=?1", [key])?;
+                    Ok(())
+                })
+                .await
+                .unwrap();
+        }
+        send.try_send(UiAction::Quit).unwrap();
+        finish_bridge(bridge, &incoming).await;
+        dispatcher.await.unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn current_view_read_does_not_require_writer_admission() {
+        let root = tempfile::tempdir().unwrap();
+        let owner = DataOwner::start(None, Some(root.path().join("data")), root.path().into())
+            .await
+            .unwrap();
+        owner.db.call(|db| {
+            let tx=db.transaction()?;
+            tx.execute("INSERT INTO thread(id,title,cwd,agents_path,profile_id,model_id,updated_at)VALUES('t','paired saved name','/','','p','m','2026-01-01T00:00:00Z')",[])?;
+            tx.execute_batch("INSERT INTO run(id,thread_id,state,created_at,ended_at)VALUES('r','t','completed','2026-01-01T00:00:00Z','2026-01-01T00:00:01Z'); INSERT INTO turn(id,thread_id,run_id,state,created_at,ended_at)VALUES('u','t','r','completed','2026-01-01T00:00:00Z','2026-01-01T00:00:01Z');")?;
+            tx.execute_batch("INSERT INTO thread(id,parent_thread_id,title,cwd,agents_path,profile_id,model_id,updated_at)VALUES('t-child','t','unowned descendant','/','','p','m','2026-01-01T00:00:00Z'); INSERT INTO run(id,thread_id,state,created_at)VALUES('r-child','t-child','live','2026-01-01T00:00:00Z');")?;
+            shellboy_fixture_input(&tx,"held-paired",false)?;
+            tx.commit()?;Ok(())
+        }).await.unwrap();
+        let control = Control::new(&owner, root.path().into());
+        let (rpc, dispatcher) = tokio::sync::mpsc::channel(16);
+        let server = crate::ipc::LocalServer::bind(&owner, rpc).await.unwrap();
+        let dispatcher = tokio::spawn(control.clone().serve(dispatcher));
+        // The first native request initializes Control via the writer. Hold
+        // the writer only after readiness, as the embedded launcher does.
+        control.start().await.unwrap();
+        let database = owner.db.clone();
+        let (send, actions) = action_channel::channel(8);
+        let (updates, incoming) = mpsc::sync_channel(64);
+        let bridge = tokio::spawn(run_attached_fixture(
+            control.clone(),
+            actions,
+            updates,
+            root.path().into(),
+            owner,
+            server,
+        ));
+        select(&send, 3);
+        refresh(&send, &incoming, 3, 7, vec![]).await;
+        let (entered, ready) = tokio::sync::oneshot::channel();
+        let (release, blocked) = std::sync::mpsc::channel::<()>();
+        let pending = database
+            .try_call(move |_| {
+                let _ = entered.send(());
+                let _ = blocked.recv();
+                Ok(())
+            })
+            .unwrap();
+        crate::test_watchdog::watchdog("E readonly observation", ready)
+            .await
+            .unwrap()
+            .unwrap();
+        let view = refresh(&send, &incoming, 3, 8, vec![]).await;
+        let receipts = crate::test_watchdog::watchdog(
+            "receipt read while writer held",
+            Native::read_receipt_states(selected_owner(&control), &["held-paired".into()]),
+        )
+        .await;
+        drop(release);
+        pending.receive().await.unwrap();
+        assert_eq!(
+            receipts.unwrap().unwrap(),
+            [("held-paired".into(), ReceiptStatus::Held)]
+        );
+        let UiUpdate::CurrentView {
+            details, history, ..
+        } = view
+        else {
+            unreachable!()
+        };
+        assert_eq!(details.title, "paired saved name");
+        let UiUpdate::History { pending, .. } = *history else {
+            panic!("paired history")
+        };
+        assert_eq!(pending.items[0].message_id, "held-paired");
+        send.try_send(UiAction::Quit).unwrap();
+        finish_bridge(bridge, &incoming).await;
+        dispatcher.await.unwrap();
+    }
 }
