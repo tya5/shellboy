@@ -268,9 +268,7 @@ impl UiState {
         if key.code == KeyCode::BackTab {
             if key_matches(&self.config.ui.send_key, key)
                 || self
-                    .config
-                    .ui
-                    .newline_keys
+                    .newline_keys()
                     .iter()
                     .any(|binding| key_matches(binding, key))
             {

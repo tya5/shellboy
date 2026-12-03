@@ -451,6 +451,7 @@ pub(super) fn footer_lines(
 pub(super) fn welcome(
     view: &ThreadView,
     config: &crate::config::Config,
+    newline_keys: &[String],
     palette: super::theme::Palette,
     width: u16,
     height: u16,
@@ -463,7 +464,7 @@ pub(super) fn welcome(
         example,
         language: config.ui.language,
         send_key: &config.ui.send_key,
-        newline_keys: &config.ui.newline_keys,
+        newline_keys,
         model: view.model.as_deref(),
         cwd: &view.cwd,
         agents: &view.agents_path,
@@ -793,7 +794,14 @@ mod tests {
                         false,
                         true,
                     );
-                    let lines = welcome(ui.view(), &config, palette, width, 0);
+                    let lines = welcome(
+                        ui.view(),
+                        &config,
+                        &config.ui.newline_keys,
+                        palette,
+                        width,
+                        0,
+                    );
                     let hint = lines
                         .last()
                         .unwrap()
@@ -837,7 +845,14 @@ mod tests {
         let mut ui = UiState::new(&config, PathBuf::from("/synthetic/work"));
         ui.view_mut().model = Some("fixture-model".into());
         let palette = crate::ui::theme::Palette::from_capabilities(mode, no_color, true);
-        welcome(ui.view(), &config, palette, width, height)
+        welcome(
+            ui.view(),
+            &config,
+            &config.ui.newline_keys,
+            palette,
+            width,
+            height,
+        )
     }
     fn plain(lines: &[ratatui::text::Line<'static>]) -> String {
         lines

@@ -947,7 +947,7 @@ mod contract_tests {
     #[test]
     fn every_completion_has_help_and_dispatches_after_real_tab_completion() {
         let config = Config::default();
-        let help = super::super::help::guide(&config)
+        let help = super::super::help::guide(&config, &config.ui.newline_keys)
             .lines(80)
             .into_owned()
             .into_iter()
