@@ -998,11 +998,24 @@ mod contract_tests {
             };
             let text = format!("{}{argument}", ui.view().draft.text);
             ui.slash(&text);
-            assert!(
-                !ui.view().status.contains("未知のコマンド"),
-                "{}",
-                hint.name
-            );
+            let expected = match hint.name {
+                "/ask" => Some(format!("ask_slash fixture: {argument}")),
+                "/config" => Some(format!("config_slash fixture: {argument}")),
+                "/schedule" | "/service" => {
+                    Some(format!("scheduled_work_slash fixture: {}", &text[1..]))
+                }
+                _ => None,
+            };
+            let status = &ui.view().status;
+            if let Some(expected) = expected {
+                assert_eq!(status, &expected, "{}", hint.name);
+            } else {
+                assert!(
+                    !status.contains("Unknown command"),
+                    "{}: {status}",
+                    hint.name
+                );
+            }
         }
     }
     #[test]

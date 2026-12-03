@@ -28,3 +28,18 @@ mod ask;
 mod config;
 #[path = "scheduled_work_slash_tests.rs"]
 mod scheduled_work;
+
+#[cfg(unix)]
+#[test]
+fn native_slash_path_refuses_non_utf8_resolution_but_accepts_absolute_input() {
+    use shellboy_tui::host::Host;
+    use std::{ffi::OsString, os::unix::ffi::OsStringExt};
+    let cwd = std::env::temp_dir().join(OsString::from_vec(b"bad-\xff".to_vec()));
+    assert!(Native::slash_path("relative", &cwd).is_err());
+    let absolute = std::env::temp_dir().join("representable-target");
+    let input = absolute.to_str().unwrap();
+    assert_eq!(
+        Native::slash_path(input, &cwd),
+        Ok((absolute.clone(), input.into()))
+    );
+}

@@ -940,10 +940,10 @@ mod tests {
                 .unwrap();
             let explanation = rendered(&terminal);
             assert!(
-                explanation.contains("作業 | 詳細 | 使い方"),
+                explanation.contains("Inspect fixture | 使い方"),
                 "{explanation}"
             );
-            assert!(explanation.contains("Run ID"), "{explanation}");
+            assert!(explanation.contains("対象例"), "{explanation}");
             let hint = explanation.lines().last().unwrap();
             assert!(
                 !hint.contains("Enter") && !hint.contains("次の項目"),

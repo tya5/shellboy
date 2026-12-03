@@ -145,6 +145,12 @@ impl<C: FixtureClient> Host for TestHost<C> {
                 .map(|_| seed("path", "Fixture path", String::new(), Text))
                 .chain([seed("parent", "Parent fixture", String::new(), Text)])
                 .collect(),
+            ThreadGet => vec![seed(
+                "thread",
+                "Thread fixture",
+                context.thread.clone(),
+                Text,
+            )],
             ThreadDelete => vec![seed("thread", "対象例", context.thread.clone(), Text)],
             RunGet => vec![seed("run", "Run fixture", context.run.clone(), Text)],
             RunRetry | RunStop => vec![seed(
@@ -194,6 +200,12 @@ impl<C: FixtureClient> Host for TestHost<C> {
             ))),
             OpKind::MessageSend => Ok(FormSubmission::Client(C::from_fixture(
                 FixtureOperation::Confirm(value("text").to_owned()),
+            ))),
+            OpKind::ThreadGet => Ok(FormSubmission::Owner(Command::ThreadGet(
+                shellboy_protocol::command_args::ThreadGetArgs {
+                    thread_id: Some(value("thread").into()),
+                    display: true,
+                },
             ))),
             OpKind::RunRetry => Ok(FormSubmission::Owner(Command::RunRetry(
                 shellboy_protocol::execution::RunRetryArgs::exact(value("run").into()),
@@ -571,8 +583,7 @@ impl<C: FixtureClient> Host for TestHost<C> {
     }
 
     fn config_slash(argument: &str) -> Result<ConfigSlashAction, String> {
-        let _ = argument;
-        panic!("config_slash is not part of these UI-only fixtures")
+        Err(format!("config_slash fixture: {argument}"))
     }
 
     fn config_check() -> Self::ClientOperation {
@@ -583,18 +594,18 @@ impl<C: FixtureClient> Host for TestHost<C> {
         argument: &str,
         cwd: &Path,
     ) -> Result<(std::path::PathBuf, String), &'static str> {
-        let _ = (argument, cwd);
-        panic!("slash_path is not part of these UI-only fixtures")
+        use shellboy_protocol::input_path::{relative_to, utf8};
+        let path = relative_to(Path::new(argument), cwd);
+        let wire = utf8(&path)?.to_owned();
+        Ok((path, wire))
     }
 
     fn ask_slash(argument: &str) -> Result<Command, String> {
-        let _ = argument;
-        panic!("ask_slash is not part of these UI-only fixtures")
+        Err(format!("ask_slash fixture: {argument}"))
     }
 
     fn scheduled_work_slash(text: &str) -> Result<Command, String> {
-        let _ = text;
-        panic!("scheduled_work_slash is not part of these UI-only fixtures")
+        Err(format!("scheduled_work_slash fixture: {text}"))
     }
 
     fn selected_call<T: DeserializeOwned>(
