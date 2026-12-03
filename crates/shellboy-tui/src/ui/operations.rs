@@ -11,6 +11,7 @@ use shellboy_protocol::startup::UiLanguage;
 use shellboy_tui::operation_kind::{
     Context, FieldKind, FieldSeed, FormInput, FormSubmission, OpKind,
 };
+#[cfg(test)]
 mod client_forms;
 use crate::tui_form_commands::{self, FormBuilder};
 mod metadata;
@@ -559,7 +560,12 @@ impl Operations {
                     frame,
                     body,
                     form.help_scroll.get(),
-                    || client_forms::confirmation_lines_for(confirmation, form.language),
+                    || {
+                        shellboy_tui::command_diagnostics::client_confirmation(
+                            crate::tui_host::client_confirmation(confirmation, form.language),
+                            form.language,
+                        )
+                    },
                 ));
                 return;
             }
