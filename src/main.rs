@@ -671,12 +671,11 @@ fn run_tui(cli: Cli, runtime: tokio::runtime::Runtime) -> ExitCode {
         actions_receive,
         updates_send,
     ));
-    let terminal_result = shellboy::ui::run_in_session_with_termination(
-        &mut session,
+    let terminal_result = session.run(
         &config,
         actions_send.clone(),
         updates_receive,
-        &termination,
+        Some(&termination),
     );
     drop(session);
     if matches!(
