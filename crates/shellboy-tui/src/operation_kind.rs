@@ -143,3 +143,35 @@ pub struct FormInput<'a> {
     pub conditions: &'a [shellboy_protocol::command_args::WaitCondition],
     pub cwd: &'a std::path::Path,
 }
+
+#[derive(Clone, Copy)]
+pub enum FieldKind {
+    Text,
+    Number,
+    Boolean,
+    Choice(&'static [&'static str]),
+    Multiline,
+}
+
+/// Initial value and presentation facts, before the TUI creates editor state.
+pub struct FieldSeed {
+    pub name: &'static str,
+    pub label: &'static str,
+    pub value: String,
+    pub kind: FieldKind,
+}
+impl FieldSeed {
+    pub fn new(
+        name: &'static str,
+        label: &'static str,
+        value: impl Into<String>,
+        kind: FieldKind,
+    ) -> Self {
+        Self {
+            name,
+            label,
+            value: value.into(),
+            kind,
+        }
+    }
+}

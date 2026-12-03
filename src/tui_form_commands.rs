@@ -418,9 +418,9 @@ fn boolean(value: &str, language: UiLanguage, name: &str) -> Result<bool, String
     })
 }
 
-pub(super) fn definition(operation: OpKind, c: &Context) -> (Vec<Field>, FormBuilder) {
-    use Kind::*;
-    let f = |name, label, value, kind| Field::new(name, label, value, kind);
+pub(super) fn definition(operation: OpKind, c: &Context) -> (Vec<FieldSeed>, FormBuilder) {
+    use FieldKind::*;
+    let f = |name, label, value, kind| FieldSeed::new(name, label, value, kind);
     let thread = || f("thread", "会話ID", c.thread.clone(), Text);
     let node = || f("node", "node ID", c.node.clone(), Text);
     let run = || f("run", "作業ID", c.run.clone(), Text);
@@ -460,7 +460,7 @@ pub(super) fn definition(operation: OpKind, c: &Context) -> (Vec<Field>, FormBui
         }
         fields
     };
-    let (fields, build): (Vec<Field>, BuildCommand) = match operation {
+    let (fields, build): (Vec<FieldSeed>, BuildCommand) = match operation {
         OpKind::Exec
         | OpKind::ConfigInit
         | OpKind::ConfigCheck
