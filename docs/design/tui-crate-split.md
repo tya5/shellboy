@@ -26,6 +26,8 @@ The client scheduler owns timing, worker admission, cancellation, and update del
 | `copy_choices` | Core canonical copy reader | Selected endpoint, language and node ID | Existing bounded `CopyOffer` or native error. |
 | `copy_text` | Core canonical copy reader | Selected endpoint, language, node ID, optional block and expected hash | Canonical copy bytes as text, or native error. |
 | `submit_announced` | Core IPC and receipt admission | Selected directory and instance, typed command, operation-ID callback | Existing result payload or native error; callback runs before send and does not imply acceptance. |
+| `check_compose_connection` | Core selected-instance IPC | Selected endpoint | Whether the existing empty-reconciliation status request succeeded, or native error. |
+| `compose_receipt` | Core receipt policy | Selected endpoint and exact operation ID | Typed success (with the attachment ID when committed), typed failure, or an unavailable/unconfirmed error. No receipt payload or envelope leaves Core. |
 | `unknown_compose_operation` | Core error policy | Borrowed native error | Borrowed exact operation ID only when the error carries an uncertain result and a receipt lookup. |
 | `compose_transport_error` | Core error policy | Borrowed native error | Whether the compose path must stop using that connection. |
 | `read_program_status` | Core selected-owner status reader | Selected directory and instance, selected Thread, session cutoff, viewed Run identities | Existing typed `program_status::Snapshot`, or native error. No status envelope or change to page bounds. |

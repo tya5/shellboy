@@ -477,6 +477,51 @@ impl Host for Native {
         crate::cli::scheduled_work_slash(text)
     }
 
+    async fn check_compose_connection(owner: SelectedOwner<'_>) -> Result<(), Self::Error> {
+        compose_call::<Value>(&owner, Command::Status(Default::default()), None)
+            .await
+            .map(|_| ())
+    }
+
+    async fn compose_receipt(
+        owner: SelectedOwner<'_>,
+        operation: &str,
+    ) -> Result<shellboy_tui::host::ComposeReceipt<Self::Error>, Self::Error> {
+        use crate::protocol::{DraftImageResult, OperationTarget};
+        use shellboy_tui::host::ComposeReceipt;
+        let receipt: Value = compose_call(
+            &owner,
+            Command::OperationGet(OperationTarget {
+                operation_id: operation.to_owned(),
+            }),
+            None,
+        )
+        .await?;
+        match receipt["state"].as_str() {
+            Some("completed") => receipt["outcome"].get("result").map(|result| {
+                let committed_attachment = match serde_json::from_value(result.clone()) {
+                    Ok(DraftImageResult::Committed { attachment }) => Some(attachment.id),
+                    _ => None,
+                };
+                ComposeReceipt::Succeeded {
+                    committed_attachment,
+                }
+            }),
+            Some("failed") => receipt["outcome"]
+                .get("error")
+                .cloned()
+                .and_then(|error| serde_json::from_value::<ApiError>(error).ok())
+                .map(ComposeReceipt::Failed),
+            _ => None,
+        }
+        .ok_or_else(|| {
+            ApiError::new(
+                ErrorCode::InvalidState,
+                format!("Operation {operation} is still unconfirmed"),
+            )
+        })
+    }
+
     fn unknown_compose_operation(error: &ApiError) -> Option<&str> {
         let details = error.details.as_ref()?;
         if details["request_may_have_been_applied"].as_bool() != Some(true)
