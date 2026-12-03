@@ -1,9 +1,18 @@
 //! One scoped output observer on the existing frontend loop/read workers.
-use super::*;
-use crate::ui::live_work::LiveOutputPreview;
-pub(super) type ReadResult = Result<LiveOutputPreview, String>;
+use crate::{
+    host::Host,
+    selected_history::Owner,
+    selected_preview::{self, LiveOutputPreview},
+};
+use shellboy_protocol::event_reply::EventOutput;
+use std::{
+    collections::{HashMap, HashSet},
+    time::{Duration, Instant},
+};
+use tokio_util::sync::CancellationToken;
+pub type ReadResult = Result<LiveOutputPreview, String>;
 
-pub(super) struct Ticket {
+pub struct Ticket {
     pub thread: String,
     pub generation: u64,
     pub revision: u64,
@@ -19,13 +28,19 @@ struct Scope {
     stop: CancellationToken,
 }
 #[derive(Default)]
-pub(super) struct Observation {
+pub struct Observation {
     scope: Option<Scope>,
     seen: HashMap<String, std::time::Instant>,
     last: Option<(String, u64, u64)>,
     next: Option<tokio::time::Instant>,
     inflight: Option<(u64, String)>,
     dirty: bool,
+}
+pub struct Observed {
+    pub thread_id: String,
+    pub generation: u64,
+    pub revision: u64,
+    pub markers: Vec<(String, Instant)>,
 }
 impl Drop for Observation {
     fn drop(&mut self) {
@@ -56,16 +71,13 @@ impl Observation {
         revision: u64,
         executions: Vec<String>,
         open: Option<String>,
-    ) -> Result<(), ApiError> {
+    ) -> Result<(), &'static str> {
         if executions.len() > 3
             || executions.iter().any(|id| id.is_empty() || id.len() > 256)
             || executions.iter().collect::<HashSet<_>>().len() != executions.len()
             || open.as_ref().is_some_and(|id| !executions.contains(id))
         {
-            return Err(ApiError::new(
-                ErrorCode::InputLimit,
-                "Invalid visible live output scope",
-            ));
+            return Err("Invalid visible live output scope");
         }
         if self
             .last
@@ -94,10 +106,10 @@ impl Observation {
     /// `instant`, gives the output age; the open execution's preview re-reads.
     pub fn output(
         &mut self,
-        output: &[crate::protocol::EventOutput],
+        output: &[EventOutput],
         instant: std::time::Instant,
         wall: chrono::DateTime<chrono::Utc>,
-    ) -> Option<UiUpdate> {
+    ) -> Option<Observed> {
         let scope = self.scope.as_ref()?;
         let mut observed = false;
         for entry in output.iter().filter(|entry| {
@@ -124,7 +136,7 @@ impl Observation {
                 observed = true;
             }
         }
-        observed.then(|| UiUpdate::LiveWorkObserved {
+        observed.then(|| Observed {
             thread_id: scope.thread.clone(),
             generation: scope.generation,
             revision: scope.revision,
@@ -191,8 +203,11 @@ impl Observation {
     }
 }
 
-pub(super) async fn read(owner: &native_history::Owner<'_>, ticket: &Ticket) -> ReadResult {
-    shellboy_tui::selected_preview::live_output(owner, &ticket.thread, &ticket.execution).await
+pub async fn read<H: Host>(owner: &Owner<'_, H>, ticket: &Ticket) -> ReadResult
+where
+    H::Error: std::fmt::Display,
+{
+    selected_preview::live_output(owner, &ticket.thread, &ticket.execution).await
 }
 
 #[cfg(test)]
@@ -202,11 +217,11 @@ mod tests {
     fn wall() -> chrono::DateTime<chrono::Utc> {
         WALL.parse().unwrap()
     }
-    fn entry(thread: &str, execution: &str) -> crate::protocol::EventOutput {
+    fn entry(thread: &str, execution: &str) -> EventOutput {
         entry_at(thread, execution, "2026-11-27T00:00:07Z")
     }
-    fn entry_at(thread: &str, execution: &str, at: &str) -> crate::protocol::EventOutput {
-        crate::protocol::EventOutput {
+    fn entry_at(thread: &str, execution: &str, at: &str) -> EventOutput {
+        EventOutput {
             thread_id: thread.into(),
             execution_id: execution.into(),
             output_at: at.into(),
@@ -220,7 +235,7 @@ mod tests {
             .unwrap();
         let sample = std::time::Instant::now();
         view.output(&[entry("t", "a")], sample, wall()).unwrap();
-        let Some(UiUpdate::LiveWorkObserved { markers, .. }) = view.output(
+        let Some(Observed { markers, .. }) = view.output(
             &[entry_at("t", "b", "2026-11-27T00:00:09Z")],
             sample,
             wall(),
@@ -245,7 +260,7 @@ mod tests {
             view.output(&[entry_at("t", "a", "not a time")], sample, wall())
                 .is_none()
         );
-        let Some(UiUpdate::LiveWorkObserved { markers, .. }) = view.output(
+        let Some(Observed { markers, .. }) = view.output(
             &[entry_at("t", "a", "2026-11-27T00:00:11Z")],
             sample,
             wall(),
