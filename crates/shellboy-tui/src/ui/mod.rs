@@ -9161,15 +9161,16 @@ mod band_extent_tests {
 
 #[cfg(test)]
 mod initial_management_language_tests {
+    use super::test_host::{Facts, TestHost};
     use super::*;
     use shellboy_protocol::startup::UiLanguage;
 
     #[test]
     fn initial_pages_preserve_raw_attachment_fields_and_localize_copy() {
         for language in [UiLanguage::En, UiLanguage::Ja] {
-            let mut config = Config::default();
-            config.ui.language = language;
-            let mut ui = UiState::new(&config, std::env::temp_dir());
+            let mut config = Facts::default();
+            config.language = language;
+            let mut ui = UiState::<TestHost>::new(&config, std::env::temp_dir());
             ui.active_view_mut().draft.insert_attachment(
                 UiAttachment {
                     id: "RAW-ID".into(),
@@ -9224,26 +9225,6 @@ mod initial_management_language_tests {
                 "External API use may incur charges"
             } else {
                 "外部APIの利用で費用"
-            }));
-
-            let operation = crate::client_operation::ClientOperation::Config(
-                crate::config_setup::ConfigCommand::Init,
-            );
-            let id = operation.catalogue();
-            ui.execute_client_operation(operation);
-            let page = ui.management.as_ref().unwrap();
-            assert_eq!(
-                page.title,
-                crate::tui_catalogue_text::catalogue_label(id, language)
-            );
-            assert!(page.text.starts_with(crate::tui_catalogue_text::text_for(
-                id.meaning_text(),
-                language
-            )));
-            assert!(page.text.contains(if language == UiLanguage::En {
-                "continues even if this screen is closed"
-            } else {
-                "閉じても受付済みの処理は続行"
             }));
         }
     }

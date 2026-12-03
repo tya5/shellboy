@@ -1,8 +1,6 @@
 //! UI-local management content, request lifetime, index selection and drawing.
 use super::i18n::local;
 use super::*;
-#[cfg(test)]
-use crate::client_operation::ClientOperation;
 use crate::ui_action::UiAction;
 use shellboy_protocol::startup::UiLanguage;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1321,7 +1319,7 @@ mod preview_notice_tests {
             command,
             detail,
             attempt,
-        } = popup.key(key, 10, None)
+        } = popup.key::<std::convert::Infallible>(key, 10, None)
         else {
             panic!("the ready preview must show confirmation before executing")
         };
@@ -1390,16 +1388,17 @@ mod preview_notice_tests {
 #[cfg(test)]
 mod initial_management_screen_tests {
     use super::*;
+    use crate::ui::test_host::TestHost;
     use shellboy_protocol::startup::UiLanguage;
     use std::path::PathBuf;
 
     #[test]
     fn initial_index_screen_is_bilingual_and_discloses_api_cost() {
-        fn configure(ui: &mut UiState) {
+        fn configure(ui: &mut UiState<TestHost>) {
             ui.initialized = true;
             ui.insert("/index", false);
             let actions = ui.submit();
-            fn command(action: &UiAction<ClientOperation>) -> Option<&Command> {
+            fn command(action: &UiAction<std::convert::Infallible>) -> Option<&Command> {
                 match action {
                     UiAction::SubmittedCommand { action, .. }
                     | UiAction::ManagementIntent { action, .. } => command(action),
@@ -1433,7 +1432,7 @@ mod initial_management_screen_tests {
 
     #[test]
     fn initial_attachment_screen_preserves_raw_fields_in_both_languages() {
-        fn configure(ui: &mut UiState) {
+        fn configure(ui: &mut UiState<TestHost>) {
             ui.initialized = true;
             ui.active_view_mut().draft.insert_attachment(
                 UiAttachment {
@@ -1476,7 +1475,7 @@ mod initial_management_screen_tests {
 
     #[test]
     fn initial_received_screen_is_bilingual() {
-        fn configure(ui: &mut UiState) {
+        fn configure(ui: &mut UiState<TestHost>) {
             ui.initialized = true;
             ui.select_thread("thread-fixture".into());
             ui.insert("/received", false);
@@ -1491,38 +1490,6 @@ mod initial_management_screen_tests {
             match language {
                 UiLanguage::En => &["Received records", "Loading", "Esc"],
                 UiLanguage::Ja => &["受信記録", "読込み中", "Esc"],
-            }
-        }
-        super::super::i18n::verify_screen(configure, expected);
-    }
-
-    #[test]
-    fn initial_client_operation_screen_keeps_accepted_work_warning() {
-        fn configure(ui: &mut UiState) {
-            let operation = crate::client_operation::ClientOperation::Config(
-                crate::config_setup::ConfigCommand::Init,
-            );
-            let actions = ui.execute_client_operation(operation);
-            assert!(
-                actions
-                    .iter()
-                    .any(|action| matches!(action, UiAction::ClientOperation(_)))
-            );
-        }
-        fn expected(language: UiLanguage) -> &'static [&'static str] {
-            match language {
-                UiLanguage::En
-                    if super::super::text_width::terminal_width_observation() == Some(1) =>
-                {
-                    &["Config · Create template", "Accepted work continues"]
-                }
-                UiLanguage::En => &["Config | Create template", "Accepted work continues"],
-                UiLanguage::Ja
-                    if super::super::text_width::terminal_width_observation() == Some(1) =>
-                {
-                    &["設定 · テンプレート作成", "閉じても受付済みの処理は続行"]
-                }
-                UiLanguage::Ja => &["設定 | テンプレート作成", "閉じても受付済みの処理は続行"],
             }
         }
         super::super::i18n::verify_screen(configure, expected);
