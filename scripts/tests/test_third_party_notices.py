@@ -95,6 +95,28 @@ class NoticeTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assert_attributed('aws-lc-sys 1.0.0', notice)
 
+    def test_separate_attribution_comes_from_reviewed_source(self):
+        data = report(package('separate-attribution', self.root))
+        data['licenses'][0]['used_by'][0]['path'] = None
+        grant = b'Synthetic MIT grant for this fixture\n'
+        (self.root / 'LICENSE').write_bytes(grant)
+        holder = 'Copyright 2026 Separate Fixture Holder'
+        source = (holder + '\n').encode()
+        source_file = self.root / 'source.txt'
+        source_file.write_bytes(source)
+        sources = {'separate-attribution 1.0.0': {
+            'licenses': ['MIT'], 'package_file': 'LICENSE', 'sha256': sha256(grant).hexdigest(),
+            'copyright_file': source_file.name, 'copyright_line': 1,
+            'copyright_sha256': sha256(source).hexdigest(),
+        }}
+        result = self.render(data, sources)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_attributed('separate-attribution 1.0.0', holder)
+
+        self.output.unlink()
+        source_file.write_bytes(source + b'Unexpected change\n')
+        self.assert_refused(data, sources)
+
     def test_standard_mit_discloses_the_missing_copyright_notice(self):
         pkg = package('unpackaged-mit', self.root)
         pkg['authors'] = ['Fixture Author <fixture@example.invalid>']
