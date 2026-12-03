@@ -51,11 +51,7 @@ impl UiState {
 
     pub(super) fn request_full_redraw(&mut self, key: KeyEvent) -> bool {
         if !key_matches("Ctrl+L", key)
-            || !shellboy_tui::key_matches::unbound(
-                key,
-                &self.config.ui.send_key,
-                self.newline_keys(),
-            )
+            || !shellboy_tui::key_matches::unbound(key, self.send_key(), self.newline_keys())
         {
             return false;
         }

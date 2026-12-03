@@ -322,14 +322,14 @@ impl UiState {
         if self.composer_active()
             && key.code == KeyCode::Char('d')
             && key.modifiers == KeyModifiers::ALT
-            && unbound(key, &self.config.ui.send_key, self.newline_keys())
+            && unbound(key, self.send_key(), self.newline_keys())
         {
             return self.open_descendant_watch();
         }
         if self.composer_active()
             && key.code == KeyCode::Char('w')
             && key.modifiers == KeyModifiers::ALT
-            && unbound(key, &self.config.ui.send_key, self.newline_keys())
+            && unbound(key, self.send_key(), self.newline_keys())
         {
             self.toggle_focused_region();
             return vec![];
@@ -339,7 +339,7 @@ impl UiState {
             && key.modifiers == KeyModifiers::ALT
             && self.view().draft.text.is_empty()
             && self.rewind_undo_available()
-            && unbound(key, &self.config.ui.send_key, self.newline_keys())
+            && unbound(key, self.send_key(), self.newline_keys())
         {
             return self.undo_rewind();
         }
@@ -449,7 +449,7 @@ impl UiState {
         {
             return vec![UiAction::InterruptTurn { thread_id, turn_id }];
         }
-        if key_matches(&self.config.ui.send_key, key) {
+        if key_matches(self.send_key(), key) {
             return self.submit();
         }
         if self

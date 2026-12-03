@@ -463,7 +463,7 @@ pub(super) fn welcome(
         setup_language: view.language,
         example,
         language: config.ui.language,
-        send_key: &config.ui.send_key,
+        send_key: crate::tui_host::keyboard(config).0,
         newline_keys,
         model: view.model.as_deref(),
         cwd: &view.cwd,
