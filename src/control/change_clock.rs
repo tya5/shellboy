@@ -17,7 +17,7 @@ use super::wait::wakes::{Key, Wakes};
 use crate::protocol::{
     EventAttemptEnd, EventAttemptOutcome, EventLiveText, EventOutput, EventReasoningActivity,
     EventRecoveryTransition, EventShellPlacementChange, EventTextDelta, MAX_EVENT_CHANGES,
-    MAX_FRAME_BYTES,
+    MAX_FRAME_BYTES, MAX_OPAQUE_TOKEN_BYTES,
 };
 use std::{
     collections::{BTreeMap, HashMap, VecDeque},
@@ -38,7 +38,10 @@ const JSON_WORST_EXPANSION: usize = 6;
 // All retained text always fits one reply, so text needs no paging of its own. The
 // margin covers the envelope, IDs and the 64 change entries.
 const _: () = assert!(
-    MAX_LIVE_TEXT_ATTEMPTS * MAX_ATTEMPT_TEXT_BYTES * JSON_WORST_EXPANSION + 1024 * 1024
+    MAX_LIVE_TEXT_ATTEMPTS
+        * (MAX_ATTEMPT_TEXT_BYTES + MAX_OPAQUE_TOKEN_BYTES)
+        * JSON_WORST_EXPANSION
+        + 1024 * 1024
         <= MAX_FRAME_BYTES
 );
 
@@ -53,6 +56,7 @@ const DELTA_RECORD_BYTES: usize = std::mem::size_of::<Delta>();
 struct AttemptText {
     attempt: String,
     input_through_node_id: Option<String>,
+    input_operation_id: Option<String>,
     /// Ascending by sequence; never empty after the first write.
     deltas: VecDeque<Delta>,
     charged: usize,
@@ -334,6 +338,7 @@ impl ChangeClock {
         token: &str,
         alive: &Mutex<bool>,
         input_through_node_id: Option<String>,
+        input_operation_id: Option<String>,
     ) {
         let live = alive.lock().unwrap_or_else(|p| p.into_inner());
         if !*live {
@@ -364,6 +369,7 @@ impl ChangeClock {
             AttemptText {
                 attempt: attempt.into(),
                 input_through_node_id,
+                input_operation_id,
                 deltas: VecDeque::new(),
                 charged: 0,
                 floor: 0,
@@ -445,7 +451,7 @@ impl ChangeClock {
         attempt: &'a str,
     ) -> LiveTextGuard<'a> {
         let guard = self.reserve_live(thread, attempt);
-        self.admit_live(thread, attempt, &guard.token, &guard.alive, None);
+        self.admit_live(thread, attempt, &guard.token, &guard.alive, None, None);
         guard
     }
     pub(crate) fn record_admitted_text(
@@ -510,6 +516,7 @@ impl ChangeClock {
                 AttemptText {
                     attempt: attempt.to_owned(),
                     input_through_node_id: None,
+                    input_operation_id: None,
                     deltas: VecDeque::new(),
                     charged: 0,
                     // Entered mid-attempt after being refused: earlier text is gone.
@@ -857,6 +864,7 @@ impl Inner {
                 thread_id: thread.clone(),
                 attempt_id: entry.attempt.clone(),
                 input_through_node_id: entry.input_through_node_id.clone(),
+                input_operation_id: entry.input_operation_id.clone(),
                 receive_age_ms,
                 gap: after < entry.floor,
                 deltas,
@@ -1576,8 +1584,23 @@ mod tests {
         // Control characters take six JSON bytes each: the worst retained text.
         let piece = "\u{1}".repeat(MAX_ATTEMPT_TEXT_BYTES);
         let id = "i".repeat(128);
-        for i in 0..MAX_LIVE_TEXT_ATTEMPTS {
-            clock.record_text(&format!("{id}{i}"), &id, 1, &piece, false);
+        let threads: Vec<_> = (0..MAX_LIVE_TEXT_ATTEMPTS)
+            .map(|i| format!("{id}{i}"))
+            .collect();
+        let mut guards = Vec::new();
+        for thread in &threads {
+            let guard = clock.reserve_live(thread, &id);
+            let (token, alive) = guard.reservation();
+            clock.admit_live(
+                thread,
+                &id,
+                &token,
+                &alive,
+                None,
+                Some("\u{1}".repeat(MAX_OPAQUE_TOKEN_BYTES)),
+            );
+            assert!(guard.record(1, &piece, false));
+            guards.push(guard);
         }
         for i in 0..MAX_EVENT_CHANGES {
             clock.record(&format!("{id}{i}"));
@@ -1587,7 +1610,7 @@ mod tests {
         };
         let reply = serde_json::to_vec(&crate::protocol::EventsWaitResult {
             status: crate::protocol::EventsWaitStatus::Changed,
-            change_cursor: "c".repeat(1024),
+            change_cursor: "c".repeat(MAX_OPAQUE_TOKEN_BYTES),
             changes: changes
                 .into_iter()
                 .map(|(thread_id, seq)| crate::protocol::EventChange { thread_id, seq })
@@ -2059,7 +2082,7 @@ mod admission_fence_tests {
         let guard = clock.reserve_live("t", "a");
         let (token, alive) = guard.reservation();
         drop(guard);
-        clock.admit_live("t", "a", &token, &alive, None);
+        clock.admit_live("t", "a", &token, &alive, None, None);
         assert!(clock.snapshot(&[], true, true).1.is_empty());
         let guard = clock.live_text_guard("t", "a");
         {

@@ -65,16 +65,19 @@ pub(super) fn release_tx(
     at: &str,
 ) -> rusqlite::Result<Option<String>> {
     let rows = tx
-        .prepare("SELECT id,message_node_id FROM receipt WHERE target_thread_id=?1 AND state='held' AND hold_reason='run_completion' ORDER BY created_at,rowid")?
-        .query_map([thread], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+        .prepare("SELECT id,message_node_id,client_operation_id FROM receipt WHERE target_thread_id=?1 AND state='held' AND hold_reason='run_completion' ORDER BY created_at,rowid")?
+        .query_map([thread], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    if rows.is_empty() {
+    let Some((_, _, operation_id)) = rows.first() else {
         return Ok(None);
-    }
-    let turn = super::state::create_turn_tx(tx, thread, run, at, at)?;
+    };
+    // Pre-upgrade held receipts may have been accepted without an ID size bound.
+    let input_operation_id = (operation_id.len() <= crate::protocol::MAX_OPAQUE_TOKEN_BYTES)
+        .then_some(operation_id.as_str());
+    let turn = super::state::create_turn_tx(tx, thread, run, at, at, input_operation_id)?;
     let context =
         json!({"reason":RUN_COMPLETION,"run_id":run,"turn_id":turn,"admitted_at":at}).to_string();
-    for (receipt, node) in rows {
+    for (receipt, node, _) in rows {
         tx.execute("UPDATE receipt SET state='accepted',hold_reason=NULL,run_id=?2,turn_id=?3,updated_at=?4,result_json=json_set(COALESCE(result_json,'{}'),'$.assignment','new_turn','$.delivery_status','accepted','$.run_id',?2,'$.turn_id',?3,'$.delivery_context',json(?5)) WHERE id=?1",params![receipt,run,turn,at,context])?;
         tx.execute(
             "UPDATE node SET turn_id=?2 WHERE id=?1 AND turn_id IS NULL",
