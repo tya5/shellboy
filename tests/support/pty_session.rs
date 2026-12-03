@@ -31,10 +31,8 @@ impl ServeFixture {
         config: &std::path::Path,
         data: &std::path::Path,
     ) -> Self {
-        use std::{
-            io::{BufRead, BufReader},
-            process::{Command as Process, Stdio},
-        };
+        use std::process::{Command as Process, Stdio};
+        use tokio::{io::BufReader, process::ChildStdout};
         let mut owner = Self(
             Process::new(binary)
                 .arg("--config")
@@ -49,23 +47,13 @@ impl ServeFixture {
                 .spawn()
                 .expect("start disposable owner"),
         );
-        let mut lines = BufReader::new(owner.0.stdout.take().unwrap()).lines();
+        let stdout = ChildStdout::from_std(owner.0.stdout.take().unwrap()).unwrap();
+        let mut stdout = BufReader::new(stdout);
         crate::test_watchdog::watchdog(
             "disposable PTY owner readiness",
-            tokio::task::spawn_blocking(move || {
-                for line in &mut lines {
-                    let value: serde_json::Value = serde_json::from_str(&line.unwrap()).unwrap();
-                    match value["event"].as_str() {
-                        Some("ready") => return,
-                        Some("starting") => {}
-                        _ => panic!("serve did not become ready: {value}"),
-                    }
-                }
-                panic!("owner exited before readiness");
-            }),
+            crate::serve_stdout::wait_for_serve_ready(&mut stdout),
         )
         .await
-        .unwrap()
         .unwrap();
         owner
     }
