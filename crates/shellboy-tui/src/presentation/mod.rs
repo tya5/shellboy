@@ -17,9 +17,11 @@ pub mod branch_marker;
 pub mod compaction_marker;
 use events::{attention, event_description};
 use shellboy_protocol::valid_link_target as http;
+pub(crate) use shellboy_tui::markdown::markdown_code_blocks;
+use shellboy_tui::markdown::markdown_options;
 
 use crate::shared::input_source::InputSource;
-use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag};
+use pulldown_cmark::{CodeBlockKind, Event, Parser, Tag};
 use ratatui::{
     style::{Modifier, Style},
     text::{Line, Span},
@@ -613,51 +615,6 @@ pub(crate) fn expand_tabs(line: &mut Line<'_>) {
     }
 }
 
-// Ephemeral parser facts for rendering and copy; source offsets stay in bytes.
-pub(crate) struct CodeBlockSource {
-    pub text: String,
-    end: usize,
-    content_end: usize,
-}
-impl CodeBlockSource {
-    pub fn is_complete(&self, source_len: usize, source_complete: bool) -> bool {
-        source_complete || self.end < source_len || self.end > self.content_end
-    }
-}
-
-pub(crate) fn markdown_code_blocks(source: &str) -> impl Iterator<Item = CodeBlockSource> + '_ {
-    let mut body = None;
-    let mut content_end = 0;
-    Parser::new_ext(source, markdown_options())
-        .into_offset_iter()
-        .filter_map(move |(event, range)| match event {
-            Event::Start(Tag::CodeBlock(_)) => {
-                body = Some(String::new());
-                // For an empty fenced block, the opener itself is not evidence
-                // of a closing delimiter beyond the final content position.
-                content_end = source[range.start..range.end]
-                    .find('\n')
-                    .map_or(range.end, |at| range.start + at + 1);
-                None
-            }
-            Event::Text(text) => {
-                if let Some(body) = &mut body {
-                    body.push_str(&text);
-                    content_end = content_end.max(range.end);
-                }
-                None
-            }
-            Event::End(pulldown_cmark::TagEnd::CodeBlock) => {
-                body.take().map(|text| CodeBlockSource {
-                    text,
-                    end: range.end,
-                    content_end,
-                })
-            }
-            _ => None,
-        })
-}
-
 // This annotates OSS-generated code regions; Markdown layout and token highlighting stay in OSS.
 fn style_code_regions(
     lines: Vec<Line<'static>>,
@@ -1117,20 +1074,6 @@ pub fn safe_detail_value_for_language(
         }
     }
     safe(value, 0, language)
-}
-fn markdown_options() -> Options {
-    // Keep in lockstep with tui-markdown 0.3.12 renderer/mod.rs.
-    Options::ENABLE_TABLES
-        | Options::ENABLE_STRIKETHROUGH
-        | Options::ENABLE_TASKLISTS
-        | Options::ENABLE_HEADING_ATTRIBUTES
-        | Options::ENABLE_YAML_STYLE_METADATA_BLOCKS
-        | Options::ENABLE_SUPERSCRIPT
-        | Options::ENABLE_SUBSCRIPT
-        | Options::ENABLE_MATH
-        | Options::ENABLE_FOOTNOTES
-        | Options::ENABLE_DEFINITION_LIST
-        | Options::ENABLE_GFM
 }
 fn markdown(text: &str, base: usize, links: &mut Vec<PresentationLink>) -> Vec<MarkdownToken> {
     let mut tokens = Vec::new();
