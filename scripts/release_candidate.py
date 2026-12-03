@@ -17,9 +17,10 @@ SHA = re.compile(r'[0-9a-f]{40}\Z')
 TAG = re.compile(r'v[0-9]+\.[0-9]+\.[0-9]+\Z')
 MAX_PAGES = 10
 MAX_ARCHIVE = 512 * 1024 * 1024
-REQUIRED_JOBS = {
-    'Build x86_64-pc-windows-msvc', 'Build aarch64-apple-darwin',
-    'Build x86_64-unknown-linux-gnu',
+RELEASE_TARGETS = json.loads(
+    (Path(__file__).resolve().parents[1] / ".github/core-release-targets.json").read_text(encoding="utf-8")
+)["include"]
+REQUIRED_JOBS = {f"Build {row['target']}" for row in RELEASE_TARGETS} | {
     'Assemble validated archives, installers and SHA256SUMS',
     'Candidate installer ubuntu-22.04 sh', 'Candidate installer macos-15 sh',
     'Candidate installer windows-latest powershell',
@@ -32,10 +33,9 @@ def digest(data):
 
 
 def expected_files(tag):
-    return {f'shellboy-{tag}-x86_64-pc-windows-msvc.zip',
-            f'shellboy-{tag}-aarch64-apple-darwin.tar.gz',
-            f'shellboy-{tag}-x86_64-unknown-linux-gnu.tar.gz',
-            'install.sh', 'install.ps1'}
+    return {f"shellboy-{tag}-{row['target']}.{row['archive']}" for row in RELEASE_TARGETS} | {
+        'install.sh', 'install.ps1',
+    }
 
 
 def verify_assets(files, tag, sums_digest):
