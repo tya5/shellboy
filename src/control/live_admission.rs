@@ -35,7 +35,12 @@ impl Control {
                     let input_operation_id = semantic
                         .as_deref()
                         .and_then(crate::history::notification::decode)
-                        .and_then(|fact| fact["input_operation_id"].as_str().map(str::to_owned));
+                        .and_then(|fact| match fact {
+                            crate::protocol::NotificationDescriptor::TurnStarted {
+                                input_operation_id,
+                            } => input_operation_id,
+                            _ => None,
+                        });
                     clock.admit_live(&t, &a, &token, &alive, boundary, input_operation_id);
                 }
                 Ok(())

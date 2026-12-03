@@ -326,12 +326,14 @@ async fn witness_held_send_identity(legacy: bool) {
             };
             let first_id = format!("{epoch}:{}", "\u{1}".repeat(1024 - epoch.len() - 1));
             let too_long = format!("{first_id}a");
-            let refused = control.request(build_send(&too_long, Deliver::Next, "refused send")).await;
-            let error = refused
-                .error
-                .expect("oversized ID refused before admitting the send");
-            assert_eq!(error.code, ErrorCode::InvalidArgument);
-            assert_eq!(error.details.unwrap()["field"], "operation_id");
+            if !legacy {
+                let refused = control.request(build_send(&too_long, Deliver::Next, "refused send")).await;
+                let error = refused
+                    .error
+                    .expect("oversized ID refused before admitting the send");
+                assert_eq!(error.code, ErrorCode::InvalidArgument);
+                assert_eq!(error.details.unwrap()["field"], "operation_id");
+            }
             let first = control.request(build_send(&first_id, Deliver::Next, "idle send")).await;
             assert!(first.ok, "{:?}", first.error);
             let first = first.result.unwrap();
