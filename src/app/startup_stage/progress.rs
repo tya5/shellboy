@@ -539,13 +539,14 @@ mod tests {
 
     #[test]
     fn startup_record_with_all_fields_at_maximum_fits() {
-        // Combine maximal field widths even where stage rules make fields mutually exclusive.
+        // Use maximal field widths, including combinations within each group
+        // that are wider than any record the publisher can actually emit.
         let work = Work {
             unit: Unit::SqliteProgressCallbacks,
             done: u64::MAX,
             total: Some(u64::MAX),
         };
-        let record = Record {
+        let mut record = Record {
             version: u8::MAX,
             instance_id: uuid::Uuid::from_u128(u128::MAX),
             stage: StartupStage::DatabaseForeignKeys,
@@ -567,7 +568,7 @@ mod tests {
             settlement: Some(work),
             previous_stage_ms: Some(u64::MAX),
             previous_migration_ms: Some(u64::MAX),
-            estimated_fraction_done: Some(-1.234_567_890_123_456_7e-300),
+            estimated_fraction_done: None,
             estimated_remaining_ms: Some(u64::MAX),
             estimate_source: Some(EstimateSource::LastCheck),
             check_inputs: Some(CheckInputs {
@@ -579,8 +580,19 @@ mod tests {
             }),
             settlement_elapsed_ms: Some(u64::MAX),
         };
-        let size = serde_json::to_vec(&record).unwrap().len();
-        assert!(size <= MAX_BYTES, "{size} bytes exceeds {MAX_BYTES}");
+        // Migration records may have both migration fields, but check inputs
+        // require cache-miss work, exclusive to the two check stages.
+        let check_inputs = record.check_inputs.take();
+        let fraction_bytes = r#","estimated_fraction_done":"#.len() + 32;
+        let migration_bytes = serde_json::to_vec(&record).unwrap().len() + fraction_bytes;
+        // Every other stage can be overbounded by including check inputs but
+        // neither migration field. Bound the float separately with 32 bytes.
+        record.check_inputs = check_inputs;
+        record.migration = None;
+        record.previous_migration_ms = None;
+        let other_bytes = serde_json::to_vec(&record).unwrap().len() + fraction_bytes;
+        assert!(migration_bytes <= MAX_BYTES, "migration: {migration_bytes} bytes exceeds {MAX_BYTES}");
+        assert!(other_bytes <= MAX_BYTES, "other stages: {other_bytes} bytes exceeds {MAX_BYTES}");
     }
 
     #[tokio::test]

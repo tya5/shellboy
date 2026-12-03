@@ -38,7 +38,11 @@ schema validation, the existing persisted FK intent determines `foreign_keys`:
 `none`, `scoped`, or `full`. These facts are published as they become known,
 without moving the last-progress timestamp. They describe the path if startup
 reaches it, not durations, completion, or a no-estimate reason. No other file,
-writer, or predictive database read is used.
+writer, or predictive database read is used. For the size bound, migration
+records can carry numbered migration and previous-migration timing fields but
+not historical check inputs; other stages cannot carry either migration field.
+The maximal-width witness covers both cases, including the
+full plan in each case.
 Missing, invalid and old records are unknown or historical observations, never
 proof of liveness or a stall. There is no pre-ready IPC and no extra timer.
 
