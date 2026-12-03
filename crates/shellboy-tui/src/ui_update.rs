@@ -2,7 +2,7 @@ use crate::{
     activity_model::ActivitySnapshot,
     context_bar::ContextUsage,
     copy_presentation::CopyOffer,
-    history_items::{ItemKey, Preview as ToolPreview},
+    history_items::{ItemKey, Preview},
     history_node::UiNode,
     input_recall::RecalledPrompt,
     management_state::ManagementContext,
@@ -434,7 +434,7 @@ pub enum UiUpdate<E, F> {
         generation: u64,
         key: ItemKey,
         request_revision: u64,
-        result: Result<ToolPreview, String>,
+        result: Result<Preview, String>,
     },
     NodeWindow {
         thread_id: String,

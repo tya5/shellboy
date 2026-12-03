@@ -44,9 +44,9 @@ pub(crate) mod draft;
 use crate::shared::draft::{DraftSnapshot, EditRequestTarget, PasteFold, UiAttachment, ViewAnchor};
 mod help;
 mod history_interaction;
+pub use history_items::ItemKey;
 #[cfg(test)]
 pub(crate) use history_items::ItemState as PreviewItemState;
-pub use history_items::{ItemKey, Preview as ToolPreview};
 use shellboy_tui::history_items;
 pub(crate) mod i18n {
     #[cfg(test)]

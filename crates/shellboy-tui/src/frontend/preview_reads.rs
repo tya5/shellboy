@@ -1,17 +1,20 @@
 //! Untimed, bounded preview preparation in the existing frontend read workers.
 use crate::shared::startup::UiLanguage;
-pub(super) use shellboy_tui::selected_preview::Source;
+use shellboy_tui::{
+    history_items::Preview,
+    selected_preview::{Source, tool_preview},
+};
 
 pub(super) async fn load(
     owner: crate::tui_host::SelectedOwner<'_>,
     source: Source<'_>,
     limit: usize,
     language: UiLanguage,
-) -> Result<crate::ui::ToolPreview, String> {
+) -> Result<Preview, String> {
     let page = shellboy_tui::selected_preview::load(owner, source, limit)
         .await
         .map_err(|error| error.to_string())?;
-    Ok(super::tool_preview(page, language))
+    Ok(tool_preview(page, language))
 }
 
 #[cfg(test)]
