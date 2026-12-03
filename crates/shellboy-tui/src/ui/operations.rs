@@ -4,7 +4,7 @@ use super::{popup, prev_grapheme, theme};
 use crate::protocol::*;
 #[cfg(test)]
 use crate::shared::operations::OperationId;
-use crate::shared::operations::{DefaultOrigin, Effect, FieldId};
+use crate::shared::operations::{Effect, FieldId};
 use crate::tui_catalogue_text::operation_for;
 use shellboy_protocol::activity::ActivityPhase;
 use shellboy_protocol::startup::UiLanguage;
@@ -370,7 +370,7 @@ impl Operations {
         match &self.form {
             Some(form) if form.client_confirmation.is_some() => Context::Confirmation,
             Some(form) if form.help => Context::Help,
-            Some(form) => Context::Form(operation_for(form.operation).enter_verb(form.effect())),
+            Some(form) => Context::Form(form.render_metadata(false).verb),
             None => Context::Popup,
         }
     }
@@ -608,7 +608,8 @@ impl Operations {
                     UiLanguage::Ja => format!("{selected}/{count}項目"),
                 }
             };
-            let effect = crate::tui_catalogue_text::text_for(form.effect().text(), form.language);
+            let metadata = form.render_metadata(false);
+            let effect = metadata.effect;
             let conditions = form.conditions.len();
             let context = match (form.language, form.operation == OpKind::Wait, conditions) {
                 (UiLanguage::En, true, 1) => {
@@ -622,12 +623,7 @@ impl Operations {
                 }
                 (_, false, _) => format!("{effect}{sep}{field_context}"),
             };
-            let verb = crate::tui_catalogue_text::text_for(
-                crate::shared::operations::enter_text(
-                    operation_for(form.operation).enter_verb(form.effect()),
-                ),
-                form.language,
-            );
+            let verb = metadata.verb_label;
             let footer = match (form.language, form.operation == OpKind::Wait) {
                 (UiLanguage::En, true) => crate::ui::text_width::glyphs::formatted!(
                     "Esc List{sep}Enter {verb}{sep}F1 Guide and IDs\nTab/↑↓/PgUp/PgDn Select{sep}F9 Add condition{sep}F10 Remove",
@@ -663,13 +659,7 @@ impl Operations {
             );
             if body.height >= 4 {
                 let info_height = body.height.saturating_sub(2).min(3);
-                let info = vec![
-                    Line::from(crate::tui_catalogue_text::text_for(
-                        operation_for(form.operation).meaning_text(),
-                        form.language,
-                    )),
-                    Line::from(form.field_hint()),
-                ];
+                let info = vec![Line::from(metadata.meaning), Line::from(form.field_hint())];
                 frame.render_widget(
                     Paragraph::new(info).wrap(ratatui::widgets::Wrap { trim: false }),
                     Rect {
@@ -918,6 +908,16 @@ fn english_field_label(label: &str) -> &str {
 }
 
 impl Form {
+    fn render_metadata(&self, help: bool) -> shellboy_tui::operation_kind::FormMetadata {
+        self.with_build_input(Path::new(""), |input| {
+            crate::tui_host::form_metadata(
+                input,
+                self.fields.get(self.selected).map(|field| field.name),
+                help,
+            )
+        })
+    }
+    #[cfg(test)]
     fn effect(&self) -> Effect {
         tui_form_commands::effect(self.operation, self.language, |name| self.value(name))
     }
@@ -940,12 +940,14 @@ impl Form {
             tui_form_commands::build_owner(self.build, input)
         })
     }
+    #[cfg(test)]
     pub(super) fn selected_metadata(&self) -> Option<crate::shared::operations::OperationField> {
         let field = self.fields.get(self.selected)?;
         operation_for(self.operation)
             .spec()
             .field(self.metadata_id(field.name)?)
     }
+    #[cfg(test)]
     pub(super) fn value(&self, name: &str) -> Result<&str, String> {
         tui_form_commands::field_value(
             self.fields
