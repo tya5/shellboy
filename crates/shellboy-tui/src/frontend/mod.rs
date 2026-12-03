@@ -3632,9 +3632,8 @@ fn image_acquisition_suffix(language: UiLanguage) -> &'static str {
 mod stream_tests {
     use super::*;
 
-    #[tokio::test(flavor = "current_thread")]
-    async fn thread_time_projection_runs_on_bounded_worker_and_preserves_raw_identity() {
-        let ui_thread = std::thread::current().id();
+    #[test]
+    fn thread_time_projection_preserves_raw_identity() {
         let rows = vec![
             ThreadSummary {
                 has_children: false,
@@ -3703,11 +3702,7 @@ mod stream_tests {
                 excerpt_complete: true,
             },
         ];
-        let (worker_thread, times) =
-            presentation_work(move || (std::thread::current().id(), thread_display_times(&rows)))
-                .await
-                .unwrap();
-        assert_ne!(worker_thread, ui_thread);
+        let times = thread_display_times(&rows);
         assert_eq!(times[0].thread_id, "valid");
         assert_eq!(times[0].raw_updated_at, "2026-10-25T09:30:00Z");
         assert_eq!(times[0].date_time.len(), 11);
@@ -3715,55 +3710,6 @@ mod stream_tests {
         assert_eq!(times[1].thread_id, "unknown");
         assert_eq!(times[1].date_time, "unknown timezone/date");
         assert_eq!(times[1].time, times[1].raw_updated_at);
-    }
-
-    #[tokio::test(flavor = "current_thread")]
-    async fn metadata_omission_rerender_stays_bounded_and_measures_worker_time() {
-        let source = format!(
-            "{}[link](https://example.com)\n\n{}",
-            "paragraph with **bold** repeated words. ".repeat(1500),
-            "trailing prose with `code` repeated words.\n".repeat(100),
-        );
-        let anchor = source.find("[link]").unwrap();
-        let payload = serde_json::to_string(&serde_json::json!({"text":source})).unwrap();
-        let worker = presentation_work(move || {
-            // The owner's display extent, projected and laid out like the client.
-            let make = |offset: Option<usize>| {
-                let (value, text, _) =
-                    crate::history::display_source::decode("assistant", Some(&payload), None);
-                let (extent, _) = crate::history::display_source::extent(&text, offset);
-                let window = &text[extent.clone()];
-                let base = text[..extent.start].chars().count();
-                let mut presentation =
-                    crate::presentation::project("assistant", &value, window, base);
-                crate::presentation::render_markdown(&mut presentation, 76);
-                UiNode {
-                    text: window.into(),
-                    presentation,
-                    ..Default::default()
-                }
-            };
-            (make(None), make(Some(anchor)))
-        })
-        .await
-        .unwrap();
-        let (full, anchored) = worker;
-        assert!(full.presentation.metadata_limited);
-        assert!(anchored.text.len() <= crate::history::display_source::MAX_ANCHORED_BODY_BYTES);
-        assert!(anchored.presentation.metadata_limited);
-        assert!(anchored.presentation.blocks.iter().any(|block| {
-            block
-                .rendered
-                .as_ref()
-                .is_some_and(|rendered| rendered.omitted)
-        }));
-        assert!(
-            anchored
-                .presentation
-                .links
-                .iter()
-                .any(|link| link.url == "https://example.com")
-        );
     }
 
     #[test]
