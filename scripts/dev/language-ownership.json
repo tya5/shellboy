@@ -22,7 +22,6 @@
   "crates/shellboy-tui/src/ui/details.rs": "defer B-5",
   "crates/shellboy-tui/src/ui/history_interaction.rs": "defer B-6",
   "crates/shellboy-tui/src/ui/i18n.rs": "defer B-5",
-  "crates/shellboy-tui/src/ui/inspection.rs": "defer B-5",
   "crates/shellboy-tui/src/key_hints.rs": "defer B-5",
   "crates/shellboy-tui/src/ui/live_work.rs": "W8, coordinate #156 before edits",
   "crates/shellboy-tui/src/ui/management.rs": "defer B-5",
