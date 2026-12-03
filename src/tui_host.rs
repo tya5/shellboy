@@ -422,6 +422,66 @@ impl Host for Native {
             )
     }
 
+    async fn save_draft(
+        owner: SelectedOwner<'_>,
+        thread: String,
+        mut draft: shellboy_protocol::draft::DraftSnapshot,
+        anchor: shellboy_protocol::draft::ViewAnchor,
+        follow_tail: bool,
+    ) -> Result<(bool, Option<shellboy_protocol::draft::DraftAnchorRefusal>), Self::Error> {
+        let expected_source = draft.restored_source.take();
+        crate::tui_host::compose_call::<crate::protocol::DraftSaveResult>(
+            &owner,
+            Command::DraftSave(crate::protocol::DraftSaveArgs {
+                expected_thread_revision: expected_source
+                    .as_ref()
+                    .map(|source| source.selection_revision),
+                expected_source_message: expected_source.map(|source| source.message_id),
+                thread_id: thread,
+                draft: Box::new(draft),
+                anchor,
+                follow_tail,
+            }),
+            None,
+        )
+        .await
+        .map(|result| (result.accepted, result.anchor_refusal))
+    }
+
+    async fn upload_draft_image(
+        owner: SelectedOwner<'_>,
+        draft: &str,
+        bytes: Vec<u8>,
+    ) -> Result<shellboy_protocol::draft::UiAttachment, Self::Error> {
+        crate::tui_draft_image_transport::upload(&owner, draft, bytes).await
+    }
+
+    async fn release_draft_image(
+        owner: SelectedOwner<'_>,
+        draft: &str,
+        attachment: String,
+    ) -> Result<(), Self::Error> {
+        crate::tui_draft_image_transport::release(&owner, draft, attachment).await
+    }
+
+    async fn copy_choices(
+        owner: SelectedOwner<'_>,
+        language: shellboy_protocol::startup::UiLanguage,
+        node: String,
+    ) -> Result<shellboy_tui::copy_presentation::CopyOffer, Self::Error> {
+        crate::tui_copying::choices(language, &owner, node).await
+    }
+
+    async fn copy_text(
+        owner: SelectedOwner<'_>,
+        language: shellboy_protocol::startup::UiLanguage,
+        node: String,
+        block: Option<usize>,
+        expected_hash: Option<String>,
+    ) -> Result<String, Self::Error> {
+        crate::tui_copying::text(language, &owner, node, block, expected_hash).await
+    }
+
     async fn submit_announced(
         data: &Path,
         instance: &str,

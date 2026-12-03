@@ -15,7 +15,7 @@ pub enum ConfigSlashAction {
     Check,
 }
 
-pub trait Host {
+pub trait Host: Sized {
     type ClientOperation;
     type ContentFilterFacts: Default + PartialEq;
     type Config: Clone;
@@ -116,6 +116,42 @@ pub trait Host {
 
     fn ask_slash(argument: &str) -> Result<Command, String>;
     fn scheduled_work_slash(text: &str) -> Result<Command, String>;
+
+    fn save_draft(
+        owner: crate::selected_history::Owner<'_, Self>,
+        thread: String,
+        draft: shellboy_protocol::draft::DraftSnapshot,
+        anchor: shellboy_protocol::draft::ViewAnchor,
+        follow_tail: bool,
+    ) -> impl Future<
+        Output = Result<(bool, Option<shellboy_protocol::draft::DraftAnchorRefusal>), Self::Error>,
+    > + Send;
+
+    fn upload_draft_image(
+        owner: crate::selected_history::Owner<'_, Self>,
+        draft: &str,
+        bytes: Vec<u8>,
+    ) -> impl Future<Output = Result<shellboy_protocol::draft::UiAttachment, Self::Error>> + Send;
+
+    fn release_draft_image(
+        owner: crate::selected_history::Owner<'_, Self>,
+        draft: &str,
+        attachment: String,
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send;
+
+    fn copy_choices(
+        owner: crate::selected_history::Owner<'_, Self>,
+        language: shellboy_protocol::startup::UiLanguage,
+        node: String,
+    ) -> impl Future<Output = Result<crate::copy_presentation::CopyOffer, Self::Error>> + Send;
+
+    fn copy_text(
+        owner: crate::selected_history::Owner<'_, Self>,
+        language: shellboy_protocol::startup::UiLanguage,
+        node: String,
+        block: Option<usize>,
+        expected_hash: Option<String>,
+    ) -> impl Future<Output = Result<String, Self::Error>> + Send;
 
     fn submit_announced(
         data_dir: &Path,

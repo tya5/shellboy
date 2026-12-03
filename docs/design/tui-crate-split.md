@@ -13,6 +13,11 @@ The client scheduler owns timing, worker admission, cancellation, and update del
 
 | Method | Owner | Inputs | Outputs |
 | --- | --- | --- | --- |
+| `save_draft` | Core draft persistence | Selected endpoint, Thread ID, owned draft, anchor and follow-tail bit | Accepted flag and optional typed anchor refusal, or native error; checks the restored-source fence. |
+| `upload_draft_image` | Core pin transport | Selected endpoint, draft ID and encoded image bytes | Existing attachment on commit, or native error; preserves begin/append/commit. |
+| `release_draft_image` | Core pin transport | Selected endpoint, draft and attachment IDs | Release result, or native error. |
+| `copy_choices` | Core canonical copy reader | Selected endpoint, language and node ID | Existing bounded `CopyOffer` or native error. |
+| `copy_text` | Core canonical copy reader | Selected endpoint, language, node ID, optional block and expected hash | Canonical copy bytes as text, or native error. |
 | `submit_announced` | Core IPC and receipt admission | Selected directory and instance, typed command, operation-ID callback | Existing result payload or native error; callback runs before send and does not imply acceptance. |
 | `unknown_compose_operation` | Core error policy | Borrowed native error | Borrowed exact operation ID only when the error carries an uncertain result and a receipt lookup. |
 | `compose_transport_error` | Core error policy | Borrowed native error | Whether the compose path must stop using that connection. |

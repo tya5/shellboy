@@ -44,7 +44,7 @@ impl DraftSaver {
                         "Composer is disconnected; draft kept",
                     ))
                 } else {
-                    save_draft(&owner, thread.clone(), draft, anchor.clone(), follow).await
+                    Native::save_draft(owner, thread.clone(), draft, anchor.clone(), follow).await
                 };
                 match &result {
                     Ok(_) => {}
@@ -501,8 +501,8 @@ mod tests {
             ..Default::default()
         };
         let thread = "thread".to_owned();
-        save_draft(
-            &selected_owner(&control),
+        Native::save_draft(
+            selected_owner(&control),
             thread.clone(),
             draft.clone(),
             ViewAnchor::default(),
@@ -601,9 +601,16 @@ mod tests {
         )
         .await
         .unwrap();
-        assert!(
-            matches!(refused, Some(BackgroundResult::DraftSaved { result: Ok(saved), .. }) if saved.accepted && saved.anchor_refusal == Some(shellboy_protocol::draft::DraftAnchorRefusal::CursorExpired))
-        );
+        assert!(matches!(
+            refused,
+            Some(BackgroundResult::DraftSaved {
+                result: Ok((
+                    true,
+                    Some(shellboy_protocol::draft::DraftAnchorRefusal::CursorExpired)
+                )),
+                ..
+            })
+        ));
         draft.revision += 1;
         assert!(saver.enqueue("thread".into(), draft, ViewAnchor::default(), true, true));
         let joined = crate::test_watchdog::watchdog(
@@ -615,7 +622,10 @@ mod tests {
         joined.unwrap().unwrap();
         assert!(matches!(
             incoming.try_recv(),
-            Ok(BackgroundResult::DraftSaved { result: Ok(saved), .. }) if saved.accepted && saved.anchor_refusal.is_none()
+            Ok(BackgroundResult::DraftSaved {
+                result: Ok((true, None)),
+                ..
+            })
         ));
         server.shutdown().await.unwrap();
         control.shutdown().await.unwrap();
