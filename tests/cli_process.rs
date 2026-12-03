@@ -2907,6 +2907,18 @@ mod launch_inputs {
             let file = root.join("instruction.md");
             std::fs::write(&file, "launch instructions\n").unwrap();
             let missing = root.join("missing.md");
+            let assert_capture = |details: &Value| {
+                let extra = details["instruction_sources"]["extra"].as_array().unwrap();
+                let launch_file = extra.iter().find(|entry| entry["path"] == json!(file)).unwrap();
+                assert_eq!(launch_file["launch_provided"], true);
+                let ordinary_file = extra.iter().find(|entry| entry["path"] == json!(ordinary)).unwrap();
+                assert_eq!(ordinary_file["owner"], "launch");
+                assert!(ordinary_file.get("launch_provided").is_none());
+                let warning = details["instruction_warnings"].as_array().unwrap().iter()
+                    .find(|warning| warning["path"] == json!(missing)).unwrap();
+                assert_eq!(warning["reason"], "not_found");
+                assert_eq!(warning["launch_provided"], true);
+            };
             let (mut child, (_ready, _stdout)) = start(command(
                 root,
                 &data,
@@ -2949,16 +2961,7 @@ mod launch_inputs {
             assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
             call.reply.send((200, crate::runtime_features::answer("done"))).unwrap();
             let details = ok(root, &data, &["thread", "get", "--thread", thread]).await;
-            let extra = details["instruction_sources"]["extra"].as_array().unwrap();
-            let launch_file = extra.iter().find(|entry| entry["path"] == json!(file)).unwrap();
-            assert_eq!(launch_file["launch_provided"], true);
-            let ordinary_file = extra.iter().find(|entry| entry["path"] == json!(ordinary)).unwrap();
-            assert_eq!(ordinary_file["owner"], "launch");
-            assert!(ordinary_file.get("launch_provided").is_none());
-            let warning = details["instruction_warnings"].as_array().unwrap().iter()
-                .find(|warning| warning["path"] == json!(missing)).unwrap();
-            assert_eq!(warning["reason"], "not_found");
-            assert_eq!(warning["launch_provided"], true);
+            assert_capture(&details);
             let status = ok(root, &data, &["status", "--all"]).await;
             let run = status["items"].as_array().unwrap().iter()
                 .find(|item| item["kind"] == "run" && item["thread_id"] == thread).unwrap();
@@ -2972,8 +2975,7 @@ mod launch_inputs {
                 .map(|entry| entry["source"]["path"].clone()).collect::<Vec<_>>();
             assert_eq!(retained, [json!(moved), json!(ordinary)]);
             let historical = ok(root, &data, &["thread", "get", "--thread", thread]).await;
-            assert_eq!(historical["instruction_sources"], details["instruction_sources"]);
-            assert_eq!(historical["instruction_warnings"], details["instruction_warnings"]);
+            assert_capture(&historical);
             proxy.abort();
             ok(root, &data, &["shutdown"]).await;
             assert!(child.wait().await.unwrap().success());

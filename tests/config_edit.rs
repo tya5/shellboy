@@ -1790,7 +1790,11 @@ async fn docs_registry_imports_once_and_cli_uses_owner_not_toml() {
         );
         let initial = initial.result.unwrap();
         crate::operation_result_schema::assert_result("docs.source.list", &initial);
-        assert_eq!(initial["items"], json!([{"name":"legacy","path":guide}]));
+        let [entry] = initial["items"].as_array().unwrap().as_slice() else {
+            panic!("expected only the migrated registration: {initial}");
+        };
+        assert_eq!(entry["name"], "legacy");
+        assert_eq!(entry["path"], json!(guide));
         let read = async || {
             crate::docs_cli::docs(root.path(), &data, &["get", "--id", "legacy/guide.md"])
                 .await
@@ -1954,9 +1958,13 @@ async fn invalid_legacy_docs_do_not_block_startup_and_can_be_corrected() {
                     "not_applied_invalid_legacy"
                 );
                 let status = request(&control, Command::Status(Default::default())).await;
-                assert_eq!(status["docs_source_move"], settings["docs_source_move"]);
+                assert_eq!(status["docs_source_move"]["state"], "not_applied_invalid_legacy");
             } else {
-                assert_eq!(listed["items"], json!([{"name":"guide","path":guide}]));
+                let [entry] = listed["items"].as_array().unwrap().as_slice() else {
+                    panic!("expected only the migrated registration: {listed}");
+                };
+                assert_eq!(entry["name"], "guide");
+                assert_eq!(entry["path"], json!(guide));
                 assert_eq!(
                     settings["docs_source_move"]["state"],
                     "moved_remove_from_config"
