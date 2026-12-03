@@ -83,13 +83,6 @@ impl TerminalSession {
         self.inner.capabilities.set_observer(Box::new(observer));
     }
 
-    #[cfg(all(test, unix))]
-    pub(crate) fn enter_with_keyboard_enhancement(
-        support_override: Option<bool>,
-    ) -> io::Result<Self> {
-        Self::enter_inner(support_override, None)
-    }
-
     fn enter_inner(support_override: Option<bool>, width: Option<u8>) -> io::Result<Self> {
         Ok(Self {
             inner: shellboy_tui::terminal_session::Session::enter(support_override, width)?,
