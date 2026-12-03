@@ -12,6 +12,7 @@ pub mod compaction_marker;
 pub mod composer;
 #[path = "frontend/display_header.rs"]
 pub mod display_header;
+pub mod draft_autosave;
 #[path = "presentation/events.rs"]
 pub mod events;
 pub mod help_page;

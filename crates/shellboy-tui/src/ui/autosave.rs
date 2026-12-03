@@ -3,81 +3,22 @@ use super::*;
 use crate::client_operation::ClientOperation;
 use crate::protocol::ApiError;
 use crate::shared::content_filter::ContentFilterFacts;
+use shellboy_tui::draft_autosave::Signature;
 use shellboy_tui::ui_action::UiAction;
 use shellboy_tui::ui_update::UiUpdate;
-use std::collections::{HashSet, VecDeque};
-#[derive(Clone, PartialEq, Eq)]
-pub(super) struct Signature {
-    pub(super) draft_id: String,
-    pub(super) revision: u64,
-    pub(super) cursor: usize,
-    pub(super) anchor: ViewAnchor,
-    pub(super) follow: bool,
-}
-impl Signature {
-    pub(super) fn of(view: &ThreadView) -> Self {
-        Self {
-            draft_id: view.draft.draft_id.clone(),
-            revision: view.draft.revision,
-            cursor: view.draft.cursor,
-            anchor: view.navigation.anchor.clone(),
-            follow: view.navigation.follow(),
-        }
-    }
-}
-#[derive(Default)]
-pub(super) struct Autosave {
-    dirty: VecDeque<String>,
-    queued: HashSet<String>,
-    admitted: BTreeMap<String, Signature>,
-    committed: BTreeMap<String, Signature>,
-}
+#[cfg(test)]
+use std::collections::HashSet;
 pub(super) struct Request {
     key: String,
     signature: Signature,
     pub action: UiAction<ClientOperation>,
 }
-impl Autosave {
-    pub(super) fn forget_views(&mut self, keys: &BTreeSet<String>) {
-        self.dirty.retain(|key| !keys.contains(key));
-        self.queued.retain(|key| !keys.contains(key));
-        self.admitted.retain(|key, _| !keys.contains(key));
-        self.committed.retain(|key, _| !keys.contains(key));
-    }
-    pub(super) fn settled(&mut self, key: String, stamp: Signature) {
-        // An accepted draft settles the attempted navigation, even when that
-        // anchor is retired rather than written. It does not settle later edits.
-        self.committed.insert(key, stamp);
-    }
-    pub(super) fn reconstructible(&self, key: &str, view: &ThreadView) -> bool {
-        !saveable(view) || self.committed.get(key) == Some(&Signature::of(view))
-    }
-    pub(super) fn cache_bytes(&self, key: &str) -> usize {
-        let stamps: usize = [self.admitted.get(key), self.committed.get(key)]
-            .into_iter()
-            .flatten()
-            .map(|stamp| {
-                std::mem::size_of::<(String, Signature)>()
-                    + 4 * std::mem::size_of::<usize>()
-                    + key.len()
-                    + stamp.draft_id.capacity()
-                    + stamp.anchor.node_id.as_ref().map_or(0, String::capacity)
-            })
-            .sum();
-        // Queued keys are owned once by the set and once by the deque.
-        stamps
-            + usize::from(self.queued.contains(key))
-                * (2 * (std::mem::size_of::<String>() + key.len())
-                    + 2 * std::mem::size_of::<usize>())
-    }
-    pub(super) fn pending(&self) -> bool {
-        !self.dirty.is_empty()
-    }
-    pub(super) fn touch(&mut self, key: &str) {
-        if self.queued.insert(key.to_owned()) {
-            self.dirty.push_back(key.to_owned());
-        }
-    }
+pub(super) fn signature(view: &ThreadView) -> Signature {
+    Signature::of(
+        &view.draft,
+        &view.navigation.anchor,
+        view.navigation.follow(),
+    )
 }
 pub(super) fn saveable(view: &ThreadView) -> bool {
     // A newly selected empty placeholder is not an edited empty draft. Saving
@@ -94,12 +35,11 @@ impl UiState {
         // Bound signature work as well as snapshot copies. Retained views own
         // their source; this queue owns only one ID per touched view.
         for _ in 0..8 {
-            let Some(key) = self.autosave.dirty.pop_front() else {
+            let Some(key) = self.autosave.pop_dirty() else {
                 break;
             };
-            self.autosave.queued.remove(&key);
             let Some(view) = self.views.get(&key) else {
-                self.autosave.admitted.remove(&key);
+                self.autosave.clear_admitted(&key);
                 continue;
             };
             let Some(thread_id) = &view.thread_id else {
@@ -108,8 +48,8 @@ impl UiState {
             if !saveable(view) {
                 continue;
             }
-            let signature = Signature::of(view);
-            if view.save_retry || self.autosave.admitted.get(&key) != Some(&signature) {
+            let signature = signature(view);
+            if view.save_retry || self.autosave.needs_save(&key, &signature) {
                 requests.push(Request {
                     key,
                     signature,
@@ -127,11 +67,11 @@ impl UiState {
     pub(super) fn save_admitted(&mut self, key: String, signature: Signature) {
         if let Some(view) = self.views.get_mut(&key) {
             // Queue admission owns this snapshot, not any later editing state.
-            if Signature::of(view) == signature {
+            if self::signature(view) == signature {
                 view.save_retry = false;
             }
         }
-        self.autosave.admitted.insert(key, signature);
+        self.autosave.admit(key, signature);
     }
     pub(super) fn submit_saves(
         &mut self,
@@ -168,8 +108,7 @@ impl UiState {
             .iter()
             .filter(|(key, view)| {
                 saveable(view)
-                    && (view.save_retry
-                        || self.autosave.admitted.get(*key) != Some(&Signature::of(view)))
+                    && (view.save_retry || self.autosave.needs_save(key, &signature(view)))
             })
             .filter_map(|(_, view)| {
                 view.thread_id.as_ref().map(|thread| UiAction::SaveDraft {
@@ -184,22 +123,7 @@ impl UiState {
     pub(super) fn touch_save_update(&mut self, update: &UiUpdate<ApiError, ContentFilterFacts>) {
         // These mutate drafts outside active_view_mut/view_for. Queue an ID,
         // never a body, and use the current snapshot when the save becomes due.
-        let draft = match update {
-            UiUpdate::SavedMessage { draft_id, .. }
-            | UiUpdate::SavedMessagePending { draft_id, .. }
-            | UiUpdate::AgentsSelected { draft_id, .. }
-            | UiUpdate::Receipt { draft_id, .. }
-            | UiUpdate::ClipboardPasteSettled {
-                draft_id,
-                attachment: Some(_),
-                ..
-            }
-            | UiUpdate::RestoredSnapshot { draft_id, .. } => Some(draft_id.as_str()),
-            UiUpdate::DraftRecovery { target, .. } => Some(target.draft_id.as_str()),
-            UiUpdate::CommandOutcome { submission, .. } => Some(submission.draft_id.as_str()),
-            _ => None,
-        };
-        if let Some(draft) = draft
+        if let Some(draft) = shellboy_tui::draft_autosave::touched_draft(update)
             && let Some((key, _)) = self.views.iter().find(|(_, view)| {
                 view.draft.draft_id == draft
                     || view.pending.values().any(|p| p.snapshot.draft_id == draft)
@@ -263,7 +187,7 @@ mod tests {
             ui.insert("本文", false);
         }
         let mut visited = HashSet::new();
-        while !ui.autosave.dirty.is_empty() {
+        while ui.autosave.pending() {
             let requests = ui.save_requests();
             assert!(requests.len() <= 8);
             for request in requests {
@@ -279,9 +203,9 @@ mod tests {
         for _ in 0..1000 {
             ui.view_mut().status = "status only".into();
         }
-        assert_eq!(ui.autosave.dirty.len(), 1);
+        assert!(ui.autosave.pending());
         assert!(ui.save_requests().is_empty());
-        assert!(ui.autosave.dirty.is_empty());
+        assert!(!ui.autosave.pending());
         for _ in 0..1000 {
             ui.animation_tick(Instant::now());
         }
