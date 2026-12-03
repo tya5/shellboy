@@ -15,10 +15,11 @@ use crate::{
     protocol::{
         ApiError, AttachmentListArgs, AttachmentRemoveArgs, Command, ContextEditAction,
         ContextEditArgs, HistorySearchArgs, IndexArgs, IndexScope, StatusArgs, ThreadDeleteArgs,
-        ThreadDetails, ThreadForkArgs, ThreadRewindArgs, ThreadSetArgs, ThreadSummary,
-        ThreadTarget,
+        ThreadForkArgs, ThreadRewindArgs, ThreadSetArgs, ThreadTarget,
     },
 };
+use shellboy_protocol::thread_reply::ThreadDetails;
+use shellboy_protocol::thread_reply::ThreadSummary;
 
 pub mod activity;
 use shellboy_tui::bell;
@@ -2366,7 +2367,7 @@ impl UiState {
                     };
                     if matches!(
                         anchor_refusal,
-                        Some(crate::protocol::DraftAnchorRefusal::CursorExpired)
+                        Some(shellboy_protocol::draft::DraftAnchorRefusal::CursorExpired)
                     ) && !stamp.follow
                         && stamp == autosave::Signature::of(view)
                     {
@@ -8063,7 +8064,7 @@ mod layout_cache_tests {
         ui.select_thread("other".into());
         ui.apply(saved(
             a,
-            Some(crate::protocol::DraftAnchorRefusal::CursorExpired),
+            Some(shellboy_protocol::draft::DraftAnchorRefusal::CursorExpired),
         ));
         assert_eq!(ui.views[&key].navigation.anchor, b);
         ui.apply(saved(b, None));
@@ -8102,7 +8103,7 @@ mod layout_cache_tests {
             cursor: draft.cursor,
             anchor,
             follow,
-            anchor_refusal: Some(crate::protocol::DraftAnchorRefusal::CursorExpired),
+            anchor_refusal: Some(shellboy_protocol::draft::DraftAnchorRefusal::CursorExpired),
         });
         assert!(
             ui.views.contains_key(&old),

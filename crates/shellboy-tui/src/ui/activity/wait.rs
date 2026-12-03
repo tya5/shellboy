@@ -1,5 +1,5 @@
 //! Human label for the existing saved safe-boundary owner, not a new phase.
-pub(crate) fn label(reason: &crate::protocol::RunWaitReason) -> String {
+pub(crate) fn label(reason: &shellboy_protocol::history_reply::RunWaitReason) -> String {
     let (_, text) = match reason.action.as_str() {
         "summary" => ("ui.activity.wait.summary", "会話要約の完了待ち"),
         "spill" => ("ui.activity.wait.spill", "出力退避の完了待ち"),
@@ -11,7 +11,7 @@ pub(crate) fn label(reason: &crate::protocol::RunWaitReason) -> String {
 }
 
 pub(crate) fn label_localized(
-    reason: &crate::protocol::RunWaitReason,
+    reason: &shellboy_protocol::history_reply::RunWaitReason,
     language: crate::shared::startup::UiLanguage,
 ) -> String {
     if language == crate::shared::startup::UiLanguage::Ja {
@@ -32,7 +32,7 @@ mod tests {
     use super::*;
     #[test]
     fn all_wait_actions_select_language_without_changing_saved_reason() {
-        let mut reason = crate::protocol::RunWaitReason {
+        let mut reason = shellboy_protocol::history_reply::RunWaitReason {
             kind: "context_edit_boundary".into(),
             operation_id: "opaque-operation".into(),
             action: String::new(),
@@ -68,7 +68,7 @@ mod tests {
     }
     #[test]
     fn labels_describe_saved_owner_not_background_completion_or_time() {
-        let mut reason = crate::protocol::RunWaitReason {
+        let mut reason = shellboy_protocol::history_reply::RunWaitReason {
             kind: "context_edit_boundary".into(),
             operation_id: "synthetic".into(),
             action: "summary".into(),

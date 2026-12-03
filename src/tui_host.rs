@@ -21,7 +21,7 @@ pub(crate) async fn wait_events(
     instance: &str,
     after: Option<String>,
     more: bool,
-) -> Result<crate::protocol::EventsWaitResult, ApiError> {
+) -> Result<shellboy_protocol::event_reply::EventsWaitResult, ApiError> {
     shellboy_tui::selected_events::wait::<Native>(data_dir, instance, after, more).await
 }
 
@@ -31,7 +31,7 @@ pub(crate) async fn wait_scoped_events(
     after: Option<String>,
     more: bool,
     thread: Option<String>,
-) -> Result<crate::protocol::EventsWaitResult, ApiError> {
+) -> Result<shellboy_protocol::event_reply::EventsWaitResult, ApiError> {
     shellboy_tui::selected_events::wait_scoped::<Native>(data_dir, instance, after, more, thread)
         .await
 }

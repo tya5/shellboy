@@ -10,7 +10,7 @@ use rusqlite::OptionalExtension;
 pub(crate) const MAX_NODES: usize = 128;
 pub(crate) const MAX_GROUP_CALLS: usize = 128;
 
-pub(crate) use crate::protocol::HistoryWindowToolCall as CallSource;
+pub(crate) use shellboy_protocol::history_reply::HistoryWindowToolCall as CallSource;
 
 // The node's saved group uses the existing (group_id, call_id) primary key.
 // Only old nodes without a group field need the unambiguous result-relation fallback.
@@ -69,8 +69,8 @@ pub(crate) struct ToolFacts {
     pub(crate) notices: Vec<super::notices::Fact>,
 }
 impl ToolFacts {
-    pub(crate) fn into_window(self) -> crate::protocol::HistoryWindowTools {
-        crate::protocol::HistoryWindowTools {
+    pub(crate) fn into_window(self) -> shellboy_protocol::history_reply::HistoryWindowTools {
+        shellboy_protocol::history_reply::HistoryWindowTools {
             calls: self.sources,
             limited_node_ids: self.truncated_nodes,
             notices: self.notices,

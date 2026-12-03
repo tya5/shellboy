@@ -742,7 +742,8 @@ fn reasoning_ranges_follow_original_unicode_text_and_never_include_opaque_items(
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn public_history_read_distinguishes_reasoning_from_visible_text() {
     use serde_json::json;
-    use shellboy::protocol::{Command, HistoryBody, HistoryReadArgs};
+    use shellboy::protocol::{Command, HistoryReadArgs};
+    use shellboy_protocol::history_reply::HistoryBody;
 
     let root = tempfile::tempdir().unwrap();
     let data = root.path().join("data");

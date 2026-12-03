@@ -108,7 +108,7 @@ fn localized_waiting_labels_do_not_mutate_saved_owner_protocol() {
     for action in [
         "summary", "spill", "restore", "omit", "trim", "maximal", "future",
     ] {
-        let reason = crate::protocol::RunWaitReason {
+        let reason = shellboy_protocol::history_reply::RunWaitReason {
             kind: "context_edit_boundary".into(),
             operation_id: "fixture".into(),
             action: action.into(),

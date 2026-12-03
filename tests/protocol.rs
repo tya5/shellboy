@@ -1,5 +1,9 @@
 use serde_json::{Value, json};
 use shellboy::protocol::*;
+use shellboy_protocol::history_reply::HistoryBody;
+use shellboy_protocol::history_reply::HistorySnippet;
+use shellboy_protocol::history_reply::NodeProvenance;
+use shellboy_protocol::shell_reply::ShellOutput;
 
 #[test]
 fn config_mutations_accept_only_valid_content_hashes() {

@@ -103,7 +103,7 @@ pub struct HttpModelClient {
 #[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub(crate) struct ResolvedOutputLimit {
     pub max_tokens: Option<u64>,
-    pub source: Option<crate::protocol::OutputLimitSource>,
+    pub source: Option<shellboy_protocol::history_reply::OutputLimitSource>,
 }
 
 pub(crate) fn embedding_request_options(requested_dimensions: Option<usize>) -> serde_json::Value {
@@ -119,7 +119,7 @@ impl HttpModelClient {
         connection: &Connection,
         thread: Option<u64>,
     ) -> ResolvedOutputLimit {
-        use crate::protocol::OutputLimitSource;
+        use shellboy_protocol::history_reply::OutputLimitSource;
         let limit = thread
             .map(|n| (n, OutputLimitSource::ThreadOverride))
             .or_else(|| {

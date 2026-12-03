@@ -1,6 +1,7 @@
 //! Current public shell stdin result contract.
 use crate::protocol::*;
 use serde_json::{Value, json};
+use shellboy_protocol::shell_reply::ShellDetails;
 
 #[test]
 fn public_shell_status_records_allow_additive_fields() {

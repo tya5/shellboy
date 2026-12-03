@@ -1,6 +1,7 @@
 //! Authoritative saved item projection for opt-in history windows.
-use crate::protocol::{HistoryExecutionLink, HistoryItem};
 use serde_json::Value;
+use shellboy_protocol::history_reply::HistoryExecutionLink;
+use shellboy_protocol::history_reply::HistoryItem;
 
 pub const NODE_SOURCE_BYTES: usize = 1024 * 1024;
 pub const ITEM_TEXT_BYTES: usize = 16 * 1024;
@@ -126,9 +127,9 @@ pub fn project(
                 }
                 let descriptor = tool_descriptor(value, tag == Some("function_call"));
                 let detail_availability = if execution_ids.is_empty() {
-                    crate::protocol::ToolDetailAvailability::Unavailable
+                    shellboy_protocol::history_reply::ToolDetailAvailability::Unavailable
                 } else {
-                    crate::protocol::ToolDetailAvailability::ExecutionLinked
+                    shellboy_protocol::history_reply::ToolDetailAvailability::ExecutionLinked
                 };
                 result.push(if tag == Some("function_call") {
                     HistoryItem::ToolCall {
@@ -201,8 +202,9 @@ pub fn project(
 }
 
 /// Only the two adopted saved structural fields qualify; no body traversal.
-fn tool_descriptor(value: &Value, call: bool) -> crate::protocol::ToolDescriptor {
-    use crate::protocol::{ToolDescriptor, ToolFieldAvailability as State};
+fn tool_descriptor(value: &Value, call: bool) -> shellboy_protocol::history_reply::ToolDescriptor {
+    use shellboy_protocol::history_reply::ToolDescriptor;
+    use shellboy_protocol::history_reply::ToolFieldAvailability as State;
     fn field(value: Option<&Value>, name: bool) -> (Option<String>, State) {
         let Some(value) = value.filter(|value| !value.is_null()) else {
             return (None, State::Missing);

@@ -1,8 +1,9 @@
 use crate::{
     frontend,
-    protocol::{Command, ThreadDetails, ThreadGetArgs, ThreadSetArgs},
+    protocol::{Command, ThreadGetArgs, ThreadSetArgs},
     ui::{UiState, actions},
 };
+use shellboy_protocol::thread_reply::ThreadDetails;
 use shellboy_tui::ui_action::UiAction;
 use shellboy_tui::ui_update::UiUpdate;
 

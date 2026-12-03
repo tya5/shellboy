@@ -1,10 +1,8 @@
 //! Bounded compaction facts attached to exact selected history nodes.
-use crate::{
-    protocol::{CompactListArgs, HistoryWindowCompaction},
-    storage::StorageError,
-};
+use crate::{protocol::CompactListArgs, storage::StorageError};
 use rusqlite::Connection;
 use shellboy_protocol::compaction_marker::MarkerFacts;
+use shellboy_protocol::history_reply::HistoryWindowCompaction;
 
 const AUTOMATIC_ATTEMPTS: &str = "SELECT oi.node_id,oi.attempt_id FROM output_item oi INDEXED BY output_item_node JOIN automatic_compaction c ON c.attempt_id=oi.attempt_id WHERE oi.node_id IN (SELECT value FROM json_each(?1))";
 

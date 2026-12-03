@@ -4,12 +4,15 @@ use super::{
 };
 use crate::digest::sha256_hex as hash;
 use crate::protocol::{
-    ArchivedFilter, ErrorCode, MAX_LIST_LIMIT, PageCursor, ThreadCompletion, ThreadListArgs,
-    ThreadListFilters, ThreadListOrder, ThreadListPage, ThreadSummary,
+    ArchivedFilter, ErrorCode, MAX_LIST_LIMIT, PageCursor, ThreadListArgs, ThreadListOrder,
 };
 use crate::shared::thread_filter::{matches_filter, title_text};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::json;
+use shellboy_protocol::thread_reply::ThreadCompletion;
+use shellboy_protocol::thread_reply::ThreadListFilters;
+use shellboy_protocol::thread_reply::ThreadListPage;
+use shellboy_protocol::thread_reply::ThreadSummary;
 use std::path::Path;
 
 fn list_scope(mode: ArchivedFilter) -> &'static str {

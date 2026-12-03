@@ -7,7 +7,7 @@ use super::watch::{
     WatchState, WatchSummary,
 };
 use crate::client_operation::ClientOperation;
-use crate::protocol::{ArchivedFilter, ThreadSummary};
+use crate::protocol::ArchivedFilter;
 use crate::ui::text_width::UnicodeWidthStr;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::{
@@ -17,6 +17,7 @@ use ratatui::{
     text::{Line, Span},
     widgets::{Block, Borders, Cell, Paragraph, Row, Table, TableState},
 };
+use shellboy_protocol::thread_reply::ThreadSummary;
 use shellboy_tui::markdown::plain_preview;
 use shellboy_tui::ui_action::UiAction;
 #[cfg(test)]
@@ -3896,7 +3897,7 @@ mod tests {
     fn revisit_row_reserves_space_and_clears_on_new_run() {
         let mut item = thread("t", None);
         item.title = "Long title ".repeat(20);
-        item.revisit = Some(crate::protocol::RevisitSummary {
+        item.revisit = Some(shellboy_protocol::history_reply::RevisitSummary {
             pending: true,
             consumed_count: 5,
         });
@@ -3913,7 +3914,7 @@ mod tests {
 
     #[test]
     fn revisit_list_drawing_uses_shared_compact_label_in_both_languages_and_widths() {
-        use crate::protocol::RevisitSummary;
+        use shellboy_protocol::history_reply::RevisitSummary;
         let states = [
             (
                 Some(RevisitSummary {
@@ -3967,8 +3968,8 @@ mod tests {
     #[test]
     fn revisit_watch_drawing_uses_shared_compact_label_in_both_languages_and_widths() {
         use super::super::watch::{WatchDetail, WatchState, WatchSummary};
-        use crate::protocol::RevisitSummary;
         use crate::ui::text_width::UnicodeWidthStr;
+        use shellboy_protocol::history_reply::RevisitSummary;
         let states = [
             (
                 Some(RevisitSummary {

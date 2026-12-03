@@ -658,7 +658,7 @@ async fn running_composes_typed_wait_targets_without_the_shell_bundle() {
     };
     let snapshot = read().await;
     let localized = shellboy_tui::display_header::title_fallback(
-        crate::protocol::ThreadTitleFallback::NotSent,
+        shellboy_protocol::thread_reply::ThreadTitleFallback::NotSent,
         Ja,
     );
     for (position, id) in [(0, "independent-run"), (2, "earlier-run")] {
@@ -1407,9 +1407,9 @@ async fn reserved_shutdown_choices_keep_the_existing_grace_wait_and_force_bounda
 async fn thread_stop_remains_available_at_full_receipt_budget_and_saves_outcomes() {
     use crate::protocol::{
         Command, ErrorCode, OperationReceiptDetails, OperationTarget, RunDetails, RunState,
-        RunTarget, StatusResult, ThreadDetails, ThreadGetArgs, WaitArgs, WaitCondition, WaitResult,
-        WaitStatus,
+        RunTarget, StatusResult, ThreadGetArgs, WaitArgs, WaitCondition, WaitResult, WaitStatus,
     };
+    use shellboy_protocol::thread_reply::ThreadDetails;
     let (root, owner, control, server) = fixture().await;
     server.shutdown().await.unwrap();
     let (rpc, mut requests) = tokio::sync::mpsc::channel::<crate::ipc::Invocation>(16);
@@ -2768,7 +2768,8 @@ async fn slow_usage_trigger_and_scope_follow_existing_owner_request_workers_with
 
 #[tokio::test]
 async fn native_display_header_keeps_typed_title_omission_and_default_contract() {
-    use crate::protocol::{Command, ThreadDetails, ThreadGetArgs};
+    use crate::protocol::{Command, ThreadGetArgs};
+    use shellboy_protocol::thread_reply::ThreadDetails;
     let (_root, owner, control, server) = fixture().await;
     owner.db.call(|db| {
         db.execute("UPDATE thread SET title='' WHERE id='thread'", [])?;
@@ -2792,7 +2793,7 @@ async fn native_display_header_keeps_typed_title_omission_and_default_contract()
     );
     assert_eq!(
         bounded.display_coverage.unwrap().title,
-        Some(crate::protocol::ThreadTitleFallback::Limited)
+        Some(shellboy_protocol::thread_reply::ThreadTitleFallback::Limited)
     );
     let mismatch = super::native_history::Owner::new(path, "different-instance")
         .thread_header("thread")

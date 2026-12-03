@@ -1,7 +1,8 @@
 //! Model context rendered from admission-fixed receipt facts, never the saved body.
-use crate::protocol::{MessageSender, SenderKind};
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::Value;
+use shellboy_protocol::sender::MessageSender;
+use shellboy_protocol::sender::SenderKind;
 
 pub(super) fn preamble(
     db: &Connection,

@@ -1,6 +1,7 @@
 //! Current safe-boundary ownership from existing protected compaction metadata.
-use crate::protocol::{ApiError, RunWaitReason};
+use crate::protocol::ApiError;
 use rusqlite::{Connection, OptionalExtension, params};
+use shellboy_protocol::history_reply::RunWaitReason;
 
 pub(crate) fn read(
     db: &Connection,

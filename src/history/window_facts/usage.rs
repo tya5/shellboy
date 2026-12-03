@@ -33,11 +33,11 @@ impl Observation {
     pub(crate) fn into_window(
         self,
         items: &[(String, String)],
-    ) -> crate::protocol::HistoryWindowUsage {
-        use crate::protocol::{
-            HistoryWindowInputBytes, HistoryWindowUsage, HistoryWindowUsageSource,
-        };
+    ) -> shellboy_protocol::history_reply::HistoryWindowUsage {
         use crate::shared::wire_bytes::Category;
+        use shellboy_protocol::history_reply::HistoryWindowInputBytes;
+        use shellboy_protocol::history_reply::HistoryWindowUsage;
+        use shellboy_protocol::history_reply::HistoryWindowUsageSource;
         HistoryWindowUsage {
             node_id: items[self.index].0.clone(),
             sources: self

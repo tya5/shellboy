@@ -1,13 +1,13 @@
 //! Current-view raw header facts and bounded title evidence, never CLI policy.
 use crate::{
     context::ExecutionContext,
-    protocol::{
-        ApiError, ErrorCode, ThreadDetails, ThreadDisplayCoverage,
-        ThreadTitleFallback as TitleFallback,
-    },
+    protocol::{ApiError, ErrorCode},
     storage::StorageError,
 };
 use rusqlite::Connection;
+use shellboy_protocol::thread_reply::ThreadDetails;
+use shellboy_protocol::thread_reply::ThreadDisplayCoverage;
+use shellboy_protocol::thread_reply::ThreadTitleFallback as TitleFallback;
 
 const PREFIX_ROWS: usize = 128;
 const SOURCE_BYTES: usize = 128 * 1024;

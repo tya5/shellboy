@@ -5,11 +5,8 @@ use super::popup::Item as ListItem;
 use super::theme;
 use super::{ThreadView, UiNode, popup};
 use crate::client_operation::ClientOperation;
+use crate::presentation::{PresentationField, PresentationKind};
 use crate::shared::startup::UiLanguage;
-use crate::{
-    presentation::{PresentationField, PresentationKind},
-    protocol::HistoryBody,
-};
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::{
     Frame,
@@ -17,6 +14,7 @@ use ratatui::{
     style::{Color, Style},
     text::{Line, Span},
 };
+use shellboy_protocol::history_reply::HistoryBody;
 use shellboy_tui::ui_action::UiAction;
 #[cfg(test)]
 use shellboy_tui::ui_update::UiUpdate;
@@ -128,11 +126,11 @@ use shellboy_tui::original_page::sender_fields_for;
 #[cfg(test)]
 use shellboy_tui::original_page::sender_lines_for;
 #[cfg(test)]
-fn sender_lines(sender: &crate::protocol::MessageSender) -> Vec<Line<'static>> {
+fn sender_lines(sender: &shellboy_protocol::sender::MessageSender) -> Vec<Line<'static>> {
     sender_lines_for(sender, UiLanguage::Ja)
 }
 #[cfg(test)]
-fn sender_fields(sender: &crate::protocol::MessageSender) -> Vec<PresentationField> {
+fn sender_fields(sender: &shellboy_protocol::sender::MessageSender) -> Vec<PresentationField> {
     sender_fields_for(sender, UiLanguage::Ja)
 }
 #[cfg(test)]
@@ -1947,7 +1945,7 @@ mod tests {
                 node_id: "node-fixture".into(), kind: "assistant_response".into(),
                 text: "RAW-ORIGINAL-CONTENT".into(),
                 context: serde_json::from_value(serde_json::json!({"state":"present","node_id":"node-fixture","created_at":"2026-10-25T00:00:00Z"})).unwrap(),
-                provenance: crate::protocol::NodeProvenance { output_limit: None, notification: None, message: None,
+                provenance: shellboy_protocol::history_reply::NodeProvenance { output_limit: None, notification: None, message: None,
                     sender: None, client_operation_id: None, attempt_id: None, kind: "assistant_response".into(), created_at: "2026-10-25T00:00:00Z".into(),
                     source_revision: 0, turn_id: None, run_id: None, origin_thread_id: None,
                 },
@@ -2022,8 +2020,8 @@ mod tests {
             kind: "assistant_response".into(),
             text: original.clone(),
             context: serde_json::from_value(serde_json::json!({"state":"present","node_id":"source-node","created_at":"2026-10-25T00:00:00Z"})).unwrap(),
-            provenance: crate::protocol::NodeProvenance { output_limit: None, notification: None, message: None,
-                sender: Some(crate::protocol::MessageSender::default()),
+            provenance: shellboy_protocol::history_reply::NodeProvenance { output_limit: None, notification: None, message: None,
+                sender: Some(shellboy_protocol::sender::MessageSender::default()),
                 client_operation_id: None,
                 attempt_id: None,
                 kind: "assistant_response".into(),
@@ -3267,7 +3265,7 @@ mod tests {
             kind: "assistant_response".into(),
             text: (0..100).map(|index| format!("row {index:03}\n")).collect(),
             context: serde_json::from_value(serde_json::json!({"state":"present","node_id":"source-node","created_at":"2026-10-25T00:00:00Z"})).unwrap(),
-            provenance: crate::protocol::NodeProvenance { output_limit: None, notification: None, message: None, sender: None, client_operation_id: None, attempt_id: None,
+            provenance: shellboy_protocol::history_reply::NodeProvenance { output_limit: None, notification: None, message: None, sender: None, client_operation_id: None, attempt_id: None,
                 kind: "assistant_response".into(),
                 created_at: "2026-10-25T00:00:00Z".into(),
                 source_revision: 0,
@@ -3494,7 +3492,7 @@ mod tests {
             kind: "assistant_response".into(),
             text: text.clone(),
             context: serde_json::from_value(serde_json::json!({"state":"present","node_id":"source-node","created_at":"2026-10-25T00:00:00Z"})).unwrap(),
-            provenance: crate::protocol::NodeProvenance { output_limit: None, notification: None, message: None, sender: None, client_operation_id: None, attempt_id: None,
+            provenance: shellboy_protocol::history_reply::NodeProvenance { output_limit: None, notification: None, message: None, sender: None, client_operation_id: None, attempt_id: None,
                 kind: "assistant_response".into(),
                 created_at: "2026-10-25T00:00:00Z".into(),
                 source_revision: 0,
@@ -3551,7 +3549,7 @@ mod tests {
     }
     #[test]
     fn unknown_sender_details_explain_legacy_evidence_without_changing_the_kind() {
-        let fields = sender_fields(&crate::protocol::MessageSender::default());
+        let fields = sender_fields(&shellboy_protocol::sender::MessageSender::default());
         assert!(
             fields
                 .iter()
@@ -3560,7 +3558,7 @@ mod tests {
         assert!(fields.iter().any(|field| field.key == "sender.evidence"
             && field.value.contains("古い記録")
             && field.value.contains("確認できる記録がありません")));
-        let lines = sender_lines(&crate::protocol::MessageSender::default());
+        let lines = sender_lines(&shellboy_protocol::sender::MessageSender::default());
         assert!(
             lines
                 .iter()
@@ -3570,7 +3568,8 @@ mod tests {
     }
     #[test]
     fn sender_is_only_added_to_details_and_self_asserted_name_is_distinct() {
-        use crate::protocol::{MessageSender, SenderKind};
+        use shellboy_protocol::sender::MessageSender;
+        use shellboy_protocol::sender::SenderKind;
         let ui = state();
         let mut details = Details::for_node(ui.view(), "source-node".into(), false);
         let before = serde_json::to_value(&ui.view().nodes()[0].presentation.fields).unwrap();

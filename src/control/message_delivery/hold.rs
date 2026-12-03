@@ -6,8 +6,8 @@ use std::collections::{HashMap, HashSet};
 #[derive(Clone)]
 pub(crate) struct MessageHolds(Arc<LiveRegistry>);
 type TurnDecisions = HashMap<(String, String, String), (HashSet<String>, Option<MessageHeldBy>)>;
-use crate::protocol::MessageHeldBy;
 use rusqlite::{OptionalExtension, params};
+use shellboy_protocol::history_reply::MessageHeldBy;
 
 impl Control {
     pub(crate) fn message_holds(&self) -> MessageHolds {

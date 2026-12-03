@@ -1,8 +1,10 @@
 //! Owner read of exact source correlation facts for selected-window observation.
 pub(crate) mod compactions;
-use crate::protocol::{HistoryWindowRecovery, HistoryWindowTools, HistoryWindowUsage};
 use crate::storage::StorageError;
 use rusqlite::Connection;
+use shellboy_protocol::history_reply::HistoryWindowRecovery;
+use shellboy_protocol::history_reply::HistoryWindowTools;
+use shellboy_protocol::history_reply::HistoryWindowUsage;
 
 pub(crate) mod message_sources;
 pub(crate) mod notices;

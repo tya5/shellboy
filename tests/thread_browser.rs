@@ -1,6 +1,7 @@
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use shellboy::client_operation::ClientOperation;
-use shellboy::{config::Config, protocol::ThreadSummary, ui::*};
+use shellboy::{config::Config, ui::*};
+use shellboy_protocol::thread_reply::ThreadSummary;
 use shellboy_tui::ui_action::UiAction;
 use shellboy_tui::ui_update::UiUpdate;
 

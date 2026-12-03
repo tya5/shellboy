@@ -3,10 +3,11 @@
 use crate::{activity::ActivityPhase, control::db::thread_summary::RawActivity};
 use crate::{
     control::db::thread_summary,
-    protocol::{ApiError, ErrorCode, ThreadDescendants, ThreadListState},
+    protocol::{ApiError, ErrorCode, ThreadListState},
     storage::StorageError,
 };
 use rusqlite::Connection;
+use shellboy_protocol::thread_reply::ThreadDescendants;
 #[cfg(test)]
 use std::collections::BTreeSet;
 use std::collections::{BTreeMap, HashSet};

@@ -30,8 +30,8 @@ pub(crate) struct AdmittedOutputLimit {
 }
 
 impl AdmittedOutputLimit {
-    pub(crate) fn stopped(self) -> crate::protocol::AttemptOutputLimit {
-        crate::protocol::AttemptOutputLimit {
+    pub(crate) fn stopped(self) -> shellboy_protocol::history_reply::AttemptOutputLimit {
+        shellboy_protocol::history_reply::AttemptOutputLimit {
             stop: true,
             sent_max_tokens: self.resolved.max_tokens,
             source: self.resolved.source,
@@ -512,7 +512,7 @@ pub(crate) trait RequestCaller: Send {
     fn unsuccessful_attempt_committed(
         &mut self,
         _attempt: &str,
-        _output_limit: Option<crate::protocol::AttemptOutputLimit>,
+        _output_limit: Option<shellboy_protocol::history_reply::AttemptOutputLimit>,
     ) {
     }
 }

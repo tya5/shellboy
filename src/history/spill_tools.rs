@@ -1,7 +1,9 @@
 //! Spill-local saved provenance only: no traversal, global call-ID lookup or payload hydration.
-use crate::protocol::{ApiError, SpillToolSource, SpillToolSources};
+use crate::protocol::ApiError;
 use rusqlite::Connection;
 use serde_json::Value;
+use shellboy_protocol::history_reply::SpillToolSource;
+use shellboy_protocol::history_reply::SpillToolSources;
 
 pub(crate) const MAX_SOURCES: usize = 8;
 const MAX_ID_BYTES: usize = 256;

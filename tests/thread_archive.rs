@@ -3,6 +3,8 @@
 //! a new Run on an archived Thread makes it visible again.
 use serde_json::{Value, json};
 use shellboy::{config::Config, control::db::Store, protocol::*, storage::DbWorker};
+use shellboy_protocol::thread_reply::ThreadArchiveResult;
+use shellboy_protocol::thread_reply::ThreadUnarchiveResult;
 use std::sync::Arc;
 use tempfile::TempDir;
 

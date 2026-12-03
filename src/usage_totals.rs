@@ -685,7 +685,7 @@ pub(crate) const SAVED_OUTPUT_LIMIT_SQL: &str =
 
 pub(crate) fn decode_saved_output_limit(
     saved: Option<String>,
-) -> Option<crate::protocol::AttemptOutputLimit> {
+) -> Option<shellboy_protocol::history_reply::AttemptOutputLimit> {
     saved
         .and_then(|saved| {
             serde_json::from_str::<crate::model::request_path::AdmittedOutputLimit>(&saved).ok()

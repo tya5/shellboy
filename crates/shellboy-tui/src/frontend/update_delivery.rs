@@ -586,9 +586,11 @@ mod tests {
                         }),
                     ))
                     .await;
-                serde_json::from_value::<crate::protocol::EventsWaitResult>(reply.result.unwrap())
-                    .unwrap()
-                    .change_cursor
+                serde_json::from_value::<shellboy_protocol::event_reply::EventsWaitResult>(
+                    reply.result.unwrap(),
+                )
+                .unwrap()
+                .change_cursor
             }
         };
         let mut cursor = events(None, vec!["thread".into()]).await;

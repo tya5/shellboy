@@ -250,7 +250,7 @@ pub(super) struct AdmittedSnippet<'a> {
     pub payload_chars: Option<u64>,
     pub body: Option<&'a Value>,
     pub excerpt_chars: u32,
-    pub item_projection: Option<crate::protocol::HistoryNodeItems>,
+    pub item_projection: Option<shellboy_protocol::history_reply::HistoryNodeItems>,
     pub links: window_links::Links,
 }
 

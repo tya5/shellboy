@@ -7,6 +7,7 @@ use shellboy::{
     control::{Control, EngineEvent},
     protocol::*,
 };
+use shellboy_protocol::history_reply::HistoryWindow;
 use shellboy_tui::ui_update::UiUpdate;
 use std::{collections::VecDeque, sync::Arc, time::Duration};
 #[path = "runtime_features/compaction_failure_memory.rs"]
@@ -234,7 +235,7 @@ async fn thread_get_projection(
     control: &Arc<Control>,
     thread: &str,
 ) -> shellboy::frontend::activity::Projection {
-    let details: shellboy::protocol::ThreadDetails = serde_json::from_value(
+    let details: shellboy_protocol::thread_reply::ThreadDetails = serde_json::from_value(
         request(
             control,
             Command::ThreadGet(shellboy::protocol::ThreadGetArgs {

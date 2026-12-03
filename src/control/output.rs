@@ -5,10 +5,7 @@ pub(crate) mod preview;
 pub(super) use preview::MAX_TAIL_BYTES;
 
 use crate::{
-    protocol::{
-        ApiError, ErrorCode, MAX_BODY_BYTES, ShellDetails, ShellOutput, ShellOutputSegment,
-        ShellReadArgs, ShellState,
-    },
+    protocol::{ApiError, ErrorCode, MAX_BODY_BYTES, ShellReadArgs, ShellState},
     shell::OutputStream,
     storage::{DbWorker, StorageError},
 };
@@ -16,6 +13,9 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use encoding_rs::{Decoder, Encoding};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
+use shellboy_protocol::shell_reply::ShellDetails;
+use shellboy_protocol::shell_reply::ShellOutput;
+use shellboy_protocol::shell_reply::ShellOutputSegment;
 use std::sync::Arc;
 
 type Result<T> = std::result::Result<T, ApiError>;

@@ -3,9 +3,11 @@ use super::*;
 use crate::{
     app::DataOwner,
     control::LiveShell,
-    protocol::{Command, EventsWaitArgs, EventsWaitResult, EventsWaitStatus, Request},
+    protocol::{Command, EventsWaitArgs, Request},
     shell::ShellSupervisor,
 };
+use shellboy_protocol::event_reply::EventsWaitResult;
+use shellboy_protocol::event_reply::EventsWaitStatus;
 use std::{collections::BTreeMap, sync::Arc};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

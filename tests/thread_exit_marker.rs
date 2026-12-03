@@ -1,5 +1,7 @@
 //! Latest-Run facts drive exit markers; no real provider or user data.
 use shellboy::{config::Config, control::db::Store, protocol::*, storage::DbWorker};
+use shellboy_protocol::thread_reply::ThreadDetails;
+use shellboy_protocol::thread_reply::ThreadSummary;
 use std::sync::Arc;
 
 #[tokio::test]

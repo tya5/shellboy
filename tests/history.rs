@@ -1233,7 +1233,8 @@ async fn positioned_display_pages_preserve_fences_and_reject_nodes_off_the_selec
 
 #[tokio::test]
 async fn positioned_display_offsets_and_ranges_use_unicode_characters() {
-    use shellboy::protocol::{HistoryDisplayPosition, HistoryDisplayRange, HistoryDisplayRead};
+    use shellboy::protocol::{HistoryDisplayPosition, HistoryDisplayRead};
+    use shellboy_protocol::history_display::HistoryDisplayRange;
     let (_root, db, history) = repository().await;
     let text = "\u{754c}".repeat(4500);
     append(&db, "thought", "reasoning", json!({"text":text})).await;
@@ -1259,9 +1260,9 @@ async fn positioned_display_offsets_and_ranges_use_unicode_characters() {
 
 #[tokio::test]
 async fn positioned_display_outline_identifies_trim_and_clipped_tool_envelope() {
-    use shellboy::protocol::{
-        HistoryDisplayNode, HistoryDisplayPosition, HistoryDisplayRead, HistoryDisplayRole,
-    };
+    use shellboy::protocol::{HistoryDisplayPosition, HistoryDisplayRead};
+    use shellboy_protocol::history_display::HistoryDisplayNode;
+    use shellboy_protocol::history_display::HistoryDisplayRole;
     let (_root, db, history) = repository().await;
     append(&db, "trim", "spill", json!({"text":"same visible notice", "context_trim":{"omitted_nodes":3, "first_node_id":"boundary", "api_key":"synthetic-hidden"}})).await;
     let mut read = body("trim", 8192, None);

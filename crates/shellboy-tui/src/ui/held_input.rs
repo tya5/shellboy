@@ -3,11 +3,11 @@ use super::region::{RegionHit, RegionLayout};
 use super::*;
 use crate::client_operation::ClientOperation;
 use crate::presentation::rows::RowKind;
-use crate::protocol::SenderKind;
 use crate::shared::startup::UiLanguage;
 use crate::ui::text_width::{UnicodeWidthStr, glyphs};
 #[cfg(test)]
 use ratatui::style::Modifier;
+use shellboy_protocol::sender::SenderKind;
 use shellboy_tui::ui_action::UiAction;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -408,7 +408,7 @@ mod tests {
 
     fn item(id: &str) -> PendingMessage {
         PendingMessage {
-            held_by: Some(crate::protocol::MessageHeldBy::RecoveryWait),
+            held_by: Some(shellboy_protocol::history_reply::MessageHeldBy::RecoveryWait),
             message_id: id.into(),
             operation_id: format!("op:{id}"),
             sender_thread: None,
@@ -503,13 +503,13 @@ mod tests {
     fn clipped_held_rows_keep_the_state_and_short_reason() {
         for (held_by, uncertain, expected) in [
             (
-                crate::protocol::MessageHeldBy::RecoveryWait,
+                shellboy_protocol::history_reply::MessageHeldBy::RecoveryWait,
                 false,
                 "Held | Waiting for recovery",
             ),
             // An unknown hold has no reason text; the row keeps its saved time.
             (
-                crate::protocol::MessageHeldBy::Unknown,
+                shellboy_protocol::history_reply::MessageHeldBy::Unknown,
                 true,
                 "Delivery unknown | 2026-11-04T00:00:00Z",
             ),

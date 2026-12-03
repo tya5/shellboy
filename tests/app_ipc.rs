@@ -323,7 +323,8 @@ async fn record_page_contract_cli_and_native_ipc() {
 
 #[tokio::test]
 async fn rooted_thread_list_pages_and_intersects_exact_ids_over_ipc() {
-    use shellboy::protocol::{ThreadGetArgs, ThreadListPage, ThreadListState};
+    use shellboy::protocol::{ThreadGetArgs, ThreadListState};
+    use shellboy_protocol::thread_reply::ThreadListPage;
 
     let root = tempfile::tempdir().unwrap();
     let owner = owner(root.path()).await;

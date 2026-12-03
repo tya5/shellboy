@@ -5,6 +5,9 @@ use shellboy::{
     protocol::*,
     storage::DbWorker,
 };
+use shellboy_protocol::thread_reply::ThreadDetails;
+use shellboy_protocol::thread_reply::ThreadListPage;
+use shellboy_protocol::thread_reply::ThreadSummary;
 use std::sync::Arc;
 use tempfile::TempDir;
 
@@ -2142,8 +2145,8 @@ async fn authenticated_origin_credentials_are_not_saved_in_receipts_or_runtime_i
         RuntimeReservation::Pending
     ));
     let message_id = first.result["message_id"].as_str().unwrap().to_owned();
-    let expected = shellboy::protocol::MessageSender {
-        kind: shellboy::protocol::SenderKind::Model,
+    let expected = shellboy_protocol::sender::MessageSender {
+        kind: shellboy_protocol::sender::SenderKind::Model,
         instance_id: Some(origin.instance_id.clone()),
         thread_id: Some(origin.thread_id.clone()),
         run_id: Some(origin.run_id.clone()),

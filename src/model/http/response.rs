@@ -374,7 +374,7 @@ impl HttpModelClient {
         let limit = resolved.max_tokens;
         if let Some(key) = self.connection.output_limit_collision_key_for(limit) {
             let message = if resolved.source
-                == Some(crate::protocol::OutputLimitSource::ThreadOverride)
+                == Some(shellboy_protocol::history_reply::OutputLimitSource::ThreadOverride)
             {
                 format!(
                     "extra_body.{key} duplicates this Thread's max_tokens; clear the Thread value (thread set --max-tokens '') or remove the extra_body key"
@@ -419,7 +419,7 @@ impl HttpModelClient {
             source: max_tokens.map(|_| {
                 resolved
                     .source
-                    .unwrap_or(crate::protocol::OutputLimitSource::ExtraBody)
+                    .unwrap_or(shellboy_protocol::history_reply::OutputLimitSource::ExtraBody)
             }),
         };
         Ok((

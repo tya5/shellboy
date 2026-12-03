@@ -9,7 +9,7 @@ use super::*;
 pub fn window(
     connection: &Connection,
     args: &crate::protocol::HistoryWindowArgs,
-) -> Result<crate::protocol::HistoryWindow, ApiError> {
+) -> Result<shellboy_protocol::history_reply::HistoryWindow, ApiError> {
     window_projected(connection, args)
 }
 
@@ -52,8 +52,8 @@ struct ItemWindowRow {
 fn unavailable_node_item(
     node_id: &str,
     reason: crate::protocol::HistoryItemUnavailableReason,
-) -> crate::protocol::HistoryItem {
-    crate::protocol::HistoryItem::Unavailable {
+) -> shellboy_protocol::history_reply::HistoryItem {
+    shellboy_protocol::history_reply::HistoryItem::Unavailable {
         item_identity: serde_json::to_string(&(node_id, ""))
             .expect("node/item identity serializes"),
         reason,
@@ -63,15 +63,15 @@ fn unavailable_node_item(
 fn unavailable_projection(
     node_id: &str,
     reason: crate::protocol::HistoryItemUnavailableReason,
-) -> crate::protocol::HistoryNodeItems {
-    crate::protocol::HistoryNodeItems {
+) -> shellboy_protocol::history_reply::HistoryNodeItems {
+    shellboy_protocol::history_reply::HistoryNodeItems {
         items: Some(vec![unavailable_node_item(node_id, reason)]),
         items_unavailable_reason: None,
     }
 }
 
-fn response_budget_projection() -> crate::protocol::HistoryNodeItems {
-    crate::protocol::HistoryNodeItems {
+fn response_budget_projection() -> shellboy_protocol::history_reply::HistoryNodeItems {
+    shellboy_protocol::history_reply::HistoryNodeItems {
         items: None,
         items_unavailable_reason: Some(
             crate::protocol::HistoryItemUnavailableReason::ResponseBudget,
@@ -84,7 +84,7 @@ fn response_budget_projection() -> crate::protocol::HistoryNodeItems {
 fn window_projected(
     connection: &Connection,
     args: &crate::protocol::HistoryWindowArgs,
-) -> Result<crate::protocol::HistoryWindow, ApiError> {
+) -> Result<shellboy_protocol::history_reply::HistoryWindow, ApiError> {
     use crate::history::items;
     use crate::protocol::HistoryItemUnavailableReason as Unavailable;
     let invalid = |message| ApiError::new(ErrorCode::InvalidArgument, message);
@@ -152,7 +152,7 @@ fn window_projected(
         }
         ordinal
     } else if total == 0 {
-        return Ok(crate::protocol::HistoryWindow {
+        return Ok(shellboy_protocol::history_reply::HistoryWindow {
             thread_id: args.thread_id.clone(),
             revision,
             total,
@@ -231,7 +231,7 @@ fn window_projected(
         let mut payload_chars = None;
         let legacy_admission = is_legacy_admission_node(&row.node_id, &row.kind);
         let item_projection = if legacy_admission {
-            crate::protocol::HistoryNodeItems {
+            shellboy_protocol::history_reply::HistoryNodeItems {
                 items: Some(Vec::new()),
                 items_unavailable_reason: None,
             }
@@ -289,7 +289,7 @@ fn window_projected(
                         payload_chars,
                         body: body.as_ref(),
                         excerpt_chars: args.excerpt_chars,
-                        item_projection: Some(crate::protocol::HistoryNodeItems {
+                        item_projection: Some(shellboy_protocol::history_reply::HistoryNodeItems {
                             items: Some(projected),
                             items_unavailable_reason: None,
                         }),
@@ -320,7 +320,7 @@ fn window_projected(
             },
         )?);
     }
-    Ok(crate::protocol::HistoryWindow {
+    Ok(shellboy_protocol::history_reply::HistoryWindow {
         thread_id: args.thread_id.clone(),
         revision,
         total,
