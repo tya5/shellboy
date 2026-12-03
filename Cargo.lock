@@ -3119,6 +3119,8 @@ dependencies = [
  "ratatui",
  "serde",
  "shellboy-protocol",
+ "tokio",
+ "tokio-util",
 ]
 
 [[package]]
