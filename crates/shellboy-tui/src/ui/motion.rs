@@ -4,8 +4,10 @@
 use super::activity::ActivityPhase;
 use super::presentation::RowSource;
 use super::view::ThreadView;
-use crate::presentation::rows::{RowKind, SPINNER_FRAMES};
+use crate::presentation::rows::RowKind;
 use ratatui::text::Line;
+#[cfg(test)]
+use shellboy_tui::rows::{SPINNER_FRAMES, spinner_frame};
 
 /// The one conversation row allowed to spin. Every other running row keeps
 /// its static #83 mark.
@@ -60,10 +62,6 @@ pub(super) fn select(view: &ThreadView) -> Option<MotionTarget> {
         .map(|node| MotionTarget::Answer {
             node_id: node.node_id.clone(),
         })
-}
-
-pub(super) fn spinner_frame(index: usize) -> &'static str {
-    SPINNER_FRAMES[index % SPINNER_FRAMES.len()]
 }
 
 /// Replace the static mark of the first visible row of `target` with one
