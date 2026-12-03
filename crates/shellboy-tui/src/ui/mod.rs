@@ -1926,10 +1926,13 @@ impl UiState {
                         snapshot.index_pause = pause;
                         self.dirty |= changed;
                     } else if pause.is_some() {
-                        view.activity.snapshot = Some(activity::ActivitySnapshot {
-                            index_pause: pause,
-                            ..Default::default()
-                        });
+                        view.activity.snapshot =
+                            Some(shellboy_tui::activity_model::ActivitySnapshot::<
+                                crate::shared::content_filter::ContentFilterFacts,
+                            > {
+                                index_pause: pause,
+                                ..Default::default()
+                            });
                         self.dirty = true;
                     }
                 }
@@ -5480,7 +5483,9 @@ fn rendered_node_text(
 fn draw_recovery(
     frame: &mut Frame<'_>,
     area: Rect,
-    snapshot: &activity::ActivitySnapshot,
+    snapshot: &shellboy_tui::activity_model::ActivitySnapshot<
+        crate::shared::content_filter::ContentFilterFacts,
+    >,
     actions: &presentation::RecoveryActions,
     language: crate::shared::startup::UiLanguage,
 ) {
@@ -6076,7 +6081,9 @@ mod help_copy_tests {
 /// std::sync::mpsc::sync_channel; the UI only calls try_recv and try_send.
 pub fn run(
     config: &Config,
-    actions: impl Into<actions::ActionSender>,
+    actions: impl Into<
+        shellboy_tui::action_channel::ActionSender<crate::client_operation::ClientOperation>,
+    >,
     updates: Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
 ) -> io::Result<UiExitReason> {
     let mut session = TerminalSession::enter()?;
@@ -6172,7 +6179,9 @@ fn record_terminal_width(diagnostics: &crate::diagnostics::Diagnostics, width: O
 pub fn run_in_session(
     session: &mut TerminalSession,
     config: &Config,
-    actions: impl Into<actions::ActionSender>,
+    actions: impl Into<
+        shellboy_tui::action_channel::ActionSender<crate::client_operation::ClientOperation>,
+    >,
     updates: Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
 ) -> io::Result<UiExitReason> {
     run_session(session, config, actions.into(), updates, None)
@@ -6180,7 +6189,9 @@ pub fn run_in_session(
 pub fn run_in_session_with_termination(
     session: &mut TerminalSession,
     config: &Config,
-    actions: impl Into<actions::ActionSender>,
+    actions: impl Into<
+        shellboy_tui::action_channel::ActionSender<crate::client_operation::ClientOperation>,
+    >,
     updates: Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
     termination: &termination::Termination,
 ) -> io::Result<UiExitReason> {
@@ -6189,7 +6200,7 @@ pub fn run_in_session_with_termination(
 fn run_session(
     session: &mut TerminalSession,
     config: &Config,
-    actions: actions::ActionSender,
+    actions: shellboy_tui::action_channel::ActionSender<crate::client_operation::ClientOperation>,
     updates: Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
     termination: Option<&termination::Termination>,
 ) -> io::Result<UiExitReason> {
@@ -6962,7 +6973,9 @@ mod layout_cache_tests {
                 generation,
                 epoch,
                 observed_at: Instant::now(),
-                snapshot: activity::ActivitySnapshot {
+                snapshot: shellboy_tui::activity_model::ActivitySnapshot::<
+                    crate::shared::content_filter::ContentFilterFacts,
+                > {
                     attempt_id: Some("a".into()),
                     attachment_unavailable: true,
                     attachment_unsupported: true,
@@ -7019,7 +7032,9 @@ mod layout_cache_tests {
                 ui.view().operation_notice.is_none(),
                 "same attempt must not repeatedly replace another notice"
             );
-            let mut next = activity::ActivitySnapshot {
+            let mut next = shellboy_tui::activity_model::ActivitySnapshot::<
+                crate::shared::content_filter::ContentFilterFacts,
+            > {
                 attempt_id: Some("b".into()),
                 attachment_unavailable: true,
                 attachment_unsupported: true,
@@ -7062,7 +7077,9 @@ mod layout_cache_tests {
                 generation,
                 epoch,
                 observed_at: Instant::now(),
-                snapshot: activity::ActivitySnapshot {
+                snapshot: shellboy_tui::activity_model::ActivitySnapshot::<
+                    crate::shared::content_filter::ContentFilterFacts,
+                > {
                     phase: activity::ActivityPhase::Running,
                     revisit: label,
                     ..Default::default()
@@ -7097,7 +7114,9 @@ mod layout_cache_tests {
             generation,
             epoch,
             observed_at: Instant::now(),
-            snapshot: activity::ActivitySnapshot {
+            snapshot: shellboy_tui::activity_model::ActivitySnapshot::<
+                crate::shared::content_filter::ContentFilterFacts,
+            > {
                 phase,
                 automatic_retry,
                 ..Default::default()
@@ -7160,7 +7179,9 @@ mod layout_cache_tests {
             generation,
             epoch: 1,
             observed_at: at,
-            snapshot: activity::ActivitySnapshot {
+            snapshot: shellboy_tui::activity_model::ActivitySnapshot::<
+                crate::shared::content_filter::ContentFilterFacts,
+            > {
                 attempt_id: Some("attempt".into()),
                 phase: activity::ActivityPhase::AwaitingModel,
                 ..Default::default()
@@ -7210,14 +7231,16 @@ mod layout_cache_tests {
 
     #[test]
     fn activity_clock_preserves_history_and_rejects_stale_updates() {
-        use activity::{ActivityPhase as Phase, ActivitySnapshot};
+        use activity::ActivityPhase as Phase;
         let mut ui = UiState::new(&Config::default(), std::env::temp_dir());
         ui.select_thread("t".into());
         history(&mut ui, "t", "unchanged history");
         let layout = ui.history_layout(80, 20);
         let revision = ui.view().history_revision();
         let generation = ui.view().generation;
-        let snapshot = ActivitySnapshot {
+        let snapshot = shellboy_tui::activity_model::ActivitySnapshot::<
+            crate::shared::content_filter::ContentFilterFacts,
+        > {
             timing: Default::default(),
             tool_running: false,
             waiting_reason: None,
@@ -7268,7 +7291,9 @@ mod layout_cache_tests {
         ui.animation_tick(now + Duration::from_secs(2));
         assert!(!ui.dirty, "selection pauses animation invalidation");
         ui.selection_mode = false;
-        let completed = ActivitySnapshot {
+        let completed = shellboy_tui::activity_model::ActivitySnapshot::<
+            crate::shared::content_filter::ContentFilterFacts,
+        > {
             phase: Phase::Completed,
             turn_in_progress: false,
             ..snapshot.clone()
@@ -7300,7 +7325,9 @@ mod layout_cache_tests {
             generation,
             epoch: 2,
             observed_at: at,
-            snapshot: activity::ActivitySnapshot {
+            snapshot: shellboy_tui::activity_model::ActivitySnapshot::<
+                crate::shared::content_filter::ContentFilterFacts,
+            > {
                 run_id: Some("r".into()),
                 turn_id: Some("u".into()),
                 phase: activity::ActivityPhase::Running,
@@ -8201,7 +8228,9 @@ mod recovery_context_tests {
             generation: ui.view().generation,
             epoch: 1,
             observed_at: Instant::now(),
-            snapshot: activity::ActivitySnapshot {
+            snapshot: shellboy_tui::activity_model::ActivitySnapshot::<
+                crate::shared::content_filter::ContentFilterFacts,
+            > {
                 run_id: Some("current-run".into()),
                 turn_id: Some("current-turn".into()),
                 phase: activity::ActivityPhase::Recovery,
@@ -8233,7 +8262,9 @@ mod recovery_context_tests {
             generation: ui.view().generation,
             epoch: 2,
             observed_at: Instant::now(),
-            snapshot: activity::ActivitySnapshot::default(),
+            snapshot: shellboy_tui::activity_model::ActivitySnapshot::<
+                crate::shared::content_filter::ContentFilterFacts,
+            >::default(),
         });
         assert!(ui.operation_context(false).current_run.is_empty());
         assert!(ui.operation_context(true).current_run.is_empty());

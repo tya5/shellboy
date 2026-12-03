@@ -134,7 +134,9 @@ impl BufferedUpdates {
     }
     pub(super) async fn finish(
         &self,
-        actions: &mut crate::ui::actions::ActionReceiver,
+        actions: &mut shellboy_tui::action_channel::ActionReceiver<
+            crate::client_operation::ClientOperation,
+        >,
         result: Result<(), ApiError>,
     ) -> Result<(), ApiError> {
         if result.as_ref().err().is_some_and(|error| {
@@ -154,7 +156,12 @@ impl BufferedUpdates {
         }
         result
     }
-    async fn drain(&self, actions: &mut crate::ui::actions::ActionReceiver) -> bool {
+    async fn drain(
+        &self,
+        actions: &mut shellboy_tui::action_channel::ActionReceiver<
+            crate::client_operation::ClientOperation,
+        >,
+    ) -> bool {
         while self.pending() && !self.closed() {
             self.flush();
             if !self.pending() || self.closed() {

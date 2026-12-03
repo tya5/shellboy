@@ -6618,7 +6618,9 @@ impl RecoveryActions {
 }
 
 pub(super) fn recovery_height(
-    snapshot: &super::activity::ActivitySnapshot,
+    snapshot: &shellboy_tui::activity_model::ActivitySnapshot<
+        crate::shared::content_filter::ContentFilterFacts,
+    >,
     actions: &RecoveryActions,
     area: Rect,
 ) -> u16 {
@@ -6635,7 +6637,9 @@ pub(super) fn recovery_height(
 
 /// Shared ui.rs recovery banner bridge. Commands and provider text stay literal.
 pub(super) fn recovery_lines(
-    snapshot: &super::activity::ActivitySnapshot,
+    snapshot: &shellboy_tui::activity_model::ActivitySnapshot<
+        crate::shared::content_filter::ContentFilterFacts,
+    >,
     actions: &RecoveryActions,
     language: UiLanguage,
     width: u16,

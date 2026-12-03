@@ -159,8 +159,15 @@ mod tests {
             ..Default::default()
         }
     }
-    fn activity(phase: ActivityPhase, in_progress: bool) -> activity::ActivitySnapshot {
-        activity::ActivitySnapshot {
+    fn activity(
+        phase: ActivityPhase,
+        in_progress: bool,
+    ) -> shellboy_tui::activity_model::ActivitySnapshot<
+        crate::shared::content_filter::ContentFilterFacts,
+    > {
+        shellboy_tui::activity_model::ActivitySnapshot::<
+            crate::shared::content_filter::ContentFilterFacts,
+        > {
             run_id: Some("run".into()),
             turn_id: Some("turn".into()),
             attempt_id: Some("attempt".into()),
@@ -169,7 +176,12 @@ mod tests {
             ..Default::default()
         }
     }
-    fn view(nodes: Vec<UiNode>, snapshot: activity::ActivitySnapshot) -> ThreadView {
+    fn view(
+        nodes: Vec<UiNode>,
+        snapshot: shellboy_tui::activity_model::ActivitySnapshot<
+            crate::shared::content_filter::ContentFilterFacts,
+        >,
+    ) -> ThreadView {
         let mut view = ThreadView::new(&Config::default(), std::env::temp_dir());
         *view.nodes_mut_for_test() = nodes;
         view.activity.accept(1, snapshot);

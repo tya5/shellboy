@@ -8,12 +8,6 @@ use std::time::{Duration, Instant};
 use timing::PhaseClock;
 pub use timing::SavedTiming;
 
-pub type ActivitySnapshot = shellboy_tui::activity_model::ActivitySnapshot<
-    crate::shared::content_filter::ContentFilterFacts,
->;
-pub type RecoverySnapshot = shellboy_tui::activity_model::RecoverySnapshot<
-    crate::shared::content_filter::ContentFilterFacts,
->;
 mod wait;
 pub use crate::activity::{ActivityPhase, AutomaticRetrySnapshot};
 #[cfg(test)]
@@ -61,7 +55,11 @@ enum Motion {
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct ActivityView {
-    pub snapshot: Option<ActivitySnapshot>,
+    pub snapshot: Option<
+        shellboy_tui::activity_model::ActivitySnapshot<
+            crate::shared::content_filter::ContentFilterFacts,
+        >,
+    >,
     epoch: Option<u64>,
     received_attempt: Option<String>,
     receive: Option<ReceiveObservation>,
@@ -135,10 +133,23 @@ impl ActivityView {
     }
 
     #[cfg(test)]
-    pub fn accept(&mut self, epoch: u64, snapshot: ActivitySnapshot) -> bool {
+    pub fn accept(
+        &mut self,
+        epoch: u64,
+        snapshot: shellboy_tui::activity_model::ActivitySnapshot<
+            crate::shared::content_filter::ContentFilterFacts,
+        >,
+    ) -> bool {
         self.accept_at(epoch, snapshot, Instant::now())
     }
-    pub fn accept_at(&mut self, epoch: u64, snapshot: ActivitySnapshot, at: Instant) -> bool {
+    pub fn accept_at(
+        &mut self,
+        epoch: u64,
+        snapshot: shellboy_tui::activity_model::ActivitySnapshot<
+            crate::shared::content_filter::ContentFilterFacts,
+        >,
+        at: Instant,
+    ) -> bool {
         if self.epoch.is_some_and(|current| epoch < current) {
             return false;
         }
@@ -708,8 +719,14 @@ mod tests {
         }
         text_width::clear_terminal_width();
     }
-    fn awaiting(attempt: &str) -> ActivitySnapshot {
-        ActivitySnapshot {
+    fn awaiting(
+        attempt: &str,
+    ) -> shellboy_tui::activity_model::ActivitySnapshot<
+        crate::shared::content_filter::ContentFilterFacts,
+    > {
+        shellboy_tui::activity_model::ActivitySnapshot::<
+            crate::shared::content_filter::ContentFilterFacts,
+        > {
             run_id: Some("run".into()),
             turn_id: Some("turn".into()),
             attempt_id: Some(attempt.into()),
@@ -785,7 +802,9 @@ mod tests {
         assert_eq!(view.receive_gap_note(at + Duration::from_secs(1029)), None);
         view.accept_at(
             4,
-            ActivitySnapshot {
+            shellboy_tui::activity_model::ActivitySnapshot::<
+                crate::shared::content_filter::ContentFilterFacts,
+            > {
                 phase: ActivityPhase::Completed,
                 ..awaiting("b")
             },
@@ -805,7 +824,9 @@ mod tests {
             view.receive_gap_note(at + Duration::from_secs(40))
                 .is_some()
         );
-        let retry = ActivitySnapshot {
+        let retry = shellboy_tui::activity_model::ActivitySnapshot::<
+            crate::shared::content_filter::ContentFilterFacts,
+        > {
             phase: ActivityPhase::Retrying,
             automatic_retry: Some(AutomaticRetrySnapshot {
                 number: 1,
@@ -837,7 +858,9 @@ mod tests {
         );
         view.accept_at(
             4,
-            ActivitySnapshot {
+            shellboy_tui::activity_model::ActivitySnapshot::<
+                crate::shared::content_filter::ContentFilterFacts,
+            > {
                 phase: ActivityPhase::Completed,
                 turn_in_progress: false,
                 ..awaiting("next")
@@ -960,7 +983,9 @@ mod tests {
         let mut view = ActivityView::default();
         view.accept(
             1,
-            ActivitySnapshot {
+            shellboy_tui::activity_model::ActivitySnapshot::<
+                crate::shared::content_filter::ContentFilterFacts,
+            > {
                 phase: ActivityPhase::Completed,
                 ..Default::default()
             },
@@ -969,7 +994,9 @@ mod tests {
         assert_eq!(view.phase(), ActivityPhase::Completed);
         view.accept(
             2,
-            ActivitySnapshot {
+            shellboy_tui::activity_model::ActivitySnapshot::<
+                crate::shared::content_filter::ContentFilterFacts,
+            > {
                 phase: ActivityPhase::AwaitingModel,
                 attempt_id: Some("new-attempt".into()),
                 ..Default::default()
@@ -980,7 +1007,9 @@ mod tests {
     #[test]
     fn only_the_current_inflight_attempt_can_be_receiving() {
         let mut view = ActivityView::default();
-        let snapshot = ActivitySnapshot {
+        let snapshot = shellboy_tui::activity_model::ActivitySnapshot::<
+            crate::shared::content_filter::ContentFilterFacts,
+        > {
             attempt_id: Some("attempt".into()),
             phase: ActivityPhase::AwaitingModel,
             ..Default::default()
@@ -996,7 +1025,9 @@ mod tests {
         assert_eq!(view.phase(), ActivityPhase::Receiving);
         view.accept(
             5,
-            ActivitySnapshot {
+            shellboy_tui::activity_model::ActivitySnapshot::<
+                crate::shared::content_filter::ContentFilterFacts,
+            > {
                 phase: ActivityPhase::Completed,
                 ..Default::default()
             },
@@ -1005,7 +1036,9 @@ mod tests {
         assert_eq!(view.phase(), ActivityPhase::Completed);
         assert!(!view.accept(
             3,
-            ActivitySnapshot {
+            shellboy_tui::activity_model::ActivitySnapshot::<
+                crate::shared::content_filter::ContentFilterFacts,
+            > {
                 phase: ActivityPhase::Running,
                 ..Default::default()
             }
@@ -1016,7 +1049,9 @@ mod tests {
     #[test]
     fn turn_observation_clock_pauses_without_inventing_unobserved_or_restart_time() {
         let at = Instant::now();
-        let active = ActivitySnapshot {
+        let active = shellboy_tui::activity_model::ActivitySnapshot::<
+            crate::shared::content_filter::ContentFilterFacts,
+        > {
             run_id: Some("r".into()),
             turn_id: Some("u".into()),
             phase: ActivityPhase::Running,
@@ -1029,7 +1064,9 @@ mod tests {
             view.elapsed_ms(at + Duration::from_secs(133)),
             Some(133_000)
         );
-        let recovery = ActivitySnapshot {
+        let recovery = shellboy_tui::activity_model::ActivitySnapshot::<
+            crate::shared::content_filter::ContentFilterFacts,
+        > {
             phase: ActivityPhase::Recovery,
             turn_in_progress: false,
             ..active.clone()
@@ -1050,7 +1087,9 @@ mod tests {
             view.elapsed_ms(at + Duration::from_secs(9000)),
             Some(140_000)
         );
-        let background = ActivitySnapshot {
+        let background = shellboy_tui::activity_model::ActivitySnapshot::<
+            crate::shared::content_filter::ContentFilterFacts,
+        > {
             phase: ActivityPhase::Background,
             turn_in_progress: false,
             ..active.clone()
@@ -1065,7 +1104,9 @@ mod tests {
         assert_eq!(restarted.elapsed_ms(at + Duration::from_secs(100)), None);
         view.accept_at(
             3,
-            ActivitySnapshot {
+            shellboy_tui::activity_model::ActivitySnapshot::<
+                crate::shared::content_filter::ContentFilterFacts,
+            > {
                 turn_id: Some("new".into()),
                 ..active
             },
@@ -1079,7 +1120,9 @@ mod tests {
     #[test]
     fn delayed_observation_timestamps_never_double_count_or_reverse_time() {
         let at = Instant::now();
-        let active = ActivitySnapshot {
+        let active = shellboy_tui::activity_model::ActivitySnapshot::<
+            crate::shared::content_filter::ContentFilterFacts,
+        > {
             run_id: Some("r".into()),
             turn_id: Some("u".into()),
             phase: ActivityPhase::Running,
@@ -1097,7 +1140,9 @@ mod tests {
     #[test]
     fn late_resume_after_observation_loss_cannot_count_the_same_interval_twice() {
         let at = Instant::now();
-        let active = ActivitySnapshot {
+        let active = shellboy_tui::activity_model::ActivitySnapshot::<
+            crate::shared::content_filter::ContentFilterFacts,
+        > {
             run_id: Some("r".into()),
             turn_id: Some("u".into()),
             phase: ActivityPhase::Running,

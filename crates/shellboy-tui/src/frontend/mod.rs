@@ -726,7 +726,9 @@ pub async fn run_attached(
     loaded: crate::config::LoadedConfig,
     welcome: crate::ipc::Welcome,
     cwd: PathBuf,
-    actions: impl Into<crate::ui::actions::ActionReceiver>,
+    actions: impl Into<
+        shellboy_tui::action_channel::ActionReceiver<crate::client_operation::ClientOperation>,
+    >,
     updates: SyncSender<UiUpdate<ApiError, ContentFilterFacts>>,
 ) -> Result<(), ApiError> {
     let context = client_operations::ClientContext {
@@ -789,7 +791,9 @@ fn dispatch_shown_refresh(
 #[allow(clippy::too_many_arguments)]
 async fn run_client(
     diagnostics: Diagnostics,
-    mut actions: crate::ui::actions::ActionReceiver,
+    mut actions: shellboy_tui::action_channel::ActionReceiver<
+        crate::client_operation::ClientOperation,
+    >,
     updates: BufferedUpdates,
     cwd: PathBuf,
     client_context: client_operations::ClientContext,
@@ -3456,7 +3460,9 @@ async fn run_client(
 
 #[cfg(test)]
 async fn wait_for_shutdown_delivery<F: Future<Output = Result<(), ApiError>>>(
-    actions: &mut crate::ui::actions::ActionReceiver,
+    actions: &mut shellboy_tui::action_channel::ActionReceiver<
+        crate::client_operation::ClientOperation,
+    >,
     updates: &BufferedUpdates,
     grace: Duration,
     shutdown: F,
@@ -3466,7 +3472,9 @@ async fn wait_for_shutdown_delivery<F: Future<Output = Result<(), ApiError>>>(
 
 // Drive delivery while the shutdown future is pending, not just the active loop.
 async fn wait_for_shutdown_delivery_localized<F: Future<Output = Result<(), ApiError>>>(
-    actions: &mut crate::ui::actions::ActionReceiver,
+    actions: &mut shellboy_tui::action_channel::ActionReceiver<
+        crate::client_operation::ClientOperation,
+    >,
     updates: &BufferedUpdates,
     grace: Duration,
     shutdown: F,

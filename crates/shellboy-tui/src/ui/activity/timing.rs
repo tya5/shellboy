@@ -146,11 +146,18 @@ impl PhaseClock {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn snapshot(id: &str, age: i64) -> ActivitySnapshot {
+    fn snapshot(
+        id: &str,
+        age: i64,
+    ) -> shellboy_tui::activity_model::ActivitySnapshot<
+        crate::shared::content_filter::ContentFilterFacts,
+    > {
         let wall = chrono::DateTime::parse_from_rfc3339("2026-10-31T10:00:00Z")
             .unwrap()
             .with_timezone(&chrono::Utc);
-        ActivitySnapshot {
+        shellboy_tui::activity_model::ActivitySnapshot::<
+            crate::shared::content_filter::ContentFilterFacts,
+        > {
             run_id: Some("r".into()),
             turn_id: Some("u".into()),
             attempt_id: Some(id.into()),
@@ -214,7 +221,9 @@ mod tests {
         view.receive_at("a", at);
         view.accept_at(
             1,
-            ActivitySnapshot {
+            shellboy_tui::activity_model::ActivitySnapshot::<
+                crate::shared::content_filter::ContentFilterFacts,
+            > {
                 phase: ActivityPhase::Completed,
                 ..Default::default()
             },
