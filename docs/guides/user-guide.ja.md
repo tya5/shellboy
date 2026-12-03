@@ -198,6 +198,29 @@ Windowsでは、ローカルNTFSへリダイレクトされたフォルダーや
 
 更新前に古いownerを停止し、データ保存先全体をバックアップしてください。新しい版の起動時、影響範囲を確認済みの移行では、影響を受けるテーブルの外部キーを検証します。影響範囲が不明な移行では全体を検証します。前回の終了が正常でなかった場合は、別途SQLiteの整合性検査が行われることがあります。移行専用のコマンドは不要です。記録済みの起動時間は [`shellboy startup --last 5`](cli-reference.md#standalone-commands) で確認できます。
 
+### 旧設定の Docs と指示を TOML から移す
+
+v0.23.0 で初めて起動した後、同じ owner に対して `shellboy config get` または owner 全体の
+`shellboy status` を実行し、`extra_instructions_move` と `docs_source_move` を確認します。
+Core は移行対象を owner の DB にコピーし、`config.toml` は書き換えません。
+`moved_remove_from_config` が出た場合は `config_path` のファイルから、対応する旧設定だけ
+（トップレベルの `extra_instructions` キー、または `[[docs.sources]]` の登録）を手動で削除します。
+[通知の状態とファイルの指定](https://github.com/tya5/shellboy/blob/95730e57a8ad8b1cdf5c1e4a1a70f0146b1c3b25/src/config/retired.rs#L55-L95)
+
+`changed_after_move` は現在の TOML の内容が無視されたことを示します。再起動では取り込まれません。
+指示の確認と変更には `shellboy layer list --global` と `layer`、登録フォルダーには
+`shellboy docs source list` と `docs source` を使います。`not_applied_*` の場合は該当する
+旧設定を残し、報告された問題を解消してから再起動して移行をやり直します。
+[移行結果の状態](https://github.com/tya5/shellboy/blob/95730e57a8ad8b1cdf5c1e4a1a70f0146b1c3b25/src/config/retired.rs#L55-L95)
+
+### owner の起動時にファイルとフォルダーを指定する
+
+指示ファイルの絶対パス（UTF-8）を `shellboy serve --instructions FILE` で、名前付き Docs
+フォルダーを `--docs-source NAME=PATH` で指定します。どちらも繰り返し指定でき、その owner
+プロセスのメモリにのみ保持される読み取り専用の宣言です。変更するにはフラグを変えて再起動します。
+新しい Turn は移行済みの旧指示の後、他のグローバルレイヤーの前に、起動時の指示を指定順で読みます。
+[起動時の宣言](https://github.com/tya5/shellboy/blob/c0b388251a2c58095d9312ee1925d99566c65fc6/src/app/launch.rs#L10-L36)・[指示の順序](https://github.com/tya5/shellboy/blob/c0b388251a2c58095d9312ee1925d99566c65fc6/src/control/layers.rs#L121-L144)
+
 新しいルートThreadのcwdは起動フォルダーです。保存済みThreadを開くと、そのThreadのcwdを使い、今回の起動フォルダーで上書きしません。`/cwd`、又はF8の「会話 | 詳細」で確認できます。
 
 ### 会話の形式を選ぶ
