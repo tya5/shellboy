@@ -777,6 +777,20 @@ impl<C: FixtureClient> Host for TestHost<C> {
             )
     }
 
+    async fn read_watch_facts(
+        _: crate::selected_history::Owner<'_, Self>,
+        _: &[shellboy_protocol::thread_reply::ThreadSummary],
+        _: UiLanguage,
+    ) -> crate::watch::WatchFacts<Self::Error> {
+        crate::watch::WatchFacts {
+            parents: Err(()),
+            shells: Err(()),
+            pending: Err(()),
+            turns: Err(()),
+            answers: Err(()),
+        }
+    }
+
     async fn read_activity(
         _: crate::selected_history::Owner<'_, Self>,
         _: &Self::Config,

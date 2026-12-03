@@ -663,6 +663,14 @@ impl Host for Native {
         reply.result.ok_or_else(invalid_response)
     }
 
+    async fn read_watch_facts(
+        owner: SelectedOwner<'_>,
+        rows: &[shellboy_protocol::thread_reply::ThreadSummary],
+        language: shellboy_protocol::startup::UiLanguage,
+    ) -> shellboy_tui::watch::WatchFacts<Self::Error> {
+        crate::tui_watch_read::read(&owner, rows, language).await
+    }
+
     async fn read_activity(
         owner: SelectedOwner<'_>,
         config: &Self::Config,
