@@ -93,7 +93,8 @@ async fn read_current(
         |_| None,
     )
     .await?;
-    let before_cursor = history_reader::before_cursor(thread, page.info.first, page.info.revision)?;
+    let before_cursor =
+        history_reader::before_cursor::<Native>(thread, page.info.first, page.info.revision)?;
     let read_revision = page.info.read_revision;
     let context_usage = reported_context_usage(details.context_usage.as_ref());
     if let Some(scope) = &mut tool_scope {
@@ -196,7 +197,7 @@ pub(super) async fn run(
             if let Some(revision)=tool_revision {
                 update(&updates,UiUpdate::ToolFacts {thread_id:thread.clone(),generation,revision,result:Err(error.to_string())}).await;
             }
-            load_failed(&updates,thread.clone(),generation,error.clone()).await;
+            load_failed::<Native>(&updates,thread.clone(),generation,error.clone()).await;
         }
         let _=sender.send(BackgroundResult::Refreshed {thread_id:thread,settled_submissions,receipts,progress:Some(result),epoch,generation:Some(generation)}).await;
     }=>{}}

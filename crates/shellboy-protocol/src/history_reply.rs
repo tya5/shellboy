@@ -6,6 +6,7 @@ use crate::{
     notification::NotificationDescriptor,
     record,
     sender::MessageSender,
+    states,
     states::{DeliveryStatus, HistoryItemUnavailableReason},
     wire_defaults::is_false,
 };
@@ -375,3 +376,17 @@ pub enum HistoryRecallResult {
     },
     End,
 }
+
+states!(HistoryNodeAvailability {
+    Available => "available", Tombstoned => "tombstoned", ThreadDeleted => "thread_deleted"
+});
+record!(HistoryNodeSelection {
+    read_sequence: u64, observed_at: String, items: Vec<HistoryNodeObservation>
+});
+record!(HistoryNodeObservation {
+    #[serde(skip_serializing_if = "Option::is_none")] excerpt: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")] excerpt_truncated: Option<bool>,
+    node_id: String, availability: HistoryNodeAvailability, source_revision: Option<i64>,
+    tools: Vec<HistoryWindowToolCall>, tools_truncated: bool,
+    #[serde(skip_serializing_if = "Option::is_none")] notice: Option<HistoryWindowNotice>
+});

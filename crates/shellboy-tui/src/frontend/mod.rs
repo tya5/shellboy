@@ -564,22 +564,22 @@ fn storage_error(error: crate::storage::StorageError) -> ApiError {
         error => crate::app::storage_error(error),
     }
 }
-async fn load_failed(
-    sender: &(impl UpdateTarget<ApiError, ContentFilterFacts> + ?Sized),
+async fn load_failed<H: Host>(
+    sender: &(impl UpdateTarget<H::Error, H::ContentFilterFacts> + ?Sized),
     thread_id: String,
     generation: u64,
-    error: ApiError,
+    error: H::Error,
 ) {
-    load_failed_at(sender, thread_id, generation, None, error).await;
+    load_failed_at::<H>(sender, thread_id, generation, None, error).await;
 }
-async fn load_failed_at(
-    sender: &(impl UpdateTarget<ApiError, ContentFilterFacts> + ?Sized),
+async fn load_failed_at<H: Host>(
+    sender: &(impl UpdateTarget<H::Error, H::ContentFilterFacts> + ?Sized),
     thread_id: String,
     generation: u64,
     view_revision: Option<u64>,
-    error: ApiError,
+    error: H::Error,
 ) {
-    if error.code == ErrorCode::CursorExpired {
+    if H::error_code(&error) == ErrorCode::CursorExpired {
         update(
             sender,
             UiUpdate::HistoryInvalidated {
@@ -603,8 +603,8 @@ async fn load_failed_at(
     .await;
 }
 
-async fn stream_commits(
-    updates: &(impl UpdateTarget<ApiError, ContentFilterFacts> + ?Sized),
+async fn stream_commits<E, F>(
+    updates: &(impl UpdateTarget<E, F> + ?Sized),
     thread: &str,
     generation: u64,
     mappings: Vec<(String, String)>,
@@ -1943,7 +1943,7 @@ pub(crate) async fn run_client(
                                 )
                                 .await
                                 {
-                                    Err(error) => load_failed(&sender, target, generation, error).await,
+                                    Err(error) => load_failed::<Native>(&sender, target, generation, error).await,
                                     Ok(()) => {
                                         if let Ok(_permit) = progress_slots.acquire_owned().await {
                                             let owner = crate::tui_host::SelectedOwner::new(&data_dir, &instance);
@@ -1962,7 +1962,7 @@ pub(crate) async fn run_client(
                                 }
                             },
                         ) {
-                            load_failed(
+                            load_failed::<Native>(
                                 &updates,
                                 thread_id,
                                 generation,
@@ -1995,11 +1995,11 @@ pub(crate) async fn run_client(
                                     .page(&reply, before_cursor, None)
                                     .await
                                 {
-                                    reply.failed(&sender, error).await;
+                                    reply.failed::<Native>(&sender, error).await;
                                 }
                             },
                         ) {
-                            load_failed(
+                            load_failed::<Native>(
                                 &updates,
                                 thread_id,
                                 generation,
@@ -2042,12 +2042,12 @@ pub(crate) async fn run_client(
                                 if let Err(error) =
                                     streaming::rebase(crate::tui_host::SelectedOwner::new(&data_dir, &instance), language, &sender, *request, render_width).await
                                 {
-                                    load_failed_at(&sender, target, generation, Some(revision), error)
+                                    load_failed_at::<Native>(&sender, target, generation, Some(revision), error)
                                         .await;
                                 }
                             },
                         ) {
-                            load_failed_at(
+                            load_failed_at::<Native>(
                                 &updates,
                                 rejected,
                                 generation,
@@ -2082,11 +2082,11 @@ pub(crate) async fn run_client(
                                     .rebase(&reply, anchor)
                                     .await
                                 {
-                                    reply.failed(&sender, error).await;
+                                    reply.failed::<Native>(&sender, error).await;
                                 }
                             },
                         ) {
-                            load_failed_at(
+                            load_failed_at::<Native>(
                                 &updates,
                                 thread_id,
                                 generation,
@@ -2130,11 +2130,11 @@ pub(crate) async fn run_client(
                                     .window(&reply, query)
                                     .await
                                 {
-                                    reply.failed(&sender, error).await;
+                                    reply.failed::<Native>(&sender, error).await;
                                 }
                             },
                         ) {
-                            load_failed_at(
+                            load_failed_at::<Native>(
                                 &updates,
                                 thread_id,
                                 generation,
@@ -2230,11 +2230,11 @@ pub(crate) async fn run_client(
                                     .await
                                 {
                                     Ok(node) => reply.deliver_node(&sender, node).await,
-                                    Err(error) => reply.failed(&sender, error).await,
+                                    Err(error) => reply.failed::<Native>(&sender, error).await,
                                 }
                             },
                         ) {
-                            load_failed_at(
+                            load_failed_at::<Native>(
                                 &updates,
                                 thread_id,
                                 generation,
@@ -3654,8 +3654,8 @@ async fn select_thread(
     }
     Ok(())
 }
-fn expired_history_cursor() -> ApiError {
-    ApiError::new(
+fn expired_history_cursor<H: Host>() -> H::Error {
+    H::error(
         ErrorCode::CursorExpired,
         "History selection changed; reload from the latest page",
     )

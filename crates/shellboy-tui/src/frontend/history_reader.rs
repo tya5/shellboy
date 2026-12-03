@@ -1,20 +1,18 @@
 //! Selected-history pages, positioned windows and node hydration from the
 //! native owner: one fenced window observation plus positioned display reads.
 use super::*;
-use crate::protocol::ApiError;
-use crate::protocol::{HistoryDisplayPosition, HistoryWindowArgs};
-use crate::shared::content_filter::ContentFilterFacts;
-use crate::tui_host::SelectedOwner;
+use shellboy_protocol::command_args::{HistoryDisplayPosition, HistoryWindowArgs};
 use shellboy_tui::queue_model::KnownSubmission;
 use shellboy_tui::queue_model::PendingMessages;
+use shellboy_tui::selected_history::Owner;
 use shellboy_tui::selected_history::SelectedWindow;
 use shellboy_tui::ui_update::ReceiptStatus;
 use shellboy_tui::ui_update::{DetailSourceFacts, DetailSourceSnapshot, UiUpdate};
 
-pub(super) struct HistoryReader<'a> {
-    owner: SelectedOwner<'a>,
+pub(super) struct HistoryReader<'a, H: Host> {
+    owner: Owner<'a, H>,
     language: UiLanguage,
-    updates: &'a dyn UpdateTarget<ApiError, ContentFilterFacts>,
+    updates: &'a dyn UpdateTarget<H::Error, H::ContentFilterFacts>,
     width: u16,
     known: Vec<KnownSubmission>,
 }
@@ -29,12 +27,12 @@ impl Reply {
             generation,
         }
     }
-    pub(super) async fn failed(
+    pub(super) async fn failed<H: Host>(
         &self,
-        updates: &dyn UpdateTarget<ApiError, ContentFilterFacts>,
-        error: ApiError,
+        updates: &dyn UpdateTarget<H::Error, H::ContentFilterFacts>,
+        error: H::Error,
     ) {
-        load_failed(updates, self.thread.clone(), self.generation, error).await;
+        load_failed::<H>(updates, self.thread.clone(), self.generation, error).await;
     }
 }
 pub(super) struct WindowReply {
@@ -48,12 +46,12 @@ impl WindowReply {
             view_revision,
         }
     }
-    pub(super) async fn failed(
+    pub(super) async fn failed<H: Host>(
         &self,
-        updates: &dyn UpdateTarget<ApiError, ContentFilterFacts>,
-        error: ApiError,
+        updates: &dyn UpdateTarget<H::Error, H::ContentFilterFacts>,
+        error: H::Error,
     ) {
-        load_failed_at(
+        load_failed_at::<H>(
             updates,
             self.target.thread.clone(),
             self.target.generation,
@@ -62,11 +60,7 @@ impl WindowReply {
         )
         .await;
     }
-    pub(super) async fn deliver_node(
-        &self,
-        updates: &dyn UpdateTarget<ApiError, ContentFilterFacts>,
-        node: UiNode,
-    ) {
+    pub(super) async fn deliver_node<E, F>(&self, updates: &dyn UpdateTarget<E, F>, node: UiNode) {
         update(
             updates,
             UiUpdate::NodeWindow {
@@ -78,9 +72,9 @@ impl WindowReply {
         )
         .await;
     }
-    async fn deliver(
+    async fn deliver<E, F>(
         &self,
-        updates: &dyn UpdateTarget<ApiError, ContentFilterFacts>,
+        updates: &dyn UpdateTarget<E, F>,
         page: Page,
         anchor: ViewAnchor,
     ) {
@@ -284,15 +278,28 @@ async fn project_page<H: Host>(
     })
 }
 
+// Client-local token; retain the legacy field order for existing continuations.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct HistoryBefore {
+    version: u32,
+    scope: String,
+    filter: String,
+    last_sort_key: String,
+    watermark: u64,
+    revision: u64,
+    encoding: Option<String>,
+}
+
 /// A client-local continuation for the page before `first` at `revision`.
-pub(super) fn before_cursor(
+pub(super) fn before_cursor<H: Host>(
     thread: &str,
     first: u64,
     revision: u64,
-) -> Result<Option<String>, ApiError> {
+) -> Result<Option<String>, H::Error> {
+    use base64::Engine;
     (first > 0)
         .then(|| {
-            PageCursor {
+            let cursor = HistoryBefore {
                 version: 1,
                 scope: "ui_history".into(),
                 filter: thread.into(),
@@ -300,33 +307,35 @@ pub(super) fn before_cursor(
                 watermark: 0,
                 revision,
                 encoding: None,
-            }
-            .encode()
+            };
+            serde_json::to_vec(&cursor)
+                .map(|bytes| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes))
+                .map_err(|_| H::error(ErrorCode::InvalidArgument, "cursor cannot be encoded"))
         })
         .transpose()
 }
 
-fn decode_before(thread: &str, token: &str) -> Result<(u64, u64), ApiError> {
+fn decode_before<H: Host>(thread: &str, token: &str) -> Result<(u64, u64), H::Error> {
     use base64::Engine;
     let cursor = base64::engine::general_purpose::URL_SAFE_NO_PAD
         .decode(token)
         .ok()
-        .and_then(|bytes| serde_json::from_slice::<PageCursor>(&bytes).ok())
+        .and_then(|bytes| serde_json::from_slice::<HistoryBefore>(&bytes).ok())
         .filter(|cursor| {
             cursor.version == 1 && cursor.scope == "ui_history" && cursor.filter == thread
         })
-        .ok_or_else(expired_history_cursor)?;
+        .ok_or_else(expired_history_cursor::<H>)?;
     let first = cursor
         .last_sort_key
         .parse::<u64>()
-        .map_err(|_| expired_history_cursor())?;
+        .map_err(|_| expired_history_cursor::<H>())?;
     Ok((first, cursor.revision))
 }
 
 /// The selected Thread no longer exists for this client view.
-fn unavailable(error: ApiError) -> ApiError {
-    if error.code == ErrorCode::ThreadNotFound {
-        ApiError::new(
+fn unavailable<H: Host>(error: H::Error) -> H::Error {
+    if H::error_code(&error) == ErrorCode::ThreadNotFound {
+        H::error(
             ErrorCode::TargetUnavailable,
             "The selected Thread is no longer available",
         )
@@ -335,15 +344,16 @@ fn unavailable(error: ApiError) -> ApiError {
     }
 }
 
-fn not_on_path(error: &ApiError) -> bool {
-    error.code == ErrorCode::CursorExpired && error.message == "node is not on the selected path"
+fn not_on_path<H: Host>(error: &H::Error) -> bool {
+    H::error_code(error) == ErrorCode::CursorExpired
+        && H::error_message(error) == "node is not on the selected path"
 }
 
-impl<'a> HistoryReader<'a> {
+impl<'a, H: Host> HistoryReader<'a, H> {
     pub(super) fn new(
-        owner: SelectedOwner<'a>,
+        owner: Owner<'a, H>,
         language: UiLanguage,
-        updates: &'a dyn UpdateTarget<ApiError, ContentFilterFacts>,
+        updates: &'a dyn UpdateTarget<H::Error, H::ContentFilterFacts>,
         width: u16,
     ) -> Self {
         Self {
@@ -365,7 +375,7 @@ impl<'a> HistoryReader<'a> {
         args: HistoryWindowArgs,
         expected_revision: Option<u64>,
         wanted: impl Fn(&shellboy_protocol::history_reply::HistorySnippet) -> Option<NodePosition>,
-    ) -> Result<Page, ApiError> {
+    ) -> Result<Page, H::Error> {
         read_page(
             self.language,
             &self.owner,
@@ -377,21 +387,21 @@ impl<'a> HistoryReader<'a> {
             wanted,
         )
         .await
-        .map_err(unavailable)
+        .map_err(unavailable::<H>)
     }
     pub(super) async fn saved(
-        owner: &SelectedOwner<'_>,
+        owner: &Owner<'_, H>,
         language: UiLanguage,
         width: u16,
         known: Vec<KnownSubmission>,
         draft: (String, u64),
         generation: u64,
         value: &Value,
-    ) -> Result<UiUpdate<ApiError, ContentFilterFacts>, ApiError> {
+    ) -> Result<UiUpdate<H::Error, H::ContentFilterFacts>, H::Error> {
         let (draft_id, revision) = draft;
         let thread = value["thread_id"]
             .as_str()
-            .ok_or_else(|| ApiError::new(ErrorCode::InvalidState, "Accepted input has no Thread"))?
+            .ok_or_else(|| H::error(ErrorCode::InvalidState, "Accepted input has no Thread"))?
             .to_owned();
         let page = read_page(
             language,
@@ -404,8 +414,8 @@ impl<'a> HistoryReader<'a> {
             |_| None,
         )
         .await
-        .map_err(unavailable)?;
-        let before_cursor = before_cursor(&thread, page.info.first, page.info.revision)?;
+        .map_err(unavailable::<H>)?;
+        let before_cursor = before_cursor::<H>(&thread, page.info.first, page.info.revision)?;
         let Page { nodes, info, .. } = page;
         let history = UiUpdate::History {
             thread_id: thread.clone(),
@@ -436,7 +446,7 @@ impl<'a> HistoryReader<'a> {
         &self,
         reply: &WindowReply,
         anchor: ViewAnchor,
-    ) -> Result<(), ApiError> {
+    ) -> Result<(), H::Error> {
         let thread = &reply.target.thread;
         let wanted_offset = anchor.char_offset;
         let anchored = match &anchor.node_id {
@@ -458,7 +468,7 @@ impl<'a> HistoryReader<'a> {
                     )
                     .await
                 {
-                    Err(error) if not_on_path(&error) => None,
+                    Err(error) if not_on_path::<H>(&error) => None,
                     result => Some(result?),
                 }
             }
@@ -501,7 +511,7 @@ impl<'a> HistoryReader<'a> {
         &self,
         reply: &WindowReply,
         request: WindowRequest,
-    ) -> Result<(), ApiError> {
+    ) -> Result<(), H::Error> {
         let WindowRequest {
             ordinal,
             position,
@@ -523,24 +533,24 @@ impl<'a> HistoryReader<'a> {
             .map_err(|error| {
                 // Past the end of an unchanged path: the ordinal is gone. Past
                 // the end of a changed path: the requested selection expired.
-                let unchanged = Native::history_error_revision(&error) == Some(expected_revision);
-                if error.code == ErrorCode::CursorExpired
-                    && error.message == "position is past the end of the selected path"
+                let unchanged = H::history_error_revision(&error) == Some(expected_revision);
+                if H::error_code(&error) == ErrorCode::CursorExpired
+                    && H::error_message(&error) == "position is past the end of the selected path"
                 {
                     if unchanged {
-                        ApiError::new(
+                        H::error(
                             ErrorCode::TargetUnavailable,
                             "Requested history ordinal is no longer selected",
                         )
                     } else {
-                        expired_history_cursor()
+                        expired_history_cursor::<H>()
                     }
                 } else {
                     error
                 }
             })?;
         let anchor = page.anchor.clone().ok_or_else(|| {
-            ApiError::new(
+            H::error(
                 ErrorCode::TargetUnavailable,
                 "Requested history ordinal is no longer selected",
             )
@@ -566,22 +576,24 @@ impl<'a> HistoryReader<'a> {
         reply: &Reply,
         before: Option<String>,
         anchor: Option<ViewAnchor>,
-    ) -> Result<(), ApiError> {
+    ) -> Result<(), H::Error> {
         let thread = &reply.thread;
         let append = before.is_some();
         let page = if let Some(token) = before {
-            let (first, revision) = match decode_before(thread, &token) {
+            let (first, revision) = match decode_before::<H>(thread, &token) {
                 Ok(cursor) => cursor,
                 // An unavailable Thread outranks a continuation it cannot own.
                 Err(expired) => {
                     self.owner
                         .window(window_args(thread, Anchor::Tail, 0, 0, Vec::new()))
                         .await
-                        .map_err(unavailable)?;
+                        .map_err(unavailable::<H>)?;
                     return Err(expired);
                 }
             };
-            let last = first.checked_sub(1).ok_or_else(expired_history_cursor)?;
+            let last = first
+                .checked_sub(1)
+                .ok_or_else(expired_history_cursor::<H>)?;
             self.page_at(
                 window_args(thread, Anchor::Ordinal(last), PAGE_NODES - 1, 0, Vec::new()),
                 Some(revision),
@@ -615,9 +627,9 @@ impl<'a> HistoryReader<'a> {
                     |_| None,
                 )
                 .await
-                .map_err(unavailable)
+                .map_err(unavailable::<H>)
                 {
-                    Err(error) if not_on_path(&error) => None,
+                    Err(error) if not_on_path::<H>(&error) => None,
                     result => Some(result?),
                 },
                 None => None,
@@ -634,7 +646,7 @@ impl<'a> HistoryReader<'a> {
                 }
             }
         };
-        let before_cursor = before_cursor(thread, page.info.first, page.info.revision)?;
+        let before_cursor = before_cursor::<H>(thread, page.info.first, page.info.revision)?;
         let received = received::read_native(&self.owner, &page, self.width, self.language).await?;
         let Page { nodes, info, .. } = page;
         let selection_revision = info.revision;
@@ -676,12 +688,12 @@ impl<'a> HistoryReader<'a> {
         &self,
         _thread_id: &str,
         node_ids: Vec<String>,
-    ) -> Result<DetailSourceSnapshot, ApiError> {
+    ) -> Result<DetailSourceSnapshot, H::Error> {
         if node_ids.is_empty()
             || node_ids.len() > 2
             || node_ids.iter().any(|id| id.is_empty() || id.len() > 256)
         {
-            return Err(ApiError::new(
+            return Err(H::error(
                 ErrorCode::InvalidArgument,
                 "Detail source requires one or two bounded node IDs",
             ));
@@ -698,24 +710,24 @@ impl<'a> HistoryReader<'a> {
                     Ok(display) => Some(display).filter(|display| {
                         !matches!(display.outline.node, Node::Reclaimed { .. } | Node::HiddenAdmission)
                     }),
-                    Err(error) if error.code == ErrorCode::TargetUnavailable => None,
+                    Err(error) if H::error_code(&error) == ErrorCode::TargetUnavailable => None,
                     Err(error) => return Err(error),
                 };
                 displays.push(display);
             }
-            use crate::protocol::{Command, HistoryNodeAvailability, HistoryNodeSelection, HistoryReadArgs};
+            use shellboy_protocol::{Command, command_args::HistoryReadArgs, history_reply::{HistoryNodeAvailability, HistoryNodeSelection}};
             let observation: HistoryNodeSelection = owner.call(Command::HistoryRead(HistoryReadArgs {
                 excerpt_chars: None,
                 node_ids: Some(node_ids.clone()), node_id: String::new(), display: None,
-                end_message_only: false, parts: false, limit_bytes: crate::protocol::MAX_BODY_BYTES,
+                end_message_only: false, parts: false, limit_bytes: shellboy_protocol::wire_defaults::MAX_BODY_BYTES,
                 cursor: None, encoding: "UTF-8".into(),
             })).await?;
             if !observation.items.iter().map(|item| &item.node_id).eq(node_ids.iter()) {
-                return Err(ApiError::new(ErrorCode::IoFailed, "Invalid exact node selection"));
+                return Err(H::error(ErrorCode::IoFailed, "Invalid exact node selection"));
             }
             let read_revision = observation.read_sequence;
             let observed_at = chrono::DateTime::parse_from_rfc3339(&observation.observed_at)
-                .map_err(|_| ApiError::new(ErrorCode::IoFailed, "Invalid detail observation time"))?
+                .map_err(|_| H::error(ErrorCode::IoFailed, "Invalid detail observation time"))?
                 .with_timezone(&chrono::Utc).format("%Y-%m-%d %H:%M:%S UTC").to_string();
             let rows = observation.items.into_iter().zip(displays).map(|(item, display)| {
                 let fields = item.tools.into_iter().map(|call| (
@@ -731,7 +743,7 @@ impl<'a> HistoryReader<'a> {
             }).collect::<Vec<_>>();
             let width=self.width;
             let language = self.language;
-            presentation_work(move || {
+            H::projection_work(move || {
                 use shellboy_tui::i18n::local;
                 let mut sources=Vec::with_capacity(rows.len());
                 for (node_id,row,(current,truncated)) in rows {
@@ -772,8 +784,8 @@ impl<'a> HistoryReader<'a> {
                     sources.push(DetailSourceFacts {node_id,kind:node.presentation.kind,fields:node.presentation.fields,
                         links:node.presentation.links,unavailable_reason:None});
                 }
-                Ok(DetailSourceSnapshot {read_revision,observed_at,sources})
-            }).await?
+                DetailSourceSnapshot {read_revision,observed_at,sources}
+            }).await
         }.await
     }
 
@@ -784,7 +796,7 @@ impl<'a> HistoryReader<'a> {
         node_id: String,
         offset: usize,
         viewed_thread: &str,
-    ) -> Result<UiNode, ApiError> {
+    ) -> Result<UiNode, H::Error> {
         async {
             let (display, observation) = self
                 .owner
@@ -796,12 +808,12 @@ impl<'a> HistoryReader<'a> {
                     },
                 )
                 .await
-                .map_err(unavailable)?;
+                .map_err(unavailable::<H>)?;
             let width = self.width;
             let language = self.language;
             let node =
-                presentation_work(move || display.into_ui_node(node_id, width, language)).await?;
-            let (mut node, read_sequence) = presentation_work(move || {
+                H::projection_work(move || display.into_ui_node(node_id, width, language)).await?;
+            let (mut node, read_sequence) = H::projection_work(move || {
                 let mut node = node;
                 shellboy_tui::history_observation::apply_observation(
                     std::slice::from_mut(&mut node),
@@ -811,7 +823,7 @@ impl<'a> HistoryReader<'a> {
                 (node, observation.read_sequence)
             })
             .await?;
-            streams::seal_nodes::<Native>(std::slice::from_mut(&mut node)).await?;
+            streams::seal_nodes::<H>(std::slice::from_mut(&mut node)).await?;
             stamp_source(&mut node, read_sequence);
             node.presentation.anchor_window = true;
             Ok(node)
