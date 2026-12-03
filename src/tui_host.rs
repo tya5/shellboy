@@ -520,7 +520,11 @@ impl Host for Native {
     }
 
     fn error(code: ErrorCode, message: &'static str) -> ApiError {
-        ApiError::new(code, message)
+        let error = ApiError::new(code, message);
+        if code == ErrorCode::CursorEncodingMismatch {
+            return error.hint("restart reading without the previous cursor");
+        }
+        error
     }
 
     fn config_slash(argument: &str) -> Result<ConfigSlashAction, String> {
@@ -1080,6 +1084,17 @@ mod error_policy_tests {
             rusqlite::Error::QueryReturnedNoRows,
         ));
         assert_eq!(error.code, crate::protocol::ErrorCode::SaveFailed);
+    }
+
+    #[test]
+    fn local_detail_cursor_mismatch_keeps_the_native_restart_hint() {
+        let error = Native::error(ErrorCode::CursorEncodingMismatch, "cursor encoding changed");
+        assert_eq!(error.code, ErrorCode::CursorEncodingMismatch);
+        assert_eq!(error.message, "cursor encoding changed");
+        assert_eq!(
+            error.hint.as_deref(),
+            Some("restart reading without the previous cursor")
+        );
     }
 
     #[test]
