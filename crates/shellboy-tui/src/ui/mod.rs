@@ -168,10 +168,9 @@ pub struct ManagementView {
 #[cfg(test)]
 use shellboy_tui::ui_update::ThreadDeletionReply;
 
-#[derive(Clone, Debug)]
 enum Confirmation {
     Watch(WatchActionTarget),
-    ThreadDeletion(thread_deletion::DeletionDialog),
+    ThreadDeletion(thread_deletion::DeletionDialog<crate::tui_host::Native>),
     /// One-key rewind (#246): the owner's dry-run facts, executed on Y.
     Rewind {
         args: ThreadRewindArgs,
