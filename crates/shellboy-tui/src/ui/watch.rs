@@ -6,10 +6,9 @@
 //! identities are explicitly uncertain unless a new completion transition was
 //! positively observed during this open Watch session.
 use super::live_work::{LiveWorkSnapshot, LiveWorkTarget};
-use crate::{
-    activity::ActivityPhase,
-    protocol::{RevisitSummary, ThreadSummary},
-};
+use crate::{activity::ActivityPhase, protocol::RevisitSummary};
+pub use shellboy_tui::thread_patch::WatchSummary;
+use shellboy_tui::thread_patch::{safe_watch_text as safe, watch_summary_bytes};
 use std::{
     collections::{BTreeMap, BTreeSet},
     time::{Duration, Instant},
@@ -411,14 +410,6 @@ struct WorkClocks {
     latest_output: Option<Duration>,
     observed_at: Instant,
 }
-fn safe(text: &str, chars: usize) -> String {
-    crate::presentation::sanitize_plain(&text.chars().take(chars).collect::<String>(), 0)
-        .0
-        .replace(['\n', '\r', '\t'], " ")
-        .chars()
-        .take(chars)
-        .collect()
-}
 impl WatchDetail {
     pub fn prepare(self) -> PreparedWatchDetail {
         self.prepare_in(UiLanguage::En)
@@ -580,46 +571,6 @@ impl PreparedWatchDetail {
         &self.facts
     }
 }
-#[derive(Clone, Debug)]
-pub struct WatchSummary {
-    pub thread_id: String,
-    pub title: String,
-    pub phase: ActivityPhase,
-    pub updated_at: String,
-    pub latest_run_id: Option<String>,
-    pub created_at: Option<String>,
-    /// The saved stop reason names an app exit/owner restart (never inferred).
-    pub interrupted: bool,
-}
-impl WatchSummary {
-    pub(super) fn retained_text_bytes(&self) -> usize {
-        [&self.thread_id, &self.title, &self.updated_at]
-            .into_iter()
-            .chain(self.latest_run_id.iter())
-            .chain(self.created_at.iter())
-            .map(String::capacity)
-            .sum()
-    }
-    /// Worker-only bounded text preparation. updated_at is cache freshness, not unread identity.
-    pub fn prepare(summary: &ThreadSummary) -> Self {
-        Self {
-            thread_id: summary.thread_id.clone(),
-            title: safe(&summary.title, 160),
-            phase: summary.activity,
-            updated_at: summary.updated_at.clone(),
-            latest_run_id: None,
-            created_at: summary.created_at.clone(),
-            interrupted: matches!(
-                summary.latest_run_stop_reason.as_deref(),
-                Some("previous_instance_interrupted" | "app_shutdown")
-            ),
-        }
-    }
-    pub fn with_run(mut self, run: Option<String>) -> Self {
-        self.latest_run_id = run;
-        self
-    }
-}
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 pub struct CompletionIdentity {
     pub run_id: String,
@@ -711,7 +662,7 @@ impl WatchState {
                 key.capacity()
                     + std::mem::size_of::<(String, Entry)>()
                     + 64
-                    + entry.summary.retained_text_bytes()
+                    + watch_summary_bytes(&entry.summary)
             })
             .sum()
     }
