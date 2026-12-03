@@ -2875,8 +2875,7 @@ async fn launch_inputs_are_read_only_and_disappear_on_restart() {
         let status = ok(root, &data, &["status", "--all"]).await;
         let run = status["items"].as_array().unwrap().iter()
             .find(|item| item["kind"] == "run" && item["thread_id"] == thread).unwrap();
-        assert_eq!(run["launch_instruction_warnings"]["count"], 1);
-        assert_eq!(run["launch_instruction_warnings"]["layer_list"], "shellboy layer list --global");
+        assert_eq!(run["instruction_warning_count"], 1);
         assert!(run.get("instruction_warnings").is_none());
         let (success, docs) = crate::docs_cli::docs(root, &data, &["source", "list"]).await;
         assert!(success, "{docs}");

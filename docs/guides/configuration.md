@@ -998,7 +998,8 @@ then exact-Thread layers. Prepared Turns
 keep their captured instructions across retries and continuations.
 
 An unreadable, missing, nonregular, oversized, or invalid-UTF-8 instruction file is
-skipped. Check `instruction_warnings` in `status` and `thread get`. Use `layer list`
+skipped. `status` reports `instruction_warning_count` per Run. `thread get` shows
+`instruction_warnings` for the latest Run. Use `layer list`
 for current declarations and source observations, `thread get` for captured file
 metadata, and `thread request` for recorded request evidence. Never put secrets
 in instructions sent to the provider.
