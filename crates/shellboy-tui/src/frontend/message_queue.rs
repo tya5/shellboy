@@ -59,7 +59,7 @@ async fn draft_records(
     thread_id: Option<String>,
     kind: crate::protocol::DraftListKind,
 ) -> Result<Vec<crate::protocol::DraftRecord>, ApiError> {
-    let page: crate::protocol::DraftListPage = compose_call(
+    let page: crate::protocol::DraftListPage = crate::tui_host::compose_call(
         owner,
         Command::DraftList(crate::protocol::DraftListArgs {
             thread_id,
@@ -81,7 +81,7 @@ pub(super) async fn exact_submission(
     generation: u64,
 ) -> Result<(String, UiUpdate<ApiError, ContentFilterFacts>), ApiError> {
     use crate::protocol::{DraftGetArgs, DraftRecord, DraftState};
-    let saved: DraftState = compose_call(
+    let saved: DraftState = crate::tui_host::compose_call(
         owner,
         Command::DraftGet(DraftGetArgs {
             thread_id: None,
@@ -165,7 +165,7 @@ pub(super) async fn restore_archive(
     owner: &crate::tui_host::SelectedOwner<'_>,
     id: String,
 ) -> Result<DraftSnapshot, ApiError> {
-    compose_call(
+    crate::tui_host::compose_call(
         owner,
         Command::DraftRestore(crate::protocol::DraftRestoreArgs { archive_id: id }),
         None,
@@ -794,7 +794,7 @@ mod retention_tests {
             tx.commit()?;
             Ok(())
         }).await.unwrap();
-        let first: DraftListPage = compose_call(
+        let first: DraftListPage = crate::tui_host::compose_call(
             &selected_owner(&control),
             Command::DraftList(DraftListArgs {
                 thread_id: Some("thread".into()),
@@ -866,7 +866,9 @@ mod retention_tests {
             cursor: None,
         };
         let native = selected_owner(&control);
-        let list = |args| compose_call::<DraftListPage>(&native, Command::DraftList(args), None);
+        let list = |args| {
+            crate::tui_host::compose_call::<DraftListPage>(&native, Command::DraftList(args), None)
+        };
         let first = list(request.clone()).await.unwrap();
         assert_eq!(first.limit, 1);
         assert_eq!(first.filters.thread_id.as_deref(), Some("thread"));
@@ -938,7 +940,7 @@ mod retention_tests {
             .await
             .unwrap();
         let native = selected_owner(&control);
-        let cancelled: crate::protocol::MessageCancelResult = crate::frontend::compose_call(
+        let cancelled: crate::protocol::MessageCancelResult = crate::tui_host::compose_call(
             &native,
             Command::MessageCancel(MessageCancelArgs {
                 message_ids: vec!["retention-message".into()],

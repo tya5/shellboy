@@ -3319,7 +3319,7 @@ async fn refused_native_send_restores_the_exact_frozen_draft() {
         cursor: 4,
         ..Default::default()
     };
-    let refused = super::compose_call::<serde_json::Value>(
+    let refused = crate::tui_host::compose_call::<serde_json::Value>(
         &super::selected_owner(&control),
         Command::DraftSubmit(Box::new(DraftSubmitArgs {
             thread_id: Some("thread".into()),
@@ -3342,7 +3342,7 @@ async fn refused_native_send_restores_the_exact_frozen_draft() {
     .unwrap_err();
     assert_eq!(refused.code, ErrorCode::OperationConflict);
     let native = super::selected_owner(&control);
-    let page: DraftListPage = super::compose_call(
+    let page: DraftListPage = crate::tui_host::compose_call(
         &native,
         Command::DraftList(DraftListArgs {
             thread_id: Some("thread".into()),

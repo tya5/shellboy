@@ -511,7 +511,7 @@ mod tests {
             "{}:accepted-before-save",
             control.store.operation_epoch.current()
         );
-        compose_call::<serde_json::Value>(
+        crate::tui_host::compose_call::<serde_json::Value>(
             &selected_owner(&control),
             Command::DraftSubmit(Box::new(DraftSubmitArgs {
                 thread_id: Some(thread.clone()),
@@ -547,7 +547,7 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(incoming.recv().await.is_none());
-        let state: DraftState = compose_call(
+        let state: DraftState = crate::tui_host::compose_call(
             &selected_owner(&control),
             Command::DraftGet(DraftGetArgs {
                 thread_id: Some(thread),

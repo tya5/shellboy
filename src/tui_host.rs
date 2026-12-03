@@ -135,6 +135,21 @@ pub(crate) fn context_threshold(
     Native::context_threshold(config, name, thread)
 }
 
+pub(crate) async fn compose_call<T: serde::de::DeserializeOwned>(
+    owner: &SelectedOwner<'_>,
+    command: Command,
+    operation: Option<String>,
+) -> Result<T, ApiError> {
+    let reply =
+        crate::ipc::call_selected_operation(owner.data_dir, owner.instance, command, operation)
+            .await?;
+    if let Some(error) = reply.error {
+        return Err(error);
+    }
+    let invalid = || ApiError::new(ErrorCode::ProtocolMismatch, "Invalid compose response");
+    serde_json::from_value(reply.result.ok_or_else(invalid)?).map_err(|_| invalid())
+}
+
 pub(crate) fn invalid_response() -> ApiError {
     shellboy_tui::selected_history::invalid_response::<Native>()
 }

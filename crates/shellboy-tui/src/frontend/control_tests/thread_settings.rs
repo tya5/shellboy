@@ -1,5 +1,4 @@
 use crate::{
-    frontend,
     protocol::{Command, ThreadGetArgs, ThreadSetArgs},
     ui::{UiState, actions},
 };
@@ -84,7 +83,7 @@ async fn external_settings_notify_after_commit_and_refresh_metadata_without_resu
         settings(Some("renamed"), None, None),
         settings(None, Some("next-model"), Some(cwd.to_string_lossy().into())),
     ] {
-        let changed: ThreadDetails = frontend::compose_call(
+        let changed: ThreadDetails = crate::tui_host::compose_call(
             &native,
             Command::ThreadSet(Box::new(args)),
             Some(control.store.operation_epoch.mint()),
