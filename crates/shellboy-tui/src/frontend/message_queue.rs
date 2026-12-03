@@ -27,11 +27,13 @@ pub(super) fn submission_snapshot(
             text: text.into(),
             cursor: text.len(),
             attachments: attachments.to_vec(),
-            edit: edit.map(|(thread, node)| crate::shared::draft::EditRequestTarget {
-                thread_id: thread.into(),
-                node_id: node.into(),
-                run_id: None,
-            }),
+            edit: edit.map(
+                |(thread, node)| shellboy_protocol::draft::EditRequestTarget {
+                    thread_id: thread.into(),
+                    node_id: node.into(),
+                    run_id: None,
+                },
+            ),
             ..Default::default()
         });
     if snapshot.draft_id != draft_id
@@ -475,7 +477,7 @@ mod tests {
         let first = DraftSnapshot {
             text: "first".into(),
             cursor: 5,
-            folds: vec![crate::shared::draft::PasteFold {
+            folds: vec![shellboy_protocol::draft::PasteFold {
                 id: 1,
                 start: 0,
                 end: 5,

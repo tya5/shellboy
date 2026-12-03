@@ -10,7 +10,7 @@ use crate::storage::StorageError;
 pub(crate) async fn apply_saved(
     control: &crate::control::Control,
     nodes: &mut [shellboy_tui::history_node::UiNode],
-    language: crate::shared::startup::UiLanguage,
+    language: shellboy_protocol::startup::UiLanguage,
 ) -> Result<(), crate::protocol::ApiError> {
     use rusqlite::OptionalExtension;
     let ids = nodes

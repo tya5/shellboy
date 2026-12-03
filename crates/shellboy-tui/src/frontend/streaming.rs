@@ -570,7 +570,7 @@ enum RebaseFailure {
     DifferentReasoning,
 }
 impl RebaseFailure {
-    fn message(self, language: crate::shared::startup::UiLanguage) -> &'static str {
+    fn message(self, language: shellboy_protocol::startup::UiLanguage) -> &'static str {
         use shellboy_tui::i18n::local;
         match self {
             Self::Unavailable => local!(
@@ -665,7 +665,7 @@ fn corresponding_offset(
 }
 pub(super) async fn rebase(
     owner: crate::tui_host::SelectedOwner<'_>,
-    language: crate::shared::startup::UiLanguage,
+    language: shellboy_protocol::startup::UiLanguage,
     updates: &dyn super::UpdateTarget<ApiError, ContentFilterFacts>,
     request: shellboy_tui::history_node::StreamRebase,
     width: u16,
@@ -697,17 +697,17 @@ pub(super) async fn rebase(
         Err(reason) => (
             0,
             match language {
-                crate::shared::startup::UiLanguage::Ja => {
+                shellboy_protocol::startup::UiLanguage::Ja => {
                     format!("{}。確定本文の先頭を表示しました", reason.message(language))
                 }
-                crate::shared::startup::UiLanguage::En => format!(
+                shellboy_protocol::startup::UiLanguage::En => format!(
                     "{}. Showing the beginning of the saved body",
                     reason.message(language)
                 ),
             },
         ),
     };
-    let anchor = crate::shared::draft::ViewAnchor {
+    let anchor = shellboy_protocol::draft::ViewAnchor {
         node_id: Some(node_id),
         char_offset: offset,
     };
@@ -749,7 +749,7 @@ mod anchor_tests {
     }
     #[test]
     fn rebase_failures_are_localized_without_inspecting_user_text() {
-        use crate::shared::startup::UiLanguage;
+        use shellboy_protocol::startup::UiLanguage;
         assert_eq!(
             RebaseFailure::DifferentBody.message(UiLanguage::Ja),
             "生成途中と確定本文が異なる"

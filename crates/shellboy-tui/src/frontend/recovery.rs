@@ -25,7 +25,7 @@ mod tests {
     fn apply(
         nodes: &mut [UiNode],
         evidence: Vec<Evidence>,
-        language: crate::shared::startup::UiLanguage,
+        language: shellboy_protocol::startup::UiLanguage,
     ) {
         let items = nodes
             .iter()
@@ -41,7 +41,7 @@ mod tests {
     async fn enrich_language(
         control: &Control,
         nodes: &mut [UiNode],
-        language: crate::shared::startup::UiLanguage,
+        language: shellboy_protocol::startup::UiLanguage,
     ) -> Result<(), crate::protocol::ApiError> {
         crate::tui_runner::window_facts::apply_saved(control, nodes, language).await
     }
@@ -106,7 +106,7 @@ mod tests {
         apply(
             &mut english_nodes,
             evidence.clone(),
-            crate::shared::startup::UiLanguage::En,
+            shellboy_protocol::startup::UiLanguage::En,
         );
         let english = &english_nodes[0].presentation;
         assert_eq!(
@@ -129,7 +129,7 @@ mod tests {
         apply(
             &mut english_nodes,
             long_evidence.clone(),
-            crate::shared::startup::UiLanguage::En,
+            shellboy_protocol::startup::UiLanguage::En,
         );
         assert!(
             english_nodes[0].presentation.blocks[0]
@@ -142,11 +142,15 @@ mod tests {
         apply(
             &mut unsourced,
             long_evidence,
-            crate::shared::startup::UiLanguage::En,
+            shellboy_protocol::startup::UiLanguage::En,
         );
         let shown = &unsourced[0].presentation.blocks[0].text;
         assert!(shown.ends_with('…') && !shown.contains("F6"), "{shown}");
-        apply(&mut nodes, evidence, crate::shared::startup::UiLanguage::Ja);
+        apply(
+            &mut nodes,
+            evidence,
+            shellboy_protocol::startup::UiLanguage::Ja,
+        );
         assert_eq!(nodes[0].text, text);
         let p = &nodes[0].presentation;
         assert_eq!(
@@ -224,7 +228,7 @@ mod tests {
         enrich_language(
             &control,
             &mut english_nodes,
-            crate::shared::startup::UiLanguage::En,
+            shellboy_protocol::startup::UiLanguage::En,
         )
         .await
         .unwrap();

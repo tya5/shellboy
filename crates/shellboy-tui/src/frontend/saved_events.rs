@@ -1,6 +1,5 @@
 //! Owner-wide saved Thread hints, owner marks and committed output entries; the
 //! selected-Thread preview wait carries live text instead.
-pub(super) use crate::tui_host::{wait_events as wait, wait_scoped_events as wait_scoped};
 use shellboy_protocol::event_reply::EventsWaitResult;
 
 /// Retire the old page ticket. Its normal first-page path supplies the bounded read.

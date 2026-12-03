@@ -97,7 +97,7 @@ pub(super) async fn complete(
 pub(super) async fn read(
     owner: &crate::tui_host::SelectedOwner<'_>,
     tickets: &Tickets,
-    language: crate::shared::startup::UiLanguage,
+    language: shellboy_protocol::startup::UiLanguage,
     progress_slots: std::sync::Arc<tokio::sync::Semaphore>,
     stop: tokio_util::sync::CancellationToken,
 ) -> Result<(Prepared, u64), ApiError> {
@@ -175,7 +175,7 @@ mod cancellation_tests {
             let stop=CancellationToken::new();
             let empty=Tickets::default();
             let empty_ready={
-                let mut pending=std::pin::pin!(read(&selected,&empty,crate::shared::startup::UiLanguage::En,slots.clone(),stop.clone()));
+                let mut pending=std::pin::pin!(read(&selected,&empty,shellboy_protocol::startup::UiLanguage::En,slots.clone(),stop.clone()));
                 matches!(pending.as_mut().poll(&mut Context::from_waker(Waker::noop())),Poll::Ready(Err(error)) if error.code==crate::protocol::ErrorCode::InvalidState)
             };
             let mut browser=shellboy_tui::browser_schedule::Browser::default();
@@ -184,7 +184,7 @@ mod cancellation_tests {
             descendants.observe(1,vec!["t".into()]).unwrap();
             let tickets=Tickets { browser:Some(browser.take(tokio::time::Instant::now()).unwrap()), descendants:Some(descendants.take(tokio::time::Instant::now()).unwrap()) };
             let (single_stays_pending,all_closed_ready)={
-                let mut pending=std::pin::pin!(read(&selected,&tickets,crate::shared::startup::UiLanguage::En,slots.clone(),stop));
+                let mut pending=std::pin::pin!(read(&selected,&tickets,shellboy_protocol::startup::UiLanguage::En,slots.clone(),stop));
                 assert!(pending.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending());
                 tickets.browser.as_ref().unwrap().stop.cancel();
                 let single=pending.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending();
@@ -237,7 +237,7 @@ mod cancellation_tests {
         let result = read(
             &selected,
             &tickets,
-            crate::shared::startup::UiLanguage::Ja,
+            shellboy_protocol::startup::UiLanguage::Ja,
             std::sync::Arc::new(Semaphore::new(1)),
             CancellationToken::new(),
         )

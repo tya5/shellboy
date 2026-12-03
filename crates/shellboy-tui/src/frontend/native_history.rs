@@ -20,7 +20,7 @@ mod tests {
             self,
             position: Option<super::super::NodePosition>,
             width: u16,
-            language: crate::shared::startup::UiLanguage,
+            language: shellboy_protocol::startup::UiLanguage,
         ) -> shellboy_tui::history_node::UiNode {
             use shellboy_tui::history_node::UiNode;
             if crate::history::is_legacy_admission_node(&self.id, &self.kind) {
@@ -295,7 +295,7 @@ mod tests {
         let dispatch = tokio::spawn(control.clone().serve(receiver));
         control.start().await.unwrap();
         let owner = SelectedOwner::new(&data_dir, &control.store.instance_id);
-        let language = crate::shared::startup::UiLanguage::En;
+        let language = shellboy_protocol::startup::UiLanguage::En;
         let saved_node = |id: &str| {
             let id = id.to_owned();
             data.db.call(move |db| {
@@ -433,7 +433,7 @@ mod tests {
         let dispatch = tokio::spawn(control.clone().serve(receiver));
         control.start().await.unwrap();
         let owner = SelectedOwner::new(&data_dir, &control.store.instance_id);
-        let language = crate::shared::startup::UiLanguage::En;
+        let language = shellboy_protocol::startup::UiLanguage::En;
         let window = owner
             .selected(
                 serde_json::from_value(json!({"thread_id":"t","excerpt_chars":0})).unwrap(),

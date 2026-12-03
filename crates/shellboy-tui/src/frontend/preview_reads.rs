@@ -1,5 +1,5 @@
 //! Untimed, bounded preview preparation in the existing frontend read workers.
-use crate::shared::startup::UiLanguage;
+use shellboy_protocol::startup::UiLanguage;
 use shellboy_tui::{
     history_items::Preview,
     selected_preview::{Source, tool_preview},

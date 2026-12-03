@@ -1,11 +1,14 @@
 //! Bounded frontend deletion observations; Core remains the mutation authority.
 use super::*;
-use crate::shared::startup::UiLanguage;
-use futures_util::FutureExt;
+use shellboy_protocol::startup::UiLanguage;
 #[cfg(test)]
 use shellboy_tui::ui_action::UiAction;
 #[cfg(test)]
 use shellboy_tui::ui_update::UiUpdate;
+use std::{
+    future::{Future, poll_fn},
+    panic::{AssertUnwindSafe, catch_unwind},
+};
 
 /// Keep request ownership intact if the operation future panics. The existing
 /// worker still delivers a terminal reply and releases its admission permit;
@@ -14,9 +17,12 @@ pub(super) async fn guard<T>(
     work: impl std::future::Future<Output = Result<T, ApiError>>,
     language: UiLanguage,
 ) -> Result<T, ApiError> {
-    std::panic::AssertUnwindSafe(work)
-        .catch_unwind()
-        .await
+    tokio::pin!(work);
+    poll_fn(|cx| match catch_unwind(AssertUnwindSafe(|| work.as_mut().poll(cx))) {
+        Ok(poll) => poll.map(Ok),
+        Err(panic) => std::task::Poll::Ready(Err(panic)),
+    })
+    .await
         .unwrap_or_else(|_| {
             let message = match language {
                 UiLanguage::En => "Deletion stopped unexpectedly. The outcome is unknown. Refresh the list and review the deletion impact before trying again.",

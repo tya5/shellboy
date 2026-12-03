@@ -1107,7 +1107,7 @@ mod tests {
             &json!({"other":true}),
             "/missing",
             shellboy_tui::ui_action::ManagementFollow::Inspect,
-            crate::shared::startup::UiLanguage::En,
+            shellboy_protocol::startup::UiLanguage::En,
         )
         .unwrap_err();
         assert!(english.message.contains("No reference target"), "{english}");
@@ -1427,8 +1427,8 @@ mod opaque_filter_string_tests {
         let source = serde_json::json!({"recovery_hint":hint});
         let expected = format!("/diagnostic={}", serde_json::json!(raw));
         for language in [
-            crate::shared::startup::UiLanguage::En,
-            crate::shared::startup::UiLanguage::Ja,
+            shellboy_protocol::startup::UiLanguage::En,
+            shellboy_protocol::startup::UiLanguage::Ja,
         ] {
             let report = report_in(language, source.clone(), 1024 * 1024);
             assert!(

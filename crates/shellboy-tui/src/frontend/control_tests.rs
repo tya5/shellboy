@@ -1,7 +1,7 @@
 use crate::client_operation::ClientOperation;
 use crate::protocol::ApiError;
 use crate::shared::content_filter::ContentFilterFacts;
-use crate::shared::draft::{DraftSnapshot, ViewAnchor};
+use shellboy_protocol::draft::{DraftSnapshot, ViewAnchor};
 use shellboy_tui::management_state::ManagementContext;
 use shellboy_tui::ui_action::UiAction;
 use shellboy_tui::ui_update::ReceiptStatus;
@@ -373,7 +373,7 @@ async fn watch_detail_composes_saved_owner_facts_over_ipc() {
     });
     let client =
         crate::tui_host::SelectedOwner::new(&owner.loaded.data_dir, &control.store.instance_id);
-    let language = crate::shared::startup::UiLanguage::En;
+    let language = shellboy_protocol::startup::UiLanguage::En;
     let mut browser = shellboy_tui::browser_schedule::Browser::default();
     browser
         .observe_view(
@@ -542,7 +542,7 @@ async fn running_composes_typed_wait_targets_without_the_shell_bundle() {
     };
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-    use crate::shared::startup::UiLanguage::Ja;
+    use shellboy_protocol::startup::UiLanguage::Ja;
     use shellboy_tui::live_work_model::{LiveWorkTarget, WaitTarget};
 
     let (_root, owner, control) = unbound_fixture("ja").await;
@@ -1706,8 +1706,8 @@ async fn slash_queue_rejection_and_domain_error_recover_input_but_success_releas
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn send_preparation_failure_keeps_newer_input_and_the_original_snapshot() {
-    use crate::shared::draft::UiAttachment;
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+    use shellboy_protocol::draft::UiAttachment;
     use shellboy_tui::ui::UiState;
     let (root, owner, control, server) = fixture().await;
     let (sender, receiver) =
@@ -2817,7 +2817,7 @@ async fn native_display_header_keeps_typed_title_omission_and_default_contract()
     assert_eq!(
         shellboy_tui::display_header::project(
             bounded.clone(),
-            crate::shared::startup::UiLanguage::En
+            shellboy_protocol::startup::UiLanguage::En
         )
         .title,
         "Untitled (original text is outside the captured range)"
@@ -3172,7 +3172,7 @@ async fn external_refresh_failure_keeps_exact_accepted_result_and_reports_failur
     let first = inspection_external::request_identity("thread:a", &"same request", 1).unwrap();
     let mut slot = None;
     let (reply, report) = super::prepare_external(
-        crate::shared::startup::UiLanguage::Ja,
+        shellboy_protocol::startup::UiLanguage::Ja,
         Ok(serde_json::json!({"ok":true,"fact":"original"})),
         65536,
         Some((first.clone(), kind, None)),
@@ -3194,7 +3194,7 @@ async fn external_refresh_failure_keeps_exact_accepted_result_and_reports_failur
     let second = inspection_external::request_identity("thread:a", &"same request", 2).unwrap();
     let previous = inspection_external::retained_result(&slot, &second, kind).unwrap();
     let (reply, report) = super::prepare_external(
-        crate::shared::startup::UiLanguage::Ja,
+        shellboy_protocol::startup::UiLanguage::Ja,
         Ok(serde_json::json!({"ok":false,"error":"failed"})),
         65536,
         Some((second.clone(), kind, Some(previous))),
@@ -3221,7 +3221,7 @@ async fn external_refresh_failure_keeps_exact_accepted_result_and_reports_failur
     assert_eq!(notice.captured_at, Some(captured_at));
     assert!(
         notice
-            .text_in(crate::shared::startup::UiLanguage::Ja)
+            .text_in(shellboy_protocol::startup::UiLanguage::Ja)
             .contains("再取得に失敗")
     );
     let other = inspection_external::request_identity("thread:b", &"same request", 3).unwrap();

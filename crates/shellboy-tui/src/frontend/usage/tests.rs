@@ -22,7 +22,7 @@ async fn enrich(control: &Control, nodes: &mut [UiNode]) -> Result<(), crate::pr
     crate::tui_runner::window_facts::apply_saved(
         control,
         nodes,
-        crate::shared::startup::UiLanguage::Ja,
+        shellboy_protocol::startup::UiLanguage::Ja,
     )
     .await
 }
@@ -143,7 +143,7 @@ async fn history_usage_is_bound_to_exact_adopted_attempt_and_keeps_saved_json_un
     assert_eq!(field(&nodes[1], FIELD), Some("0"));
     assert_eq!(field(&nodes[2], FIELD), Some("未報告"));
     assert_eq!(field(&nodes[3], FIELD), Some("未報告"));
-    use crate::shared::startup::UiLanguage::En;
+    use shellboy_protocol::startup::UiLanguage::En;
     assert_eq!(
         shellboy_tui::presentation::fields::attempt_label(FIELD, En),
         Some("Cached input tokens (provider-reported)")
@@ -307,7 +307,7 @@ async fn details_show_request_bytes_beside_reported_tokens_in_both_languages() {
     let other = bytes.get(Category::Other);
     for (language, expected) in [
         (
-            crate::shared::startup::UiLanguage::Ja,
+            shellboy_protocol::startup::UiLanguage::Ja,
             vec![
                 format!(
                     "入力のバイト数（UTF-8）: 合計 {} / 利用者 {user} / ツール結果 {tool} / その他 {other}",
@@ -318,7 +318,7 @@ async fn details_show_request_bytes_beside_reported_tokens_in_both_languages() {
             ],
         ),
         (
-            crate::shared::startup::UiLanguage::En,
+            shellboy_protocol::startup::UiLanguage::En,
             vec![
                 format!(
                     "Input bytes (UTF-8): Total {} / User {user} / Tool results {tool} / Other {other}",
@@ -344,8 +344,8 @@ async fn details_show_request_bytes_beside_reported_tokens_in_both_languages() {
         let mut ui = UiState::<crate::tui_terminal::Native>::new(&config, root.path().into());
         let screen = render_details(&mut ui, vec![nodes[1].clone()]);
         let unknown = match language {
-            crate::shared::startup::UiLanguage::Ja => "入力のバイト数（UTF-8）: 未記録",
-            crate::shared::startup::UiLanguage::En => "Input bytes (UTF-8): Not recorded",
+            shellboy_protocol::startup::UiLanguage::Ja => "入力のバイト数（UTF-8）: 未記録",
+            shellboy_protocol::startup::UiLanguage::En => "Input bytes (UTF-8): Not recorded",
         };
         assert!(compact(&screen).contains(&compact(unknown)), "{screen}");
     }

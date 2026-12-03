@@ -4,10 +4,10 @@ use crate::frontend::ClipboardFuture;
 use crate::frontend::{ClipboardBackend, activity, wait_for_shutdown_updates_localized};
 use crate::protocol::ApiError;
 use crate::shared::content_filter::ContentFilterFacts;
-use crate::shared::draft::{DraftSnapshot, UiAttachment, ViewAnchor};
 #[cfg(test)]
 use crate::{control::Control, tui_host::selected_owner};
 use admission::{spawn_read, spawn_work};
+use shellboy_protocol::draft::{DraftSnapshot, UiAttachment, ViewAnchor};
 use shellboy_tui::admission;
 use shellboy_tui::history_items::ItemKey;
 use shellboy_tui::history_node::UiNode;
@@ -81,8 +81,8 @@ use shellboy_tui::{
 mod watch_read;
 mod window_facts;
 
-use crate::shared::startup::UiLanguage;
 use crate::tui_client_operations as client_operations;
+use shellboy_protocol::startup::UiLanguage;
 use shellboy_tui::i18n;
 use shellboy_tui::ui_diagnostics;
 #[cfg(test)]
@@ -290,7 +290,7 @@ enum BackgroundResult {
     },
     DraftSaved {
         thread_id: String,
-        restored: Option<(String, crate::shared::draft::RestoredSource)>,
+        restored: Option<(String, shellboy_protocol::draft::RestoredSource)>,
         stamp: (String, u64, usize),
         anchor: ViewAnchor,
         follow: bool,
@@ -369,7 +369,7 @@ struct EditableRequest {
     attachments: Vec<UiAttachment>,
     run_id: Option<String>,
 }
-fn command_title(command: &Command, language: crate::shared::startup::UiLanguage) -> String {
+fn command_title(command: &Command, language: shellboy_protocol::startup::UiLanguage) -> String {
     crate::shared::operations::OperationId::from_owner_command(command)
         .map(|id| crate::tui_catalogue_text::catalogue_label(id, language))
         .unwrap_or_else(|| "Owner shutdown".to_owned())
@@ -745,7 +745,7 @@ pub(crate) async fn run_client(
     let mut pending_index: Option<u64> = None;
     let mut pending_deletion: Option<u64> = None;
     let cancel = CancellationToken::new();
-    let mut saved_events = Some(Box::pin(saved_events::wait(
+    let mut saved_events = Some(Box::pin(shellboy_tui::selected_events::wait::<Native>(
         event_directory,
         event_instance,
         None,
@@ -916,7 +916,7 @@ pub(crate) async fn run_client(
         if preview_scope != selected_preview {
             preview_scope = selected_preview;
             preview_events = preview_scope.as_ref().map(|(thread, _)| {
-                Box::pin(saved_events::wait_scoped(
+                Box::pin(shellboy_tui::selected_events::wait_scoped::<Native>(
                     event_directory,
                     event_instance,
                     None,
@@ -1053,7 +1053,7 @@ pub(crate) async fn run_client(
                         match result {
                             Ok(()) => {
                                 if saved_events.is_none() {
-                                    saved_events = Some(Box::pin(saved_events::wait(event_directory, event_instance, None, false)));
+                                    saved_events = Some(Box::pin(shellboy_tui::selected_events::wait::<Native>(event_directory, event_instance, None, false)));
                                     preview_scope = None;
                                     preview_events = None;
                                 }
@@ -1792,7 +1792,7 @@ pub(crate) async fn run_client(
                                             draft_id,
                                             revision,
                                             expected_revision,
-                                            source: crate::shared::draft::RestoredSource { message_id: source.message_id, selection_revision: source.selection_revision },
+                                            source: shellboy_protocol::draft::RestoredSource { message_id: source.message_id, selection_revision: source.selection_revision },
                                             text: source.text,
                                             attachments: source.attachments,
                                         },
@@ -3158,7 +3158,7 @@ pub(crate) async fn run_client(
                                 dirty_threads.insert(thread_id);
                             }
                         }
-                        saved_events = Some(Box::pin(saved_events::wait(event_directory, event_instance, Some(page.change_cursor), page.more)));
+                        saved_events = Some(Box::pin(shellboy_tui::selected_events::wait::<Native>(event_directory, event_instance, Some(page.change_cursor), page.more)));
                     }
                     Err(error) => {
                         saved_events = None;
@@ -3221,7 +3221,7 @@ pub(crate) async fn run_client(
                                 streams.observe_answer(thread, &live.attempt_id, &delta.text, false, &source);
                             }
                         }
-                        preview_events = Some(Box::pin(saved_events::wait_scoped(event_directory, event_instance, Some(page.change_cursor), page.more, Some(thread.clone()))));
+                        preview_events = Some(Box::pin(shellboy_tui::selected_events::wait_scoped::<Native>(event_directory, event_instance, Some(page.change_cursor), page.more, Some(thread.clone()))));
                     }
                     Err(error) => {
                         preview_events = None;
@@ -3649,13 +3649,13 @@ impl NodePosition {
 }
 fn image_acquisition_error(
     mut error: ApiError,
-    language: crate::shared::startup::UiLanguage,
+    language: shellboy_protocol::startup::UiLanguage,
 ) -> ApiError {
     error.message.push_str(match language {
-        crate::shared::startup::UiLanguage::Ja => {
+        shellboy_protocol::startup::UiLanguage::Ja => {
             "。画像ファイルがあれば /attach パス で下書きに添付できます"
         }
-        crate::shared::startup::UiLanguage::En => {
+        shellboy_protocol::startup::UiLanguage::En => {
             ". If you have an image file, use /attach PATH to attach it to the draft"
         }
     });
@@ -3824,7 +3824,7 @@ mod image_guidance_tests {
     use super::*;
     #[test]
     fn image_failure_preserves_facts_and_offers_file_attachment_without_claiming_acquisition() {
-        use crate::shared::startup::UiLanguage;
+        use shellboy_protocol::startup::UiLanguage;
         let mut error = ApiError::new(
             ErrorCode::InvalidState,
             "画像ファイルがあれば /attach パス で下書きに添付できます",
