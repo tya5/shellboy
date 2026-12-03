@@ -45,6 +45,8 @@ pub mod plain_text {
     pub use shellboy_protocol::plain_text::{MAX_METADATA_BYTES, PresentationLink, sanitize_plain};
 }
 pub mod presentation {
+    #[cfg(test)]
+    pub(crate) use shellboy_tui::presentation::project_display;
     pub use shellboy_tui::presentation::{
         BlockKind, EventClass, MAX_METADATA_BYTES, MarkdownKind, MarkdownToken, NodePresentation,
         OutputStream, PresentationBlock, PresentationField, PresentationKind, PresentationLink,
@@ -55,7 +57,7 @@ pub mod presentation {
     };
     pub(crate) use shellboy_tui::presentation::{
         CONTEXT_TRIM_TITLE, MAX_FIELDS, expand_tabs, localized_value, markdown_code_blocks,
-        project_display, project_stream_window,
+        project_stream_window,
     };
     pub(crate) mod fields {
         pub(crate) use crate::tui_attempt_fields::attempt_value;

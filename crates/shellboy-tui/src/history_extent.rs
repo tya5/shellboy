@@ -1,7 +1,9 @@
 //! Assemble bounded, positioned History pages before handing them to layout.
+use crate::history_node::UiNode;
 use shellboy_protocol::history_display::{
     HistoryDisplayOutline, HistoryDisplayPage, HistoryDisplayRange,
 };
+use shellboy_protocol::startup::UiLanguage;
 use shellboy_protocol::wire_defaults::MAX_BODY_BYTES;
 
 pub const PAGE_BYTES: usize = 8 * 1024;
@@ -106,6 +108,79 @@ pub fn validate_outline(
         return Err(InvalidExtent);
     }
     Ok(())
+}
+
+impl DisplayExtent {
+    pub fn project(&self) -> crate::presentation::NodePresentation {
+        let mut projection = crate::presentation::project_display(
+            &self.kind,
+            &self.text,
+            self.range.start as usize,
+            &self.outline,
+        );
+        projection.output_limited = self.output_limited;
+        projection
+    }
+
+    /// Client layout of one verified extent; only width and language are local.
+    pub fn into_ui_node(self, node_id: String, width: u16, language: UiLanguage) -> UiNode {
+        use shellboy_protocol::history_display::HistoryDisplayNode as Node;
+        if matches!(self.outline.node, Node::HiddenAdmission) {
+            return UiNode {
+                node_id,
+                role: "context".into(),
+                ..Default::default()
+            };
+        }
+        let reasoning_ranges = self
+            .reasoning
+            .iter()
+            .map(|range| (range.start as usize, range.end as usize))
+            .collect();
+        let base_char_offset = self.range.start as usize;
+        let total_chars = self.total_chars as usize;
+        if matches!(self.outline.node, Node::Received) {
+            return crate::received_projection::project(
+                &self.kind,
+                UiNode {
+                    node_id,
+                    text: self.text,
+                    base_char_offset,
+                    total_chars,
+                    reasoning_ranges,
+                    ..Default::default()
+                },
+                width,
+                false,
+                self.received_recovery_wait,
+                language,
+            );
+        }
+        let mut presentation = self.project();
+        crate::presentation::render_markdown(&mut presentation, width.max(1));
+        UiNode {
+            presentation,
+            node_id,
+            role: node_role(&self.kind).into(),
+            text: self.text,
+            base_char_offset,
+            total_chars,
+            reasoning_ranges,
+        }
+    }
+}
+
+pub fn node_role(kind: &str) -> &'static str {
+    match kind {
+        "user" | "user_message" | "message" => "user",
+        "tool_result" => "tool",
+        "event" => "shellboy",
+        // The model's saved context line (#183); not a transcript row.
+        "context" => "context",
+        "summary" | "compact_summary" => "summary",
+        "spill" => "spill",
+        _ => "assistant",
+    }
 }
 
 #[cfg(test)]
