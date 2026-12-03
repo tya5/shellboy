@@ -2117,7 +2117,7 @@ async fn run_client(
                     UiAction::RefreshTools {
                         thread_id,generation,revision,view_revision,nodes,
                     } => {
-                        match selection.observe_tools(&thread_id,generation,ToolObservation {revision,view_revision,nodes}) {
+                        match selection::observe_tools(&mut selection, &thread_id,generation,ToolObservation {revision,view_revision,nodes}) {
                             Ok(true)=>{dirty_threads.insert(thread_id);},
                             Ok(false)=>{},
                             Err(error)=>update(&updates,UiUpdate::ToolFacts {thread_id,generation,revision,result:Err(error.to_string())}).await,
@@ -2911,8 +2911,7 @@ async fn run_client(
                     refreshing.remove(&thread_id);
                     native_page::retire_submissions(&mut known_submissions, &settled_submissions);
                     if let (Some(result), Some(generation)) = (progress, generation) {
-                        selection
-                            .publish_activity(&updates, thread_id.clone(), generation, epoch, result)
+                        selection::publish_activity(&mut selection, &updates, thread_id.clone(), generation, epoch, result)
                             .await;
                     }
                     match receipts {
@@ -2955,7 +2954,7 @@ async fn run_client(
                     generation,
                     pause_notification_epoch,
                 }) => {
-                    selection.handle_initial_activity(&updates, &mut dirty_threads, (thread_id, generation, epoch, pause_notification_epoch), result).await;
+                    selection::handle_initial_activity(&mut selection, &updates, &mut dirty_threads, (thread_id, generation, epoch, pause_notification_epoch), result).await;
                 }
                 Some(BackgroundResult::SendStarted { thread, submission }) => {
                     if !actions.is_closing() {

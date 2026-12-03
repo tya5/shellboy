@@ -27,6 +27,7 @@ pub mod selected_events;
 pub mod selected_history;
 pub mod selected_lineage;
 pub mod selected_preview;
+pub mod selection;
 #[path = "ui/terminal_guard.rs"]
 pub mod terminal_guard;
 #[path = "ui/terminal_input.rs"]
