@@ -35,7 +35,6 @@ use crate::tui_host::presentation_work;
 mod input_history;
 use crate::control::db::thread_lineage as lineage;
 pub(crate) use shellboy_tui::inspection_external;
-mod lineage_observer;
 use shellboy_tui::live_output;
 mod live_work;
 mod message_metadata;
@@ -800,7 +799,7 @@ pub(crate) async fn run_client(
     let mut known_submissions: HashMap<String, Vec<shellboy_tui::queue_model::KnownSubmission>> =
         HashMap::new();
     let mut browser = browser::Browser::default();
-    let mut descendants = lineage_observer::Observer::default();
+    let mut descendants = shellboy_tui::lineage_observer::Observer::default();
     let mut view_read_next: Option<tokio::time::Instant> = None;
     let mut refreshing: HashSet<String> = HashSet::new();
     let compose_disconnected = Arc::new(AtomicBool::new(false));
@@ -1917,7 +1916,7 @@ pub(crate) async fn run_client(
                         if let Err(error)=browser.observe_view(generation,filter,selected,visible,mode,descendant_root,detail_ids,detail_parent_ids) {update(&updates,UiUpdate::BrowserPatchFailed {generation,error:error.to_string()}).await;}
                     },
                     UiAction::ObserveDescendants {generation,roots}=>{
-                        if let Err(error)=descendants.observe(generation,roots) {update(&updates,UiUpdate::Descendants {generation,read_sequence:message_queue::read_revision(),counts:Vec::new(),error:Some(error.to_string())}).await;}
+                        if let Err((code,message))=descendants.observe(generation,roots) {update(&updates,UiUpdate::Descendants {generation,read_sequence:message_queue::read_revision(),counts:Vec::new(),error:Some(ApiError::new(code,message).to_string())}).await;}
                     },
                     UiAction::LoadThreads {cursor,filter,generation,mode,archived,descendant_root,..}=>{
                         let page_stop=match browser.begin_page_view(generation,filter.clone(),mode,descendant_root.clone()) {
