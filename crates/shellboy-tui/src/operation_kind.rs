@@ -157,6 +157,7 @@ pub enum FieldKind {
 pub struct FieldSeed {
     pub name: &'static str,
     pub label: &'static str,
+    pub english_label: &'static str,
     pub value: String,
     pub kind: FieldKind,
 }
@@ -170,6 +171,7 @@ impl FieldSeed {
         Self {
             name,
             label,
+            english_label: label,
             value: value.into(),
             kind,
         }

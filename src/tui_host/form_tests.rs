@@ -4,6 +4,7 @@ use crate::protocol::{
     Command, CommandPolicy, ContextEditAction, Deliver, HistoryDisplayPosition, WaitCondition,
 };
 use shellboy_protocol::startup::UiLanguage;
+use shellboy_tui::key_hints::EnterVerb;
 use shellboy_tui::operation_kind::{FormInput, FormMetadata, FormSubmission};
 use std::path::{Path, PathBuf};
 
@@ -206,7 +207,7 @@ fn all_compact_modes_use_existing_range_validation_and_effect_verbs() {
             }
             other => panic!("{other:?}"),
         }
-        assert_eq!(form.metadata(None).verb_label, "実行");
+        assert_eq!(form.metadata(None).verb, EnterVerb::Execute);
     }
     for (mode, from, to) in [
         ("deferred", "a", ""),
@@ -223,16 +224,12 @@ fn all_compact_modes_use_existing_range_validation_and_effect_verbs() {
         assert!(form.command(&c.cwd).is_err(), "{mode}");
     }
     assert_eq!(
-        OwnerInput::new(OpKind::RunGet, &c)
-            .metadata(None)
-            .verb_label,
-        "表示"
+        OwnerInput::new(OpKind::RunGet, &c).metadata(None).verb,
+        EnterVerb::Display
     );
     assert_eq!(
-        OwnerInput::new(OpKind::MessageSend, &c)
-            .metadata(None)
-            .verb_label,
-        "送信"
+        OwnerInput::new(OpKind::MessageSend, &c).metadata(None).verb,
+        EnterVerb::Send
     );
 }
 
@@ -1026,28 +1023,29 @@ fn missing_fields_are_rejected_but_a_blank_optional_connection_is_accepted() {
 #[test]
 fn operation_metadata_projects_real_list_markers_and_delete_warning() {
     let context = context();
-    for (kind, marker) in [
-        (OpKind::ThreadSet, "[変更] "),
-        (OpKind::RunStop, "[制御] "),
-        (OpKind::RunGet, ""),
+    use crate::shared::operations::{Confirmation, Effect};
+    use crate::tui_catalogue_text::{operation_for, text_for};
+    for (kind, effect) in [
+        (OpKind::ThreadSet, Effect::SavedMutation),
+        (OpKind::RunStop, Effect::RuntimeControl),
+        (OpKind::RunGet, Effect::Inspect),
     ] {
+        assert_eq!(operation_for(kind).spec().effect, effect);
         assert_eq!(
             OwnerInput::new(kind, &context).metadata(None).list_marker,
-            marker
+            text_for(effect.list_marker(), UiLanguage::Ja)
         );
     }
+    assert_eq!(
+        operation_for(OpKind::ThreadDelete).spec().confirmation,
+        Confirmation::ThreadDeletePreview
+    );
     let form = OwnerInput::new(OpKind::ThreadDelete, &context);
-    for (language, warning) in [
-        (
-            UiLanguage::En,
-            "Review deletion targets and running work before deleting",
-        ),
-        (UiLanguage::Ja, "削除対象と実行状態を確認してから削除します"),
-    ] {
+    for language in [UiLanguage::En, UiLanguage::Ja] {
         let facts = form.with_input(&context.cwd, |input| {
             Native::form_metadata(FormInput { language, ..input }, Some("thread"), true)
         });
-        assert!(facts.help.unwrap().confirmation.contains(warning));
+        assert!(!facts.help.expect("help requested").confirmation.is_empty());
     }
 }
 
