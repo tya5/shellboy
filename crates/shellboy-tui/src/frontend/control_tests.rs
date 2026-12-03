@@ -463,8 +463,14 @@ async fn watch_detail_composes_saved_owner_facts_over_ipc() {
     assert!(browser.complete(&ticket));
     browser.changed("thread");
     browser.changed("independent");
-    let now = browser.deadline().unwrap();
-    let ticket = browser.take(now).unwrap();
+    let mut cadence = shellboy_tui::browser_schedule::Cadence::default();
+    let mut descendants = shellboy_tui::lineage_observer::Observer::default();
+    let now = cadence.deadline(&browser, &descendants).unwrap();
+    let ticket = cadence
+        .take(&mut browser, &mut descendants, now)
+        .unwrap()
+        .browser
+        .unwrap();
     assert!(ticket.ids.iter().any(|id| id == "independent"));
     assert!(ticket.ids.iter().any(|id| id == "thread"));
     assert_eq!(ticket.detail_ids, ["thread"]);
@@ -515,7 +521,7 @@ async fn watch_detail_composes_saved_owner_facts_over_ipc() {
             _ => None,
         })
         .expect("the Browser row patch must deliver the completed Thread");
-    assert!(browser.deadline().is_none());
+    assert!(cadence.deadline(&browser, &descendants).is_none());
     let mut watch = shellboy_tui::watch::WatchState::default();
     watch.open(patch.generation, patch.watch_summaries);
     assert!(watch.row("thread").is_some());
