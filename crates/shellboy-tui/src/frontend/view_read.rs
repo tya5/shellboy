@@ -2,25 +2,24 @@
 //! Owner reads and error policy stay in Core; TUI controls read admission.
 #[cfg(test)]
 use super::Control;
-use super::{ApiError, browser};
-use crate::shared::content_filter::ContentFilterFacts;
+use super::{Host, browser};
 use shellboy_tui::ui_update::UiUpdate;
 use shellboy_tui::{lineage_observer, selected_lineage::Prepared as PreparedLineage};
 
 use shellboy_tui::browser_schedule::Tickets;
 
-pub(super) struct Prepared {
-    pub browser: Option<Result<browser::Observation, ApiError>>,
-    pub descendants: Option<Result<PreparedLineage, ApiError>>,
+pub(super) struct Prepared<E> {
+    pub browser: Option<Result<browser::Observation<E>, E>>,
+    pub descendants: Option<Result<PreparedLineage, E>>,
     descendant_sequence: Option<u64>,
 }
-pub(super) async fn complete(
-    diagnostics: &crate::diagnostics::Diagnostics,
+pub(super) async fn complete<H: Host<Error: Clone>>(
+    diagnostics: &H::Diagnostics,
     browser: &mut shellboy_tui::browser_schedule::Browser,
     descendants: &mut lineage_observer::Observer,
-    updates: &(impl super::UpdateTarget<ApiError, ContentFilterFacts> + ?Sized),
+    updates: &(impl super::UpdateTarget<H::Error, H::ContentFilterFacts> + ?Sized),
     tickets: Tickets,
-    result: Result<(Prepared, u64), ApiError>,
+    result: Result<(Prepared<H::Error>, u64), H::Error>,
 ) {
     let (mut prepared, sequence) = match result {
         Ok(value) => value,
@@ -35,13 +34,13 @@ pub(super) async fn complete(
     };
     if let Some(ticket) = tickets.descendants {
         let result = prepared.descendants.take().unwrap_or_else(|| {
-            Err(ApiError::new(
-                crate::protocol::ErrorCode::InvalidState,
+            Err(H::error(
+                shellboy_protocol::states::ErrorCode::InvalidState,
                 "Descendant observation unavailable",
             ))
         });
         if let Ok(prepared) = &result {
-            <super::Native as super::Host>::record_client_lineage(diagnostics, prepared);
+            H::record_client_lineage(diagnostics, prepared);
         }
         if let Some(completion) =
             descendants.complete(&ticket, prepared.descendant_sequence, result)
@@ -94,13 +93,13 @@ pub(super) async fn complete(
         }
     }
 }
-pub(super) async fn read(
-    owner: &crate::tui_host::SelectedOwner<'_>,
+pub(super) async fn read<H: Host<Error: Send + 'static>>(
+    owner: &shellboy_tui::selected_history::Owner<'_, H>,
     tickets: &Tickets,
     language: shellboy_protocol::startup::UiLanguage,
     progress_slots: std::sync::Arc<tokio::sync::Semaphore>,
     stop: tokio_util::sync::CancellationToken,
-) -> Result<(Prepared, u64), ApiError> {
+) -> Result<(Prepared<H::Error>, u64), H::Error> {
     use shellboy_tui::admission::{ReadClosed, run_read};
     run_read(progress_slots, &stop, tickets.closed(), async {
         let (descendants, browser) = tokio::join!(
@@ -144,8 +143,8 @@ pub(super) async fn read(
     })
     .await
     .map_err(|closed| {
-        ApiError::new(
-            crate::protocol::ErrorCode::InvalidState,
+        H::error(
+            shellboy_protocol::states::ErrorCode::InvalidState,
             match closed {
                 ReadClosed::Cancelled => "Visible read closed",
                 ReadClosed::Admission => "Visible read admission closed",
@@ -243,7 +242,7 @@ mod cancellation_tests {
         )
         .await;
         let (updates, received) = std::sync::mpsc::sync_channel(8);
-        complete(
+        complete::<super::super::Native>(
             control.diagnostics(),
             &mut browser,
             &mut descendants,

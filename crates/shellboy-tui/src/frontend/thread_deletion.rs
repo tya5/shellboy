@@ -13,10 +13,10 @@ use std::{
 /// Keep request ownership intact if the operation future panics. The existing
 /// worker still delivers a terminal reply and releases its admission permit;
 /// an uncertain mutation must be checked again, never automatically replayed.
-pub(super) async fn guard<T>(
-    work: impl std::future::Future<Output = Result<T, ApiError>>,
+pub(super) async fn guard<H: Host, T>(
+    work: impl std::future::Future<Output = Result<T, H::Error>>,
     language: UiLanguage,
-) -> Result<T, ApiError> {
+) -> Result<T, H::Error> {
     tokio::pin!(work);
     poll_fn(|cx| match catch_unwind(AssertUnwindSafe(|| work.as_mut().poll(cx))) {
         Ok(poll) => poll.map(Ok),
@@ -28,7 +28,7 @@ pub(super) async fn guard<T>(
                 UiLanguage::En => "Deletion stopped unexpectedly. The outcome is unknown. Refresh the list and review the deletion impact before trying again.",
                 UiLanguage::Ja => "削除処理が予期せず停止しました。結果は未確認です。一覧を再取得し、削除影響を確認してから再操作してください",
             };
-            Err(Native::uncertain_deletion(message))
+            Err(H::uncertain_deletion(message))
         })
 }
 
@@ -36,11 +36,11 @@ pub(super) enum Outcome {
     Preview(Value, chrono::DateTime<chrono::Utc>),
     Applied(Vec<String>),
 }
-pub(super) async fn run(
-    owner: crate::tui_host::SelectedOwner<'_>,
+pub(super) async fn run<H: Host>(
+    owner: shellboy_tui::selected_history::Owner<'_, H>,
     args: ThreadDeleteArgs,
     execute: bool,
-) -> Result<Outcome, ApiError> {
+) -> Result<Outcome, H::Error> {
     if !execute {
         let value = owner.call(Command::ThreadDeletePreview(args)).await?;
         return Ok(Outcome::Preview(value, chrono::Utc::now()));
@@ -49,7 +49,7 @@ pub(super) async fn run(
     let result: crate::protocol::ThreadDeleteResult =
         owner.call(Command::ThreadDelete(args)).await?;
     if !result.accepted || !result.deleted_thread_ids.contains(&target) {
-        return Err(Native::uncertain_deletion(
+        return Err(H::uncertain_deletion(
             "Thread deletion receipt did not identify its committed targets",
         ));
     }
@@ -66,7 +66,7 @@ mod tests {
             (UiLanguage::En, "The outcome is unknown"),
             (UiLanguage::Ja, "結果は未確認"),
         ] {
-            let result: Result<Outcome, ApiError> = guard(
+            let result: Result<Outcome, ApiError> = guard::<Native, _>(
                 async {
                     tokio::task::yield_now().await;
                     panic!("fixture deletion panic");
@@ -84,7 +84,7 @@ mod tests {
             );
         }
         assert!(matches!(
-            guard(async { Ok(Outcome::Applied(vec![])) }, UiLanguage::Ja).await,
+            guard::<Native, _>(async { Ok(Outcome::Applied(vec![])) }, UiLanguage::Ja).await,
             Ok(Outcome::Applied(ids)) if ids.is_empty()
         ));
     }

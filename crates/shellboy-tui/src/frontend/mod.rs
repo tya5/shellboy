@@ -277,7 +277,7 @@ enum BackgroundResult<E = ApiError> {
     },
     ViewFacts {
         tickets: shellboy_tui::browser_schedule::Tickets,
-        result: Result<Box<(view_read::Prepared, u64)>, ApiError>,
+        result: Result<Box<(view_read::Prepared<ApiError>, u64)>, ApiError>,
     },
     ThreadPage {
         generation: u64,
@@ -1375,7 +1375,7 @@ pub(crate) async fn run_client(
                         let action_args = args.clone();
                         let refusal_args = args.clone();
                         let work = async move {
-                            let result = thread_deletion::guard(
+                            let result = thread_deletion::guard::<Native, _>(
                                 thread_deletion::run(crate::tui_host::SelectedOwner::new(&data_dir, &instance), action_args, execute),
                                 language,
                             )
@@ -2824,7 +2824,7 @@ pub(crate) async fn run_client(
                     }
                 }
                 Some(BackgroundResult::ViewFacts {tickets,result})=>{
-                    view_read::complete(&diagnostics,&mut browser,&mut descendants,&updates,tickets,result.map(|value|*value)).await;
+                    view_read::complete::<Native>(&diagnostics,&mut browser,&mut descendants,&updates,tickets,result.map(|value|*value)).await;
                 },
                 Some(BackgroundResult::ThreadPage {generation,requested_cursor,stop,result})=>{
                     if !stop.is_cancelled()&&browser.generation()==Some(generation) {

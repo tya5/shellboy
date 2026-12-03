@@ -9,9 +9,9 @@ pub(super) struct WatchDetailsBatch {
     pub details: Vec<shellboy_tui::watch::PreparedWatchDetail>,
     pub missing_ids: Vec<String>,
 }
-pub(super) struct Observation {
+pub(super) struct Observation<E> {
     pub patch: Option<shellboy_tui::thread_patch::BrowserPatch>,
-    pub details: Option<Result<WatchDetailsBatch, ApiError>>,
+    pub details: Option<Result<WatchDetailsBatch, E>>,
 }
 #[cfg(test)]
 pub(super) struct RawObservation {
@@ -101,7 +101,11 @@ pub(super) fn read_tx(
     })
 }
 #[cfg(test)]
-pub(super) fn prepare(raw: RawObservation, read_sequence: u64, generation: u64) -> Observation {
+pub(super) fn prepare(
+    raw: RawObservation,
+    read_sequence: u64,
+    generation: u64,
+) -> Observation<ApiError> {
     let prepared = raw.patch.map(|patch| {
         super::browser_read::prepare_with_watch(patch, raw.mode == BrowserMode::Watch)
     });
@@ -127,11 +131,11 @@ pub(super) fn prepare(raw: RawObservation, read_sequence: u64, generation: u64) 
     }
 }
 
-pub(super) async fn observe_native(
-    owner: &crate::tui_host::SelectedOwner<'_>,
+pub(super) async fn observe_native<H: Host<Error: Send + 'static>>(
+    owner: &shellboy_tui::selected_history::Owner<'_, H>,
     ticket: &Ticket,
     language: shellboy_protocol::startup::UiLanguage,
-) -> Result<(Observation, u64), ApiError> {
+) -> Result<(Observation<H::Error>, u64), H::Error> {
     let native = shellboy_tui::selected_browser::Browser::from_owner(*owner);
     let patch = if ticket.ids.is_empty() {
         None
@@ -186,15 +190,13 @@ pub(super) async fn observe_native(
                 let sequence = page.read_sequence;
                 let evidence = tokio::select! { biased;
                     _ = ticket.detail_stop.cancelled() => return Ok((Observation { patch, details: None }, 0)),
-                    result = Native::read_watch_facts(*owner, &page.items, language) => result,
+                    result = H::read_watch_facts(*owner, &page.items, language) => result,
                 };
-                let details = presentation_work(move || {
+                let details = H::projection_work(move || {
                     let details = page
                         .items
                         .iter()
-                        .map(|row| {
-                            super::watch_read::prepare_native::<Native>(row, &evidence, language)
-                        })
+                        .map(|row| super::watch_read::prepare_native::<H>(row, &evidence, language))
                         .collect::<Vec<_>>();
                     let found: BTreeSet<_> = details
                         .iter()
@@ -217,10 +219,10 @@ pub(super) async fn observe_native(
     Ok((Observation { patch, details }, sequence))
 }
 
-pub(super) async fn observe_list(
-    owner: &crate::tui_host::SelectedOwner<'_>,
+pub(super) async fn observe_list<H: Host>(
+    owner: &shellboy_tui::selected_history::Owner<'_, H>,
     ticket: &Ticket,
-) -> Result<Observation, ApiError> {
+) -> Result<Observation<H::Error>, H::Error> {
     let page = shellboy_tui::selected_browser::Browser::from_owner(*owner)
         .list(
             ThreadListArgs {

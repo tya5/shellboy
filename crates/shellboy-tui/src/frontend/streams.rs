@@ -1,12 +1,15 @@
 //! Display-only tails. Original node text/items and CLI raw reads remain immutable.
-use super::presentation_work;
+#[cfg(test)]
+use super::{Native, presentation_work};
 #[cfg(test)]
 use crate::control::{
     Control,
     output::preview::{PreviewLimits, preview_tail},
 };
+#[cfg(test)]
 use crate::protocol::*;
 use shellboy_tui::history_node::UiNode;
+use shellboy_tui::host::Host;
 #[cfg(test)]
 use shellboy_tui::presentation::{BlockKind, OutputStream, PresentationBlock, PresentationField};
 
@@ -157,12 +160,12 @@ async fn enrich_previews_inner(
             .await?;
         }
     }
-    seal_nodes(nodes).await
+    seal_nodes::<Native>(nodes).await
 }
 
-pub(super) async fn seal_nodes(nodes: &mut [UiNode]) -> Result<(), ApiError> {
+pub(super) async fn seal_nodes<H: Host>(nodes: &mut [UiNode]) -> Result<(), H::Error> {
     let owned = nodes.iter_mut().map(std::mem::take).collect::<Vec<_>>();
-    let sealed = presentation_work(move || {
+    let sealed = H::projection_work(move || {
         let mut owned = owned;
         for node in &mut owned {
             seal_node(node);
@@ -339,7 +342,7 @@ mod tests {
             shellboy_protocol::startup::UiLanguage::Ja,
         )
         .await?;
-        seal_nodes(nodes).await
+        seal_nodes::<Native>(nodes).await
     }
     use crate::app::DataOwner;
     use shellboy_tui::presentation::{NodePresentation, PresentationKind, ToolPresentation};
