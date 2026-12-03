@@ -3339,5 +3339,3 @@ async fn refused_native_send_restores_the_exact_frozen_draft() {
     control.shutdown().await.unwrap();
     owner.shutdown().await.unwrap();
 }
-
-mod clipboard_image;
