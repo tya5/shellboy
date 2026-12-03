@@ -9,9 +9,9 @@ async fn next_on_blocking_worker<T: Send + 'static>(
     deadline: &crate::test_watchdog::deadline::Deadline,
 ) -> T {
     let rx = receiver.take().unwrap();
-    let at = deadline.at();
+    let deadline = deadline.clone();
     let (rx, result) = tokio::task::spawn_blocking(move || {
-        let result = rx.recv_timeout(at.saturating_duration_since(std::time::Instant::now()));
+        let result = deadline.receive(&rx);
         (rx, result)
     })
     .await

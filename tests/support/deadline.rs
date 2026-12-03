@@ -4,6 +4,7 @@ pub const WATCHDOG: Duration = Duration::from_secs(60);
 
 /// Synchronous fixtures use the same deadlock budget, never a speed assertion.
 #[allow(dead_code)]
+#[derive(Clone)]
 pub struct Deadline {
     started: std::time::Instant,
     budget: Duration,
