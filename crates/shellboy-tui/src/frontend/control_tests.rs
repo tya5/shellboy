@@ -3,7 +3,6 @@ use crate::management_state::ManagementContext;
 use crate::protocol::ApiError;
 use crate::shared::content_filter::ContentFilterFacts;
 use crate::ui_action::UiAction;
-use crate::ui_update::ReceiptStatus;
 use crate::ui_update::UiUpdate;
 use shellboy_protocol::draft::{DraftSnapshot, ViewAnchor};
 
