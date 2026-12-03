@@ -700,7 +700,7 @@ impl UiState {
     }
     fn trace_history(&self, trace: shellboy_tui::ui_diagnostics::UiHistoryTrace) {
         if let Some(diagnostics) = &self.diagnostics {
-            diagnostics.record_ui_history(trace, self.view().thread_id.clone());
+            crate::tui_host::record_ui_history(diagnostics, trace, self.view().thread_id.clone());
         }
     }
     pub fn view(&self) -> &ThreadView {
@@ -1110,7 +1110,7 @@ impl UiState {
         {
             trace.after_nodes = view.nodes().len() as u64;
             trace.follow_after = view.navigation.follow();
-            diagnostics.record_ui_history(trace, Some(thread));
+            crate::tui_host::record_ui_history(diagnostics, trace, Some(thread));
         }
     }
     fn apply_current_view(
@@ -6064,7 +6064,7 @@ fn run_session(
                 .map_or(wait, |remaining| wait.min(remaining));
             let event = session.capabilities.poll(wait, &session._guard, |width| {
                 if let Some(diagnostics) = diagnostics {
-                    diagnostics.record_terminal_width(Some(width));
+                    crate::tui_host::record_terminal_width(diagnostics, Some(width));
                 }
             })?;
             if session.capabilities.take_changed() {

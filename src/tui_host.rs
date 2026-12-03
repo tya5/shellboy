@@ -46,6 +46,7 @@ pub(crate) fn form_condition(
 impl Host for Native {
     type ClientOperation = crate::client_operation::ClientOperation;
     type Config = crate::config::Config;
+    type Diagnostics = crate::diagnostics::Diagnostics;
     type Error = ApiError;
     type FormBuilder = crate::tui_form_commands::FormBuilder;
 
@@ -60,6 +61,18 @@ impl Host for Native {
         input: shellboy_tui::operation_kind::FormInput<'_>,
     ) -> Result<shellboy_protocol::command_args::WaitCondition, String> {
         crate::tui_form_commands::condition(input)
+    }
+
+    fn record_ui_history(
+        diagnostics: &Self::Diagnostics,
+        trace: shellboy_tui::ui_diagnostics::UiHistoryTrace,
+        thread_id: Option<String>,
+    ) {
+        diagnostics.record_ui_history(trace, thread_id);
+    }
+
+    fn record_terminal_width(diagnostics: &Self::Diagnostics, width: Option<u8>) {
+        diagnostics.record_terminal_width(width);
     }
 
     fn keyboard(config: &Self::Config) -> (&str, &[String]) {
@@ -256,6 +269,21 @@ pub(crate) fn ask_slash(argument: &str) -> Result<Command, String> {
 
 pub(crate) fn scheduled_work_slash(text: &str) -> Result<Command, String> {
     Native::scheduled_work_slash(text)
+}
+
+pub(crate) fn record_ui_history(
+    diagnostics: &crate::diagnostics::Diagnostics,
+    trace: shellboy_tui::ui_diagnostics::UiHistoryTrace,
+    thread_id: Option<String>,
+) {
+    Native::record_ui_history(diagnostics, trace, thread_id);
+}
+
+pub(crate) fn record_terminal_width(
+    diagnostics: &crate::diagnostics::Diagnostics,
+    width: Option<u8>,
+) {
+    Native::record_terminal_width(diagnostics, width);
 }
 
 pub(crate) fn keyboard(config: &crate::config::Config) -> (&str, &[String]) {
