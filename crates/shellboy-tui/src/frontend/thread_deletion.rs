@@ -90,7 +90,7 @@ mod tests {
 
     #[tokio::test]
     async fn delete_projects_known_descendants_and_late_autosave_cannot_recreate_deleted_drafts() {
-        let (_root, owner, control, server) = crate::frontend::control_tests::fixture().await;
+        let (_root, owner, control, server) = crate::tui_runner::control_tests::fixture().await;
         let child = request(
             &control,
             Command::ThreadCreate(ThreadCreateArgs {
@@ -229,7 +229,7 @@ mod tests {
 
     #[tokio::test]
     async fn failed_saved_view_cleanup_rolls_back_thread_deletion_and_draft_cleanup() {
-        let (root, owner, control, server) = crate::frontend::control_tests::fixture().await;
+        let (root, owner, control, server) = crate::tui_runner::control_tests::fixture().await;
         let client = selected_owner(&control);
         Native::save_draft(
             client,
@@ -303,7 +303,7 @@ mod tests {
 
     #[tokio::test]
     async fn parent_only_delete_preserves_child() {
-        let (_root, owner, control, server) = crate::frontend::control_tests::fixture().await;
+        let (_root, owner, control, server) = crate::tui_runner::control_tests::fixture().await;
         let child = request(
             &control,
             Command::ThreadCreate(ThreadCreateArgs {
@@ -381,11 +381,11 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn submitted_image_failure_is_reported_once_while_unsubmitted_failure_keeps_draft_notice()
     {
-        let (root, owner, control, server) = crate::frontend::control_tests::fixture().await;
+        let (root, owner, control, server) = crate::tui_runner::control_tests::fixture().await;
         let (sender, receiver) =
             shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(16);
         let (updates, incoming) = std::sync::mpsc::sync_channel(128);
-        let bridge = tokio::spawn(crate::frontend::control_tests::run_injected_fixture(
+        let bridge = tokio::spawn(crate::tui_runner::control_tests::run_injected_fixture(
             control,
             receiver,
             updates,
@@ -461,6 +461,6 @@ mod tests {
         assert_eq!(bare_errors, 1);
         assert_eq!(duplicate_errors, 0);
         sender.try_send(UiAction::Quit).unwrap();
-        crate::frontend::control_tests::finish_bridge(bridge, &incoming).await;
+        crate::tui_runner::control_tests::finish_bridge(bridge, &incoming).await;
     }
 }

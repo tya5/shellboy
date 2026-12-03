@@ -44,7 +44,7 @@ mod cancelled_reader_tests {
         let token = items.preview_cancel(&key).unwrap();
         let (entered, wait) = oneshot::channel();
         let (release, completed) = (gate.clone(), done.clone());
-        assert!(crate::frontend::admission::spawn_read(
+        assert!(crate::tui_runner::admission::spawn_read(
             &mut workers,
             &slots,
             &token,
@@ -65,7 +65,7 @@ mod cancelled_reader_tests {
         items.request(&key, "outcome");
         let token = items.preview_cancel(&key).unwrap();
         let (release, completed) = (gate.clone(), done.clone());
-        assert!(crate::frontend::admission::spawn_read(
+        assert!(crate::tui_runner::admission::spawn_read(
             &mut workers,
             &slots,
             &token,
@@ -84,12 +84,11 @@ mod cancelled_reader_tests {
 #[cfg(test)]
 mod terminal_refresh_tests {
     use crate::{
-        frontend::{history_reader, selected_owner},
-        shared::startup::UiLanguage,
+        shared::startup::UiLanguage, tui_host::selected_owner, tui_runner::history_reader,
     };
     #[tokio::test]
     async fn native_failed_metadata_refreshes_do_not_mint_observation_notices() {
-        let (_root, owner, control, server) = crate::frontend::control_tests::fixture().await;
+        let (_root, owner, control, server) = crate::tui_runner::control_tests::fixture().await;
         owner
             .db
             .call(|db| {

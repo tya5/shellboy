@@ -662,7 +662,7 @@ async fn running_composes_typed_wait_targets_without_the_shell_bundle() {
         crate::tui_host::SelectedOwner::new(&owner.loaded.data_dir, &control.store.instance_id);
     let read = || async {
         thread_batches.store(0, Ordering::Relaxed);
-        let raw = super::live_work::read(&client, "thread", "target-run", 7, 7)
+        let raw = crate::tui_live_work::read(&client, "thread", "target-run", 7, 7)
             .await
             .unwrap();
         assert_eq!(thread_batches.load(Ordering::Relaxed), 1);
@@ -811,7 +811,7 @@ async fn normal_refresh_retires_only_the_observed_submission() {
                 }
             }
         });
-        let bridge = tokio::spawn(crate::frontend::control_tests::run_attached_fixture(
+        let bridge = tokio::spawn(crate::tui_runner::control_tests::run_attached_fixture(
             control,
             receiver,
             updates,
@@ -1181,7 +1181,7 @@ async fn cancel_stops_its_thread_while_all_ordinary_command_slots_are_waiting() 
         shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(128);
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
     let slots = std::sync::Arc::new(tokio::sync::Semaphore::new(2));
-    let bridge = tokio::spawn(crate::frontend::control_tests::run_injected_fixture(
+    let bridge = tokio::spawn(crate::tui_runner::control_tests::run_injected_fixture(
         control.clone(),
         receiver,
         updates,
@@ -1333,7 +1333,7 @@ async fn saturated_queue_quit_persists_prior_send_and_latest_snapshot_without_st
             .is_empty()
     );
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
-    let bridge = tokio::spawn(crate::frontend::control_tests::run_attached_fixture(
+    let bridge = tokio::spawn(crate::tui_runner::control_tests::run_attached_fixture(
         control,
         receiver,
         updates,
@@ -1449,7 +1449,7 @@ async fn thread_stop_remains_available_at_full_receipt_budget_and_saves_outcomes
         shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(4);
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
     let slots = std::sync::Arc::new(tokio::sync::Semaphore::new(2));
-    let bridge = tokio::spawn(crate::frontend::control_tests::run_injected_fixture(
+    let bridge = tokio::spawn(crate::tui_runner::control_tests::run_injected_fixture(
         control.clone(),
         receiver,
         updates,
@@ -1628,7 +1628,7 @@ async fn slash_queue_rejection_and_domain_error_recover_input_but_success_releas
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
     let slots = std::sync::Arc::new(tokio::sync::Semaphore::new(1));
     let mut saturation = Some(slots.clone().acquire_owned().await.unwrap());
-    let bridge = tokio::spawn(crate::frontend::control_tests::run_injected_fixture(
+    let bridge = tokio::spawn(crate::tui_runner::control_tests::run_injected_fixture(
         control.clone(),
         receiver,
         updates,
@@ -1713,7 +1713,7 @@ async fn send_preparation_failure_keeps_newer_input_and_the_original_snapshot() 
     let (sender, receiver) =
         shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(16);
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
-    let bridge = tokio::spawn(crate::frontend::control_tests::run_injected_fixture(
+    let bridge = tokio::spawn(crate::tui_runner::control_tests::run_injected_fixture(
         control.clone(),
         receiver,
         updates,
@@ -1982,7 +1982,7 @@ async fn changed_refreshes_a_pinned_tool_outside_the_latest_fifty_nodes_without_
     let (sender, receiver) =
         shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(32);
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
-    let bridge = tokio::spawn(crate::frontend::control_tests::run_attached_fixture(
+    let bridge = tokio::spawn(crate::tui_runner::control_tests::run_attached_fixture(
         control.clone(),
         receiver,
         updates,
@@ -2256,7 +2256,7 @@ async fn stale_mutation_report_retains_authoritative_outcome_on_its_ui_owner() {
             .unwrap();
         });
         started_rx.await.unwrap();
-        let bridge = tokio::spawn(crate::frontend::control_tests::run_injected_fixture(
+        let bridge = tokio::spawn(crate::tui_runner::control_tests::run_injected_fixture(
             control.clone(),
             receiver,
             updates,
@@ -2392,7 +2392,7 @@ async fn copy_worker_preserves_raw_scope_budget_and_distinguishes_os_completion_
     let (sender, receiver) =
         shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(16);
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
-    let bridge = tokio::spawn(crate::frontend::control_tests::run_injected_fixture(
+    let bridge = tokio::spawn(crate::tui_runner::control_tests::run_injected_fixture(
         control,
         receiver,
         updates,
@@ -2531,7 +2531,7 @@ async fn quit_preserves_rejected_inactive_and_active_drafts_at_saturated_admissi
             .is_empty()
     );
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
-    let bridge = tokio::spawn(crate::frontend::control_tests::run_attached_fixture(
+    let bridge = tokio::spawn(crate::tui_runner::control_tests::run_attached_fixture(
         control,
         receiver,
         updates,
@@ -2596,7 +2596,7 @@ async fn quit_before_initial_draft_restore_cannot_mask_an_existing_saved_draft()
     );
     assert!(sender.try_send_batch(quit).is_empty());
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
-    let bridge = tokio::spawn(crate::frontend::control_tests::run_attached_fixture(
+    let bridge = tokio::spawn(crate::tui_runner::control_tests::run_attached_fixture(
         control,
         receiver,
         updates,
@@ -2630,7 +2630,7 @@ async fn f8_usage_shows_the_wire_result_once_and_a_resubmission_reads_again() {
     let (send, receive) =
         shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(32);
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
-    let bridge = tokio::spawn(crate::frontend::control_tests::run_attached_fixture(
+    let bridge = tokio::spawn(crate::tui_runner::control_tests::run_attached_fixture(
         control.clone(),
         receive,
         updates,
@@ -3262,7 +3262,7 @@ async fn recovery_enter_with_new_instructions_resumes_the_same_turn() {
     let (sender, receiver) =
         shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(4);
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
-    let bridge = tokio::spawn(crate::frontend::control_tests::run_injected_fixture(
+    let bridge = tokio::spawn(crate::tui_runner::control_tests::run_injected_fixture(
         control.clone(),
         receiver,
         updates,

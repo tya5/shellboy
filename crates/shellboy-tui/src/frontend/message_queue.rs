@@ -756,7 +756,7 @@ mod retention_tests {
     async fn exact_owner_submission_outside_first_page_reconciles_matching_view() {
         use crate::protocol::{DraftListArgs, DraftListKind, DraftListPage, DraftRecord};
         use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
-        let (root, owner, control, server) = crate::frontend::control_tests::fixture().await;
+        let (root, owner, control, server) = crate::tui_runner::control_tests::fixture().await;
         let mut ui = shellboy_tui::ui::UiState::<crate::tui_terminal::Native>::new(
             &crate::config::Config::default(),
             root.path().into(),
@@ -862,7 +862,7 @@ mod retention_tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn draft_list_pages_preserve_archive_scope_and_order() {
         use crate::protocol::{DraftListArgs, DraftListKind, DraftListPage, DraftRecord};
-        let (_root, owner, control, server) = crate::frontend::control_tests::fixture().await;
+        let (_root, owner, control, server) = crate::tui_runner::control_tests::fixture().await;
         owner.db.call(|db| {
             db.execute("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('other','/fixture','','fixture','fixture','now')", [])?;
             for (id, thread) in [("a", Some("thread")), ("b", None), ("c", Some("other"))] {
@@ -936,7 +936,7 @@ mod retention_tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn cancelled_copy_is_retired_but_text_and_attachment_restore_without_sending() {
-        let (root, owner, control, server) = crate::frontend::control_tests::fixture().await;
+        let (root, owner, control, server) = crate::tui_runner::control_tests::fixture().await;
         let path = root.path().join("retention-file.txt");
         std::fs::write(&path, b"fixture attachment").unwrap();
         let file = path.to_string_lossy().into_owned();
@@ -1035,7 +1035,7 @@ mod retention_tests {
             db.execute("INSERT INTO draft VALUES('older-submitting','thread',6,?1,'submitting','before')",[snapshot])?;Ok(())
         }).await.unwrap();
         let (updates, incoming) = std::sync::mpsc::sync_channel(128);
-        crate::frontend::select_thread(
+        crate::tui_runner::select_thread(
             super::selected_owner(&control),
             control.store.config.ui.language,
             &updates,

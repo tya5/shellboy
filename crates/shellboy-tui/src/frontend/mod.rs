@@ -1,12 +1,13 @@
 //! Async TUI adapter. Files, clipboard, DB, and preparation never run on the UI.
-pub mod activity;
+#[cfg(test)]
+use crate::frontend::ClipboardFuture;
+use crate::frontend::{ClipboardBackend, activity, wait_for_shutdown_updates_localized};
 use crate::protocol::ApiError;
 use crate::shared::content_filter::ContentFilterFacts;
 use crate::shared::draft::{DraftSnapshot, UiAttachment, ViewAnchor};
 #[cfg(test)]
 use crate::{control::Control, tui_host::selected_owner};
 use admission::{spawn_read, spawn_work};
-use shellboy_tui::action_channel::ActionStream;
 use shellboy_tui::admission;
 use shellboy_tui::history_items::ItemKey;
 use shellboy_tui::history_node::UiNode;
@@ -37,7 +38,6 @@ use shellboy_tui::host::{DrainStage, Host, SendMilestone};
 mod input_history;
 use shellboy_tui::inspection_external;
 use shellboy_tui::live_output;
-mod live_work;
 mod message_metadata;
 mod message_queue;
 #[cfg(test)]
@@ -87,12 +87,12 @@ use shellboy_tui::i18n;
 use shellboy_tui::ui_diagnostics;
 #[cfg(test)]
 mod ui_diagnostics_mount;
+#[cfg(test)]
 use crate::{
     attachments::clipboard::{ClipboardPixels, CopyOutcome},
     config::CopyBackend,
-    diagnostics::Diagnostics,
-    protocol::*,
 };
+use crate::{diagnostics::Diagnostics, protocol::*};
 use serde_json::Value;
 use shellboy_protocol::history_reply::HistoryBody;
 use shellboy_protocol::thread_reply::ThreadDetails;
@@ -105,7 +105,6 @@ use std::{
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
-        mpsc::SyncSender,
     },
 };
 use tokio::{
@@ -115,23 +114,6 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
-pub type ClipboardFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, ApiError>> + Send + 'a>>;
-/// The native adapter is injectable so tests never modify the host clipboard.
-pub trait ClipboardBackend: Send + Sync {
-    fn capture(
-        &self,
-        timeout_ms: u64,
-        cancel: CancellationToken,
-    ) -> ClipboardFuture<'_, ClipboardPixels>;
-    fn copy(
-        &self,
-        text: String,
-        backend: CopyBackend,
-        max_bytes: usize,
-        timeout_ms: u64,
-        cancel: CancellationToken,
-    ) -> ClipboardFuture<'_, CopyOutcome>;
-}
 /// Only the post-commit projection is disposable; accepted sends are not.
 /// `None` means shutdown released it; a failed projection is returned, not dropped.
 async fn post_commit_projection<T>(
@@ -3387,39 +3369,6 @@ async fn wait_for_shutdown_delivery_localized<F: Future<Output = Result<(), ApiE
     update_delivery::finish(updates, actions, result).await
 }
 
-/// Keep the terminal responsive while owned shutdown proceeds. A force request
-/// becomes available only after the configured grace and is always explicit.
-pub async fn wait_for_shutdown<F: Future<Output = Result<(), ApiError>>>(
-    actions: &mut impl ActionStream<crate::client_operation::ClientOperation>,
-    updates: &SyncSender<UiUpdate<ApiError, ContentFilterFacts>>,
-    grace: Duration,
-    shutdown: F,
-) -> Result<(), ApiError> {
-    wait_for_shutdown_updates(actions, updates, grace, shutdown).await
-}
-async fn wait_for_shutdown_updates<F: Future<Output = Result<(), ApiError>>>(
-    actions: &mut impl ActionStream<crate::client_operation::ClientOperation>,
-    updates: &(impl UpdateTarget<ApiError, ContentFilterFacts> + ?Sized),
-    grace: Duration,
-    shutdown: F,
-) -> Result<(), ApiError> {
-    wait_for_shutdown_updates_localized(actions, updates, grace, shutdown, UiLanguage::En).await
-}
-async fn wait_for_shutdown_updates_localized<F: Future<Output = Result<(), ApiError>>>(
-    actions: &mut impl ActionStream<crate::client_operation::ClientOperation>,
-    updates: &(impl UpdateTarget<ApiError, ContentFilterFacts> + ?Sized),
-    grace: Duration,
-    shutdown: F,
-    language: UiLanguage,
-) -> Result<(), ApiError> {
-    shellboy_tui::lifecycle::wait_for_shutdown(actions, updates, grace, shutdown, language)
-        .await
-        .map_err(|message| {
-            ApiError::new(ErrorCode::InvalidState, message)
-                .details(serde_json::json!({"forced_shutdown": true}))
-        })?
-}
-
 fn compose_disconnected_message(error: &ApiError) -> String {
     let mut message = format!("{:?}: {}. /reconnect | /quit", error.code, error.message);
     if let Some(operation) = Native::unknown_compose_operation(error) {
@@ -3702,21 +3651,6 @@ async fn select_thread(
     }
     Ok(())
 }
-/// Publish saved progress facts; return whether foreground polling is needed.
-/// An answered Run with owned background work remains visible through Changed
-/// and local display clocks without periodic database polling.
-pub async fn progress(
-    data_dir: &std::path::Path,
-    instance: &str,
-    ui: &crate::config::Ui,
-    updates: &SyncSender<UiUpdate<ApiError, ContentFilterFacts>>,
-    thread: &str,
-) -> Result<bool, ApiError> {
-    let projection = activity::read(data_dir, instance, ui, thread).await?;
-    update(updates, projection.progress_update(thread)).await;
-    Ok(projection.poll_running)
-}
-
 fn expired_history_cursor() -> ApiError {
     ApiError::new(
         ErrorCode::CursorExpired,

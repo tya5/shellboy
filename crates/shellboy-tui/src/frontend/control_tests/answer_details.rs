@@ -1,4 +1,7 @@
-use crate::frontend;
+use crate::{
+    tui_host::selected_owner,
+    tui_runner::{HistoryReader, Reply},
+};
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{Terminal, backend::TestBackend};
 use shellboy_tui::text_width::UnicodeWidthStr;
@@ -53,17 +56,13 @@ async fn persisted_canonical_output_flows_through_frontend_into_human_and_intern
         UiState::<crate::tui_terminal::Native>::new(&control.store.config, root.path().into());
     ui.select_thread("thread".into());
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
-    frontend::HistoryReader::new(
-        frontend::selected_owner(&control),
+    HistoryReader::new(
+        selected_owner(&control),
         control.store.config.ui.language,
         &updates,
         100,
     )
-    .page(
-        &frontend::Reply::new("thread", ui.view().generation),
-        None,
-        None,
-    )
+    .page(&Reply::new("thread", ui.view().generation), None, None)
     .await
     .unwrap();
     while let Ok(update) = incoming.try_recv() {

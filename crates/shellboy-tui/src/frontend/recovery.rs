@@ -43,7 +43,7 @@ mod tests {
         nodes: &mut [UiNode],
         language: crate::shared::startup::UiLanguage,
     ) -> Result<(), crate::protocol::ApiError> {
-        crate::frontend::window_facts::apply_saved(control, nodes, language).await
+        crate::tui_runner::window_facts::apply_saved(control, nodes, language).await
     }
 
     async fn enrich(

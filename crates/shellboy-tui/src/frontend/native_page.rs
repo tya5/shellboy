@@ -201,7 +201,7 @@ mod tests {
     /// known submissions settled by exact receipt, and tracked receipts.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn native_queue_reads_rows_duties_submissions_and_receipts() {
-        let (_root, owner, control, server) = crate::frontend::control_tests::fixture().await;
+        let (_root, owner, control, server) = crate::tui_runner::control_tests::fixture().await;
         let instance = control.store.instance_id.clone();
         owner.db.call(move |db| {
             let tx = db.transaction()?;

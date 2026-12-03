@@ -1,4 +1,4 @@
-use crate::{frontend::control_tests, protocol::DEFAULT_LIST_LIMIT};
+use crate::{protocol::DEFAULT_LIST_LIMIT, tui_runner::control_tests};
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use shellboy_tui::ui::UiState;
 use shellboy_tui::ui_action::UiAction;
@@ -27,7 +27,7 @@ pub(crate) async fn observe_run<T>(
     OBSERVE.scope(sender, run).await
 }
 
-pub(in crate::frontend) fn observe(event: Observed) {
+pub(in crate::tui_runner) fn observe(event: Observed) {
     let _ = OBSERVE.try_with(|sender| sender.try_send(event).unwrap());
 }
 
@@ -43,7 +43,7 @@ async fn native_gap_retires_the_old_browser_page_and_reloads_one_bounded_page() 
     let (observe_send, mut observed) = mpsc::channel(4);
     let bridge = tokio::spawn(OBSERVE.scope(
         observe_send,
-        crate::frontend::control_tests::run_attached_fixture(
+        crate::tui_runner::control_tests::run_attached_fixture(
             control.clone(),
             receive,
             updates,
@@ -146,7 +146,7 @@ async fn shown_config_result_is_read_again_when_a_saved_credential_change_wakes_
     let (observe_send, mut observed) = mpsc::channel(4);
     let bridge = tokio::spawn(OBSERVE.scope(
         observe_send,
-        crate::frontend::control_tests::run_injected_fixture(
+        crate::tui_runner::control_tests::run_injected_fixture(
             control.clone(),
             receive,
             updates,
@@ -280,7 +280,7 @@ async fn native_preview_is_scoped_answer_only_and_instance_fenced() {
 }
 
 // Prepared fixture rows satisfy the same indexed admission read as a real frame.
-pub(in crate::frontend) async fn install_preview_attempt(control: &crate::control::Control) {
+pub(in crate::tui_runner) async fn install_preview_attempt(control: &crate::control::Control) {
     control.store.database.call(|db| {
         db.execute("UPDATE turn SET state='running' WHERE id='target-run'", [])?;
         db.execute("INSERT INTO model_attempt(kind,thread_id,id,turn_id,generation,selection_revision,profile_id,model_id,reasoning_epoch,state,input_manifest_json,started_at) VALUES('conversation','thread','fixture-attempt','target-run',0,0,'fixture','fixture-model',0,'inflight','{}','2026-11-24T00:00:00Z')", [])?;
@@ -307,7 +307,7 @@ async fn preview_gap(still_live: bool) {
     let (send, receive) =
         shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(32);
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
-    let bridge = tokio::spawn(crate::frontend::control_tests::run_attached_fixture(
+    let bridge = tokio::spawn(crate::tui_runner::control_tests::run_attached_fixture(
         control.clone(),
         receive,
         updates,

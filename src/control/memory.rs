@@ -37,7 +37,7 @@ mod tests {
     async fn memory_reads_existing_caches_only_on_request_and_ignores_writer_lane() {
         crate::test_watchdog::watchdog("on-demand owner memory", async {
             use std::io::Write;
-            let (root, owner, control, server) = crate::frontend::control_tests::fixture().await;
+            let (root, owner, control, server) = crate::tui_runner::control_tests::fixture().await;
             assert_eq!(control.memory_samples.load(Ordering::SeqCst),0);
             let command = || Request::new(uuid::Uuid::new_v4().to_string(),Command::Status(StatusArgs {memory:true,..Default::default()}));
             let first = control.request(command()).await;

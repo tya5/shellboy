@@ -4548,7 +4548,7 @@ mod receipt_wait_tests {
 
     #[tokio::test]
     async fn ipc_duplicate_admitted_during_a_roll_is_never_answered_not_applied() {
-        let (_root, owner, control, server) = crate::frontend::control_tests::fixture().await;
+        let (_root, owner, control, server) = crate::tui_runner::control_tests::fixture().await;
         let db = &owner.db;
         let initial_count = thread_count(db).await;
         let epoch = control.store.operation_epoch.current();

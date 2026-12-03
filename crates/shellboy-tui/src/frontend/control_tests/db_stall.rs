@@ -69,7 +69,7 @@ async fn foreground_db_stall_keeps_submission_and_input_responsive() {
             .remove(0);
         assert!(matches!(action, UiAction::Send { .. }));
         assert!(ui.view().draft.text.is_empty());
-        let bridge = tokio::spawn(crate::frontend::control_tests::run_injected_fixture(
+        let bridge = tokio::spawn(crate::tui_runner::control_tests::run_injected_fixture(
             control.clone(),
             receiver,
             updates,

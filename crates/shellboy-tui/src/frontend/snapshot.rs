@@ -124,14 +124,14 @@ mod tests {
                     db.pragma_query_value(None, "query_only", |row| row.get::<_, i64>(0))?,
                     1
                 );
-                crate::frontend::browser_read::read_tx(db, &["root".into()], None)
+                crate::tui_runner::browser_read::read_tx(db, &["root".into()], None)
             }),
         )
         .await;
         drop(release);
         pending.receive().await.unwrap();
         assert_eq!(
-            crate::frontend::browser_read::prepare(result.unwrap().unwrap())
+            crate::tui_runner::browser_read::prepare(result.unwrap().unwrap())
                 .rows
                 .len(),
             1

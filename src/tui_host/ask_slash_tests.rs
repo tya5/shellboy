@@ -62,7 +62,7 @@ fn ask_slash_refuses_send_flags_and_piped_input_without_dispatch() {
 
 #[tokio::test]
 async fn thread_ask_slash_opens_one_duty_and_send_opens_none() {
-    let (root, owner, control, server) = crate::frontend::control_tests::fixture().await;
+    let (root, owner, control, server) = crate::tui_runner::control_tests::fixture().await;
     let call = |command| {
         crate::ipc::call_selected(
             &owner.loaded.data_dir,

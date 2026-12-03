@@ -1043,7 +1043,7 @@ mod read_stamping_tests {
 
     #[tokio::test]
     async fn native_page_pairs_pending_with_one_observation_and_continues_before_it() {
-        let (_root, owner, control, server) = crate::frontend::control_tests::fixture().await;
+        let (_root, owner, control, server) = crate::tui_runner::control_tests::fixture().await;
         owner.db.call(|db| {
             let tx = db.transaction()?;
             for ordinal in 0..51 {
@@ -1154,7 +1154,7 @@ mod read_stamping_tests {
 
     #[tokio::test]
     async fn node_hydration_and_enriched_pages_share_the_existing_serialized_read_sequence() {
-        let (_root, owner, control, server) = crate::frontend::control_tests::fixture().await;
+        let (_root, owner, control, server) = crate::tui_runner::control_tests::fixture().await;
         owner
             .db
             .call(|db| {
