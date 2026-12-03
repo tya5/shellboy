@@ -407,7 +407,7 @@ impl ItemState {
             return false;
         }
         let budget = budget.min(8 * 1024 * 1024);
-        let message = crate::presentation::sanitize_plain(&message, 0)
+        let message = shellboy_protocol::plain_text::sanitize_plain(&message, 0)
             .0
             .chars()
             .take(512)
