@@ -2,6 +2,7 @@
 use crate::protocol::Validate;
 use crate::protocol::{self as wire, ApiError, ErrorCode};
 use clap::{Args, CommandFactory, Parser, Subcommand};
+use shellboy_tui::host::ConfigSlashAction;
 use std::{
     future::Future,
     path::{Component, Path, PathBuf},
@@ -328,11 +329,6 @@ enum ConfigSlashVerb {
     /// Update the running owner's settings with the current content hash.
     Set(ConfigSetOptions),
     /// Check configuration using the active session's paths.
-    Check,
-}
-
-pub(crate) enum ConfigSlashAction {
-    Owner(Box<wire::Command>),
     Check,
 }
 

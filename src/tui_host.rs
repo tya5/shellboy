@@ -4,7 +4,7 @@ use crate::{
     protocol::{ApiError, Command, ErrorCode},
 };
 use serde::de::DeserializeOwned;
-use shellboy_tui::host::{Host, ModelDefaults};
+use shellboy_tui::host::{ConfigSlashAction, Host, ModelDefaults};
 use std::path::Path;
 
 pub(crate) struct Native;
@@ -78,6 +78,10 @@ impl Host for Native {
         ApiError::new(code, message)
     }
 
+    fn config_slash(argument: &str) -> Result<ConfigSlashAction, String> {
+        crate::cli::config_slash(argument)
+    }
+
     fn alias_paths(id: Self::OperationId) -> impl Iterator<Item = String> {
         crate::cli_catalogue::alias_paths(id)
     }
@@ -114,6 +118,10 @@ pub(crate) async fn presentation_work<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, ApiError> {
     Native::projection_work(work).await
+}
+
+pub(crate) fn config_slash(argument: &str) -> Result<ConfigSlashAction, String> {
+    Native::config_slash(argument)
 }
 
 pub(crate) fn model_defaults(config: &crate::config::Config) -> ModelDefaults {
