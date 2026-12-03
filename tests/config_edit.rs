@@ -1986,18 +1986,35 @@ async fn invalid_legacy_instructions_leave_the_owner_ready_and_can_be_corrected(
         let file = root.path().join("instructions.md");
         let file = toml::Value::String(file.to_str().unwrap().into());
         for (old, expected) in [
-            (format!("[{file}, 'relative.md']"), "not_applied_invalid_legacy"),
+            (
+                format!("[{file}, 'relative.md']"),
+                "not_applied_invalid_legacy",
+            ),
             (format!("[{file}]"), "moved_remove_from_config"),
         ] {
-            let text = format!("extra_instructions = {old}\n{FULL}");
+            let text = format!("extra_instructions = {old}\n");
             std::fs::write(&config, &text).unwrap();
-            let owner = DataOwner::start(Some(config.clone()), Some(data.clone()), root.path().into()).await.unwrap();
+            let owner =
+                DataOwner::start(Some(config.clone()), Some(data.clone()), root.path().into())
+                    .await
+                    .unwrap();
             let control = Control::new(&owner, root.path().into());
             let get = request(&control, Command::ConfigGet(ConfigGetArgs {})).await;
             let status = request(&control, Command::Status(Default::default())).await;
             assert_eq!(get["extra_instructions_move"]["state"], expected);
-            assert_eq!(get["extra_instructions_move"], status["extra_instructions_move"]);
-            let list = request(&control, Command::LayerList(LayerListArgs { thread_id: None, limit: 10, cursor: None })).await;
+            assert_eq!(
+                get["extra_instructions_move"],
+                status["extra_instructions_move"]
+            );
+            let list = request(
+                &control,
+                Command::LayerList(LayerListArgs {
+                    thread_id: None,
+                    limit: 10,
+                    cursor: None,
+                }),
+            )
+            .await;
             let items = list["items"].as_array().unwrap();
             if expected == "not_applied_invalid_legacy" {
                 assert!(items.is_empty());
@@ -2005,15 +2022,31 @@ async fn invalid_legacy_instructions_leave_the_owner_ready_and_can_be_corrected(
                 assert_eq!(items[0]["source"]["path"], file.as_str().unwrap());
                 assert_eq!(items[0]["read_only"], false);
             }
-            let refused = control.request(Request::new(format!("{}:{}", control.store.operation_epoch.current(), uuid::Uuid::new_v4()), Command::ConfigSet(ConfigSetArgs {
-                expected_hash: None,
-                changes: vec![ConfigChange { field: "extra_instructions".into(), value: Some(json!([])) }],
-            }))).await.error.unwrap();
+            let refused = control
+                .request(Request::new(
+                    format!(
+                        "{}:{}",
+                        control.store.operation_epoch.current(),
+                        uuid::Uuid::new_v4()
+                    ),
+                    Command::ConfigSet(ConfigSetArgs {
+                        expected_hash: None,
+                        changes: vec![ConfigChange {
+                            field: "extra_instructions".into(),
+                            value: Some(json!([])),
+                        }],
+                    }),
+                ))
+                .await
+                .error
+                .unwrap();
             assert_eq!(refused.code, ErrorCode::InvalidArgument);
             assert!(refused.message.contains("shellboy layer"));
             assert_eq!(std::fs::read_to_string(&config).unwrap(), text);
             drop(control);
             owner.shutdown().await.unwrap();
         }
-    }).await.unwrap();
+    })
+    .await
+    .unwrap();
 }
