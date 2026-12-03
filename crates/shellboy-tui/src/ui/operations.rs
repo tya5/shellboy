@@ -1334,8 +1334,8 @@ mod tests {
         }
     }
     #[test]
-    fn wait_accumulation_is_bounded_and_forms_scroll_to_selected_field() {
-        let mut form = Form::<Native>::new(
+    fn wait_accumulation_is_bounded() {
+        let mut form = Form::<super::super::test_host::TestHost>::new(
             OpKind::Wait,
             &Context {
                 turn: "turn".into(),
@@ -1355,6 +1355,9 @@ mod tests {
         }
         assert_eq!(form.conditions.len(), 64);
         assert!(form.error.is_some());
+    }
+    #[test]
+    fn small_forms_scroll_to_the_selected_field() {
         let mut operations = Operations::<Native>::new(Context::default());
         operations.select(OpKind::ThreadCreate);
         operations.form.as_mut().unwrap().selected = operations
@@ -1381,9 +1384,10 @@ mod tests {
     }
     #[test]
     fn shared_form_layout_keeps_validation_and_wait_actions_visible() {
-        let mut operations = Operations::<Native>::new(Context::default());
+        let mut operations =
+            Operations::<super::super::test_host::TestHost>::new(Context::default());
         operations.select(OpKind::Wait);
-        operations.form.as_mut().unwrap().error = Some("待機対象IDが必要です".into());
+        operations.form.as_mut().unwrap().error = Some("Missing fixture target".into());
         for (width, height) in [(80, 24), (32, 12), (8, 5)] {
             let mut terminal =
                 ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
@@ -1399,7 +1403,7 @@ mod tests {
                 .collect::<String>();
             assert!(text.contains("Esc"));
             if width >= 32 {
-                assert!(text.replace(' ', "").contains("待機対象IDが必要です"));
+                assert!(text.replace(' ', "").contains("Missing fixture target"));
             }
             if width >= 80 {
                 assert!(text.contains("F9") && text.contains("F10"));
@@ -1801,13 +1805,14 @@ mod language_rendering_tests {
 
     #[test]
     fn single_wait_condition_is_bilingual_at_standard_widths() {
-        fn configure(ui: &mut UiState) {
+        fn configure(ui: &mut UiState<super::super::test_host::TestHost>) {
             ui.open_operations(Some(OpKind::Wait));
             let form = ui.operations.as_mut().unwrap().form.as_mut().unwrap();
-            form.conditions
-                .push(crate::protocol::WaitCondition::TurnCompleted {
+            form.conditions.push(
+                shellboy_protocol::command_args::WaitCondition::TurnCompleted {
                     turn_id: "turn-fixture".into(),
-                });
+                },
+            );
         }
         fn expected(language: UiLanguage) -> &'static [&'static str] {
             match language {
