@@ -59,3 +59,6 @@ pub mod popup;
 pub mod presentation;
 #[path = "ui/region.rs"]
 pub mod region;
+
+#[path = "frontend/watch_page.rs"]
+pub mod watch_page;

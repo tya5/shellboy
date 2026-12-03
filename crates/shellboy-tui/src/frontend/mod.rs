@@ -62,7 +62,10 @@ use streaming::StreamBody;
 mod notices;
 mod tools;
 mod usage;
-mod watch_page;
+use shellboy_tui::{
+    thread_patch::{limited_thread_titles, thread_display_times},
+    watch_page,
+};
 mod watch_read;
 mod window_facts;
 
@@ -2929,8 +2932,8 @@ async fn run_client(
                                 update(&updates,UiUpdate::Threads {generation,read_sequence,requested_cursor,threads:page.items,display_times,next_cursor:page.next_cursor,watch_summaries:Vec::new(),watch_page:None,notice:None}).await;
                             },
                             Ok(ThreadPageResult::Watch(prepared))=>{
-                                browser.adopt_page(generation,prepared.read_sequence,&prepared.page.items,prepared.scope.as_ref());
-                                update(&updates,UiUpdate::Threads {generation,read_sequence:prepared.read_sequence,requested_cursor,threads:prepared.page.items,display_times:prepared.display_times,next_cursor:prepared.page.next_cursor,watch_summaries:prepared.watch_summaries,notice:prepared.notice,watch_page:Some(WatchPageInfo {read_at:prepared.read_at,limited_titles:prepared.limited_titles,continuation_limited:prepared.continuation_limited})}).await;
+                                browser.adopt_page(generation,prepared.page.read_sequence,&prepared.page.items,None);
+                                update(&updates,UiUpdate::Threads {generation,read_sequence:prepared.page.read_sequence,requested_cursor,threads:prepared.page.items,display_times:prepared.display_times,next_cursor:prepared.page.next_cursor,watch_summaries:prepared.watch_summaries,notice:prepared.notice,watch_page:Some(WatchPageInfo {read_at:prepared.read_at,limited_titles:prepared.limited_titles,continuation_limited:prepared.continuation_limited})}).await;
                             },
                             Err(error)=>update(&updates,UiUpdate::ThreadListFailed {generation,error:error.to_string()}).await,
                         }
@@ -3962,29 +3965,6 @@ fn expired_history_cursor() -> ApiError {
 
 // Called only inside the existing bounded presentation worker. Chrono Local
 // may consult OS timezone files, including on a cache refresh.
-fn thread_display_times(threads: &[ThreadSummary]) -> Vec<crate::ui::ThreadDisplayTime> {
-    threads
-        .iter()
-        .map(|thread| {
-            let (date_time, time) = match chrono::DateTime::parse_from_rfc3339(&thread.updated_at) {
-                Ok(time) => {
-                    let local = time.with_timezone(&chrono::Local);
-                    (
-                        local.format("%m-%d %H:%M").to_string(),
-                        local.format("%H:%M").to_string(),
-                    )
-                }
-                Err(_) => (thread.updated_at.clone(), thread.updated_at.clone()),
-            };
-            crate::ui::ThreadDisplayTime {
-                thread_id: thread.thread_id.clone(),
-                raw_updated_at: thread.updated_at.clone(),
-                date_time,
-                time,
-            }
-        })
-        .collect()
-}
 
 fn tool_preview(page: streams::PreviewPage, language: UiLanguage) -> ToolPreview {
     tool_preview_at(page, chrono::Utc::now(), language)
@@ -4349,11 +4329,4 @@ mod tool_preview_tests {
         );
         assert!(!notice.contains("行") && !notice.contains("文字変換エラー"));
     }
-}
-
-fn limited_thread_titles(rows: &[crate::protocol::ThreadSummary]) -> Vec<String> {
-    rows.iter()
-        .filter(|row| row.title_truncated)
-        .map(|row| row.thread_id.clone())
-        .collect()
 }
