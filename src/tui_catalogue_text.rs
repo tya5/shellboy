@@ -2183,3 +2183,83 @@ fn field_kind(kind: FieldType, language: UiLanguage) -> &'static str {
         ),
     }
 }
+
+#[cfg(test)]
+mod paired_message_tests {
+    use super::*;
+    use crate::shared::operations::{OperationId, Term, Text};
+    use shellboy_protocol::startup::UiLanguage;
+
+    #[test]
+    fn catalogue_display_preserves_separator_when_terminal_measures_one_cell() {
+        for (observed, separator) in [(Some(1), " · "), (Some(2), " | "), (None, " | ")] {
+            shellboy_tui::ui::text_width::set_terminal_width(observed);
+            for language in [UiLanguage::Ja, UiLanguage::En] {
+                let label =
+                    crate::tui_catalogue_text::catalogue_label(OperationId::ConfigInit, language);
+                assert!(
+                    label.contains(separator),
+                    "{observed:?} {language:?}: {label}"
+                );
+            }
+        }
+        shellboy_tui::ui::text_width::clear_terminal_width();
+    }
+
+    #[test]
+    fn global_argument_messages_preserve_cli_spelling() {
+        for argument in crate::shared::operations::GLOBAL_ARGUMENTS
+            .iter()
+            .chain(std::iter::once(&crate::shared::operations::RAG_DB_ARGUMENT))
+        {
+            for language in [UiLanguage::Ja, UiLanguage::En] {
+                let (label, meaning) = argument.localized(language);
+                let rendered = shellboy_tui::command_diagnostics::global_argument_help(
+                    argument.spelling,
+                    label,
+                    meaning,
+                );
+                assert!(rendered.starts_with(argument.spelling));
+            }
+        }
+    }
+
+    #[test]
+    fn japanese_catalogue_fallbacks_remain_exact_and_english_is_defined() {
+        fn verify(text: Text) {
+            assert_eq!(
+                text_for(text, UiLanguage::Ja),
+                text.fallback,
+                "{:?}",
+                text.key
+            );
+            let en = text_for(text, UiLanguage::En);
+            assert!(
+                en.chars().all(|ch| ch.is_ascii()
+                    || (matches!(text.key, crate::shared::operations::TextKey::Label(_))
+                        && ch == '·')),
+                "{:?}: {en}",
+                text.key
+            );
+        }
+        for &id in OperationId::ALL {
+            verify(id.label_text());
+            verify(id.meaning_text());
+            let spec = id.spec();
+            verify(spec.effect.text());
+            verify(spec.effect.list_marker());
+            verify(crate::shared::operations::enter_text(
+                id.enter_verb(spec.effect),
+            ));
+            for &field in spec.fields {
+                let field = spec.field(field).expect("catalogue field");
+                verify(field.field.label_text(id));
+                verify(field.field.help_text(id));
+                verify(field.field.discovery.text());
+            }
+        }
+        for term in [Term::Run, Term::Turn, Term::Message, Term::Execution] {
+            verify(term.text());
+        }
+    }
+}
