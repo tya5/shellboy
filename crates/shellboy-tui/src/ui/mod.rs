@@ -1914,7 +1914,10 @@ impl UiState {
                         }
                     }
                     Err(error) => {
-                        view.status = command_diagnostics::agents_failure(language, error.message)
+                        view.status = command_diagnostics::agents_failure(
+                            language,
+                            crate::tui_host::error_message(&error),
+                        )
                     }
                 }
             }
@@ -2368,7 +2371,11 @@ impl UiState {
                 }
             }
             UiUpdate::OwnerDisconnected(error) => {
-                let text = format!("{:?}: {}. /reconnect | /quit", error.code, error.message);
+                let text = format!(
+                    "{:?}: {}. /reconnect | /quit",
+                    crate::tui_host::error_code(&error),
+                    crate::tui_host::error_message(&error)
+                );
                 self.active_view_mut().status = text;
                 self.active_view_mut()
                     .promote_status_notice(history_interaction::NoticeKind::Failure);
@@ -2630,7 +2637,8 @@ impl UiState {
             }
             Err(error) => {
                 pending.status = ReceiptStatus::Failed;
-                pending.message = Some(error.message.clone());
+                let message = crate::tui_host::error_message(&error);
+                pending.message = Some(message.to_owned());
                 let restoration = if &view.draft == cleared {
                     let next = view.draft.revision + 1;
                     view.draft = pending.snapshot.clone();
@@ -2639,7 +2647,7 @@ impl UiState {
                 } else {
                     Some(submission.revision)
                 };
-                let reason = error.message.lines().next().unwrap_or_default();
+                let reason = message.lines().next().unwrap_or_default();
                 let details = i18n::local!(language, "F6 エラー詳細", "F6 Error details");
                 view.status = match restoration {
                     Some(revision) => format!("{details} | /restore {revision}: {reason}"),

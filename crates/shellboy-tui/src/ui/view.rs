@@ -801,19 +801,16 @@ impl ThreadView {
             crate::ui::i18n::local!(self.language, "待機中", "Idle").into()
         };
         if let Some(reason) = details.recovery_reason {
-            self.status = match serde_json::from_str::<crate::protocol::ApiError>(&reason) {
-                Ok(error) => {
-                    let message = crate::config_setup::tui_error(&error);
-                    match self.language {
-                        shellboy_protocol::startup::UiLanguage::Ja => {
-                            format!("復旧待ち: {message}")
-                        }
-                        shellboy_protocol::startup::UiLanguage::En => {
-                            format!("Recovery pending: {message}")
-                        }
+            self.status = match crate::tui_host::stored_recovery_message(&reason) {
+                Some(message) => match self.language {
+                    shellboy_protocol::startup::UiLanguage::Ja => {
+                        format!("復旧待ち: {message}")
                     }
-                }
-                Err(_) => super::i18n::local!(
+                    shellboy_protocol::startup::UiLanguage::En => {
+                        format!("Recovery pending: {message}")
+                    }
+                },
+                None => super::i18n::local!(
                     self.language,
                     "復旧待ち: 保存された復旧理由を詳細で確認してください",
                     "Recovery pending: Check the saved recovery reason in details"
