@@ -433,7 +433,7 @@ impl UiState {
             .retain(|(thread, _, _, _, _, _)| !deleted.contains(thread));
         self.omitted_render_retries
             .retain(|attempt| !deleted.contains(&attempt.thread));
-        self.layout_cache.remove_deleted(&deleted, &keys);
+        self.layout_cache.storage.remove_deleted(&deleted, &keys);
         self.visible_links.clear();
         let mut list_ids = ids.to_vec();
         list_ids.extend(keys.iter().map(|key| format!("draft:{key}")));

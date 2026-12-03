@@ -441,9 +441,9 @@ impl ThreadView {
             self.navigation.scroll.focus = focus;
         }
         let key = history_layout_key(view_key, self, width, height);
-        cache.discard_old_revision(&key);
+        cache.storage.discard_old_revision(&key);
         if budget != 0
-            && let Some(value) = cache.get(&key)
+            && let Some(value) = cache.storage.get(&key)
         {
             return value;
         }
@@ -467,7 +467,7 @@ impl ThreadView {
         {
             cache.builds += 1;
         }
-        cache.insert(key, Arc::clone(&value), budget);
+        cache.storage.insert(key, Arc::clone(&value), budget);
         value
     }
 
@@ -2215,7 +2215,7 @@ mod owner_tests {
         let row = view.project_viewport(&resized, 55, 8);
         assert_eq!(view.navigation.anchor, anchor);
         assert!(resized.sources[row].offset <= anchor.char_offset);
-        assert!(cache.bytes <= budget);
+        assert!(cache.storage.bytes() <= budget);
     }
 }
 
