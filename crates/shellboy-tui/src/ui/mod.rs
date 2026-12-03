@@ -92,7 +92,6 @@ mod presentation;
 #[cfg(test)]
 mod program_status_tests;
 mod redraw;
-pub mod startup;
 #[cfg(all(test, unix))]
 #[path = "terminal_guard_tests.rs"]
 mod terminal_guard_tests;
@@ -5892,7 +5891,7 @@ pub fn run(
 
 /// Reuse one terminal session across initialization and the normal UI.
 pub struct TerminalSession {
-    inner: shellboy_tui::terminal_session::Session,
+    pub(crate) inner: shellboy_tui::terminal_session::Session,
     diagnostics: Option<crate::diagnostics::Diagnostics>,
 }
 fn poll_session_input(
@@ -5909,7 +5908,7 @@ fn poll_session_input(
 }
 
 impl TerminalSession {
-    fn poll_input(&mut self, wait: Duration) -> std::io::Result<Option<Event>> {
+    pub(crate) fn poll_input(&mut self, wait: Duration) -> std::io::Result<Option<Event>> {
         poll_session_input(
             &mut self.inner.capabilities,
             &self.inner._guard,

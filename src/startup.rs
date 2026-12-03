@@ -1,4 +1,5 @@
 //! Read-only summary of the owner's bounded startup-stage diagnostic log.
+pub mod terminal;
 use crate::{
     config::{Config, PathEnvironment},
     protocol::PROTOCOL_VERSION,
