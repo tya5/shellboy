@@ -85,13 +85,12 @@ mod redraw;
 #[cfg(all(test, unix))]
 #[path = "terminal_guard_tests.rs"]
 mod terminal_guard_tests;
-use crate::tui_termination::Termination;
 pub(crate) use shellboy_tui::text_width;
 #[cfg(all(test, unix))]
 mod text_width_pty_tests;
 use crate::tui_terminal::{TerminalSession, poll_session_input};
 use shellboy_tui::terminal_session::{
-    UiExitReason, output_closed, set_mouse_capture, write_requests,
+    TerminationPort, UiExitReason, output_closed, set_mouse_capture, write_requests,
 };
 pub(crate) use shellboy_tui::theme;
 
@@ -5876,7 +5875,7 @@ pub fn run_in_session_with_termination(
         shellboy_tui::action_channel::ActionSender<crate::client_operation::ClientOperation>,
     >,
     updates: Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
-    termination: &Termination,
+    termination: &impl TerminationPort,
 ) -> io::Result<UiExitReason> {
     run_session(session, config, actions.into(), updates, Some(termination))
 }
@@ -5885,7 +5884,7 @@ fn run_session(
     config: &Config,
     actions: shellboy_tui::action_channel::ActionSender<crate::client_operation::ClientOperation>,
     updates: Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
-    termination: Option<&Termination>,
+    termination: Option<&dyn TerminationPort>,
 ) -> io::Result<UiExitReason> {
     let requested_newline_keys = config.ui.newline_keys.clone();
     let mut runtime_config = config.clone();
@@ -5910,10 +5909,10 @@ fn run_session(
         crate::tui_host::program_status_forced(config),
     );
     loop {
-        if termination.is_some_and(Termination::forced) {
+        if termination.is_some_and(TerminationPort::forced) {
             return Ok(UiExitReason::Forced);
         }
-        if termination.is_some_and(Termination::requested)
+        if termination.is_some_and(TerminationPort::requested)
             && !state.is_quitting()
             && !state.is_stopped()
         {
