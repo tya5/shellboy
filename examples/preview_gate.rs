@@ -6,11 +6,10 @@ use shellboy::{
     app::DataOwner,
     cli::Cli,
     control::Control,
-    frontend,
     history::append_node,
     ipc::{Invocation, LocalServer},
     protocol::Command,
-    ui,
+    tui_client, ui,
 };
 use std::net::{TcpListener, TcpStream};
 use tokio::sync::{mpsc, oneshot};
@@ -121,7 +120,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if welcome.instance_id != owner.instance_id {
         return Err("fixture attached to another owner".into());
     }
-    let bridge = tokio::spawn(frontend::run_attached(
+    let bridge = tokio::spawn(tui_client::run_attached(
         loaded,
         welcome,
         std::env::current_dir()?,

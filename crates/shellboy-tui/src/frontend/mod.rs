@@ -42,7 +42,7 @@ mod message_queue;
 mod native_history;
 mod native_page;
 mod preview_reads;
-mod receipt_delivery;
+pub(crate) mod receipt_delivery;
 mod received;
 mod saved_events;
 #[cfg(test)]
@@ -52,7 +52,7 @@ pub(crate) use saved_events::tests::{
 #[cfg(test)]
 mod snapshot;
 mod thread_deletion;
-mod update_delivery;
+pub(crate) mod update_delivery;
 #[cfg(test)]
 pub(crate) use update_delivery::test_outbox;
 mod view_read;
@@ -90,7 +90,7 @@ use shellboy_tui::ui_diagnostics;
 #[cfg(test)]
 mod ui_diagnostics_mount;
 use crate::{
-    attachments::clipboard::{ClipboardAdapter, ClipboardPixels, CopyOutcome},
+    attachments::clipboard::{ClipboardPixels, CopyOutcome},
     config::CopyBackend,
     diagnostics::{DiagnosticIds, Diagnostics, MessageSendStage, MessageSendTrace},
     protocol::*,
@@ -134,25 +134,6 @@ pub trait ClipboardBackend: Send + Sync {
         timeout_ms: u64,
         cancel: CancellationToken,
     ) -> ClipboardFuture<'_, CopyOutcome>;
-}
-impl ClipboardBackend for ClipboardAdapter {
-    fn capture(
-        &self,
-        timeout_ms: u64,
-        cancel: CancellationToken,
-    ) -> ClipboardFuture<'_, ClipboardPixels> {
-        Box::pin(ClipboardAdapter::capture(self, timeout_ms, cancel))
-    }
-    fn copy(
-        &self,
-        text: String,
-        backend: CopyBackend,
-        max_bytes: usize,
-        timeout_ms: u64,
-        cancel: CancellationToken,
-    ) -> ClipboardFuture<'_, CopyOutcome> {
-        Box::pin(self.copy_text(text, backend, max_bytes, timeout_ms, cancel))
-    }
 }
 /// Only the post-commit projection is disposable; accepted sends are not.
 /// `None` means shutdown released it; a failed projection is returned, not dropped.
@@ -731,37 +712,6 @@ async fn selected_message_source(
 }
 pub(crate) const COMMAND_CAPACITY: usize = 32;
 
-/// Run the terminal client against the already handshaken owner instance.
-pub async fn run_attached(
-    loaded: crate::config::LoadedConfig,
-    welcome: crate::ipc::Welcome,
-    cwd: PathBuf,
-    actions: impl Into<
-        shellboy_tui::action_channel::ActionReceiver<crate::client_operation::ClientOperation>,
-    >,
-    updates: SyncSender<UiUpdate<ApiError, ContentFilterFacts>>,
-) -> Result<(), ApiError> {
-    let context = client_operations::ClientContext {
-        config_path: loaded.config_path,
-        data_dir: loaded.data_dir,
-        cwd: cwd.clone(),
-    };
-    Box::pin(run_client(
-        Diagnostics::disabled(),
-        actions.into(),
-        BufferedUpdates::new(updates),
-        cwd,
-        context,
-        Arc::new(loaded.config),
-        welcome.instance_id,
-        Arc::new(ClipboardAdapter::new()?),
-        Arc::new(Semaphore::new(COMMAND_CAPACITY)),
-        #[cfg(test)]
-        None,
-    ))
-    .await
-}
-
 #[allow(clippy::too_many_arguments)]
 fn dispatch_shown_refresh(
     management: &mut management_state::Management,
@@ -799,7 +749,7 @@ fn dispatch_shown_refresh(
     });
 }
 #[allow(clippy::too_many_arguments)]
-async fn run_client(
+pub(crate) async fn run_client(
     diagnostics: Diagnostics,
     mut actions: shellboy_tui::action_channel::ActionReceiver<
         crate::client_operation::ClientOperation,
