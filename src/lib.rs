@@ -60,6 +60,7 @@ pub mod thread_import;
 mod tui_attempt_fields;
 pub mod tui_client;
 mod tui_client_operations;
+mod tui_draft_image_transport;
 mod tui_host;
 pub mod tui_terminal;
 pub mod tui_termination;
