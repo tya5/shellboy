@@ -2,89 +2,7 @@
 use crate::protocol::HistoryWindowObservation;
 pub(crate) use crate::tui_host::SelectedOwner as Owner;
 pub(super) use crate::tui_host::invalid_response;
-use shellboy_tui::history_extent::DisplayExtent;
 pub(super) use shellboy_tui::selected_history::SelectedWindow;
-
-pub(super) trait DisplayLayout {
-    fn project(
-        &self,
-        language: crate::shared::startup::UiLanguage,
-    ) -> crate::presentation::NodePresentation;
-    fn into_ui_node(
-        self,
-        node_id: String,
-        width: u16,
-        language: crate::shared::startup::UiLanguage,
-    ) -> crate::ui::UiNode;
-}
-
-impl DisplayLayout for DisplayExtent {
-    fn project(
-        &self,
-        _language: crate::shared::startup::UiLanguage,
-    ) -> crate::presentation::NodePresentation {
-        let mut projection = crate::presentation::project_display(
-            &self.kind,
-            &self.text,
-            self.range.start as usize,
-            &self.outline,
-        );
-        projection.output_limited = self.output_limited;
-        projection
-    }
-
-    /// Client layout of one verified extent; only width and language are local.
-    fn into_ui_node(
-        self,
-        node_id: String,
-        width: u16,
-        language: crate::shared::startup::UiLanguage,
-    ) -> crate::ui::UiNode {
-        use crate::protocol::HistoryDisplayNode as Node;
-        if matches!(self.outline.node, Node::HiddenAdmission) {
-            return crate::ui::UiNode {
-                node_id,
-                role: "context".into(),
-                ..Default::default()
-            };
-        }
-        let reasoning_ranges = self
-            .reasoning
-            .iter()
-            .map(|range| (range.start as usize, range.end as usize))
-            .collect();
-        let base_char_offset = self.range.start as usize;
-        let total_chars = self.total_chars as usize;
-        if matches!(self.outline.node, Node::Received) {
-            return super::received::project(
-                &self.kind,
-                crate::ui::UiNode {
-                    node_id,
-                    text: self.text,
-                    base_char_offset,
-                    total_chars,
-                    reasoning_ranges,
-                    ..Default::default()
-                },
-                width,
-                false,
-                self.received_recovery_wait,
-                language,
-            );
-        }
-        let mut presentation = self.project(language);
-        crate::presentation::render_markdown(&mut presentation, width.max(1));
-        crate::ui::UiNode {
-            presentation,
-            node_id,
-            role: super::node_role(&self.kind).into(),
-            text: self.text,
-            base_char_offset,
-            total_chars,
-            reasoning_ranges,
-        }
-    }
-}
 
 /// Mutable selected-window facts from the same owner transaction as the window.
 pub(super) fn apply_observation(
@@ -182,7 +100,7 @@ mod tests {
             UiNode {
                 presentation,
                 node_id: self.id,
-                role: super::super::node_role(&self.kind).into(),
+                role: shellboy_tui::history_extent::node_role(&self.kind).into(),
                 text,
                 base_char_offset,
                 total_chars,
@@ -238,7 +156,7 @@ mod tests {
         };
         let extent = &window.nodes[0].display;
         assert_eq!(extent.text, text);
-        let projection = extent.project(crate::shared::startup::UiLanguage::En);
+        let projection = extent.project();
         assert_eq!(projection.blocks.len(), 1);
         assert_eq!(
             projection.blocks[0].kind,
