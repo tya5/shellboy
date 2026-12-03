@@ -169,13 +169,8 @@ pub struct CommandSubmission {
     pub draft_id: String,
     pub revision: u64,
 }
+pub use shellboy_tui::selection::ToolObservation;
 pub use shellboy_tui::ui_diagnostics::CopyScope;
-#[derive(Clone, Debug)]
-pub struct ToolObservation {
-    pub revision: u64,
-    pub view_revision: u64,
-    pub nodes: Vec<UiNode>,
-}
 /// A pending clipboard action is the only strong owner of its retention pin.
 #[derive(Clone, Debug, Default)]
 pub struct ClipboardPastePin(Arc<()>);

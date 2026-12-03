@@ -1,190 +1,89 @@
-//! Frontend observation context, separate from UI views and durable Thread state.
 use super::{ApiError, UiUpdate, UpdateTarget, activity, status, update};
 use crate::ui::ToolObservation;
-use std::collections::HashMap;
-use tokio_util::sync::CancellationToken;
-#[derive(Default)]
-pub(super) struct Selection {
-    pub(super) generations: HashMap<String, u64>,
-    pub(super) active_thread: Option<String>,
-    pub(super) active_draft: Option<String>,
-    pub(super) progress_running: bool,
-    pub(super) progress_epoch: u64,
-    pub(super) pause_notification_epoch: u64,
-    pub(super) cancel: CancellationToken,
-    pub(super) tool_scope: Option<ToolObservation>,
-    refresh_not_before: Option<tokio::time::Instant>,
-    // Only the selected projection's bounded child rows are dependencies.
-}
-impl Selection {
-    pub(super) fn refresh_ready(&self, thread: &str, now: tokio::time::Instant) -> bool {
-        self.active_thread.as_deref() != Some(thread)
-            || self.refresh_not_before.is_none_or(|due| now >= due)
+pub(super) use shellboy_tui::selection::Selection;
+
+pub(super) fn observe_tools(
+    selection: &mut Selection,
+    thread: &str,
+    generation: u64,
+    mut scope: ToolObservation,
+) -> Result<bool, ApiError> {
+    if selection.active_thread.as_deref() != Some(thread)
+        || selection.generations.get(thread) != Some(&generation)
+    {
+        return Ok(false);
     }
-    pub(super) fn periodic_refresh_thread(
-        &self,
-        refreshing: &std::collections::HashSet<String>,
-    ) -> Option<String> {
-        self.active_thread
-            .as_ref()
-            .filter(|thread| self.progress_running && !refreshing.contains(*thread))
-            .cloned()
-    }
-    pub(super) fn refresh_started(&mut self, thread: &str, now: tokio::time::Instant) {
-        if self.active_thread.as_deref() == Some(thread) {
-            self.refresh_not_before = Some(now + std::time::Duration::from_millis(500));
-        }
-    }
-    pub(super) fn refresh_deadline(
-        &self,
-        dirty: &std::collections::HashSet<String>,
-        refreshing: &std::collections::HashSet<String>,
-    ) -> Option<tokio::time::Instant> {
-        let thread = self.active_thread.as_ref()?;
-        if !dirty.contains(thread) || refreshing.contains(thread) {
-            return None;
-        }
-        self.refresh_not_before
-    }
-    pub(super) fn observe_tools(
-        &mut self,
-        thread: &str,
-        generation: u64,
-        mut scope: ToolObservation,
-    ) -> Result<bool, ApiError> {
-        if self.active_thread.as_deref() != Some(thread)
-            || self.generations.get(thread) != Some(&generation)
-        {
-            return Ok(false);
-        }
-        if scope.nodes.len() > 128
-            || scope
-                .nodes
-                .iter()
-                .any(|node| node.node_id.is_empty() || node.node_id.len() > 256)
-        {
-            return Err(ApiError::new(
-                crate::protocol::ErrorCode::InputLimit,
-                "Paused tool scope exceeds its bounded source allowance",
-            ));
-        }
-        if self.tool_scope.as_ref().is_some_and(|old| {
-            old.revision > scope.revision
-                || (old.revision == scope.revision && old.view_revision == scope.view_revision)
-        }) {
-            return Ok(false);
-        }
-        scope.nodes = scope
+    if scope.nodes.len() > 128
+        || scope
             .nodes
             .iter()
-            .filter_map(crate::ui::UiNode::tool_stub)
-            .collect();
-        self.tool_scope = Some(scope);
-        Ok(true)
+            .any(|node| node.node_id.is_empty() || node.node_id.len() > 256)
+    {
+        return Err(ApiError::new(
+            crate::protocol::ErrorCode::InputLimit,
+            "Paused tool scope exceeds its bounded source allowance",
+        ));
     }
-    pub(super) fn clear_tools(&mut self, thread: &str, generation: u64) {
-        if self.active_thread.as_deref() == Some(thread)
-            && self.generations.get(thread) == Some(&generation)
-        {
-            self.tool_scope = None;
+    if selection.tool_scope.as_ref().is_some_and(|old| {
+        old.revision > scope.revision
+            || (old.revision == scope.revision && old.view_revision == scope.view_revision)
+    }) {
+        return Ok(false);
+    }
+    scope.nodes = scope
+        .nodes
+        .iter()
+        .filter_map(crate::ui::UiNode::tool_stub)
+        .collect();
+    selection.tool_scope = Some(scope);
+    Ok(true)
+}
+pub(super) async fn handle_initial_activity(
+    selection: &mut Selection,
+    updates: &impl UpdateTarget,
+    dirty_threads: &mut std::collections::HashSet<String>,
+    (thread, generation, epoch, pause_epoch): (String, u64, u64, u64),
+    result: Result<activity::Projection, ApiError>,
+) {
+    if selection.pause_notification_epoch == pause_epoch {
+        publish_activity(selection, updates, thread, generation, epoch, result).await;
+    } else if selection.accepts(&thread, generation, epoch) {
+        dirty_threads.insert(thread);
+    }
+}
+pub(super) async fn publish_activity(
+    selection: &mut Selection,
+    updates: &impl UpdateTarget,
+    thread: String,
+    generation: u64,
+    epoch: u64,
+    result: Result<activity::Projection, ApiError>,
+) {
+    if !selection.accepts(&thread, generation, epoch) {
+        return;
+    }
+    match result {
+        Ok(projection) => {
+            selection.progress_running = projection.poll_running;
+            update(updates, projection.progress_update(&thread)).await;
+            update(
+                updates,
+                projection.into_activity_update(&thread, generation, epoch),
+            )
+            .await;
         }
-    }
-    fn refresh(&mut self) {
-        self.progress_epoch = self.progress_epoch.wrapping_add(1);
-        self.progress_running = true;
-    }
-    fn replace_token(&mut self) {
-        self.tool_scope = None;
-        self.refresh_not_before = None;
-        self.cancel.cancel();
-        self.cancel = CancellationToken::new();
-    }
-    pub(super) fn activate_draft(&mut self, draft: String) {
-        self.progress_epoch = self.progress_epoch.wrapping_add(1);
-        self.replace_token();
-        self.active_draft = Some(draft);
-        self.active_thread = None;
-        self.progress_running = false;
-    }
-    pub(super) fn select_thread(&mut self, thread: String, generation: u64) {
-        self.refresh();
-        self.replace_token();
-        self.active_thread = Some(thread.clone());
-        self.active_draft = None;
-        self.generations.insert(thread, generation);
-    }
-    pub(super) fn sent(&mut self, thread: &str, draft: &str) {
-        if self.active_draft.as_deref() == Some(draft) {
-            self.active_thread = Some(thread.to_owned());
-            self.refresh();
-        }
-        self.generations.entry(thread.to_owned()).or_insert(0);
-    }
-    pub(super) fn retire_generations(&mut self, in_use: impl Fn(&str) -> bool) {
-        self.generations
-            .retain(|thread, _| self.active_thread.as_deref() == Some(thread) || in_use(thread));
-    }
-    pub(super) fn changed(&mut self, thread: &str) {
-        if self.active_thread.as_deref() == Some(thread) {
-            self.refresh();
-        }
-    }
-    pub(super) fn note_pause_notification(&mut self) {
-        self.pause_notification_epoch = self.pause_notification_epoch.wrapping_add(1);
-    }
-    pub(super) async fn handle_initial_activity(
-        &mut self,
-        updates: &impl UpdateTarget,
-        dirty_threads: &mut std::collections::HashSet<String>,
-        (thread, generation, epoch, pause_epoch): (String, u64, u64, u64),
-        result: Result<activity::Projection, ApiError>,
-    ) {
-        if self.pause_notification_epoch == pause_epoch {
-            self.publish_activity(updates, thread, generation, epoch, result)
-                .await;
-        } else if self.accepts(&thread, generation, epoch) {
-            dirty_threads.insert(thread);
-        }
-    }
-    pub(super) fn accepts(&self, thread: &str, generation: u64, epoch: u64) -> bool {
-        self.active_thread.as_deref() == Some(thread)
-            && epoch == self.progress_epoch
-            && self.generations.get(thread) == Some(&generation)
-    }
-    pub(super) async fn publish_activity(
-        &mut self,
-        updates: &impl UpdateTarget,
-        thread: String,
-        generation: u64,
-        epoch: u64,
-        result: Result<activity::Projection, ApiError>,
-    ) {
-        if !self.accepts(&thread, generation, epoch) {
-            return;
-        }
-        match result {
-            Ok(projection) => {
-                self.progress_running = projection.poll_running;
-                update(updates, projection.progress_update(&thread)).await;
-                update(
-                    updates,
-                    projection.into_activity_update(&thread, generation, epoch),
-                )
-                .await;
-            }
-            Err(error) => {
-                self.progress_running = false;
-                update(
-                    updates,
-                    UiUpdate::ActivityUnavailable {
-                        thread_id: thread.clone(),
-                        generation,
-                        epoch,
-                    },
-                )
-                .await;
-                status(updates, Some(thread), error).await;
-            }
+        Err(error) => {
+            selection.progress_running = false;
+            update(
+                updates,
+                UiUpdate::ActivityUnavailable {
+                    thread_id: thread.clone(),
+                    generation,
+                    epoch,
+                },
+            )
+            .await;
+            status(updates, Some(thread), error).await;
         }
     }
 }
@@ -252,36 +151,36 @@ mod refresh_scope_tests {
                 "synthetic read failure",
             ))
         };
-        selected
-            .handle_initial_activity(
-                &updates,
-                &mut dirty,
-                ("a".into(), 1, old_epoch, pause_epoch),
-                error(),
-            )
-            .await;
+        handle_initial_activity(
+            &mut selected,
+            &updates,
+            &mut dirty,
+            ("a".into(), 1, old_epoch, pause_epoch),
+            error(),
+        )
+        .await;
         assert!(incoming.try_recv().is_err());
         assert!(dirty.is_empty());
         selected.note_pause_notification();
-        selected
-            .handle_initial_activity(
-                &updates,
-                &mut dirty,
-                ("b".into(), 2, epoch, pause_epoch),
-                error(),
-            )
-            .await;
+        handle_initial_activity(
+            &mut selected,
+            &updates,
+            &mut dirty,
+            ("b".into(), 2, epoch, pause_epoch),
+            error(),
+        )
+        .await;
         assert!(incoming.try_recv().is_err());
         assert_eq!(dirty, std::collections::HashSet::from(["b".to_owned()]));
         let current_pause = selected.pause_notification_epoch;
-        selected
-            .handle_initial_activity(
-                &updates,
-                &mut dirty,
-                ("b".into(), 2, epoch, current_pause),
-                error(),
-            )
-            .await;
+        handle_initial_activity(
+            &mut selected,
+            &updates,
+            &mut dirty,
+            ("b".into(), 2, epoch, current_pause),
+            error(),
+        )
+        .await;
         assert!(
             matches!(incoming.try_recv().unwrap(), UiUpdate::ActivityUnavailable {thread_id, generation:2, ..} if thread_id == "b")
         );
@@ -293,18 +192,18 @@ mod refresh_scope_tests {
         selected.select_thread("t".into(), 7);
         let epoch = selected.progress_epoch;
         let (updates, incoming) = std::sync::mpsc::sync_channel(4);
-        selected
-            .publish_activity(
-                &updates,
-                "t".into(),
-                7,
-                epoch,
-                Err(ApiError::new(
-                    crate::protocol::ErrorCode::IoFailed,
-                    "synthetic observation failure",
-                )),
-            )
-            .await;
+        publish_activity(
+            &mut selected,
+            &updates,
+            "t".into(),
+            7,
+            epoch,
+            Err(ApiError::new(
+                crate::protocol::ErrorCode::IoFailed,
+                "synthetic observation failure",
+            )),
+        )
+        .await;
         match incoming.try_recv().unwrap() {
             UiUpdate::ActivityUnavailable {
                 thread_id,
@@ -426,26 +325,26 @@ mod refresh_scope_tests {
     fn tool_scope_is_bounded_metadata_only_and_old_or_foreign_registrations_do_not_replace_it() {
         let mut selected = Selection::default();
         selected.select_thread("t".into(), 1);
-        assert!(selected.observe_tools("t", 1, scope(5, 3)).unwrap());
+        assert!(observe_tools(&mut selected, "t", 1, scope(5, 3)).unwrap());
         let saved = &selected.tool_scope.as_ref().unwrap().nodes[0];
         assert!(saved.text.is_empty() && saved.presentation.blocks[0].text.is_empty());
         assert_eq!(
             saved.presentation.blocks[0].tool.as_ref().unwrap().call_id,
             "saved-call"
         );
-        assert!(!selected.observe_tools("t", 1, scope(4, 3)).unwrap());
-        assert!(!selected.observe_tools("t", 1, scope(5, 3)).unwrap());
-        assert!(!selected.observe_tools("other", 1, scope(6, 4)).unwrap());
-        assert!(!selected.observe_tools("t", 2, scope(6, 4)).unwrap());
+        assert!(!observe_tools(&mut selected, "t", 1, scope(4, 3)).unwrap());
+        assert!(!observe_tools(&mut selected, "t", 1, scope(5, 3)).unwrap());
+        assert!(!observe_tools(&mut selected, "other", 1, scope(6, 4)).unwrap());
+        assert!(!observe_tools(&mut selected, "t", 2, scope(6, 4)).unwrap());
         let mut huge = scope(6, 4);
         huge.nodes = vec![huge.nodes[0].clone(); 129];
-        assert!(selected.observe_tools("t", 1, huge).is_err());
+        assert!(observe_tools(&mut selected, "t", 1, huge).is_err());
         assert_eq!(selected.tool_scope.as_ref().unwrap().revision, 5);
         selected.clear_tools("other", 1);
         assert!(selected.tool_scope.is_some());
         selected.clear_tools("t", 1);
         assert!(selected.tool_scope.is_none());
-        selected.observe_tools("t", 1, scope(7, 4)).unwrap();
+        observe_tools(&mut selected, "t", 1, scope(7, 4)).unwrap();
         selected.activate_draft("draft".into());
         assert!(selected.tool_scope.is_none());
     }
