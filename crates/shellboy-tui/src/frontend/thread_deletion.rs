@@ -1,9 +1,5 @@
 //! Bounded frontend deletion observations; Core remains the mutation authority.
 use super::*;
-#[cfg(test)]
-use crate::ui_action::UiAction;
-#[cfg(test)]
-use crate::ui_update::UiUpdate;
 use shellboy_protocol::startup::UiLanguage;
 use std::{
     future::poll_fn,
