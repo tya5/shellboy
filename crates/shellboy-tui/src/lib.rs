@@ -11,11 +11,15 @@ pub mod display_header;
 pub mod events;
 pub mod history_extent;
 pub mod host;
+#[path = "ui/i18n.rs"]
+pub mod i18n;
 mod input_decoder;
 #[path = "frontend/live_output.rs"]
 pub mod live_output;
 #[path = "presentation/markdown.rs"]
 pub mod markdown;
+#[path = "presentation/markdown_links.rs"]
+pub mod markdown_links;
 pub mod render_text;
 pub mod selected_browser;
 pub mod selected_events;
@@ -32,6 +36,8 @@ pub mod text_width;
 pub mod thread_patch;
 #[path = "presentation/time_text.rs"]
 pub mod time_text;
+#[path = "frontend/ui_diagnostics.rs"]
+pub mod ui_diagnostics;
 
 #[path = "presentation/rows.rs"]
 pub mod rows;
