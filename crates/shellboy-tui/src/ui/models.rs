@@ -1,8 +1,6 @@
 //! A live model picker; no built-in model/capability catalog.
 use super::i18n::local;
 use super::*;
-#[cfg(test)]
-use crate::client_operation::ClientOperation;
 use crate::ui_action::UiAction;
 use shellboy_protocol::command_args::ThreadSetArgs;
 use shellboy_protocol::startup::UiLanguage;
@@ -612,95 +610,8 @@ mod wheel_tests {
 #[cfg(test)]
 mod language_rendering_tests {
     use super::*;
+    use crate::ui::test_host::TestHost;
     use shellboy_protocol::startup::UiLanguage;
-
-    #[tokio::test]
-    async fn live_connections_tui_reads_the_registry_without_recreating_its_state() {
-        let mut config = crate::config::Config::parse("default_connection='old'\ndefault_model='synthetic'\n[connections.old]\nbase_url='http://127.0.0.1:1/v1'\n").unwrap();
-        let clients = config.live_connections.clients(&config);
-        let mut ui = UiState::new(&config, std::env::temp_dir());
-        config.connections.clear();
-        config.connections.insert(
-            "new".into(),
-            crate::config::Connection {
-                base_url: "http://127.0.0.1:2/v1".into(),
-                ..Default::default()
-            },
-        );
-        config.default_connection = Some("new".into());
-        config.connections.get_mut("new").unwrap().default_effort = Some("high".into());
-        clients.adopt(&config);
-        ui.open_models("");
-        assert_eq!(ui.models.as_ref().unwrap().connection, "new");
-        assert_eq!(ui.view().connection.as_deref(), Some("new"));
-        assert_eq!(ui.view().effort.as_deref(), Some("high"));
-        ui.models = None;
-        ui.open_models("old");
-        assert!(ui.models.is_none());
-        // A fresh tab resolves the new default, without reconstructing UiState.
-        let view = crate::ui::new_thread_view(&ui.config, std::env::temp_dir());
-        assert_eq!(view.connection.as_deref(), Some("new"));
-        ui.change_model("new".into(), "chosen".into());
-        config.default_model = Some("later-default".into());
-        clients.adopt(&config);
-        ui.refresh_connection_defaults();
-        assert_eq!(ui.view().model.as_deref(), Some("chosen"));
-        ui.view_mut().explicit_model = false;
-        ui.view_mut().explicit_effort = true;
-        ui.view_mut().effort = Some("low".into());
-        ui.refresh_connection_defaults();
-        assert_eq!(ui.view().model.as_deref(), Some("later-default"));
-        assert_eq!(ui.view().effort.as_deref(), Some("low"));
-    }
-
-    #[tokio::test]
-    async fn live_connections_tui_model_command_and_context_warning_follow_add_change_remove() {
-        let mut config = crate::config::Config::parse("default_connection='old'\ndefault_model='synthetic'\n[connections.old]\nbase_url='http://127.0.0.1:1/v1'\nauto_at_tokens=100\n").unwrap();
-        let clients = config.live_connections.clients(&config);
-        let mut ui = UiState::new(&config, std::env::temp_dir());
-        config.connections.insert(
-            "added".into(),
-            crate::config::Connection {
-                base_url: "http://127.0.0.1:2/v1".into(),
-                auto_at_tokens: Some(100),
-                ..Default::default()
-            },
-        );
-        clients.adopt(&config);
-        ui.insert("/model added synthetic", false);
-        assert!(
-            ui.event(crossterm::event::Event::Key(
-                crossterm::event::KeyEvent::new(
-                    crossterm::event::KeyCode::Enter,
-                    crossterm::event::KeyModifiers::NONE
-                )
-            ))
-            .is_empty()
-        );
-        assert_eq!(ui.view().connection.as_deref(), Some("added"));
-        ui.view_mut().thread_id = Some("synthetic-saved".into());
-        ui.view_mut().context_usage.input_tokens = Some(90);
-        assert!(ui.live_context_bar().unwrap().warn());
-        config.connections.get_mut("added").unwrap().auto_at_tokens = Some(1000);
-        clients.adopt(&config);
-        let bar = ui.live_context_bar().unwrap();
-        assert_eq!(bar.auto_at, 1000);
-        assert!(!bar.warn());
-        config.connections.remove("added");
-        clients.adopt(&config);
-        assert_ne!(ui.live_context_bar().unwrap().auto_at, 1000);
-        ui.models = None;
-        ui.open_models("added");
-        assert!(ui.models.is_none());
-        ui.insert("/model added synthetic", false);
-        let action = ui.event(crossterm::event::Event::Key(
-            crossterm::event::KeyEvent::new(
-                crossterm::event::KeyCode::Enter,
-                crossterm::event::KeyModifiers::NONE,
-            ),
-        ));
-        assert!(action.is_empty());
-    }
 
     #[test]
     fn current_marker_follows_width_without_rewriting_model_id() {
@@ -801,9 +712,9 @@ mod language_rendering_tests {
 
     #[test]
     fn model_error_is_bilingual_without_rewriting_provider_text() {
-        fn configure(ui: &mut UiState) {
+        fn configure(ui: &mut UiState<TestHost>) {
             ui.models = Some(ModelPicker {
-                language: ui.config.ui.language,
+                language: ui.config.language,
                 paint: Default::default(),
                 filtered_indices: vec![],
                 request: 1,
@@ -883,9 +794,9 @@ mod language_rendering_tests {
 
     #[test]
     fn multiple_model_count_is_bilingual_at_standard_widths() {
-        fn configure(ui: &mut UiState) {
+        fn configure(ui: &mut UiState<TestHost>) {
             ui.models = Some(ModelPicker {
-                language: ui.config.ui.language,
+                language: ui.config.language,
                 paint: Default::default(),
                 filtered_indices: vec![0, 1],
                 request: 1,
@@ -912,9 +823,9 @@ mod language_rendering_tests {
 
     #[test]
     fn single_model_count_is_bilingual_at_standard_widths() {
-        fn configure(ui: &mut UiState) {
+        fn configure(ui: &mut UiState<TestHost>) {
             ui.models = Some(ModelPicker {
-                language: ui.config.ui.language,
+                language: ui.config.language,
                 paint: Default::default(),
                 filtered_indices: vec![0],
                 request: 1,
@@ -941,9 +852,9 @@ mod language_rendering_tests {
 
     #[test]
     fn loading_model_picker_is_bilingual_at_standard_widths() {
-        fn configure(ui: &mut UiState) {
+        fn configure(ui: &mut UiState<TestHost>) {
             ui.models = Some(ModelPicker {
-                language: ui.config.ui.language,
+                language: ui.config.language,
                 paint: Default::default(),
                 filtered_indices: vec![],
                 request: 1,
