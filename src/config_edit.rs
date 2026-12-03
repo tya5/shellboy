@@ -1716,25 +1716,40 @@ pub(crate) fn replace_atomically(
     }
     let warning = match replace(&temporary, target, state.present) {
         Ok(()) => None,
-        Err(error) => match error.raw_os_error() {
-            Some(
-                code @ (ERROR_UNABLE_TO_MOVE_REPLACEMENT | ERROR_UNABLE_TO_MOVE_REPLACEMENT_2),
-            ) => {
-                // The temporary file may be the only copy: never delete it here.
-                Some(finish_interrupted_replace(path, &temporary, target, code)?)
-            }
-            _ => {
-                // Every other failure leaves both files under their own names.
-                let _ = std::fs::remove_file(&temporary);
-                if let Some(in_use) = crate::atomic_file::file_in_use(&error) {
-                    return Err(in_use);
+        Err(error) => {
+            let code = error.raw_os_error();
+            let result = match code {
+                Some(
+                    code @ (ERROR_UNABLE_TO_MOVE_REPLACEMENT | ERROR_UNABLE_TO_MOVE_REPLACEMENT_2),
+                ) => {
+                    // The temporary file may be the only copy: never delete it here.
+                    finish_interrupted_replace(path, &temporary, target, code).map(Some)
                 }
-                return Err(file_error(
-                    "Cannot replace the configuration file; it is unchanged",
-                    path,
-                ));
-            }
-        },
+                _ => {
+                    // Every other failure leaves both files under their own names.
+                    let _ = std::fs::remove_file(&temporary);
+                    Err(crate::atomic_file::file_in_use(&error).unwrap_or_else(|| {
+                        file_error(
+                            "Cannot replace the configuration file; it is unchanged",
+                            path,
+                        )
+                    }))
+                }
+            };
+            result.map_err(|mut failure| {
+                if cfg!(windows)
+                    && state.present
+                    && let Some(code) = code
+                {
+                    let details = failure.details.as_mut().expect("replacement error details");
+                    details["win32_error"] = json!(code);
+                    if let Some(name) = replace_error_name(code) {
+                        details["win32_error_name"] = json!(name);
+                    }
+                }
+                failure
+            })?
+        }
     };
     #[cfg(unix)]
     if let Ok(directory) = std::fs::File::open(parent) {
@@ -1743,6 +1758,18 @@ pub(crate) fn replace_atomically(
     }
     Ok(warning)
 }
+fn replace_error_name(code: i32) -> Option<&'static str> {
+    Some(match code {
+        5 => "ERROR_ACCESS_DENIED",
+        32 => "ERROR_SHARING_VIOLATION",
+        33 => "ERROR_LOCK_VIOLATION",
+        1175 => "ERROR_UNABLE_TO_REMOVE_REPLACED",
+        ERROR_UNABLE_TO_MOVE_REPLACEMENT => "ERROR_UNABLE_TO_MOVE_REPLACEMENT",
+        ERROR_UNABLE_TO_MOVE_REPLACEMENT_2 => "ERROR_UNABLE_TO_MOVE_REPLACEMENT_2",
+        _ => return None,
+    })
+}
+
 fn finish_interrupted_replace(
     path: &Path,
     temporary: &Path,

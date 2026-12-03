@@ -244,6 +244,8 @@ leaves the file as it was; a crash can leave a `.config.toml.<uuid>.tmp` beside 
     not, the error has `details.reason = "replace_interrupted"` and `details.recovery_file`.
   - Every other error leaves both files under their own names; the temporary file is removed and the error says
     the file is unchanged.
+  If `ReplaceFileW` fails and the writer returns an error, `details.win32_error` carries the native
+  numeric error and `details.win32_error_name` carries its standard name when recognized.
   The recovery runs on every OS with the failure simulated. A real 1176 or 1177 has not been produced; the
   Windows test reaches a real `ReplaceFileW` failure through a sharing violation, which is the second group.
 - The last hash shrinks the race with another program's edit to the single replace step. It does not remove

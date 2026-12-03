@@ -1039,7 +1039,8 @@ containing `[redacted`), `config_invalid` when the whole result fails
 `Config::parse`, a [precondition conflict](#preconditions-for-observed-state) for a stale hash,
 `io_failed` or `input_limit` otherwise. An interrupted Windows replace that couldn't be finished is
 `io_failed` with `details.reason = "replace_interrupted"` and `details.recovery_file`; when it could be finished,
-the result gains a `warning`. Non-precondition errors carry `details.written = false` when nothing was written,
+the result gains a `warning`. Errors returned for a failed Windows `ReplaceFileW` also include
+`details.win32_error` (numeric) and, when recognized, `details.win32_error_name`. Non-precondition errors carry `details.written = false` when nothing was written,
 and none quotes a value from the file or the request. Bounds: 64 changes, 512-byte field, 128 KiB value
 (request validation), 1 MiB file before and after the change, 512 KiB result (checked before the replace, so a saved outcome never hides
 a finished write).
