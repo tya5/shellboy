@@ -1354,6 +1354,7 @@ Wait for the separate flushed `event: "ready"` row before sending CLI requests.
 It reports the same directory, instance ID and protocol version, not a model
 connection check. Startup failures remain JSON on stderr, without a ready row. A data directory
 that cannot be represented in UTF-8 is rejected before the session starts.
+
 Inherited owner socket/origin/data variables do not select this owner. Shells
 started by it receive its own identity; an inapplicable inherited Unix socket
 is cleared on Windows. API-key and normal proxy variables are not cleared.
