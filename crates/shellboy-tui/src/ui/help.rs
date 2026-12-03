@@ -81,7 +81,11 @@ impl Page {
         use super::key_hints::Action;
         for action in [Action::Send, Action::Newline] {
             page.entry(
-                &action.binding(config),
+                &action.binding(
+                    config.ui.language,
+                    &config.ui.send_key,
+                    &config.ui.newline_keys,
+                ),
                 action.description(config.ui.language),
             );
         }
@@ -94,7 +98,14 @@ impl Page {
             ),
         );
         page.entry(
-            &format!("F6 / {}", Action::Stop.binding(config)),
+            &format!(
+                "F6 / {}",
+                Action::Stop.binding(
+                    config.ui.language,
+                    &config.ui.send_key,
+                    &config.ui.newline_keys
+                )
+            ),
             local!(
                 config.ui.language,
                 "内容の詳細を確認 / Runと背景の作業を停止",
@@ -125,7 +136,11 @@ impl Page {
             Action::Help,
         ] {
             page.entry(
-                &action.binding(config),
+                &action.binding(
+                    config.ui.language,
+                    &config.ui.send_key,
+                    &config.ui.newline_keys,
+                ),
                 action.description(config.ui.language),
             );
         }
@@ -146,8 +161,16 @@ impl Page {
             &crate::ui::text_width::glyphs::formatted!(
                 "{} → {}",
                 "{} > {}",
-                Action::History.binding(config),
-                Action::Copy.binding(config)
+                Action::History.binding(
+                    config.ui.language,
+                    &config.ui.send_key,
+                    &config.ui.newline_keys
+                ),
+                Action::Copy.binding(
+                    config.ui.language,
+                    &config.ui.send_key,
+                    &config.ui.newline_keys
+                )
             ),
             local!(
                 config.ui.language,
@@ -159,8 +182,16 @@ impl Page {
             &crate::ui::text_width::glyphs::formatted!(
                 "{} → {}",
                 "{} > {}",
-                Action::History.binding(config),
-                Action::Code.binding(config)
+                Action::History.binding(
+                    config.ui.language,
+                    &config.ui.send_key,
+                    &config.ui.newline_keys
+                ),
+                Action::Code.binding(
+                    config.ui.language,
+                    &config.ui.send_key,
+                    &config.ui.newline_keys
+                )
             ),
             Action::Code.description(config.ui.language),
         );
@@ -923,8 +954,16 @@ impl Page {
             &crate::ui::text_width::glyphs::formatted!(
                 "{} → {}",
                 "{} > {}",
-                Action::History.binding(config),
-                Action::Rewind.binding(config)
+                Action::History.binding(
+                    config.ui.language,
+                    &config.ui.send_key,
+                    &config.ui.newline_keys
+                ),
+                Action::Rewind.binding(
+                    config.ui.language,
+                    &config.ui.send_key,
+                    &config.ui.newline_keys
+                )
             ),
             local!(
                 config.ui.language,
@@ -933,7 +972,11 @@ impl Page {
             ),
         );
         page.entry(
-            &Action::Undo.binding(config),
+            &Action::Undo.binding(
+                config.ui.language,
+                &config.ui.send_key,
+                &config.ui.newline_keys,
+            ),
             local!(
                 config.ui.language,
                 "戻した直後に押すと、切り取った枝の会話を開いて元に戻す",
