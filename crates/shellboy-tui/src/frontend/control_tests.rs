@@ -652,8 +652,10 @@ async fn running_composes_typed_wait_targets_without_the_shell_bundle() {
         super::live_work::prepare_in(raw, Ja)
     };
     let snapshot = read().await;
-    let localized =
-        super::display_header::title_fallback(crate::protocol::ThreadTitleFallback::NotSent, Ja);
+    let localized = shellboy_tui::display_header::title_fallback(
+        crate::protocol::ThreadTitleFallback::NotSent,
+        Ja,
+    );
     for (position, id) in [(0, "independent-run"), (2, "earlier-run")] {
         let row = &snapshot.rows[position];
         assert!(row.label.contains(&localized));
@@ -1745,9 +1747,7 @@ async fn recovery_projection_uses_saved_failure_and_freezes_time_without_guessin
     let (_root, owner, control, server) = fixture().await;
     let native = super::selected_owner(&control);
     let read = || async {
-        let details = super::native_header(native.data_dir, native.instance, "thread")
-            .await
-            .unwrap();
+        let details = native.thread_header("thread").await.unwrap();
         super::activity::prepare(details.activity)
     };
     control.store.database.call(|db| {
@@ -2773,19 +2773,25 @@ async fn native_display_header_keeps_typed_title_omission_and_default_contract()
         Ok(())
     }).await.unwrap();
     let path = &owner.loaded.data_dir;
-    let bounded = super::native_header(path, &control.store.instance_id, "thread")
+    let bounded = super::selected_owner(&control)
+        .thread_header("thread")
         .await
         .unwrap();
     assert_eq!(
-        super::display_header::project(bounded.clone(), crate::shared::startup::UiLanguage::En)
-            .title,
+        shellboy_tui::display_header::project(
+            bounded.clone(),
+            crate::shared::startup::UiLanguage::En
+        )
+        .title,
         "Untitled (original text is outside the captured range)"
     );
     assert_eq!(
         bounded.display_coverage.unwrap().title,
         Some(crate::protocol::ThreadTitleFallback::Limited)
     );
-    let mismatch = super::native_header(path, "different-instance", "thread").await;
+    let mismatch = super::native_history::Owner::new(path, "different-instance")
+        .thread_header("thread")
+        .await;
     assert!(
         matches!(mismatch, Err(error) if error.code == crate::protocol::ErrorCode::ProtocolMismatch)
     );

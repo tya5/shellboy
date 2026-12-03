@@ -172,7 +172,6 @@ fn header(view: &ThreadView, width: u16, selection: bool) -> String {
 /// Saved reported usage of the Thread's latest adopted attempt plus the effective
 /// `auto_at_tokens` (0 = off). Pure projection: no estimate, no clock.
 pub(super) use shellboy_tui::context_bar::ContextBar;
-pub(crate) use shellboy_tui::render_text::compact_tokens;
 
 /// Two quiet footer rows. Caller owns animation and transient-notice lifetime.
 pub(super) fn footer_lines(
@@ -1510,7 +1509,7 @@ mod context_bar_tests {
     #[test]
     fn token_units() {
         let shown: Vec<_> = [0, 999, 1000, 10_200, 20_000, 140_000, 999_999, 1_200_000]
-            .map(compact_tokens)
+            .map(shellboy_tui::render_text::compact_tokens)
             .into();
         assert_eq!(
             shown,

@@ -15,7 +15,6 @@ mod compaction_markers;
 pub(crate) mod copying;
 #[cfg(test)]
 use crate::thread_header as header;
-use shellboy_tui::display_header;
 mod draft_images;
 mod draft_saver;
 mod history_reader;
@@ -3860,26 +3859,6 @@ async fn save_draft(
     .await
 }
 
-async fn native_header(
-    data_dir: &Path,
-    instance_id: &str,
-    thread: &str,
-) -> Result<ThreadDetails, ApiError> {
-    let request = Command::ThreadGet(ThreadGetArgs {
-        thread_id: Some(thread.to_owned()),
-        display: true,
-    });
-    let details: ThreadDetails = native_history::Owner::new(data_dir, instance_id)
-        .call(request)
-        .await?;
-    if details.thread_id != thread || details.display_coverage.is_none() {
-        return Err(ApiError::new(
-            ErrorCode::InvalidState,
-            "Native Thread header response did not match its display request",
-        ));
-    }
-    Ok(details)
-}
 #[allow(clippy::too_many_arguments)]
 async fn select_thread(
     owner: native_history::Owner<'_>,
@@ -3892,7 +3871,7 @@ async fn select_thread(
     render_width: u16,
     known: Vec<native_page::KnownSubmission>,
 ) -> Result<(), ApiError> {
-    let header = native_header(owner.data_dir, owner.instance, thread).await?;
+    let header = owner.thread_header(thread).await?;
     let state: crate::protocol::DraftState = compose_call(
         &owner,
         Command::DraftGet(crate::protocol::DraftGetArgs {
@@ -3904,7 +3883,7 @@ async fn select_thread(
     .await?;
     let draft = state.draft;
     let view = state.view.map(|view| (view.anchor, view.follow_tail));
-    let details = presentation_work(move || display_header::project(header, language)).await?;
+    let details = owner.project_thread_header(header, language).await?;
     update(
         updates,
         UiUpdate::Thread {
