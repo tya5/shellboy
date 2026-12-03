@@ -249,6 +249,9 @@ jobs:
       - name: Protocol leaf tests (macOS)
         if: runner.os == 'macOS' && matrix.shard == '1'
         run: cargo test --locked -p shellboy-protocol
+      - name: TUI library tests (macOS)
+        if: runner.os == 'macOS' && matrix.shard == '1'
+        run: cargo test --locked -p shellboy-tui --lib
       - name: Build macOS test shard
         if: runner.os == 'macOS'
         shell: bash
