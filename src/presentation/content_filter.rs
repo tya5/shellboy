@@ -5,13 +5,15 @@ use render::unknown;
 use serde_json::Value;
 use shellboy_tui::presentation::content_filter as render;
 
-fn reason(facts: &ContentFilterFacts) -> Option<&Value> {
+pub(crate) fn reason(facts: &ContentFilterFacts) -> Option<&Value> {
     facts
         .reason_recorded
         .then(|| facts.reason.as_ref().unwrap_or(&Value::Null))
 }
 
-fn verdicts(facts: &ContentFilterFacts) -> impl Iterator<Item = (&str, Option<&Value>)> + Clone {
+pub(crate) fn verdicts(
+    facts: &ContentFilterFacts,
+) -> impl Iterator<Item = (&str, Option<&Value>)> + Clone {
     facts.facts.iter().map(|fact| {
         (
             fact.path.as_str(),

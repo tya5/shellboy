@@ -17,6 +17,7 @@ pub enum ConfigSlashAction {
 
 pub trait Host {
     type ClientOperation;
+    type ContentFilterFacts;
     type Config;
     type Diagnostics: Clone;
     type Error;
@@ -67,6 +68,12 @@ pub trait Host {
     fn model_defaults(config: &Self::Config) -> ModelDefaults;
     fn configured_connection(config: &Self::Config, name: Option<&str>) -> Option<String>;
     fn context_threshold(config: &Self::Config, name: Option<&str>, thread: Option<u64>) -> u64;
+
+    fn filter_reason(facts: &Self::ContentFilterFacts) -> Option<&serde_json::Value>;
+    fn filter_verdicts(
+        facts: &Self::ContentFilterFacts,
+    ) -> impl Iterator<Item = (&str, Option<&serde_json::Value>)> + Clone;
+    fn is_content_filter(facts: &Self::ContentFilterFacts) -> bool;
 
     fn error(code: ErrorCode, message: &'static str) -> Self::Error;
 
