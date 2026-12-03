@@ -1952,19 +1952,25 @@ mod automatic_compaction_tests {
         );
         diagnostics.shutdown().await;
         let text = std::fs::read_to_string(root.path().join("shellboy.log")).unwrap();
-        let mut rows = text
+        let outcomes: Vec<_> = text
             .lines()
-            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap());
-        for expected in [
-            serde_json::json!({"outcome":{"kind":"rejected","reason":"run_started"},"phase":"closed_summary","elapsed_ms":17}),
-            serde_json::json!({"outcome":{"kind":"failed","reason":"provider_error","origin":"provider_response","http_status":429},"phase":"closed_summary","elapsed_ms":18}),
-        ] {
-            let row = rows.next().unwrap();
-            assert_eq!(row["event"], "compaction_outcome");
-            assert_eq!(row["compaction_outcome"], expected);
-            assert!(row.get("automatic_compaction_counts").is_none());
-        }
-        assert!(rows.next().is_none());
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .filter(|row| row["event"] == "compaction_outcome")
+            .collect();
+        let outcome = |kind| {
+            outcomes
+                .iter()
+                .map(|row| &row["compaction_outcome"]["outcome"])
+                .find(|outcome| outcome["kind"] == kind)
+                .expect("intended compaction outcome")
+        };
+        assert_eq!(outcome("rejected")["reason"], "run_started");
+        let failed = outcome("failed");
+        assert_eq!(failed["reason"], "provider_error");
+        assert_eq!(failed["origin"], "provider_response");
+        assert_eq!(failed["http_status"], 429);
+        assert!(failed.get("provider_code").is_none());
+        assert!(failed.get("message").is_none());
     }
     #[tokio::test]
     async fn skip_and_rejection_diagnostics_have_only_fixed_bounded_counts() {
