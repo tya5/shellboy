@@ -3113,6 +3113,7 @@ dependencies = [
 name = "shellboy-tui"
 version = "0.21.0"
 dependencies = [
+ "base64 0.23.1",
  "chrono",
  "crossterm",
  "libc",

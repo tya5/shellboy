@@ -66,7 +66,6 @@ pub mod presentation {
 
     pub mod content_filter;
 }
-#[path = "../crates/shellboy-tui/src/ui/program_status.rs"]
 pub mod program_status;
 pub mod protocol;
 pub mod rag;
