@@ -5,9 +5,9 @@ use crate::protocol::*;
 use crate::shared::operations::{CompactMode, DefaultOrigin, Effect, FieldId, OperationId};
 use crate::shared::startup::UiLanguage;
 use shellboy_protocol::activity::ActivityPhase;
+mod client_forms;
 #[path = "../../../../src/tui_form_commands.rs"]
 mod command_builders;
-mod client_forms;
 mod metadata;
 use crate::client_operation::ClientOperation;
 #[cfg(test)]
