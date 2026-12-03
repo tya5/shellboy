@@ -1,9 +1,7 @@
-//! One-shot initialization screen. No file/DB operations or worker waits.
-use super::TerminalSession;
-#[cfg(test)]
-use super::i18n;
+//! Owner readiness and termination around the one-shot TUI startup screen.
 use crate::protocol::{ApiError, ErrorCode};
 use crate::shared::startup::UiLanguage;
+use crate::ui::TerminalSession;
 use crossterm::event::Event;
 #[cfg(test)]
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -11,6 +9,8 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Frame;
 #[cfg(test)]
 use shellboy_protocol::startup::StartupStage;
+#[cfg(test)]
+use shellboy_tui::i18n;
 use shellboy_tui::startup_paint;
 #[cfg(test)]
 use startup_paint::stage_text;
@@ -146,7 +146,7 @@ fn wait_inner<T>(
             continue;
         }
         let rendered = (|| -> io::Result<bool> {
-            super::terminal_input::check_terminal()?;
+            shellboy_tui::terminal_input::check_terminal()?;
             let progress = *stages.borrow();
             frames.refresh(&mut session.inner, progress, screen.paint(), paint_palette)?;
             let event = session.poll_input(Duration::from_millis(25))?;
@@ -195,8 +195,8 @@ mod tests {
 
     #[test]
     fn startup_spinner_and_footer_follow_measured_width() {
-        use crate::ui::text_width::{self, UnicodeWidthStr};
         use ratatui::{Terminal, backend::TestBackend};
+        use shellboy_tui::text_width::{self, UnicodeWidthStr};
         for (policy, dots, separator) in [
             (Some(1), "⠹", " · "),
             (Some(2), "-", " | "),
@@ -239,7 +239,7 @@ mod tests {
     use ratatui::{Terminal, backend::TestBackend};
     #[test]
     fn spinner_frames_keep_the_stage_at_the_same_column() {
-        use crate::ui::text_width;
+        use shellboy_tui::text_width;
         for policy in [Some(1), Some(2), None] {
             text_width::set_terminal_width(policy);
             for language in [UiLanguage::En, UiLanguage::Ja] {
@@ -276,7 +276,7 @@ mod tests {
     #[test]
     fn motion_off_freezes_the_same_spinner_for_all_frames() {
         for policy in [Some(1), None] {
-            crate::ui::text_width::set_terminal_width(policy);
+            shellboy_tui::text_width::set_terminal_width(policy);
             let screen = Screen {
                 motion: crate::shared::startup::MotionMode::Off,
                 ..Default::default()
@@ -291,11 +291,11 @@ mod tests {
             }
             assert!(snapshots.iter().all(|buffer| *buffer == snapshots[0]));
         }
-        crate::ui::text_width::clear_terminal_width();
+        shellboy_tui::text_width::clear_terminal_width();
     }
     #[test]
     fn migration_markers_and_elapsed_use_real_counts_and_fit_width() {
-        use crate::ui::text_width::{self, UnicodeWidthStr};
+        use shellboy_tui::text_width::{self, UnicodeWidthStr};
         fn visible(buffer: &ratatui::buffer::Buffer) -> String {
             let mut text = String::new();
             for y in 0..buffer.area.height {
@@ -351,7 +351,7 @@ mod tests {
     #[test]
     fn localized_startup_screens_preserve_controls_raw_errors_and_width() {
         for policy in [Some(1), Some(2), None] {
-            crate::ui::text_width::set_terminal_width(policy);
+            shellboy_tui::text_width::set_terminal_width(policy);
             for width in [80, 120] {
                 for language in [UiLanguage::En, UiLanguage::Ja] {
                     for stage in [
@@ -387,7 +387,7 @@ mod tests {
                                 .unwrap();
                             let buffer = terminal.backend().buffer();
                             i18n::assert_invariant_ui_symbols(buffer, policy);
-                            use crate::ui::text_width::UnicodeWidthStr;
+                            use shellboy_tui::text_width::UnicodeWidthStr;
                             let mut text = String::new();
                             for y in 0..buffer.area.height {
                                 let mut x = 0;
@@ -435,7 +435,7 @@ mod tests {
                 }
             }
         }
-        crate::ui::text_width::clear_terminal_width();
+        shellboy_tui::text_width::clear_terminal_width();
     }
 
     fn key(code: KeyCode, modifiers: KeyModifiers) -> Event {
