@@ -1,5 +1,5 @@
 //! Visible browser and descendant observations use independent owner read sequences.
-//! Admission, task ownership and cancellation remain in the existing frontend.
+//! Owner reads and error policy stay in Core; TUI controls read admission.
 #[cfg(test)]
 use super::Control;
 use super::{ApiError, browser};
@@ -126,40 +126,57 @@ pub(super) async fn read(
     progress_slots: std::sync::Arc<tokio::sync::Semaphore>,
     stop: tokio_util::sync::CancellationToken,
 ) -> Result<(Prepared, u64), ApiError> {
-    let _permit = tokio::select! { biased;
-        _=stop.cancelled()=>return Err(ApiError::new(crate::protocol::ErrorCode::InvalidState,"Visible read closed")),
-        _=tickets.closed()=>return Err(ApiError::new(crate::protocol::ErrorCode::InvalidState,"Visible read closed")),
-        permit=progress_slots.acquire_owned()=>permit.map_err(|_|ApiError::new(crate::protocol::ErrorCode::InvalidState,"Visible read admission closed"))?,
-    };
-    tokio::select! { biased;
-        _ = stop.cancelled() => Err(ApiError::new(crate::protocol::ErrorCode::InvalidState,"Visible read closed")),
-        _ = tickets.closed() => Err(ApiError::new(crate::protocol::ErrorCode::InvalidState,"Visible read closed")),
-        result = async {
-            let (descendants, browser) = tokio::join!(async {
+    use shellboy_tui::admission::{ReadClosed, run_read};
+    run_read(progress_slots, &stop, tickets.closed(), async {
+        let (descendants, browser) = tokio::join!(
+            async {
                 match &tickets.descendants {
-                    Some(ticket) => Some(shellboy_tui::selected_lineage::read(owner, &ticket.roots, &ticket.stop).await),
+                    Some(ticket) => Some(
+                        shellboy_tui::selected_lineage::read(owner, &ticket.roots, &ticket.stop)
+                            .await,
+                    ),
                     None => None,
                 }
-            }, async {
+            },
+            async {
                 match &tickets.browser {
-                    Some(ticket) if ticket.mode == shellboy_tui::watch::BrowserMode::List => Some(browser::observe_list(owner, ticket).await.map(|p| (p, 0))),
+                    Some(ticket) if ticket.mode == shellboy_tui::watch::BrowserMode::List => {
+                        Some(browser::observe_list(owner, ticket).await.map(|p| (p, 0)))
+                    }
                     Some(ticket) => Some(browser::observe_native(owner, ticket, language).await),
                     None => None,
                 }
-            });
-            let (descendants, descendant_sequence) = match descendants {
-                Some(Ok((counts, sequence))) => (Some(Ok(counts)), Some(sequence)),
-                Some(Err(error)) => (Some(Err(error)), None),
-                None => (None, None),
-            };
-            let (browser, sequence) = match browser {
-                Some(Ok((value, sequence))) => (Some(Ok(value)), sequence),
-                Some(Err(error)) => (Some(Err(error)), 0),
-                None => (None, 0),
-            };
-            Ok((Prepared { browser, descendants, descendant_sequence }, sequence))
-        } => result,
-    }
+            }
+        );
+        let (descendants, descendant_sequence) = match descendants {
+            Some(Ok((counts, sequence))) => (Some(Ok(counts)), Some(sequence)),
+            Some(Err(error)) => (Some(Err(error)), None),
+            None => (None, None),
+        };
+        let (browser, sequence) = match browser {
+            Some(Ok((value, sequence))) => (Some(Ok(value)), sequence),
+            Some(Err(error)) => (Some(Err(error)), 0),
+            None => (None, 0),
+        };
+        (
+            Prepared {
+                browser,
+                descendants,
+                descendant_sequence,
+            },
+            sequence,
+        )
+    })
+    .await
+    .map_err(|closed| {
+        ApiError::new(
+            crate::protocol::ErrorCode::InvalidState,
+            match closed {
+                ReadClosed::Cancelled => "Visible read closed",
+                ReadClosed::Admission => "Visible read admission closed",
+            },
+        )
+    })
 }
 
 #[cfg(test)]
