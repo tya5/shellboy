@@ -115,7 +115,7 @@ fn main() -> ExitCode {
             return print_error(cli_parse_error(&error), None);
         }
     };
-    if matches!(cli.command, Some(CliCommand::Serve))
+    if matches!(cli.command, Some(CliCommand::Serve(_)))
         && cli
             .data_dir
             .as_ref()
@@ -146,7 +146,7 @@ fn main() -> ExitCode {
     {
         Ok(value) => value,
         Err(_) => {
-            if matches!(&cli.command, Some(CliCommand::Serve)) {
+            if matches!(&cli.command, Some(CliCommand::Serve(_))) {
                 return shellboy::serve::startup_error(ApiError::new(
                     ErrorCode::IoFailed,
                     "Cannot start async runtime",
@@ -165,7 +165,7 @@ fn main() -> ExitCode {
             );
         }
     };
-    let cwd = if cli.command.is_none() || matches!(cli.command, Some(CliCommand::Serve)) {
+    let cwd = if cli.command.is_none() || matches!(cli.command, Some(CliCommand::Serve(_))) {
         std::path::PathBuf::new()
     } else {
         match std::env::current_dir() {
@@ -185,14 +185,14 @@ fn main() -> ExitCode {
     };
     let mut cli = cli;
     match cli.command.take() {
-        Some(CliCommand::Serve) => {
+        Some(CliCommand::Serve(options)) => {
             let Some(data) = cli.data_dir else {
                 return shellboy::serve::startup_error(ApiError::new(
                     ErrorCode::InvalidArgument,
                     "serve requires an explicit --data-dir DIR",
                 ));
             };
-            match runtime.block_on(shellboy::serve::run(cli.config, data)) {
+            match runtime.block_on(shellboy::serve::run(cli.config, data, options)) {
                 Ok(true) => ExitCode::SUCCESS,
                 Ok(false) => ExitCode::FAILURE,
                 Err(error) => shellboy::serve::startup_error(error),

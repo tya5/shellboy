@@ -147,6 +147,12 @@ impl ActivityCounts {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct LaunchInputStatus {
+    pub instructions: Vec<Value>,
+    pub docs_sources: Vec<crate::protocol::DocsSourceEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct StatusSnapshot {
     pub instance_id: String,
     /// Prefix that new operation IDs must carry (`<instance_id>.<n>`).
@@ -162,6 +168,8 @@ pub struct StatusSnapshot {
     pub activity_counts: Option<ActivityCounts>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ipc_admission: Option<IpcAdmissionStatus>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub launch_inputs: Option<LaunchInputStatus>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub docs_source_move: Option<crate::config::retired::MoveNotice>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -894,6 +902,7 @@ pub fn snapshot(
     }
     Ok(StatusSnapshot {
         ipc_admission: None,
+        launch_inputs: None,
         docs_source_move: None,
         extra_instructions_move: None,
         activity_counts: if args.thread_id.is_none() && args.run_id.is_none() {

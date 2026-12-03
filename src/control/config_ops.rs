@@ -167,6 +167,10 @@ impl Control {
         disconnected: CancellationToken,
     ) -> Result<Value, ApiError> {
         use crate::docs::{SourceCommand, registry};
+        let launch = self.launch.clone();
+        if let Some(reply) = registry::launch_override(&launch.docs, &command)? {
+            return Ok(reply);
+        }
         let command = match command {
             SourceCommand::Add { name, path } => {
                 let path = self
@@ -192,7 +196,7 @@ impl Control {
         };
         self.store
             .database
-            .call(move |db| registry::command(db, command))
+            .call(move |db| registry::command(db, command, &launch.docs))
             .await
             .map_err(crate::app::storage_error)
     }

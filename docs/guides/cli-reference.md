@@ -388,7 +388,7 @@ removing a later replacement.
 | Command | Purpose |
 |---|---|
 | `layer add SCOPE --id LAYER [--owner OWNER] (--file PATH \| --text TEXT) [--order N]` | Add a declaration and return its registration ID. |
-| `layer list SCOPE [--limit N] [--cursor TOKEN]` | Page through the effective order (moved global layers, other global layers, and for a Thread, read-only AGENTS.md and exact-Thread layers), with current source byte counts and fingerprints, not the last request's captured data. Pass `next_cursor` as `--cursor` in the same scope to continue. |
+| `layer list SCOPE [--limit N] [--cursor TOKEN]` | Page through the effective order (moved global layers, other global layers, launch instruction files, and for a Thread, read-only AGENTS.md and exact-Thread layers), with current source byte counts and fingerprints, not the last request's captured data. Pass `next_cursor` as `--cursor` in the same scope to continue. |
 | `layer get SCOPE --id LAYER [--owner OWNER]` | Read one declaration and its current source observation. |
 | `layer update SCOPE --id LAYER [--owner OWNER] (--file PATH \| --text TEXT) [--order N]` | Replace the source and optionally the order. Returns a new registration ID. |
 | `layer remove SCOPE --id LAYER [--owner OWNER] [--registration R]` | Remove that declaration. If supplied, the registration must still match. |
@@ -1332,6 +1332,17 @@ The data directory must be explicit and is protected by the normal owner lock;
 an already-owned directory is an error, not an attach request. Configuration
 lookup is the same as TUI startup. The process stays part of its caller's shell;
 it does not daemonize and stdin EOF does not stop it.
+
+- Repeat `--instructions FILE` for up to eight absolute UTF-8 paths. Fresh
+  Turns read these files in flag order, after persisted global layers and
+  before project `AGENTS.md`. File limits and warnings match global File layers.
+- Repeat `--docs-source NAME=PATH` for named folders. Relative folder paths
+  resolve from the startup working directory. Names must be distinct from
+  bundled and persisted names and other launch names. Conflicts refuse startup;
+  `docs source add`, `update`, and `remove` cannot change an active launch entry.
+- Both sets of declarations are read-only and last only for this owner run.
+  Inspect them in owner-wide `status`, `layer list`, and `docs source list`.
+  Launch flags do not register entries in the database or write `config.toml`.
 
 After acquiring the lock and allocating its ID, `serve` flushes one stdout JSON
 row with `event: "starting"`, `protocol_version`, `instance_id`, and absolute

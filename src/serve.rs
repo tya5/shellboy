@@ -45,7 +45,11 @@ async fn listener_failure(
 }
 
 /// Err is startup-only; once ready, a failed final result is stdout plus exit 1.
-pub async fn run(config: Option<PathBuf>, data: PathBuf) -> Result<bool, ApiError> {
+pub async fn run(
+    config: Option<PathBuf>,
+    data: PathBuf,
+    options: crate::cli::ServeArgs,
+) -> Result<bool, ApiError> {
     #[cfg(any(unix, windows))]
     let mut signals = crate::os_signals::ServeSignals::new().map_err(|_| {
         ApiError::new(
@@ -57,7 +61,7 @@ pub async fn run(config: Option<PathBuf>, data: PathBuf) -> Result<bool, ApiErro
     let mut signals = ();
     let cancel = CancellationToken::new();
     let startup =
-        owner_session::initialize_headless(config, data, cancel.clone(), |data, instance| {
+        owner_session::initialize_headless(config, data, cancel.clone(), options, |data, instance| {
             let data = data.to_str().ok_or_else(|| {
                 ApiError::new(
                     ErrorCode::InvalidArgument,

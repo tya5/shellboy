@@ -3697,6 +3697,33 @@
       ],
       "type": "object"
     },
+    "DocsSourceEntry": {
+      "properties": {
+        "launch_provided": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "read_only": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "path"
+      ],
+      "type": "object"
+    },
     "DocsSourceGetArgs": {
       "additionalProperties": false,
       "properties": {
@@ -8259,6 +8286,25 @@
         "none"
       ],
       "type": "string"
+    },
+    "LaunchInputStatus": {
+      "properties": {
+        "docs_sources": {
+          "items": {
+            "$ref": "#/definitions/DocsSourceEntry"
+          },
+          "type": "array"
+        },
+        "instructions": {
+          "items": true,
+          "type": "array"
+        }
+      },
+      "required": [
+        "instructions",
+        "docs_sources"
+      ],
+      "type": "object"
     },
     "LayerArgs": {
       "additionalProperties": false,
@@ -16077,6 +16123,16 @@
           },
           "type": "array"
         },
+        "launch_inputs": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/LaunchInputStatus"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "limit": {
           "format": "uint32",
           "minimum": 0,
@@ -20039,7 +20095,7 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "source": {
-          "$ref": "#/definitions/Registration"
+          "$ref": "#/definitions/DocsSourceEntry"
         }
       },
       "required": [
@@ -20053,7 +20109,7 @@
       "properties": {
         "items": {
           "items": {
-            "$ref": "#/definitions/Registration"
+            "$ref": "#/definitions/DocsSourceEntry"
           },
           "type": "array"
         }

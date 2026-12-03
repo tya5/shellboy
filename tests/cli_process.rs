@@ -2725,3 +2725,169 @@ async fn schedule_and_service_add_report_a_missing_parent_thread() {
     control.shutdown().await.unwrap();
     owner.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn launch_inputs_are_read_only_and_disappear_on_restart() {
+    use serde_json::json;
+
+    use std::{path::Path, process::Stdio};
+    use tokio::io::{AsyncBufReadExt, BufReader};
+
+    async fn start(
+        mut command: tokio::process::Command,
+    ) -> (
+        tokio::process::Child,
+        (
+            Value,
+            tokio::io::Lines<BufReader<tokio::process::ChildStdout>>,
+        ),
+    ) {
+        let mut child = command.stdout(Stdio::piped()).spawn().unwrap();
+        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        let ready: Value =
+            serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+        assert_eq!(ready["event"], "ready");
+        // Keep the reader open until shutdown: serve emits a final row.
+        (child, (ready, lines))
+    }
+
+    fn command(root: &Path, data: &Path, args: &[&str]) -> tokio::process::Command {
+        let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_shellboy"));
+        command
+            .kill_on_drop(true)
+            .env_clear()
+            .current_dir(root)
+            .arg("--data-dir")
+            .arg(data)
+            .arg("--config")
+            .arg(root.join("config.toml"))
+            .args(args);
+        command
+    }
+
+    async fn ok(root: &Path, data: &Path, args: &[&str]) -> Value {
+        let out = command(root, data, args).output().await.unwrap();
+        assert!(
+            out.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()["result"].clone()
+    }
+
+    crate::test_watchdog::watchdog("launch declarations across real owner starts", async {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        let data = root.join("data");
+        let config = root.join("config.toml");
+        let saved = format!(
+            "# preserved\n[[docs.sources]]\nname = 'saved'\npath = {}\n",
+            toml::Value::String(root.to_str().unwrap().into())
+        );
+        std::fs::write(&config, &saved).unwrap();
+        let file = root.join("instruction.md");
+        std::fs::write(&file, "launch instructions\n").unwrap();
+        let missing = root.join("missing.md");
+        for (flags, reason) in [
+            (vec!["--docs-source", "shellboy=."], "bundled_docs_source"),
+            (
+                vec!["--docs-source", "temp=.", "--docs-source", "temp=."],
+                "duplicate_launch_docs_source",
+            ),
+            (vec!["--docs-source", "saved=."], "persisted_docs_source"),
+        ] {
+            let out = command(root, &data, &["serve"])
+                .args(flags)
+                .output()
+                .await
+                .unwrap();
+            assert!(!out.status.success());
+            assert!(out.stdout.is_empty());
+            let error: Value = serde_json::from_slice(&out.stderr).unwrap();
+            assert_eq!(error["error"]["code"], "operation_conflict");
+            assert_eq!(error["error"]["details"]["reason"], reason);
+        }
+        let (mut child, (ready, _stdout)) = start(command(
+            root,
+            &data,
+            &[
+                "serve",
+                "--instructions",
+                file.to_str().unwrap(),
+                "--instructions",
+                missing.to_str().unwrap(),
+                "--docs-source",
+                "temp=.",
+            ],
+        ))
+        .await;
+        let status = ok(root, &data, &["status"]).await;
+        assert_eq!(status["instance_id"], ready["instance_id"]);
+        assert_eq!(
+            status["launch_inputs"]["instructions"][0]["source"]["path"],
+            json!(file)
+        );
+        assert_eq!(status["launch_inputs"]["docs_sources"][0]["name"], "temp");
+        let first = ok(root, &data, &["layer", "list", "--global", "--limit", "1"]).await;
+        let entry = &first["items"][0];
+        assert_eq!(entry["source"]["path"], json!(file));
+        assert_eq!(entry["launch_provided"], true);
+        assert_eq!(entry["read_only"], true);
+        let second = ok(
+            root,
+            &data,
+            &[
+                "layer",
+                "list",
+                "--global",
+                "--cursor",
+                first["next_cursor"].as_str().unwrap(),
+            ],
+        )
+        .await;
+        assert_eq!(second["items"][0]["source"]["path"], json!(missing));
+        assert_eq!(second["items"][0]["skip_reason"], "not_found");
+        let (success, docs) = crate::docs_cli::docs(root, &data, &["source", "list"]).await;
+        assert!(success, "{docs}");
+        assert_eq!(docs["result"]["items"][0]["name"], "saved");
+        assert_eq!(docs["result"]["items"][1]["name"], "temp");
+        assert_eq!(docs["result"]["items"][1]["read_only"], true);
+        let (success, hit) =
+            crate::docs_cli::docs(root, &data, &["get", "--id", "temp/instruction.md"]).await;
+        assert!(success, "{hit}");
+        let (success, refused) = crate::docs_cli::docs(
+            root,
+            &data,
+            &["source", "add", "--name", "temp", "--path", "."],
+        )
+        .await;
+        assert!(!success, "{refused}");
+        assert_eq!(
+            refused["error"]["details"]["reason"],
+            "active_launch_docs_source"
+        );
+        ok(root, &data, &["shutdown"]).await;
+        assert!(child.wait().await.unwrap().success());
+        let (mut child, (_ready, _stdout)) = start(command(root, &data, &["serve"])).await;
+        assert!(
+            ok(root, &data, &["status"])
+                .await
+                .get("launch_inputs")
+                .is_none()
+        );
+        let (success, docs) = crate::docs_cli::docs(root, &data, &["source", "list"]).await;
+        assert!(success, "{docs}");
+        assert_eq!(docs["result"]["items"].as_array().unwrap().len(), 1);
+        assert_eq!(docs["result"]["items"][0]["name"], "saved");
+        assert_eq!(
+            ok(root, &data, &["layer", "list", "--global"]).await["items"],
+            json!([])
+        );
+        ok(root, &data, &["shutdown"]).await;
+        assert!(child.wait().await.unwrap().success());
+        assert_eq!(std::fs::read_to_string(config).unwrap(), saved);
+    })
+    .await
+    .unwrap();
+}
