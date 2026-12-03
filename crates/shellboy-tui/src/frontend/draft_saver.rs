@@ -611,11 +611,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn pumping_persists_backlog_while_ui_outbox_has_no_main_capacity() {
-        let (_root, owner, control, server) = crate::tui_runner::control_tests::fixture().await;
-        let (results, _incoming) = mpsc::channel(1);
+    async fn pumping_hands_off_backlog_while_ui_outbox_has_no_main_capacity() {
         let (tx, _rx) = std::sync::mpsc::sync_channel(1);
-        tx.send(UiUpdate::<ApiError, ContentFilterFacts>::RecoveryBell)
+        tx.send(UiUpdate::<TestError, FilterFacts>::RecoveryBell)
             .unwrap();
         let updates = BufferedUpdates::new(tx);
         // Receipt is deliberately critical; no raw UI or outbox capacity is freed.
@@ -633,12 +631,14 @@ mod tests {
             );
         }
         assert!(!updates.main_ready());
-        let mut saver = DraftSaver::new(
-            selected_owner(&control),
-            control.store.config.ui.language,
-            results,
-            Default::default(),
-        );
+        let (sender, mut worker_input) = mpsc::channel(1);
+        let mut saver = DraftSaver::<TestHost> {
+            backlog: HashMap::new(),
+            sender,
+            worker: tokio::spawn(async { Ok(()) }),
+            language: UiLanguage::En,
+            closed: false,
+        };
         saver.enqueue(
             "thread".into(),
             DraftSnapshot {
@@ -656,32 +656,16 @@ mod tests {
         // turn: gating pump on main_ready would leave this snapshot unsaved.
         saver.pump_delivery(&mut failure, &updates);
         assert!(failure.is_none());
-        crate::test_watchdog::watchdog("src/frontend/draft_saver.rs: pumping_persists_backlog_while_ui_outbox_has_no_main_capacity", async {
-            loop {
-                let saved: bool = owner
-                    .db
-                    .call(|db| {
-                        Ok(db.query_row(
-                            "SELECT EXISTS(SELECT 1 FROM draft WHERE id='autosave' AND revision=5)",
-                            [],
-                            |r| r.get(0),
-                        )?)
-                    })
-                    .await
-                    .unwrap();
-                if saved {
-                    break;
-                }
-                tokio::task::yield_now().await;
-            }
-        })
-        .await
-        .unwrap();
+        let (thread, snapshot, anchor, follow) = worker_input.try_recv().unwrap();
+        assert_eq!(thread, "thread");
+        assert_eq!(snapshot.draft_id, "autosave");
+        assert_eq!(snapshot.revision, 5);
+        assert_eq!(snapshot.text, "autosave despite stopped UI");
+        assert!(anchor.node_id.is_none());
+        assert!(follow);
+        assert!(saver.backlog.is_empty());
         assert!(!updates.main_ready());
         saver.finish().await.await.unwrap().unwrap();
-        server.shutdown().await.unwrap();
-        control.shutdown().await.unwrap();
-        owner.shutdown().await.unwrap();
     }
     #[tokio::test]
     async fn closed_worker_projects_one_failure_across_ticks_and_keeps_newest_snapshot() {
