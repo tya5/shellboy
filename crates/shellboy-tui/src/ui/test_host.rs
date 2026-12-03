@@ -611,6 +611,65 @@ impl<C: FixtureClient> Host for TestHost<C> {
         Err(format!("scheduled_work_slash fixture: {text}"))
     }
 
+    async fn save_draft(
+        _: crate::selected_history::Owner<'_, Self>,
+        _: String,
+        _: shellboy_protocol::draft::DraftSnapshot,
+        _: shellboy_protocol::draft::ViewAnchor,
+        _: bool,
+    ) -> Result<(bool, Option<shellboy_protocol::draft::DraftAnchorRefusal>), Self::Error> {
+        Err(TestError::new(
+            ErrorCode::AppNotRunning,
+            "No owner in UI fixture",
+        ))
+    }
+
+    async fn upload_draft_image(
+        _: crate::selected_history::Owner<'_, Self>,
+        _: &str,
+        _: Vec<u8>,
+    ) -> Result<shellboy_protocol::draft::UiAttachment, Self::Error> {
+        Err(TestError::new(
+            ErrorCode::AppNotRunning,
+            "No owner in UI fixture",
+        ))
+    }
+
+    async fn release_draft_image(
+        _: crate::selected_history::Owner<'_, Self>,
+        _: &str,
+        _: String,
+    ) -> Result<(), Self::Error> {
+        Err(TestError::new(
+            ErrorCode::AppNotRunning,
+            "No owner in UI fixture",
+        ))
+    }
+
+    async fn copy_choices(
+        _: crate::selected_history::Owner<'_, Self>,
+        _: shellboy_protocol::startup::UiLanguage,
+        _: String,
+    ) -> Result<crate::copy_presentation::CopyOffer, Self::Error> {
+        Err(TestError::new(
+            ErrorCode::AppNotRunning,
+            "No owner in UI fixture",
+        ))
+    }
+
+    async fn copy_text(
+        _: crate::selected_history::Owner<'_, Self>,
+        _: shellboy_protocol::startup::UiLanguage,
+        _: String,
+        _: Option<usize>,
+        _: Option<String>,
+    ) -> Result<String, Self::Error> {
+        Err(TestError::new(
+            ErrorCode::AppNotRunning,
+            "No owner in UI fixture",
+        ))
+    }
+
     async fn submit_announced(
         _: &Path,
         _: &str,

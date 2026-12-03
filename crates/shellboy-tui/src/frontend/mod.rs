@@ -338,7 +338,7 @@ enum BackgroundResult {
         stamp: (String, u64, usize),
         anchor: ViewAnchor,
         follow: bool,
-        result: Result<crate::protocol::DraftSaveResult, ApiError>,
+        result: Result<(bool, Option<shellboy_protocol::draft::DraftAnchorRefusal>), ApiError>,
     },
     Refreshed {
         thread_id: String,
@@ -818,9 +818,7 @@ pub(crate) async fn run_client(
         while !compose_disconnected.load(Ordering::Acquire)
             && let Some((draft, attachment)) = images.next_release()
         {
-            if let Err(error) =
-                crate::tui_draft_image_transport::release(&selected, &draft, attachment).await
-            {
+            if let Err(error) = Native::release_draft_image(selected, &draft, attachment).await {
                 status(&updates, None, error).await;
             }
         }
@@ -2398,7 +2396,7 @@ pub(crate) async fn run_client(
                             let result = async {
                                 let pixels = clipboard.capture(timeout, cancel).await?;
                                 let png = presentation_work(move || pixels.encode_png()).await??;
-                                crate::tui_draft_image_transport::upload(&crate::tui_host::SelectedOwner::new(&data_dir, &instance), &draft_id, png).await
+                                Native::upload_draft_image(crate::tui_host::SelectedOwner::new(&data_dir, &instance), &draft_id, png).await
                             }
                             .await.map_err(|error| image_acquisition_error(error, language));
                             {
@@ -2434,7 +2432,7 @@ pub(crate) async fn run_client(
                         if cancel.is_cancelled() { continue; }
                         if !spawn_read(&mut read_workers, &read_slots, &read_cancel, async move {
                             tokio::select! { biased; _=cancel.cancelled()=>{}, _=async {
-                                let result = crate::tui_copying::choices(language, &crate::tui_host::SelectedOwner::new(&data_dir, &instance), read_node.clone()).await
+                                let result = Native::copy_choices(crate::tui_host::SelectedOwner::new(&data_dir, &instance), language, read_node.clone()).await
                                     .map_err(|error| error.to_string());
                                 update(&sender, UiUpdate::CopyChoices { node_id: read_node, request_id, result }).await;
                             } => {} }
@@ -2672,7 +2670,7 @@ pub(crate) async fn run_client(
                         let cancel = cancel.child_token();
                         spawn_work(&mut workers, permit, async move {
                             let result = async {
-                                let text = crate::tui_copying::text(language, &crate::tui_host::SelectedOwner::new(&data_dir, &instance), node_id, code_block, expected_copy_hash).await?;
+                                let text = Native::copy_text(crate::tui_host::SelectedOwner::new(&data_dir, &instance), language, node_id, code_block, expected_copy_hash).await?;
                                 let characters = text.chars().count();
                                 clipboard
                                     .copy(
@@ -2827,11 +2825,11 @@ pub(crate) async fn run_client(
                         update(&updates, UiUpdate::StorageFailed { thread_id, message: crate::config_setup::tui_error(&error) }).await;
                     }
                 }
-                Some(BackgroundResult::DraftSaved { thread_id, restored, stamp: (draft_id, revision, cursor), anchor, follow, result: Ok(saved) }) => {
+                Some(BackgroundResult::DraftSaved { thread_id, restored, stamp: (draft_id, revision, cursor), anchor, follow, result: Ok((_, anchor_refusal)) }) => {
                     if let Some((draft_id, source)) = restored {
                         update(&updates, UiUpdate::DraftSourceSaved { draft_id, source }).await;
                     }
-                    update(&updates, UiUpdate::DraftViewSaved { thread_id, draft_id, revision, cursor, anchor, follow, anchor_refusal: saved.anchor_refusal }).await;
+                    update(&updates, UiUpdate::DraftViewSaved { thread_id, draft_id, revision, cursor, anchor, follow, anchor_refusal }).await;
                 }
                 Some(BackgroundResult::Refreshed {
                     thread_id,
@@ -3666,31 +3664,6 @@ async fn submit_announced(
         );
     }
     result
-}
-
-async fn save_draft(
-    owner: &crate::tui_host::SelectedOwner<'_>,
-    thread_id: String,
-    mut draft: DraftSnapshot,
-    anchor: ViewAnchor,
-    follow_tail: bool,
-) -> Result<crate::protocol::DraftSaveResult, ApiError> {
-    let expected_source = draft.restored_source.take();
-    crate::tui_host::compose_call::<crate::protocol::DraftSaveResult>(
-        owner,
-        Command::DraftSave(crate::protocol::DraftSaveArgs {
-            expected_thread_revision: expected_source
-                .as_ref()
-                .map(|source| source.selection_revision),
-            expected_source_message: expected_source.map(|source| source.message_id),
-            thread_id,
-            draft: Box::new(draft),
-            anchor,
-            follow_tail,
-        }),
-        None,
-    )
-    .await
 }
 
 #[allow(clippy::too_many_arguments)]

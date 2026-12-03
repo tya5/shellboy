@@ -1082,8 +1082,8 @@ mod retention_tests {
                 text: "late autosave".into(),
                 ..Default::default()
             };
-            let result = crate::frontend::save_draft(
-                &selected_owner(&control),
+            let result = Native::save_draft(
+                selected_owner(&control),
                 "thread".into(),
                 draft,
                 ViewAnchor::default(),

@@ -2563,8 +2563,8 @@ async fn quit_preserves_rejected_inactive_and_active_drafts_at_saturated_admissi
 async fn quit_before_initial_draft_restore_cannot_mask_an_existing_saved_draft() {
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
     let (root, owner, control, server) = fixture().await;
-    super::save_draft(
-        &super::selected_owner(&control),
+    super::Native::save_draft(
+        super::selected_owner(&control),
         "thread".into(),
         DraftSnapshot {
             draft_id: "persisted".into(),
