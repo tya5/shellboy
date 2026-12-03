@@ -401,14 +401,15 @@ fn wait_inner<T>(
                 screen.error.is_some(),
             );
             if drawn != Some(signature) {
-                let snapshot = &session.link_snapshot;
+                let snapshot = &session.inner.link_snapshot;
                 session
+                    .inner
                     .terminal
                     .draw(|frame| render(frame, &screen, stage, tick, snapshot))?;
                 drawn = Some(signature);
             }
             let event = session.poll_input(Duration::from_millis(25))?;
-            if session.capabilities.take_changed() {
+            if session.inner.capabilities.take_changed() {
                 drawn = None;
             }
             if let Some(event) = event {

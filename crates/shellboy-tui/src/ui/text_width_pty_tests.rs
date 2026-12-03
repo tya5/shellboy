@@ -18,6 +18,7 @@ fn probe_fixture() {
     }
     let mut session = TerminalSession::enter().unwrap();
     session
+        .inner
         .terminal
         .draw(|frame| {
             frame.render_widget(Paragraph::new("FIRST_FRAME_WITHOUT_REPLIES"), frame.area());
@@ -48,7 +49,7 @@ fn probe_fixture() {
     eprintln!(
         "PROBE_RESULT={:?};KEYBOARD={};TYPED={typed:?};PASTE={pasted:?}",
         session.width_observation(),
-        session.capabilities.keyboard_enabled
+        session.inner.capabilities.keyboard_enabled
     );
 }
 
