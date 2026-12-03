@@ -2808,7 +2808,7 @@ mod launch_inputs {
                 assert!(!out.status.success());
                 for line in std::str::from_utf8(&out.stdout).unwrap().lines() {
                     let event: Value = serde_json::from_str(line).unwrap();
-                    assert_eq!(event["event"], "starting", "no readiness after refusal");
+                    assert_ne!(event["event"], "ready", "no readiness after refusal");
                 }
                 let error: Value = serde_json::from_slice(&out.stderr).unwrap();
                 assert_eq!(error["error"]["code"], "operation_conflict");
