@@ -1,4 +1,3 @@
-use crate as shellboy_tui;
 use crate::test_deadline::Deadline;
 use crate::{
     pending_updates::{CRITICAL_LIMIT, MAIN_RESERVE, UpdateTarget, WORKER_LIMIT, update},
@@ -10,11 +9,7 @@ use shellboy_protocol::command_args::ThreadDeleteArgs;
 use std::{collections::HashMap, sync::Arc};
 use tokio::sync::Semaphore;
 
-// Until the full runner compiles here, the same scheduler source is compiled
-// by the standalone witnesses. No fixture surface crosses the crate boundary.
-#[path = "receipt_delivery/batch.rs"]
-mod scheduler;
-use scheduler::Batch;
+use super::receipt_delivery::Batch;
 
 type TestUpdate = UiUpdate<(), ()>;
 struct Seed {

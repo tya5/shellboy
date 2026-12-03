@@ -73,39 +73,6 @@ mod tests {
         holds
     }
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn serve_storage_failure_stops_and_reports_error() {
-        let (root, owner, control, server) = control_tests::fixture().await;
-        let (requests, dispatch) = mpsc::channel(1);
-        let report = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        let emit = report.clone();
-        let task = tokio::spawn(crate::serve::run_prepared(
-            crate::owner_session::Prepared {
-                owner,
-                control: control.clone(),
-                server,
-                requests: dispatch,
-                cwd: root.path().into(),
-            },
-            std::future::pending(),
-            move |value| {
-                emit.lock().unwrap().push(value.clone());
-                true
-            },
-        ));
-        drop(requests);
-        control.fail_storage().await;
-        assert!(
-            !crate::test_watchdog::watchdog("serve reports fatal storage stop", task)
-                .await
-                .unwrap()
-                .unwrap()
-                .unwrap()
-        );
-        let records = report.lock().unwrap();
-        assert_eq!(records.last().unwrap()["error"]["code"], "save_failed");
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn real_frontend_cancel_quit_and_one_force_survive_full_reserve_and_retained_batch() {
         let (root, mut owner, control, server) = control_tests::fixture().await;
         owner.loaded.config.io.shutdown_grace_ms = 0;

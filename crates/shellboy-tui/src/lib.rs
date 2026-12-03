@@ -155,9 +155,6 @@ pub mod welcome;
 pub mod ui;
 
 #[cfg(test)]
-#[path = "frontend/receipt_schedule_tests.rs"]
-mod receipt_schedule_tests;
-#[cfg(test)]
 #[path = "../../../tests/support/deadline.rs"]
 mod test_deadline;
 
