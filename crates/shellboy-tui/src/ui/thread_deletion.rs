@@ -194,7 +194,7 @@ impl UiState {
     ) -> Vec<UiAction<ClientOperation>> {
         if thread.starts_with("draft:") {
             let message = local!(
-                self.config.ui.language,
+                crate::tui_host::language(&self.config),
                 "未保存の下書きは会話の削除対象ではありません",
                 "An unsaved draft is not a conversation to delete"
             );
@@ -203,7 +203,7 @@ impl UiState {
         }
         if !self.thread_deletions_inflight.is_empty() {
             let message = local!(
-                self.config.ui.language,
+                crate::tui_host::language(&self.config),
                 "削除を実行中です。結果を待ってから再操作してください",
                 "Deletion is in progress. Wait for its result before trying again"
             )
@@ -220,9 +220,16 @@ impl UiState {
             .find(|item| item.thread_id == thread)
             .map(|item| shellboy_tui::presentation::sanitize_plain(&item.title, 0).0)
             .filter(|title| !title.trim().is_empty())
-            .unwrap_or_else(|| local!(self.config.ui.language, "タイトルなし", "Untitled").into());
+            .unwrap_or_else(|| {
+                local!(
+                    crate::tui_host::language(&self.config),
+                    "タイトルなし",
+                    "Untitled"
+                )
+                .into()
+            });
         let dialog = DeletionDialog {
-            language: self.config.ui.language,
+            language: crate::tui_host::language(&self.config),
             title,
             captured_at: None,
             request_id: self.next_thread_deletion_request,
@@ -254,7 +261,10 @@ impl UiState {
             return vec![];
         }
         let page = self.confirmation.as_ref().map_or(1, |dialog| {
-            dialog.page(popup::viewport(self.viewport), self.config.ui.language)
+            dialog.page(
+                popup::viewport(self.viewport),
+                crate::tui_host::language(&self.config),
+            )
         });
         if let Some(scroll) = popup::reader_key(key.code, self.confirmation_scroll, page) {
             self.confirmation_scroll = scroll;
@@ -320,7 +330,7 @@ impl UiState {
                     self.confirmation_scroll = 0;
                 }
                 let message = super::i18n::Message::DeletedConversations { count: ids.len() }
-                    .render(self.config.ui.language);
+                    .render(crate::tui_host::language(&self.config));
                 self.thread_browser.notice(message);
             }
             Ok(ThreadDeletionReply::Preview(value, captured_at)) if !execute && matches => {
@@ -360,7 +370,7 @@ impl UiState {
                         self.set_confirmation(Confirmation::ThreadDeletion(dialog));
                     }
                     let message = local!(
-                        self.config.ui.language,
+                        crate::tui_host::language(&self.config),
                         "削除対象が変わりました。再確認してください",
                         "The deletion target changed. Review it again"
                     );
@@ -369,7 +379,7 @@ impl UiState {
                     return;
                 }
                 if execute {
-                    let message = failure_text(&error, self.config.ui.language);
+                    let message = failure_text(&error, crate::tui_host::language(&self.config));
                     self.thread_browser.notice(message.clone());
                     self.active_view_mut().status = message;
                 }

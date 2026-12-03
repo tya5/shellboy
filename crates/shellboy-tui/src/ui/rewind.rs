@@ -123,7 +123,7 @@ impl UiState {
         });
         let (Some(thread_id), Some(node_id)) = (self.view().thread_id.clone(), node) else {
             return self.command_error(i18n::local!(
-                self.config.ui.language,
+                crate::tui_host::language(&self.config),
                 "巻き戻すには保存済みの依頼を選んでください",
                 "Select a saved request to rewind to just before it"
             ));
@@ -182,7 +182,7 @@ impl UiState {
             return;
         }
         self.rewind_pending = None;
-        let language = self.config.ui.language;
+        let language = crate::tui_host::language(&self.config);
         let same_thread = self.view().thread_id == args.thread_id;
         let fail = |ui: &mut Self, message: String| {
             ui.active_view_mut().status = format!(

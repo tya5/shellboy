@@ -906,7 +906,10 @@ impl UiState {
     /// Fold or unfold the owned-work body. Remembered for this UI process.
     pub(super) fn toggle_live_work_section(&mut self) {
         self.live_work_collapsed = !self.live_work_collapsed;
-        let (collapsed, rows) = (self.live_work_collapsed, self.config.ui.live_work_rows);
+        let (collapsed, rows) = (
+            self.live_work_collapsed,
+            crate::tui_host::live_work_rows(&self.config),
+        );
         self.live_work_mut().configure(collapsed, rows);
         self.dirty = true;
     }
@@ -958,7 +961,7 @@ impl UiState {
                 };
                 self.invalidate_management();
                 let mut popup = operations::Operations::new(context);
-                popup.set_language(self.config.ui.language);
+                popup.set_language(crate::tui_host::language(&self.config));
                 popup.select(operation);
                 self.operations = Some(popup);
             }

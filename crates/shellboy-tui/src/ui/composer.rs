@@ -634,8 +634,8 @@ impl UiState {
                 }
                 let fold_id = self.next_fold;
                 self.next_fold = self.next_fold.wrapping_add(1);
-                let fold = text.chars().count() > self.config.ui.paste_fold_chars
-                    || text.lines().count() > self.config.ui.paste_fold_lines;
+                let fold = text.chars().count() > crate::tui_host::paste_fold_chars(&self.config)
+                    || text.lines().count() > crate::tui_host::paste_fold_lines(&self.config);
                 let view = self.active_view_mut();
                 view.draft.text = text;
                 // Recall replaces the whole text. Retained unsent references
