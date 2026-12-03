@@ -79,17 +79,18 @@ fn explicit_cli_only_paths_do_not_require_generated_form_bindings() {
             .map(|arg| {
                 format!(
                     "--{}",
-                    arg.get_long().expect("lifecycle only has global options")
+                    arg.get_long().expect("lifecycle uses named options")
                 )
             })
             .collect::<BTreeSet<_>>();
-        assert_eq!(
-            actual,
-            GLOBAL_ARGUMENTS
-                .iter()
-                .map(|arg| arg.spelling.to_owned())
-                .collect()
-        );
+        let mut expected: BTreeSet<_> = GLOBAL_ARGUMENTS
+            .iter()
+            .map(|arg| arg.spelling.to_owned())
+            .collect();
+        if name == "serve" {
+            expected.extend(["--instructions".into(), "--docs-source".into()]);
+        }
+        assert_eq!(actual, expected, "{name}");
         assert!(
             !CLI_BINDINGS
                 .iter()
