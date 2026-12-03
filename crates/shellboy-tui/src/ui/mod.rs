@@ -632,7 +632,7 @@ impl UiState {
                 config,
                 terminal_newline_keys
                     .as_deref()
-                    .unwrap_or(&config.ui.newline_keys),
+                    .unwrap_or_else(|| crate::tui_host::keyboard(config).1),
             ),
             help_scroll: 0,
             viewport: Rect::default(),
@@ -690,10 +690,13 @@ impl UiState {
     pub fn set_diagnostics(&mut self, diagnostics: crate::diagnostics::Diagnostics) {
         self.diagnostics = Some(diagnostics);
     }
+    fn send_key(&self) -> &str {
+        crate::tui_host::keyboard(&self.config).0
+    }
     fn newline_keys(&self) -> &[String] {
         self.terminal_newline_keys
             .as_deref()
-            .unwrap_or(&self.config.ui.newline_keys)
+            .unwrap_or_else(|| crate::tui_host::keyboard(&self.config).1)
     }
     fn trace_history(&self, trace: shellboy_tui::ui_diagnostics::UiHistoryTrace) {
         if let Some(diagnostics) = &self.diagnostics {
@@ -5530,16 +5533,12 @@ fn draw_status(frame: &mut Frame<'_>, area: Rect, state: &UiState) {
             text_width::glyphs::separator()
         )));
     }
-    let config = &state.config.ui;
     let hints = state.key_hints.text(
         state.hint_context(),
         area.width,
-        config.language,
-        &config.send_key,
-        state
-            .terminal_newline_keys
-            .as_deref()
-            .unwrap_or(&config.newline_keys),
+        state.config.ui.language,
+        state.send_key(),
+        state.newline_keys(),
     );
     let context = state.live_context_bar();
     let lines = chrome::footer_lines(
@@ -5928,7 +5927,7 @@ fn run_session(
     updates: Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
     termination: Option<&dyn TerminationPort>,
 ) -> io::Result<UiExitReason> {
-    let requested_newline_keys = &config.ui.newline_keys;
+    let requested_newline_keys = crate::tui_host::keyboard(config).1;
     let terminal = &mut session.terminal;
     let link_snapshot = &session.link_snapshot;
     let mut state = UiState::with_terminal_keys(

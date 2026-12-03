@@ -29,6 +29,8 @@ pub trait Host {
         input: FormInput<'_>,
     ) -> Result<shellboy_protocol::command_args::WaitCondition, String>;
 
+    fn keyboard(config: &Self::Config) -> (&str, &[String]);
+
     fn program_status_enabled(config: &Self::Config) -> bool;
     fn program_status_forced(config: &Self::Config) -> bool;
     fn welcome_setup(
