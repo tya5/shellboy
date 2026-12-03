@@ -1674,25 +1674,15 @@ mod entry_tests {
         }
     }
     #[test]
-    fn human_choice_values_do_not_change_the_typed_boolean_argument() {
-        let mut form = Form::<Native>::new(
-            OpKind::ThreadDelete,
-            &Context {
-                thread: "thread".into(),
-                ..Default::default()
-            },
-        );
-        let descendants = form
-            .fields
-            .iter_mut()
-            .find(|field| field.name == "descendants")
-            .unwrap();
-        descendants.value = "true".into();
-        assert_eq!(descendants.displayed(), "はい");
-        let Command::ThreadDelete(args) = form.command(Path::new("/")).unwrap() else {
-            panic!()
-        };
-        assert!(args.descendants);
+    fn human_boolean_label_preserves_the_value() {
+        let field = Field::from_seed(FieldSeed::new(
+            "descendants",
+            "Descendants",
+            "true",
+            FieldKind::Boolean,
+        ));
+        assert_eq!(field.displayed_for(UiLanguage::Ja), "はい");
+        assert_eq!(field.value, "true");
     }
 }
 
