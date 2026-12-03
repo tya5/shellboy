@@ -644,3 +644,39 @@ mod detached_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod storage_failure_tests {
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn serve_storage_failure_stops_and_reports_error() {
+        let (root, owner, control, server) = crate::tui_attached_fixture::fixture().await;
+        let (requests, dispatch) = tokio::sync::mpsc::channel(1);
+        let report = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let emit = report.clone();
+        let task = tokio::spawn(crate::serve::run_prepared(
+            crate::owner_session::Prepared {
+                owner,
+                control: control.clone(),
+                server,
+                requests: dispatch,
+                cwd: root.path().into(),
+            },
+            std::future::pending(),
+            move |value| {
+                emit.lock().unwrap().push(value.clone());
+                true
+            },
+        ));
+        drop(requests);
+        control.fail_storage().await;
+        assert!(
+            !crate::test_watchdog::watchdog("serve reports fatal storage stop", task)
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap()
+        );
+        let records = report.lock().unwrap();
+        assert_eq!(records.last().unwrap()["error"]["code"], "save_failed");
+    }
+}

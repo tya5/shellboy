@@ -44,6 +44,8 @@ mod message_queue;
 mod native_history;
 mod preview_reads;
 pub(crate) mod receipt_delivery;
+#[cfg(test)]
+mod receipt_schedule_tests;
 mod received;
 mod saved_events;
 #[cfg(test)]
