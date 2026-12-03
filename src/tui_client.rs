@@ -71,11 +71,13 @@ pub async fn run_attached(
 pub(crate) fn client_error(error: ClientExit<ApiError>) -> ApiError {
     match error {
         ClientExit::Native(error) => error,
-        ClientExit::Forced(message) => {
-            ApiError::new(crate::protocol::ErrorCode::InvalidState, message)
-                .details(serde_json::json!({"forced_shutdown": true}))
-        }
+        ClientExit::Forced(message) => forced_shutdown_error(message),
     }
+}
+
+pub(crate) fn forced_shutdown_error(message: &'static str) -> ApiError {
+    ApiError::new(crate::protocol::ErrorCode::InvalidState, message)
+        .details(serde_json::json!({"forced_shutdown": true}))
 }
 
 async fn checked_storage<T>(

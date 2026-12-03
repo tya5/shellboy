@@ -358,7 +358,7 @@ pub(crate) async fn project_native(
         ));
     }
     let language = ui.language;
-    crate::tui_host::presentation_work(move || {
+    crate::blocking_projection::work(move || {
         let mut projection = prepare_in(activity, live_work, language);
         projection.snapshot.index_pause = index.pause_kind;
         projection

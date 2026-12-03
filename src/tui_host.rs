@@ -1,7 +1,7 @@
 //! Root binding for the attached client. Transport and the worker stay here.
 use crate::{
     control::Control,
-    protocol::{ApiError, Command, ErrorCode},
+    protocol::{ApiError, Command, ErrorCode, Response},
     tui_terminal::Native,
 };
 use serde::de::DeserializeOwned;
@@ -322,10 +322,7 @@ impl Host for Native {
         Some((facts, limited))
     }
     fn attachment_reload_uncertain(error: &Self::Error) -> bool {
-        error
-            .details
-            .as_ref()
-            .is_some_and(|details| details["request_may_have_been_applied"].as_bool() == Some(true))
+        request_may_have_been_applied(error)
     }
     fn draft_bytes(config: &Self::Config) -> u64 {
         config.limits.draft_bytes
@@ -490,8 +487,7 @@ impl Host for Native {
 
     fn unknown_archive(error: &Self::Error) -> Option<Option<&str>> {
         let details = error.details.as_ref()?;
-        (details["request_may_have_been_applied"].as_bool() == Some(true))
-            .then(|| details["operation_id"].as_str())
+        request_may_have_been_applied(error).then(|| details["operation_id"].as_str())
     }
 
     fn deletion_uncertain(error: &Self::Error) -> bool {
@@ -597,7 +593,7 @@ impl Host for Native {
 
     fn unknown_compose_operation(error: &ApiError) -> Option<&str> {
         let details = error.details.as_ref()?;
-        if details["request_may_have_been_applied"].as_bool() != Some(true)
+        if !request_may_have_been_applied(error)
             || details["next_operation"]["command"].as_str() != Some("operation.get")
         {
             return None;
@@ -606,11 +602,7 @@ impl Host for Native {
     }
 
     fn compose_transport_error(error: &ApiError) -> bool {
-        error
-            .details
-            .as_ref()
-            .and_then(|details| details["request_may_have_been_applied"].as_bool())
-            == Some(true)
+        request_may_have_been_applied(error)
             || matches!(
                 error.code,
                 ErrorCode::AppNotRunning | ErrorCode::ProtocolMismatch
@@ -643,7 +635,7 @@ impl Host for Native {
         cancel: tokio_util::sync::CancellationToken,
     ) -> Result<Vec<u8>, Self::Error> {
         let pixels = clipboard.capture(timeout_ms, cancel).await?;
-        presentation_work(move || pixels.encode_png()).await?
+        crate::blocking_projection::work(move || pixels.encode_png()).await?
     }
 
     async fn copy_clipboard(
@@ -828,15 +820,16 @@ impl Host for Native {
         let malformed = || {
             if events {
                 ApiError::new(ErrorCode::ProtocolMismatch, "Invalid events response")
-            } else if compose {
-                ApiError::new(ErrorCode::ProtocolMismatch, "Invalid compose response")
             } else {
                 invalid_response()
             }
         };
         let response =
             crate::ipc::call_selected_operation(data_dir, instance, command, None).await?;
-        if (compose && response.error.is_some()) || (!compose && !response.ok) {
+        if compose {
+            return decode_compose_reply(response);
+        }
+        if !response.ok {
             return Err(response.error.unwrap_or_else(malformed));
         }
         serde_json::from_value(response.result.ok_or_else(malformed)?).map_err(|_| malformed())
@@ -923,12 +916,6 @@ impl Host for Native {
     }
 }
 
-pub(crate) async fn presentation_work<T: Send + 'static>(
-    work: impl FnOnce() -> T + Send + 'static,
-) -> Result<T, ApiError> {
-    Native::projection_work(work).await
-}
-
 pub(crate) async fn compose_call<T: serde::de::DeserializeOwned>(
     owner: &SelectedOwner<'_>,
     command: Command,
@@ -937,6 +924,10 @@ pub(crate) async fn compose_call<T: serde::de::DeserializeOwned>(
     let reply =
         crate::ipc::call_selected_operation(owner.data_dir, owner.instance, command, operation)
             .await?;
+    decode_compose_reply(reply)
+}
+
+fn decode_compose_reply<T: DeserializeOwned>(reply: Response<Value>) -> Result<T, ApiError> {
     if let Some(error) = reply.error {
         return Err(error);
     }
@@ -972,11 +963,15 @@ pub(crate) async fn management_request(
     Ok(ManagementAdmission { result, receipt_id })
 }
 
-fn management_failure(error: ApiError) -> shellboy_tui::host::ManagementFailure<ApiError> {
-    let uncertain = error
+fn request_may_have_been_applied(error: &ApiError) -> bool {
+    error
         .details
         .as_ref()
-        .is_some_and(|detail| detail["request_may_have_been_applied"].as_bool() == Some(true));
+        .is_some_and(|details| details["request_may_have_been_applied"].as_bool() == Some(true))
+}
+
+fn management_failure(error: ApiError) -> shellboy_tui::host::ManagementFailure<ApiError> {
+    let uncertain = request_may_have_been_applied(&error);
     shellboy_tui::host::ManagementFailure {
         uncertain,
         hint: error.hint.clone(),
@@ -1077,6 +1072,26 @@ fn activity_projection(
 #[cfg(test)]
 mod error_policy_tests {
     use super::*;
+
+    #[test]
+    fn compose_reply_preserves_native_errors_and_rejects_bad_results() {
+        let mut reply = Response::success("compose", serde_json::json!(7));
+        assert_eq!(decode_compose_reply::<u64>(reply.clone()).unwrap(), 7);
+        let error = ApiError::new(ErrorCode::OperationConflict, "Native compose conflict")
+            .details(serde_json::json!({"draft_revision_submitted": true}));
+        reply.error = Some(error.clone());
+        assert_eq!(decode_compose_reply::<u64>(reply).unwrap_err(), error);
+        let mut missing = Response::success("compose", Value::Null);
+        missing.result = None;
+        for reply in [
+            missing,
+            Response::success("compose", serde_json::json!("7")),
+        ] {
+            let error = decode_compose_reply::<u64>(reply).unwrap_err();
+            assert_eq!(error.code, ErrorCode::ProtocolMismatch);
+            assert_eq!(error.message, "Invalid compose response");
+        }
+    }
 
     #[test]
     fn uncertain_deletion_is_not_a_storage_failure_and_keeps_the_native_marker() {

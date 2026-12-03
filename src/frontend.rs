@@ -3,7 +3,7 @@ pub mod activity;
 use crate::{
     attachments::clipboard::{ClipboardPixels, CopyOutcome},
     config::CopyBackend,
-    protocol::{ApiError, ErrorCode},
+    protocol::ApiError,
     shared::{content_filter::ContentFilterFacts, startup::UiLanguage},
 };
 use shellboy_tui::{action_channel::ActionStream, pending_updates::update, ui_update::UiUpdate};
@@ -52,8 +52,5 @@ pub async fn wait_for_shutdown<F: Future<Output = Result<(), ApiError>>>(
 ) -> Result<(), ApiError> {
     shellboy_tui::lifecycle::wait_for_shutdown(actions, updates, grace, shutdown, UiLanguage::En)
         .await
-        .map_err(|message| {
-            ApiError::new(ErrorCode::InvalidState, message)
-                .details(serde_json::json!({"forced_shutdown": true}))
-        })?
+        .map_err(crate::tui_client::forced_shutdown_error)?
 }
