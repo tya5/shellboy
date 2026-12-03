@@ -1,15 +1,12 @@
 //! Test-only application of owner window facts to saved nodes.
-#[cfg(test)]
 use crate::history::window_facts::read_window_facts;
-#[cfg(test)]
 use crate::storage::StorageError;
 
 /// Test path for saved nodes: the owner's window readers, then the client's
 /// application of their facts, as one native install would apply them.
-#[cfg(test)]
 pub(crate) async fn apply_saved(
     control: &crate::control::Control,
-    nodes: &mut [crate::history_node::UiNode],
+    nodes: &mut [shellboy_tui::history_node::UiNode],
     language: shellboy_protocol::startup::UiLanguage,
 ) -> Result<(), crate::protocol::ApiError> {
     use rusqlite::OptionalExtension;
@@ -32,8 +29,8 @@ pub(crate) async fn apply_saved(
         })
         .await
         .map_err(StorageError::into_api_error)?;
-    super::tools::apply_window(nodes, &facts.tools);
-    super::recovery::apply_window(nodes, &facts.recovery, language);
-    super::usage::apply_window(nodes, &facts.usage);
+    shellboy_tui::history_observation::tools::apply_window(nodes, &facts.tools);
+    shellboy_tui::history_observation::recovery::apply_window(nodes, &facts.recovery, language);
+    shellboy_tui::history_observation::usage::apply_window(nodes, &facts.usage);
     Ok(())
 }
