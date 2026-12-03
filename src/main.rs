@@ -569,7 +569,7 @@ fn run_tui(cli: Cli, runtime: tokio::runtime::Runtime) -> ExitCode {
             None,
         );
     }
-    let termination = match shellboy::ui::termination::Termination::install(runtime.handle()) {
+    let termination = match shellboy::tui_termination::Termination::install(runtime.handle()) {
         Ok(termination) => termination,
         Err(error) => {
             eprintln!("Cannot observe OS termination: {error}");
