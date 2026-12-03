@@ -429,32 +429,17 @@ async fn history_reader_works_with_live_and_stopped_owner_and_expires_replaced_d
     assert!(!root.join("knowledge.db").exists());
 }
 
-#[test]
-fn bundled_guide_preview_does_not_initialize_or_export() {
+#[tokio::test]
+async fn bundled_guide_preview_does_not_initialize_or_export() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_shellboy"))
-        .current_dir(root)
-        .env_clear()
-        .args([
-            "--config",
-            "config.toml",
-            "--data-dir",
-            "data",
-            "docs",
-            "index",
-            "--source",
-            "shellboy",
-            "--dry-run",
-        ])
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stdout)
-    );
-    let preview: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let (ok, preview) = crate::docs_cli::docs(
+        root,
+        &root.join("data"),
+        &["index", "--source", "shellboy", "--dry-run"],
+    )
+    .await;
+    assert!(ok, "{preview}");
     assert!(preview["result"]["sources"][0]["files"].as_u64().unwrap() > 0);
     assert!(preview["result"]["sources"][0]["bytes"].as_u64().unwrap() > 0);
     assert_eq!(preview["result"]["embedding_may_charge"], true);

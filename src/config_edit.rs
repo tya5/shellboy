@@ -11,7 +11,7 @@ use crate::{
         ApiError, ConfigAppliesAt, ConfigChange, ConfigFieldState, ConfigStartupConsumer, ErrorCode,
     },
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -433,11 +433,15 @@ pub(crate) fn read_state(path: &Path) -> Result<FileState, ApiError> {
 /// Same strict rules as loading and `config check`, with the paths loading resolves.
 pub(crate) fn parse_file(bytes: &[u8], path: &Path) -> Result<Config, String> {
     let text = std::str::from_utf8(bytes).map_err(|_| "The file is not valid UTF-8".to_owned())?;
-    let mut config = Config::parse(text).map_err(|error| error.to_string())?;
+    let config = Config::parse(text).map_err(|error| error.to_string())?;
+    Ok(resolve_saved_paths(config, path))
+}
+
+fn resolve_saved_paths(mut config: Config, path: &Path) -> Config {
     if let (Some(executable), Some(parent)) = (&mut config.shell.executable, path.parent()) {
         *executable = absolute(executable, parent);
     }
-    Ok(config)
+    config
 }
 
 type MoveNotice = crate::config::retired::MoveNotice;
@@ -468,7 +472,12 @@ const RETIRED_KEYS: [RetiredKey; 2] = [
 pub(crate) fn move_notices(startup: &Config) -> Option<MoveNotices> {
     let path = &startup.source.as_ref()?.path;
     match read_state(path) {
-        Ok(state) => Some(move_notices_from_snapshot(startup, path, &state.bytes)),
+        Ok(state) => {
+            let snapshot = std::str::from_utf8(&state.bytes)
+                .ok()
+                .and_then(|text| toml::from_str::<toml::Table>(text).ok());
+            Some(move_notices_from_snapshot(startup, path, snapshot.as_ref()))
+        }
         Err(error) if error.code == ErrorCode::InputLimit => Some(unapplied_moves(startup, path)),
         Err(_) => None,
     }
@@ -482,20 +491,40 @@ fn unapplied_moves(startup: &Config, path: &Path) -> MoveNotices {
     })
 }
 
-fn move_notices_from_snapshot(startup: &Config, path: &Path, bytes: &[u8]) -> MoveNotices {
-    let snapshot = std::str::from_utf8(bytes)
-        .ok()
-        .and_then(|text| toml::from_str::<toml::Table>(text).ok());
+fn move_notices_from_snapshot(
+    startup: &Config,
+    path: &Path,
+    snapshot: Option<&toml::Table>,
+) -> MoveNotices {
     RETIRED_KEYS.map(|descriptor| {
         let notice = || {
             (descriptor.receipt)(startup)?.notice(
                 descriptor.key,
                 path,
-                (descriptor.value)(snapshot.as_ref()?)?,
+                (descriptor.value)(snapshot?)?,
             )
         };
         (descriptor.field, notice())
     })
+}
+
+// Deserialize independent views of the same syntax tree so a strict config
+// rejection cannot erase a retired-key notice or lose the original error span.
+fn inspect_snapshot(bytes: &[u8], path: &Path) -> (Option<toml::Table>, Result<Config, String>) {
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return (None, Err("The file is not valid UTF-8".to_owned()));
+    };
+    let (snapshot, decoded) = match toml::de::DeTable::parse(text) {
+        Ok(tree) => (
+            toml::Table::deserialize(toml::de::Deserializer::from(tree.clone())).ok(),
+            Config::deserialize(toml::de::Deserializer::from(tree)),
+        ),
+        Err(error) => (None, Err(error)),
+    };
+    let config = Config::validate_decoded(text, decoded)
+        .map(|config| resolve_saved_paths(config, path))
+        .map_err(|error| error.to_string());
+    (snapshot, config)
 }
 
 /// The `config.get` result. Blocking; `loaded` is what the owner parsed at startup.
@@ -514,7 +543,7 @@ pub fn read(startup: &Config) -> Result<Value, ApiError> {
         }
         error
     })?;
-    let parsed = parse_file(&state.bytes, &source.path);
+    let (snapshot, parsed) = inspect_snapshot(&state.bytes, &source.path);
     let (loaded_values, loaded_hidden) = view(loaded);
     let credentials_path = crate::credential_store::path_beside(&source.path);
     let stored = crate::credential_store::inspect(&credentials_path);
@@ -625,7 +654,7 @@ pub fn read(startup: &Config) -> Result<Value, ApiError> {
         "has_unadopted_changes": has_unadopted_changes,
         "restart": {"all_fields_require_restart": false},
     });
-    for (field, notice) in move_notices_from_snapshot(startup, &source.path, &state.bytes) {
+    for (field, notice) in move_notices_from_snapshot(startup, &source.path, snapshot.as_ref()) {
         result[field] = json!(notice);
     }
     Ok(result)

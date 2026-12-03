@@ -1747,7 +1747,7 @@ async fn docs_registry_imports_once_and_cli_uses_owner_not_toml() {
     crate::test_watchdog::watchdog("Docs registry over IPC", async {
         let root = tempfile::tempdir().unwrap();
         let selected = root.path().join("selected.toml");
-        let decoy = root.path().join("config.toml");
+        let decoy = root.path().join("missing.toml");
         let guide = root.path().join("guide");
         std::fs::create_dir(&guide).unwrap();
         let guide = guide.canonicalize().unwrap();
@@ -1792,21 +1792,11 @@ async fn docs_registry_imports_once_and_cli_uses_owner_not_toml() {
         let initial = initial.result.unwrap();
         crate::operation_result_schema::assert_result("docs.source.list", &initial);
         assert_eq!(initial["items"], json!([{"name":"legacy","path":guide}]));
-        let docs = |args: Vec<&'static str>| async {
-            let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_shellboy"))
-                .kill_on_drop(true)
-                .arg("--data-dir")
-                .arg(&data)
-                .arg("--config")
-                .arg(&decoy)
-                .arg("docs")
-                .args(args)
-                .output()
+        let read = async || {
+            crate::docs_cli::docs(root.path(), &data, &["get", "--id", "legacy/guide.md"])
                 .await
-                .unwrap();
-            serde_json::from_slice::<Value>(&output.stdout).unwrap()
+                .1
         };
-        let read = || docs(vec!["get", "--id", "legacy/guide.md"]);
         assert_eq!(read().await["result"]["text"], "# Copied guide\n");
         let name = "extra".to_owned();
         let add = Command::DocsSourceAdd(DocsSourceAddArgs {

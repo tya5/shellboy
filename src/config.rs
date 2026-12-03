@@ -689,8 +689,15 @@ impl Config {
     }
 
     pub fn parse(source: &str) -> Result<Self, ConfigError> {
+        Self::validate_decoded(source, toml::from_str(source))
+    }
+
+    pub(crate) fn validate_decoded(
+        source: &str,
+        decoded: Result<Self, toml::de::Error>,
+    ) -> Result<Self, ConfigError> {
         // Do not embed TOML's rendered error: it can quote secret header values.
-        let config: Self = toml::from_str(source).map_err(|error: toml::de::Error| {
+        let config = decoded.map_err(|error| {
             let location = error
                 .span()
                 .map(|s| format!(" at bytes {}..{}", s.start, s.end))
