@@ -52,6 +52,13 @@ pub(crate) fn client_confirmation(
     Native::client_confirmation(operation, language)
 }
 
+pub(crate) fn form_metadata(
+    input: shellboy_tui::operation_kind::FormInput<'_>,
+    selected: Option<&str>,
+    help: bool,
+) -> shellboy_tui::operation_kind::FormMetadata {
+    Native::form_metadata(input, selected, help)
+}
 pub(crate) fn form_condition(
     input: shellboy_tui::operation_kind::FormInput<'_>,
 ) -> Result<shellboy_protocol::command_args::WaitCondition, String> {
@@ -119,6 +126,14 @@ impl Host for Native {
                 ClientOperation::Docs(_) => Kind::Docs,
             },
         }
+    }
+
+    fn form_metadata(
+        input: shellboy_tui::operation_kind::FormInput<'_>,
+        selected: Option<&str>,
+        help: bool,
+    ) -> shellboy_tui::operation_kind::FormMetadata {
+        crate::tui_catalogue_text::form_metadata(input, selected, help)
     }
 
     fn form_condition(

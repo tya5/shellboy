@@ -35,6 +35,11 @@ pub trait Host {
         operation: &Self::ClientOperation,
         language: shellboy_protocol::startup::UiLanguage,
     ) -> crate::command_diagnostics::ClientConfirmation<'_>;
+    fn form_metadata(
+        input: FormInput<'_>,
+        selected: Option<&str>,
+        help: bool,
+    ) -> crate::operation_kind::FormMetadata;
     fn form_condition(
         input: FormInput<'_>,
     ) -> Result<shellboy_protocol::command_args::WaitCondition, String>;

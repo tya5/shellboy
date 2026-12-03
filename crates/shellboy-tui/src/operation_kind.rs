@@ -203,3 +203,39 @@ pub enum FormSubmission<C> {
     Owner(shellboy_protocol::Command),
     Client(C),
 }
+
+pub struct FormMetadata {
+    pub meaning: &'static str,
+    pub effect: &'static str,
+    pub verb: crate::key_hints::EnterVerb,
+    pub verb_label: &'static str,
+    pub field: Option<FormFieldMetadata>,
+    pub help: Option<FormHelpMetadata>,
+}
+
+pub struct FormFieldMetadata {
+    pub label: &'static str,
+    pub help: &'static str,
+    pub origin: &'static str,
+    pub reference_origin: bool,
+    pub discovery: &'static str,
+    pub has_discovery: bool,
+    pub kind: &'static str,
+    pub cli_default: Option<&'static str>,
+    pub tui_default: Option<&'static str>,
+    pub choices: Vec<&'static str>,
+}
+
+type ArgumentFacts = (&'static str, bool, bool, Option<&'static str>);
+type GlobalArgumentFacts = (&'static str, &'static str, &'static str);
+
+pub struct FormHelpMetadata {
+    pub path: &'static [&'static str],
+    pub arguments: Vec<ArgumentFacts>,
+    pub globals: Vec<GlobalArgumentFacts>,
+    pub aliases: Vec<&'static [&'static str]>,
+    pub rag_db: (&'static str, &'static str),
+    pub receipt: &'static str,
+    pub confirmation: &'static str,
+    pub terms: [&'static str; 4],
+}

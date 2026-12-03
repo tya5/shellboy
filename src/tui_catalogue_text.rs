@@ -1949,3 +1949,235 @@ pub(crate) fn operation_for(kind: shellboy_tui::operation_kind::OpKind) -> Opera
         OpKind::RagGet => OperationId::RagGet,
     }
 }
+
+pub(crate) fn form_metadata(
+    input: shellboy_tui::operation_kind::FormInput<'_>,
+    selected: Option<&str>,
+    help: bool,
+) -> shellboy_tui::operation_kind::FormMetadata {
+    use crate::shared::operations::*;
+    use shellboy_tui::operation_kind::{FormFieldMetadata, FormHelpMetadata, FormMetadata};
+    let language = input.language;
+    let id = operation_for(input.operation);
+    let spec = id.spec();
+    let effect = crate::tui_form_commands::effect(input.operation, language, |name| {
+        crate::tui_form_commands::field_value(input.fields.iter().copied(), language, name)
+    });
+    let verb = id.enter_verb(effect);
+    let field = selected
+        .and_then(|field| crate::tui_form_commands::metadata_id(input.operation, field))
+        .and_then(|field| spec.field(field))
+        .map(|field| FormFieldMetadata {
+            label: text_for(field.field.label_text(id), language),
+            help: text_for(field.field.help_text(id), language),
+            origin: origin(field.default_origin, language),
+            reference_origin: matches!(
+                field.default_origin,
+                DefaultOrigin::SelectedThread
+                    | DefaultOrigin::SelectedRun
+                    | DefaultOrigin::SelectedTurn
+                    | DefaultOrigin::FocusedNode
+                    | DefaultOrigin::FocusedExecution
+            ),
+            discovery: text_for(field.field.discovery.text(), language),
+            has_discovery: field.field.discovery != Discovery::None,
+            kind: field_kind(field.field.kind, language),
+            cli_default: field.cli_default,
+            tui_default: field.tui_default,
+            choices: field.choices,
+        });
+    FormMetadata {
+        meaning: text_for(id.meaning_text(), language),
+        effect: text_for(effect.text(), language),
+        verb,
+        verb_label: text_for(enter_text(verb), language),
+        field,
+        help: help.then(|| {
+            let cli = id.primary_cli();
+            FormHelpMetadata {
+                path: cli.path,
+                arguments: cli.arguments.iter().map(|arg| (arg.spelling.as_str(), arg.repeat, arg.takes_value, arg.default.as_deref())).collect(),
+                globals: GLOBAL_ARGUMENTS.iter().chain((spec.route == Route::Rag).then_some(&RAG_DB_ARGUMENT)).map(|arg| {
+                    let (label, meaning) = arg.localized(language);
+                    (arg.spelling, label, meaning)
+                }).collect(),
+                aliases: crate::cli_catalogue::alias_paths(id).collect(),
+                rag_db: RAG_DB_ARGUMENT.localized(language),
+                receipt: match id.request_id_policy() {
+            RequestIdPolicy::OwnerOperation => local!(
+                language,
+                "この要求の受付IDはTUIが追跡します。参照する対象IDは入力欄で指定します。",
+                "The TUI tracks this request's receipt ID. Enter target IDs separately."
+            ),
+            RequestIdPolicy::StandaloneUnavailable => local!(
+                language,
+                "この独立操作では単一のoperation-id指定は使用しません。",
+                "A single operation-id is not used for this standalone operation."
+            ),
+            RequestIdPolicy::ComposedUnavailable => local!(
+                language,
+                "複数の要求を個別に追跡するため、単一のoperation-id指定は使用しません。",
+                "Requests are tracked individually; a single operation-id is not used."
+            ),
+        },
+                confirmation: match spec.confirmation {
+            Confirmation::None => local!(language, "Enterで指定した操作を要求します。", "Enter requests the selected operation."),
+            Confirmation::ThreadDeletePreview => local!(language, "削除対象と実行状態を確認してから削除します。", "Review deletion targets and running work before deleting."),
+            Confirmation::IndexRemove => local!(language, "削除する索引と解放される量をdry-runで確認してから確定します。作り直すには埋め込みの費用がかかります。", "Review the dry run, then confirm. Recreating the index means paid embedding."),
+            Confirmation::IndexCostPreview => local!(language, "対象件数と費用previewを確認してから索引を開始します。", "Review target counts and estimated cost before starting indexing."),
+            Confirmation::PaidRequest => local!(language, "モデルAPIの利用や追加処理の費用が発生する場合があります。", "Model API use and additional processing may incur costs."),
+            Confirmation::StorageCollect => local!(language, "指定した保存データの種類について回収を要求します。保護された参照は既存の回収規則に従います。", "Request collection of the specified saved data. Existing rules protect referenced data."),
+            Confirmation::ContextEditPreview => local!(language, "編集する保存範囲と保護された作業を確認します。", "Review the saved range to edit and protected work before continuing."),
+        },
+                terms: [Term::Run, Term::Turn, Term::Message, Term::Execution].map(|term| text_for(term.text(), language)),
+            }
+        }),
+    }
+}
+
+use crate::shared::operations::{DefaultOrigin, FieldType, IdKind};
+use shellboy_protocol::startup::UiLanguage;
+
+fn origin(origin: DefaultOrigin, language: UiLanguage) -> &'static str {
+    match origin {
+        DefaultOrigin::None => local!(language, "未指定", "Not specified"),
+        DefaultOrigin::Required => {
+            local!(language, "明示指定が必要", "Must be specified explicitly")
+        }
+        DefaultOrigin::Literal => {
+            local!(language, "この操作の既定値", "This operation's default")
+        }
+        DefaultOrigin::SelectedThread => local!(
+            language,
+            "フォームを開いた会話",
+            "The Thread when this form was opened"
+        ),
+        DefaultOrigin::SelectedRun => local!(
+            language,
+            "フォームを開いたRun",
+            "The Run when this form was opened"
+        ),
+        DefaultOrigin::SelectedTurn => local!(
+            language,
+            "フォームを開いたTurn",
+            "The Turn when this form was opened"
+        ),
+        DefaultOrigin::FocusedNode => local!(
+            language,
+            "フォーカスした履歴ノード",
+            "The focused history node"
+        ),
+        DefaultOrigin::FocusedExecution => {
+            local!(language, "フォーカスしたExecution", "The focused Execution")
+        }
+        DefaultOrigin::ReferencedMessage => {
+            local!(language, "参照した入力ID", "The referenced input ID")
+        }
+        DefaultOrigin::ReferencedOperation => {
+            local!(language, "参照した受付ID", "The referenced operation ID")
+        }
+        DefaultOrigin::TargetThreadSettings => local!(
+            language,
+            "対象Threadの保存設定",
+            "The target Thread's saved settings"
+        ),
+        DefaultOrigin::ThreadThenOwnerConfig => local!(
+            language,
+            "対象Thread、所有者の既定設定の順",
+            "The target Thread, then the owner's defaults"
+        ),
+        DefaultOrigin::ProcessCwd => {
+            local!(language, "TUIの起動場所", "The TUI launch directory")
+        }
+        DefaultOrigin::ActiveIndexSpace => local!(
+            language,
+            "現在の有効索引領域",
+            "The current active index space"
+        ),
+        DefaultOrigin::ConfiguredEmbedding => local!(
+            language,
+            "現在の埋め込み設定",
+            "The current embedding configuration"
+        ),
+        DefaultOrigin::ParentOrOwnerDefaults => local!(
+            language,
+            "親Threadまたは所有者の既定設定",
+            "The parent Thread or owner's defaults"
+        ),
+        DefaultOrigin::SavedShellEncoding => local!(
+            language,
+            "対象Executionに保存された文字コード",
+            "The target Execution's saved encoding"
+        ),
+    }
+}
+fn field_kind(kind: FieldType, language: UiLanguage) -> &'static str {
+    match kind {
+        FieldType::Id(kind) | FieldType::Ids(kind) => match kind {
+            IdKind::Thread => {
+                local!(language, "Thread ID（会話）", "Thread ID (conversation)")
+            }
+            IdKind::Run => local!(language, "Run ID（作業）", "Run ID (work)"),
+            IdKind::Turn => local!(
+                language,
+                "Turn ID（応答処理）",
+                "Turn ID (response interval)"
+            ),
+            IdKind::Node => local!(language, "Node ID（履歴ノード）", "Node ID (history)"),
+            IdKind::Message => local!(
+                language,
+                "Message ID（保存入力）",
+                "Message ID (saved input)"
+            ),
+            IdKind::Operation => local!(
+                language,
+                "Operation ID（受付要求）",
+                "Operation ID (receipt)"
+            ),
+            IdKind::Execution => local!(
+                language,
+                "Execution ID（OSコマンド実行）",
+                "Execution ID (OS command)"
+            ),
+            IdKind::Attachment => local!(
+                language,
+                "Attachment ID（添付参照）",
+                "Attachment ID (reference)"
+            ),
+            IdKind::Space => local!(language, "Space ID（索引領域）", "Space ID (index)"),
+        },
+        FieldType::Text => local!(language, "文字列", "Text"),
+        FieldType::TextList => local!(language, "文字列の一覧", "List of text values"),
+        FieldType::Multiline => local!(language, "複数行の本文", "Multiline text"),
+        FieldType::Path => {
+            local!(language, "ファイル／フォルダのパス", "File or folder path")
+        }
+        FieldType::Signed => local!(
+            language,
+            "整数（負数を含みます）",
+            "Integer, including negative values"
+        ),
+        FieldType::Unsigned => local!(
+            language,
+            "0以上の整数（操作の上限に従います）",
+            "Non-negative integer, subject to operation limits"
+        ),
+        FieldType::Boolean => local!(language, "はい／いいえ", "Yes or no"),
+        FieldType::Choice => local!(language, "候補から選択", "Choose from the options"),
+        FieldType::Conditions => local!(
+            language,
+            "種類と対象IDを組み合わせた観測条件",
+            "Observation conditions combining kinds and target IDs"
+        ),
+        FieldType::Timestamp => local!(
+            language,
+            "タイムゾーン付きRFC3339日時",
+            "RFC3339 timestamp with timezone"
+        ),
+        FieldType::Cursor => local!(
+            language,
+            "同じ読み取り対象の続きcursor",
+            "Continuation cursor for the same read target"
+        ),
+    }
+}
