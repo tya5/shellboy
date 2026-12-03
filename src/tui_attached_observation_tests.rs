@@ -1045,3 +1045,243 @@ async fn watch_detail_composes_saved_owner_facts_over_ipc() {
     relay.await.unwrap();
     serving.await.unwrap();
 }
+
+mod current_view {
+    use super::*;
+    use crate::{app::DataOwner, control::Control};
+    use serde_json::json;
+    use shellboy_tui::{action_channel, history_node::UiNode};
+    use std::sync::{Arc, mpsc};
+    type Update = UiUpdate<ApiError, ContentFilterFacts>;
+    type Actions = action_channel::ActionSender<crate::client_operation::ClientOperation>;
+
+    async fn served(
+        root: &tempfile::TempDir,
+    ) -> (DataOwner, Arc<Control>, crate::ipc::LocalServer) {
+        let owner = DataOwner::start(None, Some(root.path().join("data")), root.path().into())
+            .await
+            .unwrap();
+        let control = Control::new(&owner, root.path().into());
+        let (rpc, dispatcher) = tokio::sync::mpsc::channel(16);
+        let server = crate::ipc::LocalServer::bind(&owner, rpc).await.unwrap();
+        tokio::spawn(control.clone().serve(dispatcher));
+        control.start().await.unwrap();
+        (owner, control, server)
+    }
+
+    fn select(send: &Actions, generation: u64) {
+        send.try_send(UiAction::SelectThread {
+            thread_id: "t".into(),
+            generation,
+            view_revision: 0,
+            known_view: None,
+        })
+        .unwrap();
+    }
+
+    async fn refresh(
+        send: &Actions,
+        incoming: &mpsc::Receiver<Update>,
+        generation: u64,
+        revision: u64,
+        nodes: Vec<UiNode>,
+    ) -> Update {
+        send.try_send(UiAction::RefreshTools {
+            thread_id: "t".into(),
+            generation,
+            revision,
+            view_revision: 3,
+            nodes,
+        })
+        .unwrap();
+        crate::test_watchdog::watchdog("attached CurrentView refresh", async {
+            loop {
+                for update in incoming.try_iter() {
+                    match &update {
+                        UiUpdate::CurrentView {
+                            generation: seen,
+                            tool_facts: Some(scope),
+                            ..
+                        } if *seen == generation && scope.revision == revision => return update,
+                        UiUpdate::LoadFailed {
+                            generation: seen,
+                            message,
+                            ..
+                        } if *seen == generation => panic!("{message}"),
+                        _ => {}
+                    }
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap()
+    }
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn source_kind_filters_match_existing_recovery_and_usage_projections() {
+        const ADOPTED: &str = "00000000-0000-4000-8000-00000000000a";
+        const FAILED: &str = "00000000-0000-4000-8000-0000000000ff";
+        let root = tempfile::tempdir().unwrap();
+        let (owner, control, server) = served(&root).await;
+        owner.db.call(|db| {
+            let tx=db.transaction()?;
+            tx.execute_batch("INSERT INTO thread(id,title,cwd,agents_path,profile_id,model_id,updated_at)VALUES('t','saved','/','','p','m','2026-01-01T00:00:00Z');
+                INSERT INTO run(id,thread_id,state,created_at,ended_at)VALUES('r','t','completed','2026-01-01T00:00:00Z','2026-01-01T00:00:03Z');
+                INSERT INTO turn(id,thread_id,run_id,state,created_at,ended_at)VALUES('u','t','r','completed','2026-01-01T00:00:00Z','2026-01-01T00:00:03Z');
+                INSERT INTO event(id,kind,source_json,target_thread_id,payload_ref_json,created_at)VALUES('resume','context_changed','{}','t','{\"kind\":\"recovery_resumed\",\"change\":{\"run_id\":\"r\",\"turn_id\":\"u\"}}','2026-01-01T00:00:02Z');")?;
+            tx.execute("INSERT INTO model_attempt(kind,thread_id,id,turn_id,generation,selection_revision,profile_id,model_id,reasoning_epoch,state,input_manifest_json,usage_json,started_at,ended_at)VALUES('conversation','t',?1,'u',0,0,'p','m',0,'completed','{}','{\"input_tokens_details\":{\"cached_tokens\":17}}','2026-01-01T00:00:00Z','2026-01-01T00:00:01Z')",[ADOPTED])?;
+            let failure=json!({"error":crate::model::ModelError::new("provider","saved failure")}).to_string();
+            tx.execute("INSERT INTO model_attempt(kind,thread_id,id,turn_id,generation,selection_revision,profile_id,model_id,reasoning_epoch,state,input_manifest_json,error_json,started_at,ended_at)VALUES('conversation','t',?1,'u',0,0,'p','m',0,'failed','{}',?2,'2026-01-01T00:00:00Z','2026-01-01T00:00:01Z')",rusqlite::params![FAILED,failure])?;
+            for (ordinal,id,kind,payload) in [
+                (0,"actual-event","event",json!({"event_id":"resume"})),
+                (1,"spoof-assistant","assistant_response",json!({"event_id":"resume","text":"paid assistant response"})),
+                (2,"plain-assistant","assistant",json!({"text":"existing assistant kind"})),
+            ] {
+                crate::history::append_node(&tx,"t",id,Some("u"),kind,&payload,"2026-01-01T00:00:02Z")?;
+                if kind!="event" {
+                    tx.execute("INSERT INTO output_item(attempt_id,ordinal,item_type,status,payload_json,node_id)VALUES(?1,?2,'message','completed','{}',?3)",rusqlite::params![ADOPTED,ordinal,id])?;
+                }
+            }
+            tx.commit()?;Ok(())
+        }).await.unwrap();
+        let language = control.store.config.ui.language;
+        let (send, actions) = action_channel::channel(8);
+        let (updates, incoming) = mpsc::sync_channel(64);
+        let bridge = tokio::spawn(run_attached_fixture(
+            control,
+            actions,
+            updates,
+            root.path().into(),
+            owner,
+            server,
+        ));
+        select(&send, 1);
+        let UiUpdate::CurrentView { history, .. } = refresh(&send, &incoming, 1, 7, vec![]).await
+        else {
+            unreachable!()
+        };
+        let UiUpdate::History { nodes, .. } = *history else {
+            panic!("selected history")
+        };
+        // Page projection follows the owner's configured UI language.
+        let resumed = match language {
+            shellboy_protocol::startup::UiLanguage::Ja => "復旧再開",
+            shellboy_protocol::startup::UiLanguage::En => "Resume",
+        };
+        let event = nodes
+            .iter()
+            .find(|node| node.node_id == "actual-event")
+            .unwrap();
+        assert!(
+            event.presentation.title.starts_with(resumed),
+            "{}",
+            event.presentation.title
+        );
+        for id in ["spoof-assistant", "plain-assistant"] {
+            let node = nodes.iter().find(|node| node.node_id == id).unwrap();
+            assert!(!node.presentation.title.starts_with(resumed));
+            assert!(
+                !node
+                    .presentation
+                    .fields
+                    .iter()
+                    .any(|field| field.key.starts_with("/saved_model_failures/"))
+            );
+            assert!(
+                node.presentation
+                    .fields
+                    .iter()
+                    .any(|field| field.key == "/ui_model_attempt/cached_tokens"
+                        && field.value == "17"),
+                "both existing assistant projector kinds retain exact adopted usage"
+            );
+        }
+        send.try_send(UiAction::Quit).unwrap();
+        finish_bridge(bridge, &incoming).await;
+    }
+
+    fn shellboy_fixture_input(
+        tx: &rusqlite::Transaction<'_>,
+        id: &str,
+        admitted: bool,
+    ) -> Result<(), crate::storage::StorageError> {
+        let at = "2026-01-01T00:00:01Z";
+        let payload = json!({"role":"user","content":[{"type":"input_text","text":id}]});
+        if admitted {
+            crate::history::append_node(tx, "t", id, Some("u"), "user", &payload, at)?;
+        } else {
+            tx.execute(
+                "INSERT INTO node(id,kind,created_at,payload_json)VALUES(?1,'user',?2,?3)",
+                rusqlite::params![id, at, payload.to_string()],
+            )?;
+        }
+        tx.execute("INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,run_id,turn_id,state,created_at,path_admission)VALUES(?1,?1,'{\"kind\":\"external_cli\",\"label\":\"human\"}','t',?1,'r','u',?2,?4,?3)",rusqlite::params![id,if admitted {"applied"}else{"held"},if admitted {"admitted"}else{"unadmitted"},at])?;
+        Ok(())
+    }
+    #[tokio::test]
+    async fn pending_automatic_title_does_not_claim_selected_path_admission() {
+        let root = tempfile::tempdir().unwrap();
+        let (owner, control, server) = served(&root).await;
+        owner.db.call(|db| {
+            let tx=db.transaction()?;
+            tx.execute_batch("INSERT INTO thread(id,title,cwd,agents_path,profile_id,model_id,updated_at)VALUES('t','','/','','p','m','2026-01-01T00:00:00Z');
+                INSERT INTO run(id,thread_id,state,created_at,ended_at)VALUES('r','t','completed','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z');
+                INSERT INTO turn(id,thread_id,run_id,state,created_at,ended_at)VALUES('u','t','r','completed','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z');")?;
+            shellboy_fixture_input(&tx,"saved pending title",false)?;
+            tx.commit()?;Ok(())
+        }).await.unwrap();
+        let database = owner.db.clone();
+        let (send, actions) = action_channel::channel(8);
+        let (updates, incoming) = mpsc::sync_channel(64);
+        let bridge = tokio::spawn(run_attached_fixture(
+            control,
+            actions,
+            updates,
+            root.path().into(),
+            owner,
+            server,
+        ));
+        select(&send, 1);
+        let history = |observed: Update| {
+            let UiUpdate::CurrentView {
+                details, history, ..
+            } = observed
+            else {
+                unreachable!()
+            };
+            let UiUpdate::History {
+                nodes,
+                pending,
+                read_revision,
+                ..
+            } = *history
+            else {
+                panic!("selected history")
+            };
+            (details, nodes, pending, read_revision)
+        };
+        let (before, nodes, pending, before_sequence) =
+            history(refresh(&send, &incoming, 1, 7, vec![]).await);
+        assert_eq!(before.title, "saved pending title");
+        assert!(nodes.is_empty());
+        assert_eq!(pending.items[0].message_id, "saved pending title");
+        database.call(|db| {
+            let tx=db.transaction()?;
+            assert_eq!(crate::history::append_existing_nodes(&tx,"t",0,&["saved pending title".into()],"2026-01-01T00:00:02Z")?,1);
+            tx.execute("UPDATE receipt SET state='applied',path_admission='admitted' WHERE message_node_id='saved pending title'",[])?;
+            tx.commit()?;Ok(())
+        }).await.unwrap();
+        let (after, nodes, pending, after_sequence) =
+            history(refresh(&send, &incoming, 1, 8, vec![]).await);
+        assert_eq!(after.title, "saved pending title");
+        assert!(
+            nodes
+                .iter()
+                .any(|node| node.role == "user" && node.text.contains("saved pending title"))
+        );
+        assert_eq!(pending.total, 0);
+        assert!(after_sequence > before_sequence);
+        send.try_send(UiAction::Quit).unwrap();
+        finish_bridge(bridge, &incoming).await;
+    }
+}

@@ -467,75 +467,6 @@ mod tests {
         Ok(())
     }
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn source_kind_filters_match_existing_recovery_and_usage_projections() {
-        const ADOPTED: &str = "00000000-0000-4000-8000-00000000000a";
-        const FAILED: &str = "00000000-0000-4000-8000-0000000000ff";
-        let root = tempfile::tempdir().unwrap();
-        let (owner, control, server) = served(&root).await;
-        owner.db.call(|db| {
-            let tx=db.transaction()?;
-            tx.execute_batch("INSERT INTO thread(id,title,cwd,agents_path,profile_id,model_id,updated_at)VALUES('t','saved','/','','p','m','2026-01-01T00:00:00Z');
-                INSERT INTO run(id,thread_id,state,created_at,ended_at)VALUES('r','t','completed','2026-01-01T00:00:00Z','2026-01-01T00:00:03Z');
-                INSERT INTO turn(id,thread_id,run_id,state,created_at,ended_at)VALUES('u','t','r','completed','2026-01-01T00:00:00Z','2026-01-01T00:00:03Z');
-                INSERT INTO event(id,kind,source_json,target_thread_id,payload_ref_json,created_at)VALUES('resume','context_changed','{}','t','{\"kind\":\"recovery_resumed\",\"change\":{\"run_id\":\"r\",\"turn_id\":\"u\"}}','2026-01-01T00:00:02Z');")?;
-            tx.execute("INSERT INTO model_attempt(kind,thread_id,id,turn_id,generation,selection_revision,profile_id,model_id,reasoning_epoch,state,input_manifest_json,usage_json,started_at,ended_at)VALUES('conversation','t',?1,'u',0,0,'p','m',0,'completed','{}','{\"input_tokens_details\":{\"cached_tokens\":17}}','2026-01-01T00:00:00Z','2026-01-01T00:00:01Z')",[ADOPTED])?;
-            let failure=json!({"error":crate::model::ModelError::new("provider","saved failure")}).to_string();
-            tx.execute("INSERT INTO model_attempt(kind,thread_id,id,turn_id,generation,selection_revision,profile_id,model_id,reasoning_epoch,state,input_manifest_json,error_json,started_at,ended_at)VALUES('conversation','t',?1,'u',0,0,'p','m',0,'failed','{}',?2,'2026-01-01T00:00:00Z','2026-01-01T00:00:01Z')",rusqlite::params![FAILED,failure])?;
-            for (ordinal,id,kind,payload) in [
-                (0,"actual-event","event",json!({"event_id":"resume"})),
-                (1,"spoof-assistant","assistant_response",json!({"event_id":"resume","text":"paid assistant response"})),
-                (2,"plain-assistant","assistant",json!({"text":"existing assistant kind"})),
-            ] {
-                crate::history::append_node(&tx,"t",id,Some("u"),kind,&payload,"2026-01-01T00:00:02Z")?;
-                if kind!="event" {
-                    tx.execute("INSERT INTO output_item(attempt_id,ordinal,item_type,status,payload_json,node_id)VALUES(?1,?2,'message','completed','{}',?3)",rusqlite::params![ADOPTED,ordinal,id])?;
-                }
-            }
-            tx.commit()?;Ok(())
-        }).await.unwrap();
-        let observed = refresh(&control, &owner.loaded.data_dir, vec![], None).await;
-        let (_, _, history, _) = observed.view.unwrap();
-        let UiUpdate::History { nodes, .. } = *history else {
-            panic!("selected history")
-        };
-        // Page projection follows the owner's configured UI language.
-        let resumed = match control.store.config.ui.language {
-            shellboy_protocol::startup::UiLanguage::Ja => "復旧再開",
-            shellboy_protocol::startup::UiLanguage::En => "Resume",
-        };
-        let event = nodes
-            .iter()
-            .find(|node| node.node_id == "actual-event")
-            .unwrap();
-        assert!(
-            event.presentation.title.starts_with(resumed),
-            "{}",
-            event.presentation.title
-        );
-        for id in ["spoof-assistant", "plain-assistant"] {
-            let node = nodes.iter().find(|node| node.node_id == id).unwrap();
-            assert!(!node.presentation.title.starts_with(resumed));
-            assert!(
-                !node
-                    .presentation
-                    .fields
-                    .iter()
-                    .any(|field| field.key.starts_with("/saved_model_failures/"))
-            );
-            assert!(
-                node.presentation
-                    .fields
-                    .iter()
-                    .any(|field| field.key == "/ui_model_attempt/cached_tokens"
-                        && field.value == "17"),
-                "both existing assistant projector kinds retain exact adopted usage"
-            );
-        }
-        server.shutdown().await.unwrap();
-        owner.shutdown().await.unwrap();
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn selected_snapshot_reflects_persisted_index_pause_and_clear() {
         let root = tempfile::tempdir().unwrap();
         let config = root.path().join("config.toml");
@@ -755,55 +686,6 @@ mod tests {
         server.shutdown().await.unwrap();
         dispatcher.await.unwrap();
         drop(control);
-        owner.shutdown().await.unwrap();
-    }
-    #[tokio::test]
-    async fn pending_automatic_title_does_not_claim_selected_path_admission() {
-        let root = tempfile::tempdir().unwrap();
-        let (owner, control, server) = served(&root).await;
-        owner.db.call(|db| {
-            let tx=db.transaction()?;
-            tx.execute_batch("INSERT INTO thread(id,title,cwd,agents_path,profile_id,model_id,updated_at)VALUES('t','','/','','p','m','now');
-                INSERT INTO run(id,thread_id,state,created_at,ended_at)VALUES('r','t','completed','now','now');
-                INSERT INTO turn(id,thread_id,run_id,state,created_at,ended_at)VALUES('u','t','r','completed','now','now');")?;
-            shellboy_fixture_input(&tx,"saved pending title",false)?;
-            tx.commit()?;Ok(())
-        }).await.unwrap();
-        let history = |observed: Observed| {
-            let (details, _, history, _) = observed.view.unwrap();
-            let UiUpdate::History {
-                nodes,
-                pending,
-                read_revision,
-                ..
-            } = *history
-            else {
-                panic!("selected history")
-            };
-            (details, nodes, pending, read_revision)
-        };
-        let (before, nodes, pending, before_sequence) =
-            history(refresh(&control, &owner.loaded.data_dir, vec![], None).await);
-        assert_eq!(before.title, "saved pending title");
-        assert!(nodes.is_empty());
-        assert_eq!(pending.items[0].message_id, "saved pending title");
-        owner.db.call(|db| {
-            let tx=db.transaction()?;
-            assert_eq!(crate::history::append_existing_nodes(&tx,"t",0,&["saved pending title".into()],"now")?,1);
-            tx.execute("UPDATE receipt SET state='applied',path_admission='admitted' WHERE message_node_id='saved pending title'",[])?;
-            tx.commit()?;Ok(())
-        }).await.unwrap();
-        let (after, nodes, pending, after_sequence) =
-            history(refresh(&control, &owner.loaded.data_dir, vec![], None).await);
-        assert_eq!(after.title, "saved pending title");
-        assert!(
-            nodes
-                .iter()
-                .any(|node| node.role == "user" && node.text.contains("saved pending title"))
-        );
-        assert_eq!(pending.total, 0);
-        assert!(after_sequence > before_sequence);
-        server.shutdown().await.unwrap();
         owner.shutdown().await.unwrap();
     }
 }
