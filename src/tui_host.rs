@@ -285,6 +285,25 @@ impl Host for Native {
         )
     }
 
+    fn filter_retained_bytes(facts: &Self::ContentFilterFacts) -> usize {
+        use crate::{memory::json_retained_bytes, shared::content_filter::FilterFact};
+        facts.reason.as_ref().map_or(0, json_retained_bytes)
+            + facts.next_actions.capacity() * std::mem::size_of::<String>()
+            + facts
+                .next_actions
+                .iter()
+                .map(String::capacity)
+                .sum::<usize>()
+            + facts.facts.capacity() * std::mem::size_of::<FilterFact>()
+            + facts
+                .facts
+                .iter()
+                .map(|fact| {
+                    fact.path.capacity() + fact.value.as_ref().map_or(0, json_retained_bytes)
+                })
+                .sum::<usize>()
+    }
+
     fn filter_reason(facts: &Self::ContentFilterFacts) -> Option<&serde_json::Value> {
         crate::presentation::content_filter::reason(facts)
     }
@@ -433,6 +452,12 @@ pub(crate) fn record_terminal_width(
     width: Option<u8>,
 ) {
     Native::record_terminal_width(diagnostics, width);
+}
+
+pub(crate) fn filter_retained_bytes(
+    facts: &crate::shared::content_filter::ContentFilterFacts,
+) -> usize {
+    Native::filter_retained_bytes(facts)
 }
 
 pub(crate) fn filter_reason(

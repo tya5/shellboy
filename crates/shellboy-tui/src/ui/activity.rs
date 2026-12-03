@@ -26,12 +26,8 @@ pub(crate) fn count_label(count: u64, capped: bool, language: UiLanguage) -> Str
 }
 
 #[derive(Clone, Debug, Default)]
-pub(super) struct ActivityView {
-    pub snapshot: Option<
-        shellboy_tui::activity_model::ActivitySnapshot<
-            crate::shared::content_filter::ContentFilterFacts,
-        >,
-    >,
+pub(super) struct ActivityView<F> {
+    pub snapshot: Option<shellboy_tui::activity_model::ActivitySnapshot<F>>,
     epoch: Option<u64>,
     received_attempt: Option<String>,
     receive: Option<ReceiveObservation>,
@@ -40,8 +36,8 @@ pub(super) struct ActivityView {
     phase_clock: Option<PhaseClock>,
     request_clock: Option<PhaseClock>,
 }
-impl ActivityView {
-    pub(super) fn retained_bytes(&self) -> usize {
+impl<F: PartialEq> ActivityView<F> {
+    pub(super) fn retained_bytes(&self, filter_bytes: impl Fn(&F) -> usize) -> usize {
         use super::view::{opt_string_bytes, string_vec_bytes};
         opt_string_bytes(&self.received_attempt)
             + [&self.receive, &self.early_receive]
@@ -81,26 +77,7 @@ impl ActivityView {
                             + r.message.capacity()
                             + string_vec_bytes(&r.guidance)
                             + opt_string_bytes(&r.stop_reason)
-                            + r.content_filter.as_ref().map_or(0, |f| {
-                                f.reason
-                                    .as_ref()
-                                    .map_or(0, crate::memory::json_retained_bytes)
-                                    + string_vec_bytes(&f.next_actions)
-                                    + f.facts.capacity()
-                                        * std::mem::size_of::<
-                                            crate::shared::content_filter::FilterFact,
-                                        >()
-                                    + f.facts
-                                        .iter()
-                                        .map(|fact| {
-                                            fact.path.capacity()
-                                                + fact
-                                                    .value
-                                                    .as_ref()
-                                                    .map_or(0, crate::memory::json_retained_bytes)
-                                        })
-                                        .sum::<usize>()
-                            })
+                            + r.content_filter.as_ref().map_or(0, &filter_bytes)
                     })
             })
     }
@@ -109,18 +86,14 @@ impl ActivityView {
     pub fn accept(
         &mut self,
         epoch: u64,
-        snapshot: shellboy_tui::activity_model::ActivitySnapshot<
-            crate::shared::content_filter::ContentFilterFacts,
-        >,
+        snapshot: shellboy_tui::activity_model::ActivitySnapshot<F>,
     ) -> bool {
         self.accept_at(epoch, snapshot, Instant::now())
     }
     pub fn accept_at(
         &mut self,
         epoch: u64,
-        snapshot: shellboy_tui::activity_model::ActivitySnapshot<
-            crate::shared::content_filter::ContentFilterFacts,
-        >,
+        snapshot: shellboy_tui::activity_model::ActivitySnapshot<F>,
         at: Instant,
     ) -> bool {
         if self.epoch.is_some_and(|current| epoch < current) {
