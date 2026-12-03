@@ -205,21 +205,10 @@ mod refresh_scope_tests {
         let epoch = selected.progress_epoch;
         let mut refreshing = std::collections::HashSet::from(["t".to_owned()]);
         let mut dirty = std::collections::HashSet::new();
-        let root = tempfile::tempdir().unwrap();
-        let path = root.path().join("periodic-poll-witness.jsonl");
-        let mut witness = std::fs::File::create(&path).unwrap();
-        assert_eq!(std::fs::metadata(&path).unwrap().len(), 0);
-        use std::io::Write;
-        for tick in 0..8 {
+        for _ in 0..8 {
             if let Some(thread) = selected.periodic_refresh_thread(&refreshing) {
                 dirty.insert(thread);
             }
-            writeln!(
-                witness,
-                "{}",
-                serde_json::json!({"tick":tick,"dirty_threads":dirty.len()})
-            )
-            .unwrap();
         }
         assert!(
             dirty.is_empty(),
@@ -233,14 +222,6 @@ mod refresh_scope_tests {
             dirty.is_empty(),
             "idle completion must not leave a queued second read"
         );
-        writeln!(
-            witness,
-            "{}",
-            serde_json::json!({"event":"idle_complete","dirty_threads":dirty.len()})
-        )
-        .unwrap();
-        drop(witness);
-        assert_eq!(std::fs::read_to_string(path).unwrap().lines().count(), 9);
     }
     #[test]
     fn real_changed_during_a_read_still_invalidates_old_activity_and_gets_another_read() {
