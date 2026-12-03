@@ -485,7 +485,7 @@ async fn multiple_calls_keep_source_order_numbers_commands_background_and_cancel
     let (thread, execution_id) = crate::test_watchdog::watchdog(
         "UI adopted Thread and its second foreground shell is running",
         async {
-            let deadline = crate::test_watchdog::Deadline::new("UI adoption and foreground shell");
+            let deadline = crate::test_watchdog::deadline::Deadline::new("UI adoption and foreground shell");
             loop {
                 if let Some(thread) = ui.view().thread_id.clone() {
                     let target = thread.clone();

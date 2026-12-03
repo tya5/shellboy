@@ -13,7 +13,7 @@ use tokio::{
 };
 
 async fn read_until(terminal: &mut File, bytes: &mut Vec<u8>, needle: &[u8]) {
-    let deadline = crate::test_watchdog::Deadline::new("PTY readiness/repaint");
+    let deadline = crate::test_watchdog::deadline::Deadline::new("PTY readiness/repaint");
     loop {
         let mut buffer = [0; 8192];
         match terminal.read(&mut buffer) {
@@ -131,7 +131,7 @@ fn compact(text: String) -> String {
 }
 async fn read_until_text(terminal: &mut File, output: &mut Vec<u8>, label: &str) {
     eprintln!("PTY awaiting footer/text: {label}");
-    let deadline = crate::test_watchdog::Deadline::new("PTY readiness/repaint");
+    let deadline = crate::test_watchdog::deadline::Deadline::new("PTY readiness/repaint");
     // A terminal diff can move the cursor across unchanged blank cells rather
     // than emitting their spaces. Compare meaningful text independent of those
     // layout bytes; all words, punctuation and numeric counts must still match.

@@ -150,7 +150,8 @@ async fn stream_timeout_retains_partial_text_and_public_model_events() {
             )
             .await;
             let (sender, mut events) = mpsc::channel(4);
-            let watchdog = crate::test_watchdog::Deadline::new("client observes partial delta");
+            let watchdog =
+                crate::test_watchdog::deadline::Deadline::new("client observes partial delta");
             tokio::time::pause();
             let at = tokio::time::Instant::now();
             let response = tokio::spawn(async move {

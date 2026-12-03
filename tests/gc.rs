@@ -148,7 +148,7 @@ async fn finish_history_gc_after_interleaved_writes(
         advanced,
         "no scanned rows or stage change across {INTERLEAVED_STEPS} interleaved writes"
     );
-    let deadline = crate::test_watchdog::Deadline::new(waiting_for);
+    let deadline = crate::test_watchdog::deadline::Deadline::new(waiting_for);
     let last = loop {
         if let Some(step) = last.take() {
             break step;
@@ -1364,7 +1364,8 @@ async fn history_gc_keeps_single_over_budget_reachability_candidate() {
         }
         tx.commit()?; Ok(())
     }).await.unwrap();
-    let setup_deadline = crate::test_watchdog::Deadline::new("history GC reverse-check setup");
+    let setup_deadline =
+        crate::test_watchdog::deadline::Deadline::new("history GC reverse-check setup");
     while f.gc.history_step(&job).await.unwrap().stage != "sweep" {
         setup_deadline.check();
     }
@@ -1557,7 +1558,7 @@ async fn history_gc_batch_regrows_to_full_size_after_a_transient_deferral_streak
         db.execute_batch("CREATE TEMP TABLE gc_pressure(x); INSERT INTO gc_pressure VALUES(1); CREATE TEMP TRIGGER gc_transient_pressure AFTER INSERT ON shellboy_gc_mark WHEN EXISTS(SELECT 1 FROM gc_pressure) BEGIN SELECT gc_test_foreground_demand(); SELECT count(*) FROM node a CROSS JOIN node b; END;")?;
         Ok(())
     }).await.unwrap();
-    let deadline = crate::test_watchdog::Deadline::new("history GC batch regrowth");
+    let deadline = crate::test_watchdog::deadline::Deadline::new("history GC batch regrowth");
     let mut deferred = 0;
     while deferred < 3 {
         deadline.check();
@@ -1650,7 +1651,8 @@ async fn history_gc_full_retention_fallback_counts_nodes_only_once() {
     }).await.unwrap();
     f.job().await;
     let job = f.gc.start_history().await.unwrap().unwrap();
-    let setup_deadline = crate::test_watchdog::Deadline::new("history GC provenance setup");
+    let setup_deadline =
+        crate::test_watchdog::deadline::Deadline::new("history GC provenance setup");
     while f.gc.history_step(&job).await.unwrap().stage != "provenance" {
         setup_deadline.check();
     }
