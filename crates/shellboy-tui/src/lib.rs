@@ -62,3 +62,6 @@ pub mod region;
 
 #[path = "frontend/watch_page.rs"]
 pub mod watch_page;
+
+#[path = "frontend/management_state.rs"]
+pub mod management_state;

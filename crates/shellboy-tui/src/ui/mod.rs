@@ -464,13 +464,7 @@ pub struct RecalledPrompt {
     pub node_id: String,
     pub text: String,
 }
-/// Identity of a UI display request; it never cancels a durable operation.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ManagementContext {
-    pub epoch: u64,
-    pub owner_draft: String,
-    pub owner_thread: Option<String>,
-}
+pub use shellboy_tui::management_state::ManagementContext;
 /// Correlates a slash operation with its immutable UI input, never a core receipt.
 #[derive(Clone, Debug)]
 pub struct CommandSubmission {
