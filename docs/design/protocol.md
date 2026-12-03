@@ -1238,7 +1238,7 @@ The actual decision never calls these COUNT queries, even before its short write
 
 `layer` commands manage global instructions and apply to fresh Turns. A
 legacy `extra_instructions` list is copied at startup; a matching user-owned
-global file registration stays in place. `config.set` refuses the old key.
+global file registration keeps its identity and takes its first legacy position. `config.set` refuses the old key.
 `config.get` and owner-wide `status` report `extra_instructions_move` while
 the key remains. Do not treat a move notice as evidence that a file is readable.
 

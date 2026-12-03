@@ -8,6 +8,8 @@ mod credential_ops;
 mod foreground;
 pub(crate) mod interruption;
 mod layers;
+#[cfg(test)]
+pub(crate) use layers::scoped_layers;
 mod live;
 mod live_admission;
 mod memory;

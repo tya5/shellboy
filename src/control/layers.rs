@@ -33,7 +33,7 @@ fn missing() -> ApiError {
 // Prefix is also the first stage of the paged global view.
 const STORED_LAYER_ORDER: &str = "moved_prefix DESC,layer_order,id,owner";
 
-pub(super) fn scoped_layers(db: &Connection, thread: Option<&str>) -> rusqlite::Result<Vec<Layer>> {
+pub(crate) fn scoped_layers(db: &Connection, thread: Option<&str>) -> rusqlite::Result<Vec<Layer>> {
     let mut stmt = db.prepare(&format!("SELECT id,owner,layer_order,source_json,registration_id FROM instruction_layer WHERE thread_id IS ?1 ORDER BY {STORED_LAYER_ORDER}"))?;
     stmt.query_map([thread], read_layer)?.collect()
 }

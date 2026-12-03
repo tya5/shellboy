@@ -83,25 +83,24 @@ pub(crate) fn prepare_move(
     // Refusal must leave this registry untouched without aborting the other move.
     let mut total = used(transaction)?;
     let mut admitted = Vec::new();
-    let mut exists =
-        transaction.prepare_cached("SELECT EXISTS(SELECT 1 FROM docs_source WHERE name=?1)")?;
+    let mut existing = transaction.prepare_cached("SELECT path FROM docs_source WHERE name=?1")?;
     for entry in entries {
         let path = entry.path.to_str().expect("validated path");
-        let row_bytes = charge(&entry.name, path);
-        if row_bytes > REGISTRY_BUDGET {
+        match existing
+            .query_row([&entry.name], |row| row.get::<_, String>(0))
+            .optional()?
+        {
+            Some(current) if current == path => continue,
+            Some(_) => return Ok(PreparedMove::Settled(MoveReceipt::conflict())),
+            None => {}
+        }
+        total += charge(&entry.name, path);
+        if total > REGISTRY_BUDGET {
             return Ok(PreparedMove::Settled(MoveReceipt::over_budget(
                 REGISTRY_BUDGET,
             )));
         }
-        if !exists.query_row([&entry.name], |row| row.get::<_, bool>(0))? {
-            total += row_bytes;
-            if total > REGISTRY_BUDGET {
-                return Ok(PreparedMove::Settled(MoveReceipt::over_budget(
-                    REGISTRY_BUDGET,
-                )));
-            }
-            admitted.push(entry);
-        }
+        admitted.push(entry);
     }
     Ok(PreparedMove::Pending {
         path,
