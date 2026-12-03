@@ -357,9 +357,12 @@ investigate leaks, optimize request-copy peaks or collect per-allocation data.
 terminal setup or a UI frontend. An explicit nonempty data directory is required;
 `--operation-id` is not an owner-startup option. Default config lookup is unchanged.
 The owner lock rejects an already-owned directory instead of attaching to it.
-One flushed stdout JSON line with event/state `ready`, absolute `data_dir`,
-`instance_id` and `protocol_version` follows IPC binding and dispatcher startup.
-Startup errors are JSON on stderr, with no stdout result. stdin is not read and
+On taking the lock and allocating the attempt ID, `serve` flushes a stdout JSON
+line with `event: "starting"`, `protocol_version`, `instance_id` and absolute
+`data_dir`, before writing startup progress. A refused lock emits no such line.
+The separate flushed `ready` line follows IPC binding and dispatcher startup and
+reports the same identity. Startup errors remain JSON on stderr, without a
+`ready` line. stdin is not read and
 EOF does not request shutdown. No daemonization, fork, setsid or breakaway is added.
 shutdown --data-dir DIR is a separate receipt-bearing request bound to that
 serve instance. Its accepted reply is not successful termination. Unix TERM/HUP

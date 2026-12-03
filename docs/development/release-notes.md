@@ -1,5 +1,12 @@
 # Unreleased notes
 
+## Headless startup identity (#556)
+
+`serve` emits a flushed `starting` JSON line after acquiring the owner lock,
+before publishing startup progress. Its instance ID matches the progress
+record and the later `ready` line. Lock refusal emits no `starting` line.
+Wait for `ready` before issuing requests; the IPC version is unchanged.
+
 ## Conversation retries (#315)
 
 Conversations now retry strictly recognized untyped Responses SSE errors with

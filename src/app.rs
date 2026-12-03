@@ -467,9 +467,14 @@ impl DataOwner {
         cwd: PathBuf,
         progress: impl Fn(StartupStage) + Send,
     ) -> Result<Self, ApiError> {
-        Self::start_with_localized_progress(config_path, data_dir, cwd, None, move |stage, _, _| {
-            progress(stage)
-        })
+        Self::start_with_localized_progress(
+            config_path,
+            data_dir,
+            cwd,
+            None,
+            |_, _| {},
+            move |stage, _, _| progress(stage),
+        )
         .await
     }
     pub(crate) async fn start_with_localized_progress(
@@ -477,6 +482,7 @@ impl DataOwner {
         data_dir: Option<PathBuf>,
         cwd: PathBuf,
         migration_progress: Option<tokio::sync::watch::Sender<StartupProgress>>,
+        starting: impl FnOnce(&Path, uuid::Uuid) + Send + 'static,
         progress: impl Fn(
             StartupStage,
             crate::shared::startup::UiLanguage,
@@ -514,9 +520,10 @@ impl DataOwner {
                 let lock = OwnerLock::acquire_file(&directory)?;
                 let clean = lock.begin_session()?;
                 let directory = lock.resolved_directory(&directory);
+                let instance_id = uuid::Uuid::new_v4();
+                starting(directory, instance_id);
                 prepare_owner_directories(directory)?;
                 startup_stage::publish(directory, StartupStage::Database);
-                let instance_id = uuid::Uuid::new_v4();
                 let startup_progress =
                     startup_stage::Publisher::new(lock.clone(), directory.into(), instance_id);
                 Ok::<_, ApiError>((

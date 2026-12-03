@@ -282,7 +282,10 @@ def measure_case(binary, sessions, observe_io=False):
                                       '--data-dir', str(root / 'data')], cwd=root, env=env,
                                      stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                      start_new_session=True)
-            if read_json_line(owner).get('event') != 'ready':
+            event = read_json_line(owner).get('event')
+            if event == 'starting':
+                event = read_json_line(owner).get('event')
+            if event != 'ready':
                 raise RuntimeError('Owner not ready')
             threads = []
             for index in range(sessions):

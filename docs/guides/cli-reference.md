@@ -1322,10 +1322,15 @@ an already-owned directory is an error, not an attach request. Configuration
 lookup is the same as TUI startup. The process stays part of its caller's shell;
 it does not daemonize and stdin EOF does not stop it.
 
-Wait for the flushed stdout JSON row with `event: "ready"` before sending CLI
-requests to that explicit data directory. It reports the absolute data path,
-owner instance and protocol version, not a model connection check. Startup
-failures are JSON on stderr, never a successful stdout row. A data directory
+After acquiring the lock and allocating its ID, `serve` flushes one stdout JSON
+row with `event: "starting"`, `protocol_version`, `instance_id`, and absolute
+`data_dir`, before writing startup progress. An already-held lock produces no
+starting row. Use the matching `instance_id` to identify this attempt's
+`startup-progress.json` record. Starting does not mean ready.
+
+Wait for the separate flushed `event: "ready"` row before sending CLI requests.
+It reports the same directory, instance ID and protocol version, not a model
+connection check. Startup failures remain JSON on stderr, without a ready row. A data directory
 that cannot be represented in UTF-8 readiness JSON is rejected with cleanup.
 Inherited owner socket/origin/data variables do not select this owner. Shells
 started by it receive its own identity; an inapplicable inherited Unix socket
@@ -1345,7 +1350,7 @@ not starting a separate owner.
 Use `shellboy shutdown --data-dir DIR` to request cleanup of that serve owner.
 The reply acknowledges saved acceptance, not successful termination. Observe the
 owner process and its final stdout JSON (`event: "stopped"`, `ok` and `state`).
-A normal lifecycle emits ready plus stopped, each flushed; failures after ready
+A normal lifecycle emits starting, ready, then stopped, each flushed; failures after ready
 use the final JSON and exit 1, not startup stderr. Missing final output after a
 force-kill or closed pipe is not success. Unix SIGTERM/SIGHUP use the same cleanup;
 Windows CTRL_BREAK is not a shutdown interface. No duration guarantee is made.

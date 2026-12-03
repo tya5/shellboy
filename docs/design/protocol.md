@@ -727,12 +727,18 @@ At the time this historical section was written, Schema16 contained only derived
 
 ## Terminal-free startup rows (#5 stage 2)
 
-`serve` is a local process adapter, not a new IPC operation. Its readiness row
+`serve` is a local process adapter, not a new IPC operation. After taking the
+owner lock and allocating the instance ID, it flushes one stdout JSON row with
+`protocol_version`, `event: "starting"`, `instance_id`, and absolute UTF-8
+`data_dir`, before writing the first `startup-progress.json` record (#556).
+Lock refusal emits no starting row. This row identifies the attempt, not
+readiness: its `instance_id` matches the progress record and later `ready` row.
+The readiness row
 has protocol_version, event/state `ready`, absolute UTF-8 data_dir and instance_id;
 it is not an operation Response and does not issue an operation receipt or use
 an inherited Origin. It is flushed only after IPC binding and dispatcher startup.
 Startup failure is one stderr JSON object with protocol_version, ok=false and
-error; there is no successful stdout result. Failure to write readiness closes
+error; there is no `ready` row on startup failure. Failure to write readiness closes
 the prepared session before reporting failure. Existing IPC commands, version,
 validation and authorization remain unchanged in this startup-only stage.
 

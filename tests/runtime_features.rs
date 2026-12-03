@@ -2680,6 +2680,12 @@ impl HeadlessOwner {
         let stderr = child.stderr.take().unwrap();
         let mut line = String::new();
         stdout.read_line(&mut line).await.unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&line).unwrap()["event"],
+            "starting"
+        );
+        line.clear();
+        stdout.read_line(&mut line).await.unwrap();
         let ready: Value = serde_json::from_str(&line).unwrap();
         assert_eq!(ready["event"], "ready");
         Self {
