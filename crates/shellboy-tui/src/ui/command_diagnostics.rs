@@ -138,7 +138,7 @@ pub fn operation_alias_help(
 use ratatui::text::Line;
 
 fn safe(value: &str) -> String {
-    crate::presentation::sanitize_plain(&value.chars().take(256).collect::<String>(), 0).0
+    shellboy_protocol::plain_text::sanitize_plain(&value.chars().take(256).collect::<String>(), 0).0
 }
 
 pub fn config_confirmation(language: UiLanguage) -> [Line<'static>; 2] {

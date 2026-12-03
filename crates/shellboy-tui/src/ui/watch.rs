@@ -312,7 +312,7 @@ impl WatchMessage<'_> {
     }
 }
 fn japanese_elapsed(seconds: u64) -> String {
-    crate::presentation::elapsed_text(seconds.saturating_mul(1000), false)
+    shellboy_tui::time_text::elapsed_text(seconds.saturating_mul(1000), false)
 }
 
 pub const MAX_ROWS: usize = 2000;
@@ -541,7 +541,7 @@ impl WatchDetail {
         if let Some(label) = self
             .revisit
             .as_ref()
-            .and_then(crate::presentation::revisit_label)
+            .and_then(shellboy_tui::presentation::revisit_label)
         {
             secondary.push_str(crate::text_width::glyphs::separator());
             secondary.push_str(&label);
