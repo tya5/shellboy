@@ -55,7 +55,7 @@ pub(super) fn submission_snapshot(
 const DRAFT_VIEW_LIMIT: u32 = 128;
 
 async fn draft_records(
-    owner: &native_history::Owner<'_>,
+    owner: &crate::tui_host::SelectedOwner<'_>,
     thread_id: Option<String>,
     kind: crate::protocol::DraftListKind,
 ) -> Result<Vec<crate::protocol::DraftRecord>, ApiError> {
@@ -74,7 +74,7 @@ async fn draft_records(
 }
 
 pub(super) async fn exact_submission(
-    owner: &native_history::Owner<'_>,
+    owner: &crate::tui_host::SelectedOwner<'_>,
     operation: &str,
     draft_id: &str,
     revision: u64,
@@ -121,7 +121,7 @@ pub(super) async fn exact_submission(
     }
 }
 pub(super) async fn archives(
-    owner: &native_history::Owner<'_>,
+    owner: &crate::tui_host::SelectedOwner<'_>,
     language: UiLanguage,
     thread: Option<String>,
 ) -> Result<Vec<(String, String)>, ApiError> {
@@ -162,7 +162,7 @@ pub(super) async fn archives(
         .collect()
 }
 pub(super) async fn restore_archive(
-    owner: &native_history::Owner<'_>,
+    owner: &crate::tui_host::SelectedOwner<'_>,
     id: String,
 ) -> Result<DraftSnapshot, ApiError> {
     compose_call(
@@ -183,7 +183,7 @@ fn validate_restore(snapshot: &DraftSnapshot, limit: u64) -> Result<(), ApiError
     Ok(())
 }
 pub(super) async fn restore(
-    owner: &native_history::Owner<'_>,
+    owner: &crate::tui_host::SelectedOwner<'_>,
     language: UiLanguage,
     updates: &dyn UpdateTarget,
     target: DraftRecoveryTarget,
@@ -242,7 +242,7 @@ fn append_restored(combined: &mut DraftSnapshot, mut part: DraftSnapshot, limit:
         })
 }
 pub(super) async fn cancel(
-    owner: &native_history::Owner<'_>,
+    owner: &crate::tui_host::SelectedOwner<'_>,
     language: UiLanguage,
     draft_bytes: u64,
     updates: &dyn UpdateTarget,

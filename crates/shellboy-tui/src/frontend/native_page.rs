@@ -1,11 +1,11 @@
 //! Selected-page queue facts from native reads: the window observation's
 //! pending rows, the Thread's human duties, known draft submissions and
 //! locally tracked receipts. No private database reader is used.
-use super::native_history::Owner;
 use crate::protocol::{
     ApiError, Command, DeliveryStatus, ErrorCode, MessageDetails, MessageListArgs, MessageTarget,
     OperationReceiptDetails, OperationTarget, TurnDetails, TurnState, TurnTarget,
 };
+use crate::tui_host::SelectedOwner;
 use crate::ui::{PendingMessage, PendingMessages, ReceiptStatus, ReplyTarget, SubmittedMessage};
 use serde_json::Value;
 use shellboy_protocol::history_reply::HistoryWindowPending;
@@ -51,7 +51,7 @@ pub(super) fn remember(known: &mut Vec<KnownSubmission>, submission: KnownSubmis
 /// The queue the selected page installs: pending membership and holds come
 /// from the window observation; duties and submissions are separate reads.
 pub(super) async fn queue(
-    owner: &Owner<'_>,
+    owner: &SelectedOwner<'_>,
     thread: &str,
     pending: &HistoryWindowPending,
     known: &[KnownSubmission],
@@ -86,7 +86,10 @@ fn pending_message(
 
 /// This Thread's open questions to a human. A named ask is saved as applied,
 /// so every listed duty can be answered.
-async fn human_duties(owner: &Owner<'_>, thread: &str) -> Result<Vec<ReplyTarget>, ApiError> {
+async fn human_duties(
+    owner: &SelectedOwner<'_>,
+    thread: &str,
+) -> Result<Vec<ReplyTarget>, ApiError> {
     let page: crate::protocol::RecordPage<Value, Value> = owner
         .call(Command::MessageList(MessageListArgs {
             reply_state: None,
@@ -131,7 +134,7 @@ async fn human_duties(owner: &Owner<'_>, thread: &str) -> Result<Vec<ReplyTarget
 
 /// Settle each known submission from its exact operation receipt.
 async fn submitted(
-    owner: &Owner<'_>,
+    owner: &SelectedOwner<'_>,
     known: &[KnownSubmission],
 ) -> Result<Vec<SubmittedMessage>, ApiError> {
     let mut settled = Vec::new();
@@ -164,7 +167,7 @@ async fn submitted(
 /// Saved delivery state of locally tracked messages. A missing message has no
 /// state to deliver; an applied one is completed only when its Turn is.
 pub(super) async fn receipts(
-    owner: &Owner<'_>,
+    owner: &SelectedOwner<'_>,
     ids: &[String],
 ) -> Result<Vec<(String, ReceiptStatus)>, ApiError> {
     let mut states = Vec::new();

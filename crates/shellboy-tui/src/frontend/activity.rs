@@ -322,7 +322,7 @@ pub async fn read(
     ui: &crate::config::Ui,
     thread: &str,
 ) -> Result<Projection, ApiError> {
-    let owner = super::native_history::Owner::new(data_dir, instance);
+    let owner = crate::tui_host::SelectedOwner::new(data_dir, instance);
     read_cancellable(
         ui,
         &owner,
@@ -335,7 +335,7 @@ pub async fn read(
 /// Read the selected header's activity, then project it.
 pub(super) async fn read_cancellable(
     ui: &crate::config::Ui,
-    owner: &super::native_history::Owner<'_>,
+    owner: &crate::tui_host::SelectedOwner<'_>,
     thread: &str,
     stop: tokio_util::sync::CancellationToken,
 ) -> Result<Projection, ApiError> {
@@ -347,7 +347,7 @@ pub(super) async fn read_cancellable(
 /// running shells (`shell.list`) and the index pause (`index.status`).
 pub(super) async fn project_native(
     ui: &crate::config::Ui,
-    owner: &super::native_history::Owner<'_>,
+    owner: &crate::tui_host::SelectedOwner<'_>,
     thread: &str,
     activity: Option<ThreadActivity>,
     stop: tokio_util::sync::CancellationToken,

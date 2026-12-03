@@ -4,7 +4,7 @@ use super::*;
 use crate::protocol::{Command, HistoryReceivedArgs, HistoryReceivedPage, HistoryReceivedRow};
 
 pub(super) async fn read(
-    owner: &native_history::Owner<'_>,
+    owner: &crate::tui_host::SelectedOwner<'_>,
     language: UiLanguage,
     thread: String,
     cursor: Option<String>,

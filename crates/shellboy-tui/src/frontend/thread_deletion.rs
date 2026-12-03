@@ -34,7 +34,7 @@ pub(super) enum Outcome {
     Applied(Vec<String>),
 }
 pub(super) async fn run(
-    owner: native_history::Owner<'_>,
+    owner: crate::tui_host::SelectedOwner<'_>,
     args: ThreadDeleteArgs,
     execute: bool,
 ) -> Result<Outcome, ApiError> {

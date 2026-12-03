@@ -1,15 +1,16 @@
 //! Selected-history pages, positioned windows and node hydration from the
 //! native owner: one fenced window observation plus positioned display reads.
-use super::native_history::{Owner, SelectedWindow};
 use super::native_page::KnownSubmission;
 use super::*;
 use crate::protocol::ApiError;
 use crate::protocol::{HistoryDisplayPosition, HistoryWindowArgs};
 use crate::shared::content_filter::ContentFilterFacts;
+use crate::tui_host::SelectedOwner;
+use shellboy_tui::selected_history::SelectedWindow;
 use shellboy_tui::ui_update::UiUpdate;
 
 pub(super) struct HistoryReader<'a> {
-    owner: Owner<'a>,
+    owner: SelectedOwner<'a>,
     language: UiLanguage,
     updates: &'a dyn UpdateTarget,
     width: u16,
@@ -178,7 +179,7 @@ fn display_position(position: NodePosition) -> HistoryDisplayPosition {
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn read_page(
     language: UiLanguage,
-    owner: &Owner<'_>,
+    owner: &SelectedOwner<'_>,
     width: u16,
     known: &[KnownSubmission],
     args: HistoryWindowArgs,
@@ -198,7 +199,7 @@ pub(super) async fn read_page(
 #[allow(clippy::too_many_arguments)]
 async fn project_page(
     language: UiLanguage,
-    owner: &Owner<'_>,
+    owner: &SelectedOwner<'_>,
     width: u16,
     known: &[KnownSubmission],
     thread: &str,
@@ -233,7 +234,11 @@ async fn project_page(
     .await?;
     let (mut projected, observation) = presentation_work(move || {
         let mut projected = projected;
-        native_history::apply_observation(&mut projected, &observation, language);
+        shellboy_tui::history_observation::apply_observation(
+            &mut projected,
+            &observation,
+            language,
+        );
         (projected, observation)
     })
     .await?;
@@ -317,7 +322,7 @@ fn not_on_path(error: &ApiError) -> bool {
 
 impl<'a> HistoryReader<'a> {
     pub(super) fn new(
-        owner: Owner<'a>,
+        owner: SelectedOwner<'a>,
         language: UiLanguage,
         updates: &'a dyn UpdateTarget,
         width: u16,
@@ -356,7 +361,7 @@ impl<'a> HistoryReader<'a> {
         .map_err(unavailable)
     }
     pub(super) async fn saved(
-        owner: &Owner<'_>,
+        owner: &SelectedOwner<'_>,
         language: UiLanguage,
         width: u16,
         known: Vec<KnownSubmission>,
@@ -784,7 +789,7 @@ impl<'a> HistoryReader<'a> {
                 presentation_work(move || display.into_ui_node(node_id, width, language)).await?;
             let (mut node, read_sequence) = presentation_work(move || {
                 let mut node = node;
-                native_history::apply_observation(
+                shellboy_tui::history_observation::apply_observation(
                     std::slice::from_mut(&mut node),
                     &observation,
                     language,

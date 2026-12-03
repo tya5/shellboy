@@ -1,15 +1,9 @@
-//! Layout and observation application for selected History.
-pub(crate) use crate::tui_host::SelectedOwner as Owner;
-pub(super) use crate::tui_host::invalid_response;
-pub(super) use shellboy_tui::selected_history::SelectedWindow;
-
-pub(super) use shellboy_tui::history_observation::apply_observation;
-
-#[cfg(test)]
+//! Core-backed selected History parity and generation fixtures.
 mod tests {
-    use super::*;
     use crate::protocol::{ErrorCode, HistoryDisplayPosition, HistoryDisplaySelection};
+    use crate::tui_host::SelectedOwner;
     use shellboy_protocol::history_display::HistoryDisplayRange;
+    use shellboy_tui::history_observation::apply_observation;
 
     /// The saved-payload projection the TUI used before native extents: the
     /// parity oracle for the owner's display reads.
@@ -110,7 +104,7 @@ mod tests {
         let server = LocalServer::bind(&data, sender).await.unwrap();
         let dispatch = tokio::spawn(control.clone().serve(receiver));
         control.start().await.unwrap();
-        let owner = Owner::new(&data_dir, &control.store.instance_id);
+        let owner = SelectedOwner::new(&data_dir, &control.store.instance_id);
         let window = owner
             .selected(
                 serde_json::from_value(json!({"thread_id":"t"})).unwrap(),
@@ -189,7 +183,7 @@ mod tests {
             .display(node, Some(selected.clone()), HistoryDisplayPosition::Tail)
             .await
             .unwrap();
-        let wrong_owner = Owner::new(&data_dir, "different-instance");
+        let wrong_owner = SelectedOwner::new(&data_dir, "different-instance");
         let refused = wrong_owner
             .display(node, Some(selected), HistoryDisplayPosition::Tail)
             .await;
@@ -300,7 +294,7 @@ mod tests {
         let server = LocalServer::bind(&data, sender).await.unwrap();
         let dispatch = tokio::spawn(control.clone().serve(receiver));
         control.start().await.unwrap();
-        let owner = Owner::new(&data_dir, &control.store.instance_id);
+        let owner = SelectedOwner::new(&data_dir, &control.store.instance_id);
         let language = crate::shared::startup::UiLanguage::En;
         let saved_node = |id: &str| {
             let id = id.to_owned();
@@ -438,7 +432,7 @@ mod tests {
         let server = LocalServer::bind(&data, sender).await.unwrap();
         let dispatch = tokio::spawn(control.clone().serve(receiver));
         control.start().await.unwrap();
-        let owner = Owner::new(&data_dir, &control.store.instance_id);
+        let owner = SelectedOwner::new(&data_dir, &control.store.instance_id);
         let language = crate::shared::startup::UiLanguage::En;
         let window = owner
             .selected(

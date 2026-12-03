@@ -665,7 +665,7 @@ fn corresponding_offset(
     Ok(start + offset - source.base_char_offset)
 }
 pub(super) async fn rebase(
-    owner: super::native_history::Owner<'_>,
+    owner: crate::tui_host::SelectedOwner<'_>,
     language: crate::shared::startup::UiLanguage,
     updates: &dyn super::UpdateTarget,
     request: crate::ui::StreamRebase,
