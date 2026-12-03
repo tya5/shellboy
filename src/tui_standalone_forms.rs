@@ -11,15 +11,15 @@ use crate::{
 
 type ClientBuilder = fn(&command_builders::Input<'_>, &Path) -> Result<ClientOperation, String>;
 
-pub(super) fn definition(operation: OpKind, c: &Context) -> (Vec<Field>, FormBuilder) {
-    use Kind::*;
-    let f = |name, label, value: &str, kind| Field::new(name, label, value, kind);
+pub(super) fn definition(operation: OpKind, c: &Context) -> (Vec<FieldSeed>, FormBuilder) {
+    use FieldKind::*;
+    let f = |name, label, value: &str, kind| FieldSeed::new(name, label, value, kind);
     let db = || f("db", "独立RAG DB（空=起動時data-dir/rag.db）", "", Text);
     let limit = |value| f("limit", "取得件数", value, Number);
     let cursor = || f("cursor", "続きcursor（空=先頭）", "", Text);
     let docparent = || f("doc_parent", "ガイド階層ID（空=起点）", "", Text);
     let docsources = || f("doc_sources", "ガイドの登録ソース", "", Multiline);
-    let (fields, build): (Vec<Field>, ClientBuilder) = match operation {
+    let (fields, build): (Vec<FieldSeed>, ClientBuilder) = match operation {
         OpKind::ConfigInit => (Vec::new(), |_, _| {
             Ok(ClientOperation::Config(ConfigCommand::Init))
         }),
