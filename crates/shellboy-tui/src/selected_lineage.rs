@@ -134,7 +134,7 @@ pub async fn read<H: Host>(
     stop: &CancellationToken,
 ) -> Result<(Prepared, u64), H::Error> {
     let began = Instant::now();
-    let page = Browser::<H>::new(owner.data_dir, owner.instance)
+    let page = Browser::from_owner(*owner)
         .list(
             ThreadListArgs {
                 thread_ids: Some(roots.to_vec()),
