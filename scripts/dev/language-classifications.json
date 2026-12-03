@@ -1769,7 +1769,7 @@
     "reason": "Retained Japanese tool-reason wording for the Ja renderer; English UI rendering uses the typed ToolReasonKind mapping in presentation.messages::tool_reason.",
     "source_tokens_sha256": "dfae96fe93594b7ef01b25843545d322f4bd641cfae3442e850fecb09981f293"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:029f6b93dce69082:1": {
+  "src/tui_form_commands.rs:029f6b93dce69082:1": {
     "category": "a",
     "reason": "Japanese text of the bilingual history.window operation copy, classified like its neighbors Re-reviewed for #263: message-send form adds a boolean choice only; existing Japanese labels remain UI-only and English display continues through the existing field-label fallback. Re-reviewed for #296: the enclosing operation builder adds only HistoryWindowArgs.items=false; Japanese label literals, bilingual rendering and command field values are unchanged. Re-reviewed for #303: obsolete summary controls removed and Thread output/target fields replaced. This unchanged Japanese literal remains UI-only; existing Ja/English projection and command values are unchanged. Re-reviewed for the schema45 spill setting change: the only enclosing Form::new delta is the internal ThreadSetArgs initializer spill: None; this legacy form adds no visible field or localized string, and Japanese labels/routing and command values are unchanged. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "e8b13a1461e9e3c8a9f7aa40a98841665fcc52213555a2bf31dd3b484060bf8c"
@@ -1779,7 +1779,7 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "e501f0827c0dc1cc7c9e40d8d24fe6133d10ef2bade58d9d5342727e7f69aa39"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:069e23a42d290b1e:2": {
+  "src/tui_form_commands.rs:069e23a42d290b1e:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "e501f0827c0dc1cc7c9e40d8d24fe6133d10ef2bade58d9d5342727e7f69aa39"
@@ -1789,7 +1789,7 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "78053421807ac71791250e642326439c38b09b9c72c60c627122cad07849641d"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:0c34fd3e3f28f63e:2": {
+  "src/tui_form_commands.rs:0c34fd3e3f28f63e:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "78053421807ac71791250e642326439c38b09b9c72c60c627122cad07849641d"
@@ -1799,12 +1799,12 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "66f3e5c74b0c3f45604ed52d9efc1517e985739386cc63d1a83089f4e401c0bf"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:0e87088ce14c9e4c:2": {
+  "src/tui_form_commands.rs:0e87088ce14c9e4c:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "66f3e5c74b0c3f45604ed52d9efc1517e985739386cc63d1a83089f4e401c0bf"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:0f875dc2b12d3530:1": {
+  "src/tui_form_commands.rs:0f875dc2b12d3530:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed for #263: message-send form adds a boolean choice only; existing Japanese labels remain UI-only and English display continues through the existing field-label fallback. Re-reviewed for #296: the enclosing operation builder adds only HistoryWindowArgs.items=false; Japanese label literals, bilingual rendering and command field values are unchanged. Re-reviewed for #303: obsolete summary controls removed and Thread output/target fields replaced. This unchanged Japanese literal remains UI-only; existing Ja/English projection and command values are unchanged. Re-reviewed for the schema45 spill setting change: the only enclosing Form::new delta is the internal ThreadSetArgs initializer spill: None; this legacy form adds no visible field or localized string, and Japanese labels/routing and command values are unchanged. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "94f796dc39e8191a9aa054a2972343ec7c67936adcdb39e0cf04cb186f49a1ad"
@@ -1814,17 +1814,17 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "3ab5f743c4f5f5a059558c704dab7e52f2d7f11305a820c60fe116765298c8cf"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:1364fa9713f89b10:2": {
+  "src/tui_form_commands.rs:1364fa9713f89b10:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "3ab5f743c4f5f5a059558c704dab7e52f2d7f11305a820c60fe116765298c8cf"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:21605a86ab72428d:1": {
+  "src/tui_form_commands.rs:21605a86ab72428d:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed for #263: message-send form adds a boolean choice only; existing Japanese labels remain UI-only and English display continues through the existing field-label fallback. Re-reviewed for #296: the enclosing operation builder adds only HistoryWindowArgs.items=false; Japanese label literals, bilingual rendering and command field values are unchanged. Re-reviewed for #303: obsolete summary controls removed and Thread output/target fields replaced. This unchanged Japanese literal remains UI-only; existing Ja/English projection and command values are unchanged. Re-reviewed for the schema45 spill setting change: the only enclosing Form::new delta is the internal ThreadSetArgs initializer spill: None; this legacy form adds no visible field or localized string, and Japanese labels/routing and command values are unchanged. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "8c8e05d2ddbbafd055ea8d7c3096d3720f17f3d5ef6063fa717dac9e7c605586"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:2453bb067f0edb89:1": {
+  "src/tui_form_commands.rs:2453bb067f0edb89:1": {
     "category": "a",
     "reason": "Japanese text of the bilingual history.window operation copy, classified like its neighbors Re-reviewed for #263: message-send form adds a boolean choice only; existing Japanese labels remain UI-only and English display continues through the existing field-label fallback. Re-reviewed for #296: the enclosing operation builder adds only HistoryWindowArgs.items=false; Japanese label literals, bilingual rendering and command field values are unchanged. Re-reviewed for #303: obsolete summary controls removed and Thread output/target fields replaced. This unchanged Japanese literal remains UI-only; existing Ja/English projection and command values are unchanged. Re-reviewed for the schema45 spill setting change: the only enclosing Form::new delta is the internal ThreadSetArgs initializer spill: None; this legacy form adds no visible field or localized string, and Japanese labels/routing and command values are unchanged. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "0ddc4b16332fbbb9b1f0ad4095981428141c195bd43e15818f71ba9b19a5cdb7"
@@ -1834,12 +1834,12 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "3386307c7c84e935fa12ab0473fd86623cb8abae51b45d7c5edbf745350bb7b7"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:256b55ca71e73beb:2": {
+  "src/tui_form_commands.rs:256b55ca71e73beb:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "3386307c7c84e935fa12ab0473fd86623cb8abae51b45d7c5edbf745350bb7b7"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:256b55ca71e73beb:3": {
+  "src/tui_form_commands.rs:256b55ca71e73beb:2": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "3386307c7c84e935fa12ab0473fd86623cb8abae51b45d7c5edbf745350bb7b7"
@@ -1849,7 +1849,7 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "78825f34d2302753eb0b8e8de94aa4fbe31fa9cb74c45305b5fcb68e556b5a61"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:2bd629b280ab1812:2": {
+  "src/tui_form_commands.rs:2bd629b280ab1812:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "78825f34d2302753eb0b8e8de94aa4fbe31fa9cb74c45305b5fcb68e556b5a61"
@@ -1859,12 +1859,12 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "b8a80ce7b1c0f07883558de797c684fd4eb6faaf621bd6d3bd43056b640eb1ec"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:2e70e191b3c15d51:2": {
+  "src/tui_form_commands.rs:2e70e191b3c15d51:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "b8a80ce7b1c0f07883558de797c684fd4eb6faaf621bd6d3bd43056b640eb1ec"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:2f1b750776c0b8b7:1": {
+  "src/tui_form_commands.rs:2f1b750776c0b8b7:1": {
     "category": "a",
     "reason": "Japanese text of the bilingual history.window operation copy, classified like its neighbors Re-reviewed for #263: message-send form adds a boolean choice only; existing Japanese labels remain UI-only and English display continues through the existing field-label fallback. Re-reviewed for #296: the enclosing operation builder adds only HistoryWindowArgs.items=false; Japanese label literals, bilingual rendering and command field values are unchanged. Re-reviewed for #303: obsolete summary controls removed and Thread output/target fields replaced. This unchanged Japanese literal remains UI-only; existing Ja/English projection and command values are unchanged. Re-reviewed for the schema45 spill setting change: the only enclosing Form::new delta is the internal ThreadSetArgs initializer spill: None; this legacy form adds no visible field or localized string, and Japanese labels/routing and command values are unchanged. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "7e25e71a648f78ee32617a0d1809c063f820565f0698e2d381c991eb3e004795"
@@ -1874,17 +1874,17 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "0d0758a5e5a6e86f464e858036c3ba8231dee8172345b7edd62dfcccf3a02410"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:308f9d956e64cb0f:2": {
+  "src/tui_form_commands.rs:308f9d956e64cb0f:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "0d0758a5e5a6e86f464e858036c3ba8231dee8172345b7edd62dfcccf3a02410"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:308f9d956e64cb0f:3": {
+  "src/tui_form_commands.rs:308f9d956e64cb0f:2": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "0d0758a5e5a6e86f464e858036c3ba8231dee8172345b7edd62dfcccf3a02410"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:308f9d956e64cb0f:4": {
+  "src/tui_form_commands.rs:308f9d956e64cb0f:3": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "0d0758a5e5a6e86f464e858036c3ba8231dee8172345b7edd62dfcccf3a02410"
@@ -1894,7 +1894,7 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "6487cd6689f29d92557a35afe9cbd7e4c3d96dd85a197901c975e5d68b62758c"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:31e0c346273bb2da:2": {
+  "src/tui_form_commands.rs:31e0c346273bb2da:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "6487cd6689f29d92557a35afe9cbd7e4c3d96dd85a197901c975e5d68b62758c"
@@ -1904,7 +1904,7 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "4f5c37dc720e8f0d4bd7e8b3880d26a7b9ec486ecfb1439118297132dc0b6dbd"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:3b3d325079d81adf:2": {
+  "src/tui_form_commands.rs:3b3d325079d81adf:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "4f5c37dc720e8f0d4bd7e8b3880d26a7b9ec486ecfb1439118297132dc0b6dbd"
@@ -1914,17 +1914,17 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "608b94f9191231cae20969237f1e6416b46edd4c52a281277dabbf4632155e82"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:3e74041ef65012b5:2": {
+  "src/tui_form_commands.rs:3e74041ef65012b5:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "608b94f9191231cae20969237f1e6416b46edd4c52a281277dabbf4632155e82"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:3e74041ef65012b5:3": {
+  "src/tui_form_commands.rs:3e74041ef65012b5:2": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "608b94f9191231cae20969237f1e6416b46edd4c52a281277dabbf4632155e82"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:3ef74892c51b7cf6:1": {
+  "src/tui_form_commands.rs:3ef74892c51b7cf6:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed for #263: message-send form adds a boolean choice only; existing Japanese labels remain UI-only and English display continues through the existing field-label fallback. Re-reviewed for #296: the enclosing operation builder adds only HistoryWindowArgs.items=false; Japanese label literals, bilingual rendering and command field values are unchanged. Re-reviewed for #303: obsolete summary controls removed and Thread output/target fields replaced. This unchanged Japanese literal remains UI-only; existing Ja/English projection and command values are unchanged. Re-reviewed for the schema45 spill setting change: the only enclosing Form::new delta is the internal ThreadSetArgs initializer spill: None; this legacy form adds no visible field or localized string, and Japanese labels/routing and command values are unchanged. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "b030eca5e74685775dfd6c4c41e4d354228dd0263cab84bc81c8b2c58381966a"
@@ -1934,37 +1934,37 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "961dc563452d5bd8476a9ab107db4f5302db245a4282ace79189699fa14e4ad0"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:3fc7219c4fb6297c:2": {
+  "src/tui_form_commands.rs:3fc7219c4fb6297c:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "961dc563452d5bd8476a9ab107db4f5302db245a4282ace79189699fa14e4ad0"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:3fc7219c4fb6297c:3": {
+  "src/tui_form_commands.rs:3fc7219c4fb6297c:2": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "961dc563452d5bd8476a9ab107db4f5302db245a4282ace79189699fa14e4ad0"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:3fc7219c4fb6297c:4": {
+  "src/tui_form_commands.rs:3fc7219c4fb6297c:3": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "961dc563452d5bd8476a9ab107db4f5302db245a4282ace79189699fa14e4ad0"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:3fc7219c4fb6297c:5": {
+  "src/tui_form_commands.rs:3fc7219c4fb6297c:4": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "961dc563452d5bd8476a9ab107db4f5302db245a4282ace79189699fa14e4ad0"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:3fc7219c4fb6297c:6": {
+  "src/tui_form_commands.rs:3fc7219c4fb6297c:5": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "961dc563452d5bd8476a9ab107db4f5302db245a4282ace79189699fa14e4ad0"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:3fc7219c4fb6297c:7": {
+  "src/tui_form_commands.rs:3fc7219c4fb6297c:6": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "961dc563452d5bd8476a9ab107db4f5302db245a4282ace79189699fa14e4ad0"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:3fc7219c4fb6297c:8": {
+  "src/tui_form_commands.rs:3fc7219c4fb6297c:7": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "961dc563452d5bd8476a9ab107db4f5302db245a4282ace79189699fa14e4ad0"
@@ -1974,7 +1974,7 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "7ab83bd53b9457341273b58c580d443d8873fcfccb474a475b43a12b84690161"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:3fe71c0645a08bdf:2": {
+  "src/tui_form_commands.rs:3fe71c0645a08bdf:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "7ab83bd53b9457341273b58c580d443d8873fcfccb474a475b43a12b84690161"
@@ -1984,17 +1984,17 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "db9f74acd29d75c84098160babfbd92ff9099a43fd0d5ccc09105ca44496bae4"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:3ff87e519d11d515:2": {
+  "src/tui_form_commands.rs:3ff87e519d11d515:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "db9f74acd29d75c84098160babfbd92ff9099a43fd0d5ccc09105ca44496bae4"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:3ff87e519d11d515:3": {
+  "src/tui_form_commands.rs:3ff87e519d11d515:2": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "db9f74acd29d75c84098160babfbd92ff9099a43fd0d5ccc09105ca44496bae4"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:3ff87e519d11d515:4": {
+  "src/tui_form_commands.rs:3ff87e519d11d515:3": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "db9f74acd29d75c84098160babfbd92ff9099a43fd0d5ccc09105ca44496bae4"
@@ -2004,7 +2004,7 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "486094ce581fe0311b87330238b8f96c2324b26a1b43e7eea63227de914c9e19"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:420a6f8c410ffee5:2": {
+  "src/tui_form_commands.rs:420a6f8c410ffee5:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "486094ce581fe0311b87330238b8f96c2324b26a1b43e7eea63227de914c9e19"
@@ -2014,7 +2014,7 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "0ccbac8e48f52898dbcff1939d2d1c9fca9b37f9600a5edf4f9718ad888ead99"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:438f56e0f9f6230b:2": {
+  "src/tui_form_commands.rs:438f56e0f9f6230b:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "0ccbac8e48f52898dbcff1939d2d1c9fca9b37f9600a5edf4f9718ad888ead99"
@@ -2024,7 +2024,7 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "6ea03752c2dcc0b66c9b21961fdc10c7fb3d8c63da1cbbc56a20bac9ef72f0b2"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:467da2df0c93bc50:2": {
+  "src/tui_form_commands.rs:467da2df0c93bc50:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "6ea03752c2dcc0b66c9b21961fdc10c7fb3d8c63da1cbbc56a20bac9ef72f0b2"
@@ -2034,7 +2034,7 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "542024a12ad7e7921d005c2adfaec9c8229e36a061e60b07ba921fdb335baac2"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:4862d75be34d3cf1:2": {
+  "src/tui_form_commands.rs:4862d75be34d3cf1:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "542024a12ad7e7921d005c2adfaec9c8229e36a061e60b07ba921fdb335baac2"
@@ -2044,7 +2044,7 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "58fb26015dbb0dc68673fad0ff0187026c89600f04a9233de828b6b965358562"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:4eee69fe31c36862:2": {
+  "src/tui_form_commands.rs:4eee69fe31c36862:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "58fb26015dbb0dc68673fad0ff0187026c89600f04a9233de828b6b965358562"
@@ -2054,7 +2054,7 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "5131cb733ab8a154becbfa11ae8303cf911a743c59af3b7e5d19f872f4a61b15"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:4ef15c8c112f06f6:2": {
+  "src/tui_form_commands.rs:4ef15c8c112f06f6:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "5131cb733ab8a154becbfa11ae8303cf911a743c59af3b7e5d19f872f4a61b15"
@@ -2064,7 +2064,7 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "7ae38602acd6c8d7b2f4790aa6c65921614df8b01e64b87eb37a73ac01c77cbb"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:518a6ffa3c126190:2": {
+  "src/tui_form_commands.rs:518a6ffa3c126190:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "7ae38602acd6c8d7b2f4790aa6c65921614df8b01e64b87eb37a73ac01c77cbb"
@@ -2074,12 +2074,12 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "940871b3f82a1f08cfde0a94bdf5ea44698f5128c9d74e4a1b51d78ec8454854"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:52898e69a76a2a74:2": {
+  "src/tui_form_commands.rs:52898e69a76a2a74:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "940871b3f82a1f08cfde0a94bdf5ea44698f5128c9d74e4a1b51d78ec8454854"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:56536b1c95c92223:1": {
+  "src/tui_form_commands.rs:56536b1c95c92223:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback (FieldId::Archived / FieldId::Descendants labels in metadata.rs). Command field values are unchanged. Re-reviewed for #263: message-send form adds a boolean choice only; existing Japanese labels remain UI-only and English display continues through the existing field-label fallback. Re-reviewed for #296: the enclosing operation builder adds only HistoryWindowArgs.items=false; Japanese label literals, bilingual rendering and command field values are unchanged. Re-reviewed for #303: obsolete summary controls removed and Thread output/target fields replaced. This unchanged Japanese literal remains UI-only; existing Ja/English projection and command values are unchanged. Re-reviewed for the schema45 spill setting change: the only enclosing Form::new delta is the internal ThreadSetArgs initializer spill: None; this legacy form adds no visible field or localized string, and Japanese labels/routing and command values are unchanged. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "cedf3c06f038e25d10bae0c8802226665df601e145381fbb38c4622ddd38d860"
@@ -2089,7 +2089,7 @@
     "reason": "Reviewed #421 Wait form: Japanese label is UI-only; english_field_label translates the same label for English. The settlement_cursor request key is separate.",
     "source_tokens_sha256": "4465443caa95047f01dabff87c9ad112b28db6d6a27aa3ac8ac382ddba4b84b2"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:5ab0c9656d8789b7:2": {
+  "src/tui_form_commands.rs:5ab0c9656d8789b7:1": {
     "category": "a",
     "reason": "Reviewed #421 Wait form: Japanese label is UI-only; english_field_label translates the same label for English. The settlement_cursor request key is separate.",
     "source_tokens_sha256": "4465443caa95047f01dabff87c9ad112b28db6d6a27aa3ac8ac382ddba4b84b2"
@@ -2099,17 +2099,17 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "6ac16db84c2b13068074fcbfe012f496f248aecf01d94137ea44a2200cc6c7a7"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:5bd32228272813a9:2": {
+  "src/tui_form_commands.rs:5bd32228272813a9:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "6ac16db84c2b13068074fcbfe012f496f248aecf01d94137ea44a2200cc6c7a7"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:5bd32228272813a9:3": {
+  "src/tui_form_commands.rs:5bd32228272813a9:2": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "6ac16db84c2b13068074fcbfe012f496f248aecf01d94137ea44a2200cc6c7a7"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:5bd32228272813a9:4": {
+  "src/tui_form_commands.rs:5bd32228272813a9:3": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "6ac16db84c2b13068074fcbfe012f496f248aecf01d94137ea44a2200cc6c7a7"
@@ -2119,7 +2119,7 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "71c907b1090b1a365e9c8069730429b8c1221420c39784d42c04f9af5e4a6481"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:5ce83451d9727162:2": {
+  "src/tui_form_commands.rs:5ce83451d9727162:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "71c907b1090b1a365e9c8069730429b8c1221420c39784d42c04f9af5e4a6481"
@@ -2129,17 +2129,17 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "b331cd48e8b9a716c0ec72aeb1df9253a87f5f381444ac15dc47a6e2656f5629"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:5ec571d74776c9ee:2": {
+  "src/tui_form_commands.rs:5ec571d74776c9ee:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "b331cd48e8b9a716c0ec72aeb1df9253a87f5f381444ac15dc47a6e2656f5629"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:5ec571d74776c9ee:3": {
+  "src/tui_form_commands.rs:5ec571d74776c9ee:2": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "b331cd48e8b9a716c0ec72aeb1df9253a87f5f381444ac15dc47a6e2656f5629"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:5ed29234850df876:1": {
+  "src/tui_form_commands.rs:5ed29234850df876:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed for #263: message-send form adds a boolean choice only; existing Japanese labels remain UI-only and English display continues through the existing field-label fallback. Re-reviewed for #296: the enclosing operation builder adds only HistoryWindowArgs.items=false; Japanese label literals, bilingual rendering and command field values are unchanged. Re-reviewed for #303: obsolete summary controls removed and Thread output/target fields replaced. This unchanged Japanese literal remains UI-only; existing Ja/English projection and command values are unchanged. Re-reviewed for the schema45 spill setting change: the only enclosing Form::new delta is the internal ThreadSetArgs initializer spill: None; this legacy form adds no visible field or localized string, and Japanese labels/routing and command values are unchanged. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "7b0e5e27a459010bd883e342c08603a7752316b985b7752c64ba037857a03247"
@@ -2149,7 +2149,7 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "95e95752a29c70e4c7788191de4549adc58628f6f494fc293dac37c00450bad7"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:6201e742cf268a24:2": {
+  "src/tui_form_commands.rs:6201e742cf268a24:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "95e95752a29c70e4c7788191de4549adc58628f6f494fc293dac37c00450bad7"
@@ -2159,7 +2159,7 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "0a14382bf5cf8c04b2599b069ab5190112fc92183ee96356d17fbeebbdc615c4"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:62c47e8cf86515f2:2": {
+  "src/tui_form_commands.rs:62c47e8cf86515f2:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "0a14382bf5cf8c04b2599b069ab5190112fc92183ee96356d17fbeebbdc615c4"
@@ -2169,7 +2169,7 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "946205419c5bb759edc2503a5e0a7a36c4a2474544a9665a0048078b2fe5d375"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:647167466551298e:2": {
+  "src/tui_form_commands.rs:647167466551298e:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "946205419c5bb759edc2503a5e0a7a36c4a2474544a9665a0048078b2fe5d375"
@@ -2179,7 +2179,7 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "d678920dfeba5ac82437a28472a63681eeea5991dbd561eb1763352a3af23121"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:69ba911ca69acf5b:2": {
+  "src/tui_form_commands.rs:69ba911ca69acf5b:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "d678920dfeba5ac82437a28472a63681eeea5991dbd561eb1763352a3af23121"
@@ -2189,7 +2189,7 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "370f08a69179e8344c6a4a15b29035cdfdfb0091aa8019d801b82ab3f974e078"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:6b64e3751636d02e:2": {
+  "src/tui_form_commands.rs:6b64e3751636d02e:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "370f08a69179e8344c6a4a15b29035cdfdfb0091aa8019d801b82ab3f974e078"
@@ -2199,7 +2199,7 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "ffe257e0400e10dc0a0bb793181050d1283c475b52f6ec54386114c160a0f4dc"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:6b8a86b275545086:2": {
+  "src/tui_form_commands.rs:6b8a86b275545086:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "ffe257e0400e10dc0a0bb793181050d1283c475b52f6ec54386114c160a0f4dc"
@@ -2209,7 +2209,7 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "e5564352ed4f587b1a5a98c38169d4743888e1e7c5e23d02ed931e7b0a6b83c9"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:6c6b672abcc787e4:2": {
+  "src/tui_form_commands.rs:6c6b672abcc787e4:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "e5564352ed4f587b1a5a98c38169d4743888e1e7c5e23d02ed931e7b0a6b83c9"
@@ -2219,7 +2219,7 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "a6bde232da6bd2e53f2bb52e10597a21b26f48659b161238d5b6201e9a681a9f"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:6db0f20b809f67b5:2": {
+  "src/tui_form_commands.rs:6db0f20b809f67b5:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "a6bde232da6bd2e53f2bb52e10597a21b26f48659b161238d5b6201e9a681a9f"
@@ -2229,7 +2229,7 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "a00744e1778f4553d9f4063e797d58437805f4f534bd942c35707d6364b11b9a"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:714c3a350162d715:2": {
+  "src/tui_form_commands.rs:714c3a350162d715:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "a00744e1778f4553d9f4063e797d58437805f4f534bd942c35707d6364b11b9a"
@@ -2239,7 +2239,7 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "8ddf54a336a0c9b33588ec11365aafda6c99bb0836f17baaf0f670a94c663972"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:7623e1171cfbf221:2": {
+  "src/tui_form_commands.rs:7623e1171cfbf221:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "8ddf54a336a0c9b33588ec11365aafda6c99bb0836f17baaf0f670a94c663972"
@@ -2249,7 +2249,7 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "53597f47f96b7a28f195bb8d543b5012117a1550164cba8a4f5343c55a4048e7"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:77c1f34500462ca3:2": {
+  "src/tui_form_commands.rs:77c1f34500462ca3:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "53597f47f96b7a28f195bb8d543b5012117a1550164cba8a4f5343c55a4048e7"
@@ -2259,12 +2259,12 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "d63464eacd0a0a4e59b0517e13bd48ca8fed37d6605ca7fbbe322c50fd1271cd"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:78bbaa0ec69fbc39:2": {
+  "src/tui_form_commands.rs:78bbaa0ec69fbc39:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "d63464eacd0a0a4e59b0517e13bd48ca8fed37d6605ca7fbbe322c50fd1271cd"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:78d79579b3c4f1e2:1": {
+  "src/tui_form_commands.rs:78d79579b3c4f1e2:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed for #263: message-send form adds a boolean choice only; existing Japanese labels remain UI-only and English display continues through the existing field-label fallback. Re-reviewed for #296: the enclosing operation builder adds only HistoryWindowArgs.items=false; Japanese label literals, bilingual rendering and command field values are unchanged. Re-reviewed for #303: obsolete summary controls removed and Thread output/target fields replaced. This unchanged Japanese literal remains UI-only; existing Ja/English projection and command values are unchanged. Re-reviewed for the schema45 spill setting change: the only enclosing Form::new delta is the internal ThreadSetArgs initializer spill: None; this legacy form adds no visible field or localized string, and Japanese labels/routing and command values are unchanged. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "55769230c0536f513d502e33df53e792b00e4df1c772925ab89ad4f363b97edb"
@@ -2274,7 +2274,7 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "2db5f187441cd8dc0b51369d03e0da96b4e5ac210711ff69f91e6ee1bf36072d"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:7e7f8e884af4fe39:2": {
+  "src/tui_form_commands.rs:7e7f8e884af4fe39:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "2db5f187441cd8dc0b51369d03e0da96b4e5ac210711ff69f91e6ee1bf36072d"
@@ -2284,7 +2284,7 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "6bbf632bebfbe7f7c39edb151abc1f65e2565e82543dda75725085574c3dd1a4"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:80aab534242d8deb:2": {
+  "src/tui_form_commands.rs:80aab534242d8deb:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "6bbf632bebfbe7f7c39edb151abc1f65e2565e82543dda75725085574c3dd1a4"
@@ -2294,7 +2294,7 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "f2cf42bbddd725a8325c8f61e7370c287bf3af9241ee48b0a62be0c90d665252"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:83a89ad6efba19d1:2": {
+  "src/tui_form_commands.rs:83a89ad6efba19d1:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "f2cf42bbddd725a8325c8f61e7370c287bf3af9241ee48b0a62be0c90d665252"
@@ -2304,7 +2304,7 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "54d092aead7e2837c7576bcc7019ca9d319cfcdabb7f5208788203026ae42046"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:848a6e6c4a25eaf1:2": {
+  "src/tui_form_commands.rs:848a6e6c4a25eaf1:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "54d092aead7e2837c7576bcc7019ca9d319cfcdabb7f5208788203026ae42046"
@@ -2314,7 +2314,7 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "031b84b83b6c81fe0ddd1a48669e20e465a99dab6df0c718f9736c68bea90710"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:8672d3f7bb7ca9c9:2": {
+  "src/tui_form_commands.rs:8672d3f7bb7ca9c9:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "031b84b83b6c81fe0ddd1a48669e20e465a99dab6df0c718f9736c68bea90710"
@@ -2324,7 +2324,7 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "ae2713951edd5dd236fa31920c5eee49307608b4da482bf3e0f44b5b2679163c"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:87e017068d1b26e3:2": {
+  "src/tui_form_commands.rs:87e017068d1b26e3:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "ae2713951edd5dd236fa31920c5eee49307608b4da482bf3e0f44b5b2679163c"
@@ -2334,7 +2334,7 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "5df47baf4c301795bcbe40aa6fb2fca86c6579f26537935612f61f0358c55d54"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:8bcc510d40a805ff:2": {
+  "src/tui_form_commands.rs:8bcc510d40a805ff:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "5df47baf4c301795bcbe40aa6fb2fca86c6579f26537935612f61f0358c55d54"
@@ -2344,12 +2344,12 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "67d91f8c6878d62197aa5b8f9814c4e2f3f1ccd0159a05b6388df86afb5ff880"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:8e4fe1bb32a3ac70:2": {
+  "src/tui_form_commands.rs:8e4fe1bb32a3ac70:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "67d91f8c6878d62197aa5b8f9814c4e2f3f1ccd0159a05b6388df86afb5ff880"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:8ff80490925cfc3b:1": {
+  "src/tui_form_commands.rs:8ff80490925cfc3b:1": {
     "category": "a",
     "reason": "Reviewed #236 thread rewind: Japanese branch of a paired local!/catalogue En/Ja string; English counterpart is separate; interpolated values opaque. Re-reviewed for #263: message-send form adds a boolean choice only; existing Japanese labels remain UI-only and English display continues through the existing field-label fallback. Re-reviewed for #296: the enclosing operation builder adds only HistoryWindowArgs.items=false; Japanese label literals, bilingual rendering and command field values are unchanged. Re-reviewed for #303: obsolete summary controls removed and Thread output/target fields replaced. This unchanged Japanese literal remains UI-only; existing Ja/English projection and command values are unchanged. Re-reviewed for the schema45 spill setting change: the only enclosing Form::new delta is the internal ThreadSetArgs initializer spill: None; this legacy form adds no visible field or localized string, and Japanese labels/routing and command values are unchanged. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "82fa4a57f496c6b166a0e81397e3aa55bc6dc77edabfbd51c4ec9840c9ae2bf4"
@@ -2359,7 +2359,7 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "2f596a17f53b756125cb3082b3e4956d0ddd96d6c3d5da3e324d366ebbe9525e"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:90b3e9ee029cd19b:2": {
+  "src/tui_form_commands.rs:90b3e9ee029cd19b:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "2f596a17f53b756125cb3082b3e4956d0ddd96d6c3d5da3e324d366ebbe9525e"
@@ -2369,7 +2369,7 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "98c15d2712f9582f1dc541435e72669069475d854e5cc60204b4774872ba83ea"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:90b559183763cb55:2": {
+  "src/tui_form_commands.rs:90b559183763cb55:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "98c15d2712f9582f1dc541435e72669069475d854e5cc60204b4774872ba83ea"
@@ -2379,7 +2379,7 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "0b1a91ffd54bb0503de2caad97f28e705491de75601c675171f6e1e66da7e2e4"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:92ecdf93e14a9de0:2": {
+  "src/tui_form_commands.rs:92ecdf93e14a9de0:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "0b1a91ffd54bb0503de2caad97f28e705491de75601c675171f6e1e66da7e2e4"
@@ -2389,12 +2389,12 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "21084da33992257c1eca03c269421d0b508cf3a53041b7997968f4a1bfc4c14a"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:94897a84832ffe3b:2": {
+  "src/tui_form_commands.rs:94897a84832ffe3b:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "21084da33992257c1eca03c269421d0b508cf3a53041b7997968f4a1bfc4c14a"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:94897a84832ffe3b:3": {
+  "src/tui_form_commands.rs:94897a84832ffe3b:2": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "21084da33992257c1eca03c269421d0b508cf3a53041b7997968f4a1bfc4c14a"
@@ -2404,7 +2404,7 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "2a7019c868f230eaffff230c61ed19effd07b1f4d66865853dddd55a38d0139c"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:9aa71ceffbf6fb2f:2": {
+  "src/tui_form_commands.rs:9aa71ceffbf6fb2f:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "2a7019c868f230eaffff230c61ed19effd07b1f4d66865853dddd55a38d0139c"
@@ -2414,12 +2414,12 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "4391b1188548bc2119d9bdd38af575e09732d99d7906df894e0c973141d04cee"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:9f1f211b4526f034:2": {
+  "src/tui_form_commands.rs:9f1f211b4526f034:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "4391b1188548bc2119d9bdd38af575e09732d99d7906df894e0c973141d04cee"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:a0a6d7143c6d3cf9:1": {
+  "src/tui_form_commands.rs:a0a6d7143c6d3cf9:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed for #263: message-send form adds a boolean choice only; existing Japanese labels remain UI-only and English display continues through the existing field-label fallback. Re-reviewed for #296: the enclosing operation builder adds only HistoryWindowArgs.items=false; Japanese label literals, bilingual rendering and command field values are unchanged. Re-reviewed for #303: obsolete summary controls removed and Thread output/target fields replaced. This unchanged Japanese literal remains UI-only; existing Ja/English projection and command values are unchanged. Re-reviewed for the schema45 spill setting change: the only enclosing Form::new delta is the internal ThreadSetArgs initializer spill: None; this legacy form adds no visible field or localized string, and Japanese labels/routing and command values are unchanged. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "9e41634ea57c295c79df30ebc3f69cf6066f14b7d0308c7b760363b03289fbd6"
@@ -2429,22 +2429,22 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "387debdf26bb609850e2c8dba978f5d94a623687ea1e3a1048653cd6158b7997"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:a4cdf9ed33f1b835:2": {
+  "src/tui_form_commands.rs:a4cdf9ed33f1b835:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "387debdf26bb609850e2c8dba978f5d94a623687ea1e3a1048653cd6158b7997"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:a4cdf9ed33f1b835:3": {
+  "src/tui_form_commands.rs:a4cdf9ed33f1b835:2": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "387debdf26bb609850e2c8dba978f5d94a623687ea1e3a1048653cd6158b7997"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:a4cdf9ed33f1b835:4": {
+  "src/tui_form_commands.rs:a4cdf9ed33f1b835:3": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "387debdf26bb609850e2c8dba978f5d94a623687ea1e3a1048653cd6158b7997"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:a4cdf9ed33f1b835:5": {
+  "src/tui_form_commands.rs:a4cdf9ed33f1b835:4": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "387debdf26bb609850e2c8dba978f5d94a623687ea1e3a1048653cd6158b7997"
@@ -2454,12 +2454,12 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "ca79edbf5aea338ebcc9efcbd34d010233691f80803da9bf1b33a1345edad4ed"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:a62c2328334e53b1:2": {
+  "src/tui_form_commands.rs:a62c2328334e53b1:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "ca79edbf5aea338ebcc9efcbd34d010233691f80803da9bf1b33a1345edad4ed"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:a6a08d25e6536c06:1": {
+  "src/tui_form_commands.rs:a6a08d25e6536c06:1": {
     "category": "a",
     "reason": "Japanese text of the bilingual history.window operation copy, classified like its neighbors Re-reviewed for #263: message-send form adds a boolean choice only; existing Japanese labels remain UI-only and English display continues through the existing field-label fallback. Re-reviewed for #296: the enclosing operation builder adds only HistoryWindowArgs.items=false; Japanese label literals, bilingual rendering and command field values are unchanged. Re-reviewed for #303: obsolete summary controls removed and Thread output/target fields replaced. This unchanged Japanese literal remains UI-only; existing Ja/English projection and command values are unchanged. Re-reviewed for the schema45 spill setting change: the only enclosing Form::new delta is the internal ThreadSetArgs initializer spill: None; this legacy form adds no visible field or localized string, and Japanese labels/routing and command values are unchanged. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "4056fdcce7f5e256e39ad41cf7c3ede82b2f11710428c2827ee7c9a2c6009c65"
@@ -2469,7 +2469,7 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "1c0b29832caf7a8d1a0d64e6d689145b22119a76feba2f3a5bbedf441e887fde"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:a71af27fe55add77:2": {
+  "src/tui_form_commands.rs:a71af27fe55add77:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "1c0b29832caf7a8d1a0d64e6d689145b22119a76feba2f3a5bbedf441e887fde"
@@ -2484,12 +2484,12 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "ab4592b81d74e0c89946528f4429fc622f8cb9a3d417c2d062d2d134a3d2b6f6"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:b1accee036e69ade:2": {
+  "src/tui_form_commands.rs:b1accee036e69ade:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "ab4592b81d74e0c89946528f4429fc622f8cb9a3d417c2d062d2d134a3d2b6f6"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:b1accee036e69ade:3": {
+  "src/tui_form_commands.rs:b1accee036e69ade:2": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "ab4592b81d74e0c89946528f4429fc622f8cb9a3d417c2d062d2d134a3d2b6f6"
@@ -2499,7 +2499,7 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "d528a934ec342596cf4f0ff5c7c1528846c7d390b844b786407a5241bb14128c"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:b3461cc4ef1e99e7:2": {
+  "src/tui_form_commands.rs:b3461cc4ef1e99e7:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "d528a934ec342596cf4f0ff5c7c1528846c7d390b844b786407a5241bb14128c"
@@ -2509,7 +2509,7 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "eeeda396cc7e849b5ff95911d4c33e65e25f802eee4a449b00980751dd06f138"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:b3711c0f0ee0ac2a:2": {
+  "src/tui_form_commands.rs:b3711c0f0ee0ac2a:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "eeeda396cc7e849b5ff95911d4c33e65e25f802eee4a449b00980751dd06f138"
@@ -2519,7 +2519,7 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "5258ae30af57feb49075b303fc87c5401a6e28dea4feafcb9943abad6513c9d3"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:b41693c5e3b3d37f:2": {
+  "src/tui_form_commands.rs:b41693c5e3b3d37f:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "5258ae30af57feb49075b303fc87c5401a6e28dea4feafcb9943abad6513c9d3"
@@ -2529,7 +2529,7 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "7920c8f0a97bdf4e3ede1b95b8526671ab5cccaa791f6946953545b881254c3d"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:b4c1b3d5062b568f:2": {
+  "src/tui_form_commands.rs:b4c1b3d5062b568f:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "7920c8f0a97bdf4e3ede1b95b8526671ab5cccaa791f6946953545b881254c3d"
@@ -2544,7 +2544,7 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "aab41c7ce6f6fb4195b8256bed7fb7afd39723115ac083c5fd66087b28840994"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:b783e6e5958a219a:2": {
+  "src/tui_form_commands.rs:b783e6e5958a219a:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "aab41c7ce6f6fb4195b8256bed7fb7afd39723115ac083c5fd66087b28840994"
@@ -2554,7 +2554,7 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "6f0af769113026831651acfe2fbe1f852e238a5fdd434c4664843b742343ec2b"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:b79385f22361b83b:2": {
+  "src/tui_form_commands.rs:b79385f22361b83b:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "6f0af769113026831651acfe2fbe1f852e238a5fdd434c4664843b742343ec2b"
@@ -2564,7 +2564,7 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "3d58479f01644e8b1cf81e252638c7a28585d385dbafbfff6b093d83f66dc4a5"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:b836c49e526602f2:2": {
+  "src/tui_form_commands.rs:b836c49e526602f2:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "3d58479f01644e8b1cf81e252638c7a28585d385dbafbfff6b093d83f66dc4a5"
@@ -2574,7 +2574,7 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "70b8505e299ed7cdf6b791f410f6e14e54d23ef3617f5a936a0710e764c4e3b7"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:bd9032bc125a2890:2": {
+  "src/tui_form_commands.rs:bd9032bc125a2890:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "70b8505e299ed7cdf6b791f410f6e14e54d23ef3617f5a936a0710e764c4e3b7"
@@ -2584,7 +2584,7 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "0656bc583ecae7cfc2fb047198822a52311286d631899846b5693012e77b721f"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:c15ec877e4d704a9:2": {
+  "src/tui_form_commands.rs:c15ec877e4d704a9:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "0656bc583ecae7cfc2fb047198822a52311286d631899846b5693012e77b721f"
@@ -2594,7 +2594,7 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "e982e83d63aded75d06a8b7fa185c44e6aa9e5ca5d36cb121ecfd3711eb0595e"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:c31df2c0f63b9037:2": {
+  "src/tui_form_commands.rs:c31df2c0f63b9037:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "e982e83d63aded75d06a8b7fa185c44e6aa9e5ca5d36cb121ecfd3711eb0595e"
@@ -2604,27 +2604,27 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "b32c028f582c2978296d5f53c491ec34cc8d2e60ae61d1525c88f616d4d1bba3"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:c88455f47d5d3b39:2": {
+  "src/tui_form_commands.rs:c88455f47d5d3b39:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "b32c028f582c2978296d5f53c491ec34cc8d2e60ae61d1525c88f616d4d1bba3"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:c976f6e20e51fd1c:1": {
+  "src/tui_form_commands.rs:c976f6e20e51fd1c:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed for #263: message-send form adds a boolean choice only; existing Japanese labels remain UI-only and English display continues through the existing field-label fallback. Re-reviewed for #296: the enclosing operation builder adds only HistoryWindowArgs.items=false; Japanese label literals, bilingual rendering and command field values are unchanged. Re-reviewed for #303: obsolete summary controls removed and Thread output/target fields replaced. This unchanged Japanese literal remains UI-only; existing Ja/English projection and command values are unchanged. Re-reviewed for the schema45 spill setting change: the only enclosing Form::new delta is the internal ThreadSetArgs initializer spill: None; this legacy form adds no visible field or localized string, and Japanese labels/routing and command values are unchanged. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "739b82104d9b580e70e5de210e85744e8d5f482e37d493511ab44c1e9e8311e5"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:c976f6e20e51fd1c:2": {
+  "src/tui_form_commands.rs:c976f6e20e51fd1c:2": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed for #263: message-send form adds a boolean choice only; existing Japanese labels remain UI-only and English display continues through the existing field-label fallback. Re-reviewed for #296: the enclosing operation builder adds only HistoryWindowArgs.items=false; Japanese label literals, bilingual rendering and command field values are unchanged. Re-reviewed for #303: obsolete summary controls removed and Thread output/target fields replaced. This unchanged Japanese literal remains UI-only; existing Ja/English projection and command values are unchanged. Re-reviewed for the schema45 spill setting change: the only enclosing Form::new delta is the internal ThreadSetArgs initializer spill: None; this legacy form adds no visible field or localized string, and Japanese labels/routing and command values are unchanged. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "739b82104d9b580e70e5de210e85744e8d5f482e37d493511ab44c1e9e8311e5"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:c976f6e20e51fd1c:3": {
+  "src/tui_form_commands.rs:c976f6e20e51fd1c:3": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed for #263: message-send form adds a boolean choice only; existing Japanese labels remain UI-only and English display continues through the existing field-label fallback. Re-reviewed for #296: the enclosing operation builder adds only HistoryWindowArgs.items=false; Japanese label literals, bilingual rendering and command field values are unchanged. Re-reviewed for #303: obsolete summary controls removed and Thread output/target fields replaced. This unchanged Japanese literal remains UI-only; existing Ja/English projection and command values are unchanged. Re-reviewed for the schema45 spill setting change: the only enclosing Form::new delta is the internal ThreadSetArgs initializer spill: None; this legacy form adds no visible field or localized string, and Japanese labels/routing and command values are unchanged. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "739b82104d9b580e70e5de210e85744e8d5f482e37d493511ab44c1e9e8311e5"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:c976f6e20e51fd1c:4": {
+  "src/tui_form_commands.rs:c976f6e20e51fd1c:4": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed for #263: message-send form adds a boolean choice only; existing Japanese labels remain UI-only and English display continues through the existing field-label fallback. Re-reviewed for #296: the enclosing operation builder adds only HistoryWindowArgs.items=false; Japanese label literals, bilingual rendering and command field values are unchanged. Re-reviewed for #303: obsolete summary controls removed and Thread output/target fields replaced. This unchanged Japanese literal remains UI-only; existing Ja/English projection and command values are unchanged. Re-reviewed for the schema45 spill setting change: the only enclosing Form::new delta is the internal ThreadSetArgs initializer spill: None; this legacy form adds no visible field or localized string, and Japanese labels/routing and command values are unchanged. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "739b82104d9b580e70e5de210e85744e8d5f482e37d493511ab44c1e9e8311e5"
@@ -2634,7 +2634,7 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "784d085b9662c227a238dc75e968525f0d667b51f6f205564243193bd72da10c"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:ca405fd0acebed63:2": {
+  "src/tui_form_commands.rs:ca405fd0acebed63:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "784d085b9662c227a238dc75e968525f0d667b51f6f205564243193bd72da10c"
@@ -2644,12 +2644,12 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "9e1fddde9419d96ebd40450a0017794db34f5510157277da261faedd2a9832f2"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:cc424470d0e69488:2": {
+  "src/tui_form_commands.rs:cc424470d0e69488:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "9e1fddde9419d96ebd40450a0017794db34f5510157277da261faedd2a9832f2"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:cca576f2f955fcb1:1": {
+  "src/tui_form_commands.rs:cca576f2f955fcb1:1": {
     "category": "a",
     "reason": "Japanese text of the bilingual history.window operation copy, classified like its neighbors Re-reviewed for #263: message-send form adds a boolean choice only; existing Japanese labels remain UI-only and English display continues through the existing field-label fallback. Re-reviewed for #296: the enclosing operation builder adds only HistoryWindowArgs.items=false; Japanese label literals, bilingual rendering and command field values are unchanged. Re-reviewed for #303: obsolete summary controls removed and Thread output/target fields replaced. This unchanged Japanese literal remains UI-only; existing Ja/English projection and command values are unchanged. Re-reviewed for the schema45 spill setting change: the only enclosing Form::new delta is the internal ThreadSetArgs initializer spill: None; this legacy form adds no visible field or localized string, and Japanese labels/routing and command values are unchanged. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "4d53f5cc9a2dd61d2693b771805e3a16cb0ae8baa8d486af1c1ef17a105017bc"
@@ -2659,12 +2659,12 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "ecb15b80c7c0fb8c7aea9d3b6e72b10d138e35e5e28df34c449a8a0645def626"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:d0d847b052ac3b50:2": {
+  "src/tui_form_commands.rs:d0d847b052ac3b50:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "ecb15b80c7c0fb8c7aea9d3b6e72b10d138e35e5e28df34c449a8a0645def626"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:d64458c280168e4b:1": {
+  "src/tui_form_commands.rs:d64458c280168e4b:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed for #263: message-send form adds a boolean choice only; existing Japanese labels remain UI-only and English display continues through the existing field-label fallback. Re-reviewed for #296: the enclosing operation builder adds only HistoryWindowArgs.items=false; Japanese label literals, bilingual rendering and command field values are unchanged. Re-reviewed for #303: obsolete summary controls removed and Thread output/target fields replaced. This unchanged Japanese literal remains UI-only; existing Ja/English projection and command values are unchanged. Re-reviewed for the schema45 spill setting change: the only enclosing Form::new delta is the internal ThreadSetArgs initializer spill: None; this legacy form adds no visible field or localized string, and Japanese labels/routing and command values are unchanged. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "54552a1dc4c228738e72c1a870c76844324a353a816e005fb99c2217e697f489"
@@ -2674,12 +2674,12 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "111839e099a07da1e12fbc6873183bb67d82d350d5d900eb87be1c98e49ba8ba"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:d71c4bafc5bb91e9:2": {
+  "src/tui_form_commands.rs:d71c4bafc5bb91e9:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "111839e099a07da1e12fbc6873183bb67d82d350d5d900eb87be1c98e49ba8ba"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:d948f8c126dca97a:1": {
+  "src/tui_form_commands.rs:d948f8c126dca97a:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed for #263: message-send form adds a boolean choice only; existing Japanese labels remain UI-only and English display continues through the existing field-label fallback. Re-reviewed for #296: the enclosing operation builder adds only HistoryWindowArgs.items=false; Japanese label literals, bilingual rendering and command field values are unchanged. Re-reviewed for #303: obsolete summary controls removed and Thread output/target fields replaced. This unchanged Japanese literal remains UI-only; existing Ja/English projection and command values are unchanged. Re-reviewed for the schema45 spill setting change: the only enclosing Form::new delta is the internal ThreadSetArgs initializer spill: None; this legacy form adds no visible field or localized string, and Japanese labels/routing and command values are unchanged. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "f3464890b5a140c556730578eb3ae7236e6d4f3ccfff6c7c74e9189357d63ee0"
@@ -2689,7 +2689,7 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "0626010d2fc9a614e6c0c9e8f9e3191dedad0e1bd3065026b7da23f67419ef18"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:dbdc5bc7bc50568f:2": {
+  "src/tui_form_commands.rs:dbdc5bc7bc50568f:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "0626010d2fc9a614e6c0c9e8f9e3191dedad0e1bd3065026b7da23f67419ef18"
@@ -2699,12 +2699,12 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "c00d5d9c56801879f2a293a04fa5c0171dc03cad6cc0550f5e3cf9b2680fbd65"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:de9ac2554289ad16:2": {
+  "src/tui_form_commands.rs:de9ac2554289ad16:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "c00d5d9c56801879f2a293a04fa5c0171dc03cad6cc0550f5e3cf9b2680fbd65"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:de9ac2554289ad16:3": {
+  "src/tui_form_commands.rs:de9ac2554289ad16:2": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "c00d5d9c56801879f2a293a04fa5c0171dc03cad6cc0550f5e3cf9b2680fbd65"
@@ -2714,7 +2714,7 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "286a659ad3b9251f39f39112818906b2bfc33875daffa8e422872240d117b541"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:e136c67b45b46c29:2": {
+  "src/tui_form_commands.rs:e136c67b45b46c29:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "286a659ad3b9251f39f39112818906b2bfc33875daffa8e422872240d117b541"
@@ -2724,7 +2724,7 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "23f3c26f433fc426e4d4c5159bf6cca8c7bab584d908d355b38fe8458e4c797a"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:e5c29ad48e3b7b62:2": {
+  "src/tui_form_commands.rs:e5c29ad48e3b7b62:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "23f3c26f433fc426e4d4c5159bf6cca8c7bab584d908d355b38fe8458e4c797a"
@@ -2734,7 +2734,7 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "bebded790db20ecc682d7d669c9bac5b65b0c5504cba0f912f0b6fb4723113be"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:e71ad616b568f81d:2": {
+  "src/tui_form_commands.rs:e71ad616b568f81d:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "bebded790db20ecc682d7d669c9bac5b65b0c5504cba0f912f0b6fb4723113be"
@@ -2744,7 +2744,7 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "174ac00c3d3f0455fd347f1e4cdd9c5b95352beba47725fa57b11a9c43edc4db"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:f2d90a0be0cb1b6e:2": {
+  "src/tui_form_commands.rs:f2d90a0be0cb1b6e:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "174ac00c3d3f0455fd347f1e4cdd9c5b95352beba47725fa57b11a9c43edc4db"
@@ -2754,12 +2754,12 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "d66e49e95d8619a17b2cbdf34fc16e5339548f1a40592502ab4f0d20b60ee954"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:f4ef0893dd833538:2": {
+  "src/tui_form_commands.rs:f4ef0893dd833538:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "d66e49e95d8619a17b2cbdf34fc16e5339548f1a40592502ab4f0d20b60ee954"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:f5b2fdf157ed7003:1": {
+  "src/tui_form_commands.rs:f5b2fdf157ed7003:1": {
     "category": "a",
     "reason": "Japanese-only TUI caption for the optional ThreadRewind recovery Run field. Ja keeps the explicit form caption; English maps the run field to FieldId::RecoveryRun and uses its English metadata label. The wire selector is recovery_run_id and has no inferred default. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "a714c5fb67f774409a143127e212108e3e61327dce62cc7e2ada7ddc1f88f709"
@@ -2769,7 +2769,7 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "8752881380067f1f57d01c09423b3281ca1e15711549883bdb30a0d119de2ad5"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:f60497f9a47573ac:2": {
+  "src/tui_form_commands.rs:f60497f9a47573ac:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "8752881380067f1f57d01c09423b3281ca1e15711549883bdb30a0d119de2ad5"
@@ -2779,17 +2779,17 @@
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "20966e6b63defab37c802d8f6a99f735982d1623ab13fc55e539b0f770a2d83e"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:fa1a79578fac9214:2": {
+  "src/tui_form_commands.rs:fa1a79578fac9214:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "20966e6b63defab37c802d8f6a99f735982d1623ab13fc55e539b0f770a2d83e"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:fa1a79578fac9214:3": {
+  "src/tui_form_commands.rs:fa1a79578fac9214:2": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "20966e6b63defab37c802d8f6a99f735982d1623ab13fc55e539b0f770a2d83e"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:fa1a79578fac9214:4": {
+  "src/tui_form_commands.rs:fa1a79578fac9214:3": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "20966e6b63defab37c802d8f6a99f735982d1623ab13fc55e539b0f770a2d83e"
@@ -6767,7 +6767,7 @@
     "reason": "Bilingual Awaiting field copy; Japanese catalogue source has matching English field_label_for/field_help_for arms in crates/shellboy-tui/src/ui/operations/metadata.rs. Re-reviewed for S6a Thread spill policy: adding SpillPolicy to the operation catalogue invalidates the enclosing FIELD_SPECS/SPECS scope fingerprint; this unchanged Japanese literal remains UI-only under the existing bilingual catalogue projection.",
     "source_tokens_sha256": "73cffc78ac5a860d3337dee8fce79cdfaec60a57214cbb8b6ff2122e9edce852"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:04b494200a186966:1": {
+  "src/tui_form_commands.rs:04b494200a186966:1": {
     "category": "a",
     "reason": "Thread list form label rendered through the same-ID ThreadListOrder bilingual projection; not model input. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "0768afa1709c745e30694493da0090fbd7b51e549d92ecc21b3e82d6250c8206"
@@ -6837,37 +6837,37 @@
     "reason": "Japanese operation catalogue or Japanese UI form label paired with English.",
     "source_tokens_sha256": "6936ebb575ef6c12d0477a10db38dc5a9a82939e815dd2d5405e6267203b92e7"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:4a68c5feeaaac4fd:1": {
+  "src/tui_form_commands.rs:4a68c5feeaaac4fd:1": {
     "category": "a",
     "reason": "Japanese operation catalogue or Japanese UI form label paired with English. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "f50d974d216c847dc56f414fa28299211aad524e04b055e6c8929c46f1eae6e2"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:8a085a739fb552e5:2": {
+  "src/tui_form_commands.rs:8a085a739fb552e5:1": {
     "category": "a",
     "reason": "Japanese operation catalogue or Japanese UI form label paired with English. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "6936ebb575ef6c12d0477a10db38dc5a9a82939e815dd2d5405e6267203b92e7"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:d8d5c51bfed13ae8:1": {
+  "src/tui_form_commands.rs:d8d5c51bfed13ae8:1": {
     "category": "a",
     "reason": "Japanese operation catalogue or Japanese UI form label paired with English. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "c79c5e80c144271959e0e3141643894c43db76cf8294c6d04d1b776b03031f24"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:b8fe59d2c7af05e3:1": {
+  "src/tui_form_commands.rs:b8fe59d2c7af05e3:1": {
     "category": "a",
     "reason": "Japanese operation catalogue or Japanese UI form label paired with English. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "eb1397e29b1dba167e87d9f2f35be6be690885fcb059044dd93d7fa38d8e379d"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:bb9bfcc22799d939:1": {
+  "src/tui_form_commands.rs:bb9bfcc22799d939:1": {
     "category": "a",
     "reason": "Japanese operation catalogue or Japanese UI form label paired with English. Re-reviewed for #311: Thread Get constructs typed default-read arguments in the same form match; label literals and bilingual rendering are unchanged.",
     "source_tokens_sha256": "9668d710cfc1095f74aba695b7f2066a6b0711043f279dce511ff27b9e4fd55a"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:c88455f47d5d3b39:3": {
+  "crates/shellboy-tui/src/ui/operations.rs:c88455f47d5d3b39:2": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "b32c028f582c2978296d5f53c491ec34cc8d2e60ae61d1525c88f616d4d1bba3"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:f2d90a0be0cb1b6e:3": {
+  "crates/shellboy-tui/src/ui/operations.rs:f2d90a0be0cb1b6e:2": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalog translation or english_field_label fallback. Command field values are unchanged. Re-reviewed on rebased #263 branch: operation form includes the new recovery opt-in and the English fallback maps its Japanese label; existing literals remain UI labels, not protocol values. Re-reviewed for #327: AttachmentList form construction now supplies default pagination args; the literal remains UI-only with unchanged language projection.",
     "source_tokens_sha256": "174ac00c3d3f0455fd347f1e4cdd9c5b95352beba47725fa57b11a9c43edc4db"
@@ -6912,17 +6912,17 @@
     "reason": "Japanese display-label sentinel for an outline count field in the native display-outline projection, matching the saved-field walk in presentation::fields. The English renderer recognises the fixed count label and adds the count suffix; displayed values and field paths are unchanged. Ja returns the original label.",
     "source_tokens_sha256": "fd31e5f83640d00eaade4aec284bf693a9a6bbe0abd22845116a2a29509d7a74"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:0222a872a91d3588:1": {
+  "src/tui_form_commands.rs:0222a872a91d3588:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalogue translation of history.read FieldId::DisplayFromEnd through metadata_id. Command field values are unchanged. Re-reviewed for #311 unit 4d slice 4: F8 inspections show the owner's command result; surrounding code changed, literals stay UI-side with unchanged language projection.",
     "source_tokens_sha256": "521366a082470069154ad8623a3210c10174a7a80fc9f9ceb3bf7e8dbb5fede7"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:03263b6df3675abb:1": {
+  "src/tui_form_commands.rs:03263b6df3675abb:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalogue translation of history.read FieldId::DisplayOffset through metadata_id. Command field values are unchanged. Re-reviewed for #311 unit 4d slice 4: F8 inspections show the owner's command result; surrounding code changed, literals stay UI-side with unchanged language projection.",
     "source_tokens_sha256": "72f49cf5553231454ed45cc217630d46f06ccd7286eb12bc040218b4170dbaf6"
   },
-  "crates/shellboy-tui/src/ui/operations.rs:1f1292043737783a:1": {
+  "src/tui_form_commands.rs:1f1292043737783a:1": {
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalogue translation of history.read FieldId::Display through metadata_id. Command field values are unchanged. Re-reviewed for #311 unit 4d slice 4: F8 inspections show the owner's command result; surrounding code changed, literals stay UI-side with unchanged language projection.",
     "source_tokens_sha256": "07c40551bea1c18f56f317ea0335bf6d5282c1a6c3912d6263e54f3b7b698de0"
