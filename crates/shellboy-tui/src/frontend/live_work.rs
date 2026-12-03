@@ -1,154 +1,17 @@
 //! Bounded observations of work owned by the selected saved Run, from the
 //! owner's `shell.list` running rows and their waits.
-use crate::{
-    protocol::{
-        ApiError, Command, DEFAULT_LIST_LIMIT, ErrorCode, RunListArgs, RunListResult,
-        ShellListArgs, ThreadListArgs, TurnListArgs, TurnListResult, WaitCondition,
-    },
-    ui::live_work::{LiveWorkRow, LiveWorkSnapshot, LiveWorkTarget, WaitInfo, WaitTarget},
+use crate::protocol::{
+    ApiError, Command, DEFAULT_LIST_LIMIT, ErrorCode, RunListArgs, RunListResult, ShellListArgs,
+    ThreadListArgs, TurnListArgs, TurnListResult, WaitCondition,
 };
-use shellboy_protocol::shell_reply::ShellWait;
 use shellboy_protocol::thread_reply::ThreadListPage;
-use shellboy_protocol::thread_reply::ThreadTitleFallback;
+use shellboy_tui::live_work_model::{RawLiveWork, RunningPage, RunningShell, WaitTarget, assemble};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 const MAX_SHELLS: u32 = 128;
-
-/// One running shell row of the owner's `shell.list`; only these fields are read.
-#[derive(Clone, Debug, serde::Deserialize)]
-pub(super) struct RunningShell {
-    pub execution_id: String,
-    pub run_id: String,
-    #[serde(default)]
-    pub turn_id: Option<String>,
-    #[serde(default)]
-    pub command_excerpt: Option<String>,
-    pub state: String,
-    #[serde(default)]
-    pub started_at: Option<String>,
-    #[serde(default)]
-    pub description: Option<String>,
-    #[serde(default)]
-    pub wait: Option<ShellWait>,
-}
-
-/// One `shell.list` page of the selected Thread's running shells; `complete`
-/// is false when more running shells exist than the page returned.
-pub(super) struct RunningPage {
-    pub shells: Vec<RunningShell>,
-    pub complete: bool,
-}
-
-pub(super) struct RawLiveWork {
-    run_id: String,
-    rows: Vec<RawRow>,
-    shells: u64,
-
-    waits: Option<u64>,
-    known_waits: u64,
-    duplicate_shells: u64,
-    observed_at: Instant,
-    wall_at: chrono::DateTime<chrono::Utc>,
-}
-struct RawRow {
-    kind: &'static str,
-    id: String,
-    related: Option<String>,
-    execution: String,
-    label: Option<String>,
-    title_fallback: Option<ThreadTitleFallback>,
-    description: Option<String>,
-    state: String,
-    started_at: Option<String>,
-    output_at: Option<String>,
-    wait: Option<ShellWait>,
-    wait_target: Option<WaitTarget>,
-    target_read_failed: bool,
-}
-
-fn started(at: Option<&str>) -> Option<chrono::DateTime<chrono::FixedOffset>> {
-    chrono::DateTime::parse_from_rfc3339(at?).ok()
-}
-
-/// Order the Run's running shells and waits oldest first (unknown starts last)
-/// and keep `limit` rows. A waiting shell is shown as its wait. Counts are the
-/// owner's: `owned_shells` includes starting and stopping shells.
-pub(super) fn assemble(
-    run_id: &str,
-    owned_shells: u64,
-    page: &RunningPage,
-    limit: usize,
-) -> Result<RawLiveWork, ApiError> {
-    if !(1..=10).contains(&limit) {
-        return Err(ApiError::new(
-            ErrorCode::InputLimit,
-            "Live work row limit must be in 1..=10",
-        ));
-    }
-    let shells: Vec<_> = page.shells.iter().filter(|s| s.run_id == run_id).collect();
-    let known = page.complete;
-    let mut rows: Vec<RawRow> = Vec::new();
-    let mut waiting = std::collections::BTreeSet::new();
-    for shell in &shells {
-        match (&shell.wait, known) {
-            (Some(wait), true) => {
-                waiting.insert(shell.execution_id.clone());
-                rows.push(RawRow {
-                    kind: "wait",
-                    id: wait.operation_id.clone(),
-                    related: None,
-                    execution: shell.execution_id.clone(),
-                    label: None,
-                    title_fallback: None,
-                    description: None,
-                    state: "waiting".into(),
-                    started_at: Some(wait.accepted_at.clone()),
-                    output_at: None,
-                    wait: Some(wait.clone()),
-                    wait_target: None,
-                    target_read_failed: false,
-                });
-            }
-            _ => rows.push(RawRow {
-                kind: "shell",
-                id: shell.execution_id.clone(),
-                related: shell.turn_id.clone(),
-                execution: shell.execution_id.clone(),
-                label: shell.command_excerpt.clone(),
-                title_fallback: None,
-                description: shell.description.clone(),
-                state: shell.state.clone(),
-                started_at: shell.started_at.clone(),
-                output_at: None,
-                wait: None,
-                wait_target: None,
-                target_read_failed: false,
-            }),
-        }
-    }
-    rows.sort_by(|a, b| {
-        let (left, right) = (
-            started(a.started_at.as_deref()),
-            started(b.started_at.as_deref()),
-        );
-        (left.is_none(), left, &a.id, a.kind).cmp(&(right.is_none(), right, &b.id, b.kind))
-    });
-    rows.truncate(limit);
-    let known_waits = waiting.len() as u64;
-    Ok(RawLiveWork {
-        run_id: run_id.into(),
-        rows,
-        shells: owned_shells,
-        waits: known.then_some(known_waits),
-        known_waits,
-        duplicate_shells: known_waits,
-        observed_at: Instant::now(),
-        wall_at: chrono::Utc::now(),
-    })
-}
 
 async fn batch<T: serde::de::DeserializeOwned, V>(
     owner: &crate::tui_host::SelectedOwner<'_>,
@@ -221,7 +84,8 @@ pub(super) async fn read(
         complete: page.next_cursor.is_none(),
         shells: page.items,
     };
-    let mut raw = assemble(run_id, owned_shells, &page, limit)?;
+    let mut raw = assemble(run_id, owned_shells, &page, limit)
+        .map_err(|message| ApiError::new(ErrorCode::InputLimit, message))?;
     let mut shell_ids = BTreeSet::new();
     let mut run_ids = BTreeSet::new();
     let mut turn_ids = BTreeSet::new();
@@ -368,191 +232,18 @@ pub(super) async fn read(
     Ok(raw)
 }
 
-pub(super) fn age(saved: Option<&str>, now: chrono::DateTime<chrono::Utc>) -> Option<Duration> {
-    let saved = chrono::DateTime::parse_from_rfc3339(saved?).ok()?;
-    now.signed_duration_since(saved).to_std().ok()
-}
-pub(super) fn label(value: Option<&str>, fallback: &str) -> String {
-    let (safe, _) = shellboy_tui::presentation::sanitize_plain(value.unwrap_or_default(), 0);
-    let safe: String = safe.chars().take(512).collect();
-    if safe.trim().is_empty() {
-        fallback.into()
-    } else {
-        safe
-    }
-}
-
 #[cfg(test)]
-pub(super) fn prepare(raw: RawLiveWork) -> LiveWorkSnapshot {
-    prepare_in(raw, crate::shared::startup::UiLanguage::Ja)
-}
-
-pub(super) fn prepare_in(
-    raw: RawLiveWork,
-    language: crate::shared::startup::UiLanguage,
-) -> LiveWorkSnapshot {
-    let observed_at = raw.observed_at;
-    let now = raw.wall_at;
-    let overflow = raw
-        .shells
-        .saturating_add(raw.known_waits)
-        .saturating_sub(raw.duplicate_shells)
-        .saturating_sub(raw.rows.len() as u64);
-    let rows = raw
-        .rows
-        .into_iter()
-        .map(|mut row| {
-            let wait_info = (row.kind == "wait").then(|| WaitInfo {
-                target: row.wait_target.take(),
-                timeout: row
-                    .wait
-                    .as_ref()
-                    .map(|wait| Duration::from_millis(wait.timeout_ms)),
-            });
-            let (target, display) = match row.kind {
-                "shell" => (
-                    LiveWorkTarget::Shell {
-                        execution_id: row.id,
-                        turn_id: row.related,
-                    },
-                    label(
-                        row.label.as_deref(),
-                        crate::ui::i18n::local!(
-                            language,
-                            "コマンド（内容未記録）",
-                            "Command (not recorded)"
-                        ),
-                    ),
-                ),
-                _ => (
-                    LiveWorkTarget::Wait {
-                        operation_id: row.id,
-                        execution_id: row.execution,
-                    },
-                    {
-                        let condition = row.wait.as_ref().map(|wait| &wait.first_condition);
-                        let kind = match condition {
-                            Some(WaitCondition::ShellEnded { .. }) => {
-                                crate::ui::i18n::local!(language, "shell の終了", "Shell ended")
-                            }
-                            Some(WaitCondition::ShellOutput { .. }) => {
-                                crate::ui::i18n::local!(language, "shell の出力", "Shell output")
-                            }
-                            Some(WaitCondition::TurnCompleted { .. }) => {
-                                crate::ui::i18n::local!(language, "子の回答", "Child response")
-                            }
-                            Some(WaitCondition::RunEnded { .. }) => {
-                                crate::ui::i18n::local!(language, "Run の終了", "Run ended")
-                            }
-                            Some(WaitCondition::ThreadSettled { .. }) => crate::ui::i18n::local!(
-                                language,
-                                "会話の状態",
-                                "Conversation state"
-                            ),
-                            _ => crate::ui::i18n::local!(
-                                language,
-                                "待機対象不明",
-                                "Unknown wait target"
-                            ),
-                        };
-                        let title = row.title_fallback.map(|fallback| {
-                            shellboy_tui::display_header::title_fallback(fallback, language)
-                        });
-                        let name = label(
-                            title.as_deref().or(row.label.as_deref()),
-                            if row.target_read_failed {
-                                crate::ui::i18n::local!(
-                                    language,
-                                    "対象を取得できません",
-                                    "Target read unavailable"
-                                )
-                            } else {
-                                crate::ui::i18n::local!(language, "対象不明", "Unknown target")
-                            },
-                        );
-                        let others = row
-                            .wait
-                            .as_ref()
-                            .map_or(0, |wait| wait.condition_count)
-                            .saturating_sub(1);
-                        let other_threads = match condition {
-                            Some(WaitCondition::ThreadSettled { thread_ids, .. }) => {
-                                thread_ids.len().saturating_sub(1)
-                            }
-                            _ => 0,
-                        };
-                        let thread_summary = if other_threads > 0 {
-                            match language {
-                                crate::shared::startup::UiLanguage::Ja => {
-                                    crate::ui::text_width::glyphs::formatted!(
-                                        " · 他{other_threads}会話",
-                                        " | 他{other_threads}会話"
-                                    )
-                                }
-                                crate::shared::startup::UiLanguage::En => {
-                                    crate::ui::text_width::glyphs::formatted!(
-                                        " · {other_threads} other threads",
-                                        " | {other_threads} other threads"
-                                    )
-                                }
-                            }
-                        } else {
-                            String::new()
-                        };
-                        crate::ui::text_width::glyphs::formatted!(
-                            "{kind} · {name}{thread_summary}{}",
-                            "{kind} | {name}{thread_summary}{}",
-                            if others > 0 {
-                                match language {
-                                    crate::shared::startup::UiLanguage::Ja => {
-                                        crate::ui::text_width::glyphs::formatted!(
-                                            " · 他{others}件",
-                                            " | 他{others}件"
-                                        )
-                                    }
-                                    crate::shared::startup::UiLanguage::En => {
-                                        crate::ui::text_width::glyphs::formatted!(
-                                            " · {others} more",
-                                            " | {others} more"
-                                        )
-                                    }
-                                }
-                            } else {
-                                String::new()
-                            }
-                        )
-                    },
-                ),
-            };
-            LiveWorkRow {
-                target,
-                label: display,
-                description: crate::tool_description::label(row.description.as_deref()),
-                state: row.state,
-                elapsed_base: age(row.started_at.as_deref(), now),
-                output_age_base: age(row.output_at.as_deref(), now),
-                started_at: row.started_at,
-                last_output_at: row.output_at,
-                wait_info,
-            }
-        })
-        .collect();
-    LiveWorkSnapshot {
-        run_id: raw.run_id,
-        rows,
-        shells: raw.shells,
-
-        waits: raw.waits,
-        overflow,
-        counts_capped: raw.shells == 128,
-        observed_at,
-    }
+fn prepare(raw: RawLiveWork) -> shellboy_tui::live_work_model::LiveWorkSnapshot {
+    shellboy_tui::live_work_model::prepare_in(raw, crate::shared::startup::UiLanguage::Ja)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+    use shellboy_protocol::shell_reply::ShellWait;
+    use shellboy_tui::live_work_model::{LiveWorkTarget, WaitInfo, age, label, prepare_in};
+    use std::time::Duration;
 
     fn shell(id: &str, run: &str, started_at: &str) -> RunningShell {
         RunningShell {

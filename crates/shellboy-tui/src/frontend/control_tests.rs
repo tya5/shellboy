@@ -661,7 +661,7 @@ async fn running_composes_typed_wait_targets_without_the_shell_bundle() {
             .await
             .unwrap();
         assert_eq!(thread_batches.load(Ordering::Relaxed), 1);
-        super::live_work::prepare_in(raw, Ja)
+        shellboy_tui::live_work_model::prepare_in(raw, Ja)
     };
     let snapshot = read().await;
     let localized = shellboy_tui::display_header::title_fallback(

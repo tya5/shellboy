@@ -185,7 +185,7 @@ pub(super) fn prepare_native(
     let observed_at = Instant::now();
     let now = chrono::Utc::now();
     let age = |value: Option<&str>| {
-        super::live_work::age(value, now).map(|elapsed_base| WatchAge {
+        shellboy_tui::live_work_model::age(value, now).map(|elapsed_base| WatchAge {
             elapsed_base,
             observed_at,
             origin: WatchAgeOrigin::SavedTransition,
@@ -239,7 +239,7 @@ pub(super) fn prepare_native(
                     execution_id: s.execution_id.clone(),
                     turn_id: s.turn_id.clone(),
                 },
-                label: super::live_work::label(
+                label: shellboy_tui::live_work_model::label(
                     s.command_excerpt.as_deref(),
                     if s.command_excerpt_truncated {
                         local!(
@@ -256,9 +256,12 @@ pub(super) fn prepare_native(
                     },
                 ),
                 state: s.state.clone(),
-                elapsed_base: super::live_work::age(s.started_at.as_deref(), now),
+                elapsed_base: shellboy_tui::live_work_model::age(s.started_at.as_deref(), now),
                 started_at: s.started_at.clone(),
-                output_age_base: super::live_work::age(s.last_output_at.as_deref(), now),
+                output_age_base: shellboy_tui::live_work_model::age(
+                    s.last_output_at.as_deref(),
+                    now,
+                ),
                 last_output_at: s.last_output_at.clone(),
                 wait_info: None,
             })
