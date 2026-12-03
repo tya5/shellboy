@@ -167,36 +167,6 @@ pub(crate) fn selected_owner(control: &Control) -> SelectedOwner<'_> {
     SelectedOwner::new(compose_data_dir(control), &control.store.instance_id)
 }
 
-async fn checked_storage<T>(control: &Control, result: Result<T, ApiError>) -> Result<T, ApiError> {
-    if result
-        .as_ref()
-        .err()
-        .is_some_and(|error| error.is_storage_failure())
-    {
-        control.fail_storage().await;
-    }
-    result
-}
-
-pub async fn copy_source(
-    control: &Control,
-    node_id: String,
-    code_block: Option<usize>,
-) -> Result<String, ApiError> {
-    checked_storage(
-        control,
-        crate::frontend::copying::text(
-            control.store.config.ui.language,
-            &selected_owner(control),
-            node_id,
-            code_block,
-            None,
-        )
-        .await,
-    )
-    .await
-}
-
 pub(crate) fn detect_palette(
     choice: shellboy_protocol::startup::PaletteMode,
 ) -> shellboy_tui::theme::Palette {

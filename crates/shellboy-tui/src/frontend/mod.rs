@@ -4,6 +4,7 @@ use crate::protocol::ApiError;
 use crate::shared::content_filter::ContentFilterFacts;
 use shellboy_tui::action_channel::ActionStream;
 use shellboy_tui::admission;
+use shellboy_tui::history_items::ItemKey;
 use shellboy_tui::history_node::UiNode;
 use shellboy_tui::management_state::ManagementContext;
 use shellboy_tui::thread_patch::ThreadDisplayTime;
@@ -18,7 +19,6 @@ use shellboy_tui::{
 };
 mod program_status;
 use crate::shared::draft::{DraftSnapshot, UiAttachment, ViewAnchor};
-pub use crate::tui_host::copy_source;
 #[cfg(test)]
 use crate::{control::Control, tui_host::selected_owner};
 use admission::{spawn_read, spawn_work};
@@ -97,7 +97,6 @@ use crate::{
     config::CopyBackend,
     diagnostics::{DiagnosticIds, Diagnostics, MessageSendStage, MessageSendTrace},
     protocol::*,
-    ui::*,
 };
 use serde_json::Value;
 use shellboy_protocol::history_reply::HistoryBody;

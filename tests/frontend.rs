@@ -1249,7 +1249,7 @@ async fn structured_history_pages_details_url_copy_and_wait_cancel_keep_original
     send.send(UiAction::LoadToolPreview {
         thread_id: "source".into(),
         generation: 3,
-        key: shellboy::ui::ItemKey::Tool {
+        key: shellboy_tui::history_items::ItemKey::Tool {
             group_id: "saved-group".into(),
             call_id: "stream-call".into(),
         },
@@ -1274,7 +1274,7 @@ async fn structured_history_pages_details_url_copy_and_wait_cancel_keep_original
             assert_eq!(generation, 3);
             assert_eq!(
                 key,
-                shellboy::ui::ItemKey::Tool {
+                shellboy_tui::history_items::ItemKey::Tool {
                     group_id: "saved-group".into(),
                     call_id: "stream-call".into()
                 }
@@ -1657,7 +1657,7 @@ async fn structured_history_pages_details_url_copy_and_wait_cancel_keep_original
     send.send(UiAction::LoadToolPreview {
         thread_id: "source".into(),
         generation: 3,
-        key: shellboy::ui::ItemKey::Tool {
+        key: shellboy_tui::history_items::ItemKey::Tool {
             group_id: "saved-group".into(),
             call_id: "stream-call".into(),
         },
@@ -2849,13 +2849,13 @@ async fn external_input_copy_keeps_only_canonical_body_and_code_not_sender_metad
     let server = shellboy::ipc::LocalServer::bind(&owner, rpc).await.unwrap();
     let dispatcher = tokio::spawn(control.clone().serve(requests));
     assert_eq!(
-        frontend::copy_source(&control, "external-copy".into(), None)
+        shellboy::tui_client::copy_source(&control, "external-copy".into(), None)
             .await
             .unwrap(),
         body
     );
     assert_eq!(
-        frontend::copy_source(&control, "external-copy".into(), Some(0))
+        shellboy::tui_client::copy_source(&control, "external-copy".into(), Some(0))
             .await
             .unwrap(),
         "let answer = 42;\n"

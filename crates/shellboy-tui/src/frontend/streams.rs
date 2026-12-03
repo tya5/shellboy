@@ -10,9 +10,8 @@ use shellboy_tui::history_node::UiNode;
 #[cfg(test)]
 use shellboy_tui::presentation::{BlockKind, OutputStream, PresentationBlock, PresentationField};
 
-use shellboy_tui::selected_preview::PreviewPage;
 #[cfg(test)]
-use shellboy_tui::selected_preview::normalize_page;
+use shellboy_tui::selected_preview::{PreviewPage, normalize_page};
 
 #[cfg(test)]
 pub(super) async fn execution_preview(
