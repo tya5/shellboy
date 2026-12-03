@@ -6,7 +6,7 @@ use shellboy_protocol::history_reply::HistoryWindowObservation;
 #[cfg(test)]
 use shellboy_tui::ui_update::UiUpdate;
 mod list;
-use crate::shared::startup::UiLanguage;
+use shellboy_protocol::startup::UiLanguage;
 #[cfg(test)]
 use shellboy_tui::presentation::{EventClass, PresentationKind};
 #[cfg(test)]
@@ -304,7 +304,7 @@ mod tests {
                 message,
                 shellboy_tui::presentation::messages::Message::Text(expected)
             );
-            let english = message.render(crate::shared::startup::UiLanguage::En);
+            let english = message.render(shellboy_protocol::startup::UiLanguage::En);
             assert!(english.is_ascii(), "{english}");
             assert!(english.contains("/received list"));
             assert_eq!(node.text, "RAW_RESPONSE");

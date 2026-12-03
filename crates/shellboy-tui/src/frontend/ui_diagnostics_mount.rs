@@ -1,4 +1,4 @@
-use crate::shared::startup::UiLanguage;
+use shellboy_protocol::startup::UiLanguage;
 use shellboy_tui::i18n;
 use shellboy_tui::ui_diagnostics::*;
 use shellboy_tui::ui_update::UiUpdate;

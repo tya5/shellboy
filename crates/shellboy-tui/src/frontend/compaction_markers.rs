@@ -7,10 +7,10 @@ use shellboy_tui::presentation::messages::Message;
 mod tests {
     use super::*;
     use crate::history::window_facts::compactions::facts;
-    use crate::shared::startup::UiLanguage;
     use rusqlite::Connection;
     use rusqlite::params;
     use serde_json::{Value, json};
+    use shellboy_protocol::startup::UiLanguage;
 
     fn node(db: &Connection, id: &str, kind: &str, at: &str, payload: Value) {
         db.execute(

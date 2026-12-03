@@ -130,7 +130,7 @@ pub(super) fn prepare(raw: RawObservation, read_sequence: u64, generation: u64) 
 pub(super) async fn observe_native(
     owner: &crate::tui_host::SelectedOwner<'_>,
     ticket: &Ticket,
-    language: crate::shared::startup::UiLanguage,
+    language: shellboy_protocol::startup::UiLanguage,
 ) -> Result<(Observation, u64), ApiError> {
     let native = shellboy_tui::selected_browser::Browser::from_owner(*owner);
     let patch = if ticket.ids.is_empty() {

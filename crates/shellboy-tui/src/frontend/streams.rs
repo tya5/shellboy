@@ -336,7 +336,7 @@ mod tests {
         crate::tui_runner::window_facts::apply_saved(
             control,
             nodes,
-            crate::shared::startup::UiLanguage::Ja,
+            shellboy_protocol::startup::UiLanguage::Ja,
         )
         .await?;
         seal_nodes(nodes).await
@@ -469,7 +469,7 @@ mod tests {
         crate::tui_runner::window_facts::apply_saved(
             &control,
             &mut nodes,
-            crate::shared::startup::UiLanguage::Ja,
+            shellboy_protocol::startup::UiLanguage::Ja,
         )
         .await
         .unwrap();

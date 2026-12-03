@@ -12,26 +12,6 @@ use std::path::Path;
 
 pub(crate) type SelectedOwner<'a> = shellboy_tui::selected_history::Owner<'a, Native>;
 
-pub(crate) async fn wait_events(
-    data_dir: &Path,
-    instance: &str,
-    after: Option<String>,
-    more: bool,
-) -> Result<shellboy_protocol::event_reply::EventsWaitResult, ApiError> {
-    shellboy_tui::selected_events::wait::<Native>(data_dir, instance, after, more).await
-}
-
-pub(crate) async fn wait_scoped_events(
-    data_dir: &Path,
-    instance: &str,
-    after: Option<String>,
-    more: bool,
-    thread: Option<String>,
-) -> Result<shellboy_protocol::event_reply::EventsWaitResult, ApiError> {
-    shellboy_tui::selected_events::wait_scoped::<Native>(data_dir, instance, after, more, thread)
-        .await
-}
-
 impl Host for Native {
     type ClientOperation = crate::client_operation::ClientOperation;
     type ContentFilterFacts = crate::shared::content_filter::ContentFilterFacts;

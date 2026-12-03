@@ -37,7 +37,7 @@ fn distinct<'a>(ids: impl Iterator<Item = &'a String>) -> Vec<String> {
 pub(super) async fn read_native(
     owner: &crate::tui_host::SelectedOwner<'_>,
     rows: &[ThreadSummary],
-    language: crate::shared::startup::UiLanguage,
+    language: shellboy_protocol::startup::UiLanguage,
 ) -> WatchFacts {
     let parent_ids = distinct(rows.iter().filter_map(|row| row.parent_thread_id.as_ref()));
     let runs = distinct(rows.iter().filter_map(|row| {
@@ -174,7 +174,7 @@ pub(super) async fn read_native(
 pub(super) fn prepare_native(
     row: &shellboy_protocol::thread_reply::ThreadSummary,
     evidence: &WatchFacts,
-    language: crate::shared::startup::UiLanguage,
+    language: shellboy_protocol::startup::UiLanguage,
 ) -> PreparedWatchDetail {
     use shellboy_protocol::activity::ActivityPhase;
     use shellboy_tui::i18n::local;
@@ -298,8 +298,8 @@ pub(super) fn prepare_native(
         saved_turn
             .and_then(|t| t.recovery_error.as_ref())
             .map(|error| match language {
-                crate::shared::startup::UiLanguage::Ja => crate::config_setup::tui_error(error),
-                crate::shared::startup::UiLanguage::En => error.message.clone(),
+                shellboy_protocol::startup::UiLanguage::Ja => crate::config_setup::tui_error(error),
+                shellboy_protocol::startup::UiLanguage::En => error.message.clone(),
             })
     };
     let refused_readers = [
