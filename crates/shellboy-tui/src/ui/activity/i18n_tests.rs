@@ -48,22 +48,12 @@ fn retry_display_keeps_billing_consequence_before_optional_counts_and_preserves_
             partial_response_discarded: partial,
         };
         let before = retry.clone();
-        assert!(
-            retry
-                .label_localized(UiLanguage::En)
-                .starts_with("Re-sending may be billed twice")
-        );
-        assert!(retry.label_localized(UiLanguage::En).contains("1/3 in 2s"));
-        assert!(
-            retry
-                .label_localized(UiLanguage::Ja)
-                .starts_with("再送は重複課金の可能性")
-        );
-        assert!(retry.label_localized(UiLanguage::Ja).contains("2秒待機"));
+        assert!(retry_label(&retry, UiLanguage::En).starts_with("Re-sending may be billed twice"));
+        assert!(retry_label(&retry, UiLanguage::En).contains("1/3 in 2s"));
+        assert!(retry_label(&retry, UiLanguage::Ja).starts_with("再送は重複課金の可能性"));
+        assert!(retry_label(&retry, UiLanguage::Ja).contains("2秒待機"));
         assert_eq!(
-            retry
-                .label_localized(UiLanguage::En)
-                .contains("Partial response saved"),
+            retry_label(&retry, UiLanguage::En).contains("Partial response saved"),
             partial
         );
         assert_eq!(retry, before);

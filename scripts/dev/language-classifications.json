@@ -4359,41 +4359,6 @@
     "reason": "Japanese is the intentional TUI operation-catalogue source, not model input. Labels and meanings render through crates/shellboy-tui/src/ui/operations.rs::catalogue_label/catalogue_meaning -> crates/shellboy-tui/src/ui/operations/metadata.rs::text_for; field labels/help use text_for with field_label_for/field_help_for; global options use global_argument_text. The owner decision and consumer audit are recorded in docs/development/decisions.md.",
     "source_tokens_sha256": "e96138eb0427277c4852e2cd62c3f9282fc122ff217c011876be30e374325b35"
   },
-  "crates/shellboy-tui/src/ui/activity.rs:32c52d0b16cae6db:1": {
-    "category": "a",
-    "reason": "FooterText::Observed is the Japanese rendering of a UI-only status label; FooterText::localized(UiLanguage::En) supplies \"Observed \". Timing tests assert the Japanese legacy text and the English projection.",
-    "source_tokens_sha256": "b72cc29a4e4594b5949fb985e66d14d369f510e73fc959b18e7f9caf186262fb"
-  },
-  "crates/shellboy-tui/src/ui/activity.rs:4a171d5ec3d217ca:1": {
-    "category": "a",
-    "reason": "FooterText::UnknownAge is a generated UI status label; FooterText::localized(UiLanguage::En) supplies \"Elapsed time unavailable\". phase_time_note_localized selects it by UI language; persisted timestamps are not changed.",
-    "source_tokens_sha256": "ec0cfd8edc501943954716d85b2ada50229052ceb1e67d9d28b8e56dd03ad073"
-  },
-  "crates/shellboy-tui/src/ui/activity.rs:cfe0839bf60e7117:1": {
-    "category": "a",
-    "reason": "FooterText::UsageLimit is a generated UI label; FooterText::localized(UiLanguage::En) supplies \"Usage limit\". RecoverySnapshot::limit_summary_localized selects this by language and formats saved reset facts without rewriting them.",
-    "source_tokens_sha256": "1572f824fe8412f5e586c61ba130d85bb363d7b6a0a58f572046c4365461599d"
-  },
-  "crates/shellboy-tui/src/ui/activity.rs:bb0524ec3b5a1bd1:1": {
-    "category": "a",
-    "reason": "FooterText::RateLimit is a generated UI label; FooterText::localized(UiLanguage::En) supplies \"Rate limit\". RecoverySnapshot::limit_summary_localized selects this by language and preserves the saved reset facts.",
-    "source_tokens_sha256": "cc8b0be387b7295a7be2a39633671ab9d3a93db48269a2e19202db0b0c435897"
-  },
-  "crates/shellboy-tui/src/ui/activity.rs:73ce111205a015c4:1": {
-    "category": "a",
-    "reason": "FooterText::RecoveryActions is generated UI guidance; FooterText::localized(UiLanguage::En) supplies English retry/switch guidance. It is not provider content or a persisted value.",
-    "source_tokens_sha256": "1eb5471d3f8befd23094c452d5be92016f59d8e9324911e7dec911625782d7e6"
-  },
-  "crates/shellboy-tui/src/ui/activity.rs:ead7b657f2117d7e:1": {
-    "category": "a",
-    "reason": "Japanese window suffix used only by the legacy Japanese RecoverySnapshot::limit_summary; the selected-language path limit_summary_localized renders the same saved duration as an English \"{n}-minute window\". The legacy API remains Japanese-compatible.",
-    "source_tokens_sha256": "cd088f9262885de16e40d598c7d78b53ad46c2bf082bd0f3a716d1456f858f10"
-  },
-  "crates/shellboy-tui/src/ui/activity.rs:2580e1f7e13cf307:1": {
-    "category": "a",
-    "reason": "ASCII separator variant paired with the legacy Japanese minute-window suffix; both are selected by terminal width in the Japanese-compatible helper. The UI-language-specific English helper emits \"{n}-minute window\". No saved limit value is localized or rewritten.",
-    "source_tokens_sha256": "5b0ebbcf2eb9db115338922c7ddbc65c8b2646ae41a2f19a87d42a3e1729a458"
-  },
   "crates/shellboy-protocol/src/activity.rs:73e57aaae698a78b:1": {
     "category": "a",
     "reason": "Japanese status/display label in ActivityPhase::column_label or ActivityPhase::label; each same enum variant has an explicit English counterpart in column_label_for or label_for. Reviewed consumers are UI activity, live-work, threads, watch and presentation renderers; serialized values remain the phase enum, and labels are not model input.",
@@ -6981,5 +6946,40 @@
     "category": "a",
     "reason": "Reviewed UI field rendering: Japanese label is retained for Ja; English uses the catalogue translation of history.read FieldId::Display through metadata_id. Command field values are unchanged. Re-reviewed for #311 unit 4d slice 4: F8 inspections show the owner's command result; surrounding code changed, literals stay UI-side with unchanged language projection.",
     "source_tokens_sha256": "07c40551bea1c18f56f317ea0335bf6d5282c1a6c3912d6263e54f3b7b698de0"
+  },
+  "crates/shellboy-tui/src/activity_model.rs:32c52d0b16cae6db:1": {
+    "category": "a",
+    "reason": "FooterText::Observed is the Japanese rendering of a UI-only status label; FooterText::localized(UiLanguage::En) supplies \"Observed \". Timing tests assert the Japanese legacy text and the English projection.",
+    "source_tokens_sha256": "b72cc29a4e4594b5949fb985e66d14d369f510e73fc959b18e7f9caf186262fb"
+  },
+  "crates/shellboy-tui/src/activity_model.rs:4a171d5ec3d217ca:1": {
+    "category": "a",
+    "reason": "FooterText::UnknownAge is a generated UI status label; FooterText::localized(UiLanguage::En) supplies \"Elapsed time unavailable\". phase_time_note_localized selects it by UI language; persisted timestamps are not changed.",
+    "source_tokens_sha256": "ec0cfd8edc501943954716d85b2ada50229052ceb1e67d9d28b8e56dd03ad073"
+  },
+  "crates/shellboy-tui/src/activity_model.rs:cfe0839bf60e7117:1": {
+    "category": "a",
+    "reason": "FooterText::UsageLimit is a generated UI label; FooterText::localized(UiLanguage::En) supplies \"Usage limit\". RecoverySnapshot::limit_summary_localized selects this by language and formats saved reset facts without rewriting them.",
+    "source_tokens_sha256": "1572f824fe8412f5e586c61ba130d85bb363d7b6a0a58f572046c4365461599d"
+  },
+  "crates/shellboy-tui/src/activity_model.rs:bb0524ec3b5a1bd1:1": {
+    "category": "a",
+    "reason": "FooterText::RateLimit is a generated UI label; FooterText::localized(UiLanguage::En) supplies \"Rate limit\". RecoverySnapshot::limit_summary_localized selects this by language and preserves the saved reset facts.",
+    "source_tokens_sha256": "cc8b0be387b7295a7be2a39633671ab9d3a93db48269a2e19202db0b0c435897"
+  },
+  "crates/shellboy-tui/src/activity_model.rs:73ce111205a015c4:1": {
+    "category": "a",
+    "reason": "FooterText::RecoveryActions is generated UI guidance; FooterText::localized(UiLanguage::En) supplies English retry/switch guidance. It is not provider content or a persisted value.",
+    "source_tokens_sha256": "1eb5471d3f8befd23094c452d5be92016f59d8e9324911e7dec911625782d7e6"
+  },
+  "crates/shellboy-tui/src/activity_model.rs:ead7b657f2117d7e:1": {
+    "category": "a",
+    "reason": "Japanese window suffix used only by the legacy Japanese RecoverySnapshot::limit_summary; the selected-language path limit_summary_localized renders the same saved duration as an English \"{n}-minute window\". The legacy API remains Japanese-compatible.",
+    "source_tokens_sha256": "cd088f9262885de16e40d598c7d78b53ad46c2bf082bd0f3a716d1456f858f10"
+  },
+  "crates/shellboy-tui/src/activity_model.rs:2580e1f7e13cf307:1": {
+    "category": "a",
+    "reason": "ASCII separator variant paired with the legacy Japanese minute-window suffix; both are selected by terminal width in the Japanese-compatible helper. The UI-language-specific English helper emits \"{n}-minute window\". No saved limit value is localized or rewritten.",
+    "source_tokens_sha256": "5b0ebbcf2eb9db115338922c7ddbc65c8b2646ae41a2f19a87d42a3e1729a458"
   }
 }

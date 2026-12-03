@@ -641,11 +641,7 @@ record!(DraftView {
     anchor: crate::shared::draft::ViewAnchor,
     follow_tail: bool
 });
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum DraftAnchorRefusal {
-    CursorExpired,
-}
+pub use shellboy_protocol::draft::DraftAnchorRefusal;
 record!(DraftSaveResult {
     accepted: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
