@@ -1,11 +1,12 @@
 //! Display facts and a local animation clock. No lifecycle writes, I/O or tasks.
-mod timing;
+#[cfg(test)]
+#[path = "activity/timing_mount.rs"]
+mod timing_mount;
 use crate::shared::startup::UiLanguage;
+use shellboy_tui::activity_clock::PhaseClock;
 use shellboy_tui::animation::phase_label;
 use shellboy_tui::presentation::messages::Message;
 use std::time::{Duration, Instant};
-use timing::PhaseClock;
-pub use timing::SavedTiming;
 
 mod wait;
 use shellboy_protocol::activity::ActivityPhase;
@@ -186,10 +187,7 @@ impl ActivityView {
         }
         let changed = self.snapshot.as_ref() != Some(&snapshot);
         self.snapshot = Some(snapshot);
-        let previous_clock = self.phase_clock.take();
-        self.phase_clock = PhaseClock::observe(self, previous_clock, at);
-        let previous_request = self.request_clock.take();
-        self.request_clock = PhaseClock::request(self, previous_request, at);
+        self.refresh_phase_clocks(at);
         changed
     }
     pub fn unavailable_at(&mut self, epoch: u64, at: Instant) -> bool {
@@ -297,11 +295,28 @@ impl ActivityView {
         let before = self.phase();
         let before_secondary = self.secondary_phase();
         self.received_attempt = Some(attempt.into());
-        let previous_clock = self.phase_clock.take();
-        self.phase_clock = PhaseClock::observe(self, previous_clock, at);
-        let previous_request = self.request_clock.take();
-        self.request_clock = PhaseClock::request(self, previous_request, at);
+        self.refresh_phase_clocks(at);
         was_visible || before != self.phase() || before_secondary != self.secondary_phase()
+    }
+
+    fn refresh_phase_clocks(&mut self, at: Instant) {
+        let phase = self.phase();
+        let receive = self.receive.as_ref().map(|r| (r.first_at, r.received));
+        let previous = self.phase_clock.take();
+        let request = self.request_clock.take();
+        let Some(snapshot) = &self.snapshot else {
+            return;
+        };
+        self.phase_clock = PhaseClock::for_phase(snapshot, receive, phase, previous, at);
+        if snapshot.phase == ActivityPhase::AwaitingModel {
+            let phase =
+                if snapshot.attempt_id.is_some() && self.received_attempt == snapshot.attempt_id {
+                    ActivityPhase::Receiving
+                } else {
+                    ActivityPhase::AwaitingModel
+                };
+            self.request_clock = PhaseClock::for_phase(snapshot, receive, phase, request, at);
+        }
     }
 
     #[cfg(test)]

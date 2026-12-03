@@ -1617,10 +1617,7 @@ mod context_bar_tests {
 #[cfg(test)]
 mod terminal_time_tests {
     use super::*;
-    use crate::{
-        config::Config,
-        ui::{activity::SavedTiming, view::ThreadView},
-    };
+    use crate::{config::Config, ui::view::ThreadView};
     use shellboy_protocol::activity::ActivityPhase;
     #[test]
     fn ended_footer_uses_saved_date_only_for_terminal_phases() {
@@ -1639,7 +1636,7 @@ mod terminal_time_tests {
                 > {
                     run_id: Some("saved".into()),
                     phase,
-                    timing: SavedTiming {
+                    timing: shellboy_tui::activity_model::SavedTiming {
                         ended_at: Some(at),
                         local_offset_seconds: 9 * 3600,
                         ..Default::default()
