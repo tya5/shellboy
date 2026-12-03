@@ -32,7 +32,9 @@ pub(crate) mod copying;
 use crate::thread_header as header;
 mod draft_saver;
 mod history_reader;
-use crate::tui_host::presentation_work;
+use crate::tui_host::{
+    compose_transport_error, management_request, presentation_work, unknown_compose_operation,
+};
 #[cfg(test)]
 mod input_history;
 use shellboy_tui::inspection_external;
@@ -185,42 +187,6 @@ async fn saved_projection(
 #[cfg(test)]
 async fn request(control: &Arc<Control>, command: Command) -> Result<Value, ApiError> {
     selected_owner(control).call(command).await
-}
-async fn management_request(
-    owner: crate::tui_host::SelectedOwner<'_>,
-    command: Command,
-    cancel: CancellationToken,
-) -> Result<Value, ApiError> {
-    let is_read_projection = !command.requires_receipt();
-    let closes_connection = is_read_projection || matches!(command, Command::Wait(_));
-    let response = tokio::select! { biased;
-        _ = cancel.cancelled(), if closes_connection => return Err(ApiError::new(ErrorCode::InvalidState, "Observation closed")),
-        response = crate::ipc::call_selected_operation(owner.data_dir, owner.instance, command, None) => response,
-    };
-    let response = match response {
-        Ok(response) => response,
-        Err(error) => return Ok(management::native_failure(error)),
-    };
-    let operation_id = response.operation_id;
-    let mut result = if response.ok {
-        response.result.unwrap_or(Value::Null)
-    } else {
-        if is_read_projection {
-            return Ok(
-                serde_json::json!({"error":response.error.unwrap_or_else(||ApiError::new(ErrorCode::IoFailed,"Operation failed without details"))}),
-            );
-        }
-        return Ok(
-            serde_json::json!({"request_operation_id":operation_id,"error":response.error.unwrap_or_else(|| ApiError::new(ErrorCode::IoFailed,"Operation failed without details"))}),
-        );
-    };
-    if !result.is_object() {
-        result = serde_json::json!({"items":result});
-    }
-    if !is_read_projection && let Value::Object(object) = &mut result {
-        object.insert("request_operation_id".into(), Value::String(operation_id));
-    }
-    Ok(result)
 }
 async fn management_update(
     sender: &(impl UpdateTarget<ApiError, ContentFilterFacts> + ?Sized),
@@ -741,10 +707,13 @@ pub(crate) async fn run_client(
     command_slots: Arc<Semaphore>,
     #[cfg(test)] startup: Option<receipt_delivery::Startup>,
 ) -> Result<(), ApiError> {
+    use crate::tui_terminal::Native;
+    use shellboy_tui::host::Host;
+
     let event_instance = &instance;
     let event_directory = &client_context.data_dir;
     let selected = crate::tui_host::SelectedOwner::new(event_directory, event_instance);
-    let language = config.ui.language;
+    let language = Native::language(&config);
     let mut selection = shellboy_tui::selection::Selection::default();
     let mut live_output = live_output::Observation::default();
     let mut control_tasks = JoinSet::new();
@@ -753,7 +722,8 @@ pub(crate) async fn run_client(
     let mut stream_retry: Option<Box<streaming::Prepared>> = None;
     let mut stream_next = tokio::time::Instant::now();
     let mut delivery_next = tokio::time::Instant::now();
-    let stream_period = Duration::from_secs_f64(1.0 / f64::from(config.ui.max_fps.clamp(1, 30)));
+    let stream_period =
+        Duration::from_secs_f64(1.0 / f64::from(Native::max_fps(&config).clamp(1, 30)));
     #[cfg(not(test))]
     let (mut pending, mut receipt_batch) = (
         HashMap::<String, shellboy_tui::queue_model::PendingReceipt>::new(),
@@ -809,7 +779,7 @@ pub(crate) async fn run_client(
     let mut tick = tokio::time::interval(Duration::from_millis(500));
     tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let mut status_session = program_status::Session::new();
-    let status_enabled = config.ui.program_status == crate::config::ProgramStatus::On;
+    let status_enabled = Native::program_status_forced(&config);
     let mut status_dirty = status_enabled;
     let mut status_ready = true;
     let mut status_inflight = false;
@@ -1185,7 +1155,7 @@ pub(crate) async fn run_client(
                     UiAction::CancelMessages {message_ids,target} => {
                         let Ok(permit)=command_slots.clone().try_acquire_owned() else {status(&updates,target.thread_id.clone(),i18n::local!(language, "取消キューが満杯です。未受付です", "The cancel queue is full. Request not accepted")).await;continue;};
                         let data_dir=event_directory.clone();let instance=event_instance.clone();let sender=updates.worker();
-                        let draft_bytes=config.limits.draft_bytes;
+                        let draft_bytes=Native::draft_bytes(&config);
                         spawn_work(&mut workers,permit,async move {message_queue::cancel(&crate::tui_host::SelectedOwner::new(&data_dir, &instance),language,draft_bytes,&sender,target,message_ids).await;});
                     }
                     UiAction::RestoreArchive {archive_id,target} => {
@@ -1221,7 +1191,7 @@ pub(crate) async fn run_client(
                         images.begin_send(&draft_id, &attachments);
                         let data_dir = event_directory.clone();
                         let instance = event_instance.clone();
-                        let draft_bytes = config.limits.draft_bytes;
+                        let draft_bytes = Native::draft_bytes(&config);
                         let sender = background_tx.clone();
                         send_workers.spawn(async move {
                             let trace_thread = thread_id.as_deref().map(str::to_owned);
@@ -1467,7 +1437,7 @@ pub(crate) async fn run_client(
                                 (identity, kind, previous)
                             });
                         let client_context = client_context.clone();
-                        let body_bytes = config.cache.body_bytes;
+                        let body_bytes = Native::body_cache_bytes(&config);
                         let sender = background_tx.clone();
                         let outcomes = updates.worker();
                         spawn_work(&mut workers, permit, async move {
@@ -1522,7 +1492,7 @@ pub(crate) async fn run_client(
                         let stop = matches!(command, Command::RunStop(_));
                         let work_status = management::work_status(&command);
                         management.dispatched(generation, management_state::Shown::of(&command, &title, &context, work_status));
-                        let body_bytes = config.cache.body_bytes;
+                        let body_bytes = Native::body_cache_bytes(&config);
                         let instance = event_instance.clone();
                         let sender = background_tx.clone();
                         let outcomes = updates.worker();
@@ -1593,7 +1563,7 @@ pub(crate) async fn run_client(
                             continue;
                         };
                         let generation = management.next_generation();
-                        let body_bytes = config.cache.body_bytes;
+                        let body_bytes = Native::body_cache_bytes(&config);
                         let data_dir = event_directory.clone();
                         let instance = event_instance.clone();
                         let sender = background_tx.clone();
@@ -1777,7 +1747,7 @@ pub(crate) async fn run_client(
                         images.begin_send(&draft_id, &attachments);
                         let data_dir = event_directory.clone();
                         let instance = event_instance.clone();
-                        let draft_bytes = config.limits.draft_bytes;
+                        let draft_bytes = Native::draft_bytes(&config);
                         let sender = background_tx.clone();
                         send_workers.spawn(async move {
                             let trace_thread = Some(source_thread_id.clone());
@@ -1916,7 +1886,7 @@ pub(crate) async fn run_client(
                         let generation=if output {management.next_generation()}else{0};
                         let selected=selection.active_thread.clone();let results=background_tx.clone();let outcomes=updates.worker();
                         let data_dir=client_context.data_dir.clone();let instance=event_instance.clone();
-                        let body_bytes=config.cache.body_bytes;
+                        let body_bytes=Native::body_cache_bytes(&config);
                         spawn_work(&mut workers,permit,async move {
                             let response=shellboy_tui::watch_action::execute(&crate::tui_host::SelectedOwner::new(&data_dir, &instance),target).await;
                             if output {
@@ -2513,7 +2483,7 @@ pub(crate) async fn run_client(
                             continue;
                         };
                         let generation = management.next_generation();
-                        let body_bytes = config.cache.body_bytes;
+                        let body_bytes = Native::body_cache_bytes(&config);
                         let instance = event_instance.clone();
                         let sender = background_tx.clone();
                         let follow_updates = updates.worker();
@@ -3178,7 +3148,7 @@ pub(crate) async fn run_client(
                         if management.wants_refresh(&page, resync) {
                             // The shown F8 result is read again with the command that made it.
                             match command_slots.clone().try_acquire_owned() {
-                                Ok(permit) => dispatch_shown_refresh(&mut management, &mut workers, permit, crate::tui_host::SelectedOwner::new(event_directory, event_instance), &background_tx, config.cache.body_bytes, language),
+                                Ok(permit) => dispatch_shown_refresh(&mut management, &mut workers, permit, crate::tui_host::SelectedOwner::new(event_directory, event_instance), &background_tx, Native::body_cache_bytes(&config), language),
                                 Err(_) => {
                                     management.defer_refresh();
                                     #[cfg(test)]
@@ -3198,7 +3168,7 @@ pub(crate) async fn run_client(
                                 update(&updates, UiUpdate::LiveWorkObserved {thread_id, generation, revision, markers}).await;
                             }
                         }
-                        if config.ui.bell {
+                        if Native::bell_enabled(&config) {
                             for _ in &page.recovery_transitions {
                                 update(&updates, UiUpdate::RecoveryBell).await;
                             }
@@ -3324,7 +3294,7 @@ pub(crate) async fn run_client(
                 if management.refresh_ready()
                     && let Ok(permit) = command_slots.clone().try_acquire_owned()
                 {
-                    dispatch_shown_refresh(&mut management, &mut workers, permit, crate::tui_host::SelectedOwner::new(event_directory, event_instance), &background_tx, config.cache.body_bytes, language);
+                    dispatch_shown_refresh(&mut management, &mut workers, permit, crate::tui_host::SelectedOwner::new(event_directory, event_instance), &background_tx, Native::body_cache_bytes(&config), language);
                 }
             },
             _=send_workers.join_next(),if !send_workers.is_empty()=> {},
@@ -3458,28 +3428,6 @@ async fn wait_for_shutdown_updates_localized<F: Future<Output = Result<(), ApiEr
             ApiError::new(ErrorCode::InvalidState, message)
                 .details(serde_json::json!({"forced_shutdown": true}))
         })?
-}
-
-fn unknown_compose_operation(error: &ApiError) -> Option<&str> {
-    let details = error.details.as_ref()?;
-    if details["request_may_have_been_applied"].as_bool() != Some(true)
-        || details["next_operation"]["command"].as_str() != Some("operation.get")
-    {
-        return None;
-    }
-    details["operation_id"].as_str()
-}
-
-fn compose_transport_error(error: &ApiError) -> bool {
-    error
-        .details
-        .as_ref()
-        .and_then(|details| details["request_may_have_been_applied"].as_bool())
-        == Some(true)
-        || matches!(
-            error.code,
-            ErrorCode::AppNotRunning | ErrorCode::ProtocolMismatch
-        )
 }
 
 fn compose_disconnected_message(error: &ApiError) -> String {
@@ -3641,7 +3589,7 @@ async fn submit_announced(
             let _ = announce.send(id.to_owned());
         }
     };
-    let dispatch = crate::ipc::call_selected(data, instance, command, None, Some(&mut report_id));
+    let dispatch = crate::tui_host::submit_announced(data, instance, command, &mut report_id);
     tokio::pin!(dispatch);
     let mut complete = None;
     let id = tokio::select! { biased;
@@ -3680,16 +3628,10 @@ async fn submit_announced(
     } else {
         None
     };
-    let response = match complete {
+    let result = match complete {
         Some(result) => result,
         None => dispatch.await,
     };
-    let result = response.and_then(|reply| {
-        if let Some(error) = reply.error {
-            return Err(error);
-        }
-        reply.result.ok_or_else(crate::tui_host::invalid_response)
-    });
     if let Some(trace) = trace {
         trace_send(
             diagnostics,

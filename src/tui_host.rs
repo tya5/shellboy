@@ -5,6 +5,7 @@ use crate::{
     tui_terminal::Native,
 };
 use serde::de::DeserializeOwned;
+use serde_json::Value;
 use shellboy_tui::host::{ConfigSlashAction, Host, ModelDefaults};
 use shellboy_tui::operation_kind::{Context, FieldSeed, OpKind};
 use std::path::Path;
@@ -446,6 +447,89 @@ pub(crate) async fn compose_call<T: serde::de::DeserializeOwned>(
     }
     let invalid = || ApiError::new(ErrorCode::ProtocolMismatch, "Invalid compose response");
     serde_json::from_value(reply.result.ok_or_else(invalid)?).map_err(|_| invalid())
+}
+
+pub(crate) async fn management_request(
+    owner: SelectedOwner<'_>,
+    command: Command,
+    cancel: tokio_util::sync::CancellationToken,
+) -> Result<Value, ApiError> {
+    use crate::protocol::CommandPolicy;
+    let is_read_projection = !command.requires_receipt();
+    let closes_connection = is_read_projection || matches!(command, Command::Wait(_));
+    let response = tokio::select! { biased;
+        _ = cancel.cancelled(), if closes_connection => return Err(ApiError::new(ErrorCode::InvalidState, "Observation closed")),
+        response = crate::ipc::call_selected_operation(owner.data_dir, owner.instance, command, None) => response,
+    };
+    let response = match response {
+        Ok(response) => response,
+        Err(error) => return Ok(management_native_failure(error)),
+    };
+    let operation_id = response.operation_id;
+    let mut result = if response.ok {
+        response.result.unwrap_or(Value::Null)
+    } else {
+        if is_read_projection {
+            return Ok(
+                serde_json::json!({"error":response.error.unwrap_or_else(||ApiError::new(ErrorCode::IoFailed,"Operation failed without details"))}),
+            );
+        }
+        return Ok(
+            serde_json::json!({"request_operation_id":operation_id,"error":response.error.unwrap_or_else(|| ApiError::new(ErrorCode::IoFailed,"Operation failed without details"))}),
+        );
+    };
+    if !result.is_object() {
+        result = serde_json::json!({"items":result});
+    }
+    if !is_read_projection && let Value::Object(object) = &mut result {
+        object.insert("request_operation_id".into(), Value::String(operation_id));
+    }
+    Ok(result)
+}
+pub(crate) fn management_native_failure(error: ApiError) -> Value {
+    match error
+        .details
+        .as_ref()
+        .and_then(|details| details.get("operation_id"))
+    {
+        Some(id) => serde_json::json!({"request_operation_id":id,"error":error}),
+        None => serde_json::json!({"error":error}),
+    }
+}
+
+pub(crate) fn unknown_compose_operation(error: &ApiError) -> Option<&str> {
+    let details = error.details.as_ref()?;
+    if details["request_may_have_been_applied"].as_bool() != Some(true)
+        || details["next_operation"]["command"].as_str() != Some("operation.get")
+    {
+        return None;
+    }
+    details["operation_id"].as_str()
+}
+
+pub(crate) fn compose_transport_error(error: &ApiError) -> bool {
+    error
+        .details
+        .as_ref()
+        .and_then(|details| details["request_may_have_been_applied"].as_bool())
+        == Some(true)
+        || matches!(
+            error.code,
+            ErrorCode::AppNotRunning | ErrorCode::ProtocolMismatch
+        )
+}
+
+pub(crate) async fn submit_announced(
+    data: &Path,
+    instance: &str,
+    command: Command,
+    announce: &mut (dyn FnMut(&str) + Send),
+) -> Result<Value, ApiError> {
+    let reply = crate::ipc::call_selected(data, instance, command, None, Some(announce)).await?;
+    if let Some(error) = reply.error {
+        return Err(error);
+    }
+    reply.result.ok_or_else(invalid_response)
 }
 
 pub(crate) fn invalid_response() -> ApiError {
