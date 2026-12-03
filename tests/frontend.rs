@@ -1315,7 +1315,7 @@ async fn structured_history_pages_details_url_copy_and_wait_cancel_keep_original
     let full_url = "https://example.invalid/raw?long=one&keep=two#full".to_owned();
     send.send(UiAction::CopyText {
         text: full_url.clone(),
-        scope: shellboy::ui::CopyScope::Value,
+        scope: shellboy_tui::ui_diagnostics::CopyScope::Value,
     })
     .await
     .unwrap();
@@ -1616,7 +1616,7 @@ async fn structured_history_pages_details_url_copy_and_wait_cancel_keep_original
         "https://example.invalid/very/long/path?first=日本語&second=value#full-fragment".to_owned();
     send.send(UiAction::CopyText {
         text: url.clone(),
-        scope: shellboy::ui::CopyScope::Value,
+        scope: shellboy_tui::ui_diagnostics::CopyScope::Value,
     })
     .await
     .unwrap();

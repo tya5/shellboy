@@ -4,6 +4,7 @@ use crate::protocol::ApiError;
 use crate::shared::content_filter::ContentFilterFacts;
 use shellboy_tui::admission;
 use shellboy_tui::ui_action::UiAction;
+use shellboy_tui::ui_diagnostics::CopyScope;
 use shellboy_tui::ui_update::UiUpdate;
 mod program_status;
 use crate::shared::draft::{DraftSnapshot, UiAttachment, ViewAnchor};

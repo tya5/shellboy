@@ -1,8 +1,9 @@
 //! Bounded canonical copy preparation in existing read/presentation workers.
 use super::*;
 use crate::shared::startup::UiLanguage;
-use crate::ui::{CopyBlock, CopyOffer, i18n::local};
+use crate::ui::i18n::local;
 use shellboy_tui::copy_presentation::BLOCKS;
+use shellboy_tui::copy_presentation::{CopyBlock, CopyOffer};
 const SOURCE_BYTES: usize = 1024 * 1024;
 const SOURCE_PAGES: usize = 64;
 
