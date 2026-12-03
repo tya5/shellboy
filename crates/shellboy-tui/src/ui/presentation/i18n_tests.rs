@@ -187,7 +187,7 @@ fn test_recovery_lines(
     width: u16,
     height: u16,
 ) -> Vec<Line<'static>> {
-    recovery_lines(
+    recovery_lines::<TestHost>(
         snapshot,
         &RecoveryActions::new(true, false, language),
         language,
