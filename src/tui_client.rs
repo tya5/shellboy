@@ -3,15 +3,12 @@ use crate::{
     attachments::clipboard::{ClipboardAdapter, ClipboardPixels, CopyOutcome},
     config::CopyBackend,
     diagnostics::Diagnostics,
-    frontend::{
-        COMMAND_CAPACITY, ClipboardBackend, ClipboardFuture, run_client,
-        update_delivery::BufferedUpdates,
-    },
+    frontend::{COMMAND_CAPACITY, ClipboardBackend, ClipboardFuture, run_client},
     protocol::ApiError,
     shared::content_filter::ContentFilterFacts,
     tui_client_operations as client_operations,
 };
-use shellboy_tui::ui_update::UiUpdate;
+use shellboy_tui::{ui_update::UiUpdate, update_delivery::BufferedUpdates};
 use std::{
     path::PathBuf,
     sync::{Arc, mpsc::SyncSender},
