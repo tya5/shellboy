@@ -2263,3 +2263,123 @@ mod paired_message_tests {
         }
     }
 }
+
+#[test]
+fn all_operation_ui_labels_use_width_invariant_symbols_without_changing_cli_labels() {
+    use shellboy_tui::text_width::UnicodeWidthStr;
+    for &kind in OpKind::ALL {
+        shellboy_tui::text_width::set_terminal_width(Some(1));
+        let narrow_label = label(kind);
+        let narrow = narrow_label.as_str().width();
+        shellboy_tui::text_width::set_terminal_width(Some(2));
+        let wide_label = label(kind);
+        let wide = wide_label.as_str().width_cjk();
+        assert_eq!(narrow, wide, "{}", narrow_label);
+        assert_eq!(narrow_label.replace(" · ", " | "), wide_label);
+    }
+    shellboy_tui::text_width::clear_terminal_width();
+    assert_eq!(label(OpKind::ThreadGet), "会話 | 詳細");
+    assert_eq!(operation_for(OpKind::ThreadGet).label(), "会話 · 詳細");
+}
+
+#[test]
+fn human_terms_do_not_replace_cli_operation_identity() {
+    for (kind, expected_label, wire) in [
+        (OpKind::ThreadGet, "会話 | 詳細", "thread.get"),
+        (OpKind::UsageGet, "使用量 | 合計", "usage.get"),
+        (OpKind::RunGet, "作業 | 詳細", "run.get"),
+        (OpKind::TurnGet, "応答処理 | 詳細", "turn.get"),
+    ] {
+        assert_eq!(label(kind), expected_label);
+        assert_eq!(wire_name(kind), wire);
+    }
+}
+
+#[test]
+fn all_guide_navigation_captions_match_actual_display_labels() {
+    fn captions(text: &str) -> Vec<&str> {
+        let mut found = Vec::new();
+        for line in text
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("```"))
+        {
+            for (open, close) in [('`', '`'), ('“', '”'), ('「', '」')] {
+                let mut rest = line;
+                while let Some(start) = rest.find(open) {
+                    rest = &rest[start + open.len_utf8()..];
+                    let Some(end) = rest.find(close) else { break };
+                    let quoted = &rest[..end];
+                    // A CLI usage alternative is not an F8 caption.
+                    if (quoted.contains(" | ") || quoted.contains(" · ")) && !quoted.contains("--")
+                    {
+                        found.push(quoted);
+                    }
+                    rest = &rest[end + close.len_utf8()..];
+                }
+            }
+        }
+        found
+    }
+    // Use real operation labels and a real projection for a generated title.
+    // The received caption is an exact source literal: this does not repeat
+    // an expected label in a whitelist that could drift with the guide.
+    let envelope = serde_json::json!({"section":"shells","items":[]});
+    let text = envelope.to_string();
+    let payload = serde_json::json!({"text":text});
+    let saved = shellboy_tui::presentation::project("interruption_details", &payload, &text, 0);
+    let received_source = include_str!("../crates/shellboy-tui/src/frontend/received.rs");
+    let management_source = include_str!("../crates/shellboy-tui/src/ui/management.rs");
+    let actual = |caption: &str| {
+        OpKind::ALL.iter().any(|kind| label(*kind) == caption)
+            || saved.title == caption
+            || received_source.contains(&format!("\"{caption}\""))
+            || management_source.contains(&format!("\"{caption}\""))
+    };
+    // A wrong caption must be rejected even if another correct caption is
+    // present elsewhere in the same guide (the old test's blind spot).
+    let wrong = captions("Use `会話 | 詳細`, never `Thread | 詳細`.");
+    assert!(actual(wrong[0]));
+    assert!(!actual(wrong[1]));
+    assert!(actual(
+        "ストリーム差分 | 最終応答は確定済み | /received 一覧"
+    ));
+    assert!(!actual("ストリーム差分 | 最終応答は確定済み"));
+    let mut documents = crate::docs::documents();
+    assert!(
+        documents
+            .iter()
+            .any(|doc| doc.id == "shellboy/resource-usage")
+    );
+    documents.push(crate::docs::Document {
+        id: "user-guide.ja.md".into(),
+        parent_id: String::new(),
+        title: String::new(),
+        summary: String::new(),
+        text: include_str!("../docs/guides/user-guide.ja.md").into(),
+    });
+    let mut quoted = 0;
+    for guide in documents {
+        for caption in captions(&guide.text) {
+            quoted += 1;
+            assert!(
+                actual(caption),
+                "{} quotes nonexistent UI label: {caption}",
+                guide.id
+            );
+        }
+    }
+    assert!(quoted >= 20, "the scan must cover the full guide set");
+}
+
+#[cfg(test)]
+fn label(kind: OpKind) -> String {
+    catalogue_label(operation_for(kind), UiLanguage::Ja)
+}
+#[cfg(test)]
+fn wire_name(kind: OpKind) -> String {
+    operation_for(kind)
+        .primary_cli()
+        .path
+        .join(".")
+        .replace('-', "_")
+}
