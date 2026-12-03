@@ -117,8 +117,10 @@ A `Shellboy context v1:` line gives your Thread, cwd, connection, model,
 effort and AGENTS reference, plus the Run and Turn when it was recorded.
 Shellboy appends it when settings are first observed, when they change, or
 when the line is no longer on the selected path. Read the latest
-`turn_started` event for current Run and Turn IDs. A `thread_settings` event
-states what changed; your next shell call runs in the cwd of the latest line.
+`turn_started` event for current Run and Turn IDs. Its optional
+`change.input_operation_id` is opaque correlation metadata for the client send
+that started the Turn, not a Run, Turn, or History node ID. A `thread_settings`
+event states what changed; your next shell call runs in the cwd of the latest line.
 Lifecycle events may be short records. A reply reminder's `message_ids`
 identify requests owed at recording time; check current receipt state before
 replying.
