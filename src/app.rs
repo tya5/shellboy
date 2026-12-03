@@ -472,7 +472,7 @@ impl DataOwner {
             data_dir,
             cwd,
             None,
-            |_, _| {},
+            |_, _| Ok(()),
             move |stage, _, _| progress(stage),
         )
         .await
@@ -482,7 +482,7 @@ impl DataOwner {
         data_dir: Option<PathBuf>,
         cwd: PathBuf,
         migration_progress: Option<tokio::sync::watch::Sender<StartupProgress>>,
-        starting: impl FnOnce(&Path, uuid::Uuid) + Send + 'static,
+        starting: impl FnOnce(&Path, uuid::Uuid) -> Result<(), ApiError> + Send + 'static,
         progress: impl Fn(
             StartupStage,
             crate::shared::startup::UiLanguage,
@@ -518,10 +518,10 @@ impl DataOwner {
         let (lock, clean, startup_progress, instance_id, boot_id, uptime) =
             tokio::task::spawn_blocking(move || {
                 let lock = OwnerLock::acquire_file(&directory)?;
-                let clean = lock.begin_session()?;
                 let directory = lock.resolved_directory(&directory);
                 let instance_id = uuid::Uuid::new_v4();
-                starting(directory, instance_id);
+                starting(directory, instance_id)?;
+                let clean = lock.begin_session()?;
                 prepare_owner_directories(directory)?;
                 startup_stage::publish(directory, StartupStage::Database);
                 let startup_progress =

@@ -1331,7 +1331,7 @@ starting row. Use the matching `instance_id` to identify this attempt's
 Wait for the separate flushed `event: "ready"` row before sending CLI requests.
 It reports the same directory, instance ID and protocol version, not a model
 connection check. Startup failures remain JSON on stderr, without a ready row. A data directory
-that cannot be represented in UTF-8 readiness JSON is rejected with cleanup.
+that cannot be represented in UTF-8 is rejected before the session starts.
 Inherited owner socket/origin/data variables do not select this owner. Shells
 started by it receive its own identity; an inapplicable inherited Unix socket
 is cleared on Windows. API-key and normal proxy variables are not cleared.
@@ -1350,10 +1350,11 @@ not starting a separate owner.
 Use `shellboy shutdown --data-dir DIR` to request cleanup of that serve owner.
 The reply acknowledges saved acceptance, not successful termination. Observe the
 owner process and its final stdout JSON (`event: "stopped"`, `ok` and `state`).
-A normal lifecycle emits starting, ready, then stopped, each flushed; failures after ready
-use the final JSON and exit 1, not startup stderr. Missing final output after a
-force-kill or closed pipe is not success. Unix SIGTERM/SIGHUP use the same cleanup;
-Windows CTRL_BREAK is not a shutdown interface. No duration guarantee is made.
+A normal lifecycle emits starting, ready, then stopped, each flushed. Failures
+after ready use the final JSON and exit 1, not startup stderr. Missing final
+output after a force-kill or closed pipe is not success. Unix SIGTERM/SIGHUP and
+Windows CTRL_BREAK, when delivered to the serve process, request cleanup; they
+do not guarantee successful shutdown or how long cleanup will take.
 
 The directory is required for shutdown too; inherited endpoint variables cannot
 select another owner. Requests are pinned to the observed instance, and a stale

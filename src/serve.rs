@@ -58,12 +58,22 @@ pub async fn run(config: Option<PathBuf>, data: PathBuf) -> Result<bool, ApiErro
     let cancel = CancellationToken::new();
     let startup =
         owner_session::initialize_headless(config, data, cancel.clone(), |data, instance| {
-            if let Some(data) = data.to_str() {
-                // Keep startup and shutdown behavior unchanged if stdout is closed.
-                emit(
-                    &json!({"protocol_version":PROTOCOL_VERSION,"event":"starting",
+            let data = data.to_str().ok_or_else(|| {
+                ApiError::new(
+                    ErrorCode::InvalidArgument,
+                    "serve requires a UTF-8 data directory for its JSON startup records",
+                )
+            })?;
+            if emit(
+                &json!({"protocol_version":PROTOCOL_VERSION,"event":"starting",
                 "instance_id":instance,"data_dir":data}),
-                );
+            ) {
+                Ok(())
+            } else {
+                Err(ApiError::new(
+                    ErrorCode::IoFailed,
+                    "Cannot write owner starting line",
+                ))
             }
         });
     tokio::pin!(startup);
@@ -77,13 +87,6 @@ pub async fn run(config: Option<PathBuf>, data: PathBuf) -> Result<bool, ApiErro
             "state":"cancelled","ok":true,"data_dir":null,"instance_id":null}),
         ));
     };
-    if prepared.owner.loaded.data_dir.to_str().is_none() {
-        prepared.shutdown().await?;
-        return Err(ApiError::new(
-            ErrorCode::InvalidArgument,
-            "serve requires a UTF-8 data directory for its JSON readiness record",
-        ));
-    }
     run_prepared(prepared, signal(&mut signals), emit).await
 }
 

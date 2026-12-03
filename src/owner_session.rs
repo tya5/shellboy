@@ -72,7 +72,7 @@ pub async fn initialize_localized(
         data,
         cancel,
         migration_progress,
-        |_, _| {},
+        |_, _| Ok(()),
         move |stage, language, motion| {
             progress.send_replace(crate::shared::startup::StartupProgress {
                 stage,
@@ -98,7 +98,7 @@ pub async fn initialize_reporting(
         data,
         cancel,
         None,
-        |_, _| {},
+        |_, _| Ok(()),
         |stage, _, _| progress(stage),
     )
     .await
@@ -108,7 +108,7 @@ pub(crate) async fn initialize_headless(
     config: Option<PathBuf>,
     data: PathBuf,
     cancel: CancellationToken,
-    starting: impl FnOnce(&Path, uuid::Uuid) + Send + 'static,
+    starting: impl FnOnce(&Path, uuid::Uuid) -> Result<(), ApiError> + Send + 'static,
 ) -> Result<Option<Prepared>, ApiError> {
     initialize_localized_reporting(config, Some(data), cancel, None, starting, |_, _, _| {}).await
 }
@@ -117,7 +117,7 @@ async fn initialize_localized_reporting(
     data: Option<PathBuf>,
     cancel: CancellationToken,
     migration_progress: Option<watch::Sender<crate::shared::startup::StartupProgress>>,
-    starting: impl FnOnce(&Path, uuid::Uuid) + Send + 'static,
+    starting: impl FnOnce(&Path, uuid::Uuid) -> Result<(), ApiError> + Send + 'static,
     progress: impl Fn(
         StartupStage,
         crate::shared::startup::UiLanguage,
@@ -245,6 +245,7 @@ mod tests {
                     std::io::ErrorKind::NotFound
                 );
                 starting.send(id).unwrap();
+                Ok(())
             },
             |stage, _, _| {
                 if stage == StartupStage::Database {
@@ -345,7 +346,7 @@ mod tests {
                 Some(data.clone()),
                 token,
                 None,
-                |_, _| {},
+                |_, _| Ok(()),
                 |stage, observed, motion| {
                     events.lock().unwrap().push((stage, observed));
                     send.send_replace(StartupProgress {
