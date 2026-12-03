@@ -46,12 +46,12 @@ impl OwnerInput {
     }
 
     fn command(&self, cwd: &Path) -> Result<Command, String> {
-        self.with_input(cwd, |input| {
-            match Native::build_form(self.builder, input)? {
+        {
+            match self.invocation(cwd)? {
                 FormSubmission::Owner(command) => Ok(command),
                 FormSubmission::Client(_) => panic!("expected an owner command"),
             }
-        })
+        }
     }
 
     fn metadata(&self, name: Option<&str>) -> FormMetadata {
@@ -979,3 +979,32 @@ fn history_filters_and_delete_boolean_keep_the_public_contract() {
 
 #[path = "client_form_policy.rs"]
 mod client_form_policy;
+
+#[test]
+fn thread_list_form_projects_awaiting_help_and_bounds_the_typed_filter() {
+    let cwd = Path::new("/");
+    let mut form = OwnerInput::new(OpKind::ThreadList, &Context::default());
+    for language in [UiLanguage::Ja, UiLanguage::En] {
+        let metadata = form
+            .with_input(cwd, |input| {
+                Native::form_metadata(FormInput { language, ..input }, Some("awaiting"), true)
+            })
+            .field
+            .expect("awaiting field metadata");
+        assert!(!metadata.label.is_empty());
+        assert!(!metadata.help.is_empty());
+    }
+    let Command::ThreadList(args) = form.command(cwd).unwrap() else {
+        panic!("thread list command")
+    };
+    assert_eq!(args.awaiting, None);
+    for value in ["human".to_owned(), "thread".to_owned(), "n".repeat(256)] {
+        set(&mut form, "awaiting", &value);
+        let Command::ThreadList(args) = form.command(cwd).unwrap() else {
+            panic!("thread list command")
+        };
+        assert_eq!(args.awaiting, Some(value));
+    }
+    set(&mut form, "awaiting", &"n".repeat(257));
+    assert!(form.command(cwd).is_err());
+}
