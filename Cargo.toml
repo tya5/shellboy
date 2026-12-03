@@ -97,6 +97,7 @@ codegen-units = 1
 opt-level = 2
 
 [dev-dependencies]
+shellboy-tui = { path = "crates/shellboy-tui", features = ["width-test-support"] }
 tempfile = "=3.27.0"
 chrono-tz = "=0.10.4"
 jsonschema = { version = "=0.33.0", default-features = false }

@@ -3122,6 +3122,9 @@ dependencies = [
  "shellboy-protocol",
  "tokio",
  "tokio-util",
+ "tui-markdown",
+ "unicode-properties",
+ "unicode-width",
 ]
 
 [[package]]

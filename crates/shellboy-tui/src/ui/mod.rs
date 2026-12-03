@@ -86,7 +86,7 @@ mod terminal_guard_tests;
 pub mod termination {
     pub use crate::tui_termination::Termination;
 }
-pub(crate) mod text_width;
+pub(crate) use shellboy_tui::text_width;
 #[cfg(all(test, unix))]
 mod text_width_pty_tests;
 use shellboy_tui::terminal_guard::TerminalGuard;
