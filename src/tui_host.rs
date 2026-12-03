@@ -30,13 +30,6 @@ pub(crate) async fn wait_scoped_events(
         .await
 }
 
-pub(crate) fn operation_alias_help(
-    id: crate::shared::operations::OperationId,
-    language: crate::shared::startup::UiLanguage,
-) -> impl Iterator<Item = ratatui::text::Line<'static>> {
-    shellboy_tui::command_diagnostics::operation_alias_help::<Native>(id, language)
-}
-
 impl Host for Native {
     type ClientOperation = crate::client_operation::ClientOperation;
     type Config = crate::config::Config;
@@ -72,7 +65,6 @@ impl Host for Native {
             name.and_then(|name| config.connections.get(name)),
         )
     }
-    type OperationId = crate::shared::operations::OperationId;
 
     fn error(code: ErrorCode, message: &'static str) -> ApiError {
         ApiError::new(code, message)
@@ -82,8 +74,12 @@ impl Host for Native {
         crate::cli::config_slash(argument)
     }
 
-    fn alias_paths(id: Self::OperationId) -> impl Iterator<Item = String> {
-        crate::cli_catalogue::alias_paths(id)
+    fn ask_slash(argument: &str) -> Result<Command, String> {
+        crate::cli::ask_slash(argument)
+    }
+
+    fn scheduled_work_slash(text: &str) -> Result<Command, String> {
+        crate::cli::scheduled_work_slash(text)
     }
 
     async fn selected_call<T: DeserializeOwned>(
@@ -122,6 +118,14 @@ pub(crate) async fn presentation_work<T: Send + 'static>(
 
 pub(crate) fn config_slash(argument: &str) -> Result<ConfigSlashAction, String> {
     Native::config_slash(argument)
+}
+
+pub(crate) fn ask_slash(argument: &str) -> Result<Command, String> {
+    Native::ask_slash(argument)
+}
+
+pub(crate) fn scheduled_work_slash(text: &str) -> Result<Command, String> {
+    Native::scheduled_work_slash(text)
 }
 
 pub(crate) fn model_defaults(config: &crate::config::Config) -> ModelDefaults {

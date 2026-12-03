@@ -22,13 +22,13 @@ pub trait Host {
     fn model_defaults(config: &Self::Config) -> ModelDefaults;
     fn configured_connection(config: &Self::Config, name: Option<&str>) -> Option<String>;
     fn context_threshold(config: &Self::Config, name: Option<&str>, thread: Option<u64>) -> u64;
-    type OperationId;
 
     fn error(code: ErrorCode, message: &'static str) -> Self::Error;
 
     fn config_slash(argument: &str) -> Result<ConfigSlashAction, String>;
 
-    fn alias_paths(id: Self::OperationId) -> impl Iterator<Item = String>;
+    fn ask_slash(argument: &str) -> Result<Command, String>;
+    fn scheduled_work_slash(text: &str) -> Result<Command, String>;
 
     fn selected_call<T: DeserializeOwned>(
         data_dir: &Path,
