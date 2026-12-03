@@ -2,13 +2,13 @@
 use crate::{
     control::Control,
     protocol::{ApiError, Command, ErrorCode},
+    tui_terminal::Native,
 };
 use serde::de::DeserializeOwned;
 use shellboy_tui::host::{ConfigSlashAction, Host, ModelDefaults};
 use shellboy_tui::operation_kind::{Context, FieldSeed, OpKind};
 use std::path::Path;
 
-pub(crate) struct Native;
 pub(crate) type SelectedOwner<'a> = shellboy_tui::selected_history::Owner<'a, Native>;
 
 pub(crate) async fn wait_events(
@@ -51,7 +51,7 @@ impl Host for Native {
         context: &Context,
     ) -> (Vec<FieldSeed>, Self::FormBuilder, bool, bool) {
         let (fields, builder) = crate::tui_form_commands::definition(operation, context);
-        let standalone = matches!(builder, crate::tui_form_commands::FormBuilder::Client(_));
+        let standalone = builder.is_standalone();
         (
             fields,
             builder,

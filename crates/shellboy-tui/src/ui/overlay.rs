@@ -1296,7 +1296,7 @@ mod tests {
     fn rejected_paste_notice_is_bilingual_and_does_not_insert_text() {
         fn configure(ui: &mut UiState) {
             let config = ui.config.clone();
-            ui.show_help(help::guide::<crate::tui_host::Native>(
+            ui.show_help(help::guide::<crate::tui_terminal::Native>(
                 &config,
                 &config.ui.newline_keys,
             ));
@@ -1316,7 +1316,7 @@ mod tests {
         use ratatui::{Terminal, backend::TestBackend};
         let mut ui = state();
         ui.config.ui.language = shellboy_protocol::startup::UiLanguage::En;
-        ui.show_help(help::guide::<crate::tui_host::Native>(
+        ui.show_help(help::guide::<crate::tui_terminal::Native>(
             &ui.config,
             ui.newline_keys(),
         ));

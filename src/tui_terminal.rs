@@ -3,6 +3,11 @@ use crossterm::event::Event;
 use shellboy_tui::{terminal_guard::TerminalGuard, terminal_input};
 use std::{io, time::Duration};
 
+/// Production binding for Core capabilities used by the TUI.
+pub struct Native {
+    _private: (),
+}
+
 /// Reuse one terminal session across initialization and the normal UI.
 pub struct TerminalSession {
     pub(crate) inner: shellboy_tui::terminal_session::Session,

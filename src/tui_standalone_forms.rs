@@ -509,7 +509,7 @@ pub(super) fn definition(operation: OpKind, c: &Context) -> (Vec<FieldSeed>, For
         // stub or attempts a terminal/subprocess fallback.
         _ => return tui_form_commands::definition(operation, c),
     };
-    (fields, FormBuilder::Client(build))
+    (fields, FormBuilder::standalone(build))
 }
 
 fn required(form: &Input<'_>, name: &str) -> Result<String, String> {

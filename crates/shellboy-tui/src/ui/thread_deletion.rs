@@ -164,7 +164,7 @@ impl<H: Host> DeletionDialog<H> {
 impl UiState {
     fn deletion_action(
         &self,
-        dialog: &DeletionDialog<crate::tui_host::Native>,
+        dialog: &DeletionDialog<crate::tui_terminal::Native>,
         execute: bool,
     ) -> UiAction<ClientOperation> {
         UiAction::ThreadDeletion {
@@ -375,7 +375,7 @@ impl UiState {
                     return;
                 }
                 if execute {
-                    let message = failure_text::<crate::tui_host::Native>(
+                    let message = failure_text::<crate::tui_terminal::Native>(
                         &error,
                         crate::tui_host::language(&self.config),
                     );

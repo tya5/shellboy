@@ -954,13 +954,15 @@ mod contract_tests {
     #[test]
     fn every_completion_has_help_and_dispatches_after_real_tab_completion() {
         let config = Config::default();
-        let help =
-            super::super::help::guide::<crate::tui_host::Native>(&config, &config.ui.newline_keys)
-                .lines(80)
-                .into_owned()
-                .into_iter()
-                .flat_map(|line| line.spans.into_iter().map(|span| span.content.into_owned()))
-                .collect::<String>();
+        let help = super::super::help::guide::<crate::tui_terminal::Native>(
+            &config,
+            &config.ui.newline_keys,
+        )
+        .lines(80)
+        .into_owned()
+        .into_iter()
+        .flat_map(|line| line.spans.into_iter().map(|span| span.content.into_owned()))
+        .collect::<String>();
         let documented = help
             .split(|ch: char| !ch.is_ascii_alphanumeric() && !matches!(ch, '/' | '-'))
             .filter(|word| !word.is_empty())
