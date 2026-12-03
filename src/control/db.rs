@@ -7343,6 +7343,54 @@ mod inspection_isolation_tests {
     }
 
     #[tokio::test]
+    async fn selected_browser_reads_while_writer_is_held() {
+        use crate::tui_attached_fixture::fixture;
+        let (_root, owner, control, server) = fixture().await;
+        // Lazy startup uses the writer; isolate the already-started read lane.
+        control.start().await.unwrap();
+        let (entered, ready) = tokio::sync::oneshot::channel();
+        let (release, blocked) = std::sync::mpsc::channel::<()>();
+        let pending = owner
+            .db
+            .try_call(move |_| {
+                entered.send(()).unwrap();
+                let _ = blocked.recv();
+                Ok(())
+            })
+            .unwrap();
+        crate::test_watchdog::watchdog("Browser writer occupied", ready)
+            .await
+            .unwrap()
+            .unwrap();
+        let result =
+            crate::test_watchdog::watchdog("Browser inspection during held writer", async {
+                let page: shellboy_protocol::thread_reply::ThreadListPage =
+                    crate::tui_host::selected_owner(&control)
+                        .call(Command::ThreadList(crate::protocol::ThreadListArgs {
+                            thread_ids: Some(vec!["thread".into()]),
+                            ..Default::default()
+                        }))
+                        .await
+                        .unwrap();
+                assert_eq!(page.items.len(), 1);
+                assert_eq!(page.items[0].thread_id, "thread");
+                let query_only = read_only(&owner.db, "test_browser_snapshot", |db| {
+                    Ok(db.pragma_query_value(None, "query_only", |row| row.get::<_, i64>(0))?)
+                })
+                .await
+                .unwrap();
+                assert_eq!(query_only, 1);
+            })
+            .await;
+        drop(release);
+        pending.receive().await.unwrap();
+        server.shutdown().await.unwrap();
+        control.shutdown().await.unwrap();
+        owner.shutdown().await.unwrap();
+        result.unwrap();
+    }
+
+    #[tokio::test]
     async fn snapshot_reader_does_not_hold_writer_lane() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("inspection.sqlite");

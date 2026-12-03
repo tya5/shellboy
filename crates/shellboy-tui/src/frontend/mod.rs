@@ -36,8 +36,6 @@ pub(crate) mod receipt_delivery;
 mod receipt_schedule_tests;
 mod received;
 mod saved_events;
-#[cfg(test)]
-mod snapshot;
 mod thread_deletion;
 mod update_delivery;
 mod view_read;
@@ -515,17 +513,6 @@ async fn load_edit_request<H: Host>(
                 .then_some(activity.run.run_id)
         }),
     })
-}
-/// Source DB failures stop the owner even when observed through a UI read.
-#[cfg(test)]
-fn storage_error(error: crate::storage::StorageError) -> ApiError {
-    match error {
-        crate::storage::StorageError::QueueFull => ApiError::new(
-            ErrorCode::InvalidState,
-            "Database read queue is busy; retry after pending work completes",
-        ),
-        error => crate::app::storage_error(error),
-    }
 }
 async fn load_failed<H: Host>(
     sender: &(impl UpdateTarget<H::Error, H::ContentFilterFacts> + ?Sized),
