@@ -1848,7 +1848,12 @@ async fn docs_registry_imports_once_and_cli_uses_owner_not_toml() {
         assert!(guide.join("guide.md").is_file());
         assert_eq!(std::fs::read_to_string(&selected).unwrap(), legacy);
         assert_eq!(std::fs::read_to_string(&decoy).unwrap(), FULL);
-        let config = || call(Command::ConfigGet(shellboy::protocol::ConfigGetArgs {}), None);
+        let config = || {
+            call(
+                Command::ConfigGet(shellboy::protocol::ConfigGetArgs {}),
+                None,
+            )
+        };
         assert_eq!(
             config().await.result.unwrap()["docs_source_move"]["state"],
             "moved_remove_from_config"
