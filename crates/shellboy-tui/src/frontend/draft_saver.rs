@@ -252,61 +252,31 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn worker_notice_uses_loaded_language_and_preserves_reserved_delivery_and_raw_drafts() {
+    async fn worker_notice_uses_ui_language_and_preserves_reserved_delivery_and_raw_drafts() {
         assert_eq!(UiLanguage::default(), UiLanguage::En);
-        for (language, expected) in [
+        use crate::ui::test_host::Facts;
+        for (facts, expected) in [
             (
-                "default",
+                Facts::default(),
                 "Draft-save worker stopped. Text is retained. Save failure will be reported on exit",
             ),
             (
-                "en",
+                Facts::with_language(UiLanguage::En),
                 "Draft-save worker stopped. Text is retained. Save failure will be reported on exit",
             ),
             (
-                "ja",
+                Facts::with_language(UiLanguage::Ja),
                 "下書き保存workerが停止しました。本文を保持しています。終了時に保存失敗として報告します",
             ),
         ] {
             for count in [0, 1, 2, 10] {
-                let (root, owner, control, server) = if language == "default" {
-                    let root = tempfile::tempdir().unwrap();
-                    let config = root.path().join("config.toml");
-                    std::fs::write(&config, "default_connection=\"fixture\"\ndefault_model=\"fixture-model\"\n[connections.fixture]\nbase_url=\"http://127.0.0.1:9/v1\"\n").unwrap();
-                    let owner = crate::app::DataOwner::start(
-                        Some(config),
-                        Some(root.path().join("data")),
-                        root.path().into(),
-                    )
-                    .await
-                    .unwrap();
-                    let control = crate::control::Control::new(&owner, root.path().into());
-                    let (rpc, receive) = tokio::sync::mpsc::channel(16);
-                    let server = crate::ipc::LocalServer::bind(&owner, rpc).await.unwrap();
-                    tokio::spawn(control.clone().serve(receive));
-                    (root, owner, control, server)
-                } else {
-                    crate::tui_runner::control_tests::fixture_with_language(language).await
-                };
-                let (results, _incoming) = mpsc::channel(1);
-                let mut saver = DraftSaver::new(
-                    selected_owner(&control),
-                    control.store.config.ui.language,
-                    results,
-                    Default::default(),
-                );
-                saver.worker.abort();
-                crate::test_watchdog::watchdog(
-                    "draft worker receiver closes",
-                    saver.sender.closed(),
-                )
-                .await
-                .unwrap();
+                let (results, mut incoming) = mpsc::channel(1);
+                let mut saver = local_saver(results);
+                saver.language = <TestHost as Host>::language(&facts);
+                stop_worker(&saver).await;
                 let mut originals = HashMap::new();
-                let mut ui = crate::ui::UiState::<crate::tui_terminal::Native>::new(
-                    &control.store.config,
-                    root.path().into(),
-                );
+                let mut ui =
+                    crate::ui::UiState::<TestHost>::new(&facts, std::path::PathBuf::from("unused"));
                 ui.select_thread("thread-0".into());
                 ui.insert("UI source 🦀 e\u{301}（保持）", false);
                 let ui_before = serde_json::to_value(&ui.view().draft).unwrap();
@@ -337,7 +307,7 @@ mod tests {
                     ));
                 }
                 let (tx, rx) = std::sync::mpsc::sync_channel(1);
-                tx.send(UiUpdate::<ApiError, ContentFilterFacts>::RecoveryBell)
+                tx.send(UiUpdate::<TestError, FilterFacts>::RecoveryBell)
                     .unwrap();
                 let updates = BufferedUpdates::new(tx);
                 for revision in 0..512 {
@@ -414,18 +384,10 @@ mod tests {
                     assert_eq!(ui.view().status, expected);
                 }
                 assert!(saver.finish().await.await.unwrap_err().is_cancelled());
-                let saved: i64 = owner
-                    .db
-                    .call(|db| Ok(db.query_row("SELECT count(*) FROM draft", [], |r| r.get(0))?))
-                    .await
-                    .unwrap();
-                assert_eq!(
-                    saved, 0,
-                    "a stopped worker must not claim persistence or add a retry"
-                );
-                server.shutdown().await.unwrap();
-                control.shutdown().await.unwrap();
-                owner.shutdown().await.unwrap();
+                assert!(matches!(
+                    incoming.try_recv(),
+                    Err(mpsc::error::TryRecvError::Disconnected)
+                ));
             }
         }
     }
