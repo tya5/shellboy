@@ -80,7 +80,7 @@ pub(crate) fn operation_catalogue_label(
     operations::catalogue_label(id, language)
 }
 mod overlay;
-mod popup;
+use shellboy_tui::popup;
 mod popup_motion;
 mod presentation;
 #[cfg(test)]

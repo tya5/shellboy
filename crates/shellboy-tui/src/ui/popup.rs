@@ -1,4 +1,5 @@
 //! Shared popup geometry, list focus, and reader viewports. No domain actions or I/O.
+#[path = "popup/reader.rs"]
 mod reader;
 use super::theme;
 use crossterm::event::KeyCode;
@@ -12,35 +13,34 @@ use ratatui::{
         ScrollbarOrientation, ScrollbarState, Wrap,
     },
 };
-pub(super) use reader::{Reader, prepared_owned};
-pub(super) const ASCII_BORDER: ratatui::symbols::border::Set<'static> =
-    ratatui::symbols::border::Set {
-        top_left: "+",
-        top_right: "+",
-        bottom_left: "+",
-        bottom_right: "+",
-        vertical_left: "|",
-        vertical_right: "|",
-        horizontal_top: "-",
-        horizontal_bottom: "-",
-    };
+pub use reader::{Reader, prepared_owned};
+pub const ASCII_BORDER: ratatui::symbols::border::Set<'static> = ratatui::symbols::border::Set {
+    top_left: "+",
+    top_right: "+",
+    bottom_left: "+",
+    bottom_right: "+",
+    vertical_left: "|",
+    vertical_right: "|",
+    horizontal_top: "-",
+    horizontal_bottom: "-",
+};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) struct PaintBounds {
+pub struct PaintBounds {
     pub outer: Rect,
     pub body: Rect,
 }
-pub(super) fn move_selection(selected: usize, delta: isize, count: usize) -> usize {
+pub fn move_selection(selected: usize, delta: isize, count: usize) -> usize {
     selected
         .saturating_add_signed(delta)
         .min(count.saturating_sub(1))
 }
-pub(super) fn move_reader(scroll: u16, delta: isize, maximum: u16) -> u16 {
+pub fn move_reader(scroll: u16, delta: isize, maximum: u16) -> u16 {
     usize::from(scroll)
         .saturating_add_signed(delta)
         .min(usize::from(maximum)) as u16
 }
-pub(super) fn panel_recorded(
+pub fn panel_recorded(
     frame: &mut Frame<'_>,
     area: Rect,
     title: &str,
@@ -55,7 +55,7 @@ pub(super) fn panel_recorded(
     }));
     panel(frame, area, title, context, footer)
 }
-pub(super) fn compact_recorded(
+pub fn compact_recorded(
     frame: &mut Frame<'_>,
     area: Rect,
     title: &str,
@@ -75,8 +75,8 @@ pub(super) fn compact_recorded(
 /// Fit a translated popup to its longest line, bounded by its viewport. Borders,
 /// padding and the reader scrollbar have their own cells; no fixed label column
 /// is baked into the translated content.
-pub(super) fn text_viewport(area: Rect, text: &[&str]) -> Rect {
-    use crate::ui::text_width::UnicodeWidthStr;
+pub fn text_viewport(area: Rect, text: &[&str]) -> Rect {
+    use crate::text_width::UnicodeWidthStr;
     let columns = text
         .iter()
         .flat_map(|value| value.lines())
@@ -93,8 +93,8 @@ pub(super) fn text_viewport(area: Rect, text: &[&str]) -> Rect {
 }
 
 /// The existing application status remains visible below every popup.
-pub(super) const STATUS_ROWS: u16 = 2;
-pub(super) fn viewport(area: Rect) -> Rect {
+pub const STATUS_ROWS: u16 = 2;
+pub fn viewport(area: Rect) -> Rect {
     Rect {
         height: area.height.saturating_sub(STATUS_ROWS),
         ..area
@@ -103,7 +103,7 @@ pub(super) fn viewport(area: Rect) -> Rect {
 
 /// Display-only item data stays inspectable until converted to the OSS widget.
 /// Source values and copy/execute targets remain owned by each screen.
-pub(super) struct Item {
+pub struct Item {
     lines: Vec<Line<'static>>,
     style: Style,
 }
@@ -133,7 +133,7 @@ impl Item {
             self.lines.truncate(usize::from(height > 1));
             let mut tail = tail;
             if let Some(line) = tail.first_mut() {
-                use crate::ui::text_width::UnicodeWidthStr;
+                use crate::text_width::UnicodeWidthStr;
                 use unicode_segmentation::UnicodeSegmentation;
                 let mut columns = 2usize;
                 for span in &mut line.spans {
@@ -153,7 +153,7 @@ impl Item {
                 line.spans.insert(
                     0,
                     Span::styled(
-                        crate::ui::text_width::glyphs::select("… ", ". "),
+                        crate::text_width::glyphs::select("… ", ". "),
                         Style::default().fg(theme::MUTED),
                     ),
                 );
@@ -169,7 +169,7 @@ impl Item {
 }
 
 /// The reader owns its scroll offset; this helper only interprets movement keys.
-pub(super) fn reader_key(key: KeyCode, scroll: u16, page: u16) -> Option<u16> {
+pub fn reader_key(key: KeyCode, scroll: u16, page: u16) -> Option<u16> {
     match key {
         KeyCode::Down => Some(scroll.saturating_add(1)),
         KeyCode::Up => Some(scroll.saturating_sub(1)),
@@ -178,25 +178,19 @@ pub(super) fn reader_key(key: KeyCode, scroll: u16, page: u16) -> Option<u16> {
         _ => None,
     }
 }
-pub(super) fn selected_style() -> Style {
+pub fn selected_style() -> Style {
     Style::default()
         .fg(theme::SELECTION_FOREGROUND)
         .bg(theme::SELECTION_BACKGROUND)
         .add_modifier(Modifier::BOLD)
 }
-pub(super) fn normal_style() -> Style {
+pub fn normal_style() -> Style {
     Style::default().fg(theme::TEXT)
 }
-pub(super) fn panel(
-    frame: &mut Frame<'_>,
-    area: Rect,
-    title: &str,
-    context: &str,
-    footer: &str,
-) -> Rect {
+pub fn panel(frame: &mut Frame<'_>, area: Rect, title: &str, context: &str, footer: &str) -> Rect {
     panel_height(frame, area, title, context, footer, None)
 }
-pub(super) fn compact(
+pub fn compact(
     frame: &mut Frame<'_>,
     area: Rect,
     title: &str,
@@ -272,7 +266,7 @@ impl PanelLayout {
     }
 }
 /// The same pure geometry is usable before drawing, including after Resize.
-pub(super) fn body_area(area: Rect, context: &str, footer: &str, height: Option<u16>) -> Rect {
+pub fn body_area(area: Rect, context: &str, footer: &str, height: Option<u16>) -> Rect {
     PanelLayout::new(area, context, footer, height).body()
 }
 fn panel_height(
@@ -306,7 +300,7 @@ fn panel_height(
     frame.render_widget(
         Block::default()
             .borders(Borders::ALL)
-            .border_set(crate::ui::text_width::glyphs::border(ASCII_BORDER))
+            .border_set(crate::text_width::glyphs::border(ASCII_BORDER))
             .border_style(Style::default().fg(theme::MUTED))
             .title(
                 Line::from(format!(" {title} ")).style(
@@ -337,17 +331,15 @@ fn panel_height(
     }
     body
 }
-pub(super) fn separator(frame: &mut Frame<'_>, area: Rect) {
+pub fn separator(frame: &mut Frame<'_>, area: Rect) {
     frame.render_widget(
-        Paragraph::new(
-            crate::ui::text_width::glyphs::select("─", "-").repeat(usize::from(area.width)),
-        )
-        .style(Style::default().fg(theme::MUTED)),
+        Paragraph::new(crate::text_width::glyphs::select("─", "-").repeat(usize::from(area.width)))
+            .style(Style::default().fg(theme::MUTED)),
         area,
     );
 }
 /// Ratatui owns item visibility and selection; rows need not have equal heights.
-pub(super) fn list(frame: &mut Frame<'_>, area: Rect, items: Vec<Item>, selected: usize) -> usize {
+pub fn list(frame: &mut Frame<'_>, area: Rect, items: Vec<Item>, selected: usize) -> usize {
     if area.width == 0 || area.height == 0 {
         return 0;
     }
@@ -373,7 +365,7 @@ pub(super) fn list(frame: &mut Frame<'_>, area: Rect, items: Vec<Item>, selected
         .highlight_style(selected_style())
         .highlight_symbol(format!(
             "{} ",
-            crate::ui::text_width::glyphs::select(crate::ui::text_width::glyphs::SELECTED, ">")
+            crate::text_width::glyphs::select(crate::text_width::glyphs::SELECTED, ">")
         )),
         content,
         &mut state,
@@ -388,8 +380,8 @@ pub(super) fn list(frame: &mut Frame<'_>, area: Rect, items: Vec<Item>, selected
     }
     state.offset()
 }
-pub(super) fn item(text: &str, width: u16) -> Item {
-    Item::new(super::presentation::hanging_wrap(
+pub fn item(text: &str, width: u16) -> Item {
+    Item::new(crate::line_layout::hanging_wrap(
         text.lines()
             .map(|line| Line::from(line.to_owned()))
             .collect(),
@@ -397,19 +389,14 @@ pub(super) fn item(text: &str, width: u16) -> Item {
     ))
     .style(normal_style())
 }
-pub(super) fn reader_width(area: Rect) -> u16 {
+pub fn reader_width(area: Rect) -> u16 {
     area.width.saturating_sub(1)
 }
-pub(super) fn reader(
-    frame: &mut Frame<'_>,
-    area: Rect,
-    lines: &[Line<'static>],
-    requested: u16,
-) -> u16 {
+pub fn reader(frame: &mut Frame<'_>, area: Rect, lines: &[Line<'static>], requested: u16) -> u16 {
     if area.width == 0 || area.height == 0 {
         return 0;
     }
-    let mut display = super::presentation::borrowed(lines);
+    let mut display = crate::line_layout::borrowed(lines);
     for line in &mut display {
         crate::presentation::expand_tabs(line);
     }
@@ -417,7 +404,7 @@ pub(super) fn reader(
 }
 
 /// Consume already prepared display lines without scanning source text again.
-pub(super) fn reader_prepared(
+pub fn reader_prepared(
     frame: &mut Frame<'_>,
     area: Rect,
     display: Vec<Line<'_>>,
@@ -452,8 +439,8 @@ fn scrollbar(frame: &mut Frame<'_>, area: Rect, total: usize, position: usize) {
         Scrollbar::new(ScrollbarOrientation::VerticalRight)
             .begin_symbol(None)
             .end_symbol(None)
-            .track_symbol(Some(crate::ui::text_width::glyphs::vertical()))
-            .thumb_symbol(crate::ui::text_width::glyphs::select("█", "#"))
+            .track_symbol(Some(crate::text_width::glyphs::vertical()))
+            .thumb_symbol(crate::text_width::glyphs::select("█", "#"))
             .thumb_style(Style::default().fg(theme::ACCENT))
             .track_style(Style::default().fg(theme::MUTED)),
         area,
@@ -475,12 +462,12 @@ mod tests {
         assert!(short.width < longer.width);
         assert_eq!(full.width, area.width);
         assert_eq!(short.x + short.width / 2, area.x + area.width / 2);
-        crate::ui::text_width::set_terminal_width(Some(1));
+        crate::text_width::set_terminal_width(Some(1));
         let narrow = text_viewport(area, &["\u{00b7}\u{00b7}\u{00b7}\u{00b7}"]);
-        crate::ui::text_width::set_terminal_width(Some(2));
+        crate::text_width::set_terminal_width(Some(2));
         let wide = text_viewport(area, &["\u{00b7}\u{00b7}\u{00b7}\u{00b7}"]);
         assert!(narrow.width < wide.width);
-        crate::ui::text_width::clear_terminal_width();
+        crate::text_width::clear_terminal_width();
     }
     #[test]
     fn list_focus_and_footer_remain_distinct_at_small_and_normal_sizes() {
@@ -521,8 +508,7 @@ mod tests {
                 let y = (0..height)
                     .find(|y| {
                         (0..width).any(|x| {
-                            buffer[(x, *y)].symbol()
-                                == crate::ui::text_width::glyphs::select("›", ">")
+                            buffer[(x, *y)].symbol() == crate::text_width::glyphs::select("›", ">")
                         })
                     })
                     .unwrap();
@@ -537,7 +523,7 @@ mod tests {
     #[test]
     fn scrollbar_uses_measured_glyphs_and_preserves_content() {
         for policy in [Some(1), Some(2), None] {
-            crate::ui::text_width::set_terminal_width(policy);
+            crate::text_width::set_terminal_width(policy);
             for width in [80, 120] {
                 let mut terminal = Terminal::new(TestBackend::new(width, 8)).unwrap();
                 terminal
@@ -563,7 +549,7 @@ mod tests {
                 );
             }
         }
-        crate::ui::text_width::clear_terminal_width();
+        crate::text_width::clear_terminal_width();
     }
 
     #[test]
