@@ -1,12 +1,10 @@
 //! One activity projection from the owner's `thread.get` activity, the
 //! running shells' waits and the index pause; no new core state.
+use crate::protocol::{ApiError, ThreadActivityErrorKind};
 use crate::shared::content_filter::ContentFilterFacts;
-use crate::{
-    protocol::{ApiError, ThreadActivityErrorKind},
-    ui::activity::{RecoveryStage, RecoveryStageDetails},
-};
 use shellboy_protocol::activity::AutomaticRetrySnapshot;
 use shellboy_protocol::thread_reply::ThreadActivity;
+use shellboy_tui::activity_model::{RecoveryStage, RecoveryStageDetails};
 use shellboy_tui::ui_update::UiUpdate;
 
 #[derive(Clone, Debug)]
@@ -128,7 +126,7 @@ pub(super) fn prepare_in(
         live_work: live_work.map(|raw| shellboy_tui::live_work_model::prepare_in(raw, language)),
         waiting_reason: run.waiting_reason,
         automatic_compaction: automatic_compaction.map(|witness| {
-            crate::ui::activity::AutomaticCompactionSnapshot {
+            shellboy_tui::activity_model::AutomaticCompactionSnapshot {
                 input_tokens: witness.input_tokens,
                 threshold: witness.threshold,
                 started_at: witness.started_at,
@@ -145,14 +143,14 @@ pub(super) fn prepare_in(
     if let Some(turn) = turn {
         let turn_state = wire(&turn.state);
         snapshot.timing.generation = Some(turn.generation);
-        snapshot.context_reduction =
-            turn.context_reduction
-                .map(|reduction| crate::ui::activity::ContextReductionSummary {
-                    before_characters: reduction.before_characters,
-                    after_characters: reduction.after_characters,
-                    spilled_groups: reduction.spilled_groups,
-                    omitted_items: reduction.omitted_items,
-                });
+        snapshot.context_reduction = turn.context_reduction.map(|reduction| {
+            shellboy_tui::activity_model::ContextReductionSummary {
+                before_characters: reduction.before_characters,
+                after_characters: reduction.after_characters,
+                spilled_groups: reduction.spilled_groups,
+                omitted_items: reduction.omitted_items,
+            }
+        });
         if let Some(reason) = &turn.recovery_reason
             && (turn_state == "recovery_wait" || serde_json::from_str::<ApiError>(reason).is_ok())
         {
@@ -164,7 +162,7 @@ pub(super) fn prepare_in(
                 .as_ref()
                 .map(crate::config_setup::tui_error)
                 .unwrap_or_else(|| {
-                    crate::ui::activity::saved_recovery_reason_unavailable(
+                    shellboy_tui::activity_model::saved_recovery_reason_unavailable(
                         crate::shared::startup::UiLanguage::Ja,
                     )
                     .into()
@@ -251,7 +249,7 @@ pub(super) fn prepare_in(
                 stage_kind: Some(stage),
                 stage_details,
                 message: if message_is_fallback {
-                    crate::ui::activity::saved_recovery_reason_unavailable(
+                    shellboy_tui::activity_model::saved_recovery_reason_unavailable(
                         crate::shared::startup::UiLanguage::Ja,
                     )
                     .into()

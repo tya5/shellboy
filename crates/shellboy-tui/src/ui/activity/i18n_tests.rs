@@ -1,5 +1,12 @@
 use super::*;
 use shellboy_tui::activity_model::SavedTiming;
+use shellboy_tui::{
+    activity_model::{
+        ContextReductionSummary, RecoveryStage, RecoveryStageDetails,
+        saved_recovery_reason_unavailable,
+    },
+    activity_wait::{label, label_localized},
+};
 
 #[test]
 fn retry_display_keeps_billing_consequence_before_optional_counts_and_preserves_facts() {
@@ -79,11 +86,8 @@ fn localized_waiting_labels_do_not_mutate_saved_owner_protocol() {
             operation_count: 1,
         };
         let before = serde_json::to_value(&reason).unwrap();
-        assert!(context_wait_label_localized(&reason, UiLanguage::En).starts_with("Waiting for"));
-        assert_eq!(
-            context_wait_label_localized(&reason, UiLanguage::Ja),
-            context_wait_label(&reason)
-        );
+        assert!(label_localized(&reason, UiLanguage::En).starts_with("Waiting for"));
+        assert_eq!(label_localized(&reason, UiLanguage::Ja), label(&reason));
         assert_eq!(serde_json::to_value(&reason).unwrap(), before);
     }
 }
