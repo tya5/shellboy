@@ -324,6 +324,14 @@ impl Host for Native {
             == Some(true)
     }
 
+    fn json_retained_bytes(value: &serde_json::Value) -> usize {
+        crate::memory::json_retained_bytes(value)
+    }
+
+    fn operation_notice_error_bytes(error: &Self::Error) -> usize {
+        Self::deletion_error_bytes(error) + error.hint.as_ref().map_or(0, String::capacity)
+    }
+
     fn deletion_error_bytes(error: &Self::Error) -> usize {
         error.message.capacity()
             + error
@@ -471,6 +479,14 @@ pub(crate) fn unknown_archive(error: &ApiError) -> Option<Option<&str>> {
 
 pub(crate) fn deletion_uncertain(error: &ApiError) -> bool {
     Native::deletion_uncertain(error)
+}
+
+pub(crate) fn json_retained_bytes(value: &serde_json::Value) -> usize {
+    Native::json_retained_bytes(value)
+}
+
+pub(crate) fn operation_notice_error_bytes(error: &ApiError) -> usize {
+    Native::operation_notice_error_bytes(error)
 }
 
 pub(crate) fn deletion_error_bytes(error: &ApiError) -> usize {

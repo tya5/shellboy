@@ -43,7 +43,7 @@ impl DeletionDialog {
                 .as_ref()
                 .map_or(0, |marker| marker.ids_hash.capacity())
             + match &self.phase {
-                Phase::Ready(value) => crate::memory::json_retained_bytes(value),
+                Phase::Ready(value) => crate::tui_host::json_retained_bytes(value),
                 Phase::Failed(error) => crate::tui_host::deletion_error_bytes(error),
                 _ => 0,
             }

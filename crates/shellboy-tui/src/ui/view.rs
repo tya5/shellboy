@@ -1994,12 +1994,7 @@ impl ThreadView {
                 + notice.failure.as_ref().map_or(0, |failure| {
                     let error = &failure.1;
                     size_of::<(Option<u64>, ApiError)>()
-                        + error.message.capacity()
-                        + opt_string_bytes(&error.hint)
-                        + error
-                            .details
-                            .as_ref()
-                            .map_or(0, crate::memory::json_retained_bytes)
+                        + crate::tui_host::operation_notice_error_bytes(error)
                 });
         }
         for pending in self.pending.values() {
