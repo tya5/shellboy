@@ -149,7 +149,7 @@ impl BufferedUpdates {
             }
             tokio::select! {
                 _=tokio::time::sleep(Duration::from_millis(5))=>{},
-                action=actions.recv_with_admission(false)=> {
+                action=shellboy_tui::action_channel::recv_with_admission(actions, false)=> {
                     if matches!(action,Some(UiAction::ForceQuit)) {return true;}
                     if action.is_none() {return true;}
                 }
