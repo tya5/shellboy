@@ -70,7 +70,7 @@ conventional global filename is loaded implicitly.
 
 Fresh Turns capture the Core preamble, then moved global files, read-only
 owner launch files in flag order, other global layers, project AGENTS.md, and
-exact-Thread layers. [Capture stages](https://github.com/tya5/shellboy/blob/c0b388251a2c58095d9312ee1925d99566c65fc6/src/control/layers.rs#L121-L144) The bounded file lane skips
+exact-Thread layers. [Capture stages](https://github.com/tya5/shellboy/blob/c0b388251a2c58095d9312ee1925d99566c65fc6/src/control/layers.rs#L101-L132) The bounded file lane skips
 unreadable, nonregular, oversized or invalid-UTF-8 files and saves typed
 warnings on the Run. Retries and continuations keep the prepared snapshot.
 

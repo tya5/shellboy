@@ -219,7 +219,7 @@ Core は移行対象を owner の DB にコピーし、`config.toml` は書き�
 フォルダーを `--docs-source NAME=PATH` で指定します。どちらも繰り返し指定でき、その owner
 プロセスのメモリにのみ保持される読み取り専用の宣言です。変更するにはフラグを変えて再起動します。
 新しい Turn は移行済みの旧指示の後、他のグローバルレイヤーの前に、起動時の指示を指定順で読みます。
-[起動時の宣言](https://github.com/tya5/shellboy/blob/c0b388251a2c58095d9312ee1925d99566c65fc6/src/app/launch.rs#L10-L36)・[指示の順序](https://github.com/tya5/shellboy/blob/c0b388251a2c58095d9312ee1925d99566c65fc6/src/control/layers.rs#L121-L144)
+[起動時の宣言](https://github.com/tya5/shellboy/blob/c0b388251a2c58095d9312ee1925d99566c65fc6/src/app/launch.rs#L10-L36)・[指示の順序](https://github.com/tya5/shellboy/blob/c0b388251a2c58095d9312ee1925d99566c65fc6/src/control/layers.rs#L101-L132)
 
 新しいルートThreadのcwdは起動フォルダーです。保存済みThreadを開くと、そのThreadのcwdを使い、今回の起動フォルダーで上書きしません。`/cwd`、又はF8の「会話 | 詳細」で確認できます。
 

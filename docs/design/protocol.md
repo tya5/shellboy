@@ -1257,7 +1257,7 @@ global file registration keeps its identity and takes its first legacy position.
 `config.get` and owner-wide `status` report `extra_instructions_move` while
 the key remains. Do not treat a move notice as evidence that a file is readable. Fresh Turns
 insert launch instructions after the moved prefix and before other global
-layers. [Capture and list stages](https://github.com/tya5/shellboy/blob/c0b388251a2c58095d9312ee1925d99566c65fc6/src/control/layers.rs#L121-L144)
+layers. [Capture and list stages](https://github.com/tya5/shellboy/blob/c0b388251a2c58095d9312ee1925d99566c65fc6/src/control/layers.rs#L101-L132)
 
 An unreadable or invalid common file is skipped. Every Run item in Status
 reports the saved `instruction_warning_count`, including zero. `thread.get`
