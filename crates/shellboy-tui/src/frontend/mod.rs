@@ -427,14 +427,10 @@ struct EditableRequest {
     attachments: Vec<UiAttachment>,
     run_id: Option<String>,
 }
-fn catalogue_title(label: &str) -> String {
-    label.replace(" · ", crate::ui::text_width::glyphs::separator())
-}
 fn command_title(command: &Command, language: crate::shared::startup::UiLanguage) -> String {
-    let label = crate::shared::operations::OperationId::from_owner_command(command)
+    crate::shared::operations::OperationId::from_owner_command(command)
         .map(|id| crate::tui_catalogue_text::catalogue_label(id, language))
-        .unwrap_or_else(|| "Owner shutdown".to_owned());
-    catalogue_title(&label)
+        .unwrap_or_else(|| "Owner shutdown".to_owned())
 }
 // Report operation acceptance separately from presentation: a report-rendering
 // failure must not invite retrying an already-applied mutation.
@@ -1456,7 +1452,7 @@ pub(crate) async fn run_client(
                         }
                     }
                     UiAction::ClientOperation(operation) => {
-                        let title = catalogue_title(&crate::tui_catalogue_text::catalogue_label(operation.catalogue(), language));
+                        let title = crate::tui_catalogue_text::catalogue_label(operation.catalogue(), language);
                         let mutation = operation.effect() != crate::shared::operations::Effect::Inspect;
                         let notice_owner = management::NoticeOwner::capture(
                             context.as_ref(), submission.as_ref(),
@@ -4011,29 +4007,3 @@ mod stream_tests {
 
 #[cfg(test)]
 pub(crate) mod control_tests;
-
-#[cfg(test)]
-mod catalogue_glyph_tests {
-    use super::catalogue_title;
-    use crate::ui::text_width;
-
-    #[test]
-    fn operation_catalogue_titles_follow_selected_language_and_terminal_width() {
-        for (observed, separator) in [(Some(1), " · "), (Some(2), " | "), (None, " | ")] {
-            text_width::set_terminal_width(observed);
-            let id = crate::shared::operations::OperationId::ShellList;
-            let en = crate::tui_catalogue_text::catalogue_label(
-                id,
-                crate::shared::startup::UiLanguage::En,
-            );
-            let ja = crate::tui_catalogue_text::catalogue_label(
-                id,
-                crate::shared::startup::UiLanguage::Ja,
-            );
-            assert_eq!(catalogue_title(&en), format!("Shell{separator}List"));
-            assert_eq!(catalogue_title(&ja), format!("shell{separator}一覧"));
-            assert_eq!(catalogue_title("Owner shutdown"), "Owner shutdown");
-        }
-        text_width::clear_terminal_width();
-    }
-}
