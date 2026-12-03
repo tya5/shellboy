@@ -17,75 +17,7 @@ pub(super) struct Ticket {
     pub stop: CancellationToken,
     serial: u64,
 }
-pub(super) struct Prepared {
-    pub(super) snapshots: Vec<DescendantCount>,
-    pub elapsed: Duration,
-    pub queried_roots: usize,
-    pub discovered: usize,
-    pub truncated: bool,
-}
-pub(super) async fn read_native(
-    owner: &super::native_history::Owner<'_>,
-    ticket: &Ticket,
-) -> Result<(Prepared, u64), ApiError> {
-    use crate::protocol::{ThreadListArgs, ThreadListState};
-    let began = Instant::now();
-    let page = super::browser::NativeBrowser::new(owner.data_dir, owner.instance)
-        .list(
-            ThreadListArgs {
-                thread_ids: Some(ticket.roots.clone()),
-                include_descendant_count: true,
-                ..Default::default()
-            },
-            &ticket.stop,
-        )
-        .await?;
-    let mut snapshots = Vec::with_capacity(ticket.roots.len());
-    for root in &ticket.roots {
-        let row = page.items.iter().find(|row| &row.thread_id == root);
-        let facts = row
-            .map(|row| {
-                row.descendants.as_ref().ok_or_else(|| {
-                    ApiError::new(
-                        ErrorCode::InvalidState,
-                        "Missing requested descendant counts",
-                    )
-                })
-            })
-            .transpose()?;
-        let count = |state| {
-            facts
-                .and_then(|facts| facts.by_state.get(&state))
-                .copied()
-                .unwrap_or(0)
-        };
-        snapshots.push(DescendantCount {
-            root: root.clone(),
-            available: facts.is_some(),
-            active: count(ThreadListState::ActiveWork),
-            recovery: count(ThreadListState::RecoveryWait),
-            truncated: facts.is_some_and(|facts| facts.capped),
-            cycle: facts.is_some_and(|facts| facts.cycle),
-        });
-    }
-    let truncated = snapshots.iter().any(|row| row.truncated);
-    let discovered = page
-        .items
-        .iter()
-        .filter_map(|row| row.descendants.as_ref())
-        .map(|facts| facts.total as usize)
-        .sum();
-    Ok((
-        Prepared {
-            snapshots,
-            elapsed: began.elapsed(),
-            queried_roots: ticket.roots.len(),
-            discovered,
-            truncated,
-        },
-        page.read_sequence,
-    ))
-}
+pub(super) use shellboy_tui::selected_lineage::Prepared;
 
 #[derive(Default)]
 pub(super) struct Observer {

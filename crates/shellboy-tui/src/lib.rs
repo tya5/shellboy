@@ -24,6 +24,7 @@ pub mod render_text;
 pub mod selected_browser;
 pub mod selected_events;
 pub mod selected_history;
+pub mod selected_lineage;
 pub mod selected_preview;
 #[path = "ui/terminal_guard.rs"]
 pub mod terminal_guard;
