@@ -1,9 +1,10 @@
 //! One Thread generation's source windows and navigation. No I/O or new workers.
 use super::*;
-use crate::client_operation::ClientOperation;
+#[cfg(test)]
 use crate::protocol::ApiError;
 #[cfg(test)]
 use crate::shared::content_filter::ContentFilterFacts;
+use shellboy_tui::host::Host;
 use shellboy_tui::queue_model::PendingMessages;
 use shellboy_tui::ui_action::UiAction;
 use shellboy_tui::ui_update::ReceiptStatus;
@@ -16,14 +17,14 @@ pub use navigation::Navigation;
 pub(super) use navigation::{NavEvent, ReadEvent};
 
 #[derive(Debug)]
-pub struct ThreadView {
+pub struct ThreadView<H: Host = crate::tui_host::Native> {
     pub(super) language: shellboy_protocol::startup::UiLanguage,
     pub(super) palette: theme::Palette,
     pub(super) describe_calls: bool,
     pub(super) items: history_items::ItemState,
     pub(super) history_focus_item: Option<Arc<history_items::ItemRegion>>,
-    pub(super) operation_notice: Option<history_interaction::OperationNotice>,
-    pub(super) activity: activity::ActivityView<crate::shared::content_filter::ContentFilterFacts>,
+    pub(super) operation_notice: Option<history_interaction::OperationNotice<H::Error>>,
+    pub(super) activity: activity::ActivityView<H::ContentFilterFacts>,
     pub(super) live_work: live_work::LiveWorkView,
     pub(super) held_input: shellboy_tui::region::RegionState<held_input::HeldKey>,
     pub(super) awaiting_human: shellboy_tui::region::RegionState<String>,
@@ -84,8 +85,8 @@ pub struct ThreadView {
     pub navigation: Navigation,
     pub(super) composer: composer::Composer,
 }
-impl ThreadView {
-    pub(super) fn draft_attachment_retention(&self) -> UiAction<ClientOperation> {
+impl<H: Host> ThreadView<H> {
+    pub(super) fn draft_attachment_retention(&self) -> UiAction<H::ClientOperation> {
         // The next composer's deletions cannot release a pending/restoreable
         // send's images. Both local owners use the existing draft-image lease.
         let attachment_ids = self
@@ -238,7 +239,7 @@ impl ThreadView {
         });
     }
 
-    pub(super) fn clear_tool_observation(&mut self) -> Option<UiAction<ClientOperation>> {
+    pub(super) fn clear_tool_observation(&mut self) -> Option<UiAction<H::ClientOperation>> {
         let existed = self.tool_observation_scope.take().is_some();
         self.tool_refresh = None;
         self.tool_refresh_dirty = false;
@@ -248,7 +249,7 @@ impl ThreadView {
             generation: self.generation,
         })
     }
-    pub(super) fn request_tool_refresh(&mut self) -> Option<UiAction<ClientOperation>> {
+    pub(super) fn request_tool_refresh(&mut self) -> Option<UiAction<H::ClientOperation>> {
         if self.navigation.follow() {
             return self.clear_tool_observation();
         }
@@ -422,7 +423,7 @@ impl ThreadView {
     }
 }
 
-impl ThreadView {
+impl<H: Host> ThreadView<H> {
     pub(super) fn history_layout(
         &mut self,
         view_key: &str,
@@ -591,14 +592,14 @@ impl ThreadView {
     }
 }
 
-impl ThreadView {
+impl<H: Host> ThreadView<H> {
     fn accepts_preview(&self, source: &shellboy_tui::presentation::PreviewSource) -> bool {
         self.saved_tail
             .as_ref()
             .is_none_or(|(_, _, tail)| tail == &source.input_through_node_id)
     }
 
-    pub(super) fn observe_preview(&mut self, frame: UiNode) -> Vec<UiAction<ClientOperation>> {
+    pub(super) fn observe_preview(&mut self, frame: UiNode) -> Vec<UiAction<H::ClientOperation>> {
         if frame
             .presentation
             .preview_source
@@ -634,7 +635,7 @@ impl ThreadView {
         &mut self,
         settled: bool,
         installed_anchor: Option<ViewAnchor>,
-    ) -> Vec<UiAction<ClientOperation>> {
+    ) -> Vec<UiAction<H::ClientOperation>> {
         let retired = self
             .nodes
             .iter()
@@ -801,7 +802,7 @@ impl ThreadView {
             crate::ui::i18n::local!(self.language, "待機中", "Idle").into()
         };
         if let Some(reason) = details.recovery_reason {
-            self.status = match crate::tui_host::stored_recovery_message(&reason) {
+            self.status = match H::stored_recovery_message(&reason) {
                 Some(message) => match self.language {
                     shellboy_protocol::startup::UiLanguage::Ja => {
                         format!("復旧待ち: {message}")
@@ -1068,7 +1069,7 @@ impl ThreadView {
         node_id: String,
         thread_id: String,
         generation: u64,
-    ) -> Option<UiAction<ClientOperation>> {
+    ) -> Option<UiAction<H::ClientOperation>> {
         self.clear_unconfirmed_attempt(&attempt_id);
         if !self.provisional_nodes.contains(&attempt_id) {
             return None;
@@ -1143,7 +1144,7 @@ impl ThreadView {
         }
         !retired.is_empty()
     }
-    fn rebase_preview(&mut self) -> Option<UiAction<ClientOperation>> {
+    fn rebase_preview(&mut self) -> Option<UiAction<H::ClientOperation>> {
         if self.navigation.is_rebasing() {
             return None;
         }
@@ -1175,7 +1176,7 @@ impl ThreadView {
         &mut self,
         thread_id: String,
         generation: u64,
-    ) -> Option<UiAction<ClientOperation>> {
+    ) -> Option<UiAction<H::ClientOperation>> {
         if !self.navigation.follow()
             && !self.navigation.is_rebasing()
             && !self
@@ -1415,7 +1416,7 @@ impl ThreadView {
         thread_id: String,
         generation: u64,
         view_revision: Option<u64>,
-    ) -> Option<UiAction<ClientOperation>> {
+    ) -> Option<UiAction<H::ClientOperation>> {
         if self.thread_id.as_deref() != Some(&thread_id)
             || self.generation != generation
             || view_revision.is_some_and(|revision| revision != self.navigation.view_revision)
@@ -1444,7 +1445,7 @@ impl ThreadView {
     pub(super) fn on_tool_facts(
         &mut self,
         result: Result<Vec<UiNode>, String>,
-    ) -> Option<UiAction<ClientOperation>> {
+    ) -> Option<UiAction<H::ClientOperation>> {
         self.tool_refresh = None;
         if let Ok(nodes) = result {
             let mut changed = false;
@@ -1599,7 +1600,7 @@ fn receipt_english(
     }
 }
 
-impl ThreadView {
+impl<H: Host> ThreadView<H> {
     pub(super) fn on_receipt(
         &mut self,
         draft_id: String,
@@ -1808,7 +1809,7 @@ impl ThreadView {
     }
 }
 
-impl ThreadView {
+impl<H: Host> ThreadView<H> {
     pub(super) fn retain_source_ids(&mut self) {
         self.clipboard_pins
             .retain(|(_, pin)| pin.upgrade().is_some());
@@ -1961,9 +1962,7 @@ impl ThreadView {
             + draft_storage(&self.draft)
             + self.navigation.retained_bytes()
             + self.composer.retained_bytes()
-            + self
-                .activity
-                .retained_bytes(crate::tui_host::filter_retained_bytes)
+            + self.activity.retained_bytes(H::filter_retained_bytes)
             + self.live_work.retained_bytes()
             + self.pending_messages.retained_bytes()
             + self.held_input.retained_bytes(|key| match key {
@@ -1993,8 +1992,7 @@ impl ThreadView {
             bytes += notice.text.capacity()
                 + notice.failure.as_ref().map_or(0, |failure| {
                     let error = &failure.1;
-                    size_of::<(Option<u64>, ApiError)>()
-                        + crate::tui_host::operation_notice_error_bytes(error)
+                    size_of::<(Option<u64>, H::Error)>() + H::operation_notice_error_bytes(error)
                 });
         }
         for pending in self.pending.values() {
@@ -2056,7 +2054,7 @@ impl ThreadView {
     }
 }
 
-impl ThreadView {
+impl<H: Host> ThreadView<H> {
     /// Retained source nodes are read-only outside their owning view.
     pub fn nodes(&self) -> &Vec<UiNode> {
         &self.nodes
@@ -2068,7 +2066,7 @@ impl ThreadView {
     }
 }
 
-impl ThreadView {
+impl<H: Host> ThreadView<H> {
     pub(super) fn matches_navigation_reply(
         &self,
         thread: &str,
@@ -2087,7 +2085,7 @@ impl ThreadView {
         self.navigation.on_event(NavEvent::ReplyConsumed).pending
     }
 }
-impl ThreadView {
+impl<H: Host> ThreadView<H> {
     /// Move the previewed alternative of a branch marker (#237). Display only:
     /// the node's source is unchanged, so its render stamp folds in the preview.
     pub(super) fn step_branch_preview(&mut self, node_id: &str, delta: isize) -> bool {
@@ -2231,8 +2229,8 @@ mod owner_tests {
     }
 }
 
-impl ThreadView {
-    pub(super) fn settle_stream(&mut self, attempt: &str) -> Option<UiAction<ClientOperation>> {
+impl<H: Host> ThreadView<H> {
+    pub(super) fn settle_stream(&mut self, attempt: &str) -> Option<UiAction<H::ClientOperation>> {
         self.clear_unconfirmed_attempt(attempt);
         // A stale terminal read must not discard a source already committed.
         if self.committed_nodes.contains_key(attempt) {
@@ -2270,7 +2268,7 @@ impl ThreadView {
     }
 }
 
-impl ThreadView {
+impl<H: Host> ThreadView<H> {
     #[cfg(test)]
     pub(super) fn provisional_sources(&self) -> Vec<UiNode> {
         self.nodes
@@ -2295,7 +2293,10 @@ impl ThreadView {
             })
             .collect()
     }
-    pub(super) fn settle_other_streams(&mut self, current: &str) -> Vec<UiAction<ClientOperation>> {
+    pub(super) fn settle_other_streams(
+        &mut self,
+        current: &str,
+    ) -> Vec<UiAction<H::ClientOperation>> {
         let previous = self
             .provisional_nodes
             .iter()
@@ -2964,7 +2965,7 @@ mod completion_notice_tests {
     }
 }
 
-impl ThreadView {
+impl<H: Host> ThreadView<H> {
     pub(super) fn retain_incomplete_stream(&mut self, attempt: &str, source: String, kind: &str) {
         self.committed_nodes.remove(attempt);
         if self.nodes.iter().any(|n| n.node_id == source) {

@@ -76,7 +76,7 @@ mod tests {
                 let mut config = Config::default();
                 config.ui.language = language;
                 for width in [80, 120] {
-                    let page = guide(&config, &config.ui.newline_keys);
+                    let page = guide::<crate::tui_host::Native>(&config, &config.ui.newline_keys);
                     let lines = page.lines(width);
                     let text = lines
                         .iter()
@@ -122,7 +122,10 @@ mod tests {
     fn help_renders_in_both_languages_at_standard_widths() {
         fn show(ui: &mut UiState) {
             let config = ui.config.clone();
-            ui.show_help(guide(&config, &config.ui.newline_keys));
+            ui.show_help(guide::<crate::tui_host::Native>(
+                &config,
+                &config.ui.newline_keys,
+            ));
         }
         fn expected(language: UiLanguage) -> &'static [&'static str] {
             match language {

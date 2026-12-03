@@ -336,7 +336,7 @@ fn entry_for(node: &super::UiNode, width: usize, language: UiLanguage) -> (Strin
     }
     (label, preview)
 }
-fn source_revision(view: &ThreadView, node_id: &str) -> u64 {
+fn source_revision<H: shellboy_tui::host::Host>(view: &ThreadView<H>, node_id: &str) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hash = std::collections::hash_map::DefaultHasher::new();
     if let Some(node) = view.nodes().iter().find(|node| node.node_id == node_id) {
@@ -559,7 +559,7 @@ impl Details {
                 .as_ref()
                 .map_or(0, |body| body.text.capacity())
     }
-    pub fn new(view: &ThreadView, links: bool) -> Self {
+    pub fn new<H: shellboy_tui::host::Host>(view: &ThreadView<H>, links: bool) -> Self {
         let selected_node = if view.navigation.follow() {
             view.nodes().len().saturating_sub(1)
         } else {
@@ -612,7 +612,11 @@ impl Details {
             revision,
         }
     }
-    pub(super) fn for_node(view: &ThreadView, node_id: String, links: bool) -> Self {
+    pub(super) fn for_node<H: shellboy_tui::host::Host>(
+        view: &ThreadView<H>,
+        node_id: String,
+        links: bool,
+    ) -> Self {
         let mut details = Self::new(view, links);
         details.source_kind = view
             .nodes()
@@ -641,7 +645,10 @@ impl Details {
         self.item_history_revision = None;
         self
     }
-    pub(super) fn reconcile_source_membership(&mut self, view: &ThreadView) -> bool {
+    pub(super) fn reconcile_source_membership<H: shellboy_tui::host::Host>(
+        &mut self,
+        view: &ThreadView<H>,
+    ) -> bool {
         let revision = view.history_revision();
         if self.item_history_revision == Some(revision) {
             return false;
@@ -704,7 +711,10 @@ impl Details {
         self.invalidate_sources();
         true
     }
-    fn links(&self, view: &ThreadView) -> Vec<shellboy_tui::presentation::PresentationLink> {
+    fn links<H: shellboy_tui::host::Host>(
+        &self,
+        view: &ThreadView<H>,
+    ) -> Vec<shellboy_tui::presentation::PresentationLink> {
         let mut links = Vec::new();
         for id in &self.source_node_ids {
             let observed = self
@@ -962,7 +972,7 @@ impl Details {
             self.scroll.set(0);
         }
     }
-    fn fields(&self, view: &ThreadView) -> Vec<PresentationField> {
+    fn fields<H: shellboy_tui::host::Host>(&self, view: &ThreadView<H>) -> Vec<PresentationField> {
         if let Some(fields) = self.snapshot_fields() {
             return fields;
         }
@@ -992,12 +1002,15 @@ impl Details {
         fields
     }
     #[cfg(test)]
-    fn described_command_context(&self, view: &ThreadView) -> Option<String> {
+    fn described_command_context<H: shellboy_tui::host::Host>(
+        &self,
+        view: &ThreadView<H>,
+    ) -> Option<String> {
         self.described_command_context_for(view, UiLanguage::Ja)
     }
-    fn described_command_context_for(
+    fn described_command_context_for<H: shellboy_tui::host::Host>(
         &self,
-        view: &ThreadView,
+        view: &ThreadView<H>,
         language: UiLanguage,
     ) -> Option<String> {
         let sep = crate::ui::text_width::glyphs::separator();
@@ -1044,7 +1057,7 @@ impl Details {
             })
     }
     #[cfg(test)]
-    fn shared_original_context(&self, view: &ThreadView) -> String {
+    fn shared_original_context<H: shellboy_tui::host::Host>(&self, view: &ThreadView<H>) -> String {
         self.described_command_context(view)
             .map(|value| format!("共有assistant原文（隣接callを含む） | {value} | "))
             .unwrap_or_default()
@@ -1106,7 +1119,11 @@ impl Details {
     pub(super) fn paint_bounds(&self) -> Option<popup::PaintBounds> {
         self.paint.get()
     }
-    pub(super) fn wheel(&mut self, delta: isize, view: &ThreadView) -> bool {
+    pub(super) fn wheel<H: shellboy_tui::host::Host>(
+        &mut self,
+        delta: isize,
+        view: &ThreadView<H>,
+    ) -> bool {
         if let Some(choices) = &mut self.copy_choices {
             return choices.matches(view) && choices.wheel(delta);
         }
@@ -1143,7 +1160,12 @@ impl Details {
             _ => Context::Details,
         }
     }
-    pub fn key(&mut self, key: KeyEvent, view: &ThreadView, next: &mut u64) -> Outcome {
+    pub fn key<H: shellboy_tui::host::Host>(
+        &mut self,
+        key: KeyEvent,
+        view: &ThreadView<H>,
+        next: &mut u64,
+    ) -> Outcome {
         if let Some(choices) = &mut self.copy_choices {
             return if choices.matches(view) {
                 choices.key(key)
@@ -1317,7 +1339,7 @@ impl Details {
         self.sync_node(view);
         Outcome::None
     }
-    fn sync_node(&mut self, view: &ThreadView) {
+    fn sync_node<H: shellboy_tui::host::Host>(&mut self, view: &ThreadView<H>) {
         if self.copy_choices.is_some() {
             return;
         }
@@ -1334,18 +1356,21 @@ impl Details {
             self.original_lines = Vec::new();
         }
     }
-    pub fn selected_field(&self, view: &ThreadView) -> Option<PresentationField> {
+    pub fn selected_field<H: shellboy_tui::host::Host>(
+        &self,
+        view: &ThreadView<H>,
+    ) -> Option<PresentationField> {
         if matches!(self.mode, Mode::Fields) {
             self.fields(view).get(self.selected).cloned()
         } else {
             None
         }
     }
-    pub(super) fn draw(
+    pub(super) fn draw<H: shellboy_tui::host::Host>(
         &self,
         frame: &mut Frame<'_>,
         area: Rect,
-        view: &ThreadView,
+        view: &ThreadView<H>,
         language: shellboy_protocol::startup::UiLanguage,
         budget: usize,
     ) -> Vec<shellboy_tui::terminal_links::LinkRegion> {
@@ -2115,9 +2140,9 @@ mod tests {
                 .contains("再試行")
         );
     }
-    fn snapshot_for(
+    fn snapshot_for<H: shellboy_tui::host::Host>(
         details: &Details,
-        view: &ThreadView,
+        view: &ThreadView<H>,
         extra: Vec<PresentationLink>,
         read_revision: u64,
     ) -> DetailSourceSnapshot {

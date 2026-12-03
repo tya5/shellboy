@@ -17,7 +17,7 @@ pub enum ConfigSlashAction {
 
 pub trait Host {
     type ClientOperation;
-    type ContentFilterFacts;
+    type ContentFilterFacts: Default + PartialEq;
     type Config;
     type Diagnostics: Clone;
     type Error;

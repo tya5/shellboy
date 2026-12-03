@@ -13,10 +13,10 @@ pub(super) enum NoticeKind {
     Failure,
 }
 #[derive(Clone, Debug)]
-pub(super) struct OperationNotice {
+pub(super) struct OperationNotice<E> {
     pub text: String,
     pub kind: NoticeKind,
-    pub failure: Option<Box<(Option<u64>, ApiError)>>,
+    pub failure: Option<Box<(Option<u64>, E)>>,
 }
 
 fn is_send_progress_status(status: &str) -> bool {
@@ -47,7 +47,7 @@ fn is_idle_status(status: &str) -> bool {
     )
 }
 
-impl ThreadView {
+impl<H: shellboy_tui::host::Host> ThreadView<H> {
     pub(super) fn clear_operation_notice(&mut self) {
         if self.operation_notice.take().is_some() {
             self.status = self.state.clone();

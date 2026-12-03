@@ -439,12 +439,6 @@ pub(crate) fn record_terminal_width(
     Native::record_terminal_width(diagnostics, width);
 }
 
-pub(crate) fn filter_retained_bytes(
-    facts: &crate::shared::content_filter::ContentFilterFacts,
-) -> usize {
-    Native::filter_retained_bytes(facts)
-}
-
 pub(crate) fn filter_reason(
     facts: &crate::shared::content_filter::ContentFilterFacts,
 ) -> Option<&serde_json::Value> {
@@ -469,28 +463,12 @@ pub(crate) fn error_code(error: &ApiError) -> ErrorCode {
     Native::error_code(error)
 }
 
-pub(crate) fn stored_recovery_message(reason: &str) -> Option<String> {
-    Native::stored_recovery_message(reason)
-}
-
 pub(crate) fn unknown_archive(error: &ApiError) -> Option<Option<&str>> {
     Native::unknown_archive(error)
 }
 
-pub(crate) fn deletion_uncertain(error: &ApiError) -> bool {
-    Native::deletion_uncertain(error)
-}
-
 pub(crate) fn json_retained_bytes(value: &serde_json::Value) -> usize {
     Native::json_retained_bytes(value)
-}
-
-pub(crate) fn operation_notice_error_bytes(error: &ApiError) -> usize {
-    Native::operation_notice_error_bytes(error)
-}
-
-pub(crate) fn deletion_error_bytes(error: &ApiError) -> usize {
-    Native::deletion_error_bytes(error)
 }
 
 pub(crate) fn error(code: ErrorCode, message: &'static str) -> ApiError {
@@ -533,14 +511,6 @@ pub(crate) fn paste_fold_chars(config: &crate::config::Config) -> usize {
 
 pub(crate) fn paste_fold_lines(config: &crate::config::Config) -> usize {
     Native::paste_fold_lines(config)
-}
-
-pub(crate) fn help_cache_limits(config: &crate::config::Config) -> [u64; 4] {
-    Native::help_cache_limits(config)
-}
-
-pub(crate) fn thread_details_label(language: shellboy_protocol::startup::UiLanguage) -> String {
-    Native::thread_details_label(language)
 }
 
 pub(crate) fn draft_bytes(config: &crate::config::Config) -> u64 {
