@@ -521,6 +521,7 @@ mod lifecycle_tests {
                 Some(config),
                 data.clone(),
                 CancellationToken::new(),
+                Default::default(),
                 |_, _| Ok(()),
             )
             .await
