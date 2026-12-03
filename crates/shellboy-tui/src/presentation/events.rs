@@ -1,8 +1,9 @@
 //! Japanese-compatible projection of facts from persisted event/tool envelopes.
 //! English UI copy comes from typed messages, not by translating these strings.
-use super::{PresentationField, short};
+use crate::{render_text::short, time_text::elapsed_text};
+use shellboy_protocol::{history_display::fields::PresentationField, plain_text::sanitize_plain};
 
-pub(super) fn event_title(kind: &str) -> &str {
+pub fn event_title(kind: &str) -> &str {
     match kind {
         "reply_reminder" => "返信待ちの依頼",
         "reply_outcome" => "返信の結果",
@@ -27,7 +28,7 @@ pub(super) fn event_title(kind: &str) -> &str {
 }
 
 /// Automatic readiness is a routine observation, not a user setting change.
-pub(super) fn routine_index_ready(event: &serde_json::Value) -> bool {
+pub fn routine_index_ready(event: &serde_json::Value) -> bool {
     use serde_json::Value;
     let before = &event["change"]["before"];
     let after = &event["change"]["after"];
@@ -47,7 +48,7 @@ pub(super) fn routine_index_ready(event: &serde_json::Value) -> bool {
 }
 
 /// A saved observation is historical, even while the same pause remains current.
-pub(super) fn index_pause_notice_ja(event: &serde_json::Value) -> Option<(String, Vec<String>)> {
+pub fn index_pause_notice_ja(event: &serde_json::Value) -> Option<(String, Vec<String>)> {
     let after = event.pointer("/change/after")?;
     if event["kind"] != "index_state" || after["paused"] != true {
         return None;
@@ -55,11 +56,11 @@ pub(super) fn index_pause_notice_ja(event: &serde_json::Value) -> Option<(String
     let reason = after["pause_kind"].as_str().unwrap_or("理由不明");
     let stopped = after["paused_at"].as_str().unwrap_or("時刻不明");
     let mut body = vec![
-        crate::ui::text_width::glyphs::formatted!(
+        crate::text_width::glyphs::formatted!(
             "停止記録: {stopped} · 理由: {reason}",
             "停止記録: {stopped} | 理由: {reason}"
         ),
-        crate::ui::text_width::glyphs::select(
+        crate::text_width::glyphs::select(
             "索引更新の停止記録です。現在の状態確認と再試行: /index → T。会話は続行できます。",
             "索引更新の停止記録です。現在の状態確認と再試行: /index > T。会話は続行できます。",
         )
@@ -67,7 +68,7 @@ pub(super) fn index_pause_notice_ja(event: &serde_json::Value) -> Option<(String
     ];
     body.extend(changes(event));
     Some((
-        crate::ui::text_width::glyphs::formatted!(
+        crate::text_width::glyphs::formatted!(
             "/index → T · 索引更新の停止記録 · {}",
             "/index > T | 索引更新の停止記録 | {}",
             short(reason, 80)
@@ -86,7 +87,7 @@ impl NoticeText {
     fn text(self) -> &'static str {
         match self {
             Self::ShellEnded => "shell 終了",
-            Self::Delivered => crate::ui::text_width::glyphs::select(
+            Self::Delivered => crate::text_width::glyphs::select(
                 "モデルに渡した · Enter 参照先",
                 "モデルに渡した | Enter 参照先",
             ),
@@ -103,23 +104,23 @@ fn continuation_title(kind: &str, event: &serde_json::Value) -> Option<String> {
     let identity = payload
         .get("execution_id")
         .and_then(serde_json::Value::as_str)
-        .map(|id| super::sanitize_plain(&id.chars().take(16).collect::<String>(), 0).0)
+        .map(|id| sanitize_plain(&id.chars().take(16).collect::<String>(), 0).0)
         .unwrap_or_else(|| "対象未記録".into());
-    let mut parts = vec![crate::ui::text_width::glyphs::formatted!(
+    let mut parts = vec![crate::text_width::glyphs::formatted!(
         "{} · {identity}",
         "{} | {identity}",
         key.text()
     )];
     if let Some(name) = payload.get("title").and_then(serde_json::Value::as_str) {
         parts.push(
-            super::sanitize_plain(&short(name, 80), 0)
+            sanitize_plain(&short(name, 80), 0)
                 .0
                 .replace(['\n', '\r'], " "),
         );
     }
     if let Some(command) = payload.get("command").and_then(serde_json::Value::as_str) {
         parts.push(
-            super::sanitize_plain(&short(command, 80), 0)
+            sanitize_plain(&short(command, 80), 0)
                 .0
                 .replace(['\n', '\r'], " "),
         );
@@ -127,7 +128,7 @@ fn continuation_title(kind: &str, event: &serde_json::Value) -> Option<String> {
     if let Some(code) = payload.get("exit_code").and_then(serde_json::Value::as_i64) {
         parts.push(format!("終了 {code}"));
     } else if let Some(state) = payload.get("state").and_then(serde_json::Value::as_str) {
-        parts.push(super::sanitize_plain(&short(state, 24), 0).0);
+        parts.push(sanitize_plain(&short(state, 24), 0).0);
     } else if kind == "shell_ended" {
         parts.push(NoticeText::UnknownResult.text().into());
     }
@@ -135,13 +136,13 @@ fn continuation_title(kind: &str, event: &serde_json::Value) -> Option<String> {
         .get("elapsed_ms")
         .and_then(serde_json::Value::as_u64)
     {
-        parts.push(super::elapsed_text(ms, false));
+        parts.push(elapsed_text(ms, false));
     }
     parts.push(NoticeText::Delivered.text().into());
-    Some(parts.join(crate::ui::text_width::glyphs::separator()))
+    Some(parts.join(crate::text_width::glyphs::separator()))
 }
 
-pub(super) fn title_ja(kind: &str, event: &serde_json::Value) -> String {
+pub fn title_ja(kind: &str, event: &serde_json::Value) -> String {
     use serde_json::Value;
     if let Some((title, _)) = index_pause_notice_ja(event) {
         return title;
@@ -158,7 +159,7 @@ pub(super) fn title_ja(kind: &str, event: &serde_json::Value) -> String {
         return title;
     }
     if routine_index_ready(event) {
-        return crate::ui::text_width::glyphs::select("検索索引 · 利用可能", "検索索引 | 利用可能")
+        return crate::text_width::glyphs::select("検索索引 · 利用可能", "検索索引 | 利用可能")
             .into();
     }
     let first = event.pointer("/change/before") == Some(&Value::Null);
@@ -171,7 +172,7 @@ pub(super) fn title_ja(kind: &str, event: &serde_json::Value) -> String {
             .pointer("/change/after/present")
             .and_then(Value::as_bool)
     {
-        return crate::ui::text_width::glyphs::formatted!(
+        return crate::text_width::glyphs::formatted!(
             "指示ファイル確認 · {}",
             "指示ファイル確認 | {}",
             if present { "あり" } else { "なし" }
@@ -191,22 +192,15 @@ pub(super) fn title_ja(kind: &str, event: &serde_json::Value) -> String {
             .iter()
             .all(|key| after.get(*key) == Some(&Value::Null))
         {
-            return crate::ui::text_width::glyphs::select(
-                "索引の状態 · 未設定",
-                "索引の状態 | 未設定",
-            )
-            .into();
+            return crate::text_width::glyphs::select("索引の状態 · 未設定", "索引の状態 | 未設定")
+                .into();
         }
     }
     let mut title = event_title(kind).to_owned();
     let changes = changes(event);
     if !changes.is_empty() {
-        title = crate::ui::text_width::glyphs::formatted!(
-            "{} · {}",
-            "{} | {}",
-            title,
-            changes.join(" / ")
-        );
+        title =
+            crate::text_width::glyphs::formatted!("{} · {}", "{} | {}", title, changes.join(" / "));
     }
     title
 }
@@ -223,7 +217,7 @@ fn nonzero_exit(field: &PresentationField) -> Option<&str> {
         .then_some(field.value.as_str())
 }
 
-pub(super) fn event_description(fields: &[PresentationField]) -> (Vec<String>, Vec<String>) {
+pub fn event_description(fields: &[PresentationField]) -> (Vec<String>, Vec<String>) {
     let mut state = Vec::new();
     let mut body = Vec::new();
     let mut hints = Vec::new();
@@ -265,7 +259,7 @@ pub(super) fn event_description(fields: &[PresentationField]) -> (Vec<String>, V
     body.extend(hints);
     (state, body)
 }
-pub(super) fn attention(fields: &[PresentationField]) -> Vec<String> {
+pub fn attention(fields: &[PresentationField]) -> Vec<String> {
     let mut parts = Vec::new();
     for field in fields {
         let value = field.value.as_str();
@@ -292,7 +286,7 @@ pub(super) fn attention(fields: &[PresentationField]) -> Vec<String> {
     parts
 }
 
-pub(super) fn changes(value: &serde_json::Value) -> Vec<String> {
+pub fn changes(value: &serde_json::Value) -> Vec<String> {
     use serde_json::Value;
     let kind = value.get("kind").and_then(Value::as_str).unwrap_or("");
     let Some(change) = value.get("change") else {
@@ -302,7 +296,7 @@ pub(super) fn changes(value: &serde_json::Value) -> Vec<String> {
     let after = &change["after"];
     let describe = |value: &Value| match value {
         Value::Null => "未設定".into(),
-        Value::String(text) => super::sanitize_plain(&short(text, 80), 0).0,
+        Value::String(text) => sanitize_plain(&short(text, 80), 0).0,
         Value::Bool(value) => {
             if *value {
                 "あり".into()
@@ -360,7 +354,7 @@ pub(super) fn changes(value: &serde_json::Value) -> Vec<String> {
                 (new != Some(&Value::Bool(false)))
                     .then(|| format!("{label}: {}", describe(new.unwrap())))
             } else {
-                Some(crate::ui::text_width::glyphs::formatted!(
+                Some(crate::text_width::glyphs::formatted!(
                     "{label}: {} → {}",
                     "{label}: {} > {}",
                     describe(old.unwrap_or(&Value::Null)),
@@ -371,7 +365,7 @@ pub(super) fn changes(value: &serde_json::Value) -> Vec<String> {
         .collect()
 }
 
-pub(super) fn interruption_ja(value: &serde_json::Value, kind: &str) -> (String, Vec<String>) {
+pub fn interruption_ja(value: &serde_json::Value, kind: &str) -> (String, Vec<String>) {
     use serde_json::Value;
     if kind == "interrupted_wait" {
         let count = value
@@ -383,13 +377,13 @@ pub(super) fn interruption_ja(value: &serde_json::Value, kind: &str) -> (String,
             vec![
                 count
                     .map(|n| {
-                        crate::ui::text_width::glyphs::formatted!(
+                        crate::text_width::glyphs::formatted!(
                             "待機条件{n}件 · 対象の現在状態はF6の参照先で確認",
                             "待機条件{n}件 | 対象の現在状態はF6の参照先で確認"
                         )
                     })
                     .unwrap_or_else(|| {
-                        crate::ui::text_width::glyphs::select(
+                        crate::text_width::glyphs::select(
                             "観測の記録を保持 · F6 原文",
                             "観測の記録を保持 | F6 原文",
                         )
@@ -402,14 +396,14 @@ pub(super) fn interruption_ja(value: &serde_json::Value, kind: &str) -> (String,
         let name = section_label(section);
         let count = value.get("items").and_then(Value::as_array).map(Vec::len);
         return (
-            crate::ui::text_width::glyphs::formatted!(
+            crate::text_width::glyphs::formatted!(
                 "前回の保存記録 · {name}",
                 "前回の保存記録 | {name}"
             ),
             vec![
                 count
                     .map(|n| {
-                        crate::ui::text_width::glyphs::formatted!(
+                        crate::text_width::glyphs::formatted!(
                             "この原文に{n}件 · 個別の対象はF6 詳細",
                             "この原文に{n}件 | 個別の対象はF6 詳細"
                         )
@@ -441,7 +435,7 @@ pub(super) fn interruption_ja(value: &serde_json::Value, kind: &str) -> (String,
         }
         if change.get("result_uncertain") == Some(&Value::Bool(true)) {
             body.push(
-                crate::ui::text_width::glyphs::select(
+                crate::text_width::glyphs::select(
                     "外部での実行結果は未確認 · F6で保存済みの対象を確認",
                     "外部での実行結果は未確認 | F6で保存済みの対象を確認",
                 )

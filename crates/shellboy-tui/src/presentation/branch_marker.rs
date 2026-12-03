@@ -1,9 +1,9 @@
 //! One-row branch marker (#237): where this conversation's branches diverge.
 //! Display only, from the saved facts of `thread branches`. The row names the
 //! alternative being previewed (`2/3`); previewing never switches Threads.
-use crate::protocol::HistoryWindowBranch;
-use crate::shared::startup::UiLanguage;
-use crate::ui::text_width::{UnicodeWidthStr, glyphs};
+use crate::text_width::{UnicodeWidthStr, glyphs};
+use shellboy_protocol::history_reply::HistoryWindowBranch;
+use shellboy_protocol::startup::UiLanguage;
 
 /// Characters of an alternative's last request shown in the row.
 const EXCERPT_COLUMNS: usize = 40;

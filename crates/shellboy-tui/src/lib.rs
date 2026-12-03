@@ -1,8 +1,14 @@
 //! Terminal client for the Shellboy binary.
 #[path = "frontend/admission.rs"]
 pub mod admission;
+#[path = "presentation/branch_marker.rs"]
+pub mod branch_marker;
+#[path = "presentation/compaction_marker.rs"]
+pub mod compaction_marker;
 #[path = "frontend/display_header.rs"]
 pub mod display_header;
+#[path = "presentation/events.rs"]
+pub mod events;
 pub mod history_extent;
 pub mod host;
 mod input_decoder;
@@ -10,6 +16,7 @@ mod input_decoder;
 pub mod live_output;
 #[path = "presentation/markdown.rs"]
 pub mod markdown;
+pub mod render_text;
 pub mod selected_browser;
 pub mod selected_events;
 pub mod selected_history;

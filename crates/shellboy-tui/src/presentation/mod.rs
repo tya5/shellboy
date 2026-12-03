@@ -3,7 +3,8 @@ pub use shellboy_tui::time_text::{
     TIME_TEXT, elapsed_text, elapsed_text_localized, ended_text, ended_text_localized,
 };
 pub mod content_filter;
-mod events;
+use shellboy_tui::events;
+use shellboy_tui::render_text::{render_outline_text, short};
 pub(crate) mod fields;
 mod markdown_links;
 pub mod messages;
@@ -11,14 +12,13 @@ mod projection;
 pub use shellboy_tui::rows;
 #[cfg(test)]
 mod row_tests;
+use events::{attention, event_description};
 pub use projection::project;
 pub(crate) use projection::project_display;
-pub mod branch_marker;
-pub mod compaction_marker;
-use events::{attention, event_description};
 use shellboy_protocol::valid_link_target as http;
 pub(crate) use shellboy_tui::markdown::markdown_code_blocks;
 use shellboy_tui::markdown::markdown_options;
+pub use shellboy_tui::{branch_marker, compaction_marker};
 
 use crate::shared::input_source::InputSource;
 use pulldown_cmark::{CodeBlockKind, Event, Parser, Tag};
@@ -30,13 +30,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::borrow::Cow;
 use std::mem::size_of;
-
-fn render_outline_text(mut text: String, truncated: bool) -> String {
-    if truncated {
-        text.push_str(crate::ui::text_width::glyphs::select("…", "..."));
-    }
-    text
-}
 
 fn outline_text(value: &crate::protocol::HistoryDisplayText) -> String {
     render_outline_text(value.text.clone(), value.truncated)
@@ -58,11 +51,6 @@ pub(crate) fn localized_value(
         .into(),
         None => fields::display_value(&field.key, &field.value, field.displayed(), language),
     }
-}
-
-fn short(text: &str, limit: usize) -> String {
-    let bounded = shellboy_protocol::history_display::fields::short(text, limit);
-    render_outline_text(bounded.text, bounded.truncated)
 }
 
 pub fn fields_of_value(value: &Value) -> Vec<PresentationField> {

@@ -177,24 +177,8 @@ pub(super) struct ContextBar {
     pub auto_at: u64,
 }
 
-/// 999 -> `999`, 10200 -> `10.2K`, 140000 -> `140K`, 1200000 -> `1.2M` (floored).
-pub(crate) fn compact_tokens(n: u64) -> String {
-    fn scaled(n: u64, unit: u64, suffix: &str) -> String {
-        let tenths = n / (unit / 10);
-        if tenths >= 1000 || tenths.is_multiple_of(10) {
-            format!("{}{suffix}", tenths / 10)
-        } else {
-            format!("{}.{}{suffix}", tenths / 10, tenths % 10)
-        }
-    }
-    if n < 1000 {
-        n.to_string()
-    } else if n < 1_000_000 {
-        scaled(n, 1000, "K")
-    } else {
-        scaled(n, 1_000_000, "M")
-    }
-}
+pub(crate) use shellboy_tui::render_text::compact_tokens;
+
 impl ContextBar {
     /// Input is at least 80% of an enabled threshold.
     pub(super) fn warn(&self) -> bool {

@@ -1,11 +1,11 @@
 //! One-row compaction marker (#230): what a compaction did, from saved facts of
 //! a `compact list` event. Display only; nothing is estimated, an absent or
 //! unreported value is named as unknown.
-use crate::shared::compaction_marker::{After, Amount, MarkerFacts, Outcome};
-use crate::shared::startup::UiLanguage;
-use crate::ui::text_width::glyphs;
+use crate::text_width::glyphs;
 #[cfg(test)]
 use serde_json::Value;
+use shellboy_protocol::compaction_marker::{After, Amount, MarkerFacts, Outcome};
+use shellboy_protocol::startup::UiLanguage;
 
 pub fn render(facts: &MarkerFacts, language: UiLanguage) -> String {
     match facts.outcome {
@@ -17,7 +17,7 @@ fn adopted(facts: &MarkerFacts, language: UiLanguage) -> String {
     let en = language == UiLanguage::En;
     let sep = glyphs::separator();
     let arrow = glyphs::select("→", ">");
-    let k = crate::ui::chrome::compact_tokens;
+    let k = crate::render_text::compact_tokens;
     let label = match (facts.automatic, facts.has_summary, en) {
         (true, true, false) => "自動要約",
         (true, false, false) => "自動退避",
@@ -100,7 +100,7 @@ fn adopted(facts: &MarkerFacts, language: UiLanguage) -> String {
 fn not_adopted(facts: &MarkerFacts, language: UiLanguage) -> String {
     let en = language == UiLanguage::En;
     let sep = glyphs::separator();
-    let k = crate::ui::chrome::compact_tokens;
+    let k = crate::render_text::compact_tokens;
     let (head, reason) = match (facts.outcome, en) {
         (Outcome::Skipped, false) => ("自動要約を見送り", "要約できる対象なし"),
         (Outcome::Rejected, false) => ("自動要約を採用せず", "失敗または不採用"),
@@ -131,7 +131,7 @@ fn not_adopted(facts: &MarkerFacts, language: UiLanguage) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::text_width::{clear_terminal_width, set_terminal_width};
+    use crate::text_width::{clear_terminal_width, set_terminal_width};
     use serde_json::json;
     fn adopted(kind: &str) -> Value {
         json!({"kind":kind,"state":"adopted","trigger":{"input_tokens":205000,"auto_at_tokens":200000},
