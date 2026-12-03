@@ -976,13 +976,9 @@ async fn headless_console_break_closes_owner_cleanly() {
             .kill_on_drop(true)
             .spawn()
             .unwrap();
-        let mut lines = BufReader::new(owner.stdout.take().unwrap()).lines();
-        let starting: Value =
-            serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
-        assert_eq!(starting["event"], "starting");
-        let ready: Value =
-            serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
-        assert_eq!(ready["event"], "ready");
+        let mut stdout = BufReader::new(owner.stdout.take().unwrap());
+        let ready = crate::serve_stdout::wait_for_serve_ready(&mut stdout).await;
+        let mut lines = stdout.lines();
         let group = owner.id().unwrap();
         // CREATE_NEW_PROCESS_GROUP makes the owner's PID the group ID.
         assert_ne!(

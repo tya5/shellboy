@@ -22,7 +22,7 @@ import threading
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from dev.pty_capture import Frames  # noqa: E402
+from dev.pty_capture import Frames, ServeEvents  # noqa: E402
 
 PROMPTS = (
     'Use a tool to list the files in the current directory, then reply with just the number of entries.',
@@ -229,15 +229,6 @@ def cli(binary, root, env, *args):
     raise RuntimeError('Bounded IPC admission retries exhausted')
 
 
-def read_json_line(process):
-    if not select.select([process.stdout], [], [], TIMEOUT)[0]:
-        raise TimeoutError('Owner readiness/stop watchdog')
-    line = process.stdout.readline()
-    if not line:
-        raise RuntimeError('Owner exited without lifecycle JSON')
-    return json.loads(line)
-
-
 def finish_round(binary, root, env, thread, sent, prompt, expected):
     waited = cli(binary, root, env, 'wait', '--conditions-json', json.dumps([
         {'type': 'run_ended', 'run_id': sent['run_id']}]), '--timeout-ms', '60000')
@@ -281,14 +272,9 @@ def measure_case(binary, sessions, observe_io=False):
             owner = subprocess.Popen([str(binary), 'serve', '--config', str(config),
                                       '--data-dir', str(root / 'data')], cwd=root, env=env,
                                      stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                     bufsize=0, start_new_session=True)
-            # select() must see unread pipe bytes, not miss a buffered Ready line.
-            while True:
-                row = read_json_line(owner)
-                if row.get('event') == 'ready':
-                    break
-                if row.get('event') != 'starting':
-                    raise RuntimeError(f'Owner not ready: {row}')
+                                     start_new_session=True)
+            events = ServeEvents(owner.stdout)
+            events.wait_for('ready', TIMEOUT)
             threads = []
             for index in range(sessions):
                 cwd = root / f'workspace-{index}'
@@ -324,9 +310,9 @@ def measure_case(binary, sessions, observe_io=False):
                 result['traffic'] = traffic.result()
                 result['storage'] = storage([Path(env['HOME']), root / 'data'])
             cli(binary, root, env, 'shutdown')
-            stopped = read_json_line(owner)
+            stopped = events.wait_for('stopped', TIMEOUT)
             owner.wait(timeout=TIMEOUT)
-            if owner.returncode or stopped.get('event') != 'stopped' or stopped.get('ok') is not True:
+            if owner.returncode or stopped.get('ok') is not True:
                 raise RuntimeError('Owner cleanup failed')
             return result
         finally:

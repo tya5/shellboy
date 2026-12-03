@@ -24,6 +24,35 @@ OUTPUT_LIMIT = 4 * 1024 * 1024
 BOUNDARY = re.compile(rb'\x1b\[\?25l|\x1b\[\?25h\x1b\[\d+;\d+H')
 
 
+class ServeEvents:
+    def __init__(self, stdout):
+        self.stdout = stdout
+        self.pending = bytearray()
+
+    def wait_for(self, expected, timeout):
+        deadline = time.monotonic() + timeout
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError(f'Owner {expected} watchdog')
+            end = self.pending.find(b'\n')
+            if end >= 0:
+                row = json.loads(self.pending[:end])
+                del self.pending[:end + 1]
+                event = row.get('event')
+                if event == expected:
+                    return row
+                if expected == 'ready' and event == 'starting':
+                    continue
+                raise RuntimeError(f'Owner did not publish {expected}: {row}')
+            if not select.select([self.stdout], [], [], remaining)[0]:
+                raise TimeoutError(f'Owner {expected} watchdog')
+            chunk = os.read(self.stdout.fileno(), 4096)
+            if not chunk or len(self.pending) + len(chunk) > OUTPUT_LIMIT:
+                raise RuntimeError(f'Owner did not publish {expected}')
+            self.pending.extend(chunk)
+
+
 class Frames:
     def __init__(self, cols, rows):
         self.screen = Screen(cols, rows)
@@ -122,7 +151,7 @@ class Terminal:
                 self.owner = subprocess.Popen(command + ['serve'], cwd=self.root, env=env,
                                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                               stderr=subprocess.DEVNULL, start_new_session=True)
-                self._wait_for_owner()
+                ServeEvents(self.owner.stdout).wait_for("ready", WATCHDOG_SECONDS)
             master, slave = pty.openpty()
             self.master = master
             try:
@@ -135,26 +164,6 @@ class Terminal:
         except BaseException:
             self.close(force=True)
             raise
-
-    def _wait_for_owner(self):
-        stdout = self.owner.stdout
-        deadline = time.monotonic() + WATCHDOG_SECONDS
-        line = bytearray()
-        while True:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0 or not select.select([stdout], [], [], remaining)[0]:
-                raise TimeoutError('PTY fixture owner readiness watchdog')
-            chunk = os.read(stdout.fileno(), 4096)
-            if not chunk or len(line) + len(chunk) > OUTPUT_LIMIT:
-                raise RuntimeError('PTY fixture owner did not publish readiness')
-            line.extend(chunk)
-            while b'\n' in line:
-                row, _, line = line.partition(b'\n')
-                event = json.loads(row).get('event')
-                if event == 'ready':
-                    return
-                if event != 'starting':
-                    raise RuntimeError('PTY fixture owner did not publish readiness')
 
     def _stop_owner(self):
         if self.owner is None:
