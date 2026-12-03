@@ -7,7 +7,7 @@ use crate::protocol::ApiError;
 use crate::shared::content_filter::ContentFilterFacts;
 use crate::tui_host::SelectedOwner;
 use history_reader::{Anchor, Page};
-use native_page::KnownSubmission;
+use shellboy_tui::queue_model::KnownSubmission;
 use shellboy_tui::ui_update::UiUpdate;
 use shellboy_tui::{context_bar::ContextUsage, selection::ToolObservation};
 

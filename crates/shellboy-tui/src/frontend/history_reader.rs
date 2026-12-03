@@ -1,11 +1,11 @@
 //! Selected-history pages, positioned windows and node hydration from the
 //! native owner: one fenced window observation plus positioned display reads.
-use super::native_page::KnownSubmission;
 use super::*;
 use crate::protocol::ApiError;
 use crate::protocol::{HistoryDisplayPosition, HistoryWindowArgs};
 use crate::shared::content_filter::ContentFilterFacts;
 use crate::tui_host::SelectedOwner;
+use shellboy_tui::queue_model::KnownSubmission;
 use shellboy_tui::selected_history::SelectedWindow;
 use shellboy_tui::ui_update::UiUpdate;
 
