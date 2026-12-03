@@ -1,8 +1,8 @@
 //! Disposable PTY: the real session draws before any terminal reply is sent.
 use super::*;
 
-#[path = "../../../../tests/support/watchdog.rs"]
-mod watchdog;
+#[path = "../../../../tests/support/deadline.rs"]
+mod deadline;
 use std::{
     fs::File,
     io::{Read, Write},
@@ -30,7 +30,7 @@ fn probe_fixture() {
     assert_eq!(session.capabilities.width_observation, None);
     let mut typed = String::new();
     let mut pasted = String::new();
-    let deadline = watchdog::Deadline::new("terminal capability input");
+    let deadline = deadline::Deadline::new("terminal capability input");
     loop {
         assert!(!deadline.expired(), "input stalled: {typed:?}");
         if let Some(event) = session
@@ -111,7 +111,7 @@ fn run_fixture(replies: &[u8]) -> String {
     }
     let mut child = command.spawn().unwrap();
     drop(slave);
-    let deadline = watchdog::Deadline::new("capability PTY child");
+    let deadline = deadline::Deadline::new("capability PTY child");
     let mut output = Vec::new();
     let mut sent = false;
     loop {

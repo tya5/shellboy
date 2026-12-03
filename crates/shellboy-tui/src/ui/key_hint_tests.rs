@@ -291,13 +291,17 @@ mod tests {
 
 #[cfg(test)]
 mod owner_tests {
-    use super::super::{Config, UiState, overlay::Overlay};
+    use super::super::{
+        UiState,
+        overlay::Overlay,
+        test_host::{Facts, TestHost},
+    };
     use super::*;
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
-    fn ui() -> UiState {
-        UiState::new(&Config::default(), std::path::PathBuf::from("/"))
+    fn ui() -> UiState<TestHost> {
+        UiState::new(&Facts::default(), std::path::PathBuf::from("/"))
     }
-    fn key(ui: &mut UiState, code: KeyCode) {
+    fn key(ui: &mut UiState<TestHost>, code: KeyCode) {
         ui.event(Event::Key(KeyEvent::new(code, KeyModifiers::NONE)));
     }
     #[test]

@@ -1,7 +1,3 @@
-#[cfg(test)]
-use crate::client_operation::ClientOperation;
-#[cfg(test)]
-use crate::config::Config;
 use crate::help_page::Page;
 use crate::host::Host;
 use crate::ui_action::UiAction;
@@ -32,24 +28,25 @@ impl<H: Host> super::UiState<H> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::test_host::{Facts, TestHost};
     use crate::ui::text_width::UnicodeWidthStr;
     use crate::ui::{UiState, draw};
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
     use ratatui::{Terminal, backend::TestBackend};
     use shellboy_protocol::startup::UiLanguage;
 
-    fn japanese_config() -> Config {
-        let mut config = Config::default();
-        config.ui.language = UiLanguage::Ja;
+    fn japanese_config() -> Facts {
+        let mut config = Facts::default();
+        config.language = UiLanguage::Ja;
         config
     }
-    fn key(ui: &mut UiState, code: KeyCode) {
+    fn key(ui: &mut UiState<TestHost>, code: KeyCode) {
         assert!(
             ui.event(Event::Key(KeyEvent::new(code, KeyModifiers::NONE)))
                 .is_empty()
         );
     }
-    fn screen(ui: &mut UiState, width: u16, height: u16) -> String {
+    fn screen(ui: &mut UiState<TestHost>, width: u16, height: u16) -> String {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         terminal.draw(|frame| draw(frame, ui)).unwrap();
         let buffer = terminal.backend().buffer();
@@ -74,11 +71,10 @@ mod tests {
         for policy in [Some(1), Some(2), None] {
             text_width::set_terminal_width(policy);
             for language in [UiLanguage::En, UiLanguage::Ja] {
-                let mut config = Config::default();
-                config.ui.language = language;
+                let mut config = Facts::default();
+                config.language = language;
                 for width in [80, 120] {
-                    let page =
-                        guide::<crate::tui_terminal::Native>(&config, &config.ui.newline_keys);
+                    let page = guide::<TestHost>(&config, &config.newline_keys);
                     let lines = page.lines(width);
                     let text = lines
                         .iter()
@@ -104,7 +100,7 @@ mod tests {
                     assert!(text.contains(arrows), "{policy:?} {language:?}: {text}");
                     assert!(crate::help_page::footer(language).contains(arrows));
                     // Guide rows are wrapped by the popup reader, not Page::lines.
-                    let mut ui = UiState::new(&config, std::env::temp_dir());
+                    let mut ui = UiState::<TestHost>::new(&config, std::env::temp_dir());
                     key(&mut ui, KeyCode::F(1));
                     let shown = screen(&mut ui, width, 24);
                     assert!(shown.contains(arrows), "{policy:?} {language:?}: {shown}");
@@ -122,12 +118,9 @@ mod tests {
 
     #[test]
     fn help_renders_in_both_languages_at_standard_widths() {
-        fn show(ui: &mut UiState) {
+        fn show(ui: &mut UiState<TestHost>) {
             let config = ui.config.clone();
-            ui.show_help(guide::<crate::tui_terminal::Native>(
-                &config,
-                &config.ui.newline_keys,
-            ));
+            ui.show_help(guide::<TestHost>(&config, &config.newline_keys));
         }
         fn expected(language: UiLanguage) -> &'static [&'static str] {
             match language {
@@ -151,18 +144,15 @@ mod tests {
     #[test]
     fn first_page_uses_current_bindings_and_help_scrolling_preserves_the_draft() {
         let mut config = japanese_config();
-        config.ui.send_key = "Ctrl+Enter".into();
-        config.ui.newline_keys = vec!["Enter".into()];
-        let mut ui = UiState::new(&config, std::env::temp_dir());
+        config.send_key = "Ctrl+Enter".into();
+        config.newline_keys = vec!["Enter".into()];
+        let mut ui = UiState::<TestHost>::new(&config, std::env::temp_dir());
         ui.insert("保持する下書き", false);
         let draft = ui.view().draft.clone();
         let anchor = ui.view().navigation.anchor.clone();
         key(&mut ui, KeyCode::F(1));
         let first = screen(&mut ui, 80, 24);
-        let details = crate::tui_catalogue_text::catalogue_label(
-            crate::shared::operations::OperationId::ThreadGet,
-            config.ui.language,
-        );
+        let details = TestHost::thread_details_label(config.language);
         assert!(first.contains(&details), "{details}: {first}");
         assert!(first.contains("Ctrl+Enter"), "configured send key: {first}");
         for _ in 0..30 {
@@ -183,7 +173,7 @@ mod tests {
     }
     #[test]
     fn large_help_windows_show_the_final_sentence_after_paging_and_resizing() {
-        let mut ui = UiState::new(&japanese_config(), std::env::temp_dir());
+        let mut ui = UiState::<TestHost>::new(&japanese_config(), std::env::temp_dir());
         key(&mut ui, KeyCode::F(1));
         let visible =
             |ch: &char| !ch.is_whitespace() && !matches!(ch, '|' | '-' | '#' | '│' | '─' | '█');
@@ -216,7 +206,7 @@ mod tests {
     }
     #[test]
     fn information_readouts_have_their_own_titles_and_return_to_the_operation_guide() {
-        let mut ui = UiState::new(&japanese_config(), std::env::temp_dir());
+        let mut ui = UiState::<TestHost>::new(&japanese_config(), std::env::temp_dir());
         for (command, title) in [("/model", "モデル設定"), ("/cwd", "作業フォルダー")] {
             assert!(ui.slash(command).is_empty());
             let text = screen(&mut ui, 80, 24);
