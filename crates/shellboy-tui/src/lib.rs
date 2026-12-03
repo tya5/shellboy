@@ -7,6 +7,7 @@ pub mod animation;
 #[path = "presentation/branch_marker.rs"]
 pub mod branch_marker;
 pub mod branch_panel;
+pub mod browser_schedule;
 #[path = "presentation/compaction_marker.rs"]
 pub mod compaction_marker;
 pub mod composer;

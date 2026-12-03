@@ -6,7 +6,7 @@ use shellboy_protocol::event_reply::EventsWaitResult;
 /// Retire the old page ticket. Its normal first-page path supplies the bounded read.
 pub(super) fn schedule_reload(
     page: &EventsWaitResult,
-    browser: &mut super::browser::Browser,
+    browser: &mut shellboy_tui::browser_schedule::Browser,
 ) -> bool {
     use shellboy_protocol::event_reply::EventsWaitStatus;
     match page.status {

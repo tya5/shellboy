@@ -786,7 +786,7 @@ pub(crate) async fn run_client(
     // Draft operations this client submitted and has not seen settled, per Thread.
     let mut known_submissions: HashMap<String, Vec<shellboy_tui::queue_model::KnownSubmission>> =
         HashMap::new();
-    let mut browser = browser::Browser::default();
+    let mut browser = shellboy_tui::browser_schedule::Browser::default();
     let mut descendants = shellboy_tui::lineage_observer::Observer::default();
     let mut view_read_next: Option<tokio::time::Instant> = None;
     let mut refreshing: HashSet<String> = HashSet::new();
@@ -1372,7 +1372,7 @@ pub(crate) async fn run_client(
                         let instance = event_instance.clone();
                         let sender = updates.worker();
                         spawn_work(&mut workers, permit, async move {
-                            let result = shellboy_tui::selected_browser::Browser::from_owner(crate::tui_host::SelectedOwner::new(&data_dir, &instance))
+                            let result = shellboy_tui::selected_shellboy_tui::browser_schedule::Browser::from_owner(crate::tui_host::SelectedOwner::new(&data_dir, &instance))
                                 .set_archived(thread_id, archive).await;
                             update(&sender, UiUpdate::ThreadsArchived { archive, result }).await;
                         });
@@ -1901,7 +1901,7 @@ pub(crate) async fn run_client(
                         }
                     }
                     UiAction::ObserveBrowser {generation,filter,selected,visible,mode,descendant_root,detail_ids,detail_parent_ids}=>{
-                        if let Err(error)=browser.observe_view(generation,filter,selected,visible,mode,descendant_root,detail_ids,detail_parent_ids) {update(&updates,UiUpdate::BrowserPatchFailed {generation,error:error.to_string()}).await;}
+                        if let Err((code,message))=browser.observe_view(generation,filter,selected,visible,mode,descendant_root,detail_ids,detail_parent_ids) {update(&updates,UiUpdate::BrowserPatchFailed {generation,error:ApiError::new(code,message).to_string()}).await;}
                     },
                     UiAction::ObserveDescendants {generation,roots}=>{
                         if let Err((code,message))=descendants.observe(generation,roots) {update(&updates,UiUpdate::Descendants {generation,read_sequence:message_queue::read_revision(),counts:Vec::new(),error:Some(ApiError::new(code,message).to_string())}).await;}
@@ -1909,7 +1909,7 @@ pub(crate) async fn run_client(
                     UiAction::LoadThreads {cursor,filter,generation,mode,archived,descendant_root,..}=>{
                         let page_stop=match browser.begin_page_view(generation,filter.clone(),mode,descendant_root.clone()) {
                             Ok(Some(stop))=>stop,Ok(None)=>continue,
-                            Err(error)=>{update(&updates,UiUpdate::ThreadListFailed {generation,error:error.to_string()}).await;continue;}
+                            Err((code,message))=>{update(&updates,UiUpdate::ThreadListFailed {generation,error:ApiError::new(code,message).to_string()}).await;continue;}
                         };
                         #[cfg(test)]
                         saved_events::tests::observe(saved_events::tests::Observed::Page { generation, stop: page_stop.clone() });
@@ -1921,7 +1921,7 @@ pub(crate) async fn run_client(
                                     if mode==BrowserMode::Watch {
                                         watch_page::read(&crate::tui_host::SelectedOwner::new(&data_dir, &instance),ThreadListArgs {limit:DEFAULT_LIST_LIMIT,cursor,query:(!filter.is_empty()).then_some(filter),archived,root:descendant_root,..Default::default()},page_stop.clone(),progress_slots).await.map(|page|ThreadPageResult::Watch(Box::new(page)))
                                     } else {
-                                        shellboy_tui::selected_browser::Browser::from_owner(crate::tui_host::SelectedOwner::new(&data_dir, &instance)).page(ThreadListArgs {limit:DEFAULT_LIST_LIMIT,cursor,query:(!filter.is_empty()).then_some(filter),archived,..Default::default()},page_stop.clone(),progress_slots).await.map(|(page,times)|ThreadPageResult::List(Page { items: page.items, next_cursor: page.next_cursor },times,page.read_sequence))
+                                        shellboy_tui::selected_shellboy_tui::browser_schedule::Browser::from_owner(crate::tui_host::SelectedOwner::new(&data_dir, &instance)).page(ThreadListArgs {limit:DEFAULT_LIST_LIMIT,cursor,query:(!filter.is_empty()).then_some(filter),archived,..Default::default()},page_stop.clone(),progress_slots).await.map(|(page,times)|ThreadPageResult::List(Page { items: page.items, next_cursor: page.next_cursor },times,page.read_sequence))
                                     }
                                 }=>value,
                             };

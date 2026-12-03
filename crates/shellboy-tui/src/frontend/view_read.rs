@@ -9,7 +9,7 @@ use shellboy_tui::{lineage_observer, selected_lineage::Prepared as PreparedLinea
 
 #[derive(Clone, Default)]
 pub(super) struct Tickets {
-    pub browser: Option<browser::Ticket>,
+    pub browser: Option<shellboy_tui::browser_schedule::Ticket>,
     pub descendants: Option<lineage_observer::Ticket>,
 }
 impl Tickets {
@@ -35,7 +35,7 @@ pub(super) struct Prepared {
 }
 pub(super) async fn complete(
     diagnostics: &crate::diagnostics::Diagnostics,
-    browser: &mut browser::Browser,
+    browser: &mut shellboy_tui::browser_schedule::Browser,
     descendants: &mut lineage_observer::Observer,
     updates: &(impl super::UpdateTarget<ApiError, ContentFilterFacts> + ?Sized),
     tickets: Tickets,
@@ -203,7 +203,7 @@ mod cancellation_tests {
                 let mut pending=std::pin::pin!(read(&selected,&empty,crate::shared::startup::UiLanguage::En,slots.clone(),stop.clone()));
                 matches!(pending.as_mut().poll(&mut Context::from_waker(Waker::noop())),Poll::Ready(Err(error)) if error.code==crate::protocol::ErrorCode::InvalidState)
             };
-            let mut browser=browser::Browser::default();
+            let mut browser=shellboy_tui::browser_schedule::Browser::default();
             browser.observe(1,"".into(),Some("t".into()),true).unwrap();
             let mut descendants=lineage_observer::Observer::default();
             descendants.observe(1,vec!["t".into()]).unwrap();
@@ -238,7 +238,7 @@ mod cancellation_tests {
             })
             .await
             .unwrap();
-        let mut browser = browser::Browser::default();
+        let mut browser = shellboy_tui::browser_schedule::Browser::default();
         browser
             .observe_view(
                 1,

@@ -83,7 +83,7 @@ mod tests {
     }
     #[test]
     fn live_display_pressure_coalesces_without_consuming_critical_delivery_slots() {
-        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let (tx, rx) = std::sync::mpsc::sync_channel::<TestUpdate>(1);
         tx.send(UiUpdate::RecoveryBell).unwrap();
         let updates = BufferedUpdates::new(tx);
         for revision in 1..=1000 {
@@ -132,7 +132,7 @@ mod tests {
     }
     #[test]
     fn cloned_main_handle_cannot_consume_the_main_reserve() {
-        let (tx, _rx) = std::sync::mpsc::sync_channel(1);
+        let (tx, _rx) = std::sync::mpsc::sync_channel::<TestUpdate>(1);
         tx.send(UiUpdate::RecoveryBell).unwrap();
         let main = BufferedUpdates::new(tx);
         let cloned = main.clone();
@@ -226,7 +226,7 @@ mod tests {
             tx.commit()?;
             Ok(())
         }).await.unwrap();
-        let (tx, _rx) = std::sync::mpsc::sync_channel(1);
+        let (tx, _rx) = std::sync::mpsc::sync_channel::<TestUpdate>(1);
         tx.send(UiUpdate::RecoveryBell).unwrap();
         let out = BufferedUpdates::new(tx);
         let worker = out.worker();
@@ -427,7 +427,7 @@ mod tests {
     #[tokio::test]
     async fn completed_owned_shutdown_honors_one_force_while_terminal_marker_is_retained() {
         for failed in [false, true] {
-            let (tx, _rx) = std::sync::mpsc::sync_channel(1);
+            let (tx, _rx) = std::sync::mpsc::sync_channel::<TestUpdate>(1);
             tx.send(UiUpdate::RecoveryBell).unwrap();
             let out = BufferedUpdates::new(tx);
             for n in 0..CRITICAL_LIMIT {
@@ -465,7 +465,7 @@ mod tests {
     }
     #[tokio::test]
     async fn completed_shutdown_terminal_marker_remains_after_all_older_results() {
-        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let (tx, rx) = std::sync::mpsc::sync_channel::<TestUpdate>(1);
         tx.send(UiUpdate::RecoveryBell).unwrap();
         let out = BufferedUpdates::new(tx);
         for n in 0..CRITICAL_LIMIT {
@@ -518,7 +518,7 @@ mod tests {
     }
     #[tokio::test]
     async fn reserved_batch_continuation_keeps_fifo_and_worker_permit_until_ui_resumes() {
-        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let (tx, rx) = std::sync::mpsc::sync_channel::<TestUpdate>(1);
         tx.send(UiUpdate::RecoveryBell).unwrap();
         let out = BufferedUpdates::new(tx);
         let worker = out.worker();
@@ -595,7 +595,7 @@ mod tests {
     }
     #[test]
     fn disconnect_releases_the_bounded_batch_and_outbox() {
-        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let (tx, rx) = std::sync::mpsc::sync_channel::<TestUpdate>(1);
         tx.send(UiUpdate::RecoveryBell).unwrap();
         let out = BufferedUpdates::new(tx);
         for n in 0..CRITICAL_LIMIT {
@@ -614,7 +614,7 @@ mod tests {
     }
     #[test]
     fn latest_status_coalesces_but_ordered_results_and_capacity_are_preserved() {
-        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let (tx, rx) = std::sync::mpsc::sync_channel::<TestUpdate>(1);
         tx.send(UiUpdate::RecoveryBell).unwrap();
         let out = BufferedUpdates::new(tx);
         for n in 0..1000 {
@@ -661,7 +661,7 @@ mod tests {
     }
     #[test]
     fn ui_disconnect_releases_all_queued_values_and_closes_delivery() {
-        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let (tx, rx) = std::sync::mpsc::sync_channel::<TestUpdate>(1);
         tx.send(UiUpdate::RecoveryBell).unwrap();
         let out = BufferedUpdates::new(tx);
         out.defer(UiUpdate::Shutdown);
@@ -672,7 +672,7 @@ mod tests {
     }
     #[tokio::test]
     async fn worker_completion_cannot_be_followed_by_older_preparing_status() {
-        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let (tx, rx) = std::sync::mpsc::sync_channel::<TestUpdate>(1);
         tx.send(UiUpdate::RecoveryBell).unwrap();
         let out = BufferedUpdates::new(tx);
         update(
@@ -728,7 +728,7 @@ mod tests {
 
     #[tokio::test]
     async fn full_outbox_retry_never_overtakes_older_critical_results() {
-        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let (tx, rx) = std::sync::mpsc::sync_channel::<TestUpdate>(1);
         tx.send(UiUpdate::RecoveryBell).unwrap();
         let out = BufferedUpdates::new(tx);
         for n in 0..CRITICAL_LIMIT {
@@ -782,7 +782,7 @@ mod tests {
 
     #[tokio::test]
     async fn final_ui_drain_honors_force_without_starting_another_grace() {
-        let (tx, _rx) = std::sync::mpsc::sync_channel(1);
+        let (tx, _rx) = std::sync::mpsc::sync_channel::<TestUpdate>(1);
         tx.send(UiUpdate::RecoveryBell).unwrap();
         let out = BufferedUpdates::new(tx);
         out.defer(UiUpdate::Shutdown);
@@ -801,7 +801,7 @@ mod tests {
     }
     #[tokio::test]
     async fn accepted_force_at_full_reserve_never_waits_for_ui_or_second_force() {
-        let (tx, _rx) = std::sync::mpsc::sync_channel(1);
+        let (tx, _rx) = std::sync::mpsc::sync_channel::<TestUpdate>(1);
         tx.send(UiUpdate::RecoveryBell).unwrap();
         let out = BufferedUpdates::new(tx);
         for n in 0..CRITICAL_LIMIT {
@@ -874,7 +874,7 @@ mod tests {
     }
     #[tokio::test]
     async fn worker_enqueue_wakes_an_idle_select_with_flush_initially_disabled() {
-        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let (tx, rx) = std::sync::mpsc::sync_channel::<TestUpdate>(1);
         tx.send(UiUpdate::RecoveryBell).unwrap();
         let out = BufferedUpdates::new(tx);
         let worker = out.worker();
@@ -905,7 +905,7 @@ mod tests {
     }
     #[tokio::test]
     async fn shutdown_progress_wakes_delivery_and_enables_one_force_after_ui_backpressure() {
-        let (tx, rx) = std::sync::mpsc::sync_channel(128);
+        let (tx, rx) = std::sync::mpsc::sync_channel::<TestUpdate>(128);
         for _ in 0..128 {
             tx.send(UiUpdate::RecoveryBell).unwrap();
         }

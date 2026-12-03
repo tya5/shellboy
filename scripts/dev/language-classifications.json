@@ -2814,7 +2814,7 @@
     "reason": "Japanese generated missing-end-time label retained by the legacy Japanese ended_text API. The selected-language UI footer uses FooterText::EndedUnknown.localized(UiLanguage::En) for the same missing-time condition. Actual saved timestamps are formatted, not rewritten.",
     "source_tokens_sha256": "dfd3e7663f7d1d72036944bbc37a7a6eee5f1d86136722d06b31279a0f6bf8ab"
   },
-  "crates/shellboy-tui/src/frontend/browser.rs:df7408c68e1bc1b0:1": {
+  "crates/shellboy-tui/src/browser_schedule.rs:df7408c68e1bc1b0:1": {
     "category": "a",
     "reason": "App-authored browser resync notice. Browser::changed sends complete Japanese and English sentences together; ThreadBrowser::notice_for_language selects the current UI language. Tests preserve Japanese, require ASCII English, and keep raw notices untranslated.",
     "source_tokens_sha256": "b19577163373022a78041657f1a33f4fb96511b422de15069e2ae5e9aad4db7c"

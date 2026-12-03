@@ -374,7 +374,7 @@ async fn watch_detail_composes_saved_owner_facts_over_ipc() {
     let client =
         crate::tui_host::SelectedOwner::new(&owner.loaded.data_dir, &control.store.instance_id);
     let language = crate::shared::startup::UiLanguage::En;
-    let mut browser = super::browser::Browser::default();
+    let mut browser = shellboy_tui::browser_schedule::Browser::default();
     browser
         .observe_view(
             1,
