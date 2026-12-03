@@ -140,7 +140,7 @@ pub(super) async fn read(
                 }
             }, async {
                 match &tickets.browser {
-                    Some(ticket) if ticket.mode == crate::ui::watch::BrowserMode::List => Some(browser::observe_list(owner, ticket).await.map(|p| (p, 0))),
+                    Some(ticket) if ticket.mode == shellboy_tui::watch::BrowserMode::List => Some(browser::observe_list(owner, ticket).await.map(|p| (p, 0))),
                     Some(ticket) => Some(browser::observe_native(owner, ticket, language).await),
                     None => None,
                 }
@@ -226,7 +226,7 @@ mod cancellation_tests {
                 "".into(),
                 Some("independent".into()),
                 true,
-                crate::ui::watch::BrowserMode::Watch,
+                shellboy_tui::watch::BrowserMode::Watch,
                 Some("thread".into()),
                 vec!["independent".into()],
                 vec!["thread".into()],
