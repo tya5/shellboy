@@ -80,7 +80,7 @@ mod tests {
 
     #[tokio::test]
     async fn newer_admitted_command_supersedes_an_overlapping_report() {
-        use crate::{frontend::management_state::Management, test_deadline::Deadline};
+        use crate::{management_state::Management, test_deadline::Deadline};
         use std::sync::mpsc;
         use tokio::sync::oneshot;
 
