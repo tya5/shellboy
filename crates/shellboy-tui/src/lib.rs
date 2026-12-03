@@ -68,3 +68,6 @@ pub mod management_state;
 
 pub mod key_matches;
 pub mod lifecycle;
+
+#[path = "frontend/inspection_external.rs"]
+pub mod inspection_external;
