@@ -73,6 +73,12 @@ fn declaration(layer: &Layer, thread: Option<&str>, readonly: bool) -> Value {
         "read_only":readonly, "registration_id":layer.registration_id})
 }
 
+pub(super) fn launch_declaration(layer: &Layer) -> Value {
+    let mut value = declaration(layer, None, true);
+    value["launch_provided"] = true.into();
+    value
+}
+
 fn observed(layer: &Layer, thread: Option<&str>, readonly: bool) -> Value {
     let mut value = declaration(layer, thread, readonly);
     match layer
@@ -98,14 +104,21 @@ enum Stage {
     Global,
     Project,
     Thread,
+    Launch,
 }
 
 impl Stage {
-    const ORDER: [Self; 4] = [Self::Moved, Self::Global, Self::Project, Self::Thread];
+    const ORDER: [Self; 5] = [
+        Self::Moved,
+        Self::Global,
+        Self::Launch,
+        Self::Project,
+        Self::Thread,
+    ];
 
     fn scope(self, exact: Option<&str>) -> Option<&str> {
         match self {
-            Self::Moved | Self::Global => None,
+            Self::Moved | Self::Global | Self::Launch => None,
             Self::Project | Self::Thread => exact,
         }
     }
@@ -116,17 +129,27 @@ impl Stage {
             Self::Global => 1,
             Self::Project => 2,
             Self::Thread => 3,
+            Self::Launch => 4,
         }
     }
 
     fn stages(exact: Option<&str>) -> impl Iterator<Item = Self> {
         Self::ORDER.into_iter().filter(move |stage| {
-            matches!(stage, Self::Moved | Self::Global) || stage.scope(exact).is_some()
+            matches!(stage, Self::Moved | Self::Global | Self::Launch)
+                || stage.scope(exact).is_some()
         })
     }
 
     fn observe(self, layer: &Layer, exact: Option<&str>) -> Value {
-        observed(layer, self.scope(exact), self == Self::Project)
+        let mut value = observed(
+            layer,
+            self.scope(exact),
+            matches!(self, Self::Project | Self::Launch),
+        );
+        if self == Self::Launch {
+            value["launch_provided"] = true.into();
+        }
+        value
     }
 }
 
@@ -221,6 +244,27 @@ impl Control {
         caller: Option<&Origin>,
     ) -> Result<Value, ApiError> {
         let thread = args.thread_id.clone();
+        if thread.is_none()
+            && let Some(layer) = self.launch.layers.iter().find(|layer| {
+                args.owner.as_deref() == Some(&layer.owner) && args.id.as_deref() == Some(&layer.id)
+            })
+        {
+            if action != Action::Get {
+                return Err(fail(
+                    ErrorCode::OperationConflict,
+                    "Launch instruction files are read-only",
+                ));
+            }
+            let layer = layer.clone();
+            let mut reply = result();
+            reply.layer = Some(
+                self.store
+                    .instructions
+                    .file_work(move || Ok(Stage::Launch.observe(&layer, None)))
+                    .await?,
+            );
+            return encode(reply);
+        }
         let (mut reply, read) = self
             .store
             .database
@@ -282,7 +326,16 @@ impl Control {
             .database
             .call({
                 let exact = exact.clone();
-                move |db| Ok(layer_page(db, exact.as_deref(), anchor.as_ref(), limit + 1))
+                let launch = self.launch.clone();
+                move |db| {
+                    Ok(layer_page(
+                        db,
+                        exact.as_deref(),
+                        anchor.as_ref(),
+                        limit + 1,
+                        &launch.layers,
+                    ))
+                }
             })
             .await
             .map_err(crate::app::storage_error)??;
@@ -330,6 +383,7 @@ fn layer_page(
     exact: Option<&str>,
     anchor: Option<&Anchor>,
     fetch: usize,
+    launch: &[Layer],
 ) -> Result<Vec<(Stage, Layer)>, ApiError> {
     let project = ProjectLayer::for_thread(exact)
         .map(|entry| agents(db, entry.thread).map(|path| entry.declaration(path)))
@@ -344,6 +398,16 @@ fn layer_page(
             break;
         }
         match stage {
+            Stage::Launch => {
+                page.extend(
+                    launch
+                        .iter()
+                        .filter(|layer| after.is_none_or(|key| layer.order > key.1))
+                        .take(left)
+                        .cloned()
+                        .map(|layer| (stage, layer)),
+                );
+            }
             Stage::Project => {
                 if after.is_none()
                     && let Some(layer) = project.as_ref()

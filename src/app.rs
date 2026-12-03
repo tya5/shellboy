@@ -1,5 +1,6 @@
 //! Data-directory ownership and asynchronous startup/shutdown.
 mod boot_identity;
+pub(crate) mod launch;
 pub(crate) mod lock_holder;
 mod retired_config;
 #[cfg(test)]
@@ -445,6 +446,7 @@ pub struct DataOwner {
     pub db: DbWorker,
     pub diagnostics: crate::diagnostics::Diagnostics,
     pub(crate) endpoint: Arc<RwLock<Option<Endpoint>>>,
+    pub(crate) launch: Arc<launch::LaunchInputs>,
     pub(crate) ipc_refusals: Arc<crate::ipc::AdmissionRefusals>,
     _lock: Arc<OwnerLock>,
     startup_progress: startup_stage::Publisher,
@@ -472,6 +474,7 @@ impl DataOwner {
             data_dir,
             cwd,
             None,
+            Default::default(),
             |_, _| Ok(()),
             move |stage, _, _| progress(stage),
         )
@@ -482,6 +485,7 @@ impl DataOwner {
         data_dir: Option<PathBuf>,
         cwd: PathBuf,
         migration_progress: Option<tokio::sync::watch::Sender<StartupProgress>>,
+        options: crate::cli::ServeArgs,
         starting: impl FnOnce(&Path, uuid::Uuid) -> Result<(), ApiError> + Send + 'static,
         progress: impl Fn(
             StartupStage,
@@ -495,15 +499,24 @@ impl DataOwner {
             crate::shared::startup::UiLanguage::En,
             crate::shared::startup::MotionMode::On,
         );
-        let loaded = tokio::task::spawn_blocking(move || {
+        let (loaded, launch) = tokio::task::spawn_blocking(move || {
             let env = PathEnvironment::current();
             let selected = crate::config_setup::selected_path(config_path.as_deref(), &cwd, &env)?;
-            Config::load_with_overrides(config_path.as_deref(), data_dir.as_deref(), &cwd, &env)
-                .map_err(|error| {
-                    ApiError::new(ErrorCode::ConfigInvalid, error.to_string())
-                        .hint(crate::config_setup::NEXT)
-                        .details(serde_json::json!({"config_path":selected}))
-                })
+            let loaded = Config::load_with_overrides(
+                config_path.as_deref(),
+                data_dir.as_deref(),
+                &cwd,
+                &env,
+            )
+            .map_err(|error| {
+                ApiError::new(ErrorCode::ConfigInvalid, error.to_string())
+                    .hint(crate::config_setup::NEXT)
+                    .details(serde_json::json!({"config_path":selected}))
+            })?;
+            Ok((
+                loaded,
+                Arc::new(launch::LaunchInputs::prepare(options, &cwd)?),
+            ))
         })
         .await
         .map_err(|_| ApiError::new(ErrorCode::IoFailed, "Configuration worker failed"))
@@ -580,8 +593,13 @@ impl DataOwner {
             .clone();
         let instructions = loaded.config.extra_instructions.take();
         let moved = db
-            .call(move |conn| {
-                retired_config::copy(conn, &selected, retired, instructions, || Ok(()))
+            .call({
+                let launch = launch.clone();
+                move |conn| {
+                    retired_config::copy(conn, &selected, retired, instructions, |tx| {
+                        crate::docs::registry::reserve_launch(tx, &launch.docs)
+                    })
+                }
             })
             .await;
         match moved {
@@ -702,6 +720,7 @@ impl DataOwner {
             db,
             diagnostics,
             endpoint: Arc::new(RwLock::new(None)),
+            launch,
             ipc_refusals: Arc::default(),
             _lock: lock,
             startup_progress,

@@ -993,7 +993,8 @@ correct the old key and restart to retry. `config set` refuses the old key,
 and `config adopt` never applies it.
 
 After the Core preamble, a fresh Turn captures moved global layers, other
-global layers, project AGENTS.md, and then exact-Thread layers. Prepared Turns
+global layers, launch instruction files in flag order, project AGENTS.md, and
+then exact-Thread layers. Prepared Turns
 keep their captured instructions across retries and continuations.
 
 An unreadable, missing, nonregular, oversized, or invalid-UTF-8 instruction file is
@@ -1051,6 +1052,15 @@ Chat Completions `finish_reason = length`, and Anthropic Messages
 `stop_reason = max_tokens` on an incomplete response. Other incomplete reasons,
 context-window limits, refusals/filters, missing reasons and transport/EOF
 failures are not inferred to be output-limit errors.
+
+## Launch inputs
+
+The process starting an owner can pass `serve --instructions FILE` and
+`--docs-source NAME=PATH` for that run. Neither declaration is a setting or a
+persisted registration. Owner-wide `status` reports them under `launch_inputs`;
+`layer list` and `docs source list` show them as launch-provided and read-only.
+Restart the owner with different flags to change them. See
+[terminal-free owner startup](cli-reference.md#terminal-free-owner-startup-5).
 
 ## Docs source registrations
 

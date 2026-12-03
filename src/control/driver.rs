@@ -655,7 +655,7 @@ async fn turn_instructions(
         return CapturedHead::decode(body, &hash, size.is_some()).map(Some);
     }
     let thread = snapshot.thread.clone();
-    let (global, components) = control
+    let (mut global, components) = control
         .store
         .database
         .call(move |db| {
@@ -666,6 +666,7 @@ async fn turn_instructions(
         })
         .await
         .map_err(storage_error)?;
+    global.extend(control.launch.layers.iter().cloned());
     let (head, warnings) = control
         .store
         .instructions

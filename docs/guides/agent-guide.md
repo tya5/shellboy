@@ -199,6 +199,14 @@ or remove temporary guidance, ask first and use the
 [layer commands](cli-reference.md#manage-instructions-for-future-turns).
 `changed_by` records who made the change; it does not verify user consent.
 
+A launcher can supply instruction files and Docs folders for its owner's run.
+`status` shows these launch inputs; `layer list` and `docs source list` mark
+the corresponding entries as launch-provided and read-only. Do not try to edit
+them with `config set`, `layer`, or `docs source`; they change only on owner
+restart with different flags. Use persisted layers or Docs registrations for
+user-requested declarations that should survive owner restarts.
+
+
 Use global layers for guidance shared across Threads. Legacy
 `extra_instructions` paths move into the leading global layers on upgrade.
 Use `layer` to change them, not `config set`. Changes take effect on a fresh Turn, not on a retry or continuation

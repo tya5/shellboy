@@ -147,15 +147,128 @@ pub(crate) fn prepare_path(path: PathBuf) -> Result<PathBuf, crate::protocol::Ap
     Ok(path)
 }
 
+fn launch_collision(name: &str, reason: &str) -> crate::protocol::ApiError {
+    use crate::protocol::{ApiError, ErrorCode};
+    ApiError::new(
+        ErrorCode::OperationConflict,
+        "Launch Docs source name is already reserved",
+    )
+    .hint("Choose a different name for --docs-source")
+    .details(serde_json::json!({"name": name, "reason": reason}))
+}
+
+pub(crate) fn entry(row: Registration, launch: bool) -> crate::protocol::DocsSourceEntry {
+    crate::protocol::DocsSourceEntry {
+        name: row.name,
+        path: row.path,
+        launch_provided: launch.then_some(true),
+        read_only: launch.then_some(true),
+    }
+}
+
+pub(crate) fn prepare_launch(
+    values: Vec<String>,
+    cwd: &std::path::Path,
+) -> Result<Vec<Registration>, crate::protocol::ApiError> {
+    use crate::protocol::{ApiError, ErrorCode};
+    let mut names = std::collections::HashSet::new();
+    let mut rows = Vec::new();
+    let mut total = 0;
+    for value in &values {
+        let (name, path) = value
+            .split_once('=')
+            .filter(|(_, path)| !path.is_empty())
+            .ok_or_else(|| {
+                ApiError::new(
+                    ErrorCode::InvalidArgument,
+                    "Use --docs-source NAME=PATH with a nonempty folder path",
+                )
+            })?;
+        if name == "shellboy" {
+            return Err(launch_collision(name, "bundled_docs_source"));
+        }
+        if !super::sources::valid_name(name) {
+            return Err(ApiError::new(
+                ErrorCode::InvalidArgument,
+                "Invalid Docs source name",
+            ));
+        }
+        if !names.insert(name) {
+            return Err(launch_collision(name, "duplicate_launch_docs_source"));
+        }
+        let path = prepare_path(cwd.join(path))?;
+        total += charge(name, path.to_str().expect("validated path"));
+        if total > REGISTRY_BUDGET {
+            return Err(limit_error(total));
+        }
+        rows.push(Registration {
+            name: name.into(),
+            path,
+        });
+    }
+    Ok(rows)
+}
+
+fn launch_charge(launch: &[Registration]) -> u64 {
+    launch
+        .iter()
+        .map(|row| charge(&row.name, row.path.to_str().expect("validated path")))
+        .sum()
+}
+
+pub(crate) fn reserve_launch(db: &Connection, launch: &[Registration]) -> Result<(), StorageError> {
+    if launch.is_empty() {
+        return Ok(());
+    }
+    let mut exists = db.prepare_cached("SELECT EXISTS(SELECT 1 FROM docs_source WHERE name=?1)")?;
+    for row in launch {
+        if exists.query_row([&row.name], |row| row.get::<_, bool>(0))? {
+            return Err(launch_collision(&row.name, "persisted_docs_source").into());
+        }
+    }
+    let actual = used(db)? + launch_charge(launch);
+    if actual > REGISTRY_BUDGET {
+        return Err(limit_error(actual).into());
+    }
+    Ok(())
+}
+
+pub(crate) fn launch_override(
+    launch: &[Registration],
+    command: &super::SourceCommand,
+) -> Result<Option<serde_json::Value>, crate::protocol::ApiError> {
+    use super::SourceCommand::*;
+    let name = match command {
+        List => return Ok(None),
+        Get { name } | Add { name, .. } | Update { name, .. } | Remove { name } => name,
+    };
+    let Some(row) = launch.iter().find(|row| row.name == *name) else {
+        return Ok(None);
+    };
+    if matches!(command, Get { .. }) {
+        Ok(Some(
+            serde_json::json!({"source": entry(row.clone(), true)}),
+        ))
+    } else {
+        Err(launch_collision(name, "active_launch_docs_source"))
+    }
+}
+
 pub(crate) fn command(
     db: &Connection,
     command: super::SourceCommand,
+    launch: &[Registration],
 ) -> Result<serde_json::Value, StorageError> {
     use super::SourceCommand::*;
     use crate::protocol::{ApiError, ErrorCode};
     use serde_json::json;
     if matches!(command, List) {
-        return Ok(json!({"items":list(db)?}));
+        let items: Vec<_> = list(db)?
+            .into_iter()
+            .map(|row| entry(row, false))
+            .chain(launch.iter().cloned().map(|row| entry(row, true)))
+            .collect();
+        return Ok(json!({"items":items}));
     }
     let name = match &command {
         Add { name, .. } | Update { name, .. } | Remove { name } | Get { name } => name,
@@ -202,14 +315,14 @@ pub(crate) fn command(
                     }
                     (false, None) => return Err(missing().into()),
                     (true, None) => {
-                        admit(db, name, saved, None)?;
+                        admit(db, name, saved, None, launch)?;
                         db.execute(
                             "INSERT INTO docs_source(name,path) VALUES(?1,?2)",
                             params![name, saved],
                         )?;
                     }
                     (false, Some(previous)) => {
-                        admit(db, name, saved, Some(&previous))?;
+                        admit(db, name, saved, Some(&previous), launch)?;
                         db.execute(
                             "UPDATE docs_source SET path=?2 WHERE name=?1",
                             params![name, saved],
@@ -230,8 +343,10 @@ fn admit(
     name: &str,
     path: &str,
     previous: Option<&str>,
+    launch: &[Registration],
 ) -> Result<(), StorageError> {
-    let actual = used(db)? - previous.map_or(0, |path| charge(name, path)) + charge(name, path);
+    let actual = used(db)? + launch_charge(launch) - previous.map_or(0, |path| charge(name, path))
+        + charge(name, path);
     if actual > REGISTRY_BUDGET {
         return Err(limit_error(actual).into());
     }
@@ -255,10 +370,11 @@ mod tests {
                 name: "guide".into(),
                 path: path.clone(),
             },
+            &[],
         )
         .unwrap();
         let name = "x".repeat((REGISTRY_BUDGET - charge("guide", "a") - charge("", "a")) as usize);
-        command(&db, Add { name, path }).unwrap();
+        command(&db, Add { name, path }, &[]).unwrap();
         for operation in [
             Add {
                 name: "another".into(),
@@ -269,7 +385,7 @@ mod tests {
                 path: "ab".into(),
             },
         ] {
-            let Err(StorageError::Operation(error)) = command(&db, operation) else {
+            let Err(StorageError::Operation(error)) = command(&db, operation, &[]) else {
                 panic!("oversized write was not refused")
             };
             assert_eq!(error.code, crate::protocol::ErrorCode::InputLimit);
@@ -279,7 +395,8 @@ mod tests {
                 &db,
                 Get {
                     name: "guide".into()
-                }
+                },
+                &[],
             )
             .unwrap()["source"]["path"],
             "a"
