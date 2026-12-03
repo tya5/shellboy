@@ -3836,6 +3836,7 @@ mod description_context_tests {
             &crate::ui::test_host::Facts::default(),
             std::env::temp_dir(),
         );
+        view.describe_calls = true;
         *view.nodes_mut_for_test() = vec![super::super::UiNode {
             node_id: "shared".into(),
             role: "assistant".into(),

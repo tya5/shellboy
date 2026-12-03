@@ -5492,6 +5492,7 @@ mod conversation_item_tests {
             &config,
             std::env::temp_dir(),
         );
+        view.describe_calls = true;
         let mut value = tool("described", "completed");
         value.description = Some("Inspect repository".into());
         let key = ItemKey::tool(&value, "call", 0);

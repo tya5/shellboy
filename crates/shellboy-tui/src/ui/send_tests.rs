@@ -728,7 +728,8 @@ fn composer_lost_reply_exposes_receipt_action_and_id_at_eighty_columns() {
         submission,
         result: Err(
             TestError::new(shellboy_protocol::states::ErrorCode::IoFailed, reason)
-                .with_detail(format!("IoFailed | {hint} | {id}")),
+                .with_detail(format!("IoFailed | {hint} | {id}"))
+                .with_unknown_receipt(id),
         ),
     });
     let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
