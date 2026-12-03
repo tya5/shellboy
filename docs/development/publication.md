@@ -52,6 +52,25 @@ same-SHA failed-job rerun as separate records; rerun success does not erase the
 failure or prove its cause. Pushing does not require approval. Release tags and
 publication still require the user's explicit approval. See the [adopted CI policy](../design/ci-test-performance.md#ci-execution-and-publication-policy-57).
 
+## Third-party notices (#557)
+
+Core release archives include `THIRD-PARTY-NOTICES.html` alongside `LICENSE`.
+The release workflow generates it once from the exact release checkout and
+packages those same bytes for macOS arm64, Windows x64, and Linux x64. The
+archive smoke step verifies the extracted file against the generated artifact.
+The normal CI quality job also runs the generator against the locked graph;
+there is no checked-in report to go stale.
+
+`sh scripts/generate-third-party-notices.sh OUTPUT.html` uses cargo-about
+0.9.3 with its own locked build, outside Core's runtime dependencies. It
+collects license texts for the release dependency graph, including build
+and transitive dependencies but not dev-only dependencies. After fetching
+locked sources, generation runs offline and fails on an unaccepted license.
+`about.toml` accepts only the reviewed permissive terms; it does not accept
+MPL or LGPL on their own. The report also preserves the combined AWS-LC
+license from the locked crate source rather than relying on separated SPDX
+texts for its upstream attribution.
+
 ## Historical v0.3.0 preparation (#62, superseded)
 
 This subsection records the pre-approval preparation stage, not current release

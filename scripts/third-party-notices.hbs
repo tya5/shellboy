@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Shellboy third-party notices</title>
+<h1>Shellboy third-party notices</h1>
+<p>Dependencies for Core release builds on macOS arm64, Windows x64 and Linux x64.</p>
+<p>The SQLite engine bundled by libsqlite3-sys is in the public domain.</p>
+{{#each licenses}}
+<section>
+<h2>{{name}}</h2>
+<ul>
+{{#each used_by}}
+<li>{{crate.name}} {{crate.version}}</li>
+{{/each}}
+</ul>
+<pre>{{text}}</pre>
+</section>
+{{/each}}
