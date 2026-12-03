@@ -119,7 +119,7 @@ impl LayerSource {
 }
 
 #[cfg(test)]
-fn static_layers(paths: &[PathBuf]) -> Vec<Layer> {
+pub(crate) fn static_layers(paths: &[PathBuf]) -> Vec<Layer> {
     paths
         .iter()
         .enumerate()
