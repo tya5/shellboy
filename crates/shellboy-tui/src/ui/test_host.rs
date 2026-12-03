@@ -313,8 +313,30 @@ impl<C: FixtureClient> Host for TestHost<C> {
         text: &str,
         attachments: Vec<shellboy_protocol::draft::UiAttachment>,
     ) -> Result<String, String> {
-        let _ = (text, attachments);
-        panic!("decode_draft_text is not part of these UI-only fixtures")
+        use shellboy_protocol::draft::MARKER;
+        let mut markers = std::collections::BTreeSet::new();
+        let mut ids = std::collections::HashSet::new();
+        for attachment in attachments {
+            let Some(position) = attachment.position else {
+                return Err("Fixture attachment has no marker".into());
+            };
+            if !ids.insert(attachment.id)
+                || !text
+                    .get(position..)
+                    .is_some_and(|tail| tail.starts_with(MARKER))
+                || !markers.insert(position)
+            {
+                return Err("Invalid fixture attachment marker".into());
+            }
+        }
+        let mut plain = String::with_capacity(text.len());
+        let mut start = 0;
+        for position in markers {
+            plain.push_str(&text[start..position]);
+            start = position + MARKER.len();
+        }
+        plain.push_str(&text[start..]);
+        Ok(plain)
     }
 
     fn palette_mode(config: &Self::Config) -> shellboy_protocol::startup::PaletteMode {
