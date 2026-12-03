@@ -7,6 +7,8 @@ use std::{
 };
 use tokio::sync::{Notify, mpsc};
 
+pub const COMMAND_CAPACITY: usize = 32;
+
 /// Existing callers can continue using an ordinary Tokio receiver for shutdown.
 pub trait ActionStream<C> {
     fn next_action(&mut self) -> impl Future<Output = Option<UiAction<C>>> + Send;

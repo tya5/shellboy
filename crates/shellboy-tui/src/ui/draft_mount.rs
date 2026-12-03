@@ -123,7 +123,7 @@ mod tests {
             server,
             std::sync::Arc::new(Offline),
             std::sync::Arc::new(tokio::sync::Semaphore::new(
-                crate::frontend::COMMAND_CAPACITY,
+                shellboy_tui::action_channel::COMMAND_CAPACITY,
             )),
         ));
         let mut ui = UiState::new(&Config::default(), root.path().into());

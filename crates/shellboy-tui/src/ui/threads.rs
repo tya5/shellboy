@@ -866,7 +866,7 @@ impl ThreadBrowser {
             .then(|| self.presentation_scope())
             .and_then(|key| self.scope_cache.iter().find(|entry| entry.key == key))
     }
-    pub(super) fn cached_scope_bytes(&self) -> (usize, usize) {
+    pub(super) fn cached_scope_bytes<H: super::Host>(&self) -> (usize, usize) {
         use std::mem::size_of;
         let active = self.items.capacity() * size_of::<ThreadSummary>()
             + self
@@ -895,7 +895,7 @@ impl ThreadBrowser {
                             .last_input
                             .iter()
                             .chain(row.last_end_message.iter())
-                            .map(crate::tui_host::json_retained_bytes)
+                            .map(H::json_retained_bytes)
                             .sum::<usize>()
                 })
                 .sum::<usize>();
@@ -1068,7 +1068,7 @@ impl ThreadBrowser {
             return;
         }
         // Keep a full burst of command completions. Across bursts, disclose eviction.
-        if self.unknown_archive_operations.len() == crate::frontend::COMMAND_CAPACITY {
+        if self.unknown_archive_operations.len() == shellboy_tui::action_channel::COMMAND_CAPACITY {
             self.unknown_archive_operations.pop_front();
             self.older_archive_operations_omitted = true;
         }
@@ -6068,7 +6068,7 @@ mod archive_tests {
     #[test]
     fn unknown_archive_receipt_details_disclose_older_omissions() {
         let mut browser = opened(UiLanguage::En, vec![]);
-        let capacity = crate::frontend::COMMAND_CAPACITY;
+        let capacity = shellboy_tui::action_channel::COMMAND_CAPACITY;
         for index in 0..capacity {
             browser.retain_unknown_archive(&format!("receipt-{index:04}"));
         }

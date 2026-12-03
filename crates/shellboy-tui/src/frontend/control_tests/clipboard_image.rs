@@ -78,7 +78,9 @@ async fn clipboard_image_is_leased_then_sent_atomically_and_copy_uses_original_b
         owner,
         server,
         std::sync::Arc::new(FixtureClipboard),
-        std::sync::Arc::new(tokio::sync::Semaphore::new(frontend::COMMAND_CAPACITY)),
+        std::sync::Arc::new(tokio::sync::Semaphore::new(
+            shellboy_tui::action_channel::COMMAND_CAPACITY,
+        )),
     ));
     send.send(UiAction::Command(Command::Wait(WaitArgs {
         settlement_cursor: None,

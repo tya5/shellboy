@@ -693,7 +693,6 @@ async fn selected_message_source(
     }
     Ok(source)
 }
-pub(crate) const COMMAND_CAPACITY: usize = 32;
 
 #[allow(clippy::too_many_arguments)]
 fn dispatch_shown_refresh(
