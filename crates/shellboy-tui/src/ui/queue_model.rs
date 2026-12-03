@@ -1,5 +1,7 @@
 use crate::i18n;
-use shellboy_protocol::{history_reply::MessageHeldBy, sender::SenderKind, startup::UiLanguage};
+use shellboy_protocol::{
+    history_reply::MessageHeldBy, sender::SenderKind, startup::UiLanguage, states::DeliveryStatus,
+};
 
 impl PendingMessages {
     pub fn retained_bytes(&self) -> usize {
@@ -209,5 +211,63 @@ impl PendingMessage {
         }
         self.delivery_flags(language, &mut label);
         label
+    }
+}
+
+/// A draft operation this client submitted to a Thread whose saved outcome
+/// it has not received. The frontend loop keeps at most this many per Thread.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KnownSubmission {
+    pub operation_id: String,
+    pub draft_id: String,
+    pub revision: u64,
+}
+pub fn forget_operation(
+    known: &mut std::collections::HashMap<String, Vec<KnownSubmission>>,
+    operation: &str,
+) {
+    retire_submissions(known, &[operation.to_owned()]);
+}
+
+pub fn retire_submissions(
+    known: &mut std::collections::HashMap<String, Vec<KnownSubmission>>,
+    operations: &[String],
+) {
+    if !operations.is_empty() {
+        known.retain(|_, submissions| {
+            submissions.retain(|submission| !operations.contains(&submission.operation_id));
+            !submissions.is_empty()
+        });
+    }
+}
+
+pub const KNOWN_SUBMISSIONS: usize = 128;
+
+/// Remember one submission, keeping only the newest bounded set.
+pub fn remember(known: &mut Vec<KnownSubmission>, submission: KnownSubmission) {
+    known.retain(|old| old.operation_id != submission.operation_id);
+    known.push(submission);
+    if known.len() > KNOWN_SUBMISSIONS {
+        known.remove(0);
+    }
+}
+
+pub fn pending_message(
+    row: &shellboy_protocol::history_reply::HistoryWindowPendingMessage,
+) -> PendingMessage {
+    PendingMessage {
+        held_by: row.held_by.clone(),
+        message_id: row.message_id.clone(),
+        operation_id: row.operation_id.clone(),
+        sender_thread: row.sender.thread_id.clone(),
+        sender_kind: row.sender.kind,
+        completion_scheduled: row.completion_scheduled,
+        created_at: row.created_at.clone(),
+        held: row.delivery_status == DeliveryStatus::Held,
+        uncertain: row.admission_uncertain,
+        excerpt: row.excerpt.clone(),
+        excerpt_truncated: row.excerpt_truncated,
+        attachment_count: row.attachment_count,
+        expect_reply: row.expect_reply,
     }
 }

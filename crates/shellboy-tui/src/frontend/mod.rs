@@ -402,7 +402,7 @@ enum BackgroundResult {
     },
     SendStarted {
         thread: Option<String>,
-        submission: native_page::KnownSubmission,
+        submission: shellboy_tui::queue_model::KnownSubmission,
     },
     Sent {
         generation: u64,
@@ -845,7 +845,8 @@ async fn run_client(
     let progress_slots = Arc::new(Semaphore::new(1));
     let mut dirty_threads: HashSet<String> = HashSet::new();
     // Draft operations this client submitted and has not seen settled, per Thread.
-    let mut known_submissions: HashMap<String, Vec<native_page::KnownSubmission>> = HashMap::new();
+    let mut known_submissions: HashMap<String, Vec<shellboy_tui::queue_model::KnownSubmission>> =
+        HashMap::new();
     let mut browser = browser::Browser::default();
     let mut descendants = lineage_observer::Observer::default();
     let mut view_read_next: Option<tokio::time::Instant> = None;
@@ -2929,7 +2930,7 @@ async fn run_client(
                     generation,
                 }) => {
                     refreshing.remove(&thread_id);
-                    native_page::retire_submissions(&mut known_submissions, &settled_submissions);
+                    shellboy_tui::queue_model::retire_submissions(&mut known_submissions, &settled_submissions);
                     if let (Some(result), Some(generation)) = (progress, generation) {
                         selection::publish_activity(&mut selection, &updates, thread_id.clone(), generation, epoch, result)
                             .await;
@@ -2981,7 +2982,7 @@ async fn run_client(
                         update(&updates, UiUpdate::SendOperation { draft_id: submission.draft_id.clone(), revision: submission.revision, operation_id: submission.operation_id.clone() }).await;
                     }
                     if let Some(thread) = thread {
-                        native_page::remember(known_submissions.entry(thread).or_default(), submission);
+                        shellboy_tui::queue_model::remember(known_submissions.entry(thread).or_default(), submission);
                     }
                 },
                 Some(BackgroundResult::Sent {
@@ -3633,7 +3634,7 @@ fn reconcile_compose<'a>(
     owner: crate::tui_host::SelectedOwner<'a>,
     updates: &'a BufferedUpdates,
     compose_unknown: &'a mut HashMap<String, UnknownCompose>,
-    known_submissions: &'a mut HashMap<String, Vec<native_page::KnownSubmission>>,
+    known_submissions: &'a mut HashMap<String, Vec<shellboy_tui::queue_model::KnownSubmission>>,
     images: &'a mut draft_images::DraftImages,
     selection: &'a mut selection::Selection,
     dirty_threads: &'a mut HashSet<String>,
@@ -3670,7 +3671,7 @@ fn reconcile_compose<'a>(
                         else {
                             unreachable!()
                         };
-                        native_page::forget_operation(known_submissions, &operation);
+                        shellboy_tui::queue_model::forget_operation(known_submissions, &operation);
                         images.end_send(&draft_id, &attachments);
                         images.sent(&draft_id, &attachments);
                         images.associate(&draft_id, &thread);
@@ -3736,7 +3737,7 @@ fn reconcile_compose<'a>(
                     attachments,
                     ..
                 } => {
-                    native_page::forget_operation(known_submissions, &operation);
+                    shellboy_tui::queue_model::forget_operation(known_submissions, &operation);
                     let Err(error) = outcome else {
                         unreachable!("unconfirmed send was retained")
                     };
@@ -3769,7 +3770,7 @@ async fn submit_announced(
     thread: Option<&str>,
     draft_id: &str,
     revision: u64,
-    known: &mut Vec<native_page::KnownSubmission>,
+    known: &mut Vec<shellboy_tui::queue_model::KnownSubmission>,
 ) -> Result<Value, ApiError> {
     let (announce, mut announced) = tokio::sync::oneshot::channel();
     let mut announce = Some(announce);
@@ -3794,12 +3795,12 @@ async fn submit_announced(
             message_id: None,
         };
         trace_send(diagnostics, &trace, MessageSendStage::Queued, thread, None);
-        let submission = native_page::KnownSubmission {
+        let submission = shellboy_tui::queue_model::KnownSubmission {
             operation_id,
             draft_id: draft_id.into(),
             revision,
         };
-        native_page::remember(known, submission.clone());
+        shellboy_tui::queue_model::remember(known, submission.clone());
         let _ = sender
             .send(BackgroundResult::SendStarted {
                 thread: thread.map(str::to_owned),
@@ -3893,7 +3894,7 @@ async fn select_thread(
     view_revision: u64,
     known_view: Option<(ViewAnchor, bool)>,
     render_width: u16,
-    known: Vec<native_page::KnownSubmission>,
+    known: Vec<shellboy_tui::queue_model::KnownSubmission>,
 ) -> Result<(), ApiError> {
     let header = owner.thread_header(thread).await?;
     let state: crate::protocol::DraftState = compose_call(
