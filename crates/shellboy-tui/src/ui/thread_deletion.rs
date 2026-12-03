@@ -4,11 +4,11 @@ use super::*;
 use crate::client_operation::ClientOperation;
 use serde_json::Value;
 use shellboy_protocol::startup::UiLanguage;
-use shellboy_tui::ui_action::UiAction;
 use shellboy_tui::ui_update::ThreadDeletionReply;
-fn failure_text(error: &crate::protocol::ApiError, language: UiLanguage) -> String {
-    let uncertain = crate::tui_host::deletion_uncertain(error);
-    let message = crate::tui_host::error_message(error);
+use shellboy_tui::{host::Host, ui_action::UiAction};
+fn failure_text<H: Host>(error: &H::Error, language: UiLanguage) -> String {
+    let uncertain = H::deletion_uncertain(error);
+    let message = H::error_message(error);
     match (language, uncertain) {
         (UiLanguage::En, true) => format!("Deletion outcome is unknown: {message}"),
         (UiLanguage::En, false) => format!("Could not delete: {message}"),
@@ -16,24 +16,22 @@ fn failure_text(error: &crate::protocol::ApiError, language: UiLanguage) -> Stri
         (UiLanguage::Ja, false) => format!("削除できません: {message}"),
     }
 }
-#[derive(Clone, Debug)]
-enum Phase {
+enum Phase<E> {
     Loading,
     Ready(Value),
     Executing,
-    Failed(crate::protocol::ApiError),
+    Failed(E),
     InvalidPreview,
 }
-#[derive(Clone, Debug)]
-pub(super) struct DeletionDialog {
+pub(super) struct DeletionDialog<H: Host> {
     language: UiLanguage,
     request_id: u64,
     args: ThreadDeleteArgs,
     title: String,
     captured_at: Option<chrono::DateTime<chrono::Utc>>,
-    phase: Phase,
+    phase: Phase<H::Error>,
 }
-impl DeletionDialog {
+impl<H: Host> DeletionDialog<H> {
     pub(super) fn reader_body_bytes(&self) -> usize {
         self.title.capacity()
             + self.args.thread_id.capacity()
@@ -43,8 +41,8 @@ impl DeletionDialog {
                 .as_ref()
                 .map_or(0, |marker| marker.ids_hash.capacity())
             + match &self.phase {
-                Phase::Ready(value) => crate::tui_host::json_retained_bytes(value),
-                Phase::Failed(error) => crate::tui_host::deletion_error_bytes(error),
+                Phase::Ready(value) => H::json_retained_bytes(value),
+                Phase::Failed(error) => H::deletion_error_bytes(error),
                 _ => 0,
             }
     }
@@ -114,7 +112,7 @@ impl DeletionDialog {
                 "\nDeleting… Closing this screen does not cancel accepted work.",
                 "\nDeleting. Closing this screen does not cancel accepted work.")),
             Phase::Failed(error) => {
-                text.push_str(&format!("\n{}\n{}", failure_text(error, language), local!(
+                text.push_str(&format!("\n{}\n{}", failure_text::<H>(error, language), local!(
                     language,
                     "閉じてから再度選んでください。",
                     "Close this screen and select the target again."
@@ -164,7 +162,11 @@ impl DeletionDialog {
     }
 }
 impl UiState {
-    fn deletion_action(&self, dialog: &DeletionDialog, execute: bool) -> UiAction<ClientOperation> {
+    fn deletion_action(
+        &self,
+        dialog: &DeletionDialog<crate::tui_host::Native>,
+        execute: bool,
+    ) -> UiAction<ClientOperation> {
         UiAction::ThreadDeletion {
             request_id: dialog.request_id,
             args: dialog.args.clone(),
@@ -373,7 +375,10 @@ impl UiState {
                     return;
                 }
                 if execute {
-                    let message = failure_text(&error, crate::tui_host::language(&self.config));
+                    let message = failure_text::<crate::tui_host::Native>(
+                        &error,
+                        crate::tui_host::language(&self.config),
+                    );
                     self.thread_browser.notice(message.clone());
                     self.active_view_mut().status = message;
                 }
