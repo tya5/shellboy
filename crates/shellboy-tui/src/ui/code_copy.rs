@@ -1,7 +1,5 @@
 //! A transient canonical-code chooser hosted by the existing Details overlay.
 use super::*;
-#[cfg(test)]
-use crate::client_operation::ClientOperation;
 use crate::ui_action::UiAction;
 use shellboy_protocol::startup::UiLanguage;
 
@@ -290,8 +288,9 @@ impl<H: Host> UiState<H> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn view() -> ThreadView {
-        crate::ui::new_thread_view(&Config::default(), PathBuf::from("/fixture"))
+    use crate::ui::test_host::{Facts, TestHost};
+    fn view() -> ThreadView<TestHost> {
+        crate::ui::new_thread_view::<TestHost>(&Facts::default(), PathBuf::from("/fixture"))
     }
     fn offer(count: usize) -> CopyOffer {
         CopyOffer {
@@ -310,7 +309,7 @@ mod tests {
         use crossterm::event::{MouseEvent, MouseEventKind};
         use ratatui::{Terminal, backend::TestBackend};
         for (width, height) in [(80, 24), (140, 40)] {
-            let mut ui = UiState::new(&Config::default(), PathBuf::from("/fixture"));
+            let mut ui = UiState::<TestHost>::new(&Facts::default(), PathBuf::from("/fixture"));
             let before = ui.view().navigation.anchor.clone();
             let mut details = details::Details::for_node(ui.view(), "node".into(), false);
             let mut choices = Choices::new(ui.view(), "node".into(), 1, false);
@@ -323,7 +322,7 @@ mod tests {
                 .draw(|frame| super::super::draw(frame, &mut ui))
                 .unwrap();
             let bounds = ui.details.as_ref().unwrap().paint_bounds().unwrap();
-            let wheel = |ui: &mut UiState, kind, column, row| {
+            let wheel = |ui: &mut UiState<TestHost>, kind, column, row| {
                 assert!(
                     ui.event(Event::Mouse(MouseEvent {
                         kind,
@@ -440,7 +439,8 @@ mod tests {
 mod language_tests {
     use super::*;
     use crate::markdown::{caption, caption_in};
-    fn configure(ui: &mut UiState, result: Option<Result<CopyOffer, String>>) {
+    use crate::ui::test_host::{Facts, TestHost};
+    fn configure(ui: &mut UiState<TestHost>, result: Option<Result<CopyOffer, String>>) {
         let mut details = details::Details::for_node(ui.view(), "source-node".into(), false);
         let mut choices = Choices::new(ui.view(), "source-node".into(), 73, false);
         if let Some(result) = result {
@@ -453,7 +453,7 @@ mod language_tests {
         details.copy_choices = Some(choices);
         ui.details = Some(details);
     }
-    fn empty(ui: &mut UiState) {
+    fn empty(ui: &mut UiState<TestHost>) {
         configure(
             ui,
             Some(Ok(CopyOffer {
@@ -462,7 +462,7 @@ mod language_tests {
             })),
         );
     }
-    fn listed(ui: &mut UiState) {
+    fn listed(ui: &mut UiState<TestHost>) {
         configure(
             ui,
             Some(Ok(CopyOffer {
@@ -578,9 +578,9 @@ mod language_tests {
     #[test]
     fn language_projection_keeps_exact_copy_actions_and_owner_fences() {
         for language in [UiLanguage::En, UiLanguage::Ja] {
-            let mut config = Config::default();
-            config.ui.language = language;
-            let mut ui = UiState::new(&config, PathBuf::new());
+            let mut config = Facts::default();
+            config.language = language;
+            let mut ui = UiState::<TestHost>::new(&config, PathBuf::new());
             listed(&mut ui);
             let mut terminal =
                 ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 30)).unwrap();

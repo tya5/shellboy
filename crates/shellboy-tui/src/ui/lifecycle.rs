@@ -15,10 +15,11 @@ impl<H: Host> UiState<H> {
 #[cfg(test)]
 mod tests {
     use super::super::*;
-    fn state() -> UiState {
-        UiState::new(&Config::default(), PathBuf::from("/"))
+    use crate::ui::test_host::{Facts, TestHost};
+    fn state() -> UiState<TestHost> {
+        UiState::<TestHost>::new(&Facts::default(), PathBuf::from("/"))
     }
-    fn quit(ui: &mut UiState) {
+    fn quit(ui: &mut UiState<TestHost>) {
         assert!(
             ui.event(Event::Key(KeyEvent::new(
                 KeyCode::Char('q'),

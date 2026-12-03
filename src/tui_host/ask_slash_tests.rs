@@ -112,6 +112,8 @@ async fn thread_ask_slash_opens_one_duty_and_send_opens_none() {
         "named questions require the current model Thread"
     );
     assert_eq!(owed().await, 0);
+    // Each input is a separate submission; the IPC response above is not applied to the UI.
+    let mut ui = UiState::<Native>::new(&Config::default(), root.path().into());
     let actions = submit_slash(&mut ui, "/ask --thread thread --text 'Thread question'");
     let [UiAction::Manage(ask)] = actions.as_slice() else {
         panic!("expected Thread Ask")
