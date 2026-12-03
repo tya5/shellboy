@@ -227,3 +227,24 @@ record!(MessageCancelItem { message_id: String, outcome: crate::states::MessageC
     #[serde(default, skip_serializing_if = "Option::is_none")] archive_order: Option<u32>
 });
 record!(MessageCancelResult { items: Vec<MessageCancelItem> });
+
+/// A resumable owner record list. Readers own selection and cursor issuance;
+/// this envelope owns the public page fields.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct RecordPage<T, F> {
+    pub items: Vec<T>,
+    pub limit: u32,
+    pub filters: F,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
+}
+impl<T, F> RecordPage<T, F> {
+    pub fn new(limit: u32, filters: F, items: Vec<T>, next_cursor: Option<String>) -> Self {
+        Self {
+            items,
+            limit,
+            filters,
+            next_cursor,
+        }
+    }
+}

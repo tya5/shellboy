@@ -1,7 +1,7 @@
 //! Async TUI adapter. Files, clipboard, DB, and preparation never run on the UI.
+use crate::frontend::ClipboardBackend;
 #[cfg(test)]
 use crate::frontend::ClipboardFuture;
-use crate::frontend::{ClipboardBackend, wait_for_shutdown_updates_localized};
 use crate::protocol::ApiError;
 use crate::shared::content_filter::ContentFilterFacts;
 #[cfg(test)]
@@ -697,7 +697,7 @@ pub(crate) async fn run_client(
     clipboard: Arc<dyn ClipboardBackend>,
     command_slots: Arc<Semaphore>,
     #[cfg(test)] startup: Option<receipt_delivery::Startup>,
-) -> Result<(), ApiError> {
+) -> Result<(), ClientExit<ApiError>> {
     let event_instance = &instance;
     let event_directory = &client_context.data_dir;
     let selected = crate::tui_host::SelectedOwner::new(event_directory, event_instance);
@@ -1191,7 +1191,7 @@ pub(crate) async fn run_client(
                                         "Thread cwd must be valid Unicode",
                                     )
                                 })?;
-                                let snapshot=message_queue::submission_snapshot(snapshot,&draft_id,revision,&text,&attachments,None,draft_bytes)?;
+                                let snapshot=message_queue::submission_snapshot::<Native>(snapshot,&draft_id,revision,&text,&attachments,None,draft_bytes)?;
                                 let command =
                                     Command::DraftSubmit(Box::new(crate::protocol::DraftSubmitArgs {
                                         expected_thread_revision: thread_id.as_ref().map(|_| selection_revision),
@@ -1740,7 +1740,7 @@ pub(crate) async fn run_client(
                             let trace_thread = Some(source_thread_id.clone());
                             let ids = attachments.iter().map(|a| a.id.clone()).collect();
                             let result = async {
-                                let snapshot=message_queue::submission_snapshot(snapshot,&draft_id,revision,&text,&attachments,Some((&source_thread_id,&source_node_id)),draft_bytes)?;
+                                let snapshot=message_queue::submission_snapshot::<Native>(snapshot,&draft_id,revision,&text,&attachments,Some((&source_thread_id,&source_node_id)),draft_bytes)?;
                                 let cwd = match cwd.into_os_string().into_string() {
                                     Ok(cwd) => cwd,
                                     Err(_) => {
@@ -3345,6 +3345,11 @@ pub(crate) async fn run_client(
     wait_for_shutdown_delivery_localized(&mut actions, &updates, grace, shutdown, language).await
 }
 
+pub enum ClientExit<E> {
+    Native(E),
+    Forced(&'static str),
+}
+
 #[cfg(test)]
 async fn wait_for_shutdown_delivery<F: Future<Output = Result<(), ApiError>>>(
     actions: &mut shellboy_tui::action_channel::ActionReceiver<
@@ -3354,32 +3359,37 @@ async fn wait_for_shutdown_delivery<F: Future<Output = Result<(), ApiError>>>(
     grace: Duration,
     shutdown: F,
 ) -> Result<(), ApiError> {
-    wait_for_shutdown_delivery_localized(actions, updates, grace, shutdown, UiLanguage::En).await
+    wait_for_shutdown_delivery_localized(actions, updates, grace, shutdown, UiLanguage::En)
+        .await
+        .map_err(crate::tui_client::client_error)
 }
 
 // Drive delivery while the shutdown future is pending, not just the active loop.
-async fn wait_for_shutdown_delivery_localized<F: Future<Output = Result<(), ApiError>>>(
-    actions: &mut shellboy_tui::action_channel::ActionReceiver<
-        crate::client_operation::ClientOperation,
-    >,
-    updates: &BufferedUpdates<ApiError, ContentFilterFacts>,
+async fn wait_for_shutdown_delivery_localized<C: Send, E: std::fmt::Display + Send, F: Send>(
+    actions: &mut shellboy_tui::action_channel::ActionReceiver<C>,
+    updates: &BufferedUpdates<E, F>,
     grace: Duration,
-    shutdown: F,
+    shutdown: impl Future<Output = Result<(), E>>,
     language: UiLanguage,
-) -> Result<(), ApiError> {
+) -> Result<(), ClientExit<E>> {
     let result = {
         let waiting =
-            wait_for_shutdown_updates_localized(actions, updates, grace, shutdown, language);
+            shellboy_tui::lifecycle::wait_for_shutdown(actions, updates, grace, shutdown, language);
         tokio::pin!(waiting);
         loop {
             tokio::select! {
-                result = &mut waiting => break result,
+                result = &mut waiting => break result.map_err(ClientExit::Forced)?,
                 _ = updates.notified() => updates.flush(),
                 _ = tokio::time::sleep(Duration::from_millis(5)), if updates.pending() => updates.flush(),
             }
         }
     };
-    update_delivery::finish(updates, actions, result).await
+    if updates.drain(actions).await {
+        return Err(ClientExit::Forced(
+            "Forced shutdown while UI delivery was pending",
+        ));
+    }
+    result.map_err(ClientExit::Native)
 }
 
 fn compose_disconnected_message<H: Host>(error: &H::Error) -> String {
@@ -3417,7 +3427,7 @@ fn reconcile_compose<'a>(
                 ..
             }) = compose_unknown.get(&operation)
             {
-                match message_queue::exact_submission(
+                match message_queue::exact_submission::<Native>(
                     &owner,
                     &operation,
                     draft_id,

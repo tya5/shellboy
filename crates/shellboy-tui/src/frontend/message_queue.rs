@@ -1,7 +1,9 @@
 //! Bounded current-input reads and source-backed draft restoration.
 use super::*;
-use crate::protocol::ApiError;
-use crate::shared::content_filter::ContentFilterFacts;
+use shellboy_protocol::command_args::{
+    DraftGetArgs, DraftListArgs, DraftListKind, DraftRestoreArgs,
+};
+use shellboy_protocol::draft::{DraftListPage, DraftRecord, DraftState};
 #[cfg(test)]
 use shellboy_tui::ui_action::UiAction;
 use shellboy_tui::ui_update::UiUpdate;
@@ -10,7 +12,7 @@ static READ_REVISION: AtomicU64 = AtomicU64::new(1);
 pub(crate) fn read_revision() -> u64 {
     READ_REVISION.fetch_add(1, Ordering::Relaxed)
 }
-pub(super) fn submission_snapshot(
+pub(super) fn submission_snapshot<H: Host>(
     snapshot: Option<Box<DraftSnapshot>>,
     draft_id: &str,
     revision: u64,
@@ -18,7 +20,7 @@ pub(super) fn submission_snapshot(
     attachments: &[UiAttachment],
     edit: Option<(&str, &str)>,
     limit: u64,
-) -> Result<DraftSnapshot, ApiError> {
+) -> Result<DraftSnapshot, H::Error> {
     let snapshot = snapshot
         .map(|snapshot| *snapshot)
         .unwrap_or_else(|| DraftSnapshot {
@@ -46,12 +48,12 @@ pub(super) fn submission_snapshot(
             .map(|edit| (edit.thread_id.as_str(), edit.node_id.as_str()))
             != edit
     {
-        return Err(ApiError::new(
+        return Err(H::error(
             ErrorCode::InvalidArgument,
             "Submission snapshot does not match the sent draft; retain the original draft",
         ));
     }
-    Native::validate_draft(
+    H::validate_draft(
         &snapshot,
         shellboy_tui::host::DraftValidation::Positions(limit),
     )?;
@@ -59,42 +61,35 @@ pub(super) fn submission_snapshot(
 }
 const DRAFT_VIEW_LIMIT: u32 = 128;
 
-async fn draft_records(
-    owner: &crate::tui_host::SelectedOwner<'_>,
+async fn draft_records<H: Host>(
+    owner: &shellboy_tui::selected_history::Owner<'_, H>,
     thread_id: Option<String>,
-    kind: crate::protocol::DraftListKind,
-) -> Result<Vec<crate::protocol::DraftRecord>, ApiError> {
-    let page: crate::protocol::DraftListPage = crate::tui_host::compose_call(
-        owner,
-        Command::DraftList(crate::protocol::DraftListArgs {
+    kind: DraftListKind,
+) -> Result<Vec<DraftRecord>, H::Error> {
+    let page: DraftListPage = owner
+        .call(Command::DraftList(DraftListArgs {
             thread_id,
             kind,
             limit: DRAFT_VIEW_LIMIT,
             cursor: None,
-        }),
-        None,
-    )
-    .await?;
+        }))
+        .await?;
     Ok(page.items)
 }
 
-pub(super) async fn exact_submission(
-    owner: &crate::tui_host::SelectedOwner<'_>,
+pub(super) async fn exact_submission<H: Host>(
+    owner: &shellboy_tui::selected_history::Owner<'_, H>,
     operation: &str,
     draft_id: &str,
     revision: u64,
     generation: u64,
-) -> Result<(String, UiUpdate<ApiError, ContentFilterFacts>), ApiError> {
-    use crate::protocol::{DraftGetArgs, DraftRecord, DraftState};
-    let saved: DraftState = crate::tui_host::compose_call(
-        owner,
-        Command::DraftGet(DraftGetArgs {
+) -> Result<(String, UiUpdate<H::Error, H::ContentFilterFacts>), H::Error> {
+    let saved: DraftState = owner
+        .call(Command::DraftGet(DraftGetArgs {
             thread_id: None,
             operation_id: Some(operation.into()),
-        }),
-        None,
-    )
-    .await?;
+        }))
+        .await?;
     match saved.record {
         Some(DraftRecord::Submitted {
             operation_id,
@@ -119,20 +114,19 @@ pub(super) async fn exact_submission(
                 },
             ))
         }
-        _ => Err(ApiError::new(
+        _ => Err(H::error(
             ErrorCode::InvalidState,
             "Saved submission is not the pending draft revision",
         )),
     }
 }
-pub(super) async fn archives(
-    owner: &crate::tui_host::SelectedOwner<'_>,
+pub(super) async fn archives<H: Host>(
+    owner: &shellboy_tui::selected_history::Owner<'_, H>,
     language: UiLanguage,
     thread: Option<String>,
-) -> Result<Vec<(String, String)>, ApiError> {
-    use crate::protocol::DraftRecord;
+) -> Result<Vec<(String, String)>, H::Error> {
     let separator = shellboy_tui::text_width::glyphs::separator();
-    draft_records(owner, thread, crate::protocol::DraftListKind::Restorable)
+    draft_records(owner, thread, DraftListKind::Restorable)
         .await?
         .into_iter()
         .map(|record| match record {
@@ -159,34 +153,31 @@ pub(super) async fn archives(
                     UiLanguage::En => format!("Unconfirmed send{separator}{excerpt}"),
                 },
             )),
-            DraftRecord::Submitted { .. } => Err(ApiError::new(
+            DraftRecord::Submitted { .. } => Err(H::error(
                 ErrorCode::ProtocolMismatch,
                 "Invalid restorable draft record",
             )),
         })
         .collect()
 }
-pub(super) async fn restore_archive(
-    owner: &crate::tui_host::SelectedOwner<'_>,
+pub(super) async fn restore_archive<H: Host>(
+    owner: &shellboy_tui::selected_history::Owner<'_, H>,
     id: String,
-) -> Result<DraftSnapshot, ApiError> {
-    crate::tui_host::compose_call(
-        owner,
-        Command::DraftRestore(crate::protocol::DraftRestoreArgs { archive_id: id }),
-        None,
-    )
-    .await
+) -> Result<DraftSnapshot, H::Error> {
+    owner
+        .call(Command::DraftRestore(DraftRestoreArgs { archive_id: id }))
+        .await
 }
-fn validate_restore(snapshot: &DraftSnapshot, limit: u64) -> Result<(), ApiError> {
-    Native::validate_draft(
+fn validate_restore<H: Host>(snapshot: &DraftSnapshot, limit: u64) -> Result<(), H::Error> {
+    H::validate_draft(
         snapshot,
         shellboy_tui::host::DraftValidation::Restore(limit),
     )
 }
-pub(super) async fn restore(
-    owner: &crate::tui_host::SelectedOwner<'_>,
+pub(super) async fn restore<H: Host>(
+    owner: &shellboy_tui::selected_history::Owner<'_, H>,
     language: UiLanguage,
-    updates: &dyn UpdateTarget<ApiError, ContentFilterFacts>,
+    updates: &dyn UpdateTarget<H::Error, H::ContentFilterFacts>,
     target: DraftRecoveryTarget,
     id: String,
 ) {
@@ -209,7 +200,11 @@ pub(super) async fn restore(
     )
     .await;
 }
-fn append_restored(combined: &mut DraftSnapshot, mut part: DraftSnapshot, limit: u64) -> bool {
+fn append_restored<H: Host>(
+    combined: &mut DraftSnapshot,
+    mut part: DraftSnapshot,
+    limit: u64,
+) -> bool {
     let separator = if combined.text.is_empty() && combined.attachments.is_empty() {
         ""
     } else {
@@ -234,7 +229,7 @@ fn append_restored(combined: &mut DraftSnapshot, mut part: DraftSnapshot, limit:
     combined.folds.extend(part.folds);
     combined.cursor = combined.text.len();
     combined.literal_paste = true;
-    validate_restore(combined, limit).is_ok()
+    validate_restore::<H>(combined, limit).is_ok()
         && serde_json::to_vec(combined).is_ok_and(|body| {
             body.len() as u64
                 <= limit
@@ -242,15 +237,15 @@ fn append_restored(combined: &mut DraftSnapshot, mut part: DraftSnapshot, limit:
                     .saturating_add(MAX_FRAME_BYTES as u64)
         })
 }
-pub(super) async fn cancel(
-    owner: &crate::tui_host::SelectedOwner<'_>,
+pub(super) async fn cancel<H: Host>(
+    owner: &shellboy_tui::selected_history::Owner<'_, H>,
     language: UiLanguage,
     draft_bytes: u64,
-    updates: &dyn UpdateTarget<ApiError, ContentFilterFacts>,
+    updates: &dyn UpdateTarget<H::Error, H::ContentFilterFacts>,
     target: DraftRecoveryTarget,
     ids: Vec<String>,
 ) {
-    let (notification_id, result) = Native::cancel_messages(*owner, ids).await;
+    let (notification_id, result) = H::cancel_messages(*owner, ids).await;
     let mut result = match result {
         Ok(result) => result,
         Err(error) => {
@@ -293,7 +288,7 @@ pub(super) async fn cancel(
             continue;
         }
         match restore_archive(owner, id).await {
-            Ok(part) => restorable = append_restored(&mut combined, part, draft_bytes),
+            Ok(part) => restorable = append_restored::<H>(&mut combined, part, draft_bytes),
             Err(_) => restorable = false,
         }
     }
@@ -395,7 +390,7 @@ mod tests {
             ("source", 7, "B"),
         ] {
             assert!(
-                submission_snapshot(
+                submission_snapshot::<Native>(
                     Some(Box::new(snapshot.clone())),
                     draft,
                     revision,
@@ -408,7 +403,7 @@ mod tests {
             );
         }
         assert_eq!(
-            submission_snapshot(
+            submission_snapshot::<Native>(
                 Some(Box::new(snapshot.clone())),
                 "source",
                 7,
@@ -424,7 +419,7 @@ mod tests {
     #[test]
     fn tiny_text_budget_does_not_count_snapshot_json_metadata_as_user_text() {
         let mut combined = DraftSnapshot::default();
-        assert!(append_restored(
+        assert!(append_restored::<Native>(
             &mut combined,
             DraftSnapshot {
                 text: "hi".into(),
@@ -433,7 +428,7 @@ mod tests {
             2
         ));
         assert_eq!(combined.text, "hi");
-        assert!(!append_restored(
+        assert!(!append_restored::<Native>(
             &mut combined,
             DraftSnapshot {
                 text: "x".into(),
@@ -456,7 +451,7 @@ mod tests {
             }],
             ..Default::default()
         };
-        assert!(append_restored(&mut combined, first, 4096));
+        assert!(append_restored::<Native>(&mut combined, first, 4096));
         let part = DraftSnapshot {
             text: format!("前{}後", shellboy_tui::draft_editor::MARKER),
             cursor: 9,
@@ -469,11 +464,11 @@ mod tests {
             }],
             ..Default::default()
         };
-        assert!(append_restored(&mut combined, part, 4096));
+        assert!(append_restored::<Native>(&mut combined, part, 4096));
         assert_eq!(combined.attachments[0].position, Some("first\n\n前".len()));
         assert_eq!(combined.folds[0].end, 5);
-        validate_restore(&combined, 4096).unwrap();
-        assert!(!append_restored(
+        validate_restore::<Native>(&combined, 4096).unwrap();
+        assert!(!append_restored::<Native>(
             &mut combined,
             DraftSnapshot {
                 text: "x".repeat(5000),
@@ -794,7 +789,7 @@ mod retention_tests {
         assert!(first.next_cursor.is_some());
         assert!(!first.items.iter().any(|item| matches!(item, DraftRecord::Submitted {operation_id: id,..} if id == operation_id)));
         assert!(
-            exact_submission(
+            exact_submission::<Native>(
                 &selected_owner(&control),
                 operation_id,
                 draft_id,
@@ -804,7 +799,7 @@ mod retention_tests {
             .await
             .is_err()
         );
-        let (_, stale) = exact_submission(
+        let (_, stale) = exact_submission::<Native>(
             &selected_owner(&control),
             operation_id,
             draft_id,
@@ -815,7 +810,7 @@ mod retention_tests {
         .unwrap();
         ui.apply(stale);
         assert!(ui.view().thread_id.is_none());
-        let (thread, exact) = exact_submission(
+        let (thread, exact) = exact_submission::<Native>(
             &selected_owner(&control),
             operation_id,
             draft_id,
@@ -987,7 +982,7 @@ mod retention_tests {
             })
             .await
             .unwrap();
-        let (thread, update) = exact_submission(
+        let (thread, update) = exact_submission::<Native>(
             &selected_owner(&control),
             "retention-op",
             "retention-composer",

@@ -1,31 +1,8 @@
 //! Core shutdown error policy and owner-backed outbox witnesses.
+#[cfg(test)]
 use super::*;
 #[cfg(test)]
 use shellboy_tui::pending_updates::{CRITICAL_LIMIT, WORKER_LIMIT};
-pub(super) async fn finish(
-    updates: &BufferedUpdates<ApiError, ContentFilterFacts>,
-    actions: &mut shellboy_tui::action_channel::ActionReceiver<
-        crate::client_operation::ClientOperation,
-    >,
-    result: Result<(), ApiError>,
-) -> Result<(), ApiError> {
-    if result.as_ref().err().is_some_and(|error| {
-        error
-            .details
-            .as_ref()
-            .is_some_and(|details| details["forced_shutdown"] == true)
-    }) {
-        return result;
-    }
-    if updates.drain(actions).await {
-        return Err(ApiError::new(
-            ErrorCode::InvalidState,
-            "Forced shutdown while UI delivery was pending",
-        )
-        .details(serde_json::json!({"forced_shutdown": true})));
-    }
-    result
-}
 #[cfg(test)]
 mod tests {
     use super::*;

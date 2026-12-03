@@ -3446,6 +3446,7 @@ pub(super) async fn run_injected_client(
         startup,
     ))
     .await
+    .map_err(crate::tui_client::client_error)
 }
 
 pub(crate) async fn run_attached_fixture(
