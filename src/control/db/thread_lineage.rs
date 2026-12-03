@@ -85,6 +85,7 @@ struct RawMember {
     state: ThreadListState,
     group: ThreadListState,
 }
+#[cfg(test)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct DescendantSnapshot {
     pub root: String,
