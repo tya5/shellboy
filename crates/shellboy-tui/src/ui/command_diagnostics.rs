@@ -141,6 +141,7 @@ pub struct ClientConfirmation<'a> {
     pub label: String,
     pub meaning: &'static str,
     pub effect: &'static str,
+    pub requires_confirmation: bool,
     pub kind: ClientConfirmationKind<'a>,
 }
 

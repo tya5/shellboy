@@ -200,7 +200,7 @@ pub(super) fn footer_lines(
     let phase = view.footer_phase();
     let mut facts = Vec::new();
     if let Some(reason) = view.activity.snapshot.as_ref().and_then(|s| s.index_pause) {
-        use crate::{index::PauseReason, shared::startup::UiLanguage};
+        use shellboy_protocol::{startup::UiLanguage, states::PauseReason};
         let reason = match (view.language, reason) {
             (UiLanguage::Ja, PauseReason::Transport) => "通信失敗",
             (UiLanguage::Ja, PauseReason::Authentication) => "認証・利用枠",

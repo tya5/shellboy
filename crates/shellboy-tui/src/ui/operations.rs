@@ -2,6 +2,7 @@
 use super::i18n::local;
 use super::{popup, prev_grapheme, theme};
 use crate::protocol::*;
+#[cfg(test)]
 use crate::shared::operations::Effect;
 #[cfg(test)]
 use crate::shared::operations::FieldId;
@@ -1148,7 +1149,10 @@ impl Form {
                 self.conditions.pop();
             }
             KeyCode::Enter => match self.invocation(cwd) {
-                Ok(Outcome::Client(operation)) if operation.effect() != Effect::Inspect => {
+                Ok(Outcome::Client(operation))
+                    if crate::tui_host::client_confirmation(&operation, self.language)
+                        .requires_confirmation =>
+                {
                     self.client_confirmation = Some(operation);
                     self.help_scroll.set(0);
                     self.error = None;
