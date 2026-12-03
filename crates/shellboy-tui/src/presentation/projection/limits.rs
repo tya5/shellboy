@@ -1,5 +1,6 @@
 //! Retained projection limits; window admission stays before allocation.
 use super::*;
+use shellboy_protocol::plain_text::MAX_LINKS;
 
 pub(super) fn markdown(p: &mut NodePresentation) {
     let mut markdown_bytes = 0;
