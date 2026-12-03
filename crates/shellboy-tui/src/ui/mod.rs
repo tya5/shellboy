@@ -1,6 +1,6 @@
 //! Reactive terminal UI. Files, database, network, and clipboard work are routed
 //! through finite action queues; only terminal event/drawing I/O runs here.
-use self::{composer::TypedCommandDraft, draft::DraftEditing};
+use self::composer::TypedCommandDraft;
 use crate::client_operation::ClientOperation;
 use crate::shared::content_filter::ContentFilterFacts;
 use shellboy_tui::history_layout::{
@@ -39,8 +39,8 @@ mod composer;
 mod details;
 pub mod live_work;
 use shellboy_tui::watch;
-#[path = "draft_mount.rs"]
-pub(crate) mod draft;
+#[cfg(test)]
+mod draft_mount;
 use shellboy_protocol::draft::{
     DraftSnapshot, EditRequestTarget, PasteFold, UiAttachment, ViewAnchor,
 };
@@ -99,7 +99,7 @@ pub(crate) use shellboy_tui::theme;
 mod thread_deletion;
 mod threads;
 mod view;
-use draft::{adjust_folds, prev_grapheme};
+use shellboy_tui::draft_editor::{DraftEditing, adjust_folds, prev_grapheme};
 use shellboy_tui::watch::{BrowserMode, WatchActionTarget};
 use view::{NavEvent, ReadEvent};
 pub use view::{Navigation, ThreadView};
