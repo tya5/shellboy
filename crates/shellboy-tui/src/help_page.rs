@@ -72,7 +72,7 @@ impl Page {
     ) -> Self {
         let mut page = Guide {
             rows: Vec::new(),
-            language: language,
+            language,
         };
         page.section(local!(language, "よく使う操作", "Common actions"));
         for action in [Action::Send, Action::Newline] {
