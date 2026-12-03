@@ -27,23 +27,6 @@ pub(super) async fn finish(
     result
 }
 #[cfg(test)]
-type TestUpdate = UiUpdate<ApiError, ContentFilterFacts>;
-
-#[cfg(test)]
-pub(crate) fn test_outbox() -> (impl Fn(TestUpdate), impl Fn() -> TestUpdate) {
-    let (tx, rx) = std::sync::mpsc::sync_channel(1);
-    let outbox = BufferedUpdates::new(tx);
-    let worker = outbox.worker();
-    (
-        move |update| worker.try_send(update).unwrap(),
-        move || {
-            outbox.flush();
-            rx.try_recv().unwrap()
-        },
-    )
-}
-
-#[cfg(test)]
 mod tests {
     use super::*;
     use shellboy_tui::ui_update::ThreadDeletionReply;
