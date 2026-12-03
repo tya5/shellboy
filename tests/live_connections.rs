@@ -464,24 +464,25 @@ async fn live_connections_run_pins_proactive_threshold_and_summary_endpoint() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn configured_and_dynamic_global_layers_apply_live_in_order() {
+async fn moved_and_dynamic_global_layers_apply_in_order() {
     crate::test_watchdog::watchdog("static and dynamic global instructions", async {
         let root = tempfile::tempdir().unwrap();
         let (url, mut receive, server) = proxy().await;
-        let owner = owner(root.path(), &url).await;
-        let control = Control::new(&owner, root.path().into());
         let common = root.path().join("common.md");
+        let second_file = root.path().join("second.md");
+        std::fs::write(&second_file, "second moved marker").unwrap();
         let static_text = "static common instruction marker";
         let global_text = "dynamic global instruction marker";
         std::fs::write(&common, static_text).unwrap();
         std::fs::write(root.path().join("AGENTS.md"), "project marker").unwrap();
-        let changed = edit(
-            &control,
-            vec![change("extra_instructions", json!([common]))],
-        )
-        .await;
-        assert_eq!(changed["restart_required"], false);
-        assert_eq!(changed["applied_to_running_owner"], true);
+        let config = root.path().join("config.toml");
+        let legacy = format!("extra_instructions = {}\ndefault_connection = 'fixture'\ndefault_model = 'fixture'\n[connections.fixture]\nbase_url = {url:?}\n", toml::Value::try_from([&common, &second_file]).unwrap());
+        std::fs::write(&config, &legacy).unwrap();
+        let owner = shellboy::app::DataOwner::start(Some(config.clone()), Some(root.path().join("data")), root.path().into()).await.unwrap();
+        let control = Control::new(&owner, root.path().into());
+        let readback = request(&control, Command::ConfigGet(ConfigGetArgs {})).await;
+        assert_eq!(readback["extra_instructions_move"]["state"], "moved_remove_from_config");
+        assert_eq!(std::fs::read_to_string(&config).unwrap(), legacy);
         request(
             &control,
             Command::LayerAdd(LayerArgs {
@@ -490,7 +491,7 @@ async fn configured_and_dynamic_global_layers_apply_live_in_order() {
                 id: Some("global-note".into()),
                 text: Some(global_text.into()),
                 file: None,
-                order: None,
+                order: Some(i64::MIN),
                 registration_id: None,
             }),
         )
@@ -526,7 +527,8 @@ async fn configured_and_dynamic_global_layers_apply_live_in_order() {
                 })
                 .unwrap()
         };
-        assert!(position(static_text) < position(global_text));
+        assert!(position(static_text) < position("second moved marker"));
+        assert!(position("second moved marker") < position(global_text));
         assert!(position(global_text) < position("project marker"));
         second.reply.send((200, answer("done again"))).unwrap();
         completed_run(&control, &target).await;
@@ -545,14 +547,12 @@ async fn extra_instructions_missing_file_warns_without_blocking_the_run() {
     crate::test_watchdog::watchdog("missing common instruction warning", async {
         let root = tempfile::tempdir().unwrap();
         let (url, mut receive, server) = proxy().await;
-        let initial = owner(root.path(), &url).await;
-        initial.shutdown().await.unwrap();
         let missing = root.path().join("explicit-missing.md");
         let common = root.path().join("common.md");
         std::fs::write(&common, "retained common guidance").unwrap();
         let config = root.path().join("config.toml");
-        let old = std::fs::read_to_string(&config).unwrap();
-        let edited = shellboy::config_edit::edit_text(&old, &[change("extra_instructions", json!([missing, common]))]).unwrap();
+        let paths = toml::Value::try_from([&missing, &common]).unwrap();
+        let edited = format!("extra_instructions = {paths}\ndefault_connection = 'fixture'\ndefault_model = 'fixture'\n[connections.fixture]\nbase_url = {url:?}\n");
         std::fs::write(&config, edited).unwrap();
         let owner = shellboy::app::DataOwner::start(Some(config), Some(root.path().join("data")), root.path().into()).await.unwrap();
         let control = Control::new(&owner, root.path().into());
@@ -912,7 +912,7 @@ async fn thread_layer_file_is_listed_and_sent_after_project_instructions() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn hand_edited_instructions_apply_only_after_hash_checked_adoption() {
+async fn hand_edited_retired_instructions_are_not_adopted() {
     crate::test_watchdog::watchdog("adopt saved instructions", async {
         let root = tempfile::tempdir().unwrap();
         let (url, mut receive, server) = proxy().await;
@@ -927,36 +927,22 @@ async fn hand_edited_instructions_apply_only_after_hash_checked_adoption() {
         let before = get().await;
         let edited = shellboy::config_edit::edit_text(
             &std::fs::read_to_string(&config_path).unwrap(),
-            &[
-                change("extra_instructions", json!([common])),
-                change(
-                    "ui.bell",
-                    json!(!before["loaded"]["values"]["ui"]["bell"].as_bool().unwrap()),
-                ),
-            ],
+            &[change(
+                "ui.bell",
+                json!(!before["loaded"]["values"]["ui"]["bell"].as_bool().unwrap()),
+            )],
         )
         .unwrap();
-        std::fs::write(&config_path, edited).unwrap();
+        let path = toml::Value::String(common.to_str().unwrap().into());
+        std::fs::write(
+            &config_path,
+            format!("extra_instructions = [{path}]\n{edited}"),
+        )
+        .unwrap();
         let pending = get().await;
-        assert_eq!(pending["has_unadopted_changes"], true);
         assert_eq!(
-            pending["field_state"]["extra_instructions"]["applies_at"],
-            "next Turn"
-        );
-        assert_eq!(
-            pending["field_state"]["extra_instructions"]["pending_in_file"],
-            true
-        );
-        assert_eq!(pending["loaded"]["values"]["extra_instructions"], json!([]));
-        assert_eq!(
-            pending["file"]["values"]["extra_instructions"],
-            json!([common])
-        );
-
-        edit(&control, vec![change("default_model", json!("other"))]).await;
-        assert_eq!(
-            get().await["field_state"]["extra_instructions"]["pending_in_file"],
-            true
+            pending["extra_instructions_move"]["state"],
+            "changed_after_move"
         );
         let adopt = |value: &Value| {
             Command::ConfigAdopt(shellboy::protocol::ConfigAdoptArgs {
@@ -1001,7 +987,7 @@ async fn hand_edited_instructions_apply_only_after_hash_checked_adoption() {
         );
         send(&control, &target, "after explicit adoption").await;
         let second = incoming(&control, &mut receive).await;
-        assert!(second.body.to_string().contains(marker));
+        assert!(!second.body.to_string().contains(marker));
         second.reply.send((200, answer("done"))).unwrap();
         completed_run(&control, &target).await;
         control.shutdown().await.unwrap();

@@ -148,7 +148,6 @@ shellboy config set --expected-hash HASH --set default_model=my-model
 
 - **At creation:** `default_connection` and `default_model` supply defaults for new root Threads; existing Threads keep their selections.
 - **Next Run:** conversation connection definitions apply to the next Run, even when embedding uses the same name. Already-started Runs keep their connection generation.
-- **Next Turn:** `extra_instructions` applies to the next fresh Turn, not a continuation or retry.
 - **At start:** startup settings and the embedding consumer's own copy of its connection definition still require [reopening the relevant process](#decide-whether-to-reopen-the-tui-or-restart-the-owner). `config get` reports that copy separately in `embedding_connection`, with redacted values and its own `field_state`.
 - **Credentials stay out of `config.toml`.** Use the environment, or the stored key above. `config get` never returns the value of `headers`, `extra_headers`,
   `extra_body` or `shell.env`, only names, and hides any credential-looking `base_url` path part or name. Each
@@ -978,25 +977,24 @@ It remembers successful observations per terminal identity and never saves a
 guessed result. When no observation is available, it uses conservative
 fallback glyphs and reserves wider character widths.
 
-## Configured instructions and dynamic layers
+## Global and Thread instruction layers
 
-Use `extra_instructions` for an ordered environment-level file list. Use the
-[layer commands](cli-reference.md#manage-instructions-for-future-turns) to add,
-replace, or remove a separate global or exact-Thread declaration without
-editing configuration.
+Use `shellboy layer` with `--global` or `--thread ID` to manage file or
+inline-text declarations. On upgrade, each owner copies the legacy
+`extra_instructions` paths into the leading global layers, in their original
+order. The owner does not edit `config.toml`. Use `layer list --global` to find
+the imported declarations and use `layer` to change them.
 
-`extra_instructions = ["/absolute/path/to/team-guide.md"]` is the ordered,
-environment-configured list. It defaults to empty and accepts up to eight absolute
-UTF-8 paths (4096 bytes per path, 8192 UTF-8 bytes per file). Use hash-checked
-`config set` to adopt a change live on the next newly prepared Turn. If the desired
-value is already on disk, submit it with the current file hash. No migration is needed.
+`config get` and owner-wide `status` report `extra_instructions_move` while the
+old key remains. `moved_remove_from_config` means the move succeeded and you
+can remove the old key. `changed_after_move` means later edits were ignored;
+use `layer` instead. `not_applied_invalid_legacy` means no entries were copied;
+correct the old key and restart to retry. `config set` refuses the old key,
+and `config adopt` never applies it.
 
-Dynamic layers are SQLite resources, not config settings. Use `shellboy layer`
-with `--global` or `--thread ID` to manage file or inline-text declarations. These
-commands cannot change `extra_instructions` or AGENTS.md. After the Core preamble,
-a new Turn captures configured files, dynamic global layers, project AGENTS.md,
-then exact-Thread layers. Prepared Turns keep their captured instructions across
-retries and continuations.
+After the Core preamble, a fresh Turn captures moved global layers, other
+global layers, project AGENTS.md, and then exact-Thread layers. Prepared Turns
+keep their captured instructions across retries and continuations.
 
 An unreadable, missing, nonregular, oversized, or invalid-UTF-8 instruction file is
 skipped. Check `instruction_warnings` in `status` and `thread get`. Use `layer list`

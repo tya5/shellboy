@@ -26,3 +26,11 @@ legacy entries are invalid, the owner instead reports
 `not_applied_invalid_legacy` and can retry after correction and restart. When
 the entire file exceeds the config inspection size limit, `config.get`
 returns its normal `input_limit` with the notice in `error.details`.
+
+## Owner instruction layers
+
+`config.set` refuses `extra_instructions`; use `layer` commands. `config.get`
+no longer lists it as a setting and, with owner-wide activity status, may
+report `extra_instructions_move` using the same typed diagnostic as Docs.
+`layer.list` displays moved paths as editable global registrations, not
+read-only `static` declarations. The move does not edit `config.toml`.

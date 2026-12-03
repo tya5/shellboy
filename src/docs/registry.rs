@@ -1,6 +1,9 @@
 //! The database owns registration order and the one-time TOML copy receipt.
 use super::Registration;
-use crate::storage::StorageError;
+use crate::{
+    config::retired::{MoveReceipt, digest},
+    storage::StorageError,
+};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::path::PathBuf;
 
@@ -57,73 +60,6 @@ pub struct RetiredDocs {
     pub(crate) sources: Option<toml::Value>,
 }
 
-#[derive(Clone, Debug)]
-pub struct MoveReceipt(MoveOutcome);
-
-#[derive(Clone, Debug)]
-enum MoveOutcome {
-    Committed { path: String, hash: String },
-    InvalidLegacy,
-    OverBudget,
-}
-
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
-pub struct MoveNotice {
-    key: String,
-    config_path: PathBuf,
-    state: MoveState,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    limit_bytes: Option<u64>,
-}
-
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "snake_case")]
-enum MoveState {
-    MovedRemoveFromConfig,
-    ChangedAfterMove,
-    NotAppliedOverBudget,
-    NotAppliedInvalidLegacy,
-}
-
-fn digest(value: &toml::Value) -> String {
-    crate::digest::sha256_hex(value.to_string())
-}
-
-impl MoveReceipt {
-    pub(crate) fn notice(&self, path: &std::path::Path, value: &toml::Value) -> Option<MoveNotice> {
-        match &self.0 {
-            MoveOutcome::Committed {
-                path: original,
-                hash,
-            } => Some(MoveNotice {
-                key: "docs.sources".into(),
-                config_path: path.into(),
-                state: if path.to_string_lossy() == original.as_str() && digest(value) == *hash {
-                    MoveState::MovedRemoveFromConfig
-                } else {
-                    MoveState::ChangedAfterMove
-                },
-                limit_bytes: None,
-            }),
-            _ => self.not_applied_notice(path),
-        }
-    }
-
-    pub(crate) fn not_applied_notice(&self, path: &std::path::Path) -> Option<MoveNotice> {
-        let (state, limit_bytes) = match self.0 {
-            MoveOutcome::InvalidLegacy => (MoveState::NotAppliedInvalidLegacy, None),
-            MoveOutcome::OverBudget => (MoveState::NotAppliedOverBudget, Some(REGISTRY_BUDGET)),
-            MoveOutcome::Committed { .. } => return None,
-        };
-        Some(MoveNotice {
-            key: "docs.sources".into(),
-            config_path: path.into(),
-            state,
-            limit_bytes,
-        })
-    }
-}
-
 pub(crate) fn startup(
     db: &mut Connection,
     path: &std::path::Path,
@@ -140,7 +76,7 @@ fn startup_transaction(
 ) -> Result<MoveReceipt, StorageError> {
     let transaction = db.transaction()?;
     if let Some((path, hash)) = receipt(&transaction)? {
-        return Ok(MoveReceipt(MoveOutcome::Committed { path, hash }));
+        return Ok(MoveReceipt::committed(path, hash));
     }
     let hash = retired
         .sources
@@ -148,10 +84,10 @@ fn startup_transaction(
         .map_or_else(|| crate::digest::sha256_hex(b""), digest);
     let entries: Vec<Registration> = match retired.sources.map(toml::Value::try_into).transpose() {
         Ok(entries) => entries.unwrap_or_default(),
-        Err(_) => return Ok(MoveReceipt(MoveOutcome::InvalidLegacy)),
+        Err(_) => return Ok(MoveReceipt::invalid_legacy()),
     };
     if super::sources::validate_registrations(&entries).is_err() {
-        return Ok(MoveReceipt(MoveOutcome::InvalidLegacy));
+        return Ok(MoveReceipt::invalid_legacy());
     }
     let path = path.to_string_lossy().into_owned();
     let mut total = used(&transaction)?;
@@ -159,7 +95,7 @@ fn startup_transaction(
         let path = entry.path.to_str().expect("validated path");
         let row_bytes = charge(&entry.name, path);
         if row_bytes > REGISTRY_BUDGET {
-            return Ok(MoveReceipt(MoveOutcome::OverBudget));
+            return Ok(MoveReceipt::over_budget(REGISTRY_BUDGET));
         }
         if transaction.execute(
             "INSERT INTO docs_source(name,path) VALUES (?1,?2) ON CONFLICT(name) DO NOTHING",
@@ -169,7 +105,7 @@ fn startup_transaction(
             total += row_bytes;
             if total > REGISTRY_BUDGET {
                 // Roll back the whole import and leave no receipt for the next startup.
-                return Ok(MoveReceipt(MoveOutcome::OverBudget));
+                return Ok(MoveReceipt::over_budget(REGISTRY_BUDGET));
             }
         }
     }
@@ -179,7 +115,7 @@ fn startup_transaction(
     )?;
     before_commit()?;
     transaction.commit()?;
-    Ok(MoveReceipt(MoveOutcome::Committed { path, hash }))
+    Ok(MoveReceipt::committed(path, hash))
 }
 
 pub(crate) fn prepare_path(path: PathBuf) -> Result<PathBuf, crate::protocol::ApiError> {
@@ -407,8 +343,8 @@ mod tests {
         };
         let result = startup(&mut db, &config, legacy(&[small.clone(), large])).unwrap();
         assert_eq!(
-            result.not_applied_notice(&config).unwrap().state,
-            MoveState::NotAppliedOverBudget
+            serde_json::to_value(result.not_applied_notice("docs.sources", &config)).unwrap()["state"],
+            "not_applied_over_budget"
         );
         assert!(list(&db).unwrap().is_empty());
         assert!(receipt(&db).unwrap().is_none());

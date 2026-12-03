@@ -6,16 +6,6 @@ impl Config {
     pub fn validate(&self) -> Result<(), ConfigError> {
         // Keep first-error precedence: numeric bounds, local relationships,
         // connection contents/references, then environment/path/key checks.
-        if self.extra_instructions.len() > 8
-            || self.extra_instructions.iter().any(|path| {
-                !path.is_absolute() || path.to_str().is_none() || path.as_os_str().len() > 4096
-            })
-        {
-            return Err(invalid(
-                "extra_instructions",
-                "list at most 8 absolute UTF-8 file paths, each at most 4096 bytes",
-            ));
-        }
         self.retention.validate_positive()?;
         self.limits.validate_positive()?;
         self.io.validate_positive()?;

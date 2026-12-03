@@ -566,11 +566,20 @@ impl DataOwner {
             .expect("loaded configuration source")
             .path
             .clone();
+        let instructions = loaded.config.extra_instructions.take();
         let moved = db
-            .call(move |conn| crate::docs::registry::startup(conn, &selected, retired))
+            .call(move |conn| {
+                let docs = crate::docs::registry::startup(conn, &selected, retired)?;
+                let instructions =
+                    crate::instructions::move_legacy::startup(conn, &selected, instructions)?;
+                Ok((docs, instructions))
+            })
             .await;
-        loaded.config.docs_move = match moved {
-            Ok(receipt) => Some(receipt),
+        match moved {
+            Ok((docs, instructions)) => {
+                loaded.config.docs_move = Some(docs);
+                loaded.config.instructions_move = Some(instructions);
+            }
             Err(error) => {
                 let _ = db.shutdown().await;
                 return Err(startup_failure(
@@ -578,7 +587,7 @@ impl DataOwner {
                     storage_error(error),
                 ));
             }
-        };
+        }
         db.attach_diagnostics(diagnostics.clone());
         diagnostics.record(
             crate::diagnostics::DiagnosticEvent::Startup,
