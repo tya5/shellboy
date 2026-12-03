@@ -29,7 +29,7 @@ impl Batch {
     pub(super) fn drain(
         &mut self,
         pending: &mut HashMap<String, PendingReceipt>,
-        updates: &BufferedUpdates,
+        updates: &BufferedUpdates<ApiError, ContentFilterFacts>,
     ) {
         if updates.closed() {
             self.receipts = Vec::new().into_iter();
@@ -72,7 +72,7 @@ impl Batch {
     pub(super) async fn finish(
         &mut self,
         pending: &mut HashMap<String, PendingReceipt>,
-        updates: &BufferedUpdates,
+        updates: &BufferedUpdates<ApiError, ContentFilterFacts>,
     ) {
         while self.active() && !updates.closed() {
             self.drain(pending, updates);

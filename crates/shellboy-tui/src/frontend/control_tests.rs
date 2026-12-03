@@ -3393,7 +3393,7 @@ async fn refused_native_send_restores_the_exact_frozen_draft() {
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn run_injected_client(
     actions: shellboy_tui::action_channel::ActionReceiver<crate::client_operation::ClientOperation>,
-    updates: super::BufferedUpdates,
+    updates: super::BufferedUpdates<ApiError, ContentFilterFacts>,
     cwd: std::path::PathBuf,
     owner: &crate::app::DataOwner,
     clipboard: std::sync::Arc<dyn super::ClipboardBackend>,

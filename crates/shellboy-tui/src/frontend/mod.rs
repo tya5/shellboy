@@ -55,13 +55,13 @@ pub(crate) use saved_events::tests::{
 #[cfg(test)]
 mod snapshot;
 mod thread_deletion;
-pub(crate) mod update_delivery;
+mod update_delivery;
 #[cfg(test)]
 pub(crate) use update_delivery::test_outbox;
 mod view_read;
 use history_reader::{HistoryReader, Reply, WindowReply, WindowRequest};
 use shellboy_tui::pending_updates::{UpdateTarget, update};
-use update_delivery::BufferedUpdates;
+use shellboy_tui::update_delivery::BufferedUpdates;
 mod management;
 use shellboy_tui::management_state;
 #[cfg(test)]
@@ -456,7 +456,7 @@ async fn command_outcome<T>(
     }
 }
 async fn settle_paste(
-    updates: &BufferedUpdates,
+    updates: &BufferedUpdates<ApiError, ContentFilterFacts>,
     submission: Option<CommandSubmission>,
     pin: shellboy_tui::ui_action::ClipboardPastePin,
     draft_id: String,
@@ -742,7 +742,7 @@ pub(crate) async fn run_client(
     mut actions: shellboy_tui::action_channel::ActionReceiver<
         crate::client_operation::ClientOperation,
     >,
-    updates: BufferedUpdates,
+    updates: BufferedUpdates<ApiError, ContentFilterFacts>,
     cwd: PathBuf,
     client_context: client_operations::ClientContext,
     config: Arc<crate::config::Config>,
@@ -3414,7 +3414,7 @@ async fn wait_for_shutdown_delivery<F: Future<Output = Result<(), ApiError>>>(
     actions: &mut shellboy_tui::action_channel::ActionReceiver<
         crate::client_operation::ClientOperation,
     >,
-    updates: &BufferedUpdates,
+    updates: &BufferedUpdates<ApiError, ContentFilterFacts>,
     grace: Duration,
     shutdown: F,
 ) -> Result<(), ApiError> {
@@ -3426,7 +3426,7 @@ async fn wait_for_shutdown_delivery_localized<F: Future<Output = Result<(), ApiE
     actions: &mut shellboy_tui::action_channel::ActionReceiver<
         crate::client_operation::ClientOperation,
     >,
-    updates: &BufferedUpdates,
+    updates: &BufferedUpdates<ApiError, ContentFilterFacts>,
     grace: Duration,
     shutdown: F,
     language: UiLanguage,
@@ -3443,7 +3443,7 @@ async fn wait_for_shutdown_delivery_localized<F: Future<Output = Result<(), ApiE
             }
         }
     };
-    updates.finish(actions, result).await
+    update_delivery::finish(updates, actions, result).await
 }
 
 /// Keep the terminal responsive while owned shutdown proceeds. A force request
@@ -3512,7 +3512,7 @@ fn compose_disconnected_message(error: &ApiError) -> String {
 // Keep receipt reconciliation out of the terminal loop's stack frame.
 fn reconcile_compose<'a>(
     owner: crate::tui_host::SelectedOwner<'a>,
-    updates: &'a BufferedUpdates,
+    updates: &'a BufferedUpdates<ApiError, ContentFilterFacts>,
     compose_unknown: &'a mut HashMap<String, UnknownCompose>,
     known_submissions: &'a mut HashMap<String, Vec<shellboy_tui::queue_model::KnownSubmission>>,
     images: &'a mut shellboy_tui::draft_images::DraftImages,
