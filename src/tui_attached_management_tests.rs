@@ -91,3 +91,411 @@ async fn an_already_queued_management_result_stays_durable_but_cannot_reopen_a_c
     sender.try_send(UiAction::Quit).unwrap();
     crate::tui_attached_fixture::finish_bridge(bridge, &incoming).await;
 }
+
+use crate::tui_attached_fixture::{fixture, unbound_fixture};
+
+fn admission_error(
+    admission: Result<
+        shellboy_tui::host::ManagementAdmission<crate::protocol::ApiError>,
+        crate::protocol::ApiError,
+    >,
+) -> crate::protocol::ApiError {
+    match admission {
+        Err(error) => error,
+        Ok(admission) => admission.result.err().expect("admission failure").error,
+    }
+}
+
+#[tokio::test]
+async fn running_composes_typed_wait_targets_without_the_shell_bundle() {
+    use crate::{
+        ipc::{Invocation, LocalServer},
+        protocol::Command,
+    };
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    use shellboy_protocol::startup::UiLanguage::Ja;
+    use shellboy_tui::live_work_model::{LiveWorkTarget, WaitTarget};
+
+    let (_root, owner, control) = unbound_fixture("ja").await;
+    owner.db.call(|db| {
+        db.execute("UPDATE thread SET title='' WHERE id='independent'", [])?;
+        db.execute("INSERT INTO run(id,thread_id,state,created_at,ended_at)VALUES('earlier-run','independent','completed','2026-11-23T00:00:00Z','2026-11-23T00:01:00Z')", [])?;
+        Ok(())
+    }).await.unwrap();
+    let (rpc, mut incoming) = tokio::sync::mpsc::channel::<Invocation>(16);
+    let _server = LocalServer::bind(&owner, rpc).await.unwrap();
+    let (dispatch, receive) = tokio::sync::mpsc::channel(16);
+    let owner_task = tokio::spawn(control.clone().serve(receive));
+    let batches = std::sync::Arc::new(AtomicUsize::new(0));
+    let counted = batches.clone();
+    let thread_batches = std::sync::Arc::new(AtomicUsize::new(0));
+    let counted_threads = thread_batches.clone();
+    let refuse = std::sync::Arc::new(AtomicBool::new(false));
+    let refuse_runs = refuse.clone();
+    let refuse_titles = std::sync::Arc::new(AtomicBool::new(false));
+    let refuse_threads = refuse_titles.clone();
+    let relay = tokio::spawn(async move {
+        while let Some(invocation) = incoming.recv().await {
+            match &invocation.request.command {
+                Command::ShellList(args) if args.execution_ids.is_some() => {
+                    let ids = args.execution_ids.as_deref().unwrap();
+                    assert_eq!(ids.len(), 2);
+                    assert_eq!(
+                        ids.iter()
+                            .map(String::as_str)
+                            .collect::<std::collections::BTreeSet<_>>(),
+                        std::collections::BTreeSet::from(["shown", "target-shell"]),
+                    );
+                    let _ = invocation.reply.send(crate::protocol::Response::success(
+                        invocation.request.operation_id,
+                        serde_json::json!({"items":[
+                            {"execution_id":"shown","last_output_at":"2026-11-24T00:00:01Z"},
+                            {"execution_id":"target-shell","command_excerpt":"echo fixture"}
+                        ]}),
+                    ));
+                }
+                Command::ShellList(_) => {
+                    use serde_json::json;
+                    let conditions = [
+                        json!({"type":"run_ended","run_id":"independent-run"}),
+                        json!({"type":"run_ended","run_id":"unknown-run"}),
+                        json!({"type":"run_ended","run_id":"earlier-run"}),
+                        json!({"type":"turn_completed","turn_id":"independent-run"}),
+                        json!({"type":"thread_settled","thread_ids":["independent","thread"],"states":["completed"]}),
+                        json!({"type":"shell_ended","execution_id":"target-shell"}),
+                    ];
+                    let mut items: Vec<_> = conditions.into_iter().enumerate().map(|(n, condition)| {
+                        json!({"execution_id":format!("exec-{n}"), "run_id":"target-run", "state":"running",
+                            "wait":{"operation_id":format!("wait-{n}"), "accepted_at":"2026-11-24T00:00:00Z", "timeout_ms":30000, "condition_count":1,
+                                "first_condition":condition}})
+                    }).collect();
+                    items.push(json!({"execution_id":"shown","run_id":"target-run","state":"running","started_at":"2026-11-24T00:00:02Z"}));
+                    let _ = invocation.reply.send(crate::protocol::Response::success(
+                        invocation.request.operation_id,
+                        serde_json::json!({"items":items}),
+                    ));
+                }
+                command => {
+                    assert!(
+                        !matches!(command, Command::ThreadGet(_)),
+                        "unexpected Thread point read"
+                    );
+                    if let Command::RunList(args) = command {
+                        assert_eq!(args.run_ids.len(), 3);
+                        assert_eq!(
+                            args.run_ids
+                                .iter()
+                                .map(String::as_str)
+                                .collect::<std::collections::BTreeSet<_>>(),
+                            std::collections::BTreeSet::from([
+                                "earlier-run",
+                                "independent-run",
+                                "unknown-run"
+                            ])
+                        );
+                        counted.fetch_add(1, Ordering::Relaxed);
+                        if refuse_runs.load(Ordering::Relaxed) {
+                            let _ = invocation.reply.send(crate::protocol::Response::failure(
+                                invocation.request.operation_id,
+                                crate::protocol::ApiError::new(
+                                    crate::protocol::ErrorCode::InvalidState,
+                                    "fixture refusal",
+                                ),
+                            ));
+                            continue;
+                        }
+                    }
+                    if let Command::ThreadList(args) = command {
+                        assert_eq!(
+                            args.thread_ids.as_deref(),
+                            Some(["independent".to_owned()].as_slice())
+                        );
+                        counted_threads.fetch_add(1, Ordering::Relaxed);
+                        if refuse_threads.load(Ordering::Relaxed) {
+                            let _ = invocation.reply.send(crate::protocol::Response::failure(
+                                invocation.request.operation_id,
+                                crate::protocol::ApiError::new(
+                                    crate::protocol::ErrorCode::InvalidState,
+                                    "fixture refusal",
+                                ),
+                            ));
+                            continue;
+                        }
+                    }
+                    if dispatch.send(invocation).await.is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+    });
+    let client =
+        crate::tui_host::SelectedOwner::new(&owner.loaded.data_dir, &control.store.instance_id);
+    let read = || async {
+        thread_batches.store(0, Ordering::Relaxed);
+        let raw = crate::tui_live_work::read(&client, "thread", "target-run", 7, 7)
+            .await
+            .unwrap();
+        assert_eq!(thread_batches.load(Ordering::Relaxed), 1);
+        shellboy_tui::live_work_model::prepare_in(raw, Ja)
+    };
+    let snapshot = read().await;
+    let localized = shellboy_tui::display_header::title_fallback(
+        shellboy_protocol::thread_reply::ThreadTitleFallback::NotSent,
+        Ja,
+    );
+    for (position, id) in [(0, "independent-run"), (2, "earlier-run")] {
+        let row = &snapshot.rows[position];
+        assert!(row.label.contains(&localized));
+        assert!(matches!(
+            &row.wait_info.as_ref().unwrap().target,
+            Some(WaitTarget::Run(run)) if run == id
+        ));
+    }
+    assert_eq!(snapshot.rows.len(), 7);
+    for row in &snapshot.rows[3..5] {
+        assert!(
+            matches!(&row.wait_info.as_ref().unwrap().target, Some(WaitTarget::Thread(id)) if id == "independent")
+        );
+    }
+    assert!(
+        matches!(&snapshot.rows[5].wait_info.as_ref().unwrap().target, Some(WaitTarget::Shell(id)) if id == "target-shell")
+    );
+    assert_eq!(
+        snapshot.rows[6].last_output_at.as_deref(),
+        Some("2026-11-24T00:00:01Z")
+    );
+    assert!(
+        snapshot.rows[1]
+            .wait_info
+            .as_ref()
+            .unwrap()
+            .target
+            .is_none()
+    );
+
+    refuse_titles.store(true, Ordering::Relaxed);
+    let refused_titles = read().await;
+    refuse_titles.store(false, Ordering::Relaxed);
+    refuse.store(true, Ordering::Relaxed);
+    let refused_runs = read().await;
+    refuse.store(false, Ordering::Relaxed);
+    for (position, target) in [
+        (4, WaitTarget::Thread("independent".into())),
+        (5, WaitTarget::Shell("target-shell".into())),
+    ] {
+        let actual = &refused_runs.rows[position]
+            .wait_info
+            .as_ref()
+            .unwrap()
+            .target;
+        match (actual, target) {
+            (Some(WaitTarget::Thread(actual)), WaitTarget::Thread(expected))
+            | (Some(WaitTarget::Shell(actual)), WaitTarget::Shell(expected)) => {
+                assert_eq!(*actual, expected)
+            }
+            _ => panic!("unaffected wait target did not resolve"),
+        }
+    }
+    owner
+        .db
+        .call(|db| {
+            db.execute(
+                "UPDATE thread SET deleted_at='2026-11-24T00:00:00Z' WHERE id='independent'",
+                [],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let omitted_titles = read().await;
+    relay.abort();
+    owner_task.abort();
+
+    assert_eq!(batches.load(Ordering::Relaxed), 4);
+    for page in [&refused_titles, &omitted_titles, &refused_runs] {
+        assert_eq!(page.rows.len(), 7);
+        for (position, row) in page.rows[..3].iter().enumerate() {
+            assert!(
+                matches!(&row.target, LiveWorkTarget::Wait { operation_id, .. }
+                if operation_id == &format!("wait-{position}"))
+            );
+            assert!(row.wait_info.as_ref().unwrap().target.is_none());
+        }
+    }
+    assert_ne!(refused_titles.rows[0].label, omitted_titles.rows[0].label);
+    assert_ne!(refused_titles.rows[2].label, omitted_titles.rows[2].label);
+    assert_eq!(refused_titles.rows[1].label, omitted_titles.rows[1].label);
+    assert_ne!(refused_runs.rows[1].label, snapshot.rows[1].label);
+}
+
+#[tokio::test]
+async fn recurring_management_mutations_use_selected_listener_without_fallback() {
+    use crate::protocol::{Command, ScheduleAddArgs, ServiceAddArgs};
+    use tokio_util::sync::CancellationToken;
+
+    let (root, owner, control, server) = fixture().await;
+    let (_selected_root, selected, selected_control, selected_server) = fixture().await;
+    let commands = [
+        Command::ScheduleAdd(ScheduleAddArgs {
+            thread_id: Some("thread".into()),
+            cron: None,
+            at: None,
+            in_seconds: Some(3600),
+            cwd: None,
+            description: None,
+            notify: Vec::new(),
+            command: "echo schedule".into(),
+        }),
+        Command::ServiceAdd(ServiceAddArgs {
+            name: None,
+            thread_id: Some("thread".into()),
+            cwd: None,
+            description: None,
+            command: "echo service".into(),
+        }),
+    ];
+    for (command, result_key) in commands.into_iter().zip(["schedule_id", "service_id"]) {
+        let refused = crate::tui_host::management_request(
+            crate::tui_host::SelectedOwner::new(
+                &root.path().join("without-listener"),
+                &control.store.instance_id,
+            ),
+            command.clone(),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        assert!(refused.receipt_id.is_none());
+        assert_eq!(
+            admission_error(Ok(refused)).code,
+            crate::protocol::ErrorCode::AppNotRunning
+        );
+        let applied = crate::tui_host::management_request(
+            crate::tui_host::SelectedOwner::new(&selected.loaded.data_dir, &selected.instance_id),
+            command,
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        assert!(applied.result.ok().expect("applied command")[result_key].is_string());
+        let receipt = applied.receipt_id.expect("native receipt");
+        assert_eq!(
+            receipt.split_once(':').unwrap().0,
+            selected.operation_epoch.current()
+        );
+    }
+    for (owner, expected) in [(&owner, 0), (&selected, 2)] {
+        let count = owner
+            .db
+            .call(|db| {
+                Ok(db.query_row(
+                    "SELECT count(*) FROM schedule WHERE thread_id='thread'",
+                    [],
+                    |r| r.get::<_, i64>(0),
+                )?)
+            })
+            .await
+            .unwrap();
+        assert_eq!(count, expected);
+    }
+    selected_server.shutdown().await.unwrap();
+    selected_control.shutdown().await.unwrap();
+    selected.shutdown().await.unwrap();
+    server.shutdown().await.unwrap();
+    control.shutdown().await.unwrap();
+    owner.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn recurring_management_reads_are_instance_fenced_without_fallback() {
+    use crate::protocol::{Command, ErrorCode, ScheduleAddArgs, ServiceAddArgs, ThreadTarget};
+    use tokio_util::sync::CancellationToken;
+    let (root, owner, control, server) = fixture().await;
+    let (_other_root, other, other_control, other_server) = fixture().await;
+    let target = || ThreadTarget {
+        thread_id: Some("thread".into()),
+    };
+    let dir = &owner.loaded.data_dir;
+    let pairs = [
+        (
+            Command::ScheduleAdd(ScheduleAddArgs {
+                thread_id: target().thread_id,
+                cron: None,
+                at: None,
+                in_seconds: Some(3600),
+                cwd: None,
+                description: None,
+                notify: Vec::new(),
+                command: "echo schedule".into(),
+            }),
+            Command::ScheduleList(target()),
+            "schedule_id",
+        ),
+        (
+            Command::ServiceAdd(ServiceAddArgs {
+                name: None,
+                thread_id: target().thread_id,
+                cwd: None,
+                description: None,
+                command: "echo service".into(),
+            }),
+            Command::ServiceList(target()),
+            "service_id",
+        ),
+    ];
+    for (add, list, key) in pairs {
+        let added = crate::tui_host::management_request(
+            crate::tui_host::SelectedOwner::new(dir, &control.store.instance_id),
+            add,
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        let added = added.result.ok().expect("applied command");
+        assert!(added[key].is_string(), "{added}");
+        let seen = crate::tui_host::management_request(
+            crate::tui_host::SelectedOwner::new(dir, &control.store.instance_id),
+            list.clone(),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        assert!(seen.receipt_id.is_none());
+        let seen = seen.result.ok().expect("selected read");
+        assert_eq!(seen["thread_id"], "thread");
+        assert_eq!(seen["items"].as_array().unwrap().len(), 1);
+        assert_eq!(seen["items"][0][key], added[key]);
+        for (directory, code) in [
+            (other.loaded.data_dir.clone(), ErrorCode::ProtocolMismatch),
+            (
+                root.path().join("without-listener"),
+                ErrorCode::AppNotRunning,
+            ),
+        ] {
+            let result = crate::tui_host::management_request(
+                crate::tui_host::SelectedOwner::new(&directory, &control.store.instance_id),
+                list.clone(),
+                CancellationToken::new(),
+            )
+            .await;
+            assert_eq!(admission_error(result).code, code);
+        }
+        let stop = CancellationToken::new();
+        stop.cancel();
+        let result = crate::tui_host::management_request(
+            crate::tui_host::SelectedOwner::new(dir, &control.store.instance_id),
+            list,
+            stop,
+        )
+        .await;
+        assert_eq!(admission_error(result).code, ErrorCode::InvalidState);
+    }
+    other_server.shutdown().await.unwrap();
+    other_control.shutdown().await.unwrap();
+    other.shutdown().await.unwrap();
+    server.shutdown().await.unwrap();
+    control.shutdown().await.unwrap();
+    owner.shutdown().await.unwrap();
+}
