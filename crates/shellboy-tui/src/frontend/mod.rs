@@ -414,23 +414,6 @@ async fn settle_paste<E: Clone + std::fmt::Display + Send, F: Send>(
     )
     .await;
 }
-#[cfg(test)]
-fn management_outcome(result: &Result<Value, ApiError>) -> Result<(), ApiError> {
-    match result {
-        Err(error) => Err(error.clone()),
-        Ok(value) => match value.get("error") {
-            Some(error) => Err(
-                serde_json::from_value::<ApiError>(error.clone()).unwrap_or_else(|_| {
-                    ApiError::new(
-                        ErrorCode::InvalidState,
-                        "Operation returned an invalid error",
-                    )
-                }),
-            ),
-            None => Ok(()),
-        },
-    }
-}
 fn external_owner(context: Option<&ManagementContext>) -> Option<String> {
     let context = context?;
     Some(context.owner_thread.as_ref().map_or_else(

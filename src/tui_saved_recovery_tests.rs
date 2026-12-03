@@ -256,3 +256,165 @@ mod tests {
 
 #[cfg(test)]
 mod batch_tests;
+
+#[cfg(test)]
+#[tokio::test]
+async fn recovery_projection_uses_saved_failure_and_freezes_time_without_guessing_the_stage() {
+    let (_root, owner, control, server) = crate::tui_attached_fixture::fixture().await;
+    let native = crate::tui_host::selected_owner(&control);
+    let read = || async {
+        let details = native.thread_header("thread").await.unwrap();
+        crate::frontend::activity::prepare(details.activity)
+    };
+    control.store.database.call(|db| {
+        let reason = serde_json::json!({"code":"io_failed","message":"provider: fixture failure"});
+        let model = serde_json::json!({"error":{"kind":"provider","message":"fixture failure","status":500}});
+        db.execute("UPDATE turn SET created_at='2026-10-25T00:00:00Z',recovery_reason_json=?1 WHERE id='target-run'",[reason.to_string()])?;
+        db.execute("INSERT INTO model_attempt(kind,thread_id,id,turn_id,generation,selection_revision,profile_id,model_id,reasoning_epoch,state,input_manifest_json,error_json,started_at,ended_at) VALUES('conversation',(SELECT thread_id FROM turn WHERE id='target-run'),'a','target-run',0,0,'fixture','fixture-model',0,'incomplete','{}',?1,'2026-10-25T00:00:00Z','2026-10-25T00:00:02Z')",[model.to_string()])?;
+        db.execute("INSERT INTO node(id,kind,created_at,payload_json,payload_bytes) VALUES('pending','message','now','{}',2),('result','tool_result','now','{}',2)",[])?;
+        db.execute("INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,run_id,turn_id,state,created_at) VALUES('pending','op','{}','thread','pending','target-run','target-run','held','now')",[])?;
+        db.execute("INSERT INTO tool_group(id,attempt_id,turn_id,state,created_at)VALUES('g','a','target-run','completed','now')",[])?;
+        db.execute("INSERT INTO tool_call(group_id,call_id,ordinal,tool_name,arguments_json,state)VALUES('g','c',0,'shell','{}','completed')",[])?;
+        db.execute("INSERT INTO tool_result(group_id,call_id,node_id,status)VALUES('g','c','result','completed')",[])?;
+        Ok(())
+    }).await.unwrap();
+    let projection = read().await;
+    assert_eq!(
+        projection.snapshot.phase,
+        shellboy_protocol::activity::ActivityPhase::Recovery
+    );
+    assert!(!projection.snapshot.turn_in_progress);
+    let recovery = projection.snapshot.recovery.unwrap();
+    assert_eq!(recovery.stage, "モデル要求");
+    assert_eq!(recovery.message, "fixture failure");
+    assert_eq!(recovery.pending_messages, 1);
+    assert_eq!(recovery.saved_tool_results, 1);
+    control.store.database.call(|db| {
+        db.execute("UPDATE model_attempt SET error_json=json_set(error_json,'$.error.provider_code','context_length_exceeded') WHERE id='a'",[])?;
+        Ok(())
+    }).await.unwrap();
+    let context_projection = read().await;
+    assert_eq!(
+        context_projection.snapshot.recovery.unwrap().stage,
+        "モデル要求（入力容量超過）"
+    );
+    // An automatic reduction may fail after a model attempt was marked failed.
+    // Matching error text alone is not proof that recovery was caused by it.
+    control
+        .store
+        .database
+        .call(|db| {
+            db.execute("UPDATE model_attempt SET state='failed' WHERE id='a'", [])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let ambiguous = read().await;
+    assert!(
+        ambiguous
+            .snapshot
+            .recovery
+            .unwrap()
+            .stage
+            .contains("記録なし")
+    );
+    // The saved attempt belongs to a previous generation; it cannot explain
+    // failure timing or stage in the new generation.
+    control
+        .store
+        .database
+        .call(|db| {
+            db.execute(
+                "UPDATE model_attempt SET state='incomplete' WHERE id='a'",
+                [],
+            )?;
+            db.execute("UPDATE turn SET generation=1 WHERE id='target-run'", [])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let projection = read().await;
+    assert!(!projection.snapshot.turn_in_progress);
+    assert!(
+        projection
+            .snapshot
+            .recovery
+            .as_ref()
+            .unwrap()
+            .stage
+            .contains("記録なし")
+    );
+    control.store.database.call(|db| {
+        db.execute("UPDATE run SET state='stopped',stop_reason='explicit_stop' WHERE id='target-run'",[])?;
+        db.execute("UPDATE turn SET state='stopped',ended_at='2026-10-25T00:00:03Z' WHERE id='target-run'",[])?;
+        Ok(())
+    }).await.unwrap();
+    let projection = read().await;
+    assert_eq!(
+        projection.snapshot.phase,
+        shellboy_protocol::activity::ActivityPhase::Stopped
+    );
+    assert!(
+        projection
+            .snapshot
+            .recovery
+            .as_ref()
+            .is_some_and(|r| r.resolved),
+        "#85: explicit saved stop resolves the active recovery footer, not its historical evidence"
+    );
+    let stop = control
+        .store
+        .database
+        .call(|db| {
+            Ok(db.query_row(
+                "SELECT stop_reason FROM run WHERE id='target-run'",
+                [],
+                |r| r.get::<_, String>(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(stop, "explicit_stop");
+    // Startup saves a generic interruption reason for every interrupted Turn;
+    // it is not proof of a previous recovery_wait state.
+    control.store.database.call(|db| {
+        db.execute("UPDATE turn SET recovery_reason_json=?1 WHERE id='target-run'",[serde_json::json!({"reason":"previous_instance_interrupted","result_uncertain":true}).to_string()])?;
+        Ok(())
+    }).await.unwrap();
+    let interrupted = read().await;
+    assert_eq!(
+        interrupted.snapshot.phase,
+        shellboy_protocol::activity::ActivityPhase::Stopped
+    );
+    assert!(interrupted.snapshot.recovery.is_none());
+    // A real recovery_wait still has a recovery entry when a legacy/unknown
+    // reason cannot establish a more specific stage or cause.
+    control
+        .store
+        .database
+        .call(|db| {
+            db.execute(
+                "UPDATE run SET state='live',stop_reason=NULL WHERE id='target-run'",
+                [],
+            )?;
+            db.execute(
+                "UPDATE turn SET state='recovery_wait' WHERE id='target-run'",
+                [],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let unknown = read().await;
+    assert!(
+        unknown
+            .snapshot
+            .recovery
+            .unwrap()
+            .stage
+            .contains("記録なし")
+    );
+    server.shutdown().await.unwrap();
+    control.shutdown().await.unwrap();
+    owner.shutdown().await.unwrap();
+}
