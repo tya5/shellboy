@@ -13,33 +13,6 @@ use std::sync::{
     Mutex,
     atomic::{AtomicBool, Ordering},
 };
-pub(super) trait UpdateTarget: Sync {
-    #[allow(clippy::result_large_err)] // Preserve ownership on bounded-channel rejection, without allocation.
-    fn try_send(
-        &self,
-        value: UiUpdate<ApiError, ContentFilterFacts>,
-    ) -> Result<(), std::sync::mpsc::TrySendError<UiUpdate<ApiError, ContentFilterFacts>>>;
-    fn flush_pending(&self) {}
-    /// None means buffered/delivered, Some retains ownership for lossless retry.
-    fn defer(
-        &self,
-        value: UiUpdate<ApiError, ContentFilterFacts>,
-    ) -> Option<UiUpdate<ApiError, ContentFilterFacts>> {
-        match self.try_send(value) {
-            Ok(()) | Err(std::sync::mpsc::TrySendError::Disconnected(_)) => None,
-            Err(std::sync::mpsc::TrySendError::Full(value)) => Some(value),
-        }
-    }
-}
-impl UpdateTarget for SyncSender<UiUpdate<ApiError, ContentFilterFacts>> {
-    #[allow(clippy::result_large_err)] // Preserve ownership on bounded-channel rejection, without allocation.
-    fn try_send(
-        &self,
-        value: UiUpdate<ApiError, ContentFilterFacts>,
-    ) -> Result<(), std::sync::mpsc::TrySendError<UiUpdate<ApiError, ContentFilterFacts>>> {
-        SyncSender::try_send(self, value)
-    }
-}
 struct Delivery {
     raw: SyncSender<UiUpdate<ApiError, ContentFilterFacts>>,
     pending: Mutex<Pending<ApiError, ContentFilterFacts>>,
@@ -166,7 +139,7 @@ impl BufferedUpdates {
         q.flush(&self.delivery.raw, &self.delivery.closed);
     }
 }
-impl UpdateTarget for BufferedUpdates {
+impl UpdateTarget<ApiError, ContentFilterFacts> for BufferedUpdates {
     fn flush_pending(&self) {
         self.flush();
     }

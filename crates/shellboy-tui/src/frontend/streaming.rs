@@ -1,6 +1,5 @@
 //! Incremental model source window; independent of UI queue and persistence.
 use crate::protocol::MAX_BODY_BYTES;
-#[cfg(test)]
 use crate::shared::content_filter::ContentFilterFacts;
 use shellboy_tui::ui_update::UiUpdate;
 
@@ -291,7 +290,7 @@ impl Prepared {
     }
     pub async fn deliver(
         self,
-        updates: impl UpdateTarget + Send + 'static,
+        updates: impl UpdateTarget<ApiError, ContentFilterFacts> + Send + 'static,
         cancel: CancellationToken,
     ) -> Result<Outcome, ApiError> {
         if cancel.is_cancelled() {
@@ -667,7 +666,7 @@ fn corresponding_offset(
 pub(super) async fn rebase(
     owner: crate::tui_host::SelectedOwner<'_>,
     language: crate::shared::startup::UiLanguage,
-    updates: &dyn super::UpdateTarget,
+    updates: &dyn super::UpdateTarget<ApiError, ContentFilterFacts>,
     request: shellboy_tui::history_node::StreamRebase,
     width: u16,
 ) -> Result<(), ApiError> {

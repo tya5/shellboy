@@ -14,7 +14,7 @@ use shellboy_tui::ui_update::{DetailSourceFacts, DetailSourceSnapshot, UiUpdate}
 pub(super) struct HistoryReader<'a> {
     owner: SelectedOwner<'a>,
     language: UiLanguage,
-    updates: &'a dyn UpdateTarget,
+    updates: &'a dyn UpdateTarget<ApiError, ContentFilterFacts>,
     width: u16,
     known: Vec<KnownSubmission>,
 }
@@ -29,7 +29,11 @@ impl Reply {
             generation,
         }
     }
-    pub(super) async fn failed(&self, updates: &dyn UpdateTarget, error: ApiError) {
+    pub(super) async fn failed(
+        &self,
+        updates: &dyn UpdateTarget<ApiError, ContentFilterFacts>,
+        error: ApiError,
+    ) {
         load_failed(updates, self.thread.clone(), self.generation, error).await;
     }
 }
@@ -44,7 +48,11 @@ impl WindowReply {
             view_revision,
         }
     }
-    pub(super) async fn failed(&self, updates: &dyn UpdateTarget, error: ApiError) {
+    pub(super) async fn failed(
+        &self,
+        updates: &dyn UpdateTarget<ApiError, ContentFilterFacts>,
+        error: ApiError,
+    ) {
         load_failed_at(
             updates,
             self.target.thread.clone(),
@@ -54,7 +62,11 @@ impl WindowReply {
         )
         .await;
     }
-    pub(super) async fn deliver_node(&self, updates: &dyn UpdateTarget, node: UiNode) {
+    pub(super) async fn deliver_node(
+        &self,
+        updates: &dyn UpdateTarget<ApiError, ContentFilterFacts>,
+        node: UiNode,
+    ) {
         update(
             updates,
             UiUpdate::NodeWindow {
@@ -66,7 +78,12 @@ impl WindowReply {
         )
         .await;
     }
-    async fn deliver(&self, updates: &dyn UpdateTarget, page: Page, anchor: ViewAnchor) {
+    async fn deliver(
+        &self,
+        updates: &dyn UpdateTarget<ApiError, ContentFilterFacts>,
+        page: Page,
+        anchor: ViewAnchor,
+    ) {
         let Page { nodes, info, .. } = page;
         stream_commits(
             updates,
@@ -326,7 +343,7 @@ impl<'a> HistoryReader<'a> {
     pub(super) fn new(
         owner: SelectedOwner<'a>,
         language: UiLanguage,
-        updates: &'a dyn UpdateTarget,
+        updates: &'a dyn UpdateTarget<ApiError, ContentFilterFacts>,
         width: u16,
     ) -> Self {
         Self {

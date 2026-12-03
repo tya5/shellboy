@@ -83,7 +83,7 @@ pub(super) fn prepare(snapshot: RawSnapshot, width: u16, language: UiLanguage) -
 
 #[cfg(test)]
 pub(super) async fn apply(
-    updates: &dyn UpdateTarget,
+    updates: &dyn UpdateTarget<ApiError, ContentFilterFacts>,
     thread: &str,
     generation: u64,
     scope: Scope,
@@ -168,7 +168,7 @@ mod tests {
 
     async fn refresh(
         control: &Control,
-        updates: &dyn UpdateTarget,
+        updates: &dyn UpdateTarget<ApiError, ContentFilterFacts>,
         thread: &str,
         generation: u64,
         width: u16,

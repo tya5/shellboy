@@ -175,3 +175,38 @@ fn latest_key<E, F>(value: &UiUpdate<E, F>) -> Option<String> {
         _ => return None,
     })
 }
+
+pub trait UpdateTarget<E, F>: Sync {
+    #[allow(clippy::result_large_err)] // Preserve ownership on bounded-channel rejection, without allocation.
+    fn try_send(
+        &self,
+        value: UiUpdate<E, F>,
+    ) -> Result<(), std::sync::mpsc::TrySendError<UiUpdate<E, F>>>;
+    fn flush_pending(&self) {}
+    /// None means buffered/delivered, Some retains ownership for lossless retry.
+    fn defer(&self, value: UiUpdate<E, F>) -> Option<UiUpdate<E, F>> {
+        match self.try_send(value) {
+            Ok(()) | Err(std::sync::mpsc::TrySendError::Disconnected(_)) => None,
+            Err(std::sync::mpsc::TrySendError::Full(value)) => Some(value),
+        }
+    }
+}
+impl<E: Send, F: Send> UpdateTarget<E, F> for SyncSender<UiUpdate<E, F>> {
+    #[allow(clippy::result_large_err)] // Preserve ownership on bounded-channel rejection, without allocation.
+    fn try_send(
+        &self,
+        value: UiUpdate<E, F>,
+    ) -> Result<(), std::sync::mpsc::TrySendError<UiUpdate<E, F>>> {
+        SyncSender::try_send(self, value)
+    }
+}
+pub async fn update<E, F>(sender: &(impl UpdateTarget<E, F> + ?Sized), mut value: UiUpdate<E, F>) {
+    loop {
+        let Some(next) = sender.defer(value) else {
+            return;
+        };
+        value = next;
+        sender.flush_pending();
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+}
