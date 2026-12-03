@@ -31,6 +31,23 @@ use shellboy_protocol::input_source::InputSource;
 use std::borrow::Cow;
 use std::mem::size_of;
 
+pub fn line_storage_bytes(lines: &Vec<Line<'static>>) -> usize {
+    lines.capacity() * std::mem::size_of::<Line<'static>>()
+        + lines
+            .iter()
+            .map(|l| {
+                l.spans.capacity() * std::mem::size_of::<Span<'static>>()
+                    + l.spans
+                        .iter()
+                        .map(|s| match &s.content {
+                            std::borrow::Cow::Owned(text) => text.capacity(),
+                            std::borrow::Cow::Borrowed(text) => text.len(),
+                        })
+                        .sum::<usize>()
+            })
+            .sum::<usize>()
+}
+
 fn outline_text(value: &shellboy_protocol::history_display::HistoryDisplayText) -> String {
     render_outline_text(value.text.clone(), value.truncated)
 }

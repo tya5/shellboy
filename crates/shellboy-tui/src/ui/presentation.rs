@@ -2831,22 +2831,7 @@ pub(super) fn plain(lines: &[Line<'_>]) -> String {
         .collect::<Vec<_>>()
         .join("\n")
 }
-pub(super) fn bytes(lines: &Vec<Line<'static>>) -> usize {
-    lines.capacity() * std::mem::size_of::<Line<'static>>()
-        + lines
-            .iter()
-            .map(|l| {
-                l.spans.capacity() * std::mem::size_of::<Span<'static>>()
-                    + l.spans
-                        .iter()
-                        .map(|s| match &s.content {
-                            std::borrow::Cow::Owned(text) => text.capacity(),
-                            std::borrow::Cow::Borrowed(text) => text.len(),
-                        })
-                        .sum::<usize>()
-            })
-            .sum::<usize>()
-}
+pub(super) use shellboy_tui::presentation::line_storage_bytes as bytes;
 
 /// Paint live seconds over cached rows; no source/layout revision or DB read.
 pub(super) fn paint_live_times(

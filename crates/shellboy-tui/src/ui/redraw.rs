@@ -312,7 +312,7 @@ mod tests {
             } else {
                 config.ui.newline_keys = vec!["Ctrl+L".into()];
             }
-            let help = help::Page::guide(&config)
+            let help = help::guide(&config)
                 .lines(160)
                 .iter()
                 .map(ToString::to_string)
