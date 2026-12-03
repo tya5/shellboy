@@ -4,102 +4,12 @@ use super::*;
 #[cfg(test)]
 use crate::history::display_source::received_body as body;
 mod list;
-use crate::{
-    presentation::{EventClass, PresentationKind},
-    shared::startup::UiLanguage,
-};
-
-pub(super) const ROLE: &str = "received_response";
-
-fn received_title(language: UiLanguage, observation: bool) -> String {
-    match language {
-        UiLanguage::Ja => {
-            if observation {
-                crate::ui::text_width::glyphs::formatted!(
-                    "ストリーム差分 · 最終応答は確定済み · /received 一覧",
-                    "ストリーム差分 | 最終応答は確定済み | /received 一覧"
-                )
-            } else {
-                crate::ui::text_width::glyphs::formatted!(
-                    "途中で切れた応答（保存済み・会話には含めない） · /received 一覧",
-                    "途中で切れた応答（保存済み・会話には含めない） | /received 一覧"
-                )
-            }
-        }
-        UiLanguage::En => {
-            if observation {
-                crate::ui::text_width::glyphs::formatted!(
-                    "{} · {} · {}",
-                    "{} | {} | {}",
-                    "Stream difference",
-                    "final response confirmed",
-                    "/received list"
-                )
-            } else {
-                crate::ui::text_width::glyphs::formatted!(
-                    "{} · {}",
-                    "{} | {}",
-                    "Interrupted response (saved; not part of the conversation)",
-                    "/received list"
-                )
-            }
-        }
-    }
-}
-
-pub(super) fn project(
-    kind: &str,
-    mut node: UiNode,
-    width: u16,
-    omitted: bool,
-    recovery_wait: bool,
-    language: UiLanguage,
-) -> UiNode {
-    let mut p = crate::presentation::project_stream_window(
-        &node.text,
-        node.base_char_offset,
-        &node.reasoning_ranges,
-        width,
-    );
-    let observation = kind == "model_stream_observation";
-    p.kind = if observation || !recovery_wait {
-        PresentationKind::Event
-    } else {
-        PresentationKind::Interrupted
-    };
-    p.event_class = if observation || !recovery_wait {
-        EventClass::Change
-    } else {
-        EventClass::Attention
-    };
-    p.title = received_title(language, observation);
-    p.ui_messages.title = Some(crate::presentation::messages::Message::Text(
-        if observation {
-            crate::presentation::messages::Text::StreamDifference
-        } else {
-            crate::presentation::messages::Text::ReceivedResponse
-        },
-    ));
-    p.provisional_stream = false;
-    for block in &mut p.blocks {
-        block.source_exact = false;
-    }
-    p.body_extent_unknown = omitted;
-    p.fields.push(crate::presentation::PresentationField {
-        key: "/source_node_id".into(),
-        label: match language {
-            UiLanguage::Ja => "保存原文",
-            UiLanguage::En => "Saved source",
-        }
-        .into(),
-        value: node.node_id.clone(),
-        ..Default::default()
-    });
-    node.role = ROLE.into();
-    node.presentation = p;
-    streams::seal_node(&mut node);
-    node
-}
+#[cfg(test)]
+use crate::presentation::{EventClass, PresentationKind};
+use crate::shared::startup::UiLanguage;
+#[cfg(test)]
+use shellboy_tui::received_projection::ROLE;
+pub(super) use shellboy_tui::received_projection::project;
 
 #[cfg(test)]
 use crate::history::display_source::received_preview_visible as preview_visible;
