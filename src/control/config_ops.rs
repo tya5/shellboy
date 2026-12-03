@@ -161,6 +161,15 @@ impl Control {
             })
     }
 
+    pub(super) async fn docs_source_list(&self, operation_id: String) -> Result<Value, ApiError> {
+        let launch = self.launch.clone();
+        self.store
+            .database
+            .call(move |db| crate::docs::registry::list_response(db, &launch.docs, &operation_id))
+            .await
+            .map_err(crate::app::storage_error)
+    }
+
     pub(super) async fn docs_source(
         &self,
         command: crate::docs::SourceCommand,
@@ -196,7 +205,7 @@ impl Control {
         };
         self.store
             .database
-            .call(move |db| registry::command(db, command, &launch.docs))
+            .call(move |db| registry::command(db, command))
             .await
             .map_err(crate::app::storage_error)
     }
