@@ -100,14 +100,6 @@ enum WatchMessage<'a> {
     },
     Oldest(u64),
     Output(u64),
-    Descendants {
-        active: u64,
-        recovery: u64,
-        lower: bool,
-        cycle: bool,
-    },
-    DescendantsUnknown,
-    DescendantsUncertain,
     StaleCount(&'a str),
     FailedCount,
 }
@@ -243,64 +235,6 @@ impl WatchMessage<'_> {
             (Ja, Self::Output(seconds)) => {
                 format!("表示内の保存出力 {}前", japanese_elapsed(seconds))
             }
-            (
-                En,
-                Self::Descendants {
-                    active,
-                    recovery,
-                    lower,
-                    cycle,
-                },
-            ) => crate::ui::text_width::glyphs::formatted!(
-                "Descendants · Active {}{active} · Recovery {}{recovery} · Cycle: {}",
-                "Descendants | Active {}{active} | Recovery {}{recovery} | Cycle: {}",
-                if lower {
-                    crate::ui::text_width::glyphs::select("≥", ">=")
-                } else {
-                    ""
-                },
-                if lower {
-                    crate::ui::text_width::glyphs::select("≥", ">=")
-                } else {
-                    ""
-                },
-                if cycle { "yes" } else { "no" }
-            ),
-            (
-                Ja,
-                Self::Descendants {
-                    active,
-                    recovery,
-                    lower,
-                    cycle,
-                },
-            ) => {
-                let lower = if lower {
-                    crate::ui::text_width::glyphs::select("≥", ">=")
-                } else {
-                    ""
-                };
-                let mut labels = Vec::new();
-                if active > 0 {
-                    labels.push(format!("稼働{lower}{active}"));
-                }
-                if recovery > 0 {
-                    labels.push(format!("復旧{lower}{recovery}"));
-                }
-                format!(
-                    "子孫 {}{}",
-                    labels.join(crate::ui::text_width::glyphs::separator()),
-                    if cycle {
-                        crate::ui::text_width::glyphs::select(" · 循環あり", " | 循環あり")
-                    } else {
-                        ""
-                    }
-                )
-            }
-            (En, Self::DescendantsUnknown) => "Descendant counts unavailable".into(),
-            (Ja, Self::DescendantsUnknown) => "子孫数は未取得".into(),
-            (En, Self::DescendantsUncertain) => "Descendant counts uncertain".into(),
-            (Ja, Self::DescendantsUncertain) => "子孫数は未確定".into(),
             (En, Self::StaleCount(label)) => crate::ui::text_width::glyphs::formatted!(
                 "Refresh failed · {label} (previous)",
                 "Refresh failed | {label} (previous)"
@@ -1237,42 +1171,7 @@ pub struct WatchPageInfo {
     pub continuation_limited: bool,
 }
 
-/// Bounded lineage facts for a root; no membership IDs or lifecycle authority.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DescendantCount {
-    pub root: String,
-    pub available: bool,
-    pub active: u64,
-    pub recovery: u64,
-    pub truncated: bool,
-    pub cycle: bool,
-}
-impl DescendantCount {
-    pub fn label(&self) -> Option<String> {
-        self.label_in(UiLanguage::Ja)
-    }
-    pub(super) fn label_in(&self, language: UiLanguage) -> Option<String> {
-        if !self.available {
-            return Some(WatchMessage::DescendantsUnknown.render(language));
-        }
-        if self.active == 0 && self.recovery == 0 {
-            return if self.truncated || self.cycle {
-                Some(WatchMessage::DescendantsUncertain.render(language))
-            } else {
-                None
-            };
-        }
-        Some(
-            WatchMessage::Descendants {
-                active: self.active,
-                recovery: self.recovery,
-                lower: self.truncated || self.cycle,
-                cycle: self.cycle,
-            }
-            .render(language),
-        )
-    }
-}
+pub use shellboy_tui::selected_lineage::DescendantCount;
 #[derive(Default)]
 pub(super) struct DescendantView {
     generation: u64,
