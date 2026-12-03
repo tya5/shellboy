@@ -3,7 +3,6 @@ use crate::protocol::{
     ApiError, Command, DEFAULT_ENCODING, ErrorCode, HistoryReadArgs, MAX_BODY_BYTES,
 };
 use crate::shared::startup::UiLanguage;
-use crate::tui_host::presentation_work;
 use shellboy_protocol::history_reply::HistoryBody;
 use shellboy_tui::copy_presentation::BLOCKS;
 use shellboy_tui::copy_presentation::{CopyBlock, CopyOffer};
@@ -108,7 +107,7 @@ pub(crate) async fn choices(
     node_id: String,
 ) -> Result<CopyOffer, ApiError> {
     let text = source(owner, node_id, SOURCE_BYTES, language).await?;
-    presentation_work(move || {
+    crate::blocking_projection::work(move || {
         Ok(CopyOffer {
             source_hash: source_hash(&text),
             blocks: summaries(&text, language)?,
@@ -137,7 +136,7 @@ pub(crate) async fn text(
         language,
     )
     .await?;
-    presentation_work(move || {
+    crate::blocking_projection::work(move || {
         if expected_hash
             .as_ref()
             .is_some_and(|expected| expected != &source_hash(&text))

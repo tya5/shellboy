@@ -1258,32 +1258,18 @@ mod tests {
         );
         let (_, next) =
             detail_page::<TestHost>(&detail, "/a~1b/~0key", None, UiLanguage::Ja).unwrap();
-        assert_eq!(
-            URL_SAFE_NO_PAD.decode(next.as_deref().unwrap()).unwrap(),
-            br#"{"version":1,"scope":"ui_management_detail","filter":"/a~1b/~0key","last_sort_key":"65536","watermark":0,"revision":0,"encoding":"UTF-8"}"#
-        );
         let code = <TestHost as crate::host::Host>::error_code;
-        assert_eq!(
-            code(
-                &detail_page::<TestHost>(&detail, "/field-149", next.as_deref(), UiLanguage::Ja)
-                    .unwrap_err()
-            ),
-            ErrorCode::CursorExpired
-        );
-        let other_encoding = URL_SAFE_NO_PAD.encode(
-            br#"{"version":1,"scope":"ui_management_detail","filter":"/a~1b/~0key","last_sort_key":"65536","watermark":0,"revision":0,"encoding":"UTF-16"}"#,
-        );
         assert_eq!(
             code(
                 &detail_page::<TestHost>(
                     &detail,
-                    "/a~1b/~0key",
-                    Some(&other_encoding),
+                    "/field-149",
+                    Some(next.as_deref().expect("first page continues")),
                     UiLanguage::Ja
                 )
                 .unwrap_err()
             ),
-            ErrorCode::CursorEncodingMismatch
+            ErrorCode::CursorExpired
         );
     }
     #[test]

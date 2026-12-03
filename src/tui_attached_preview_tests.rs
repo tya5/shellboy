@@ -89,12 +89,11 @@ async fn native_failed_metadata_refreshes_do_not_mint_observation_notices() {
 #[tokio::test]
 async fn missing_history_targets_are_local_errors_and_do_not_stop_other_runs() {
     let (root, owner, control, server) = fixture_with_language("en").await;
-    // A continuation names saved positions: page before ordinal 10 of 11.
-    let revision = owner
+    owner
         .db
         .call(|db| {
             let tx = db.transaction()?;
-            for ordinal in 0..11 {
+            for ordinal in 0..51 {
                 crate::history::append_node(
                     &tx,
                     "thread",
@@ -106,24 +105,10 @@ async fn missing_history_targets_are_local_errors_and_do_not_stop_other_runs() {
                 )?;
             }
             tx.commit()?;
-            Ok(
-                crate::history::selection_revision(db, "thread", crate::history::ThreadScope::Live)?
-                    as u64,
-            )
+            Ok(())
         })
         .await
         .unwrap();
-    let cursor = crate::protocol::PageCursor {
-        version: 1,
-        scope: "ui_history".into(),
-        filter: "thread".into(),
-        last_sort_key: "10".into(),
-        watermark: 0,
-        revision,
-        encoding: None,
-    }
-    .encode()
-    .unwrap();
     let database = owner.db.clone();
     let (send, receive) = action_channel::channel(32);
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
@@ -135,6 +120,38 @@ async fn missing_history_targets_are_local_errors_and_do_not_stop_other_runs() {
         owner,
         server,
     ));
+    send.try_send(UiAction::LoadHistory {
+        thread_id: "thread".into(),
+        generation: 7,
+        before_cursor: None,
+    })
+    .unwrap();
+    let cursor = crate::test_watchdog::watchdog("initial selected History cursor", async {
+        loop {
+            while let Ok(update) = incoming.try_recv() {
+                match update {
+                    UiUpdate::History {
+                        thread_id,
+                        generation: 7,
+                        append: false,
+                        before_cursor,
+                        ..
+                    } if thread_id == "thread" => {
+                        return before_cursor.expect("initial History has an older page");
+                    }
+                    UiUpdate::LoadFailed {
+                        generation: 7,
+                        message,
+                        ..
+                    } => panic!("{message}"),
+                    _ => {}
+                }
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
     send.try_send(UiAction::LoadHistory {
         thread_id: "thread".into(),
         generation: 7,

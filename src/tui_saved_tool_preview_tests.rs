@@ -7,7 +7,6 @@ use crate::control::{
 #[cfg(test)]
 use crate::protocol::*;
 #[cfg(test)]
-use crate::tui_host::presentation_work;
 use shellboy_tui::history_node::UiNode;
 #[cfg(test)]
 use shellboy_tui::presentation::{BlockKind, OutputStream, PresentationBlock, PresentationField};
@@ -32,7 +31,7 @@ pub(super) async fn execution_preview(
             .tool_excerpt_bytes
             .min(16 * 1024) as usize,
     );
-    presentation_work(move || {
+    crate::blocking_projection::work(move || {
         let db =
             rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
                 .map_err(|error| {
@@ -151,7 +150,7 @@ async fn enrich_previews_inner(
                 return Err(error.clone());
             }
             let presentation = std::mem::take(&mut node.presentation);
-            node.presentation = presentation_work(move || {
+            node.presentation = crate::blocking_projection::work(move || {
                 let mut p = presentation;
                 apply_preview(&mut p, group.as_deref(), &call, result);
                 shellboy_tui::presentation::render_markdown(&mut p, width.max(1));
