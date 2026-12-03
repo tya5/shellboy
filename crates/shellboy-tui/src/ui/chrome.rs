@@ -517,8 +517,10 @@ mod tests {
         ] {
             for ambiguous in [None, Some(1), Some(2)] {
                 crate::ui::text_width::set_terminal_width(ambiguous);
-                let mut config = Facts::default();
-                config.language = language;
+                let config = Facts {
+                    language,
+                    ..Default::default()
+                };
                 let mut ui = UiState::<TestHost>::new(&config, PathBuf::from("/synthetic"));
                 let palette = super::super::theme::Palette::from_capabilities(
                     shellboy_protocol::startup::PaletteMode::Dark,
@@ -621,8 +623,10 @@ mod tests {
         ] {
             for ambiguous in [None, Some(1), Some(2)] {
                 crate::ui::text_width::set_terminal_width(ambiguous);
-                let mut config = Facts::default();
-                config.language = language;
+                let config = Facts {
+                    language,
+                    ..Default::default()
+                };
                 let mut ui = UiState::<TestHost>::new(&config, PathBuf::from("/synthetic"));
                 let palette = super::super::theme::Palette::from_capabilities(
                     shellboy_protocol::startup::PaletteMode::Dark,
@@ -1039,8 +1043,10 @@ mod tests {
     fn first_run_welcome_shows_source_missing_facts_template_and_next_steps() {
         let root = std::env::temp_dir();
         let path = root.join("chosen.toml");
-        let mut config = Facts::default();
-        config.language = shellboy_protocol::startup::UiLanguage::En;
+        let mut config = Facts {
+            language: shellboy_protocol::startup::UiLanguage::En,
+            ..Default::default()
+        };
         let mut english_ui = UiState::<TestHost>::new(&config, root.clone());
         let english = frame_text(&mut english_ui, 150, 32);
         assert!(english.contains("Configuration required:"));
@@ -1211,8 +1217,10 @@ mod tests {
         use ratatui::style::{Modifier, Style};
         use ratatui::text::Span;
         use shellboy_protocol::startup::PaletteMode;
-        let mut config = Facts::default();
-        config.language = shellboy_protocol::startup::UiLanguage::Ja;
+        let config = Facts {
+            language: shellboy_protocol::startup::UiLanguage::Ja,
+            ..Default::default()
+        };
         let mut ui = UiState::<TestHost>::new(&config, PathBuf::from("/long/synthetic/project"));
         ui.view_mut().title = "Important conversation".into();
         ui.view_mut().connection = Some("fixture-link".into());
@@ -1288,8 +1296,10 @@ mod tests {
     }
     #[test]
     fn descendant_count_stays_visible_when_other_footer_facts_fill_the_row() {
-        let mut config = Facts::default();
-        config.language = shellboy_protocol::startup::UiLanguage::Ja;
+        let config = Facts {
+            language: shellboy_protocol::startup::UiLanguage::Ja,
+            ..Default::default()
+        };
         let mut ui = UiState::<TestHost>::new(&config, PathBuf::from("/synthetic"));
         ui.select_thread("t".into());
         ui.view_mut().navigation.set_loading(false);
@@ -1506,8 +1516,10 @@ mod context_wait_footer_tests {
     use crate::ui::test_host::{Facts, TestHost};
     #[test]
     fn footer_shows_saved_boundary_owner_and_removes_it_on_fresh_empty_snapshot() {
-        let mut config = Facts::default();
-        config.language = shellboy_protocol::startup::UiLanguage::Ja;
+        let config = Facts {
+            language: shellboy_protocol::startup::UiLanguage::Ja,
+            ..Default::default()
+        };
         let mut view =
             crate::ui::new_thread_view::<TestHost>(&config, std::path::PathBuf::from("/"));
         let reason = shellboy_protocol::history_reply::RunWaitReason {

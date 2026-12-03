@@ -1,8 +1,7 @@
 //! Disposable PTY: the real session draws before any terminal reply is sent.
 use super::*;
 
-#[path = "../../../../tests/support/deadline.rs"]
-mod deadline;
+use super::deadline;
 use std::{
     fs::File,
     io::{Read, Write},

@@ -14,8 +14,7 @@ pub(super) fn verify_screen<H: crate::host::Host<Config = Facts>>(
         crate::ui::text_width::set_terminal_width(observed);
         for width in [80, 120] {
             for language in [UiLanguage::En, UiLanguage::Ja] {
-                let mut config = Facts::default();
-                config.language = language;
+                let config = Facts { language, ..Default::default() };
                 let mut ui = super::UiState::new(&config, std::path::PathBuf::new());
                 configure(&mut ui);
                 let mut terminal = Terminal::new(TestBackend::new(width, 30)).unwrap();

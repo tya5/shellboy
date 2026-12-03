@@ -297,8 +297,10 @@ mod tests {
     #[test]
     fn configured_send_and_newline_win_and_help_explains_the_conflict() {
         for send in [true, false] {
-            let mut config = Facts::default();
-            config.language = shellboy_protocol::startup::UiLanguage::Ja;
+            let mut config = Facts {
+                language: shellboy_protocol::startup::UiLanguage::Ja,
+                ..Default::default()
+            };
             if send {
                 config.send_key = "cTrL+l".into();
             } else {

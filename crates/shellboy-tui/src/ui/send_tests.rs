@@ -10,8 +10,10 @@ fn ui() -> UiState<TestHost> {
     ui_in(shellboy_protocol::startup::UiLanguage::En)
 }
 fn ui_in(language: shellboy_protocol::startup::UiLanguage) -> UiState<TestHost> {
-    let mut config = Facts::default();
-    config.language = language;
+    let config = Facts {
+        language,
+        ..Default::default()
+    };
     let mut ui = UiState::<TestHost>::new(&config, std::env::temp_dir());
     ui.apply(UiUpdate::Initialize {
         cwd: std::env::temp_dir(),

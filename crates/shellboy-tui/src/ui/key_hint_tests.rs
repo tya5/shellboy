@@ -211,8 +211,10 @@ mod tests {
     #[test]
     fn binding_changes_invalidate_but_clock_repaints_reuse_the_string() {
         let cache = Cache::default();
-        let mut bindings = Bindings::default();
-        bindings.language = shellboy_protocol::startup::UiLanguage::Ja;
+        let mut bindings = Bindings {
+            language: shellboy_protocol::startup::UiLanguage::Ja,
+            ..Default::default()
+        };
         let pointer = cache
             .text(
                 Context::Typing,
@@ -250,9 +252,11 @@ mod tests {
     fn form_cache_tracks_catalogue_verb_and_never_uses_the_composer_send_binding() {
         use crate::key_hints::EnterVerb;
         let cache = Cache::default();
-        let mut bindings = Bindings::default();
-        bindings.language = shellboy_protocol::startup::UiLanguage::Ja;
-        bindings.send_key = "Ctrl+Enter".into();
+        let bindings = Bindings {
+            language: shellboy_protocol::startup::UiLanguage::Ja,
+            send_key: "Ctrl+Enter".into(),
+            ..Default::default()
+        };
         for (verb, expected) in [
             (EnterVerb::Display, "Enter 表示"),
             (EnterVerb::Execute, "Enter 実行"),
@@ -405,8 +409,10 @@ mod selection_tests {
     #[test]
     fn selection_tip_does_not_toggle_an_existing_history_focus_back_to_composer() {
         let cache = Cache::default();
-        let mut bindings = Bindings::default();
-        bindings.language = shellboy_protocol::startup::UiLanguage::Ja;
+        let bindings = Bindings {
+            language: shellboy_protocol::startup::UiLanguage::Ja,
+            ..Default::default()
+        };
         let text = cache.text(
             Context::Selection,
             100,

@@ -81,6 +81,9 @@ mod operations;
 
 mod overlay;
 use crate::popup;
+#[cfg(all(test, unix))]
+#[path = "../../../../tests/support/deadline.rs"]
+mod deadline;
 mod popup_motion;
 mod presentation;
 #[cfg(test)]
@@ -6250,8 +6253,10 @@ mod layout_cache_tests {
     #[test]
     fn long_confirmation_can_be_read_without_accepting_it() {
         use ratatui::{Terminal, backend::TestBackend};
-        let mut config = Facts::default();
-        config.language = shellboy_protocol::startup::UiLanguage::Ja;
+        let config = Facts {
+            language: shellboy_protocol::startup::UiLanguage::Ja,
+            ..Default::default()
+        };
         let mut ui = UiState::<TestHost>::new(&config, std::env::temp_dir());
         ui.set_confirmation(Confirmation::Operation {
             command: Command::ThreadGet(shellboy_protocol::command_args::ThreadGetArgs {
@@ -6573,8 +6578,10 @@ mod layout_cache_tests {
     #[test]
     fn downward_single_rows_never_return_to_an_older_projection() {
         for height in [8, 32, 80, 160] {
-            let mut config = Facts::default();
-            config.body_cache_bytes = u64::MAX;
+            let config = Facts {
+                body_cache_bytes: u64::MAX,
+                ..Default::default()
+            };
             let mut ui = UiState::<TestHost>::new(&config, std::env::temp_dir());
             ui.select_thread("t".into());
             *ui.view_mut().nodes_mut_for_test() = (0..400)
@@ -6639,8 +6646,10 @@ mod layout_cache_tests {
                 "format is unsupported",
             ),
         ] {
-            let mut config = Facts::default();
-            config.language = language;
+            let config = Facts {
+                language,
+                ..Default::default()
+            };
             let mut ui = UiState::<TestHost>::new(&config, std::env::temp_dir());
             ui.select_thread("t".into());
             let generation = ui.view().generation;
@@ -6779,8 +6788,10 @@ mod layout_cache_tests {
     fn retry_footer_renders_saved_counts_and_clears_them_after_success() {
         use crate::ui::text_width::UnicodeWidthStr;
         use ratatui::{Terminal, backend::TestBackend};
-        let mut config = Facts::default();
-        config.language = shellboy_protocol::startup::UiLanguage::Ja;
+        let config = Facts {
+            language: shellboy_protocol::startup::UiLanguage::Ja,
+            ..Default::default()
+        };
         let mut ui = UiState::<TestHost>::new(&config, std::env::temp_dir());
         ui.select_thread("t".into());
         let generation = ui.view().generation;
@@ -7065,8 +7076,10 @@ mod layout_cache_tests {
 
     #[test]
     fn draft_and_status_reuse_layout_but_same_length_source_and_reload_invalidate() {
-        let mut config = Facts::default();
-        config.language = shellboy_protocol::startup::UiLanguage::Ja;
+        let config = Facts {
+            language: shellboy_protocol::startup::UiLanguage::Ja,
+            ..Default::default()
+        };
         let mut ui = UiState::<TestHost>::new(&config, std::env::temp_dir());
         ui.select_thread("t".into());
         history(&mut ui, "t", "aaaa 日本語");
@@ -7440,8 +7453,10 @@ mod layout_cache_tests {
     #[test]
     fn evicted_empty_tool_and_event_windows_reload_without_prose_blocks() {
         use crate::presentation::{BlockKind, PresentationBlock, PresentationKind};
-        let mut config = Facts::default();
-        config.language = shellboy_protocol::startup::UiLanguage::Ja;
+        let config = Facts {
+            language: shellboy_protocol::startup::UiLanguage::Ja,
+            ..Default::default()
+        };
         let mut ui = UiState::<TestHost>::new(&config, std::env::temp_dir());
         ui.select_thread("t".into());
         let generation = ui.view().generation;
@@ -9175,8 +9190,10 @@ mod initial_management_language_tests {
     #[test]
     fn initial_pages_preserve_raw_attachment_fields_and_localize_copy() {
         for language in [UiLanguage::En, UiLanguage::Ja] {
-            let mut config = Facts::default();
-            config.language = language;
+            let config = Facts {
+                language,
+                ..Default::default()
+            };
             let mut ui = UiState::<TestHost>::new(&config, std::env::temp_dir());
             ui.active_view_mut().draft.insert_attachment(
                 UiAttachment {

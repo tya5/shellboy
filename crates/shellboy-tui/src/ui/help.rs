@@ -36,9 +36,10 @@ mod tests {
     use shellboy_protocol::startup::UiLanguage;
 
     fn japanese_config() -> Facts {
-        let mut config = Facts::default();
-        config.language = UiLanguage::Ja;
-        config
+        Facts {
+            language: UiLanguage::Ja,
+            ..Default::default()
+        }
     }
     fn key(ui: &mut UiState<TestHost>, code: KeyCode) {
         assert!(
@@ -71,8 +72,10 @@ mod tests {
         for policy in [Some(1), Some(2), None] {
             text_width::set_terminal_width(policy);
             for language in [UiLanguage::En, UiLanguage::Ja] {
-                let mut config = Facts::default();
-                config.language = language;
+                let config = Facts {
+                    language,
+                    ..Default::default()
+                };
                 for width in [80, 120] {
                     let page = guide::<TestHost>(&config, &config.newline_keys);
                     let lines = page.lines(width);

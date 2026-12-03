@@ -1,9 +1,7 @@
+use super::test_facts::{item, key, page, sample};
 use super::*;
 use crate::text_width;
 use serde_json::json;
-#[path = "test_facts.rs"]
-mod test_facts;
-use test_facts::{item, key, page, sample};
 
 fn panel(language: UiLanguage, value: &Value) -> BranchPanel {
     let mut panel = BranchPanel::new(language, "r".into(), 1);

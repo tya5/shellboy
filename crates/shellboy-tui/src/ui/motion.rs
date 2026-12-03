@@ -432,8 +432,10 @@ mod tests {
 
     #[test]
     fn motion_off_freezes_every_region_on_static_marks() {
-        let mut config = Facts::default();
-        config.motion = shellboy_protocol::startup::MotionMode::Off;
+        let config = Facts {
+            motion: shellboy_protocol::startup::MotionMode::Off,
+            ..Default::default()
+        };
         let mut ui = running_ui(&config, false);
         let now = Instant::now();
         for tick in 0..=100u64 {

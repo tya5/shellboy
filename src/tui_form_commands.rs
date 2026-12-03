@@ -201,7 +201,9 @@ pub(crate) fn build(
     input: FormInput<'_>,
 ) -> Result<FormSubmission<ClientOperation>, String> {
     match form.0 {
-        Builder::Owner(_) => build_owner(form, input).map(FormSubmission::Owner),
+        Builder::Owner(_) => {
+            build_owner(form, input).map(|command| FormSubmission::Owner(Box::new(command)))
+        }
         Builder::Client(build) => {
             let cwd = input.cwd;
             if input

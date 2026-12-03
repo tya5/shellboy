@@ -2974,9 +2974,10 @@ pub(super) fn link_regions(
 
 #[cfg(test)]
 fn japanese_config() -> crate::ui::test_host::Facts {
-    let mut config = crate::ui::test_host::Facts::default();
-    config.language = UiLanguage::Ja;
-    config
+    crate::ui::test_host::Facts {
+        language: UiLanguage::Ja,
+        ..Default::default()
+    }
 }
 
 #[cfg(test)]
@@ -4948,8 +4949,10 @@ mod tests {
             );
             for language in [UiLanguage::Ja, UiLanguage::En] {
                 for width in [100u16, 40, 20] {
-                    let mut config = crate::ui::test_host::Facts::default();
-                    config.language = language;
+                    let config = crate::ui::test_host::Facts {
+                        language,
+                        ..Default::default()
+                    };
                     let mut view = crate::ui::new_thread_view::<crate::ui::test_host::TestHost>(
                         &config,
                         std::env::temp_dir(),

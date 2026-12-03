@@ -201,21 +201,21 @@ impl<C: FixtureClient> Host for TestHost<C> {
             OpKind::MessageSend => Ok(FormSubmission::Client(C::from_fixture(
                 FixtureOperation::Confirm(value("text").to_owned()),
             ))),
-            OpKind::ThreadGet => Ok(FormSubmission::Owner(Command::ThreadGet(
+            OpKind::ThreadGet => Ok(FormSubmission::Owner(Box::new(Command::ThreadGet(
                 shellboy_protocol::command_args::ThreadGetArgs {
                     thread_id: Some(value("thread").into()),
                     display: true,
                 },
-            ))),
-            OpKind::RunRetry => Ok(FormSubmission::Owner(Command::RunRetry(
+            )))),
+            OpKind::RunRetry => Ok(FormSubmission::Owner(Box::new(Command::RunRetry(
                 shellboy_protocol::execution::RunRetryArgs::exact(value("run").into()),
-            ))),
-            OpKind::RunStop => Ok(FormSubmission::Owner(Command::RunStop(
+            )))),
+            OpKind::RunStop => Ok(FormSubmission::Owner(Box::new(Command::RunStop(
                 shellboy_protocol::execution::RunStopTarget::exact(value("run").into()),
-            ))),
-            OpKind::Status if matches!(value("all"), "true" | "false") => {
-                Ok(FormSubmission::Owner(Command::Status(Default::default())))
-            }
+            )))),
+            OpKind::Status if matches!(value("all"), "true" | "false") => Ok(
+                FormSubmission::Owner(Box::new(Command::Status(Default::default()))),
+            ),
             OpKind::Status => Err("Invalid fixture choice".into()),
             operation => panic!("unconfigured submission fixture: {operation:?}"),
         }
@@ -617,10 +617,10 @@ impl<C: FixtureClient> Host for TestHost<C> {
         async { panic!("owner transport is not a UI-only fixture") }
     }
 
-    fn projection_work<T: Send + 'static>(
+    async fn projection_work<T: Send + 'static>(
         work: impl FnOnce() -> T + Send + 'static,
-    ) -> impl Future<Output = Result<T, Self::Error>> + Send {
-        async move { Ok(work()) }
+    ) -> Result<T, Self::Error> {
+        Ok(work())
     }
 }
 

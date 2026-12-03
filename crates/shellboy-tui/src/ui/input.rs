@@ -155,8 +155,10 @@ mod tests {
     }
     #[test]
     fn folded_paste_uses_projected_height_and_typed_chip_style_without_changing_send_text() {
-        let mut config = Facts::default();
-        config.language = UiLanguage::Ja;
+        let config = Facts {
+            language: UiLanguage::Ja,
+            ..Default::default()
+        };
         let mut ui = UiState::<TestHost>::new(&config, std::env::temp_dir());
         // This assertion exercises the rich palette deliberately. The host may
         // set NO_COLOR/TERM=dumb; never mutate process-wide environment in tests.
@@ -254,8 +256,10 @@ mod tests {
             ui.view().draft.text.is_empty(),
             "a late receipt cannot restore cleared input"
         );
-        let mut config = Facts::default();
-        config.send_key = "Ctrl+U".into();
+        let config = Facts {
+            send_key: "Ctrl+U".into(),
+            ..Default::default()
+        };
         let mut ui = UiState::<TestHost>::new(&config, std::env::temp_dir());
         ui.insert("configured send", false);
         assert!(
@@ -387,8 +391,10 @@ mod language_tests {
                     assert_eq!(before_z.width(), x);
                 }
                 assert_eq!(serde_json::to_value(&draft).unwrap(), before);
-                let mut config = Facts::default();
-                config.language = language;
+                let config = Facts {
+                    language,
+                    ..Default::default()
+                };
                 let mut ui = UiState::<TestHost>::new(&config, std::env::temp_dir());
                 assert!(crate::ui::valid_draft::<TestHost>(&draft));
                 draft.cursor = draft.text.len();

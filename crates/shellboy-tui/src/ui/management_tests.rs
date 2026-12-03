@@ -333,8 +333,10 @@ fn frame_content_and_status_navigation_do_not_depend_on_display_title() {
 
 #[test]
 fn mutation_owner_survives_saved_draft_install_receipt_body_eviction_and_other_reports() {
-    let mut config = Facts::default();
-    config.body_cache_bytes = 0;
+    let config = Facts {
+        body_cache_bytes: 0,
+        ..Default::default()
+    };
     let mut ui = UiState::<TestHost>::new(&config, fixture_cwd());
     ui.select_thread("a".into());
     let placeholder = ui.view().draft.draft_id.clone();
@@ -790,8 +792,10 @@ fn open_index_confirmation_is_independent_of_other_thread_changes_and_executes()
 #[test]
 fn tiny_index_preview_renders_visible_omission_marker() {
     use ratatui::{Terminal, backend::TestBackend};
-    let mut config = Facts::default();
-    config.language = shellboy_protocol::startup::UiLanguage::Ja;
+    let config = Facts {
+        language: shellboy_protocol::startup::UiLanguage::Ja,
+        ..Default::default()
+    };
     let mut ui = UiState::<TestHost>::new(&config, fixture_cwd());
     ui.event(Event::Resize(20, 10));
     ui.insert("/index all", false);

@@ -345,8 +345,10 @@ mod tests {
         })
     }
     fn fixture(language: UiLanguage) -> UiState<TestHost> {
-        let mut config = Facts::default();
-        config.language = language;
+        let config = Facts {
+            language,
+            ..Default::default()
+        };
         let mut ui = UiState::<TestHost>::new(&config, std::env::temp_dir());
         ui.select_thread("thread".into());
         let node = |id: &str, role: &str, text: &str| UiNode {
