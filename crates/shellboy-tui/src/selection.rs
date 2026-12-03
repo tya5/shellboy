@@ -23,6 +23,36 @@ pub struct Selection {
     // Only the selected projection's bounded child rows are dependencies.
 }
 impl Selection {
+    pub fn observe_tools(
+        &mut self,
+        thread: &str,
+        generation: u64,
+        mut scope: ToolObservation,
+    ) -> Result<bool, &'static str> {
+        if self.active_thread.as_deref() != Some(thread)
+            || self.generations.get(thread) != Some(&generation)
+        {
+            return Ok(false);
+        }
+        if scope.nodes.len() > 128
+            || scope
+                .nodes
+                .iter()
+                .any(|node| node.node_id.is_empty() || node.node_id.len() > 256)
+        {
+            return Err("Paused tool scope exceeds its bounded source allowance");
+        }
+        if self.tool_scope.as_ref().is_some_and(|old| {
+            old.revision > scope.revision
+                || (old.revision == scope.revision && old.view_revision == scope.view_revision)
+        }) {
+            return Ok(false);
+        }
+        scope.nodes = scope.nodes.iter().filter_map(UiNode::tool_stub).collect();
+        self.tool_scope = Some(scope);
+        Ok(true)
+    }
+
     pub fn refresh_ready(&self, thread: &str, now: tokio::time::Instant) -> bool {
         self.active_thread.as_deref() != Some(thread)
             || self.refresh_not_before.is_none_or(|due| now >= due)
