@@ -7,7 +7,9 @@ use crate::{
     protocol::{ApiError, ErrorCode},
     shared::startup::StartupStage,
 };
-use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use crossterm::event::Event;
+#[cfg(test)]
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Frame;
 use shellboy_tui::startup_paint;
 #[cfg(test)]
@@ -33,35 +35,13 @@ struct Screen {
 }
 impl Screen {
     fn event(&mut self, event: Event, cancel: &CancellationToken) -> bool {
-        if matches!(event, Event::Paste(_)) {
-            self.ignored_input = true;
-            return false;
-        }
-        let Event::Key(KeyEvent {
-            code,
-            modifiers,
-            kind,
-            ..
-        }) = event
-        else {
-            return false;
-        };
-        if kind == KeyEventKind::Release {
-            return false;
-        }
-        let quit = code == KeyCode::Esc
-            || (modifiers.contains(KeyModifiers::CONTROL)
-                && matches!(code, KeyCode::Char('c' | 'q')));
-        if self.error.is_some() {
-            return quit || code == KeyCode::Enter;
-        }
-        if quit {
-            self.stopping = true;
-            cancel.cancel();
-        } else {
-            self.ignored_input = true;
-        }
-        false
+        startup_paint::event(
+            event,
+            cancel,
+            self.error.is_some(),
+            &mut self.stopping,
+            &mut self.ignored_input,
+        )
     }
 }
 fn draw(frame: &mut Frame<'_>, screen: &Screen, stage: StartupStage, tick: usize) {
