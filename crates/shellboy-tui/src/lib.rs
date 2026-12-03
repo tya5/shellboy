@@ -76,3 +76,6 @@ pub mod inspection_external;
 pub mod history_node;
 #[path = "frontend/source_projection.rs"]
 pub mod source_projection;
+
+#[path = "frontend/notice_projection.rs"]
+pub mod notice_projection;
