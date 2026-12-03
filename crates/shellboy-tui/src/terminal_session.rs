@@ -53,6 +53,13 @@ impl Session {
     }
 }
 
+/// The terminal loop observes shutdown; the host owns OS registration and cleanup.
+pub trait TerminationPort {
+    fn requested(&self) -> bool;
+    fn forced(&self) -> bool;
+    fn terminal_lost(&self);
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UiExitReason {
     Normal,
