@@ -103,12 +103,12 @@ pub(super) async fn apply(
     .await;
 }
 
-pub(super) async fn read_native(
-    owner: &crate::tui_host::SelectedOwner<'_>,
+pub(super) async fn read_native<H: Host>(
+    owner: &shellboy_tui::selected_history::Owner<'_, H>,
     page: &history_reader::Page,
     width: u16,
     language: UiLanguage,
-) -> Result<Prepared, ApiError> {
+) -> Result<Prepared, H::Error> {
     read_observation(
         owner,
         &page.observation,
@@ -119,13 +119,13 @@ pub(super) async fn read_native(
     .await
 }
 
-async fn read_observation(
-    owner: &crate::tui_host::SelectedOwner<'_>,
+async fn read_observation<H: Host>(
+    owner: &shellboy_tui::selected_history::Owner<'_, H>,
     observation: &HistoryWindowObservation,
     selection_revision: u64,
     width: u16,
     language: UiLanguage,
-) -> Result<Prepared, ApiError> {
+) -> Result<Prepared, H::Error> {
     let mut nodes = Vec::new();
     for notice in observation.received.iter().rev() {
         let Some(after) = &notice.after_node_id else {
@@ -135,7 +135,7 @@ async fn read_observation(
             .display(&notice.node_id, None, HistoryDisplayPosition::Tail)
             .await?;
         if display.kind != notice.kind || display.source_revision != notice.source_revision {
-            return Err(ApiError::new(
+            return Err(H::error(
                 ErrorCode::CursorExpired,
                 "Received notice changed during read",
             ));

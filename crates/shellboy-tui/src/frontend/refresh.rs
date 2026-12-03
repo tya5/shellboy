@@ -174,7 +174,7 @@ pub(super) async fn run(
             let page_len=nodes.len();
             if let Some(scope)=&mut tool_scope {nodes.append(&mut scope.nodes);}
             // Raw previews are owned by visible UI items, not every Changed snapshot.
-            streams::seal_nodes(&mut nodes).await?;
+            streams::seal_nodes::<Native>(&mut nodes).await?;
             if let Some(scope)=&mut tool_scope {scope.nodes=nodes.split_off(page_len);}
             let received=received.map(|received|Box::new(UiUpdate::IncompleteResponses {
                 thread_id:thread.clone(),generation,selection_revision:received.selection_revision,

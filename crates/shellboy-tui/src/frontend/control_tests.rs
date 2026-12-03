@@ -492,7 +492,7 @@ async fn watch_detail_composes_saved_owner_facts_over_ipc() {
         Some(Err(error)) if error.code == ErrorCode::InvalidState)
     );
     let (updates, received) = std::sync::mpsc::sync_channel(8);
-    super::view_read::complete(
+    super::view_read::complete::<super::Native>(
         control.diagnostics(),
         &mut browser,
         &mut shellboy_tui::lineage_observer::Observer::default(),

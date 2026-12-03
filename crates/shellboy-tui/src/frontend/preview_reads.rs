@@ -5,8 +5,8 @@ use shellboy_tui::{
     selected_preview::{Source, tool_preview},
 };
 
-pub(super) async fn load(
-    owner: crate::tui_host::SelectedOwner<'_>,
+pub(super) async fn load<H: shellboy_tui::host::Host>(
+    owner: shellboy_tui::selected_history::Owner<'_, H>,
     source: Source<'_>,
     limit: usize,
     language: UiLanguage,

@@ -196,16 +196,16 @@ fn display_position(position: NodePosition) -> HistoryDisplayPosition {
 /// Read and project one selected window. `wanted` names the node whose
 /// extent follows a source position; every other node shows its tail.
 #[allow(clippy::too_many_arguments)]
-pub(super) async fn read_page(
+pub(super) async fn read_page<H: Host>(
     language: UiLanguage,
-    owner: &SelectedOwner<'_>,
+    owner: &shellboy_tui::selected_history::Owner<'_, H>,
     width: u16,
     known: &[KnownSubmission],
     args: HistoryWindowArgs,
     expected_revision: Option<u64>,
     keep: impl FnOnce(&[shellboy_protocol::history_reply::HistorySnippet]) -> std::ops::Range<usize>,
     wanted: impl Fn(&shellboy_protocol::history_reply::HistorySnippet) -> Option<NodePosition>,
-) -> Result<Page, ApiError> {
+) -> Result<Page, H::Error> {
     let thread = args.thread_id.clone();
     let window = owner
         .selected(args, expected_revision, keep, |source| {
@@ -216,22 +216,22 @@ pub(super) async fn read_page(
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn project_page(
+async fn project_page<H: Host>(
     language: UiLanguage,
-    owner: &SelectedOwner<'_>,
+    owner: &shellboy_tui::selected_history::Owner<'_, H>,
     width: u16,
     known: &[KnownSubmission],
     thread: &str,
     window: SelectedWindow,
     wanted: impl Fn(&shellboy_protocol::history_reply::HistorySnippet) -> Option<NodePosition>,
-) -> Result<Page, ApiError> {
+) -> Result<Page, H::Error> {
     let SelectedWindow {
         revision,
         total,
         observation,
         nodes,
     } = window;
-    let pending = Native::read_pending_queue(*owner, thread, &observation.pending, known).await?;
+    let pending = H::read_pending_queue(*owner, thread, &observation.pending, known).await?;
     let first = nodes
         .first()
         .map_or(0, |node| node.source.selection.ordinal);
@@ -241,7 +241,7 @@ async fn project_page(
             char_offset: position.offset(node.display.total_chars as usize),
         })
     });
-    let projected = presentation_work(move || {
+    let projected = H::projection_work(move || {
         nodes
             .into_iter()
             .map(|node| {
@@ -251,7 +251,7 @@ async fn project_page(
             .collect::<Vec<_>>()
     })
     .await?;
-    let (mut projected, observation) = presentation_work(move || {
+    let (mut projected, observation) = H::projection_work(move || {
         let mut projected = projected;
         shellboy_tui::history_observation::apply_observation(
             &mut projected,
@@ -261,7 +261,7 @@ async fn project_page(
         (projected, observation)
     })
     .await?;
-    streams::seal_nodes(&mut projected).await?;
+    streams::seal_nodes::<H>(&mut projected).await?;
     stamp_sources(&mut projected, observation.read_sequence);
     let committed = observation
         .committed_attempts
@@ -811,7 +811,7 @@ impl<'a> HistoryReader<'a> {
                 (node, observation.read_sequence)
             })
             .await?;
-            streams::seal_nodes(std::slice::from_mut(&mut node)).await?;
+            streams::seal_nodes::<Native>(std::slice::from_mut(&mut node)).await?;
             stamp_source(&mut node, read_sequence);
             node.presentation.anchor_window = true;
             Ok(node)
