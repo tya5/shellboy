@@ -20,7 +20,7 @@ pub(super) struct PreparedPatch {
     pub missing_ids: Vec<String>,
     pub limited_title_ids: Vec<String>,
     pub selected_excerpt: Option<(String, Result<String, String>)>,
-    pub watch_summaries: Vec<crate::ui::watch::WatchSummary>,
+    pub watch_summaries: Vec<shellboy_tui::thread_patch::WatchSummary>,
 }
 struct RawExcerpt {
     thread: String,
@@ -165,8 +165,9 @@ pub(super) fn prepare_with_watch(raw: RawPatch, include_watch: bool) -> Prepared
             let run_id = row.identity.run_id.clone();
             let prepared = thread_summary::prepare(row, title, String::new());
             if include_watch {
-                watch_summaries
-                    .push(crate::ui::watch::WatchSummary::prepare(&prepared).with_run(run_id));
+                watch_summaries.push(
+                    shellboy_tui::thread_patch::WatchSummary::prepare(&prepared).with_run(run_id),
+                );
             }
             prepared
         })

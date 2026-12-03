@@ -1,9 +1,7 @@
 //! At most two visible count scopes on existing frontend read admission.
+use crate::protocol::{ApiError, ErrorCode};
 use crate::shared::content_filter::ContentFilterFacts;
-use crate::{
-    protocol::{ApiError, ErrorCode},
-    ui::watch::DescendantCount,
-};
+use shellboy_tui::selected_lineage::DescendantCount;
 use shellboy_tui::ui_update::UiUpdate;
 use std::{
     collections::{BTreeMap, BTreeSet},
