@@ -2,15 +2,15 @@
 use super::TerminalSession;
 #[cfg(test)]
 use super::i18n;
+use crate::protocol::{ApiError, ErrorCode};
 use crate::shared::startup::UiLanguage;
-use crate::{
-    protocol::{ApiError, ErrorCode},
-    shared::startup::StartupStage,
-};
 use crossterm::event::Event;
 #[cfg(test)]
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+#[cfg(test)]
 use ratatui::Frame;
+#[cfg(test)]
+use shellboy_protocol::startup::StartupStage;
 use shellboy_tui::startup_paint;
 #[cfg(test)]
 use startup_paint::stage_text;
@@ -44,40 +44,29 @@ impl Screen {
         )
     }
 }
-fn draw(frame: &mut Frame<'_>, screen: &Screen, stage: StartupStage, tick: usize) {
-    startup_paint::draw(
-        frame,
+impl Screen {
+    fn paint(&self) -> startup_paint::Paint<'_> {
         startup_paint::Paint {
-            language: screen.language,
-            motion: screen.motion,
-            elapsed_seconds: screen.elapsed_seconds,
-            migration: screen.migration,
-            blink_dim: screen.blink_dim,
-            stopping: screen.stopping,
-            ignored_input: screen.ignored_input,
-            error: screen
+            language: self.language,
+            motion: self.motion,
+            elapsed_seconds: self.elapsed_seconds,
+            migration: self.migration,
+            blink_dim: self.blink_dim,
+            stopping: self.stopping,
+            ignored_input: self.ignored_input,
+            error: self
                 .error
                 .as_ref()
                 .map(|error| (error.message.as_str(), error.hint.as_deref())),
-        },
-        stage,
-        tick,
-        || super::detect_palette(crate::config::PaletteMode::Dark),
-    );
+        }
+    }
 }
-fn render(
-    frame: &mut Frame<'_>,
-    screen: &Screen,
-    stage: StartupStage,
-    tick: usize,
-    snapshot: &crate::terminal_links::SharedLinkSnapshot,
-) {
-    draw(frame, screen, stage, tick);
-    *snapshot.borrow_mut() = crate::terminal_links::LinkSnapshot {
-        buffer: frame.buffer_mut().clone(),
-        regions: vec![],
-        repaint_rows: None.into(),
-    };
+#[cfg(test)]
+fn draw(frame: &mut Frame<'_>, screen: &Screen, stage: StartupStage, tick: usize) {
+    startup_paint::draw(frame, screen.paint(), stage, tick, paint_palette);
+}
+fn paint_palette() -> shellboy_tui::theme::Palette {
+    super::detect_palette(crate::config::PaletteMode::Dark)
 }
 
 /// Poll only bounded observations; completion and cleanup stay on async workers.
@@ -202,10 +191,16 @@ fn wait_inner<T>(
             );
             if drawn != Some(signature) {
                 let snapshot = &session.inner.link_snapshot;
-                session
-                    .inner
-                    .terminal
-                    .draw(|frame| render(frame, &screen, stage, tick, snapshot))?;
+                session.inner.terminal.draw(|frame| {
+                    startup_paint::render(
+                        frame,
+                        screen.paint(),
+                        stage,
+                        tick,
+                        paint_palette,
+                        snapshot,
+                    )
+                })?;
                 drawn = Some(signature);
             }
             let event = session.poll_input(Duration::from_millis(25))?;
@@ -545,13 +540,31 @@ mod tests {
             ..Default::default()
         };
         terminal
-            .draw(|frame| render(frame, &screen, StartupStage::Database, 0, &snapshot))
+            .draw(|frame| {
+                startup_paint::render(
+                    frame,
+                    screen.paint(),
+                    StartupStage::Database,
+                    0,
+                    paint_palette,
+                    &snapshot,
+                )
+            })
             .unwrap();
         assert_eq!(snapshot.borrow().buffer[(6, 2)].symbol(), "中");
         assert!(snapshot.borrow().regions.is_empty());
         screen.error = Some(ApiError::new(ErrorCode::ConfigInvalid, "fixture"));
         terminal
-            .draw(|frame| render(frame, &screen, StartupStage::Configuration, 0, &snapshot))
+            .draw(|frame| {
+                startup_paint::render(
+                    frame,
+                    screen.paint(),
+                    StartupStage::Configuration,
+                    0,
+                    paint_palette,
+                    &snapshot,
+                )
+            })
             .unwrap();
         assert_eq!(snapshot.borrow().buffer[(6, 2)].symbol(), "で");
         assert_eq!(

@@ -1,5 +1,9 @@
 //! Presentation of an observed startup stage; no polling or owner access.
-use crate::{i18n, theme};
+use crate::{
+    i18n,
+    terminal_links::{LinkSnapshot, SharedLinkSnapshot},
+    theme,
+};
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::{
     Frame,
@@ -265,4 +269,21 @@ pub fn event(
         *ignored_input = true;
     }
     false
+}
+
+/// Publish the painted startup buffer without carrying over interactive links.
+pub fn render(
+    frame: &mut Frame<'_>,
+    screen: Paint<'_>,
+    stage: StartupStage,
+    tick: usize,
+    palette: impl FnOnce() -> theme::Palette,
+    snapshot: &SharedLinkSnapshot,
+) {
+    draw(frame, screen, stage, tick, palette);
+    *snapshot.borrow_mut() = LinkSnapshot {
+        buffer: frame.buffer_mut().clone(),
+        regions: vec![],
+        repaint_rows: None.into(),
+    };
 }
