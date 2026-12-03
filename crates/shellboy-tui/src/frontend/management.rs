@@ -48,17 +48,6 @@ impl NoticeOwner {
 pub(super) fn work_status(command: &Command) -> bool {
     matches!(command, Command::Status(args) if !args.memory)
 }
-pub(super) fn native_failure(error: ApiError) -> Value {
-    match error
-        .details
-        .as_ref()
-        .and_then(|details| details.get("operation_id"))
-    {
-        Some(id) => serde_json::json!({"request_operation_id":id,"error":error}),
-        None => serde_json::json!({"error":error}),
-    }
-}
-
 pub(super) fn completion_text(
     language: UiLanguage,
     title: &str,
@@ -1462,10 +1451,11 @@ mod completion_review_tests {
     #[test]
     fn lost_native_archive_reply_is_unknown_and_keeps_receipt_lookup() {
         let id = "00000000-0000-4000-8000-000000000001:00000000-0000-4000-8000-000000000002";
-        let result =
-            native_failure(ApiError::new(ErrorCode::IoFailed, "lost reply").details(
+        let result = crate::tui_host::management_native_failure(
+            ApiError::new(ErrorCode::IoFailed, "lost reply").details(
                 serde_json::json!({"operation_id":id,"request_may_have_been_applied":true}),
-            ));
+            ),
+        );
         assert!(
             matches!(follow(&result, "/request_operation_id", shellboy_tui::ui_action::ManagementFollow::Inspect).unwrap(), Command::OperationGet(args) if args.operation_id == id)
         );
