@@ -6,12 +6,12 @@ use ratatui::{
 };
 use std::mem::size_of;
 #[derive(Default, Debug)]
-pub(in crate::ui) struct Reader {
+pub struct Reader {
     bounds: ReaderBounds,
     raster: Option<(Buffer, usize)>,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(in crate::ui) struct ReaderBounds {
+pub struct ReaderBounds {
     pub total: usize,
     pub visible: u16,
     pub maximum: u16,
@@ -140,7 +140,7 @@ fn copy_viewport(frame: &mut Frame<'_>, area: Rect, raster: &Buffer) {
         }
     }
 }
-pub(in crate::ui) fn prepared_owned(mut lines: Vec<Line<'_>>) -> Paragraph<'_> {
+pub fn prepared_owned(mut lines: Vec<Line<'_>>) -> Paragraph<'_> {
     for line in &mut lines {
         crate::presentation::expand_tabs(line);
     }

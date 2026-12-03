@@ -50,8 +50,11 @@ pub mod bell;
 pub mod command_diagnostics;
 #[path = "ui/history_items.rs"]
 pub mod history_items;
+pub mod line_layout;
 #[path = "ui/observation_notice.rs"]
 pub mod observation_notice;
+#[path = "ui/popup.rs"]
+pub mod popup;
 pub mod presentation;
 #[path = "ui/region.rs"]
 pub mod region;
