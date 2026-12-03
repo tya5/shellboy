@@ -34,9 +34,7 @@ fn quota_summary_keeps_provider_reset_timestamp_window_and_raw_message() {
     use shellboy_protocol::usage_limit::{LimitKind, UsageLimit};
     for kind in [LimitKind::UsageLimitReached, LimitKind::RateLimitRetryAfter] {
         for window in [None, Some(1), Some(60)] {
-            let recovery = crate::activity_model::RecoverySnapshot::<
-                crate::shared::content_filter::ContentFilterFacts,
-            > {
+            let recovery = crate::activity_model::RecoverySnapshot::<()> {
                 message: "素文 provider error 🙂".into(),
                 usage_limit: Some(UsageLimit {
                     kind,
@@ -55,9 +53,7 @@ fn quota_summary_keeps_provider_reset_timestamp_window_and_raw_message() {
             assert_eq!(recovery, before);
         }
     }
-    let invalid = crate::activity_model::RecoverySnapshot::<
-        crate::shared::content_filter::ContentFilterFacts,
-    > {
+    let invalid = crate::activity_model::RecoverySnapshot::<()> {
         usage_limit: Some(UsageLimit {
             kind: LimitKind::UsageLimitReached,
             resets_at: i64::MAX,
@@ -97,9 +93,7 @@ fn observed_age_and_unknown_saved_age_remain_distinct_in_both_languages() {
     let mut view = ActivityView::default();
     view.accept_at(
         1,
-        crate::activity_model::ActivitySnapshot::<
-            crate::shared::content_filter::ContentFilterFacts,
-        > {
+        crate::activity_model::ActivitySnapshot::<()> {
             phase: ActivityPhase::Preparing,
             run_id: Some("r".into()),
             turn_id: Some("u".into()),
@@ -122,9 +116,7 @@ fn observed_age_and_unknown_saved_age_remain_distinct_in_both_languages() {
     assert_eq!(view.snapshot, before);
     view.accept_at(
         2,
-        crate::activity_model::ActivitySnapshot::<
-            crate::shared::content_filter::ContentFilterFacts,
-        > {
+        crate::activity_model::ActivitySnapshot::<()> {
             phase: ActivityPhase::AwaitingModel,
             run_id: Some("r".into()),
             turn_id: Some("u".into()),
@@ -151,9 +143,7 @@ fn observed_age_and_unknown_saved_age_remain_distinct_in_both_languages() {
 
 #[test]
 fn recovery_diagnostics_have_complete_localized_text_and_keep_raw_messages() {
-    let stage = crate::activity_model::RecoverySnapshot::<
-        crate::shared::content_filter::ContentFilterFacts,
-    > {
+    let stage = crate::activity_model::RecoverySnapshot::<()> {
         stage: RecoveryStage::ModelContextLimit
             .localized(UiLanguage::Ja)
             .to_owned(),
@@ -190,9 +180,7 @@ fn recovery_diagnostics_have_complete_localized_text_and_keep_raw_messages() {
         )
     );
 
-    let raw = crate::activity_model::RecoverySnapshot::<
-        crate::shared::content_filter::ContentFilterFacts,
-    > {
+    let raw = crate::activity_model::RecoverySnapshot::<()> {
         message: "Provider response: use the supplied reset time".into(),
         ..Default::default()
     };
