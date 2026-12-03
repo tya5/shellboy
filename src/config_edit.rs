@@ -443,16 +443,39 @@ pub(crate) fn parse_file(bytes: &[u8], path: &Path) -> Result<Config, String> {
 pub(crate) fn docs_move_notice(startup: &Config) -> Option<crate::docs::registry::MoveNotice> {
     let receipt = startup.docs_move.as_ref()?;
     let path = &startup.source.as_ref()?.path;
-    let state = read_state(path).ok()?;
-    let saved = parse_file(&state.bytes, path).ok()?;
-    receipt.notice(path, &saved.docs)
+    match read_state(path) {
+        Ok(state) => move_notice_from_snapshot(startup, path, &state.bytes),
+        Err(error) if error.code == ErrorCode::InputLimit => receipt.over_budget_notice(path),
+        Err(_) => None,
+    }
+}
+
+fn move_notice_from_snapshot(
+    startup: &Config,
+    path: &Path,
+    bytes: &[u8],
+) -> Option<crate::docs::registry::MoveNotice> {
+    let receipt = startup.docs_move.as_ref()?;
+    let snapshot: toml::Table = toml::from_str(std::str::from_utf8(bytes).ok()?).ok()?;
+    receipt.notice(path, snapshot.get("docs")?.get("sources")?)
 }
 
 /// The `config.get` result. Blocking; `loaded` is what the owner parsed at startup.
 pub fn read(startup: &Config) -> Result<Value, ApiError> {
     let loaded = &startup.current();
     let source = loaded.source.as_ref().ok_or_else(no_source)?;
-    let state = read_state(&source.path)?;
+    let state = read_state(&source.path).map_err(|mut error| {
+        if error.code == ErrorCode::InputLimit
+            && let Some(notice) = startup
+                .docs_move
+                .as_ref()
+                .and_then(|receipt| receipt.over_budget_notice(&source.path))
+            && let Some(details) = &mut error.details
+        {
+            details["docs_source_move"] = json!(notice);
+        }
+        error
+    })?;
     let parsed = parse_file(&state.bytes, &source.path);
     let (loaded_values, loaded_hidden) = view(loaded);
     let credentials_path = crate::credential_store::path_beside(&source.path);
@@ -530,7 +553,7 @@ pub fn read(startup: &Config) -> Result<Value, ApiError> {
     let file_sources = parsed.as_ref().map_or(Value::Null, key_sources);
     Ok(json!({
         "config_path": source.path,
-        "docs_source_move": parsed.as_ref().ok().and_then(|saved| startup.docs_move.as_ref()?.notice(&source.path, &saved.docs)),
+        "docs_source_move": move_notice_from_snapshot(startup, &source.path, &state.bytes),
         "loaded": {
             "present": source.present,
             "content_hash": loaded_hash,

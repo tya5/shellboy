@@ -139,11 +139,7 @@ async fn index(
     let env = PathEnvironment::current();
     let data = resolve_cli_data_dir(data.as_deref(), &env, cwd)
         .map_err(|e| ApiError::new(ErrorCode::ConfigInvalid, e.to_string()))?;
-    let registry = if !all && names.iter().all(|name| name == "shellboy") {
-        Some(Vec::new())
-    } else {
-        super::owner_rows(&data, None).await?
-    };
+    let registry = super::owner_rows(&data, None, &names).await?;
     if registry.is_none() && !all {
         return Err(super::unavailable(names));
     }

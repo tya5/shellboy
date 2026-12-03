@@ -1,0 +1,26 @@
+# Protocol next (#553)
+
+## Owner Docs source registry
+
+`docs.source.list` now enumerates the running owner's database registry and no
+longer returns `content_hash`. Remove `expected_hash` from `docs.source.add`
+and `docs.source.remove` requests; these strict requests reject that retired
+field. Add takes `name` and an absolute `path`; remove takes `name`. Use the
+owner's operation receipt, not a TOML hash, to recover an ambiguous write.
+
+Use `docs.source.get` (`name`) for one registration and `docs.source.update`
+(`name`, absolute `path`) to change its root. Both return `source`; update
+also returns `written`. These operations do not edit `config.toml`.
+
+`config.get` and owner-wide activity status can report `docs_source_move`
+with `key`, `config_path`, and `state`. `moved_remove_from_config` means the
+legacy registrations were copied; `changed_after_move` means later edits
+were not applied. Manage registrations with `docs.source.*` instead.
+
+The registry admits a total of 1,048,576 bytes, charging each UTF-8 name and
+path plus four bytes per registration. Over-budget add/update returns
+`input_limit` with `actual_bytes` and `limit_bytes`. A legacy registry that
+cannot fit is not imported; startup reports `not_applied_over_budget` with
+`limit_bytes`. Reduce `docs.sources` in the selected file and restart. When
+the entire file exceeds the config inspection size limit, `config.get`
+returns its normal `input_limit` with the notice in `error.details`.

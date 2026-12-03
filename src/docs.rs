@@ -16,19 +16,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 pub use sources::{Registration, SourceCommand};
 
-async fn owner_rows(
+async fn owner_registry_call<T: serde::de::DeserializeOwned>(
     data: &std::path::Path,
+    command: crate::protocol::Command,
     origin: Option<crate::protocol::Origin>,
-) -> Result<Option<Vec<Registration>>, ApiError> {
-    use crate::protocol::{Command, DocsSourceListArgs, DocsSourceListResult};
-    match crate::ipc::call(
-        data,
-        Command::DocsSourceList(DocsSourceListArgs {}),
-        None,
-        origin,
-    )
-    .await
-    {
+) -> Result<Option<T>, ApiError> {
+    match crate::ipc::call(data, command, None, origin).await {
         Err(error) if error.code == ErrorCode::AppNotRunning => Ok(None),
         Err(error) => Err(error),
         Ok(response) => {
@@ -37,8 +30,8 @@ async fn owner_rows(
             }
             response
                 .result
-                .and_then(|result| serde_json::from_value::<DocsSourceListResult>(result).ok())
-                .map(|result| Some(result.items))
+                .and_then(|result| serde_json::from_value(result).ok())
+                .map(Some)
                 .ok_or_else(|| {
                     ApiError::new(
                         ErrorCode::InvalidState,
@@ -47,6 +40,51 @@ async fn owner_rows(
                 })
         }
     }
+}
+
+// An empty selection means all sources. Explicit selectors need no enumeration.
+async fn owner_rows(
+    data: &std::path::Path,
+    origin: Option<crate::protocol::Origin>,
+    names: &[String],
+) -> Result<Option<Vec<Registration>>, ApiError> {
+    use crate::protocol::{
+        Command, DocsSourceGetArgs, DocsSourceGetResult, DocsSourceListArgs, DocsSourceListResult,
+    };
+    if names.is_empty() {
+        return Ok(owner_registry_call::<DocsSourceListResult>(
+            data,
+            Command::DocsSourceList(DocsSourceListArgs {}),
+            origin,
+        )
+        .await?
+        .map(|result| result.items));
+    }
+    let mut rows = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut used = 0;
+    for name in names {
+        if name == "shellboy" || !seen.insert(name) {
+            continue;
+        }
+        let Some(result) = owner_registry_call::<DocsSourceGetResult>(
+            data,
+            Command::DocsSourceGet(DocsSourceGetArgs { name: name.clone() }),
+            origin.clone(),
+        )
+        .await?
+        else {
+            return Ok(None);
+        };
+        if let Some(path) = result.source.path.to_str() {
+            used += registry::charge(&result.source.name, path);
+        }
+        if used > registry::REGISTRY_BUDGET {
+            return Err(registry::limit_error(used));
+        }
+        rows.push(result.source);
+    }
+    Ok(Some(rows))
 }
 
 fn unavailable(names: Vec<String>) -> ApiError {
@@ -67,33 +105,25 @@ pub async fn read_from_owner(
             return sources::browse(command, &[], None);
         }
         let data = data?;
-        let rows = owner_rows(&data, origin).await?;
-        if rows.is_none() {
-            let (id, filters) = match &command {
-                DocsRead::Get { id, sources, .. } => (Some(id.as_str()), sources),
-                DocsRead::List {
-                    parent, sources, ..
-                }
-                | DocsRead::Search {
-                    parent, sources, ..
-                } => (parent.as_deref(), sources),
-            };
-            let mut names = filters
-                .iter()
-                .filter(|name| name.as_str() != "shellboy")
-                .cloned()
-                .collect::<Vec<_>>();
-            if let Some(name) = id
-                .filter(|id| !sources::is_bundled(id))
-                .and_then(|id| id.split('/').next())
-            {
-                if !names.iter().any(|existing| existing == name) {
-                    names.push(name.into());
-                }
+        let (id, filters) = match &command {
+            DocsRead::Get { id, sources, .. } => (Some(id.as_str()), sources),
+            DocsRead::List {
+                parent, sources, ..
             }
-            if !names.is_empty() {
-                return Err(unavailable(names));
-            }
+            | DocsRead::Search {
+                parent, sources, ..
+            } => (parent.as_deref(), sources),
+        };
+        let mut names = filters.clone();
+        if let Some(name) = id.and_then(|id| id.split('/').next())
+            && !names.iter().any(|existing| existing == name)
+        {
+            names.push(name.into());
+        }
+        let rows = owner_rows(&data, origin, &names).await?;
+        if rows.is_none() && !names.is_empty() {
+            names.retain(|name| name != "shellboy");
+            return Err(unavailable(names));
         }
         let offline = rows.is_none();
         let mut result = crate::presentation::work(move || {

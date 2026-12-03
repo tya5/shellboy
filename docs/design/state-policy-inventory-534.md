@@ -101,7 +101,7 @@ Source-only snapshot: [Core main c9e7e8a](https://github.com/tya5/shellboy/tree/
 | S `compaction.auto_at_tokens` | TOML | Owner Start. Global fallback retained at startup unlike per-connection and per-Thread settings |
 | S `compaction.summary_max_chars` | TOML | Owner Start. Global fallback retained at startup unlike per-connection and per-Thread settings |
 | S `recovery.auto_retry_usage_limit` | TOML | Owner Start. Owner uses loaded recovery policy, distinct from per-Run transport retries |
-| D01 `[[docs.sources]]` name/path | TOML hand edit; standalone `docs source add/update/remove`; selected owner `docs.source.add/remove` hash-checked, no IPC update | Standalone Docs reads file on next invocation; owner registry list reads the selected file. Disk-backed registry, not adopted as conversation config and not RAG registration |
+| D01 Docs source name/path | Running owner's `docs.source.add/update/remove`; initial copy from legacy TOML | Committed global registrations are used at next lookup. Offline browsing is bundled only. This registry is separate from RAG. |
 | T01 Thread creation / fork / rewind | Conversation DB; `thread create/fork/rewind` | At commit; root takes live defaults, descendants copy settings on creation, not by continuous inheritance; rewind keeps original settings |
 | T02 Thread title | DB; `thread set --title` | Committed readback now; empty clears explicit title, uses derived display |
 | T03 Thread connection | DB; `thread set --connection` | Selection saved now, next safe request boundary; does not edit definition or replace a Run's captured generation |

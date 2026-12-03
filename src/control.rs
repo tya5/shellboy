@@ -1310,6 +1310,9 @@ impl Control {
                     {
                         let mut effects = self.store.execute(request, origin).await?;
                         effects.result["ipc_admission"] = json!(self.ipc_refusals.snapshot());
+                        if let Some(notice) = self.docs_move_notice(disconnected).await {
+                            effects.result["docs_source_move"] = json!(notice);
+                        }
                         Ok(effects)
                     }
                     _ => self.store.execute(request, origin).await,
