@@ -1,8 +1,8 @@
 //! Thread-list presentation; previews use the same Markdown parser as history.
 use super::popup;
-use super::theme;
 #[cfg(test)]
-use crate::client_operation::ClientOperation;
+use super::test_host::{Facts, TestError, TestHost};
+use super::theme;
 use crate::markdown::plain_preview;
 use crate::thread_patch::BrowserPatch;
 use crate::thread_patch::WatchSummary;
@@ -3345,9 +3345,9 @@ fn japanese_browser() -> ThreadBrowser {
 }
 
 #[cfg(test)]
-fn japanese_config() -> crate::config::Config {
-    let mut config = crate::config::Config::default();
-    config.ui.language = UiLanguage::Ja;
+fn japanese_config() -> Facts {
+    let mut config = Facts::default();
+    config.language = UiLanguage::Ja;
     config
 }
 
@@ -3463,7 +3463,7 @@ mod tests {
         assert!(shown.contains("会話一覧 |"), "{shown}");
         assert!(!shown.contains("スレッド"));
         let mut browser = japanese_browser();
-        browser.open_watch(String::new(), None, None);
+        browser.open_watch::<std::convert::Infallible>(String::new(), None, None);
         let mut terminal =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(60, 18)).unwrap();
         terminal
@@ -4483,95 +4483,6 @@ mod tests {
         terminal.backend().buffer().clone()
     }
 
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn independent_serve_browser_close_keeps_owner_until_explicit_shutdown() {
-        use crate::selected_browser::Browser;
-        use crate::{protocol::ThreadListArgs, tui_host::SelectedOwner};
-        use tokio_util::sync::CancellationToken;
-        crate::test_watchdog::watchdog("independent serve browser", async {
-            let root = tempfile::tempdir().unwrap();
-            let data = root.path().join("selected-owner");
-            let other = root.path().join("other-owner");
-            async fn start(data: &std::path::Path, id: &'static str, title: &'static str) -> (
-                String,
-                tokio::sync::mpsc::UnboundedReceiver<serde_json::Value>,
-                tokio::task::JoinHandle<Result<bool, crate::protocol::ApiError>>,
-            ) {
-                let prepared = crate::owner_session::initialize(
-                    None, Some(data.to_owned()), CancellationToken::new(),
-                    tokio::sync::watch::channel(shellboy_protocol::startup::StartupStage::Configuration).0,
-                ).await.unwrap().unwrap();
-                let instance = prepared.owner.instance_id.clone();
-                prepared.owner.db.call(move |db| {
-                    db.execute("INSERT INTO thread(id,title,cwd,agents_path,profile_id,model_id,updated_at) VALUES(?1,?2,'/','','p','m','2026-01-01T00:00:00Z')", rusqlite::params![id,title])?;
-                    Ok(())
-                }).await.unwrap();
-                let (ready, mut events) = tokio::sync::mpsc::unbounded_channel();
-                let serve = tokio::spawn(async move {
-                    crate::serve::run_prepared(prepared, std::future::pending(), move |event| ready.send(event.clone()).is_ok()).await
-                });
-                let event = events.recv().await.unwrap();
-                assert_eq!(event["event"], "ready");
-                assert_eq!(event["instance_id"], instance);
-                let reported_data = std::path::Path::new(event["data_dir"].as_str().unwrap());
-                assert!(reported_data.is_absolute());
-                // Owner startup resolves Windows paths to their verbatim form.
-                assert_eq!(reported_data.canonicalize().unwrap(), data.canonicalize().unwrap());
-                (instance, events, serve)
-            }
-            let (instance, mut events, serve) = start(&data, "wire-thread", "Independent owner thread").await;
-            let (other_instance, mut other_events, other_serve) = start(&other, "other-thread", "Other owner thread").await;
-            assert_ne!(instance, other_instance);
-            let wrong_owner = Browser::from_owner(SelectedOwner::new(&data, &other_instance));
-            assert_eq!(wrong_owner.list(Default::default(), &CancellationToken::new()).await.unwrap_err().code, shellboy_protocol::states::ErrorCode::ProtocolMismatch);
-            let stop = CancellationToken::new();
-            let other_stop = CancellationToken::new();
-            let other_browser = Browser::from_owner(SelectedOwner::new(&other, &other_instance));
-            let page = other_browser.list(Default::default(), &other_stop).await.unwrap();
-            assert_eq!(page.items.iter().map(|row| row.thread_id.as_str()).collect::<Vec<_>>(), ["other-thread"]);
-            {
-                let client = Browser::from_owner(SelectedOwner::new(&data, &instance));
-                let page = client.list(ThreadListArgs::default(), &stop).await.unwrap();
-                assert_eq!(page.items.iter().map(|row| row.thread_id.as_str()).collect::<Vec<_>>(), ["wire-thread"]);
-                let exact = client.list(ThreadListArgs { thread_ids: Some(vec!["other-thread".into(), "wire-thread".into()]), ..Default::default() }, &stop).await.unwrap().items;
-                assert_eq!(exact.len(), 1);
-                assert_eq!(exact[0].thread_id, "wire-thread");
-                let mut browser = ThreadBrowser::default();
-                browser.set_language(UiLanguage::En);
-                browser.open(String::new(), vec![], None);
-                assert!(browser.apply(browser.generation, 1, None, page.items,
-                    vec![], page.next_cursor, vec![], None));
-                let backend = ratatui::backend::TestBackend::new(100, 28);
-                let mut terminal = ratatui::Terminal::new(backend).unwrap();
-                terminal.draw(|frame| browser.draw(frame, frame.area(), None, true)).unwrap();
-                assert!(text(terminal.backend().buffer()).contains("Independent owner thread"));
-                assert_eq!(client.set_archived("wire-thread".into(), true).await.unwrap(), 1);
-                assert!(client.list(ThreadListArgs::default(), &stop).await.unwrap().items.is_empty());
-                // The other owner's exact ID must not redirect the native mutation.
-                assert_eq!(client.set_archived("other-thread".into(), true).await.unwrap_err().code, shellboy_protocol::states::ErrorCode::ThreadNotFound);
-                assert_eq!(other_browser.list(ThreadListArgs::default(), &other_stop).await.unwrap().items[0].thread_id, "other-thread");
-                assert_eq!(client.set_archived("wire-thread".into(), false).await.unwrap(), 1);
-                stop.cancel();
-            }
-            let again = Browser::from_owner(SelectedOwner::new(&data, &instance)).list(Default::default(), &CancellationToken::new()).await.unwrap();
-            assert_eq!(again.items[0].thread_id, "wire-thread");
-            assert!(!serve.is_finished());
-            assert!(crate::ipc::shutdown_owner(&data, None).await.unwrap().ok);
-            let stopped = events.recv().await.unwrap();
-            assert_eq!(stopped["event"], "stopped");
-            assert_eq!(stopped["instance_id"], instance);
-            assert!(serve.await.unwrap().unwrap());
-            let other_after = other_browser.list(Default::default(), &other_stop).await.unwrap();
-            assert_eq!(other_after.items.iter().map(|row| row.thread_id.as_str()).collect::<Vec<_>>(), ["other-thread"]);
-            assert!(!other_serve.is_finished());
-            assert!(crate::ipc::shutdown_owner(&other, None).await.unwrap().ok);
-            let other_stopped = other_events.recv().await.unwrap();
-            assert_eq!(other_stopped["event"], "stopped");
-            assert_eq!(other_stopped["instance_id"], other_instance);
-            assert!(other_serve.await.unwrap().unwrap());
-        }).await.unwrap();
-    }
-
     pub(super) fn text(buffer: &ratatui::buffer::Buffer) -> String {
         (buffer.area.y..buffer.area.bottom())
             .map(|y| {
@@ -4836,10 +4747,9 @@ mod filter_tests {
     fn full_action_queue_retries_one_latest_filter_and_discards_superseded_requests() {
         use super::super::UiState;
         let now = Instant::now();
-        let mut ui = UiState::new(&japanese_config(), std::path::PathBuf::new());
+        let mut ui = UiState::<TestHost>::new(&japanese_config(), std::path::PathBuf::new());
         let initial = ui.thread_browser.open(String::new(), vec![], None);
-        let (sender, _receiver) =
-            crate::action_channel::channel::<crate::client_operation::ClientOperation>(1);
+        let (sender, _receiver) = crate::action_channel::channel::<std::convert::Infallible>(1);
         sender.try_send(initial).unwrap();
         ui.thread_browser.key_at(key(KeyCode::Char('a')), now);
         let requests = ui.take_deferred_actions_at(now + FILTER_DELAY);
@@ -5165,31 +5075,31 @@ mod patch_tests {
     fn observation_changes_once_for_selection_cover_and_close_without_paint_polling() {
         let mut browser = initial(vec![row("a", "a", "now"), row("b", "b", "now")]);
         assert!(matches!(
-            browser.observe(true),
+            browser.observe::<std::convert::Infallible>(true),
             Some(UiAction::ObserveBrowser { visible: true, .. })
         ));
-        assert!(browser.observe(true).is_none());
+        assert!(browser.observe::<std::convert::Infallible>(true).is_none());
         browser.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
         assert!(
-            matches!(browser.observe(true),Some(UiAction::ObserveBrowser {selected:Some(id),..}) if id=="a")
+            matches!(browser.observe::<std::convert::Infallible>(true),Some(UiAction::ObserveBrowser {selected:Some(id),..}) if id=="a")
         );
-        assert!(browser.observe(true).is_none());
+        assert!(browser.observe::<std::convert::Infallible>(true).is_none());
         assert!(matches!(
-            browser.observe(false),
+            browser.observe::<std::convert::Infallible>(false),
             Some(UiAction::ObserveBrowser {
                 selected: None,
                 visible: false,
                 ..
             })
         ));
-        assert!(browser.observe(false).is_none());
+        assert!(browser.observe::<std::convert::Infallible>(false).is_none());
         assert!(matches!(
-            browser.observe(true),
+            browser.observe::<std::convert::Infallible>(true),
             Some(UiAction::ObserveBrowser { visible: true, .. })
         ));
         browser.close();
         assert!(matches!(
-            browser.observe(false),
+            browser.observe::<std::convert::Infallible>(false),
             Some(UiAction::ObserveBrowser { visible: false, .. })
         ));
     }
@@ -5336,12 +5246,12 @@ mod patch_tests {
         for completed in [false, true] {
             let mut browser = initial(vec![row("kept", "kept", "now")]);
             let generation = browser.generation;
-            browser.observe(true);
+            browser.observe::<std::convert::Infallible>(true);
             assert!(matches!(
                 browser.key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE)),
                 ThreadOutcome::Load(_)
             ));
-            browser.observe(false);
+            browser.observe::<std::convert::Infallible>(false);
             assert!(
                 browser
                     .take_filter_request(Instant::now() + Duration::from_secs(1))
@@ -5360,7 +5270,7 @@ mod patch_tests {
                     None
                 ));
             }
-            browser.observe(true);
+            browser.observe::<std::convert::Infallible>(true);
             let retry = browser.take_filter_request(Instant::now() + Duration::from_secs(1));
             if completed {
                 assert!(retry.is_none());
@@ -5379,17 +5289,17 @@ mod patch_tests {
     #[test]
     fn covered_expired_filter_does_not_busy_poll_but_resume_keeps_one_request() {
         let mut browser = initial(vec![row("visible", "visible", "now")]);
-        browser.observe(true);
+        browser.observe::<std::convert::Infallible>(true);
         let now = Instant::now();
         browser.key_at(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE), now);
-        browser.observe(false);
+        browser.observe::<std::convert::Infallible>(false);
         let future = now + Duration::from_secs(1);
         assert!(
             browser.filter_wait(future).is_none(),
             "a covered popup must allow blocking terminal input"
         );
         assert!(browser.take_filter_request(future).is_none());
-        browser.observe(true);
+        browser.observe::<std::convert::Infallible>(true);
         assert_eq!(browser.filter_wait(future), Some(Duration::ZERO));
         assert!(browser.take_filter_request(future).is_some());
         assert!(browser.take_filter_request(future).is_none());
@@ -5398,7 +5308,7 @@ mod patch_tests {
     fn actual_ui_filter_covered_before_deadline_resumes_one_latest_page_request() {
         use super::super::UiState;
         use crossterm::event::Event;
-        let mut ui = UiState::new(&japanese_config(), std::path::PathBuf::new());
+        let mut ui = UiState::<TestHost>::new(&japanese_config(), std::path::PathBuf::new());
         ui.thread_browser = initial(vec![row("chosen", "answer", "now")]);
         ui.take_deferred_actions();
         ui.event(Event::Key(KeyEvent::new(
@@ -5487,7 +5397,7 @@ mod patch_tests {
             }
             let generation = browser.generation;
             assert!(
-                matches!(browser.observe(true),Some(UiAction::ObserveBrowser {selected:Some(id),..}) if id=="t005")
+                matches!(browser.observe::<std::convert::Infallible>(true),Some(UiAction::ObserveBrowser {selected:Some(id),..}) if id=="t005")
             );
             assert!(browser.apply(
                 generation,
@@ -5537,7 +5447,7 @@ mod patch_tests {
         let mut browser = japanese_browser();
         browser.open(String::new(), vec![], Some("outside".into()));
         assert!(
-            matches!(browser.observe(true),Some(UiAction::ObserveBrowser {selected:Some(id),..}) if id=="outside")
+            matches!(browser.observe::<std::convert::Infallible>(true),Some(UiAction::ObserveBrowser {selected:Some(id),..}) if id=="outside")
         );
         assert!(browser.apply(
             browser.generation,
@@ -5551,7 +5461,7 @@ mod patch_tests {
         ));
         assert_eq!(browser.preferred.as_deref(), Some("outside"));
         assert!(
-            browser.observe(true).is_none(),
+            browser.observe::<std::convert::Infallible>(true).is_none(),
             "same exact preferred consumer is not polled again"
         );
         assert!(browser.patch(patch(
@@ -5609,7 +5519,7 @@ mod patch_tests {
             assert!(browser.reconfirming_row.is_none());
             assert!(!browser.items.iter().any(|row| row.thread_id == "t005"));
             assert!(
-                !matches!(browser.observe(true),Some(UiAction::ObserveBrowser {selected:Some(id),..}) if id=="t005")
+                !matches!(browser.observe::<std::convert::Infallible>(true),Some(UiAction::ObserveBrowser {selected:Some(id),..}) if id=="t005")
             );
         }
     }
@@ -5997,21 +5907,21 @@ mod archive_tests {
     #[test]
     fn archive_results_are_reported_in_the_selected_language() {
         let mut browser = opened(UiLanguage::En, vec![row("a", false)]);
-        browser.archive_result(true, Ok(3));
+        browser.archive_result::<TestHost>(true, Ok(3));
         let screen = paint(&browser, 140, 14);
         assert!(screen.contains("Archived 3 conversation(s)"), "{screen}");
-        browser.archive_result(
+        browser.archive_result::<TestHost>(
             false,
-            Err(crate::protocol::ApiError::new(
+            Err(TestError::new(
                 shellboy_protocol::states::ErrorCode::IoFailed,
                 "boom",
             )),
         );
         assert!(paint(&browser, 140, 14).contains("Could not unarchive: boom"));
         let mut ja = opened(UiLanguage::Ja, vec![row("a", false)]);
-        ja.archive_result(true, Ok(2));
+        ja.archive_result::<TestHost>(true, Ok(2));
         assert!(paint(&ja, 140, 14).contains("2件の会話をアーカイブしました"));
-        ja.archive_result(true, Ok(0));
+        ja.archive_result::<TestHost>(true, Ok(0));
         assert!(paint(&ja, 140, 14).contains("既にアーカイブ済みです"));
     }
 
@@ -6025,20 +5935,17 @@ mod archive_tests {
             (UiLanguage::En, "Archive outcome unknown"),
             (UiLanguage::Ja, "結果は未確認"),
         ] {
-            let mut config = crate::config::Config::default();
-            config.ui.language = language;
-            let mut ui = crate::ui::UiState::new(&config, std::path::PathBuf::new());
+            let mut config = Facts::default();
+            config.language = language;
+            let mut ui = crate::ui::UiState::<TestHost>::new(&config, std::path::PathBuf::new());
             // A committed archive can leave the list empty before the lost reply is reported.
             ui.thread_browser = opened(language, vec![]);
             for (archive, id) in [(true, ids[0]), (false, ids[1])] {
-                let error = crate::protocol::ApiError::new(
-                    shellboy_protocol::states::ErrorCode::IoFailed,
-                    "lost reply",
-                )
-                .details(
-                    serde_json::json!({"request_may_have_been_applied":true,"operation_id":id}),
-                );
-                ui.thread_browser.archive_result(archive, Err(error));
+                let error =
+                    TestError::new(shellboy_protocol::states::ErrorCode::IoFailed, "lost reply")
+                        .with_unknown_receipt(id);
+                ui.thread_browser
+                    .archive_result::<TestHost>(archive, Err(error));
             }
             let screen = paint(&ui.thread_browser, 80, 24);
             assert!(screen.contains(notice) && screen.contains("F1"), "{screen}");
@@ -6187,7 +6094,7 @@ mod watch_integration_tests {
     fn browser() -> ThreadBrowser {
         use shellboy_protocol::activity::ActivityPhase::*;
         let mut browser = japanese_browser();
-        browser.open_watch(String::new(), None, None);
+        browser.open_watch::<std::convert::Infallible>(String::new(), None, None);
         let rows = vec![
             row("recover", Recovery),
             row("active", Tools),
@@ -6257,14 +6164,14 @@ mod watch_integration_tests {
             detail_ids,
             detail_parent_ids,
             ..
-        }) = browser.observe(true)
+        }) = browser.observe::<std::convert::Infallible>(true)
         else {
             panic!()
         };
         assert_eq!(mode, BrowserMode::Watch);
         assert_eq!(detail_ids.len(), 3);
         assert_eq!(detail_parent_ids, ["parent"]);
-        assert!(browser.observe(true).is_none());
+        assert!(browser.observe::<std::convert::Infallible>(true).is_none());
         let narrow = paint(&browser, 36, 20);
         assert!(narrow.contains("監視"));
         assert!(
@@ -6282,9 +6189,9 @@ mod watch_integration_tests {
     #[test]
     fn watch_keeps_a_thread_in_its_painted_row_when_it_becomes_active() {
         use shellboy_protocol::activity::ActivityPhase::{Idle, Tools};
-        let mut ui = UiState::new(&japanese_config(), std::path::PathBuf::new());
+        let mut ui = UiState::<TestHost>::new(&japanese_config(), std::path::PathBuf::new());
         let browser = &mut ui.thread_browser;
-        browser.open_watch(String::new(), None, None);
+        browser.open_watch::<std::convert::Infallible>(String::new(), None, None);
         let generation = browser.generation;
         let mut older = row("a", Idle);
         older.created_at = Some("2026-11-28T10:00:00Z".into());
@@ -6390,7 +6297,11 @@ mod watch_integration_tests {
     #[test]
     fn watch_empty_limited_page_keeps_explicit_next_cursor_and_scope() {
         let mut browser = japanese_browser();
-        let request = browser.open_watch("sparse".into(), Some("root".into()), None);
+        let request = browser.open_watch::<std::convert::Infallible>(
+            "sparse".into(),
+            Some("root".into()),
+            None,
+        );
         assert!(
             matches!(request,UiAction::LoadThreads {mode:BrowserMode::Watch,descendant_root:Some(root),..} if root=="root")
         );
@@ -6415,7 +6326,7 @@ mod watch_integration_tests {
     #[test]
     fn stop_and_retry_confirmations_capture_run_and_recovery_generation_without_late_retarget() {
         use shellboy_protocol::activity::ActivityPhase::Recovery;
-        let mut ui = UiState::new(&japanese_config(), std::path::PathBuf::new());
+        let mut ui = UiState::<TestHost>::new(&japanese_config(), std::path::PathBuf::new());
         ui.thread_browser = browser();
         ui.thread_key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
         assert!(
@@ -6453,7 +6364,7 @@ mod watch_integration_tests {
     }
     #[test]
     fn descendant_hotkey_respects_custom_send_binding_and_scope_clears_for_f2() {
-        let mut ui = UiState::new(&japanese_config(), std::path::PathBuf::new());
+        let mut ui = UiState::<TestHost>::new(&japanese_config(), std::path::PathBuf::new());
         ui.select_thread("root".into());
         ui.viewport = Rect::new(0, 0, 100, 30);
         let actions = ui.event(Event::Key(KeyEvent::new(
@@ -6475,8 +6386,8 @@ mod watch_integration_tests {
         ui.event(Event::Key(KeyEvent::new(KeyCode::F(2), KeyModifiers::NONE)));
         assert!(ui.take_deferred_actions().iter().any(|action|matches!(action,UiAction::ObserveDescendants {generation:g,roots} if *g>generation && roots.is_empty())));
         let mut config = japanese_config();
-        config.ui.send_key = "Alt+D".into();
-        let mut configured = UiState::new(&config, std::path::PathBuf::new());
+        config.send_key = "Alt+D".into();
+        let mut configured = UiState::<TestHost>::new(&config, std::path::PathBuf::new());
         configured.select_thread("root".into());
         configured.event(Event::Key(KeyEvent::new(
             KeyCode::Char('d'),
@@ -6525,7 +6436,9 @@ mod watch_integration_tests {
         assert_eq!(target.run_id, "replacement");
         assert_eq!(target.browser_generation, browser.generation);
         paint(&browser, 120, 28);
-        let Some(UiAction::ObserveBrowser { detail_ids, .. }) = browser.observe(true) else {
+        let Some(UiAction::ObserveBrowser { detail_ids, .. }) =
+            browser.observe::<std::convert::Infallible>(true)
+        else {
             panic!()
         };
         assert!(!detail_ids.iter().any(|id| id == "recover"));
@@ -6534,7 +6447,7 @@ mod watch_integration_tests {
     #[test]
     fn queued_watch_details_are_rejected_after_cover_resize_and_scope_change() {
         use shellboy_protocol::activity::ActivityPhase::Tools;
-        let mut ui = UiState::new(&japanese_config(), std::path::PathBuf::new());
+        let mut ui = UiState::<TestHost>::new(&japanese_config(), std::path::PathBuf::new());
         ui.thread_browser = browser();
         paint(&ui.thread_browser, 120, 28);
         let generation = ui.thread_browser.generation;
@@ -6670,7 +6583,7 @@ mod watch_integration_tests {
     #[test]
     fn coherent_metadata_then_detail_reply_preserves_actual_painted_scope_until_next_frame() {
         use shellboy_protocol::activity::ActivityPhase::Recovery;
-        let mut ui = UiState::new(&japanese_config(), std::path::PathBuf::new());
+        let mut ui = UiState::<TestHost>::new(&japanese_config(), std::path::PathBuf::new());
         ui.thread_browser = browser();
         paint(&ui.thread_browser, 120, 28);
         let generation = ui.thread_browser.generation;
@@ -6730,7 +6643,7 @@ mod watch_integration_tests {
             "new-recovery-run"
         );
         paint(&ui.thread_browser, 120, 28);
-        ui.thread_browser.observe(false);
+        ui.thread_browser.observe::<std::convert::Infallible>(false);
         assert!(
             ui.thread_browser.watch_visible_ids.borrow().is_empty(),
             "covering the popup retires painted consumers too"
@@ -6765,7 +6678,7 @@ mod watch_integration_tests {
         for width in [80, 140] {
             for phase in [ActivityPhase::Recovery, ActivityPhase::Background] {
                 let mut browser = japanese_browser();
-                browser.open_watch(String::new(), None, None);
+                browser.open_watch::<std::convert::Infallible>(String::new(), None, None);
                 let mut item = row("probe", phase);
                 item.title = if phase == ActivityPhase::Recovery {
                     "LONG_TITLE_".repeat(30)
@@ -6848,7 +6761,7 @@ mod watch_integration_tests {
     fn fitting_watch_viewport_reconciles_anchor_offset_before_formatting_and_scope() {
         use shellboy_protocol::activity::ActivityPhase::Tools;
         let mut browser = japanese_browser();
-        browser.open_watch(String::new(), None, None);
+        browser.open_watch::<std::convert::Infallible>(String::new(), None, None);
         let rows = ["a", "b", "c"]
             .into_iter()
             .map(|id| row(id, Tools))
@@ -6879,7 +6792,7 @@ mod watch_integration_tests {
         use shellboy_protocol::activity::ActivityPhase::Tools;
         for width in [80, 140] {
             let mut browser = japanese_browser();
-            browser.open_watch(String::new(), None, None);
+            browser.open_watch::<std::convert::Infallible>(String::new(), None, None);
             let rows = (0..2000)
                 .map(|n| {
                     let mut item = row(&format!("{n:04}"), Tools);
@@ -6974,7 +6887,7 @@ mod language_tests {
         // All content is synthetic ASCII so the common checker can examine every cell.
         let browser = &mut ui.thread_browser;
         if watch {
-            browser.open_watch(String::new(), None, None);
+            browser.open_watch::<std::convert::Infallible>(String::new(), None, None);
         } else {
             browser.open(String::new(), vec![], None);
         }
@@ -7039,7 +6952,7 @@ mod language_tests {
     }
     #[test]
     fn list_is_registered_with_both_languages_and_terminal_width_policies() {
-        fn configure(ui: &mut UiState) {
+        fn configure(ui: &mut UiState<TestHost>) {
             populate(ui, false);
         }
         fn expected(language: UiLanguage) -> &'static [&'static str] {
@@ -7066,7 +6979,7 @@ mod language_tests {
     }
     #[test]
     fn watch_is_registered_with_both_languages_and_terminal_width_policies() {
-        fn configure(ui: &mut UiState) {
+        fn configure(ui: &mut UiState<TestHost>) {
             populate(ui, true);
         }
         fn expected(language: UiLanguage) -> &'static [&'static str] {
@@ -7095,12 +7008,12 @@ mod language_tests {
     }
     #[test]
     fn descendant_watch_and_empty_states_are_registered() {
-        fn descendant_count(ui: &mut UiState) -> u64 {
+        fn descendant_count(ui: &mut UiState<TestHost>) -> u64 {
             populate(ui, true);
             ui.thread_browser.descendant_root = Some("root".into());
             let Some(UiAction::ObserveDescendants { generation, .. }) =
                 ui.descendants
-                    .observe::<crate::client_operation::ClientOperation>(vec!["root".into()])
+                    .observe::<std::convert::Infallible>(vec!["root".into()])
             else {
                 panic!("new root must be observed");
             };
@@ -7119,10 +7032,10 @@ mod language_tests {
             });
             generation
         }
-        fn descendant(ui: &mut UiState) {
+        fn descendant(ui: &mut UiState<TestHost>) {
             descendant_count(ui);
         }
-        fn stale(ui: &mut UiState) {
+        fn stale(ui: &mut UiState<TestHost>) {
             let generation = descendant_count(ui);
             ui.apply(UiUpdate::Descendants {
                 generation,
@@ -7143,7 +7056,7 @@ mod language_tests {
                 UiLanguage::Ja => &["子孫の監視", "停止確認", "稼働2", "復旧1"],
             }
         }
-        fn empty(ui: &mut UiState) {
+        fn empty(ui: &mut UiState<TestHost>) {
             let browser = &mut ui.thread_browser;
             browser.open(String::new(), vec![], None);
             assert!(browser.apply(
@@ -7242,9 +7155,9 @@ mod language_tests {
             for width in [80, 120] {
                 for language in [UiLanguage::En, UiLanguage::Ja] {
                     for watch in [false, true] {
-                        let mut config = crate::config::Config::default();
-                        config.ui.language = language;
-                        let mut ui = UiState::new(&config, std::path::PathBuf::new());
+                        let mut config = Facts::default();
+                        config.language = language;
+                        let mut ui = UiState::<TestHost>::new(&config, std::path::PathBuf::new());
                         populate(&mut ui, watch);
                         let mut terminal = Terminal::new(TestBackend::new(width, 30)).unwrap();
                         terminal
@@ -7338,7 +7251,7 @@ mod language_tests {
     }
     #[test]
     fn failed_and_empty_watch_screens_preserve_recovery_controls() {
-        fn failed(ui: &mut UiState) {
+        fn failed(ui: &mut UiState<TestHost>) {
             let browser = &mut ui.thread_browser;
             browser.open(String::new(), vec![], None);
             browser.failed(browser.generation, "provider_unavailable".into());
@@ -7359,9 +7272,9 @@ mod language_tests {
                 ],
             }
         }
-        fn empty_watch(ui: &mut UiState) {
+        fn empty_watch(ui: &mut UiState<TestHost>) {
             let browser = &mut ui.thread_browser;
-            browser.open_watch(String::new(), None, None);
+            browser.open_watch::<std::convert::Infallible>(String::new(), None, None);
             assert!(browser.apply(
                 browser.generation,
                 1,

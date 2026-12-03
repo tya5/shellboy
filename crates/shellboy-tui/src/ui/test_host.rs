@@ -48,6 +48,7 @@ pub(super) struct TestError {
     code: ErrorCode,
     message: String,
     detail: Option<String>,
+    unknown_receipt: Option<String>,
 }
 
 impl TestError {
@@ -56,7 +57,13 @@ impl TestError {
             code,
             message: message.into(),
             detail: None,
+            unknown_receipt: None,
         }
+    }
+
+    pub(super) fn with_unknown_receipt(mut self, id: &str) -> Self {
+        self.unknown_receipt = Some(id.to_owned());
+        self
     }
 
     pub(super) fn with_detail(mut self, detail: String) -> Self {
@@ -335,8 +342,7 @@ impl Host for TestHost {
     }
 
     fn unknown_archive(error: &Self::Error) -> Option<Option<&str>> {
-        let _ = error;
-        None
+        error.unknown_receipt.as_deref().map(Some)
     }
 
     fn deletion_uncertain(error: &Self::Error) -> bool {
