@@ -3715,7 +3715,7 @@ impl Fixture {
         reset
     }
 
-    async fn restart_after(self, at: chrono::DateTime<chrono::Utc>) -> Self {
+    async fn restart(self) -> Self {
         let Self {
             _root,
             owner,
@@ -3727,7 +3727,6 @@ impl Fixture {
         control.shutdown().await.unwrap();
         drop(control);
         owner.shutdown().await.unwrap();
-        wait_for_reset(at).await;
         let owner = DataOwner::start(
             Some(_root.path().join("config.toml")),
             Some(_root.path().join("data")),
@@ -3756,14 +3755,6 @@ impl Fixture {
     }
 }
 
-async fn wait_for_reset(at: chrono::DateTime<chrono::Utc>) {
-    crate::test_watchdog::wait_for_condition("UTC reaches the saved provider reset", async || {
-        (chrono::Utc::now() >= at).then_some(())
-    })
-    .await
-    .unwrap();
-}
-
 #[tokio::test]
 async fn owner_maintenance_resends_usage_limit_once_at_saved_reset() {
     let mut f = Fixture::new(0, 100, 120_000).await;
@@ -3786,13 +3777,30 @@ async fn owner_start_rediscovers_overdue_usage_limit_once() {
     let mut f = Fixture::new(0, 100, 120_000).await;
     // Do not start maintenance on the first owner: the first admission must be
     // driven by the replacement owner's scan, not an old in-memory signal.
-    let reset = f.park_at_usage_limit().await;
-    let mut f = f.restart_after(reset).await;
+    let reset = f.park_at_usage_limit_after(3600).await;
+    let turn = f.accepted.turn_id.clone().unwrap();
+    // Seed overdue state before startup, without letting the first owner scan it.
+    f.owner
+        .db
+        .call(move |db| {
+            let path = "$.details.usage_limit.resets_at";
+            let overdue = chrono::Utc::now().timestamp() - 3600;
+            let updated = db.execute(
+                "UPDATE turn SET recovery_reason_json=json_set(recovery_reason_json,?1,?2)
+             WHERE id=?3 AND state='recovery_wait' AND json_extract(recovery_reason_json,?1)=?4",
+                rusqlite::params![path, overdue, turn, reset.timestamp()],
+            )?;
+            assert_eq!(updated, 1, "edit only the exact saved provider reset");
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let mut f = f.restart().await;
     let resumed = f.incoming().await;
     resumed.reply.send(Reply::success()).ok().unwrap();
     assert_eq!(f.settled().await, "completed");
     f.assert_usage_limit_admissions(1).await;
-    let mut f = f.restart_after(reset).await;
+    let mut f = f.restart().await;
     assert_eq!(f.settled().await, "completed");
     f.no_more_requests().await;
     assert_eq!(fixture_request_log_lines(&f), 2);
