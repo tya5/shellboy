@@ -24,7 +24,7 @@ Shellboyは端末で会話し、モデルにshell作業を依頼するアプリ�
 - **ファイルや過去の会話を使う:** [添付](attachments.md)、[Windows のシェル](shell.md#windows-shell-notes)、[キーワード検索と意味検索](rag.md)、[コンパクション](history-and-search.md#compaction-and-spill)。
 - **復旧・更新する:** [エラーの種類と次の操作](recovery-and-storage.md#typed-failures-and-next-actions)、[作業が受け付けられたか確認](recovery-and-storage.md#distinguish-acceptance-from-completion)、[更新前のバックアップ](../../README.md#upgrading)。
 
-- **手順を保存する・外部サービスを接続する:** [再利用できる手順](user-guide.md#keep-reusable-procedures)、[外部サービスを会話に接続する手順](user-guide.md#connect-an-external-service-to-a-thread)。
+- **手順を保存する・外部サービスを接続する:** [プロジェクトの手順](#プロジェクトの手順)、[外部サービスを会話に接続する手順](user-guide.md#connect-an-external-service-to-a-thread)。
 
 ## UI の表示言語と診断
 
@@ -469,28 +469,39 @@ rewindは作成時の生の値をコピーするため、後から親を変更�
 offはコンパクション全体を止めません。意図された動作ではautomatic summaryを
 続け、automatic spill段階だけをskipします。実効値がautomaticの経路を決めます。
 
+## プロジェクトの手順
+
+リポジトリの `AGENTS.md` は、そのプロジェクト固有の手順に使います。
+再利用するスキル集は Docs ソースに置き、短い索引を常に見せたい場合にだけ
+指示レイヤーを使います。
+
 ## スキル、MCP サーバー、チームの知識を持ち込む
 
-Shellboy に専用のプラグイン形式はなく、既定ではスキル一覧を自動で入力に追加しません。
-一覧が長くなるほど、関係のないスキルまで毎回コンテキストを消費するためです。
-全体は、必要なときに探せる形で置いておきます。
+### スキル: 一度登録し、必要なときに読む
 
-- **スキル:** `SKILL.md` を含むフォルダーをまとめたディレクトリを
-  `shellboy docs source add --name skills --path ./skills` で登録します。
-  `shellboy docs list --parent skills` でメニューの枝をたどり、
-  `shellboy docs search --source skills --query 'リリース確認'` でキーワード検索できます。
-  `SKILL.md` は普通の Markdown で、最初の見出しがタイトルになります。
-  必要なら外部の変換ツールでタイトルを整えられます。
-  閲覧とキーワード検索はオフラインで行え、スキルのスクリプトは実行しません。
-  意味で探すには `shellboy docs index --source skills --dry-run` で確認してから
-  `shellboy docs index --source skills` を実行し、
-  `shellboy rag search --scope source:skills --mode semantic --query 'リリースの確認方法'`
-  で検索します。索引の作成や意味検索には埋め込みの料金がかかる場合があります。[Docs](docs.md) を参照してください。
-- **よく使うものだけを常に見せる:** `AGENTS.md` に「名前 — 使う場面 — パス」を短く一行ずつ書きます。
-  または、実験的な [`context add`](cli-reference.md#context-commands-experimental) で、
-  信頼できる読み取り専用コマンドを明示的なタイムアウト付きで Thread に登録します。
-  ツール実行後の続きも含め、新しい会話リクエストごとに短い一覧を出力させます。
-  出力はモデルの提供元と保存済み要求の参照者に見えるため、秘密情報は出力しないでください。
+1. **常設のディレクトリに取り込む。** リポジトリや展開したアーカイブから、
+   `SKILL.md` と関連ファイルを含むスキルのフォルダーを、スキル用ディレクトリに
+   コピーします。すべてのスキルのフォルダーをこの一か所にまとめ、一時的な
+   チェックアウト先や展開先は登録しません。
+2. **稼働中の owner にディレクトリを一度だけ登録する。** `DIR` をその
+   ディレクトリに置き換えて、`shellboy docs source add --name skills --path DIR`
+   を実行します。その後は登録済みのディレクトリに追加し、スキルごとの登録はしません。
+3. **必要なスキルだけを探して読む。**
+   `shellboy docs search --source skills --query 'リリース確認'` で検索し、
+   該当するガイドの ID を `DOC_ID` に指定して `shellboy docs get --id DOC_ID`
+   で読みます。Docs は `SKILL.md` を Markdown として扱い、スクリプトを実行しません。
+   手順で求められた場合にだけ、シェルからスクリプトを実行します。
+4. **必要なら短い索引を常に見せる。** よく使うスキルについて、別ファイルに
+   `名前 — 使う場面 — Docs ID` を一行ずつ書きます。その owner の全 Thread に
+   適用するなら `shellboy layer add --global --id skills-index --file FILE`、
+   一つの Thread だけなら
+   `shellboy layer add --thread THREAD_ID --id skills-index --file FILE`
+   で登録します。`FILE` には索引ファイルの絶対パスを指定します。レイヤーが
+   読まれるのは新しい Turn からです。スキルの本文は Docs に置いたままにします。
+   [指示レイヤー](cli-reference.md#manage-instructions-for-future-turns)も参照してください。
+
+### MCP サーバーとチームの知識
+
 - **MCP サーバー:** サーバーが対応する通信方式（stdio や HTTP など）に合わせて、外部の MCP ブリッジを設定します。
   Thread のシェルからブリッジの CLI を起動できるようにし、ツールの一覧表示と呼び出し方をモデルに伝えます。
   接続を保つために常駐が必要なプロセスは [Thread のサービス](agent-guide.md#services-for-long-running-commands) として動かします。

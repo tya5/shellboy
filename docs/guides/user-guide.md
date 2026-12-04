@@ -535,39 +535,38 @@ summary work and skips automatic spill stages. The effective setting drives the 
 
 ## Keep reusable procedures
 
-Put each reusable procedure and its scripts in a folder under the project's
-`knowledge/` directory. In the project's `AGENTS.md`, index each procedure on
-one line: `name — when to use it — path`. For example:
-`Check a bridge — when verifying a Thread service — knowledge/check-bridge/README.md`.
-The model sees the index each Turn and reads the procedure body only when
-relevant. A person can invoke a procedure by asking for it by name. There is
-no separate skills registry; revisit a dedicated short index only if these
-lists become too long in practice.
+Use the repository's `AGENTS.md` for that project's own procedures. Keep a
+reusable skill collection in a Docs source instead; use an instruction layer
+only if a short skill index needs to stay visible.
 
 ## Bring your skills, MCP servers, and team knowledge
 
-Shellboy has no plugin format and does not inject a skill list by default.
-As the list grows, it takes up more context on every request, even when none
-of those skills are relevant. Keep the full collection available on demand.
+### Skills: register once, read on demand
 
-- **Skills:** Register the folder that holds your `SKILL.md` folders:
-  `shellboy docs source add --name skills --path ./skills`. Browse its menu
-  branches with `shellboy docs list --parent skills` or search by keyword with
-  `shellboy docs search --source skills --query 'release checks'`. `SKILL.md`
-  is ordinary Markdown; the first heading is its title. An optional external
-  converter can tidy titles if needed. Browsing and keyword search work offline
-  and do not run skill scripts.
-  For semantic search, preview with `shellboy docs index --source skills --dry-run`,
-  then run `shellboy docs index --source skills` and search with
-  `shellboy rag search --scope source:skills --mode semantic --query 'how to verify a release'`.
-  Indexing and semantic queries may incur embedding charges. See [Docs](docs.md).
-- **Keep a few skills in view:** Put a short `name — when to use it — path` line
-  for each in `AGENTS.md`. Alternatively, use the experimental
-  [`context add` command](cli-reference.md#context-commands-experimental) to
-  register a trusted, read-only command on the Thread with an explicit timeout.
-  Have it print a short list for each new conversation request, including tool
-  continuations. The provider and saved request inspection can see the output;
-  do not print secrets.
+1. **Import into a permanent directory.** Copy the skill folder, including its
+   `SKILL.md` and supporting files, from the repository or unpacked archive into
+   your skills directory. Keep all skill folders under that one directory. Never
+   register a temporary checkout or extraction path.
+2. **Register the directory once with the running owner.** Run
+   `shellboy docs source add --name skills --path DIR`, replacing `DIR` with that
+   directory. Later imports go into the same registered directory; do not
+   register each skill separately.
+3. **Find and read only the skill you need.** Run
+   `shellboy docs search --source skills --query 'release checks'`, then use
+   `shellboy docs get --id DOC_ID` with the matching guide ID from the result.
+   Docs treats `SKILL.md` as Markdown and does not execute skill scripts. Run
+   a script through the shell only when the procedure calls for it.
+4. **Optionally keep a short index visible.** For frequently used skills, write
+   one `name — when to use — docs id` line per skill in a separate file. Register
+   it with `shellboy layer add --global --id skills-index --file FILE` for every
+   Thread under that owner, or
+   `shellboy layer add --thread THREAD_ID --id skills-index --file FILE` for one
+   Thread. Replace `FILE` with the absolute path to the index. The layer is read
+   for new Turns; keep skill bodies in Docs. See
+   [instruction layers](cli-reference.md#manage-instructions-for-future-turns).
+
+### MCP servers and team knowledge
+
 - **MCP servers:** Configure an external MCP bridge for the server's supported
   transport (for example, stdio or HTTP). Make the bridge CLI available in the
   Thread's shell and tell the model how to list and call tools through it. If a
