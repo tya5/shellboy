@@ -63,7 +63,7 @@ The JSON's `result.text` contains the text; use `next_cursor` to continue. The f
 | What you need | Entry point | Follow-up |
 |---|---|---|
 | Ask a person or another Thread | `shellboy message ask --to human --text 'Question'` or `shellboy message ask --thread CHILD_THREAD_ID --text 'Task'` | [Ask and reply](#reply-to-a-request) |
-| Reply to an applied request | `shellboy message reply --message MESSAGE_ID --text 'Result'` | Inspect `message get` if delivery is uncertain |
+| Reply to an applied request | `shellboy message get --message MESSAGE_ID` | Use `message reply --text` for an untyped request, or `--json`, `--json-stdin`, or `--decline` when `answer_schema` is present |
 | Deliver a result to the person (a report, a generated file, a document, or a built page) | `shellboy artifact add --thread "$SHELLBOY_THREAD_ID" --uri PATH_OR_URI --title TITLE` | Revise with `shellboy artifact update` to keep versions. See [Thread artifacts](#thread-artifacts). |
 | Wait for a shell or read its output | [Waiting for a shell](#waiting-for-a-shell-and-leaving-shells-behind) | Use the work execution ID, not the ID of the wait command |
 | Run a command once or periodically | `shellboy schedule --help` | [Scheduled checks](#scheduled-checks) |

@@ -94,7 +94,8 @@ fn integer(n: &Number) -> bool {
     represented_int(n).is_some_and(|value| value.abs() <= 9_007_199_254_740_991)
 }
 
-pub(crate) fn parse_json(bytes: &[u8]) -> serde_json::Result<Value> {
+#[cfg(test)]
+fn parse_json(bytes: &[u8]) -> serde_json::Result<Value> {
     decode_json(serde_json::from_slice(bytes)?, 0)
 }
 
@@ -229,7 +230,7 @@ fn email(s: &str) -> bool {
                     if ch == '\\' {
                         chars.next().is_some_and(|ch| ch.is_ascii_graphic())
                     } else {
-                        matches!(ch, '\t' | ' ' | '!' | '#'..='[' | ']'..='~') || !ch.is_ascii()
+                        matches!(ch, '\t' | ' ' | '!' | '#'..='[' | ']'..='~')
                     }
                 })
             })
@@ -237,11 +238,9 @@ fn email(s: &str) -> bool {
     } else {
         local.split('.').all(|atom| {
             !atom.is_empty()
-                && atom.chars().all(|ch| {
-                    ch.is_ascii_alphanumeric()
-                        || !ch.is_ascii()
-                        || "!#$%&'*+-/=?^_`{|}~".contains(ch)
-                })
+                && atom
+                    .chars()
+                    .all(|ch| ch.is_ascii_alphanumeric() || "!#$%&'*+-/=?^_`{|}~".contains(ch))
         })
     };
     if !local_ok {
@@ -542,6 +541,17 @@ mod tests {
                     "{schema}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn typed_ask_email_rejects_non_ascii_whitespace_and_controls() {
+        for value in [
+            "a\u{a0}b@example.org",
+            "\"a\u{85}b\"@example.org",
+            "\"a\u{7f}b\"@example.org",
+        ] {
+            assert!(!format(value, "email"));
         }
     }
 

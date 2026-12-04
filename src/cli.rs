@@ -2320,8 +2320,29 @@ where
         .map_err(|_| ApiError::new(ErrorCode::InvalidState, "Resolved CLI command is invalid"))
 }
 
+/// A CLI command and its optional unconverted typed JSON input.
+pub struct PreparedCommand {
+    pub command: wire::Command,
+    pub(crate) typed_json: Option<Box<serde_json::value::RawValue>>,
+}
+
+impl PreparedCommand {
+    fn without_typed_json(self) -> Result<wire::Command, ApiError> {
+        if self.typed_json.is_some() {
+            return Err(invalid("Typed JSON requires CLI request dispatch"));
+        }
+        Ok(self.command)
+    }
+}
+
 impl Cli {
     pub async fn into_command(self, startup_cwd: &Path) -> Result<Option<wire::Command>, ApiError> {
+        self.prepare(startup_cwd)
+            .await?
+            .map(PreparedCommand::without_typed_json)
+            .transpose()
+    }
+    pub async fn prepare(self, startup_cwd: &Path) -> Result<Option<PreparedCommand>, ApiError> {
         use std::io::IsTerminal;
         // A key typed at a terminal would be echoed; piping it is the only input path.
         if self.reads_key_from_stdin() && std::io::stdin().is_terminal() {
@@ -2329,7 +2350,7 @@ impl Cli {
                 "the key is read from standard input and is not accepted from a terminal, where it would be echoed; pipe it, e.g. printf %s \"$KEY\" | shellboy credentials set --connection NAME",
             ));
         }
-        self.into_command_with_stdin(startup_cwd, &mut tokio::io::stdin())
+        self.prepare_with_stdin(startup_cwd, &mut tokio::io::stdin())
             .await
     }
     fn reads_key_from_stdin(&self) -> bool {
@@ -2352,7 +2373,18 @@ impl Cli {
         startup_cwd: &Path,
         stdin: &mut R,
     ) -> Result<Option<wire::Command>, ApiError> {
+        self.prepare_with_stdin(startup_cwd, stdin)
+            .await?
+            .map(PreparedCommand::without_typed_json)
+            .transpose()
+    }
+    async fn prepare_with_stdin<R: AsyncRead + Unpin>(
+        self,
+        startup_cwd: &Path,
+        stdin: &mut R,
+    ) -> Result<Option<PreparedCommand>, ApiError> {
         use wire::Command as C;
+        let mut typed_json = None;
         let Some(command) = self.command else {
             return Ok(None);
         };
@@ -2676,7 +2708,7 @@ impl Cli {
                     cursor: a.cursor,
                 }),
                 MessageCommand::Ask(mut a) => {
-                    let schema = if let Some(path) = a.schema.take() {
+                    typed_json = if let Some(path) = a.schema.take() {
                         let limit = crate::typed_ask::SCHEMA_BYTES;
                         if path == Path::new("-") && a.text.text_stdin {
                             return Err(invalid("--schema - conflicts with --text-stdin"));
@@ -2698,7 +2730,7 @@ impl Cli {
                         None
                     };
                     let text = read_text(std::mem::take(&mut a.text), stdin).await?;
-                    a.into_command(text, schema)
+                    a.into_command(text, None)
                 }
                 MessageCommand::Reply(a) => {
                     use wire::{MessageReplyArgs as Reply, TypedMessageReply as Typed};
@@ -2714,16 +2746,18 @@ impl Cli {
                             sender_label,
                         })
                     } else if let Some(json) = reply.json {
+                        typed_json = Some(parse_typed_json(json.as_bytes(), limit)?);
                         Reply::Typed(Typed::Accept {
                             message_id,
                             sender_label,
-                            answer: parse_typed_json(json.as_bytes(), limit)?,
+                            answer: Default::default(),
                         })
                     } else if reply.json_stdin {
+                        typed_json = Some(read_typed_json(stdin, limit).await?);
                         Reply::Typed(Typed::Accept {
                             message_id,
                             sender_label,
-                            answer: read_typed_json(stdin, limit).await?,
+                            answer: Default::default(),
                         })
                     } else {
                         Reply::Text {
@@ -3111,7 +3145,10 @@ impl Cli {
             },
         };
         command.validate()?;
-        Ok(Some(command))
+        Ok(Some(PreparedCommand {
+            command,
+            typed_json,
+        }))
     }
 }
 fn invalid(message: &str) -> ApiError {
@@ -3154,20 +3191,19 @@ async fn read_text<R: AsyncRead + Unpin>(
 fn parse_typed_json(
     bytes: &[u8],
     limit: usize,
-) -> Result<serde_json::Map<String, serde_json::Value>, ApiError> {
+) -> Result<Box<serde_json::value::RawValue>, ApiError> {
     crate::typed_ask::check_bytes(bytes.len(), limit)?;
-    crate::typed_ask::parse_json(bytes)
-        .ok()
-        .and_then(|value| match value {
-            serde_json::Value::Object(object) => Some(object),
-            _ => None,
-        })
-        .ok_or_else(|| invalid("Expected one JSON object without duplicate keys"))
+    let raw = serde_json::from_slice::<Box<serde_json::value::RawValue>>(bytes)
+        .map_err(|_| invalid("Expected one JSON object"))?;
+    if !raw.get().starts_with('{') {
+        return Err(invalid("Expected one JSON object"));
+    }
+    Ok(raw)
 }
 async fn read_typed_json<R: AsyncRead + Unpin>(
     reader: &mut R,
     limit: usize,
-) -> Result<serde_json::Map<String, serde_json::Value>, ApiError> {
+) -> Result<Box<serde_json::value::RawValue>, ApiError> {
     let mut bytes = Vec::new();
     reader
         .take((limit + 1) as u64)
@@ -3388,22 +3424,22 @@ mod typed_ask_cli_tests {
             "--json-stdin",
         ])
         .unwrap();
-        let command = cli
-            .into_command_with_stdin(Path::new("."), &mut &br#"{"thread_id":"x"}"#[..])
+        let mut prepared = cli
+            .prepare_with_stdin(Path::new("."), &mut &br#"{"thread_id":"x"}"#[..])
             .await
             .unwrap()
             .unwrap();
-        let resolved = resolve_id_arguments(command, |kind, prefix| async move {
+        prepared.command = resolve_id_arguments(prepared.command, |kind, prefix| async move {
             assert_eq!(kind, wire::IdKind::Message);
             assert_eq!(prefix, "12345678");
             Ok("00000000-0000-0000-0000-000000000000".into())
         })
         .await
         .unwrap();
-        let encoded = serde_json::to_value(resolved).unwrap();
-        assert_eq!(encoded["args"]["answer"]["thread_id"], "x");
+        let encoded = serde_json::to_value(prepared.command).unwrap();
         assert_eq!(encoded["args"]["action"], "accept");
-        assert!(parse_typed_json(br#"{"x":1,"x":2}"#, 100).is_err());
+        assert_eq!(prepared.typed_json.unwrap().get(), r#"{"thread_id":"x"}"#);
+        assert!(parse_typed_json(br#"{} {}"#, 100).is_err());
         let cli = Cli::try_parse_from([
             "shellboy",
             "message",

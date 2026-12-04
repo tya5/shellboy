@@ -527,29 +527,40 @@ async fn run_owner(cli: Cli, cwd: &Path) -> ExitCode {
                 .map_err(|e| ApiError::new(ErrorCode::ConfigInvalid, e.to_string()))?;
         let result = async {
             let caller_origin = origin(&data_dir);
-            let command = cli
+            let mut prepared = cli
                 .clone()
-                .into_command(cwd)
+                .prepare(cwd)
                 .await?
                 .ok_or_else(|| ApiError::new(ErrorCode::InvalidArgument, "Missing command"))?;
-            let include_pending_duties =
-                matches!(command, shellboy::protocol::Command::MessageReply(_));
-            let resolved = shellboy::cli::resolve_id_arguments(command, |kind, prefix| {
-                shellboy::cli::resolve_owner_prefix(
-                    &data_dir,
-                    caller_origin.as_ref(),
-                    kind,
-                    prefix,
-                    include_pending_duties,
-                )
-            })
-            .await?;
-            match resolved {
+            let include_pending_duties = matches!(
+                prepared.command,
+                shellboy::protocol::Command::MessageReply(_)
+            );
+            prepared.command =
+                shellboy::cli::resolve_id_arguments(prepared.command, |kind, prefix| {
+                    shellboy::cli::resolve_owner_prefix(
+                        &data_dir,
+                        caller_origin.as_ref(),
+                        kind,
+                        prefix,
+                        include_pending_duties,
+                    )
+                })
+                .await?;
+            match prepared.command {
                 shellboy::protocol::Command::Wait(args) => {
                     ipc::call_cli_wait(&data_dir, args, cli.operation_id.clone(), caller_origin)
                         .await
                 }
-                other => ipc::call(&data_dir, other, cli.operation_id.clone(), caller_origin).await,
+                _ => {
+                    ipc::call_prepared_cli(
+                        &data_dir,
+                        prepared,
+                        cli.operation_id.clone(),
+                        caller_origin,
+                    )
+                    .await
+                }
             }
         }
         .await;
