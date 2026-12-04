@@ -555,6 +555,45 @@ mod tests {
         db
     }
     #[test]
+    fn prior_image_commit_receipt_remains_a_current_draft_image_result() {
+        use crate::protocol::{AttachmentKind, DraftImageResult};
+        let db = fixture();
+        // The exact pre-file commit shape, saved by another owner instance.
+        let body =
+            json!({"result":{"type":"committed","attachment":{"id":"image","path":"image.png"}}});
+        db.execute(
+            "INSERT INTO operation_receipt(operation_id,instance_id,origin_json,request_hash,state,created_at,result_ref_json,reserved_bytes) VALUES('old:commit','old','null','hash','completed','2000-01-01',?1,0)",
+            [body.to_string()],
+        ).unwrap();
+        let before = db.total_changes();
+        let receipt = super::super::db::operation_details(&db, "old:commit", "current").unwrap();
+        assert_eq!(receipt["current_instance"], false);
+        assert_eq!(receipt["outcome"], body);
+        assert_eq!(db.total_changes(), before);
+
+        let outcome = &receipt["outcome"]["result"];
+        let mut schema: Value = serde_json::from_str(&crate::protocol::schema_json()).unwrap();
+        schema["$ref"] = json!("#/operation_results/draft.image");
+        let validator = jsonschema::validator_for(&schema).unwrap();
+        assert!(validator.is_valid(outcome));
+        let decoded: DraftImageResult = serde_json::from_value(outcome.clone()).unwrap();
+        let DraftImageResult::Committed { mut attachment } = decoded else {
+            panic!("expected committed image");
+        };
+        assert_eq!(attachment.kind, AttachmentKind::Image);
+        assert_eq!(
+            json!(DraftImageResult::Committed {
+                attachment: attachment.clone()
+            }),
+            *outcome
+        );
+        attachment.kind = AttachmentKind::File;
+        let file = json!(DraftImageResult::Committed { attachment });
+        assert!(validator.is_valid(&file));
+        assert_eq!(file["attachment"]["kind"], "file");
+    }
+
+    #[test]
     fn operation_evidence_matches_public_schema_without_writes() {
         use crate::protocol::{OperationReceiptDetails, OperationReplayPolicy::*};
         let mut schema: Value = serde_json::from_str(&crate::protocol::schema_json()).unwrap();

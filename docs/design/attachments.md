@@ -22,7 +22,7 @@
 
 clipboard画像は明示要求だけで取得する。`ClipboardAdapter` は有限8件queueと専用1 workerでOS APIを扱い、clipboardオブジェクトを保持してX11 ownershipの早期解放を避ける。timeout後も開始済みOS APIが残り得るが増員しない。取得RGBAは寸法/乗算overflow/128 MiB decoded上限を検査する。OS側で画像をdecodeする前のメモリ使用量まではarboard APIから制限できないことを未保証として区別する。
 
-`save_clipboard_pixels` はcreating行＋pinを先に保存し、workerで透過RGBAをPNGへencode、private temp fileへ書きsync、同一data-dir内でrename後にreadyを保存する。失敗/取消しはfailedへ残す。`ManagedImage` 自身がdraft用pinを持つため、frontendは返却値を添付transaction完了か下書き破棄まで保持する。UIへpathだけ渡して返却値を即dropしない。通常ファイルの既存実体をこの機構でコピーしない。PNG用の直接依存はpng 0.18.1を採用し、不要な他codecを製品機能として追加しない。
+`save_clipboard_pixels` はcreating行＋pinを先に保存し、workerで透過RGBAをPNGへencode、private temp fileへ書きsync、同一data-dir内でrename後にreadyを保存する。失敗/取消しはfailedへ残す。`ManagedFile` 自身がdraft用pinを持つため、frontendは返却値を添付transaction完了か下書き破棄まで保持する。UIへpathだけ渡して返却値を即dropしない。通常ファイルの既存実体をこの機構でコピーしない。PNG用の直接依存はpng 0.18.1を採用し、不要な他codecを製品機能として追加しない。
 
 `collect_managed` はactive selection（別Thread/forkを含む）とruntime pinを同じDB順序で検査してからdeletingを確定する。deleting以降は新しい選択/pinで復活できない。unlinkはworkerへ分け、成功後にdeleted、失敗ならdeletingを保持し再試行する。対象はmanaged_fileだけで、さらにpathがdata-dir/managed/clipboard/<id>.<extension> または <id>--<filename> と一致することを確認する。通常外部ファイルはunlinkしない。managed pathを再添付した参照も同じmanaged lifecycleとして保護する。retentionは承認済みの7日/256 MiBをConfigから使い、protected分が超過しても保護を破らない。論理残量と物理空きの回復を混同しない。
 

@@ -1417,7 +1417,8 @@ no path separators, control characters, `:*?"<>|`, or trailing dot or space).
 Invalid kind/name combinations are refused at `begin`. `append` carries that ID, the zero-based byte `offset`, and
 standard `base64`. Only contiguous, nonempty chunks up to 1 MiB decoded are
 accepted. `commit` names the upload ID and returns an attachment `id` and
-owner-local `path` and the attachment `kind`. Clients send original bytes,
+owner-local `path`. A file result includes `kind: file`; absent `kind` means
+`image`, including for an image commit recovered from a receipt. Clients send original bytes,
 without needing access to an owner staging directory.
 
 One unfinished transfer per owner is held in memory, bounded by the lesser of

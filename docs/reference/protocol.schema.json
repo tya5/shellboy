@@ -3930,7 +3930,8 @@
           "type": "string"
         },
         "kind": {
-          "$ref": "#/definitions/AttachmentKind"
+          "$ref": "#/definitions/AttachmentKind",
+          "description": "Absent means image, including in saved commit outcomes."
         },
         "path": {
           "type": "string"
@@ -3938,8 +3939,7 @@
       },
       "required": [
         "id",
-        "path",
-        "kind"
+        "path"
       ],
       "type": "object"
     },
