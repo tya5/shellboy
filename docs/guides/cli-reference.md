@@ -1616,6 +1616,9 @@ stdin cannot also supply `--text-stdin`). Read the form with `message get
 --message MESSAGE_ID`, then answer with `--json '{"choice":"review"}'`,
 `--json-stdin`, or `--decline`. The flags are mutually exclusive. Schema and
 answer input must be JSON objects with unique keys; `null` is not an object.
+A `date-time` answer requires an RFC 3339 timestamp with `Z` or an explicit
+numeric UTC offset (for example, `+09:00`). Without an offset, Core refuses
+the answer and the reply duty stays open.
 `--sender-label` is optional on every reply form; at the protocol boundary,
 `sender_label: null` means the same as omitting the label. Core checks
 the saved schema; invalid values leave the duty open with `error.details.field`
