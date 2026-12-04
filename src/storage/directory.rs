@@ -9,19 +9,41 @@ impl Dir {
         }
     }
 
-    pub(crate) fn scratch(&self, name: &OsStr, remove: bool) -> io::Result<u64> {
-        let bytes = self.child(name)?.contents(remove)?;
+    fn require_removal(&self) -> io::Result<()> {
+        match self.removal_block() {
+            Some(reason) => Err(io::Error::new(io::ErrorKind::PermissionDenied, reason)),
+            None => Ok(()),
+        }
+    }
+
+    pub(crate) fn scratch(
+        &self,
+        name: &OsStr,
+        remove: bool,
+    ) -> io::Result<(u64, Option<&'static str>)> {
+        if remove {
+            self.require_removal()?;
+        }
+        let measured = self.child(name)?.contents(remove)?;
         if remove {
             self.unlink(name, true)?;
         }
-        Ok(bytes)
+        Ok(measured)
     }
 
-    fn contents(&self, remove: bool) -> io::Result<u64> {
+    fn contents(&self, remove: bool) -> io::Result<(u64, Option<&'static str>)> {
+        if remove {
+            self.require_removal()?;
+        }
         let mut bytes = 0_u64;
+        let mut blocked = self.removal_block();
         self.visit_names(|name| {
             match self.entry(name)? {
-                Entry::Directory => bytes = bytes.saturating_add(self.scratch(name, remove)?),
+                Entry::Directory => {
+                    let (nested_bytes, nested_block) = self.scratch(name, remove)?;
+                    bytes = bytes.saturating_add(nested_bytes);
+                    blocked = blocked.or(nested_block);
+                }
                 Entry::File(len) => {
                     bytes = bytes.saturating_add(len);
                     if remove {
@@ -31,7 +53,7 @@ impl Dir {
             }
             Ok(())
         })?;
-        Ok(bytes)
+        Ok((bytes, blocked))
     }
 }
 
@@ -52,7 +74,7 @@ mod unix {
             fd::{AsRawFd, FromRawFd, IntoRawFd},
             unix::{
                 ffi::OsStrExt,
-                fs::{MetadataExt, OpenOptionsExt},
+                fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
             },
         },
     };
@@ -60,6 +82,8 @@ mod unix {
     pub(crate) struct Dir {
         file: File,
         device: u64,
+        uid: u32,
+        mode: u32,
     }
 
     fn name(raw: &OsStr) -> io::Result<CString> {
@@ -86,6 +110,8 @@ mod unix {
             Ok(Self {
                 file,
                 device: meta.dev(),
+                uid: meta.uid(),
+                mode: meta.mode(),
             })
         }
 
@@ -114,8 +140,22 @@ mod unix {
             self.file.metadata()
         }
 
-        pub(crate) fn set_permissions(&self, mode: std::fs::Permissions) -> io::Result<()> {
-            self.file.set_permissions(mode)
+        pub(crate) fn set_permissions(&mut self, mode: std::fs::Permissions) -> io::Result<()> {
+            let bits = mode.mode();
+            self.file.set_permissions(mode)?;
+            self.mode = bits;
+            Ok(())
+        }
+
+        pub(crate) fn removal_block(&self) -> Option<&'static str> {
+            if self.mode & 0o022 != 0 && self.mode & 0o1000 == 0 {
+                Some("scratch directory is writable by group or others without sticky protection")
+            } else if self.uid != 0 && self.uid != unsafe { libc::geteuid() } {
+                // Even a sticky directory's owner can replace its entries.
+                Some("scratch directory is owned by another user")
+            } else {
+                None
+            }
         }
 
         pub(crate) fn child(&self, entry: &OsStr) -> io::Result<Self> {
@@ -125,6 +165,8 @@ mod unix {
             Ok(Self {
                 file,
                 device: self.device,
+                uid: meta.uid(),
+                mode: meta.mode(),
             })
         }
 
@@ -204,6 +246,7 @@ mod unix {
         }
 
         pub(crate) fn unlink(&self, entry: &OsStr, directory: bool) -> io::Result<()> {
+            self.require_removal()?;
             let name = name(entry)?;
             let flags = if directory { libc::AT_REMOVEDIR } else { 0 };
             if unsafe { libc::unlinkat(self.file.as_raw_fd(), name.as_ptr(), flags) } == 0 {
@@ -306,6 +349,10 @@ mod windows {
                 }
             }
             Err(io::Error::other("not a regular file or real directory"))
+        }
+
+        pub(crate) fn removal_block(&self) -> Option<&'static str> {
+            None
         }
 
         pub(crate) fn unlink(&self, entry: &OsStr, directory: bool) -> io::Result<()> {

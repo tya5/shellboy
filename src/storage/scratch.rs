@@ -128,8 +128,13 @@ impl Scan<'_> {
             self.items.push(item);
             return;
         }
-        let bytes = match item.bytes() {
-            Ok(bytes) => Some(bytes),
+        let bytes = match item.measure() {
+            Ok((bytes, blocked)) => {
+                if let Some(reason) = blocked {
+                    self.fail(&item.path, reason);
+                }
+                Some(bytes)
+            }
             Err(error) => {
                 self.fail(&item.path, error);
                 None
@@ -172,6 +177,11 @@ impl Scan<'_> {
         directory: bool,
         identify: impl Fn(&str) -> Option<u32>,
     ) {
+        if self.observe.is_some()
+            && let Some(reason) = root.removal_block()
+        {
+            self.fail(path, reason);
+        }
         if let Err(error) = root.visit_names(|name| {
             if let Some(pid) = name.to_str().and_then(&identify) {
                 self.found(Item {
@@ -234,8 +244,8 @@ impl Scan<'_> {
         let mut total = 0u64;
         let mut items = Vec::new();
         for item in std::mem::take(&mut self.items) {
-            let bytes = match item.bytes() {
-                Ok(bytes) => {
+            let bytes = match item.measure() {
+                Ok((bytes, _)) => {
                     total = total.saturating_add(bytes);
                     Some(bytes)
                 }
@@ -255,11 +265,13 @@ impl Item {
         self.path.file_name().expect("directory entry has a name")
     }
 
-    fn bytes(&self) -> io::Result<u64> {
+    fn measure(&self) -> io::Result<(u64, Option<&'static str>)> {
         if self.directory {
             self.root.scratch(self.name(), false)
         } else {
-            self.root.regular_len(self.name())
+            self.root
+                .regular_len(self.name())
+                .map(|bytes| (bytes, None))
         }
     }
 
@@ -639,6 +651,97 @@ mod tests {
         assert!(unrelated.exists());
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn unix_shared_writer_directories_allow_status_but_require_sticky_protection_for_clear() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = tempfile::tempdir().unwrap();
+        let mut roots = roots(root.path());
+        let config_dir = root.path().join("config-dir");
+        fs::create_dir(&config_dir).unwrap();
+        let config = config_dir.join("config.toml");
+        roots.config = Some(&config);
+        let stage = config_dir.join(format!(
+            ".config.toml.pid-{}.{}.tmp",
+            dead_writer(),
+            uuid::Uuid::new_v4()
+        ));
+        fs::write(&stage, b"stage").unwrap();
+        fs::set_permissions(&config_dir, fs::Permissions::from_mode(0o770)).unwrap();
+
+        let vacuum = root.path().join(format!(
+            "tmp/vacuum-pid-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        let nested = vacuum.join("nested");
+        fs::create_dir_all(&nested).unwrap();
+        let sqlite_file = nested.join("sqlite-file");
+        fs::write(&sqlite_file, b"data").unwrap();
+        fs::set_permissions(&nested, fs::Permissions::from_mode(0o707)).unwrap();
+
+        for (group, selected, observed, blocked, bytes) in [
+            (
+                ScratchGroup::Staging,
+                Some(stage.as_path()),
+                &stage,
+                &config_dir,
+                5,
+            ),
+            (ScratchGroup::Vacuum, None, &vacuum, &vacuum, 4),
+        ] {
+            let mut item_seen = false;
+            let mut reason_seen = false;
+            let mut observe = |detail| match detail {
+                Detail::Item {
+                    path,
+                    bytes: observed_bytes,
+                } if path == label(observed) => {
+                    assert_eq!(observed_bytes, Some(bytes));
+                    item_seen = true;
+                }
+                Detail::Failure(failure) if failure["path"] == label(blocked) => {
+                    assert!(
+                        failure["reason"]
+                            .as_str()
+                            .unwrap()
+                            .contains("without sticky protection")
+                    );
+                    reason_seen = true;
+                }
+                _ => {}
+            };
+            roots.scan_into(
+                group,
+                &mut Scan {
+                    observe: Some(&mut observe),
+                    ..Scan::default()
+                },
+            );
+            assert!(item_seen && reason_seen);
+            let report = clear(&roots, group, selected, false)
+                .unwrap_err()
+                .details
+                .unwrap();
+            assert!(report["removed"].as_array().unwrap().is_empty());
+            assert_eq!(report["failures"][0]["path"], label(observed));
+            assert!(
+                report["failures"][0]["reason"]
+                    .as_str()
+                    .unwrap()
+                    .contains("without sticky protection")
+            );
+        }
+        assert!(stage.exists() && sqlite_file.exists());
+
+        fs::set_permissions(&config_dir, fs::Permissions::from_mode(0o1770)).unwrap();
+        fs::set_permissions(&nested, fs::Permissions::from_mode(0o1707)).unwrap();
+        clear(&roots, ScratchGroup::Staging, Some(&stage), false).unwrap();
+        clear(&roots, ScratchGroup::Vacuum, None, false).unwrap();
+        assert!(!stage.exists() && !vacuum.exists());
+    }
+
     #[test]
     fn atomic_stage_needs_an_exact_path_and_a_dead_writer() {
         let root = tempfile::tempdir().unwrap();
@@ -811,7 +914,7 @@ mod tests {
         assert!(crate::app::OwnerLock::acquire(&moved.join("data")).is_err());
         let mut scan = Scan::default();
         scan_vacuum(&mut scan, lock.directory(), &selected);
-        assert_eq!(scan.items[0].bytes().unwrap(), 3);
+        assert_eq!(scan.items[0].measure().unwrap().0, 3);
         scan.items[0].remove().unwrap();
         assert!(!moved.join("data/tmp").join(&name).exists());
         assert!(
@@ -872,7 +975,7 @@ mod tests {
             assert!(scan.failures.is_empty());
             for item in scan.items {
                 let relative = item.path.strip_prefix(&parent).unwrap();
-                assert!(item.bytes().unwrap() > 0);
+                assert!(item.measure().unwrap().0 > 0);
                 item.remove().unwrap();
                 assert!(!moved.join(relative).exists());
                 assert!(foreign.join(relative).exists());
