@@ -313,16 +313,19 @@ is denied while the owner is in a parent Job, check both the executable's
 permissions and the launcher's Job policy. Shellboy never starts an untracked
 child to bypass that policy.
 
+After a successful explicit stop, a confirmed empty Job can settle as `stopped`
+without a numeric exit code. Neither an empty Job nor fully drained output
+establishes the root process's exit code.
+
 If `shell get` reports a Windows process exit observation failure, the optional
 `process_exit_failure` field distinguishes two reasons:
 
 - `process_wait_error`: Windows could not wait for the process or read its exit code.
-- `exit_unconfirmed_after_cancellation`: the supervisor did not observe process
-  exit within the existing wait budget after requesting Job termination.
+- `exit_unconfirmed_after_cancellation`: after requesting Job termination, the
+  supervisor confirmed neither Job cleanup nor root process exit.
 
-Both can leave the exit code unknown. Read `reason` for diagnostic text, and
-check `forced`, `group_cleanup_confirmed`, and `output_complete` separately.
-An empty Job or fully drained output does not establish a process exit code.
+Read `reason` for diagnostic text, and check `forced`, `group_cleanup_confirmed`,
+and `output_complete` separately.
 
 ## PowerShell arguments
 
