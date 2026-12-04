@@ -91,6 +91,8 @@ struct TimedUsageLimit {
     observed: tokio::time::Instant,
     wait: std::time::Duration,
 }
+pub(crate) const WIRE_BODY_UNAVAILABLE: &str = "wire_body_unavailable";
+
 #[derive(Clone)]
 pub struct HttpModelClient {
     pool: Arc<RwLock<ClientPool>>,

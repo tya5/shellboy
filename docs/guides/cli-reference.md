@@ -1551,7 +1551,9 @@ IDs. Add `--compare-attempt OTHER_ATTEMPT_ID` to find the first differing item,
 or `--body` when you need the reconstructed body. This reads the saved database
 without starting an owner or calling a model. It reconstructs what retained facts
 and current replay rules allow; an exact replay match is not a capture of the
-original provider request bytes. Unavailable inputs remain unknown.
+original provider request bytes. Unavailable inputs remain unknown. An
+`extra_body_env` field selected for the request makes the offline wire body
+and its totals unknown; inspection never resolves the environment.
 
 ### Inspect One Attempt's Usage And Cache Diagnostics
 

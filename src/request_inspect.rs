@@ -530,10 +530,14 @@ fn assemble(config: &Config, tx: &Connection, plan: Plan) -> Result<Assembled> {
             Some(connection) => {
                 let client = HttpModelClient::for_connection(&plan.profile, connection.clone())
                     .map_err(|error| fail("config_invalid", error.message))?;
-                let (wire, _session) = client
-                    .wire_request(request, Some(&plan.thread))
-                    .map_err(|error| fail("invalid_state", error.message))?;
-                Some(wire)
+                match client.wire_request(request, Some(&plan.thread)) {
+                    Ok((wire, _session)) => Some(wire),
+                    Err(error) if error.kind == crate::model::http::WIRE_BODY_UNAVAILABLE => {
+                        unknown.push(error.message);
+                        None
+                    }
+                    Err(error) => return Err(fail("invalid_state", error.message)),
+                }
             }
             None => {
                 unknown.push(format!(
